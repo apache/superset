@@ -23,10 +23,8 @@ import {
   getComparisonInfo,
 } from '@superset-ui/core';
 
-describe('index', () => {
-  test('exports modules', () => {
-    [ComparisonTimeRangeType, getComparisonFilters, getComparisonInfo].forEach(
-      x => expect(x).toBeDefined(),
-    );
-  });
+test('index exports modules', () => {
+  [ComparisonTimeRangeType, getComparisonFilters, getComparisonInfo].forEach(
+    x => expect(x).toBeDefined(),
+  );
 });
