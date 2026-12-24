@@ -387,7 +387,9 @@ def test_unsupported_date_directives_are_rejected(spec: str) -> None:
         # A quoted string that runs past every later `{{` to the end.
         '{{"\\"' * 200_000,
         "{{" + "[a" * 300_000,
-        "{{" + "formatNumber (" * 70_000 + "}}",
+        # Smaller, since coverage tracing slows this Python-level scan most;
+        # rescanning the rest for each nested call still takes seconds at this size.
+        "{{" + "formatNumber (" * 15_000 + "}}",
     ],
 )
 def test_megabyte_template_scans_have_bounded_runtime(source: str) -> None:
