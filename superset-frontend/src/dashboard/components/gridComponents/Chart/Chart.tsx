@@ -681,7 +681,7 @@ const Chart = (props: ChartProps) => {
           title,
           result,
           formData as JsonObject,
-          datasource?.verbose_map,
+          datasource,
         ),
         footerRows,
       };

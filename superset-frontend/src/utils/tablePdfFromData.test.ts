@@ -50,7 +50,7 @@ test("formats, hides, strips links and replaces undrawable characters", () => {
         amount: { d3NumberFormat: ",.2f" },
       },
     },
-    { id: "Charge Id" },
+    { verbose_map: { id: "Charge Id" } },
   );
   expect(table.headers).toEqual(["Charge Id", "paid", "amount", "name"]);
   expect(table.rows).toEqual([
@@ -83,4 +83,17 @@ test('cuts pages to stay within the size limit', () => {
   const cut = buildTablePdfWithin(table, 500, 2000, size(full.doc) / 2);
   expect(cut.shownRows).toBeLessThan(full.shownRows);
   expect(size(cut.doc)).toBeLessThan(size(full.doc) * 0.6);
+});
+
+test('writes dates and unformatted metrics as the table does', () => {
+  const day = Date.UTC(2026, 0, 2);
+  const result = {
+    colnames: ['order_date', 'total'],
+    coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+    data: [{ order_date: day, total: 48388 }],
+  };
+  const raw = tablePdfFromData('T', result, { query_mode: 'raw' });
+  expect(raw.rows[0]).toEqual(['2026-01-02 00:00:00', '48388']);
+  const aggregated = tablePdfFromData('T', result, { metrics: ['total'] });
+  expect(aggregated.rows[0][1]).toBe('48.4k');
 });

@@ -18,8 +18,15 @@
  */
 import {
   CurrencyFormatter,
+  getMetricLabel,
   getNumberFormatter,
   getTimeFormatter,
+  getTimeFormatterForGranularity,
+  NumberFormats,
+  QueryFormMetric,
+  SMART_DATE_ID,
+  TimeFormats,
+  TimeGranularity,
 } from "@superset-ui/core";
 import { GenericDataType } from "@apache-superset/core/common";
 import type { PdfTable } from "./tableToPdf";
@@ -38,6 +45,12 @@ interface ColumnSettings {
   currencyFormat?: { symbol?: string; symbolPosition?: string };
 }
 
+interface DatasourceFormats {
+  verbose_map?: Record<string, string>;
+  column_formats?: Record<string, string>;
+  currency_formats?: Record<string, ColumnSettings['currencyFormat']>;
+}
+
 const HTML_TAG = /<\/?[a-z][^>]*>/gi;
 // outside what the built-in PDF fonts can draw (see tableToPdf)
 const UNDRAWABLE = /[^ -~\u00a0-ÿ–—‘’“”•…€]/g;
@@ -54,36 +67,83 @@ export default function tablePdfFromData(
   formData: {
     column_config?: Record<string, ColumnSettings>;
     table_timestamp_format?: string;
+    time_grain_sqla?: string;
+    query_mode?: string;
+    metrics?: QueryFormMetric[];
+    percent_metrics?: QueryFormMetric[];
   },
-  verboseMap: Record<string, string> = {},
+  datasource: DatasourceFormats = {},
 ): PdfTable {
   const settings = formData.column_config ?? {};
+  const {
+    verbose_map: verboseMap = {},
+    column_formats: columnFormats = {},
+    currency_formats: currencyFormats = {},
+  } = datasource;
+  const isRaw = formData.query_mode === 'raw';
+  const metrics = new Set(
+    isRaw ? [] : (formData.metrics ?? []).map(metric => getMetricLabel(metric)),
+  );
+  const percentMetrics = new Set(
+    isRaw
+      ? []
+      : (formData.percent_metrics ?? []).map(
+          metric => `%${getMetricLabel(metric)}`,
+        ),
+  );
   const columns = colnames
     .map((name, index) => ({ name, type: coltypes[index] }))
     .filter(({ name }) => settings[name]?.visible !== false);
 
+  // the same choice of formatter as the table chart's transformProps, so the
+  // PDF reads like the screen
   const formatters = columns.map(({ name, type }) => {
     const config = settings[name] ?? {};
-    if (type === GenericDataType.Temporal) {
-      const format = getTimeFormatter(
-        config.d3TimeFormat || formData.table_timestamp_format,
+    const plain = (value: unknown) => String(value).replace(HTML_TAG, '');
+    if (type === GenericDataType.Temporal || config.d3TimeFormat) {
+      const custom = config.d3TimeFormat || columnFormats[name];
+      const format =
+        custom || formData.table_timestamp_format || SMART_DATE_ID;
+      let formatTime: (date: Date) => string;
+      if (format !== SMART_DATE_ID) {
+        formatTime = getTimeFormatter(format);
+      } else if (formData.time_grain_sqla && !isRaw) {
+        formatTime = getTimeFormatterForGranularity(
+          formData.time_grain_sqla as TimeGranularity,
+        );
+      } else if (custom) {
+        formatTime = getTimeFormatter(custom);
+      } else if (data.every(row => typeof (row[name] ?? 0) === 'number')) {
+        formatTime = getTimeFormatter(TimeFormats.DATABASE_DATETIME);
+      } else {
+        return plain;
+      }
+      return (value: unknown) => formatTime(new Date(value as number));
+    }
+    const isNumber = type === GenericDataType.Numeric;
+    const numberFormat = config.d3NumberFormat || columnFormats[name];
+    const currency = config.currencyFormat?.symbol
+      ? config.currencyFormat
+      : currencyFormats[name];
+    if (percentMetrics.has(name)) {
+      const format = getNumberFormatter(
+        numberFormat || NumberFormats.PERCENT_3_POINT,
       );
-      return (value: unknown) => format(new Date(value as number));
+      return (value: unknown) => format(value as number);
     }
-    if (type === GenericDataType.Numeric) {
-      if (config.currencyFormat?.symbol) {
-        const format = new CurrencyFormatter({
-          currency: config.currencyFormat as never,
-          d3Format: config.d3NumberFormat,
-        });
-        return (value: unknown) => format(value as number);
-      }
-      if (config.d3NumberFormat) {
-        const format = getNumberFormatter(config.d3NumberFormat);
-        return (value: unknown) => format(value as number);
-      }
+    if (metrics.has(name) || (isNumber && (numberFormat || currency))) {
+      // ponytail: a currency detected from the data (AUTO) prints as a number
+      const format =
+        currency?.symbol && currency.symbol !== 'AUTO'
+          ? new CurrencyFormatter({
+              currency: currency as never,
+              d3Format: numberFormat,
+            })
+          : getNumberFormatter(numberFormat);
+      return (value: unknown) =>
+        typeof value === 'number' ? format(value) : plain(value);
     }
-    return (value: unknown) => String(value).replace(HTML_TAG, "");
+    return plain;
   });
 
   return {
