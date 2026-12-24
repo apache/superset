@@ -689,19 +689,21 @@ TOOL_DEADLINE_SECONDS = 10
 
 @contextmanager
 def capture_sees_seconds_left(seconds: float) -> Iterator[None]:
-    """Make every tool call look ``seconds`` from its deadline to the capture.
+    """Make every tool call look at most ``seconds`` from its deadline.
 
     Capture budgeting reads ``WorkerCall.remaining()``, so the capture and its
-    teardown grace are cut to fit this shorter view, while the worker still
+    teardown grace are each cut to fit this shorter view, while the worker still
     enforces the call's real deadline from ``WorkerCall.deadline``. The capture's
     own Timeout reply then has seconds of margin instead of a fraction of one.
+    The view is a cap, not a countdown from the call's creation, so a stall
+    before the capture starts does not use it up.
     """
     from superset.mcp_service.worker import WorkerCall
 
     real_remaining = WorkerCall.remaining
 
     def remaining(call: WorkerCall) -> float:
-        return real_remaining(call) - (call.seconds - seconds)
+        return min(real_remaining(call), seconds)
 
     with patch.object(WorkerCall, "remaining", remaining):
         yield
@@ -1612,9 +1614,9 @@ async def test_stuck_user_lookup_returns_png_timeout_before_tool_deadline(
         assert release.wait(timeout=10)
         return SimpleNamespace(id=user_id, is_active=True)
 
-    # The capture and then its teardown grace are cut to fit the 0.5 seconds
-    # the capture sees, so the Timeout reply comes ~9.5 seconds before the real
-    # tool deadline, however busy the runner is.
+    # The capture and then its teardown grace are each cut to fit the 0.5 seconds
+    # the capture sees (0.4 seconds apiece), so the Timeout reply comes about
+    # 9 seconds before the real tool deadline.
     with (
         patch.dict(
             png_preview_enabled.config,
