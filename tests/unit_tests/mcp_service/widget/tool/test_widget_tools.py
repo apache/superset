@@ -63,11 +63,12 @@ async def test_get_widget_info_returns_description_and_props(
     act_as: Login,
 ) -> None:
     alice_user, alice = make_user("alice", "Gamma")
+    props = {"dataBinding": {"datasetId": 1, "metrics": ["revenue"]}, "label": "March"}
     widget = make_widget(
-        "Revenue notes",
+        "Revenue",
         editors=[alice],
         description="Explains the revenue dip in March.",
-        props={"content": "Revenue dipped in March because of a holiday."},
+        props=props,
     )
     tables.commit()
     act_as(alice_user)
@@ -78,9 +79,9 @@ async def test_get_widget_info_returns_description_and_props(
         )
     data = json.loads(result.content[0].text)
 
-    assert data["widget_type"] == "markdown"
+    assert data["widget_type"] == "metric-tile"
     assert data["description"] == "Explains the revenue dip in March."
-    assert data["props"] == {"content": "Revenue dipped in March because of a holiday."}
+    assert data["props"] == props
     assert data["revision"] == 1
 
 

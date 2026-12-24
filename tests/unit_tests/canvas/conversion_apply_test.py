@@ -38,9 +38,7 @@ def builtin_widgets(mocker: MockerFixture) -> dict[str, Any]:
     inject_widget_implementations()
     # Chart and dataset access are the database's business, not the layout's.
     mocker.patch("superset.widgets.builtin.readable_chart", return_value=MagicMock())
-    mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
-    )
+    mocker.patch("superset.widgets.validation.unreadable_datasets", return_value=set())
     return dict(registry)
 
 

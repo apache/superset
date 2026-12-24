@@ -28,9 +28,19 @@ from tests.unit_tests.widgets.fixtures import Login, MakeUser, MakeWidget
 CANVAS_ENABLED = pytest.mark.parametrize(
     "app", [{"FEATURE_FLAGS": {"CANVAS": True}}], indirect=True
 )
+WIDGETS_ENABLED = pytest.mark.parametrize(
+    "app",
+    [
+        {"FEATURE_FLAGS": {"CANVAS": True}},
+        {"FEATURE_FLAGS": {"CANVAS": False, "WIDGETS": True}},
+    ],
+    indirect=True,
+    ids=["canvas", "widgets-only"],
+)
 CANVAS_DISABLED = pytest.mark.parametrize(
     "app", [{"FEATURE_FLAGS": {"CANVAS": False}}], indirect=True
 )
+TILE = {"dataBinding": {"datasetId": 1, "metrics": ["count"]}}
 
 
 @pytest.fixture(autouse=True)
@@ -55,32 +65,36 @@ def login(mocker: MockerFixture) -> Login:
 
 
 @CANVAS_DISABLED
-def test_api_is_hidden_when_canvas_is_off(client: Any, full_api_access: None) -> None:
+def test_api_is_hidden_when_widgets_and_canvas_are_off(
+    client: Any, full_api_access: None
+) -> None:
     response = client.get("/api/v1/widget/")
     assert response.status_code == 404
 
 
-@CANVAS_ENABLED
+@WIDGETS_ENABLED
 def test_create_read_update_delete(
     client: Any,
     full_api_access: None,
     tables: Session,
     make_user: MakeUser,
     login: Login,
+    mocker: MockerFixture,
 ) -> None:
+    mocker.patch("superset.widgets.validation.unreadable_datasets", return_value=set())
     alice_user, alice = make_user("alice", "Gamma")
     tables.commit()
     login(alice_user)
 
     created = client.post(
         "/api/v1/widget/",
-        json={"widget_type": "markdown", "name": "Notes", "props": {"content": "Hi"}},
+        json={"widget_type": "metric-tile", "name": "Notes", "props": TILE},
     )
     assert created.status_code == 201
     assert created.headers["ETag"] == '"1"'
     result = created.json["result"]
-    assert result["widget_type"] == "markdown"
-    assert result["props"] == {"content": "Hi"}
+    assert result["widget_type"] == "metric-tile"
+    assert result["props"] == TILE
     assert result["revision"] == 1
     assert [editor["id"] for editor in result["editors"]] == [alice.id]
     widget_uuid = result["uuid"]
@@ -155,6 +169,38 @@ def test_malformed_requests_are_rejected(
         headers={"If-Match": "latest"},
     )
     assert bad_revision.status_code == 400
+
+
+@CANVAS_ENABLED
+def test_structural_widget_types_are_refused_with_the_reason(
+    client: Any,
+    full_api_access: None,
+    tables: Session,
+    make_user: MakeUser,
+    make_widget: MakeWidget,
+    login: Login,
+) -> None:
+    alice_user, alice = make_user("alice", "Gamma")
+    saved = make_widget("Tabs", editors=[alice], widget_type="tab")
+    tables.commit()
+    login(alice_user)
+
+    created = client.post(
+        "/api/v1/widget/",
+        json={"widget_type": "filter.bar", "name": "Filters", "props": {}},
+    )
+    updated = client.put(f"/api/v1/widget/{saved.uuid}", json={"name": "Renamed"})
+
+    for response, widget_type in ((created, "filter.bar"), (updated, "tab")):
+        assert response.status_code == 422
+        assert response.json["message"] == {
+            "widget_type": {
+                "/widgetType": [
+                    f"{widget_type!r} is a structural widget type, which a canvas "
+                    "stores on its placement, not as a saved widget"
+                ]
+            }
+        }
 
 
 @CANVAS_ENABLED

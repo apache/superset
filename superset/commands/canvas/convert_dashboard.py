@@ -32,7 +32,6 @@ from superset.canvas.conversion import (
     filter_dataset_ids,
     Issue,
 )
-from superset.canvas.definition.ops import unreadable_datasets
 from superset.canvas.definition.schemas import Operation
 from superset.commands.base import BaseCommand
 from superset.commands.canvas.apply_ops import ApplyCanvasOperationsCommand
@@ -46,6 +45,7 @@ from superset.models.canvas import Canvas
 from superset.models.dashboard import Dashboard
 from superset.utils import json
 from superset.utils.decorators import on_error, transaction
+from superset.widgets.validation import unreadable_datasets
 
 logger = logging.getLogger(__name__)
 

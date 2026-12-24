@@ -142,6 +142,30 @@ def test_human_filter_schema_keeps_enriched_dropdowns(client, full_api_access) -
 
 
 @pytest.mark.parametrize(
+    ("granted", "status"),
+    [(("can_read", "Widget"), 200), (("can_read", "Chart"), 403)],
+    ids=["widget-read", "chart-read-only"],
+)
+def test_widget_types_take_read_on_widget(client, mocker, granted, status) -> None:
+    """The Widget resource governs the widget-type API, as it does the widget
+    API; read on Chart alone doesn't reach it."""
+    from superset import security_manager
+
+    mocker.patch(
+        "flask_appbuilder.security.decorators.verify_jwt_in_request",
+        return_value=True,
+    )
+    mocker.patch.object(security_manager, "is_item_public", return_value=False)
+    mocker.patch.object(
+        security_manager,
+        "has_access",
+        side_effect=lambda permission, view: (permission, view) == granted,
+    )
+
+    assert client.get("/api/v1/widgets/types").status_code == status
+
+
+@pytest.mark.parametrize(
     "widget_type,props",
     [
         (

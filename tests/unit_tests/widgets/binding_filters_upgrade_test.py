@@ -118,11 +118,9 @@ def test_a_widget_saved_at_version_one_can_be_saved_again(
     mocker: MockerFixture,
 ) -> None:
     """What a widget update and a canvas ``set_props`` run on stored props."""
-    from superset.canvas.definition.ops import entity_props
+    from superset.widgets.validation import entity_props
 
-    mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
-    )
+    mocker.patch("superset.widgets.validation.unreadable_datasets", return_value=set())
     stored = binding(
         {
             "expressionType": "SIMPLE",
@@ -155,9 +153,7 @@ def test_legacy_display_state_survives_read_and_resave(
         upgrade_inline_props,
     )
 
-    mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
-    )
+    mocker.patch("superset.widgets.validation.unreadable_datasets", return_value=set())
     widget = registry[widget_type]
     stored = {"dataBinding": {"datasetId": 1, "metrics": ["count"]}}
     definition = {
@@ -247,9 +243,7 @@ def test_set_props_preserves_the_omitted_compatibility_pin(
     from superset.canvas.definition.schemas import empty_definition
     from tests.unit_tests.canvas.fixtures import FakeResolver, ops
 
-    mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
-    )
+    mocker.patch("superset.widgets.validation.unreadable_datasets", return_value=set())
     props = {"dataBinding": {"datasetId": 1, "metrics": ["count"]}}
     stored: dict[str, Any] = dict(props)
     if pin is not None:
@@ -287,9 +281,7 @@ def test_add_without_schema_version_leaves_inheritance_unset(
     from superset.canvas.definition.schemas import empty_definition
     from tests.unit_tests.canvas.fixtures import FakeResolver, ops
 
-    mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
-    )
+    mocker.patch("superset.widgets.validation.unreadable_datasets", return_value=set())
     pending: dict[str, StoredWidget] = {}
     apply_operations(
         empty_definition(),

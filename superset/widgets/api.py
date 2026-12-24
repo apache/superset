@@ -25,7 +25,6 @@ from flask_appbuilder.hooks import before_request
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from marshmallow import ValidationError
 
-from superset import is_feature_enabled
 from superset.commands.widget.create import CreateWidgetCommand
 from superset.commands.widget.delete import DeleteWidgetCommand
 from superset.commands.widget.exceptions import (
@@ -53,6 +52,7 @@ from superset.widgets.filters import (
     WidgetEditableFilter,
     WidgetFilter,
 )
+from superset.widgets.flags import widgets_enabled
 from superset.widgets.models import Widget
 from superset.widgets.schemas import (
     openapi_spec_methods_override,
@@ -184,8 +184,8 @@ class WidgetRestApi(BaseSupersetModelRestApi):
     openapi_spec_methods = openapi_spec_methods_override
 
     @before_request
-    def ensure_canvas_enabled(self) -> Optional[Response]:
-        if not is_feature_enabled("CANVAS"):
+    def ensure_widgets_enabled(self) -> Optional[Response]:
+        if not widgets_enabled():
             return self.response_404()
         return None
 

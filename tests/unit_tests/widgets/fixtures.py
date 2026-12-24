@@ -68,7 +68,11 @@ def make_user(tables: Session) -> MakeUser:
 
 @pytest.fixture
 def make_widget(tables: Session) -> MakeWidget:
-    """Create a saved widget with the given editors and viewers."""
+    """
+    Create a saved widget with the given editors and viewers: a metric tile
+    unless ``widget_type`` says otherwise, since a saved widget can't be of a
+    structural type such as markdown.
+    """
 
     def _make_widget(
         name: str,
@@ -77,9 +81,12 @@ def make_widget(tables: Session) -> MakeWidget:
         **attributes: Any,
     ) -> Widget:
         widget = Widget(
-            widget_type=attributes.pop("widget_type", "markdown"),
+            widget_type=attributes.pop("widget_type", "metric-tile"),
             name=name,
-            props=attributes.pop("props", {"content": name}),
+            props=attributes.pop(
+                "props",
+                {"dataBinding": {"datasetId": 1, "metrics": ["count"]}, "label": name},
+            ),
             editors=editors or [],
             viewers=viewers or [],
             **attributes,

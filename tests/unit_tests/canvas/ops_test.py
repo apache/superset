@@ -1189,7 +1189,7 @@ def _apply_bound(
 
 def test_binding_a_dataset_the_user_cannot_read_is_refused(mocker: Any) -> None:
     mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets",
+        "superset.widgets.validation.unreadable_datasets",
         side_effect=lambda ids: set(ids),
     )
     binding = {"dataBinding": {"datasetId": 9}}
@@ -1206,10 +1206,10 @@ def test_binding_a_semantic_view_the_user_cannot_read_is_refused(
     mocker: Any,
 ) -> None:
     datasets = mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
+        "superset.widgets.validation.unreadable_datasets", return_value=set()
     )
     mocker.patch(
-        "superset.canvas.definition.ops.unreadable_semantic_views",
+        "superset.widgets.validation.unreadable_semantic_views",
         side_effect=lambda ids: set(ids),
     )
     binding = {"dataBinding": {"semanticViewId": 9}}
@@ -1224,7 +1224,7 @@ def test_binding_a_semantic_view_the_user_cannot_read_is_refused(
 def test_every_semantic_view_is_unreadable_while_semantic_layers_are_off(
     mocker: Any,
 ) -> None:
-    from superset.canvas.definition.ops import unreadable_semantic_views
+    from superset.widgets.validation import unreadable_semantic_views
 
     mocker.patch(
         "superset.semantic_layers.access.is_semantic_layers_enabled",
@@ -1238,7 +1238,7 @@ def test_editing_a_widget_bound_by_someone_else_needs_no_dataset_access(
     mocker: Any,
 ) -> None:
     unreadable = mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets",
+        "superset.widgets.validation.unreadable_datasets",
         side_effect=lambda ids: set(ids),
     )
     bound = {"title": "a", "dataBinding": {"datasetId": 9}}
@@ -1261,7 +1261,7 @@ def test_editing_a_widget_bound_by_someone_else_needs_no_dataset_access(
 
 def test_changing_the_query_of_a_binding_needs_dataset_access(mocker: Any) -> None:
     mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets",
+        "superset.widgets.validation.unreadable_datasets",
         side_effect=lambda ids: set(ids),
     )
     bound = {"dataBinding": {"datasetId": 9, "metrics": ["count"]}}
@@ -1283,7 +1283,7 @@ def test_rewriting_the_template_of_a_bound_widget_needs_dataset_access(
     mocker: Any,
 ) -> None:
     mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets",
+        "superset.widgets.validation.unreadable_datasets",
         side_effect=lambda ids: set(ids),
     )
     bound = {"count": 1, "dataBinding": {"datasetId": 9}}

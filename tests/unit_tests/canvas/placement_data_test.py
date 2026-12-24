@@ -1310,7 +1310,7 @@ def test_cached_placement_keeps_metadata_without_extraction_sql(
             extraction_statements.append(statements)
 
     mocker.patch(
-        "superset.canvas.data.bound_field_metadata", side_effect=counted_metadata
+        "superset.widgets.data.bound_field_metadata", side_effect=counted_metadata
     )
     first = client.post(endpoint, json={})
     assert first.status_code == 200

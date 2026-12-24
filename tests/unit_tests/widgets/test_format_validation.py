@@ -229,7 +229,7 @@ def test_legacy_invalid_inline_formats_only_validate_changed_content(
     from superset.canvas.definition.ops import OperationError
 
     for check in ("unreadable_datasets", "unreadable_semantic_views"):
-        mocker.patch(f"superset.canvas.definition.ops.{check}", return_value=set())
+        mocker.patch(f"superset.widgets.validation.{check}", return_value=set())
     doc = empty_definition()
     doc["root"]["children"] = ["note"]
     props = {
@@ -284,9 +284,7 @@ def test_echarts_operations_refuse_formats_without_mutating_the_canvas(
     """Both content-widget write paths retain the nested formatter error path."""
     from superset.canvas.definition.ops import OperationError
 
-    mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
-    )
+    mocker.patch("superset.widgets.validation.unreadable_datasets", return_value=set())
     doc = empty_definition()
     doc["root"]["children"] = ["chart"]
     doc["nodes"]["chart"] = {"widgetId": "echarts-1", "layout": {}}
@@ -546,9 +544,7 @@ def test_a_saved_widget_placed_and_edited_together_keeps_its_saved_formats(
     saved widget renamed in the same operations keeps its legacy formats."""
     from superset.canvas.definition.ops import OperationError
 
-    mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
-    )
+    mocker.patch("superset.widgets.validation.unreadable_datasets", return_value=set())
     resolver = FakeResolver()
     resolver.props["echarts-1"] = chart_props('{{formatDate value "MMM YYYY"}}')
     place = {"op": "add", "id": "chart", "widgetId": "echarts-1"}
@@ -576,9 +572,7 @@ def test_an_edit_through_a_removed_placement_is_still_checked(
 ) -> None:
     """The widget an edit changed is saved even when the same operations remove
     the placement it was edited through, so its formats are checked anyway."""
-    mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
-    )
+    mocker.patch("superset.widgets.validation.unreadable_datasets", return_value=set())
     doc = empty_definition()
     doc["root"]["children"] = ["chart"]
     doc["nodes"]["chart"] = {"widgetId": "echarts-1", "layout": {}}

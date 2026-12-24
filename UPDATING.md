@@ -225,6 +225,19 @@ assists people when migrating to a new version.
   database, catalog and schema, so a physical dataset cannot be registered
   while the same-named virtual one exists), register a physical dataset for the
   table, and grant the role `datasource_access` on it.
+- The widget type API (`/api/v1/widgets/types` and `/api/v1/widgets/type/<widget_type>/…`)
+  is governed by the `Widget` permission, as the widget API is, instead of `Chart`: a
+  role reads it with `can_read` on `Widget`. So are the MCP tools `list_widget_types`
+  and `get_widget_control_schema`, instead of `Canvas`. Saved widgets, their APIs and
+  their MCP tools can also be turned on without Canvas, through the new `WIDGETS`
+  feature flag; `CANVAS` still turns them on. With `WIDGETS` alone, no route or MCP
+  tool runs a saved widget's query: the ones that do are Canvas's.
+- The widget API (`POST /api/v1/widget/` and `PUT /api/v1/widget/<uuid>`) refuses
+  structural widget types with a 422 naming the type: `markdown`, `group`, `tabs`,
+  `tab`, `filter.bar`, and any extension type whose `behavior.structural` is set. A
+  canvas stores those on their placement, not as saved widgets. A saved widget of
+  such a type can still be read and deleted through the API, but not changed or
+  re-shared there, and `WidgetDAO.editable_widget_ids` leaves it out.
 - Embedded guest chart-data requests that do not resolve to a saved chart
   (native filter values, Drill By, Drill to Detail and the layer charts of a
   deck.gl Multiple Layers chart) now have `extras.where` / `extras.having`

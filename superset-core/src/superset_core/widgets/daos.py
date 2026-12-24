@@ -25,6 +25,9 @@ Usage:
     from superset_core.widgets.daos import WidgetDAO
 """
 
+from abc import abstractmethod
+from collections.abc import Iterable
+
 from superset_core.common.daos import BaseDAO
 from superset_core.widgets.models import WidgetModel
 
@@ -44,3 +47,21 @@ class WidgetDAO(BaseDAO[WidgetModel]):
     base_filter = None
     id_column_name = "id"
     uuid_column_name = "uuid"
+
+    @classmethod
+    @abstractmethod
+    def editable_widget_ids(cls, widget_ids: Iterable[str]) -> set[str]:
+        """
+        Those of the saved widgets ``widget_ids`` (UUIDs) the current user may
+        change through the widget API. That takes all three of: the widget API
+        is on (the ``WIDGETS`` or ``CANVAS`` feature flag), the user's role has
+        ``can_write`` on ``Widget``, and the user is an editor of the widget,
+        as an admin or through their user, roles or groups. Embedded guests
+        change none, and ids that name no widget are left out, as are widgets
+        of a structural type, which the widget API doesn't change.
+
+        A canvas decides this for the widgets it places from editorship and
+        its own ``Canvas`` permission instead, through
+        ``superset_core.canvas.placements.editable_widgets``.
+        """
+        ...

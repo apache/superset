@@ -24,9 +24,9 @@ from typing import Any, Dict, List
 
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
-from superset.canvas.definition.schemas import DEFINITION_VERSION
 from superset.mcp_service.widgets.schemas import WidgetControlSchemaResponse
 from superset.mcp_service.widgets.utils import (
+    canvas_definition_version,
     resolve_widget,
     unknown_widget_type_error,
 )
@@ -69,7 +69,7 @@ def _get_widget_control_schema_impl(
 
 @tool(
     tags=["discovery"],
-    class_permission_name="Canvas",
+    class_permission_name="Widget",
     annotations=ToolAnnotations(
         title="Get widget control schema",
         readOnlyHint=True,
@@ -89,9 +89,9 @@ def get_widget_control_schema(
     ``schemaVersion`` with draft ``add``/``set_props`` so older props can migrate.
 
     Returns ``widget_type``, current props ``schema_version`` and Canvas
-    ``definition_version`` alongside the schema. For ``filter.select`` and
-    ``filter.time_range``, discover dataset and column choices separately;
-    this tool never enumerates them.
+    ``definition_version`` (unset without Canvas) alongside the schema. For
+    ``filter.select`` and ``filter.time_range``, discover dataset and column
+    choices separately; this tool never enumerates them.
     Compare returned versions to detect a stale cache. Omitting the version
     when submitting props treats them as the server's current version.
 
@@ -129,7 +129,7 @@ def get_widget_control_schema(
     widget = resolve_widget(widget_type)
     metadata = {
         "widget_type": widget_type,
-        "definition_version": DEFINITION_VERSION,
+        "definition_version": canvas_definition_version(),
         "schema_version": widget.schema_version if widget is not None else None,
     }
     if "error" in result or "subtrees" in result:

@@ -50,7 +50,6 @@ from superset_core.canvas import StoredWidget
 
 from superset import security_manager
 from superset.canvas.definition.ops import (
-    current_props,
     FieldGroup,
     named_touches,
     overlapping,
@@ -89,6 +88,7 @@ from superset.extensions import cache_manager
 from superset.models.canvas import Canvas
 from superset.utils import json
 from superset.utils.core import get_user_id
+from superset.widgets.validation import current_props
 
 KEY_PREFIX = "canvas_draft:"
 # Points at the principal's open draft of a canvas, so starting a draft can

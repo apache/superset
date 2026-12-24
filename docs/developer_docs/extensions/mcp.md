@@ -39,19 +39,22 @@ a replacement config.
 
 ## Progressive Canvas discovery
 
-With the `CANVAS` feature enabled, `list_widget_types` and
-`get_widget_control_schema` require `can_read` on `Canvas`. Chart read permission
-alone does not grant access to these tools.
+With the `WIDGETS` or `CANVAS` feature enabled, `list_widget_types` and
+`get_widget_control_schema` require `can_read` on `Widget`. Chart read permission
+alone does not grant access to these tools. With `WIDGETS` alone, no tool runs a
+saved widget's query: `preview_widget` and `get_canvas_data` are Canvas tools.
 
-Start with `list_widget_types`: its `definition_version` identifies the Canvas
-document format, and each entry's `schema_version` identifies the current props
-schema available for authoring. These are separate contracts; older props that
-can be migrated are not advertised as historical authoring schemas.
+Start with `list_widget_types`: each entry's `schema_version` identifies the
+current props schema available for authoring. While Canvas is on, the response's
+`definition_version` identifies the Canvas document format and each entry's
+`canvas` says how the type nests and filters on a canvas; with `WIDGETS` alone
+both are unset. These are separate contracts; older props that can be migrated
+are not advertised as historical authoring schemas.
 
 Request `get_widget_control_schema` for a selected type. Its response identifies
-the `widget_type`, `schema_version` and `definition_version` alongside the minimal
-root or requested `paths`. Expand optional branches only when needed. Unknown
-types return a structured error and a null `schema_version`.
+the `widget_type`, `schema_version` and, while Canvas is on, `definition_version`
+alongside the minimal root or requested `paths`. Expand optional branches only
+when needed. Unknown types return a structured error and a null `schema_version`.
 
 Cache schemas by widget type and `schema_version`. Refresh discovery before
 using a cached schema to author props; compare the returned version and refetch

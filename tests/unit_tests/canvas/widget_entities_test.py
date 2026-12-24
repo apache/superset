@@ -409,7 +409,7 @@ def test_a_draft_commit_doesnt_ask_again_for_the_datasets_its_widgets_bind(
     from tests.unit_tests.canvas.ops_test import _bound_widget_types
 
     unreadable = mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
+        "superset.widgets.validation.unreadable_datasets", return_value=set()
     )
     bound = {"dataBinding": {"datasetId": 9}}
     # A context manager, so the swap is undone before the fixture's own one.
@@ -1305,7 +1305,7 @@ def test_legacy_formats_survive_rename_unrelated_edits_and_draft_publish(
 
     with patch.dict(registry, {"echarts": Echarts, "markdown": Markdown}):
         mocker.patch(
-            "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
+            "superset.widgets.validation.unreadable_datasets", return_value=set()
         )
         props: dict[str, Any] = (
             {
@@ -1346,7 +1346,8 @@ def test_legacy_formats_survive_rename_unrelated_edits_and_draft_publish(
         response = client.put(
             f"/api/v1/widget/{widget_id}", json={"name": "REST rename"}
         )
-        assert response.status_code == 200
+        # The widget API changes no saved widget of a structural type.
+        assert response.status_code == (422 if widget_type == "markdown" else 200)
         apply_ops(
             canvas.revision, {"op": "rename", "id": "legacy", "name": "Canvas rename"}
         )
@@ -1422,9 +1423,7 @@ def test_draft_commit_preserves_saved_metric_compatibility(
     from superset.widgets.builtin import MetricTile
     from superset.widgets.registry import registry as widget_registry
 
-    mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
-    )
+    mocker.patch("superset.widgets.validation.unreadable_datasets", return_value=set())
     props = {"dataBinding": {"datasetId": 1, "metrics": ["count"]}}
     with patch.dict(widget_registry, {"metric-tile": MetricTile}):
         apply_ops(
@@ -1465,9 +1464,7 @@ def test_commit_upgrades_pending_legacy_metric_props(
     from superset.widgets.builtin import MetricTile
     from superset.widgets.registry import registry as widget_registry
 
-    mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
-    )
+    mocker.patch("superset.widgets.validation.unreadable_datasets", return_value=set())
     props = {"dataBinding": {"datasetId": 1, "metrics": ["count"]}}
     with patch.dict(widget_registry, {"metric-tile": MetricTile}):
         apply_ops(

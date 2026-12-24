@@ -32,7 +32,7 @@ from pydantic import (
 )
 
 from superset.canvas.definition.schemas import DraftOperationsRequest, Operation
-from superset.canvas.field_metadata import FieldMetadata
+from superset.widgets.field_metadata import FieldMetadata
 
 
 def _keep_raw_ops(value: Any) -> Any:

@@ -56,6 +56,7 @@ class WidgetBehavior:
     bounds_filter_scope: bool = True
     # Part of the canvas's own structure (a container or text): stored on its
     # placement. Every other widget is its own entity, placed by reference.
+    # The widget API refuses to save or change a widget of a structural type.
     structural: bool = False
 
     # Sets runtime filters for the widgets in its scope.

@@ -24,9 +24,8 @@ from typing import Any, Dict, List
 
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
-from superset.canvas.definition.schemas import DEFINITION_VERSION
 from superset.mcp_service.widgets.schemas import ListWidgetTypesResponse
-from superset.mcp_service.widgets.utils import registry
+from superset.mcp_service.widgets.utils import canvas_definition_version, registry
 
 logger = logging.getLogger(__name__)
 
@@ -58,8 +57,9 @@ def _required_props(cls: Any) -> List[str] | None:
     return schema.get("required") or None
 
 
-def _list_widget_types_impl() -> List[Dict[str, Any]]:
-    """Pure logic: the registered schema-driven widget types."""
+def _list_widget_types_impl(canvas: bool = True) -> List[Dict[str, Any]]:
+    """Pure logic: the registered schema-driven widget types, with how each
+    takes part in a canvas unless ``canvas`` is off."""
     return [
         {
             "id": cls.widget_type,
@@ -67,7 +67,7 @@ def _list_widget_types_impl() -> List[Dict[str, Any]]:
             "description": cls.description,
             "schema_version": cls.schema_version,
             "requiredProps": _required_props(cls),
-            "canvas": _canvas_facts(cls) or None,
+            "canvas": (_canvas_facts(cls) or None) if canvas else None,
         }
         for cls in registry.values()
     ]
@@ -75,7 +75,7 @@ def _list_widget_types_impl() -> List[Dict[str, Any]]:
 
 @tool(
     tags=["discovery"],
-    class_permission_name="Canvas",
+    class_permission_name="Widget",
     annotations=ToolAnnotations(
         title="List dashboard widget types",
         readOnlyHint=True,
@@ -87,25 +87,29 @@ def list_widget_types() -> ListWidgetTypesResponse:
     """List the Dashboard V2 widget types that have a schema-driven control
     panel.
 
-    ``definition_version`` identifies the current Canvas document format;
-    each type's ``schema_version`` identifies its current props schema. These
-    are authoring versions, not a list of older props the server can migrate.
+    ``definition_version`` identifies the current Canvas document format, and
+    is unset without Canvas; each type's ``schema_version`` identifies its
+    current props schema. These are authoring versions, not a list of older
+    props the server can migrate.
 
     This is the entry point for progressive disclosure: pick a type's ``id``,
     then call ``get_widget_control_schema`` for its minimum-viable control schema
     (call it again with ``paths`` to drill into optional/nested branches).
     Returns each type's id, human name, description, the props it can't do
-    without (``requiredProps``) and, under ``canvas``, how it nests and
-    filters: containers list ``acceptedChildren`` and, when they lay children
-    out on a grid, its ``gridColumns``; a type that must sit inside another
-    lists ``allowedParents``, filters are ``filter``, widgets that filters
-    narrow are ``filterable``, and ``defaultSize`` is ``[columns, rows]`` in
-    the parent's grid. ``structural`` types (containers, text) live in the
-    canvas; adding any other type creates a saved widget.
+    without (``requiredProps``) and, under ``canvas`` (unset without Canvas),
+    how it nests and filters: containers list ``acceptedChildren`` and, when
+    they lay children out on a grid, its ``gridColumns``; a type that must sit
+    inside another lists ``allowedParents``, filters are ``filter``, widgets
+    that filters narrow are ``filterable``, and ``defaultSize`` is
+    ``[columns, rows]`` in the parent's grid. ``structural`` types (containers,
+    text) live in the canvas; adding any other type creates a saved widget.
     """
+    definition_version = canvas_definition_version()
     return ListWidgetTypesResponse.model_validate(
         {
-            "definition_version": DEFINITION_VERSION,
-            "widget_types": _list_widget_types_impl(),
+            "definition_version": definition_version,
+            "widget_types": _list_widget_types_impl(
+                canvas=definition_version is not None
+            ),
         }
     )

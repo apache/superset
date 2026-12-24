@@ -775,9 +775,48 @@ def test_task_tools_removed_when_global_task_framework_disabled(
     assert "get_task_info" in removed
 
 
-def test_canvas_tools_removed_when_canvas_disabled(gtf_ffm: MagicMock) -> None:
-    """Canvas and widget tools follow the CANVAS flag, like their APIs."""
-    gtf_ffm.is_feature_enabled.side_effect = lambda flag: flag != "CANVAS"
+CANVAS_ONLY_TOOLS = {
+    "list_canvases",
+    "get_canvas",
+    "create_canvas",
+    "update_canvas",
+    "create_canvas_draft",
+    "get_canvas_draft",
+    "apply_canvas_draft_ops",
+    "commit_canvas_draft",
+    "delete_canvas_draft",
+    "preview_widget",
+    "get_canvas_data",
+}
+WIDGET_TOOL_NAMES = {
+    "list_widget_types",
+    "get_widget_control_schema",
+    "list_widgets",
+    "get_widget_info",
+}
+
+
+@pytest.mark.parametrize(
+    ("enabled_flags", "removed_tools", "kept_tools"),
+    [
+        (set(), CANVAS_ONLY_TOOLS | WIDGET_TOOL_NAMES, set()),
+        ({"WIDGETS"}, CANVAS_ONLY_TOOLS, WIDGET_TOOL_NAMES),
+        ({"CANVAS"}, set(), CANVAS_ONLY_TOOLS | WIDGET_TOOL_NAMES),
+        ({"WIDGETS", "CANVAS"}, set(), CANVAS_ONLY_TOOLS | WIDGET_TOOL_NAMES),
+    ],
+    ids=["neither", "widgets-only", "canvas-only", "both"],
+)
+def test_canvas_and_widget_tools_follow_their_flags(
+    gtf_ffm: MagicMock,
+    enabled_flags: set[str],
+    removed_tools: set[str],
+    kept_tools: set[str],
+) -> None:
+    """Widget tools follow WIDGETS or CANVAS, Canvas tools CANVAS alone, as
+    their APIs do."""
+    gtf_ffm.is_feature_enabled.side_effect = lambda flag: (
+        flag in enabled_flags or flag not in {"WIDGETS", "CANVAS"}
+    )
 
     flask_app = _make_flask_app_mock(set())
 
@@ -788,23 +827,8 @@ def test_canvas_tools_removed_when_canvas_disabled(gtf_ffm: MagicMock) -> None:
         init_fastmcp_server()
 
     removed = {call.args[0] for call in mock_remove.call_args_list}
-    assert {
-        "list_canvases",
-        "get_canvas",
-        "create_canvas",
-        "update_canvas",
-        "create_canvas_draft",
-        "get_canvas_draft",
-        "apply_canvas_draft_ops",
-        "commit_canvas_draft",
-        "delete_canvas_draft",
-        "preview_widget",
-        "get_canvas_data",
-        "list_widget_types",
-        "get_widget_control_schema",
-        "list_widgets",
-        "get_widget_info",
-    } <= removed
+    assert removed_tools <= removed
+    assert not kept_tools & removed
     assert "list_tasks" not in removed
 
 
