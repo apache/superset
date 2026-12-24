@@ -293,3 +293,11 @@ def test_or_branch_rejects_non_finite_floats(bad_float: float):
     parser = RisonFilterParser()
     assert parser._handle_or_operator([{"sales": {"gt": bad_float}}]) == []
     assert parser._handle_or_operator([{"sales": bad_float}]) == []
+
+
+def test_or_branch_accepts_finite_floats():
+    parser = RisonFilterParser()
+    result = parser.parse("(OR:!((sales:(gt:12.5)),(score:3.5)))")
+
+    assert len(result) == 1
+    assert result[0]["sqlExpression"] == "(sales > 12.5 OR score = 3.5)"
