@@ -2000,8 +2000,8 @@ are formats with a time of day.
 ### Dataset time zones in SQL (opt-in)
 
 With the `DATASET_TIMEZONE_SQL_BUCKETING` feature flag (off by default), charts
-on PostgreSQL group by periods of the dataset's time zone instead of UTC.
-`DATASET_TIMEZONE_DEFAULT` sets a time zone for datasets without their own.
+on PostgreSQL and Impala group by periods of the dataset's time zone instead of
+UTC. `DATASET_TIMEZONE_DEFAULT` sets a time zone for datasets without their own.
 Enabling the flag changes the results of charts, alerts and reports on datasets
 with a time zone, and charts with a time grain fail on databases that do not
 support it. See the
@@ -2065,7 +2065,7 @@ With the feature flag on:
 - Time filters, in Explore and on dashboards, name the time zone of the dataset and show
   the range on its clock. A dashboard filter that covers datasets in different time
   zones names none.
-- Only PostgreSQL can group in a time zone. On other databases charts with a time grain
+- Only PostgreSQL and Impala can group in a time zone. On others charts with a time grain
   fail for a dataset that has its own time zone, unless it is UTC, and
   `DATASET_TIMEZONE_DEFAULT` has no effect, unless it is UTC.
 - With a time grain of an hour or less, and a time range that includes a day on which

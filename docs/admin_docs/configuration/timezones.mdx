@@ -82,6 +82,7 @@ When a time zone is in effect:
 Superset groups by a dataset time zone on these databases:
 
 - PostgreSQL
+- Impala
 
 On any other database, including databases compatible with PostgreSQL such as Redshift or CockroachDB, a chart
 with a time grain fails with an error if the dataset has its own time zone, instead of silently grouping by UTC
@@ -127,6 +128,27 @@ With a time grain of an hour or less:
 
 A chart without a time range counts as one that includes such a day, if the time zone has put its clocks back since
 2000.
+
+#### Impala
+
+Set Impala's `TIMEZONE` query option to `UTC`, for example with `--default_query_options=timezone=UTC` on the
+coordinators. Its default is the system time zone of the coordinator. If it is anything else, Impala converts some
+timestamps on its own while it reads them, and Superset then converts them a second time:
+
+- Parquet timestamps stored as UTC-normalized `INT64`.
+- Parquet timestamps written by Hive, if `CONVERT_LEGACY_HIVE_PARQUET_UTC_TIMESTAMPS` is on.
+- Epoch numbers, if `USE_LOCAL_TZ_FOR_UNIX_TIMESTAMP_CONVERSIONS` is on.
+- Kudu timestamps, if `CONVERT_KUDU_UTC_TIMESTAMPS` is on.
+
+Text columns must hold an ISO format such as `2024-07-01 12:00:00`, because Impala reads any other format as `NULL`.
+
+Impala does not fail on a time zone it does not know. It logs a warning and leaves the timestamp in UTC, so charts
+silently group by UTC days. Check each time zone you use before you rely on it:
+
+```sql
+SELECT from_utc_timestamp('2024-07-01 12:00:00', 'Asia/Tokyo');
+-- 2024-07-01 21:00:00 if Impala knows the zone, 2024-07-01 12:00:00 if it does not
+```
 
 ### Before you enable it
 

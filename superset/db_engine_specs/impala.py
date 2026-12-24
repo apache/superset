@@ -25,12 +25,15 @@ from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, Optional, TYPE_CHECKING
 from weakref import WeakKeyDictionary
+from zoneinfo import ZoneInfo
 
 from flask import current_app as app
+from flask_babel import gettext as __
 from sqlalchemy import text, types
 from sqlalchemy.engine import Engine
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.exc import InvalidRequestError
+from sqlalchemy.sql.expression import ColumnClause
 
 from superset import db
 from superset.constants import QUERY_EARLY_CANCEL_KEY, TimeGrain
@@ -38,8 +41,9 @@ from superset.db_engine_specs.base import (
     BaseEngineSpec,
     DatabaseCategory,
     TIME_LIMIT_EXCEPTIONS,
+    TimestampExpression,
 )
-from superset.exceptions import QueryStoppedException
+from superset.exceptions import QueryObjectValidationError, QueryStoppedException
 from superset.models.sql_lab import Query
 from superset.utils.core import QueryStatus
 from superset.utils.hive import (
@@ -50,6 +54,7 @@ from superset.utils.hive import (
     ThriftClientGuard,
 )
 from superset.utils.network import get_ssrf_safe_requester, is_safe_host
+from superset.utils.temporal_semantics import zone_needs_no_conversion, zone_sql_literal
 
 if TYPE_CHECKING:
     from superset.models.core import Database
@@ -83,6 +88,8 @@ class ImpalaEngineSpec(BaseEngineSpec):
     # Impala tables are laid out as partition directories, so mirroring a filter
     # onto the partition column lets the engine prune them.
     supports_partition_filter_mapping = True
+    supports_timezone_bucketing = True
+    supports_timezone_instants = True
 
     metadata = {
         "description": (
@@ -112,11 +119,101 @@ class ImpalaEngineSpec(BaseEngineSpec):
         TimeGrain.YEAR: "TRUNC({col}, 'YYYY')",
     }
 
+    #: Grains truncated on the wall clock of a zone. Any other grain, such as one a
+    #: deployment adds, is refused.
+    _timezone_grains = frozenset(
+        {
+            TimeGrain.MINUTE,
+            TimeGrain.HOUR,
+            TimeGrain.DAY,
+            TimeGrain.WEEK,
+            TimeGrain.MONTH,
+            TimeGrain.QUARTER,
+            TimeGrain.YEAR,
+        }
+    )
+
+    @classmethod
+    def get_timezone_timestamp_expr(
+        cls,
+        col: ColumnClause,
+        pdf: str | None,
+        time_grain: str | None,
+        zone: ZoneInfo | str,
+    ) -> TimestampExpression:
+        """
+        Bucket in ``zone``. See ``BaseEngineSpec.get_timezone_timestamp_expr``.
+
+        Impala has no zone-aware column type, so stored values are naive UTC and
+        need no conversion in UTC.
+        """
+        if not time_grain or cls.has_no_time_of_day(col, pdf):
+            return cls.get_timestamp_expr(col, pdf, time_grain)
+        if zone_needs_no_conversion(str(zone)):
+            return cls.get_timestamp_expr(col, pdf, time_grain)
+
+        source, _ = cls.get_timezone_bucketing_source(col, pdf)
+        expr = cls._timezone_grain_sql(source, time_grain, zone)
+        return TimestampExpression(expr, col, type_=types.DateTime())
+
+    @classmethod
+    def _timezone_grain_sql(
+        cls, col: str, time_grain: str, zone: ZoneInfo | str
+    ) -> str:
+        """
+        The SQL that buckets ``col``, a naive UTC template, by ``time_grain``.
+
+        :raises ValueError: the zone is not a known IANA zone
+        :raises QueryObjectValidationError: the grain has no expression in a time zone
+        """
+        literal = zone_sql_literal(zone)
+        template = cls.get_time_grain_expressions().get(time_grain)
+        if not template or time_grain not in cls._timezone_grains:
+            raise QueryObjectValidationError(
+                __(
+                    "Time grain %(grain)s cannot be used with the time zone of the "
+                    "dataset on this database.",
+                    grain=time_grain,
+                )
+            )
+        return template.replace("{col}", f"FROM_UTC_TIMESTAMP({col}, {literal})")
+
+    @classmethod
+    def get_timezone_instant_expr(
+        cls,
+        col: ColumnClause,
+        pdf: str | None,
+        time_grain: str,
+        zone: ZoneInfo | str,
+    ) -> TimestampExpression:
+        """
+        The start of the bucket. See ``BaseEngineSpec.get_timezone_instant_expr``.
+
+        That is the bucket on the wall clock, less the UTC offset of the row::
+
+            bucket - (wall - instant)
+        """
+        source, _ = cls.get_timezone_bucketing_source(col, pdf)
+        bucket = cls._timezone_grain_sql(source, time_grain, zone)
+        wall = f"FROM_UTC_TIMESTAMP({source}, {zone_sql_literal(zone)})"
+        offset = f"UNIX_TIMESTAMP({wall}) - UNIX_TIMESTAMP({source})"
+        expr = f"SECONDS_SUB({bucket}, {offset})"
+        return TimestampExpression(expr, col, type_=types.DateTime())
+
     has_query_id_before_execute = False
 
     @classmethod
     def epoch_to_dttm(cls) -> str:
         return "from_unixtime({col})"
+
+    @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # ``from_unixtime`` takes whole seconds only, and ``/`` returns a DOUBLE.
+        return "unix_micros_to_utc_timestamp(({col}) * 1000)"
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        return "unix_micros_to_utc_timestamp({col})"
 
     @classmethod
     def convert_dttm(
