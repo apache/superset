@@ -1533,3 +1533,23 @@ def test_single_field_truncation_has_no_repeat_call(tool: str) -> None:
         "tool": tool,
         "arguments": request,
     }
+
+
+def test_size_cut_marks_only_shortened_chart_results() -> None:
+    """The chart aggregates cuts without changing complete sibling results."""
+    result, cut, _ = truncate_query_result(
+        {
+            "data": [],
+            "truncated": False,
+            "query_results": [
+                {"data": [{"value": "x" * 10000}], "truncated": False},
+                {"data": [], "truncated": False},
+            ],
+        },
+        1000,
+        tool_name="get_chart_data",
+    )
+    assert cut
+    assert isinstance(result, dict)
+    assert result["truncated"] is True
+    assert [item["truncated"] for item in result["query_results"]] == [True, False]

@@ -144,14 +144,18 @@ async def test_oversized_dataset_reports_counts_and_continuations() -> None:
         "continuation": {
             "tool": "get_dataset_info",
             "arguments": {
-                "identifier": 7,
-                "discovery": {"section": "columns", "page": 1, "page_size": 100},
+                "request": {
+                    "identifier": 7,
+                    "discovery": {"section": "columns", "page": 1, "page_size": 100},
+                }
             },
         },
     }
     if data["metrics_truncated"]:
         assert lists["metrics"]["total"] == METRICS
-        assert lists["metrics"]["continuation"]["arguments"]["discovery"] == {
+        assert lists["metrics"]["continuation"]["arguments"]["request"][
+            "discovery"
+        ] == {
             "section": "metrics",
             "page": 1,
             "page_size": 100,

@@ -701,12 +701,13 @@ def describe_truncated_lists(
             continue
         if len(kept) >= len(value):
             continue
+        continuation = _list_continuation(tool_name, field, len(kept), original, params)
+        if continuation is not None:
+            continuation["arguments"] = {"request": continuation["arguments"]}
         report[field] = {
             "returned": len(kept),
             "total": len(value),
-            "continuation": _list_continuation(
-                tool_name, field, len(kept), original, params
-            ),
+            "continuation": continuation,
         }
     return report
 
@@ -1439,19 +1440,26 @@ def _truncate_chart_query_results(
 
     original_count = sum(len(rows) for rows in originals[1:])
     counted_results = [data, *results_with_data]
-    original_counts = [
-        {"row_count": result["row_count"]} if "row_count" in result else {}
+    metadata_keys = ("row_count", "truncated")
+    original_metadata = [
+        {key: result[key] for key in metadata_keys if key in result}
         for result in counted_results
     ]
 
     def apply_cap(cap: int) -> int:
         """Update rows and their exact response-wide truncation metadata."""
-        for rows, original in zip(row_lists, originals, strict=False):
+        kept_count = sum(min(cap, len(rows)) for rows in originals[1:])
+        for result, rows, original, metadata in zip(
+            counted_results, row_lists, originals, original_metadata, strict=True
+        ):
             rows[:] = original[:cap]
-        kept_count = sum(len(rows) for rows in row_lists[1:])
-        data["row_count"] = len(row_lists[0])
-        for result in results_with_data:
-            result["row_count"] = len(result["data"])
+            result["row_count"] = len(rows)
+            if "truncated" in metadata:
+                result["truncated"] = (
+                    len(rows) < len(original)
+                    or (result is data and kept_count < original_count)
+                    or metadata["truncated"]
+                )
         data["_response_truncated"] = True
         data["_truncation_notes"] = [
             f"Result truncated: {kept_count} of {original_count} rows returned "
@@ -1473,7 +1481,7 @@ def _truncate_chart_query_results(
     if kept_count >= original_count:
         del data["_response_truncated"]
         del data["_truncation_notes"]
-        for result, counts in zip(counted_results, original_counts, strict=False):
+        for result, counts in zip(counted_results, original_metadata, strict=True):
             result.pop("row_count", None)
             result.update(counts)
         return None

@@ -2271,7 +2271,9 @@ report evidence the same way `query_dataset` does:
 - When the response size guard cuts a list in an info tool,
   `_truncated_lists` names it with `returned`, `total` and a `continuation`
   tool call, or null if no narrower call is available (for example, a truncated
-  tab tree in `tabs_only` mode). `get_dataset_info` also reports `total_column_count`,
+  tab tree in `tabs_only` mode). Pass the continuation's `arguments` directly to
+  the named tool; they already include the `request` wrapper.
+  `get_dataset_info` also reports `total_column_count`,
   `total_metric_count`, `columns_truncated` and `metrics_truncated`, and
   `get_dashboard_info` reports `native_filter_count`.
 

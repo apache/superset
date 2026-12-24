@@ -146,3 +146,33 @@ async def test_no_explicit_limit_is_not_probed(app_context: None) -> None:
     assert data["truncated"] is False
     assert data["row_limit"] is None
     assert data["row_count"] == TABLE_ROWS
+
+
+@pytest.mark.parametrize("engine_cut", [False, True])
+@pytest.mark.parametrize(
+    "data",
+    [
+        pd.DataFrame({"n": [1, 2]}),
+        {"data": [{"n": 1}, {"n": 2}]},
+        b'[{"n":1},{"n":2}]',
+        b'{"data":[{"n":1},{"n":2}]}',
+    ],
+)
+def test_probe_trim_across_statement_shapes(
+    app_context: None, data: Any, engine_cut: bool
+) -> None:
+    """The extra row must never reach the caller, even after an engine cut."""
+    from superset_core.queries.types import QueryStatus
+
+    from superset.mcp_service.sql_lab.tool.execute_sql import (
+        _data_to_statement_data,
+        _resolve_row_probe,
+    )
+
+    stmt = StatementResult(
+        "SELECT n", "SELECT n", data=data, row_count=2, truncated=engine_cut
+    )
+    result = QueryResult(status=QueryStatus.SUCCESS, statements=[stmt])
+    assert _resolve_row_probe(result, 1, True) is True
+    assert stmt.row_count == 1
+    assert _data_to_statement_data(stmt.data).rows == [{"n": 1}]

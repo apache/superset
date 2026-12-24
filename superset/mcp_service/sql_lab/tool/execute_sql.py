@@ -379,21 +379,28 @@ async def _log_execution_result(
         )
 
 
+def _cached_rows(data: Any) -> list[Any]:
+    """Unwrap cached rows before probing or validating the response."""
+    if isinstance(data, bytes):
+        from superset.utils import json as json_utils
+
+        try:
+            data = json_utils.loads(data)
+        except (ValueError, UnicodeDecodeError):
+            data = []
+
+    if isinstance(data, dict):
+        data = data.get("data", [data])
+    return data if isinstance(data, list) else [data]
+
+
 def _data_to_statement_data(data: Any) -> StatementData:
     """Convert statement data (DataFrame, list, dict, bytes) to StatementData.
 
     When results come from cache, data may be a dict/list/bytes instead of
     a pandas DataFrame. This function handles all cases defensively.
     """
-    from superset.utils import json as json_utils
-
-    if isinstance(data, list):
-        rows_data = data
-    elif isinstance(data, dict):
-        rows_data = data.get("data", [data])
-        if not isinstance(rows_data, list):
-            rows_data = [rows_data]
-    elif isinstance(data, pd.DataFrame):
+    if isinstance(data, pd.DataFrame):
         rows_data = data.to_dict(orient="records")
         return StatementData(
             rows=rows_data,
@@ -401,12 +408,8 @@ def _data_to_statement_data(data: Any) -> StatementData:
                 ColumnInfo(name=col, type=str(data[col].dtype)) for col in data.columns
             ],
         )
-    elif isinstance(data, bytes):
-        try:
-            decoded = json_utils.loads(data)
-            rows_data = decoded if isinstance(decoded, list) else [decoded]
-        except (ValueError, UnicodeDecodeError):
-            rows_data = []
+    if isinstance(data, (dict, list, bytes)):
+        rows_data = _cached_rows(data)
     else:
         rows_data = [{"value": str(data)}]
 
@@ -446,17 +449,21 @@ def _resolve_row_probe(
         return False
     statement = result.statements[-1]
     data: Any = statement.data
-    if data is None or limit is None or statement.truncated:
+    if data is None or limit is None:
         return bool(statement.truncated)
-    rows = len(data) if isinstance(data, (pd.DataFrame, list)) else None
-    if rows is None:
-        return False
+    if isinstance(data, (dict, bytes)):
+        data = _cached_rows(data)
+    if not isinstance(data, (pd.DataFrame, list)):
+        return bool(statement.truncated)
+    rows = len(data)
     if probed and rows > limit:
         statement.data = (
             data.iloc[:limit] if isinstance(data, pd.DataFrame) else data[:limit]
         )
         statement.row_count = limit
         statement.truncated = True
+        return True
+    if statement.truncated:
         return True
     # The executor caps the SQL at min(probe limit, SQL_MAX_ROW). When the
     # server cap is at or below the caller's limit it absorbs the probe row.

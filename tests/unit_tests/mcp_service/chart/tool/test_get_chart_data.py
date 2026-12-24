@@ -8240,3 +8240,40 @@ def test_view_chart_bounds_leave_timezone_to_provider() -> None:
     assert response.from_dttm is not None
     assert response.timezone is None
     assert response.naive_time_bounds is None
+
+
+def test_full_page_with_more_engine_rows_is_truncated() -> None:
+    """A full page cannot erase evidence that rows were dropped."""
+    from superset.mcp_service.chart.tool.get_chart_data import _query_coverage
+
+    assert _query_coverage({"data": [{}], "rowcount": 2}, 1, []) == (2, True)
+
+
+@pytest.mark.parametrize(
+    "key,column,value",
+    [
+        ("time_grain_sqla", "__time_grain", "P1D"),
+        ("granularity_sqla", "__time_col", "ds"),
+    ],
+)
+def test_time_override_requires_engine_confirmation(
+    key: str, column: str, value: str
+) -> None:
+    """Strict filters require confirmation from every chart query."""
+    from superset.mcp_service.common.result_evidence import (
+        chart_filter_statuses,
+        strict_filter_error,
+    )
+
+    extra = {key: value}
+    applied = {"applied_filters": [{"column": column}]}
+    statuses = chart_filter_statuses(extra, [applied])
+    assert [(s.col, s.status) for s in statuses] == [(column, "applied")]
+    assert strict_filter_error(chart_filter_statuses(extra, [applied, {}]))
+
+
+def test_exclusive_end_warning_at_max_date() -> None:
+    """No representable next day exists for the suggested range."""
+    from superset.mcp_service.common.result_evidence import exclusive_end_warning
+
+    assert exclusive_end_warning("9999-12-01 : 9999-12-31") is None

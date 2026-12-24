@@ -1600,11 +1600,13 @@ async def test_layout_component_overflow_names_include_components(
     assert components["continuation"] == {
         "tool": "get_dashboard_layout",
         "arguments": {
-            "identifier": 1,
-            "include_components": True,
-            **scope,
-            "components_offset": len(data["components"]),
-            "components_limit": len(data["components"]) or 10,
+            "request": {
+                "identifier": 1,
+                "include_components": True,
+                **scope,
+                "components_offset": len(data["components"]),
+                "components_limit": len(data["components"]) or 10,
+            }
         },
     }
     charts = data["_truncated_lists"]["charts"]

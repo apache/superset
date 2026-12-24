@@ -368,6 +368,14 @@ def extra_form_data_filters(
         requested.append(
             RequestedFilter(TIME_RANGE_PSEUDO_COLUMN, "TEMPORAL_RANGE", time_range)
         )
+    requested.extend(
+        RequestedFilter(column, "==", extra_form_data[key])
+        for key, column in (
+            ("time_grain_sqla", "__time_grain"),
+            ("granularity_sqla", "__time_col"),
+        )
+        if extra_form_data.get(key)
+    )
     return requested
 
 
@@ -468,7 +476,7 @@ def exclusive_end_warning(time_range: str | None) -> str | None:
         end_day = date(*(int(part) for part in match.groups()))
     except ValueError:
         return None
-    if (end_day + timedelta(days=1)).day != 1:
+    if end_day == date.max or (end_day + timedelta(days=1)).day != 1:
         return None
     day_after = (end_day + timedelta(days=1)).isoformat()
     return (
