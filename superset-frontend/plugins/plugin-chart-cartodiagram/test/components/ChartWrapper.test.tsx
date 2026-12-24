@@ -156,3 +156,22 @@ test('passes the transformed props through when a chart has no getSizedProps', a
     height: 100,
   });
 });
+
+test('lays out a half donut again when the overlay is resized', async () => {
+  const feature = halfDonutFeature();
+  const { rerender } = renderWrapper(feature, 100, 100);
+  await waitFor(() => expect(renderedProps).toHaveBeenCalled());
+
+  rerender(
+    <ChartWrapper
+      vizType={VIZ_TYPE}
+      theme={supersetTheme}
+      locale="en"
+      width={200}
+      height={100}
+      chartConfig={feature}
+    />,
+  );
+
+  expect(lastRenderedSeries()?.center).toEqual([100, 85]);
+});
