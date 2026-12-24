@@ -83,6 +83,7 @@ def _make_metric(name: str, expression: str = "COUNT(*)") -> MagicMock:
     m.expression = expression
     m.description = None
     m.d3format = None
+    m.currency = None
     m.warning_text = None
     return m
 
@@ -1135,3 +1136,66 @@ def test_search_metric_display_name(source: str, search: str) -> None:
 def test_blank_metric_search_is_absent(text: str | None) -> None:
     """Blank search places no constraint even on absent metadata fields."""
     assert list_metrics_module._matches_search(text, "  \t ") is True
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "currency",
+    [
+        None,
+        {},
+        {"symbol": "EUR", "symbolPosition": "suffix"},
+        {"symbol": "AUTO"},
+        {"symbol": "credits"},
+    ],
+)
+async def test_external_metric_format_metadata(
+    mcp_server: FastMCP, currency: dict[str, str] | None
+) -> None:
+    """External metric discovery includes provider formats, without null noise."""
+    from superset.semantic_layers.models import MetricMetadata
+
+    view = _make_view(5)
+    view.metrics = [
+        MetricMetadata(
+            metric_name="bookings",
+            expression="COUNT(*)",
+            d3format=",.2f",
+            currency=currency,
+        )
+    ]
+    with patch.object(list_metrics_module, "SemanticViewDAO") as dao:
+        dao.find_by_id.return_value = view
+        async with Client(mcp_server) as client:
+            result = await client.call_tool("list_metrics", {"request": {"view_id": 5}})
+    data = json.loads(result.content[0].text)
+    assert data["success"] is True
+    metric = data["metrics"][0]
+    assert metric["d3format"] == ",.2f"
+    if currency:
+        assert metric["currency"]["symbol"] == currency["symbol"]
+    else:
+        assert "currency" not in metric
+
+
+@pytest.mark.asyncio
+async def test_builtin_metric_format_metadata(mcp_server: FastMCP) -> None:
+    """Saved metric discovery exposes currency without changing other metrics."""
+    dataset = _make_dataset(42)
+    dataset.metrics[1].currency = {"symbol": "USD", "symbolPosition": "prefix"}
+    dataset.metrics[1].d3format = ",.2f"
+    with patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "list_metrics", {"request": {"dataset_id": 42}}
+            )
+    data = json.loads(result.content[0].text)
+    assert data["success"] is True
+    metrics = {metric["name"]: metric for metric in data["metrics"]}
+    assert metrics["revenue"]["currency"] == {
+        "symbol": "USD",
+        "symbolPosition": "prefix",
+    }
+    assert metrics["revenue"]["d3format"] == ",.2f"
+    assert "currency" not in metrics["count"]

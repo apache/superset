@@ -947,7 +947,7 @@ class TestLoadConfigs:
         error) is the expected, user-recoverable outcome of importing a
         bundle without supplying a replacement value, not a server-side
         problem. It must be logged at DEBUG, not WARNING, so it doesn't
-        reach error-tracking (e.g. Sentry) as noise."""
+        reach error monitoring as noise."""
         from marshmallow import fields, Schema, validates_schema
         from marshmallow.exceptions import ValidationError
 
