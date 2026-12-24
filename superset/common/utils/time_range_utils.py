@@ -19,7 +19,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from functools import partial
-from typing import Any, cast
+from typing import Any, cast, TYPE_CHECKING
 
 from flask import current_app
 from flask_babel import gettext as _
@@ -40,6 +40,24 @@ from superset.utils.date_parser import (
     get_since_until,
     is_parseable_human_timedelta,
 )
+from superset.utils.temporal_semantics import TemporalSemantics
+
+if TYPE_CHECKING:
+    from zoneinfo import ZoneInfo
+
+
+def get_zone_from_datasource(datasource: object | None) -> ZoneInfo | None:
+    """
+    The zone relative dates must be evaluated in for ``datasource``, if any.
+
+    Reads ``datasource.temporal_semantics`` -- the single resolved answer -- and
+    never re-derives the zone, the deployment default or the feature flag. It is
+    ``None`` (the server clock, exactly as before) when the datasource is
+    absent, has no ``temporal_semantics`` (a semantic view, a SQL Lab query), or
+    the feature flag is off.
+    """
+    semantics = getattr(datasource, "temporal_semantics", None)
+    return semantics.zone if isinstance(semantics, TemporalSemantics) else None
 
 
 def get_time_range_normalizer(
@@ -100,10 +118,25 @@ def get_since_until_from_time_range(
     time_range: str | None = None,
     time_shift: str | None = None,
     extras: dict[str, Any] | None = None,
+    datasource: object | None = None,
+    zone: ZoneInfo | None = None,
     *,
     time_range_normalizer: Callable[[datetime, datetime], tuple[datetime, datetime]]
     | None = None,
 ) -> tuple[datetime | None, datetime | None]:
+    """
+    Evaluate ``time_range`` to concrete bounds.
+
+    :param datasource: when given, the zone is read from its
+        ``temporal_semantics`` so "today"/"now" are evaluated in the dataset's
+        zone. Ignored when ``zone`` is passed.
+    :param zone: an already-resolved zone; wins over ``datasource``.
+
+    With neither a zone nor a datasource with a zone in effect, the result is
+    exactly what it was before these parameters existed.
+    """
+    if zone is None:
+        zone = get_zone_from_datasource(datasource)
     return get_since_until(
         relative_start=(extras or {}).get(
             "relative_start", current_app.config["DEFAULT_RELATIVE_START_TIME"]
@@ -116,6 +149,7 @@ def get_since_until_from_time_range(
         instant_time_comparison_range=(extras or {}).get(
             "instant_time_comparison_range"
         ),
+        zone=zone,
         time_range_normalizer=time_range_normalizer,
     )
 
@@ -224,6 +258,8 @@ def get_since_until_from_temporal_filter(
     column: str,
     time_shift: str | None = None,
     extras: dict[str, Any] | None = None,
+    datasource: object | None = None,
+    zone: ZoneInfo | None = None,
     *,
     time_range_normalizer: Callable[[datetime, datetime], tuple[datetime, datetime]]
     | None = None,
@@ -241,6 +277,8 @@ def get_since_until_from_temporal_filter(
     :param column: The filtered column, to say which filter is at fault.
     :param time_shift: An offset to apply to the parsed range.
     :param extras: Query extras holding the relative-date anchors.
+    :param datasource: the filtered datasource, for its resolved zone.
+    :param zone: an already-resolved zone; wins over ``datasource``.
     :param time_range_normalizer: Destination column's SQL time semantics.
     :return: The parsed bounds
     :raises QueryObjectValidationError: If the range is unusable
@@ -250,6 +288,8 @@ def get_since_until_from_temporal_filter(
             time_range=time_range,
             time_shift=time_shift,
             extras=extras,
+            datasource=datasource,
+            zone=zone,
             time_range_normalizer=time_range_normalizer,
         )
     except (ValidationError, ValueError) as ex:
@@ -282,6 +322,7 @@ def get_since_until_from_query_object(
         time_range=time_range,
         time_shift=query_object.time_shift,
         extras=query_object.extras,
+        datasource=query_object.datasource,
         time_range_normalizer=get_time_range_normalizer(
             query_object.datasource,
             query_object.granularity,

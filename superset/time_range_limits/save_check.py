@@ -51,6 +51,7 @@ from superset.time_range_limits.enforcement import (
 from superset.time_range_limits.policy import (
     checked_policy,
     copy_relative_time_range,
+    datasource_now,
     date_range_failure,
     DateRangeFailure,
     editor_effective,
@@ -207,10 +208,14 @@ def _failure_fields(failure: DateRangeFailure) -> dict[str, Any]:
     }
 
 
-def _resolve(value: str) -> tuple[datetime | None, datetime | None] | None:
+def _resolve(
+    value: str, datasource: object | None = None
+) -> tuple[datetime | None, datetime | None] | None:
     try:
-        since, until = get_since_until_from_time_range(time_range=value)
-        return naive_bound(since), naive_bound(until)
+        since, until = get_since_until_from_time_range(
+            time_range=value, datasource=datasource
+        )
+        return naive_bound(since, datasource), naive_bound(until, datasource)
     except (ValueError, OverflowError, ValidationError):
         return None
 
@@ -262,7 +267,11 @@ def _check_chart(
     time_filter = (
         dashboard_time_filter(dashboard, chart) if dashboard is not None else None
     )
-    covered = _resolve(time_filter.value) if time_filter is not None else None
+    covered = (
+        _resolve(time_filter.value, chart.resolved_datasource)
+        if time_filter is not None
+        else None
+    )
     try:
         found = _first_failure(
             ranges,
@@ -666,7 +675,7 @@ def dashboard_save_check(
                 ("dataset", dataset_limits),
                 ("dashboard", proposed),
             ],
-            now,
+            datasource_now(datasource, now),
         )
         if limits is not None:
             _check_chart(chart, limits, result, dashboard)
@@ -712,7 +721,8 @@ def dataset_save_check(
     if not has_temporal_column(dataset):
         return {**result, "truncated": False}
     limits = resolve_time_range_limits(
-        [("global", levels.global_limits), ("dataset", proposed)], now
+        [("global", levels.global_limits), ("dataset", proposed)],
+        datasource_now(dataset, now),
     )
     if limits is None:
         return {**result, "truncated": False}

@@ -3607,6 +3607,10 @@ msgstr ""
 msgid "Cannot find the table (%s) metadata."
 msgstr ""
 
+#, python-format
+msgid "Cannot group by %(grain)s in the time zone %(zone)s on %(engine)s: %(message)s"
+msgstr ""
+
 msgid "Cannot have multiple credentials for the SSH Tunnel"
 msgstr ""
 
@@ -13277,6 +13281,9 @@ msgstr ""
 msgid "Remove sheet"
 msgstr ""
 
+msgid "Remove the time zone of this dataset, or set it to UTC."
+msgstr ""
+
 msgid "Remove the time_range_limits key. Set the limits in the Time range limits section."
 msgstr ""
 
@@ -17581,6 +17588,10 @@ msgstr ""
 msgid "The width of the lines as either a fixed value or variable width based on a metric."
 msgstr ""
 
+#, python-format
+msgid "The zone is the deployment default (%(setting)s). Set the time zone of this dataset to UTC to opt it out."
+msgstr ""
+
 msgid "Theme"
 msgstr ""
 
@@ -18197,6 +18208,10 @@ msgid "This database uses OAuth2 for authentication. Please click the link above
 msgstr ""
 
 msgid "This dataset has no time column, so time range limits don't apply."
+msgstr ""
+
+#, python-format
+msgid "This dataset has the time zone %(zone)s, but Superset cannot group by time in a time zone on %(engine)s. %(remedy)s"
 msgstr ""
 
 msgid "This dataset is managed externally, and can't be edited in Superset"

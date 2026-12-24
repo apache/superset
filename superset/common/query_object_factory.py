@@ -115,6 +115,7 @@ class QueryObjectFactory:  # pylint: disable=too-few-public-methods
             processed_time_range,
             time_shift,
             processed_extras,
+            datasource=datasource_model_instance,
             time_range_normalizer=get_time_range_normalizer(
                 datasource_model_instance,
                 granularity,

@@ -106,6 +106,7 @@ from superset.exceptions import (
     DatasetInvalidPermissionEvaluationException,
     QueryClauseValidationException,
     QueryObjectValidationError,
+    SupersetException,
     SupersetGenericDBErrorException,
     SupersetParseError,
     SupersetSecurityException,
@@ -167,6 +168,11 @@ from superset.utils.sqlalchemy_events import (
     DeleteListenerDeclaration,
     DeleteListenerEffect,
     register_delete_listener,
+)
+from superset.utils.temporal_semantics import (
+    CONFIG_DEFAULT_KEY,
+    TemporalSemantics,
+    ZoneSource,
 )
 
 if TYPE_CHECKING:
@@ -388,6 +394,79 @@ def _column_param_name(column_: Any) -> str | None:
     if isinstance(column_, (list, tuple)):
         return _column_param_name(column_[0]) if column_ else None
     return None
+
+
+def _timezone_bucketed_timestamp_expr(
+    db_engine_spec: type[BaseEngineSpec],
+    semantics: TemporalSemantics,
+    col: ColumnClause,
+    pdf: str | None,
+    time_grain: str | None,
+) -> tuple[TimestampExpression, bool]:
+    """
+    The time-grain expression for a dataset whose time zone resolved, and whether
+    its values are final: local wall clock, or dates, that pandas must not convert.
+
+    An engine without a verified SQL path refuses, because bucketing in UTC would
+    silently ignore the zone.
+    """
+    col_type = getattr(col, "type", None)
+    if db_engine_spec.has_no_time_of_day(col, pdf):
+        # A zone does not move a date.
+        return db_engine_spec.get_timestamp_expr(col, pdf, time_grain), True
+    if (
+        not time_grain
+        or semantics.zone is None
+        # Stored values are UTC, so UTC buckets need no engine support. An engine
+        # that has it still names the zone, because truncating a zone-aware column
+        # otherwise follows the session time zone.
+        or (semantics.needs_no_conversion and not semantics.sql_bucketing)
+    ):
+        return db_engine_spec.get_timestamp_expr(col, pdf, time_grain), False
+    if pdf not in EPOCH_FORMATS and (
+        col_type is None or isinstance(col_type, sa.types.NullType)
+    ):
+        # A column of unknown type is read as naive UTC, as its filters read it.
+        col = sa.type_coerce(col, DateTime())
+
+    engine = db_engine_spec.engine_name or db_engine_spec.engine
+    if not semantics.sql_bucketing:
+        # Say where the zone came from: a deployment default is not visible on the
+        # dataset the reader would open.
+        if semantics.source == ZoneSource.DEPLOYMENT:
+            remedy = _(
+                "The zone is the deployment default (%(setting)s). Set the time "
+                "zone of this dataset to UTC to opt it out.",
+                setting=CONFIG_DEFAULT_KEY,
+            )
+        else:
+            remedy = _("Remove the time zone of this dataset, or set it to UTC.")
+        raise QueryObjectValidationError(
+            _(
+                "This dataset has the time zone %(zone)s, but Superset cannot group "
+                "by time in a time zone on %(engine)s. %(remedy)s",
+                zone=semantics.zone_name,
+                engine=engine,
+                remedy=remedy,
+            )
+        )
+
+    try:
+        expression = db_engine_spec.get_timezone_timestamp_expr(
+            col, pdf, time_grain, semantics.zone
+        )
+    except (ValueError, SupersetException) as ex:
+        raise QueryObjectValidationError(
+            _(
+                "Cannot group by %(grain)s in the time zone %(zone)s on %(engine)s: "
+                "%(message)s",
+                grain=time_grain,
+                zone=semantics.zone_name,
+                engine=engine,
+                message=str(ex),
+            )
+        ) from ex
+    return expression, True
 
 
 class DatasourceKind(StrEnum):
@@ -1788,12 +1867,23 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
                 ),
                 type_=type_,
             )
+        semantics = self.table.temporal_semantics if self.table else None
+        if semantics is not None and not semantics.is_unchanged:
+            # A resolved zone replaces the Hours offset, so there is no shift here.
+            time_expr, is_final = _timezone_bucketed_timestamp_expr(
+                self.db_engine_spec, semantics, col, pdf, time_grain
+            )
+            if is_final and sql_shifted_temporal_labels is not None:
+                sql_shifted_temporal_labels.add(label)
+            return self.database.make_sqla_column_compatible(time_expr, label)
         if (
             apply_dataset_offset
             and time_grain
             and self.table
             and self.db_engine_spec.supports_temporal_column_shift
             and (offset_hours := self.table.offset or 0)
+            # The stored zone, not the resolved one: with the feature flag off it is
+            # still applied in pandas, and the offset must not be added to it.
             and not self.table.get_dataset_timezone()
         ):
             effective_offset_hours = get_effective_hours_offset(
@@ -2819,7 +2909,7 @@ class SqlaTable(
             return literal_column(expression, type_=spec.sqla_type)
         return literal_column(expression)
 
-    def adhoc_column_to_sqla(  # pylint: disable=too-many-locals
+    def adhoc_column_to_sqla(  # noqa: C901  # pylint: disable=too-many-locals
         self,
         col: AdhocColumn,
         force_type_check: bool = False,
@@ -2931,7 +3021,27 @@ class SqlaTable(
                     expression, native_type
                 )
 
-        if is_dttm and has_timegrain:
+        if is_dttm and has_timegrain and not self.temporal_semantics.is_unchanged:
+            # The adhoc expression has no declared type, so give it the probed one
+            # for engines that must tell TIMESTAMP from TIMESTAMPTZ.
+            if native_type and isinstance(
+                getattr(sqla_column, "type", None), sa.types.NullType
+            ):
+                spec_ = self.db_engine_spec.get_column_spec(
+                    native_type, db_extra=self.db_extra
+                )
+                if spec_ and spec_.sqla_type:
+                    sqla_column = sa.type_coerce(sqla_column, spec_.sqla_type)
+            sqla_column, is_final = _timezone_bucketed_timestamp_expr(
+                self.db_engine_spec,
+                self.temporal_semantics,
+                sqla_column,
+                pdf,
+                time_grain,
+            )
+            if is_final and sql_shifted_temporal_labels is not None:
+                sql_shifted_temporal_labels.add(label)
+        elif is_dttm and has_timegrain:
             if (
                 apply_dataset_offset
                 and self.db_engine_spec.supports_temporal_column_shift

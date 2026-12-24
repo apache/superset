@@ -33,6 +33,7 @@ from flask import current_app
 from flask_babel import gettext as _, ngettext
 from marshmallow import ValidationError
 
+from superset.common.utils.time_range_utils import get_zone_from_datasource
 from superset.constants import NO_TIME_RANGE
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
@@ -1046,7 +1047,8 @@ def get_effective_time_range_limits(
     """
     Merge the global, dataset and dashboard limits that apply to a request.
 
-    Every level is resolved against the same ``now``. The span of every level is
+    Every level is resolved against the same ``now``, read on the clock of
+    ``datasource`` (see ``datasource_now``). The span of every level is
     kept, in level order, and all of them are checked. For look-back and
     look-forward the strictest bound wins, a tie keeping the lower level. So a
     dataset or dashboard can tighten the limits but never loosen or remove them.
@@ -1066,7 +1068,7 @@ def get_effective_time_range_limits(
                 load_level(dashboard.json_metadata, "Dashboard json_metadata"),
             )
         )
-    return resolve_time_range_limits(levels, now)
+    return resolve_time_range_limits(levels, datasource_now(datasource, now))
 
 
 def level_constraints(
@@ -1487,6 +1489,22 @@ def _iso(value: datetime | None) -> str | None:
         return value.isoformat()
 
 
+def datasource_now(datasource: object | None, now: datetime) -> datetime:
+    """
+    ``now``, a naive server time, on the clock the ranges of ``datasource`` are
+    resolved on: its time zone when one is in effect, else the server's.
+    """
+    if (zone := get_zone_from_datasource(datasource)) is None:
+        return now
+    return now.astimezone(zone).replace(tzinfo=None)
+
+
+def datasource_timezone(datasource: object | None, now: datetime) -> str:
+    """The time zone of ``datasource_now``, as a label to show."""
+    zone = get_zone_from_datasource(datasource)
+    return zone.key if zone else server_timezone(now)
+
+
 def server_timezone(now: datetime) -> str:
     """
     The server's time zone, as a label to show: ``TZ`` when it is set (an IANA
@@ -1529,12 +1547,20 @@ class DateRangeFailure:
     length_text: str | None = None
 
 
-def naive_bound(value: datetime | None) -> datetime | None:
+def naive_bound(
+    value: datetime | None, datasource: object | None = None
+) -> datetime | None:
     """
-    A range bound on the naive clock the limits use. A bound with a UTC offset
-    is its naive UTC time, as the chart query reads it; a naive bound is kept.
+    A range bound on the naive clock the limits use, see ``datasource_now``. A
+    bound with a UTC offset is its local time in the time zone of ``datasource``
+    when one is in effect, else its naive UTC time, as the chart query reads it.
+    A naive bound is kept.
     """
-    return normalize_time_bound(value) if value is not None else None
+    if value is None:
+        return None
+    if value.utcoffset() is not None and (zone := get_zone_from_datasource(datasource)):
+        return value.astimezone(zone).replace(tzinfo=None)
+    return normalize_time_bound(value)
 
 
 def date_range_failures(

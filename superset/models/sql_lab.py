@@ -89,6 +89,10 @@ from superset.utils.core import (
     user_label,
 )
 from superset.utils.dates import naive_utcnow
+from superset.utils.temporal_semantics import (
+    resolve_temporal_semantics,
+    TemporalSemantics,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.engine.base import Connection
@@ -554,6 +558,16 @@ class Query(
             if col.column_name == column_name:
                 return col
         return None
+
+    @property
+    def temporal_semantics(self) -> TemporalSemantics:
+        """
+        No time zone. A query has no setting for one, so a deployment default
+        could not be turned off here. A dataset saved from the query has one.
+        """
+        return resolve_temporal_semantics(
+            dataset_zone_name=None, deployment_default=None
+        )
 
     def adhoc_column_to_sqla(
         self,

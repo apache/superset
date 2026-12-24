@@ -110,6 +110,7 @@ from superset.superset_typing import (
 )
 from superset.utils import core as utils, json
 from superset.utils.core import ColumnSpec, GenericDataType, QuerySource
+from superset.utils.dates import is_date_only_format
 from superset.utils.hashing import hash_from_str
 from superset.utils.json import (
     get_sensitive_field_hints,
@@ -1782,6 +1783,21 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
                 "not override get_timezone_timestamp_expr. The flag and the "
                 "method are one contract; see BaseEngineSpec."
             )
+
+    @classmethod
+    def has_no_time_of_day(cls, col: ColumnClause, pdf: str | None) -> bool:
+        """
+        Whether ``col`` holds calendar dates, which a time zone does not move.
+
+        True for a ``DATE`` column, and for a text or number column whose
+        ``python_date_format`` has no time in it, such as ``%Y-%m-%d``.
+        """
+        if pdf in EPOCH_FORMATS:
+            return False
+        col_type = getattr(col, "type", None)
+        if isinstance(col_type, types.DateTime):
+            return False
+        return isinstance(col_type, types.Date) or is_date_only_format(pdf)
 
     @classmethod
     def get_timezone_timestamp_expr(

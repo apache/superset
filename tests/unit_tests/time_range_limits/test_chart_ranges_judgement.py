@@ -17,7 +17,8 @@
 # pylint: disable=import-outside-toplevel, unused-argument, redefined-outer-name
 """``chart_ranges`` judging each chart with the policies the caller sends."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -25,6 +26,7 @@ from freezegun import freeze_time
 from pytest_mock import MockerFixture
 
 from superset.time_range_limits.policy import FEATURE_FLAG
+from superset.utils.temporal_semantics import resolve_temporal_semantics
 from tests.unit_tests.conftest import with_feature_flags
 
 URI = "/api/v1/time_range_limits/chart_ranges/"
@@ -533,3 +535,20 @@ def test_bad_levels_are_a_400(
     response = client.post(URI, json={"charts": [], "levels": levels})
 
     assert response.status_code == 400
+
+
+@freeze_time(NOW)
+@with_feature_flags(**FLAG_ON)
+def test_a_chart_is_judged_on_the_clock_of_its_dataset(
+    client: Any, answers: dict[str, Any], mocker: MockerFixture
+) -> None:
+    semantics = resolve_temporal_semantics(
+        dataset_zone_name="Asia/Tokyo", deployment_default=None, feature_enabled=True
+    )
+    answers["chart"] = {
+        "ranges": [LAST_45_DAYS],
+        "datasource": SimpleNamespace(temporal_semantics=semantics),
+    }
+    judge = mocker.patch("superset.time_range_limits.api._judge", return_value={})
+    post(client, [{"key": "chart"}], {"global": SPAN_60})
+    assert judge.call_args.args[2] == NOW + timedelta(hours=9)

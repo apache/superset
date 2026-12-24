@@ -19,7 +19,7 @@
 from typing import Any
 
 import pytest
-from sqlalchemy import column
+from sqlalchemy import column, types
 
 from superset.db_engine_specs.base import BaseEngineSpec
 
@@ -51,3 +51,24 @@ def test_an_engine_without_support_raises() -> None:
         BaseEngineSpec.get_timezone_timestamp_expr(
             column("ts"), None, "P1D", "Europe/Berlin"
         )
+
+
+@pytest.mark.parametrize(
+    "col_type,pdf,expected",
+    [
+        (types.Date(), None, True),
+        (types.String(), "%Y-%m-%d", True),
+        (types.String(), "%d/%m/%Y", True),
+        (types.Integer(), "%Y", True),
+        (types.String(), "%Y-%m-%d %H:%M:%S", False),
+        (types.String(), None, False),
+        (types.Integer(), "epoch_s", False),
+        (types.DateTime(), None, False),
+        # A native timestamp has a time of day whatever its format setting says.
+        (types.DateTime(), "%Y-%m-%d", False),
+    ],
+)
+def test_columns_without_a_time_of_day(
+    col_type: Any, pdf: str | None, expected: bool
+) -> None:
+    assert BaseEngineSpec.has_no_time_of_day(column("c", col_type), pdf) is expected

@@ -53,6 +53,7 @@ from superset.time_range_limits.policy import (
     bound_payload,
     check_time_ranges,
     CheckedRange,
+    datasource_now,
     date_range_failures,
     failure_payload,
     FEATURE_FLAG,
@@ -269,7 +270,10 @@ def _modern_ranges(key: Any, body: Any) -> dict[str, Any]:
     except Exception as ex:  # pylint: disable=broad-except
         logger.info("Chart ranges of %s not read", key, exc_info=True)
         return _error_answer(key, *_chart_data_error(ex))
-    return _answer(key, found, datasource, non_temporal=non_temporal)
+    answer = _answer(key, found, datasource, non_temporal=non_temporal)
+    # Taken out again before the response; the ranges are judged on its clock.
+    answer["datasource"] = datasource
+    return answer
 
 
 _OPEN_TIME_FILTER_RANGE: dict[str, Any] = {
@@ -445,14 +449,17 @@ class ChartRangesRestApi(BaseSupersetApi):
         # Read after every range is built, as the query check reads it after its
         # ranges, so the call's own run time never breaks a look-forward bound.
         now = datetime.now()
+        datasources = [answer.pop("datasource", None) for answer in answers]
         if (levels := data.get("levels")) is not None:
-            for entry, answer in zip(entries, answers, strict=True):
+            for entry, answer, datasource in zip(
+                entries, answers, datasources, strict=True
+            ):
                 if answer["status"] == "ok":
                     answer.update(
                         _judge(
                             answer,
                             levels,
-                            now,
+                            datasource_now(datasource, now),
                             open_time_filter=entry.get("open_time_filter") is True,
                             explore=entry.get("wording") == "explore",
                         )

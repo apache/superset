@@ -498,7 +498,10 @@ def _apply_time_range(
                 time_column,
             )
         query_object.from_dttm, query_object.to_dttm = get_since_until_from_time_range(
-            time_range, query_object.time_shift, query_object.extras
+            time_range,
+            query_object.time_shift,
+            query_object.extras,
+            datasource=query_context.datasource,
         )
 
 
@@ -516,7 +519,9 @@ def _apply_interval_overlap(
     on the start column does not drop the intervals again.
     """
     since, until = get_since_until_from_time_range(
-        query_object.time_range, extras=query_object.extras
+        query_object.time_range,
+        extras=query_object.extras,
+        datasource=query_object.datasource,
     )
     query_object.filter = [
         flt

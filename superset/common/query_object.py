@@ -1023,7 +1023,11 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             return bound
         if self._is_resample_calendar_column():
             return bound.replace(tzinfo=None)
-        get_timezone = getattr(self.datasource, "get_dataset_timezone", None)
+        # The effective zone includes the deployment default; datasources without
+        # one report only the zone stored on the dataset.
+        get_timezone = getattr(
+            self.datasource, "_effective_timezone_name", None
+        ) or getattr(self.datasource, "get_dataset_timezone", None)
         dataset_timezone = get_timezone() if callable(get_timezone) else None
         if isinstance(dataset_timezone, str) and dataset_timezone:
             try:
