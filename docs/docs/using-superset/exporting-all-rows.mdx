@@ -20,7 +20,8 @@ page they asked from, which downloads the file as soon as it is ready.
 
 This is deliberately not the default. An uncapped export can run for a long
 time and produce an arbitrarily large file, so enabling it is a per-deployment
-decision.
+decision. `FULL_DATA_EXPORT_MAX_BYTES` sets a ceiling on the file if you want
+one.
 
 :::note
 
@@ -176,6 +177,7 @@ rather than by the request that queued the job.
 | `FULL_DATA_EXPORT_SOFT_TIME_LIMIT` | `3600` | When the task gives up and tells the requester it timed out. |
 | `FULL_DATA_EXPORT_HARD_TIME_LIMIT` | `3660` | When the worker process is killed. The backstop. |
 | `FULL_DATA_EXPORT_CHUNK_SIZE` | `1000` | Rows fetched per round trip. |
+| `FULL_DATA_EXPORT_MAX_BYTES` | `None` | Largest file a single export may produce. `None` means no ceiling. An export that reaches it fails and tells the requester the size; no partial file is uploaded. |
 
 With no row ceiling, the time limits are what bound a single export's cost.
 Raise both together for exports that legitimately run longer.

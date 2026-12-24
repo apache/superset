@@ -651,3 +651,80 @@ def test_the_export_runs_inside_a_request_context(
     _run()
 
     assert seen == [True]
+
+
+def test_a_query_the_timer_cancelled_is_reported_as_a_timeout(
+    worker: dict[str, Any], mocker: MockerFixture
+) -> None:
+    """The timer's cancel usually makes the driver raise before Celery's signal
+    arrives, and the warehouse reports that as an error of its own. Reported as
+    what it is: the export ran out of time."""
+    command = worker["command"]
+    released = threading.Event()
+    command.on_cancel = released.set
+
+    def cancelled_by_the_timer() -> Iterator[str]:
+        assert released.wait(timeout=10), "the query was never cancelled"
+        raise RuntimeError("canceling statement due to user request")
+        yield ""  # pragma: no cover
+
+    command.stream_factory = cancelled_by_the_timer
+    mocker.patch(f"{MODULE}._soft_time_limit", return_value=0.05)
+
+    with pytest.raises(RuntimeError):
+        _run()
+
+    assert (
+        worker["event_logger"].log_with_context.call_args.kwargs["status"] == "timeout"
+    )
+    assert "took too long" in worker["links"].mark_export_failed.call_args.args[1]
+
+
+def test_a_failure_before_the_soft_limit_is_still_an_error(
+    worker: dict[str, Any],
+) -> None:
+    """The timeout flag must not turn every late failure into a timeout: a
+    query that failed on its own is still the requester's to act on."""
+    worker["command"].error = RuntimeError('relation "sales" does not exist')
+
+    with pytest.raises(RuntimeError):
+        _run()
+
+    kwargs = worker["event_logger"].log_with_context.call_args.kwargs
+    assert kwargs["status"] == "error"
+    assert kwargs["error_type"] == "RuntimeError"
+
+
+def test_an_export_past_the_size_ceiling_is_stopped_and_explained(
+    worker: dict[str, Any],
+) -> None:
+    """``FULL_DATA_EXPORT_MAX_BYTES`` bounds the worker's local disk, so it is
+    checked as the file is written rather than once it is on disk."""
+    with patch.dict(current_app.config, {"FULL_DATA_EXPORT_MAX_BYTES": 4}):
+        with pytest.raises(SupersetErrorException) as caught:
+            _run()
+
+    assert "4 Bytes" in str(caught.value.error.message)
+
+
+def test_the_size_ceiling_reaches_the_requester_and_uploads_nothing(
+    worker: dict[str, Any],
+) -> None:
+    """A size the requester can work with, not a generic failure -- and no
+    partial file, which is the whole point of stopping rather than truncating."""
+    with patch.dict(current_app.config, {"FULL_DATA_EXPORT_MAX_BYTES": 4}):
+        with pytest.raises(SupersetErrorException):
+            _run()
+
+    assert "grew past" in worker["email"].build_failure_email.call_args.args[2]
+    worker["storage"].upload_file.assert_not_called()
+
+
+def test_no_size_ceiling_is_the_default(worker: dict[str, Any]) -> None:
+    """Removing the row cap is the point of the feature, so the ceiling is an
+    operator setting rather than a default."""
+    assert current_app.config["FULL_DATA_EXPORT_MAX_BYTES"] is None
+
+    _run()
+
+    worker["storage"].upload_file.assert_called_once()

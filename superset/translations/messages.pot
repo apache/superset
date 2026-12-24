@@ -18370,6 +18370,10 @@ msgid "This engine compares less of a %(operator)s value on %(column)s than the 
 msgstr ""
 
 #, python-format
+msgid "This export grew past the %(limit)s this server allows for a single full export, so it was stopped. Narrow the query, or ask an administrator to raise the limit."
+msgstr ""
+
+#, python-format
 msgid "This export was requested on %(when)s UTC."
 msgstr ""
 
