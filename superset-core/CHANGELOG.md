@@ -86,6 +86,11 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 - `Widget.save_notes(props, *, widget_id)`: plain-text notes a widget type gives the editor,
   read-only, before they save a canvas that changed a widget of that type, such
   as what it asks of viewers. No notes by default.
+- `superset_core.canvas.placements`: `load_placed_widget`, the saved widget a canvas
+  placement shows, in the stored canvas, the caller's draft of it or a version it
+  previews, read with the canvas's access rules, and `editable_widgets`, which of
+  some saved widgets the current user may change. See the
+  [Canvas extension point](../docs/developer_docs/extensions/extension-points/canvas.md).
 - `superset_core.widgets.base.PARTIAL_VALUES`, set in the validation context while
   `Widget.get_control_schema` parses a form being edited, so a controls model can
   hold a cross-field rule for `validate_control_values` alone.
