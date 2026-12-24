@@ -52,6 +52,12 @@ interface DatasourceFormats {
 }
 
 const HTML_TAG = /<\/?[a-z][^>]*>/gi;
+
+// repeats until nothing matches, so a tag split by another tag can't survive
+const stripTags = (text: string): string => {
+  const stripped = text.replace(HTML_TAG, '');
+  return stripped === text ? text : stripTags(stripped);
+};
 // outside what the built-in PDF fonts can draw (see tableToPdf)
 const UNDRAWABLE = /[^ -~\u00a0-ÿ–—‘’“”•…€]/g;
 
@@ -99,7 +105,7 @@ export default function tablePdfFromData(
   // PDF reads like the screen
   const formatters = columns.map(({ name, type }) => {
     const config = settings[name] ?? {};
-    const plain = (value: unknown) => String(value).replace(HTML_TAG, '');
+    const plain = (value: unknown) => stripTags(String(value));
     if (type === GenericDataType.Temporal || config.d3TimeFormat) {
       const custom = config.d3TimeFormat || columnFormats[name];
       const format =
