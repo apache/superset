@@ -1238,3 +1238,54 @@ def test_dataset_import_still_checks_policies_it_writes(
             ]
         }
     }
+
+
+def test_import_command_reports_failed_deferred_data_load(
+    mocker: MockerFixture, session_with_schema: Session
+) -> None:
+    """
+    A data load that fails after the bundle's files are imported is reported
+    against the bundle with a reference, like a failure during the import step.
+    """
+    from types import SimpleNamespace
+
+    from sqlalchemy.exc import OperationalError
+
+    from superset.commands.chart.importers.v1 import ImportChartsCommand
+    from superset.commands.dataset.importers.v1 import utils
+    from superset.commands.importers.v1.errors import ImportAssetError
+    from superset.databases.error_provenance import mark_database_engine_error
+    from tests.integration_tests.fixtures.importexport import (
+        database_config,
+        dataset_config,
+        metadata_files,
+    )
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+
+    dataset = copy.deepcopy(dataset_config)
+    dataset["data"] = "https://example.com/data.csv"
+    contents = {
+        "metadata.yaml": yaml.safe_dump(metadata_files["chart"]),
+        "databases/imported_database.yaml": yaml.safe_dump(database_config),
+        DATASET_FILE: yaml.safe_dump(dataset),
+        "charts/imported_chart.yaml": yaml.safe_dump(chart_config),
+    }
+    mocker.patch.object(Database, "has_table", return_value=False)
+    mocker.patch.object(utils, "_loads_inside_transaction", return_value=False)
+    mocker.patch.object(utils, "_drop_table")
+    error = OperationalError(None, None, Exception("secret-driver-text"))
+    # Raised by the destination connection's engine, which marks its errors.
+    mark_database_engine_error(SimpleNamespace(sqlalchemy_exception=error))
+    load_data = mocker.patch.object(utils, "load_data", side_effect=error)
+
+    with pytest.raises(ImportAssetError) as excinfo:
+        ImportChartsCommand(contents).run()
+
+    load_data.assert_called_once()
+    assert excinfo.value.__cause__ is error
+    assert excinfo.value.status == 500
+    assert "Could not import chart bundle." in excinfo.value.message
+    assert "Reference: " in excinfo.value.message
+    assert "secret-driver-text" not in excinfo.value.message

@@ -155,11 +155,15 @@ def _database_error_type(
 
 def _is_metadata_storage_error(ex: Exception) -> bool:
     """
-    Recognize a database error raised by Superset's own metadata storage.
+    Whether ``ex`` is a SQLAlchemy ``DBAPIError`` that no Database connection's
+    engine marked.
 
-    Only the engine of a Database connection marks its errors. Any other
-    SQLAlchemy database error, such as a failed flush of the imported asset, is
-    an unexpected failure and not a problem with the connection being imported.
+    The check is on the error's origin, not on which database raised it: the
+    engines ``Database._get_sqla_engine`` builds mark the errors they raise
+    (``superset.databases.error_provenance``), and nothing else does. An
+    unmarked database error, such as a failed flush of the imported asset to
+    Superset's metadata storage, is an unexpected failure and not a problem
+    with the connection being imported.
     """
     return isinstance(ex, DBAPIError) and not is_database_engine_error(ex)
 
