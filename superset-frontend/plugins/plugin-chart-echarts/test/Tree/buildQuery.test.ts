@@ -38,31 +38,29 @@ const BASE_FORM_DATA: EchartsTreeFormData = {
   metrics: [],
 };
 
-describe('Tree buildQuery', () => {
-  test('should build query', () => {
-    const formData: EchartsTreeFormData = {
-      ...BASE_FORM_DATA,
-      id: 'id_col',
-      parent: 'relation_col',
-      name: 'name_col',
-      metrics: ['foo', 'bar'],
-    };
-    const queryContext = buildQuery(formData);
-    const [query] = queryContext.queries;
-    expect(query.columns).toEqual(['id_col', 'relation_col', 'name_col']);
-    expect(query.metrics).toEqual(['foo', 'bar']);
-  });
-  test('should build query without name column', () => {
-    const formData: EchartsTreeFormData = {
-      ...BASE_FORM_DATA,
-      id: 'id_col',
-      parent: 'relation_col',
-      name: '',
-      metrics: ['foo', 'bar'],
-    };
-    const queryContext = buildQuery(formData);
-    const [query] = queryContext.queries;
-    expect(query.columns).toEqual(['id_col', 'relation_col']);
-    expect(query.metrics).toEqual(['foo', 'bar']);
-  });
+test('Tree buildQuery should build query', () => {
+  const formData: EchartsTreeFormData = {
+    ...BASE_FORM_DATA,
+    id: 'id_col',
+    parent: 'relation_col',
+    name: 'name_col',
+    metrics: ['foo', 'bar'],
+  };
+  const queryContext = buildQuery(formData);
+  const [query] = queryContext.queries;
+  expect(query.columns).toEqual(['id_col', 'relation_col', 'name_col']);
+  expect(query.metrics).toEqual(['foo', 'bar']);
+});
+test('Tree buildQuery should build query without name column', () => {
+  const formData: EchartsTreeFormData = {
+    ...BASE_FORM_DATA,
+    id: 'id_col',
+    parent: 'relation_col',
+    name: '',
+    metrics: ['foo', 'bar'],
+  };
+  const queryContext = buildQuery(formData);
+  const [query] = queryContext.queries;
+  expect(query.columns).toEqual(['id_col', 'relation_col']);
+  expect(query.metrics).toEqual(['foo', 'bar']);
 });

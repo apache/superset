@@ -644,10 +644,10 @@ class ImportV1DatasetSchema(Schema):
     def validate_stricter_than_global(
         self, data: dict[str, Any], **kwargs: Any
     ) -> None:
-        from superset.commands.importers.v1.utils import (
-            find_existing_by_import_identity,
-            find_existing_for_import,
+        from superset.commands.dataset.importers.v1.utils import (
+            find_existing_dataset_by_identity,
         )
+        from superset.commands.importers.v1.utils import find_existing_for_import
         from superset.connectors.sqla.models import SqlaTable
         from superset.models.core import Database
 
@@ -661,8 +661,7 @@ class ImportV1DatasetSchema(Schema):
                 .filter_by(uuid=data.get("database_uuid"))
                 .one_or_none()
             ):
-                existing = find_existing_by_import_identity(
-                    SqlaTable,
+                existing = find_existing_dataset_by_identity(
                     {
                         "database_id": database.id,
                         "catalog": data.get("catalog"),
