@@ -41,7 +41,7 @@ from superset.mcp_service.dashboard_scope import (
 from superset.utils.core import ExtraFiltersReasonType
 
 if TYPE_CHECKING:
-    from superset.mcp_service.chart.schemas import AppliedDashboardFilter
+    from superset.mcp_service.chart.schemas import AppliedDashboardFilter, ChartInfo
     from superset.models.dashboard import Dashboard
     from superset.models.slice import Slice
 
@@ -1649,3 +1649,28 @@ def _metric_label(metric: Any) -> str | None:
         if name and metric.get("aggregate"):
             return f"{metric['aggregate']}({name})"
     return metric.get("sqlExpression")
+
+
+def attach_accessible_dashboards(charts: list[ChartInfo]) -> None:
+    """Set ``dashboards`` on each chart with a single query for all of them.
+
+    Charts that are not saved are on no dashboard and get an empty list.
+    """
+    from superset.daos.chart import ChartDAO
+    from superset.mcp_service.chart.schemas import ChartDashboardInfo
+    from superset.mcp_service.utils.url_utils import get_superset_base_url
+
+    dashboards = ChartDAO.get_accessible_dashboards(
+        [chart.id for chart in charts if chart.id is not None]
+    )
+    base_url = get_superset_base_url()
+    for chart in charts:
+        rows = dashboards.get(chart.id, []) if chart.id is not None else []
+        chart.dashboards = [
+            ChartDashboardInfo(
+                id=row.id,
+                dashboard_title=row.dashboard_title,
+                url=f"{base_url}/dashboard/{row.slug or row.id}/",
+            )
+            for row in rows
+        ]

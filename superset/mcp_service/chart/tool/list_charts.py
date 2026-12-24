@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from superset.models.slice import Slice
 
 from superset.extensions import event_logger
+from superset.mcp_service.chart.chart_helpers import attach_accessible_dashboards
 from superset.mcp_service.chart.schemas import (
     ChartError,
     ChartFilter,
@@ -142,6 +143,13 @@ class _ChartListCore(ModelListCore[ChartList]):
     ) -> tuple[list[Any], int]:
         if "datasource_type" not in columns_to_load:
             columns_to_load = [*columns_to_load, "datasource_type"]
+        if "dashboards" in columns_to_load:
+            # Looked up after the page is loaded, by chart id: the relationship
+            # would load whole dashboards, including ones the user cannot access.
+            columns_to_load = [
+                "id",
+                *(col for col in columns_to_load if col not in ("id", "dashboards")),
+            ]
         name_filters = [
             item for item in (filters or []) if item.col == "datasource_name"
         ]
@@ -222,6 +230,9 @@ async def list_charts(
         ``id``, ``slice_name``, ``viz_type``, ``description``,
         ``changed_on``, ``changed_on_delta_humanized`` (alias for ``changed_on``),
         ``created_on``
+
+    To see which dashboards each chart is on, add ``dashboards`` to
+    ``select_columns``. Only dashboards the current user can access are listed.
 
     To filter by a person, call find_users to resolve the name to a user ID,
     then pass it as a filter: filters=[{"col": "created_by_fk", "opr": "eq",
@@ -320,6 +331,9 @@ async def list_charts(
                 deleted_state=request.deleted_state,
                 custom_filters=custom_filters,
             )
+        if "dashboards" in result.columns_requested:
+            with event_logger.log_context(action="mcp.list_charts.dashboards"):
+                attach_accessible_dashboards(result.charts)
         count = len(result.charts) if hasattr(result, "charts") else 0
         total_pages = getattr(result, "total_pages", None)
         await ctx.info(
