@@ -64,6 +64,8 @@ def test_d3_number_to_excel_common_specifiers() -> None:
         ("0%", "0%"),
         ("1%", "0%"),
         (",%", "#,##0%"),
+        (",0", "#,##0.####"),
+        (".", "0.####"),
     ],
 )
 def test_d3_number_to_excel_applies_legacy_shims(

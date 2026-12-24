@@ -117,7 +117,11 @@ def d3_number_to_excel(
     digits = (
         int(precision) if precision is not None else (0 if ntype in {"d", "i"} else 2)
     )
-    decimals = "" if digits == 0 else "." + ("0" * digits)
+    # ``~`` trims trailing zeros in d3. ``#`` is Excel's optional digit, where
+    # ``0`` would force them back. Only for fixed-decimal types, where precision
+    # counts decimal places.
+    trim = bool(match.group(9)) and precision is not None and ntype in {"f", "%"}
+    decimals = "" if digits == 0 else "." + (("#" if trim else "0") * digits)
     grouped = "#,##0" if comma else "0"
     body = f"{grouped}{decimals}"
     if (match.group(10) is None or ntype == "g") and not comma:
