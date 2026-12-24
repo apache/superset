@@ -1189,6 +1189,28 @@ def _rename_operator(
     }
 
 
+def _contribution_columns(
+    form_data: dict[str, Any], plotted_labels: list[str]
+) -> list[str]:
+    """
+    Labels of the plotted metric columns present when the contribution runs.
+
+    Mirrors the frontend ``contributionOperator``. With a derived comparison
+    type, the compare operator drops the original columns and adds one named
+    ``<type>__<metric>__<metric>__<offset>`` per metric and offset.
+    """
+    offset_map = _metric_offset_map(form_data, plotted_labels)
+    if not offset_map:
+        return plotted_labels
+    comparison_type = form_data.get("comparison_type")
+    if comparison_type == "values":
+        return [*plotted_labels, *offset_map]
+    return [
+        f"{comparison_type}__{metric}__{metric_with_offset}"
+        for metric_with_offset, metric in offset_map.items()
+    ]
+
+
 def _timeseries_post_processing(  # noqa: C901
     form_data: dict[str, Any],
     query: dict[str, Any],
@@ -1348,6 +1370,39 @@ def _timeseries_post_processing(  # noqa: C901
     return post_processing, time_offsets
 
 
+def _add_tooltip_metrics(
+    form_data: dict[str, Any],
+    query: dict[str, Any],
+    post_processing: list[dict[str, Any]],
+    plotted_labels: list[str],
+) -> None:
+    """Query the tooltip metrics and carry them, uncomputed, through the pivot."""
+    tooltip_metrics = _as_list(form_data.get("tooltip_metrics"))
+    if not tooltip_metrics:
+        return
+    tooltip_labels = [_label(metric, metric=True) for metric in tooltip_metrics]
+    query["metrics"] = _deduplicate_fields(
+        [*(query.get("metrics") or []), *tooltip_metrics], metric=True
+    )
+    has_tooltip_only = not set(tooltip_labels).issubset(plotted_labels)
+    for operation in post_processing:
+        if operation["operation"] == "pivot":
+            # With time comparison, the shifted tooltip columns are kept too.
+            for label in [
+                *tooltip_labels,
+                *_metric_offset_map(form_data, tooltip_labels),
+            ]:
+                operation["options"]["aggregates"].setdefault(
+                    label, {"operator": "mean"}
+                )
+        elif operation["operation"] == "contribution" and has_tooltip_only:
+            # Row contribution divides by the sum of every numeric column unless
+            # told which to use, so leave tooltip-only metrics out.
+            operation["options"]["columns"] = _contribution_columns(
+                form_data, plotted_labels
+            )
+
+
 def _timeseries_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
     groupby = _as_list(form_data.get("groupby"))
     x_axis = _x_axis_column(form_data)
@@ -1374,6 +1429,9 @@ def _timeseries_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
     else:
         extra_metric = None
     _normalize_query_orderby(query)
+    plotted_labels = [
+        _label(metric, metric=True) for metric in query.get("metrics") or []
+    ]
     post_processing, time_offsets = _timeseries_post_processing(
         form_data,
         query,
@@ -1385,22 +1443,7 @@ def _timeseries_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
     if extra_metric is not None:
         query.setdefault("metrics", []).append(extra_metric)
 
-    if tooltip_metrics := _as_list(form_data.get("tooltip_metrics")):
-        query["metrics"] = _deduplicate_fields(
-            [*(query.get("metrics") or []), *tooltip_metrics], metric=True
-        )
-        pivot = next(
-            (
-                operation
-                for operation in post_processing
-                if operation.get("operation") == "pivot"
-            ),
-            None,
-        )
-        if pivot is not None:
-            aggregates = pivot["options"]["aggregates"]
-            for metric in tooltip_metrics:
-                aggregates.setdefault(_label(metric, metric=True), {"operator": "mean"})
+    _add_tooltip_metrics(form_data, query, post_processing, plotted_labels)
     query["post_processing"] = post_processing
     query["time_offsets"] = time_offsets
     if form_data.get("viz_type") != "mixed_timeseries":

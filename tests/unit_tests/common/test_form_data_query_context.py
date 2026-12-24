@@ -254,6 +254,72 @@ def test_timeseries_includes_tooltip_metrics_in_query_and_pivot() -> None:
     }
 
 
+def test_timeseries_time_comparison_keeps_shifted_tooltip_metrics() -> None:
+    form_data = {
+        "viz_type": "echarts_timeseries_line",
+        "x_axis": "ds",
+        "groupby": ["region"],
+        "metrics": ["revenue"],
+        "tooltip_metrics": ["orders"],
+        "comparison_type": "values",
+        "time_compare": ["1 year ago"],
+    }
+
+    query = build_query_context_from_form_data(form_data, DATASOURCE)["queries"][0]
+
+    pivot = next(
+        operation
+        for operation in query["post_processing"]
+        if operation["operation"] == "pivot"
+    )
+    assert pivot["options"]["aggregates"] == {
+        "revenue": {"operator": "mean"},
+        "revenue__1 year ago": {"operator": "mean"},
+        "orders": {"operator": "mean"},
+        "orders__1 year ago": {"operator": "mean"},
+    }
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_columns"),
+    [
+        ({}, ["revenue"]),
+        (
+            {"comparison_type": "values", "time_compare": ["1 year ago"]},
+            ["revenue", "revenue__1 year ago"],
+        ),
+        (
+            {"comparison_type": "difference", "time_compare": ["1 year ago"]},
+            ["difference__revenue__revenue__1 year ago"],
+        ),
+        # Nothing is hidden when the tooltip metric is also plotted.
+        ({"tooltip_metrics": ["revenue"]}, None),
+    ],
+    ids=["no-comparison", "values", "difference", "already-plotted"],
+)
+def test_timeseries_row_contribution_leaves_out_tooltip_only_metrics(
+    overrides: dict[str, Any], expected_columns: list[str] | None
+) -> None:
+    form_data = {
+        "viz_type": "echarts_timeseries_line",
+        "x_axis": "ds",
+        "groupby": ["region"],
+        "metrics": ["revenue"],
+        "tooltip_metrics": ["orders"],
+        "contributionMode": "row",
+        **overrides,
+    }
+
+    query = build_query_context_from_form_data(form_data, DATASOURCE)["queries"][0]
+
+    contribution = next(
+        operation
+        for operation in query["post_processing"]
+        if operation["operation"] == "contribution"
+    )
+    assert contribution["options"].get("columns") == expected_columns
+
+
 def test_build_context_sets_granularity_for_time_filtering() -> None:
     # Without a `granularity`, the `time_range` is inert downstream, so a legacy
     # chart with granularity_sqla + time_range would export its full history.
