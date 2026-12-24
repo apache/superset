@@ -22,6 +22,9 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
+
+from superset.common.query_context_processor import QueryContextProcessor
 from superset.tasks.types import ExecutorType
 from superset.thumbnails import digest as digest_module
 from superset.utils.temporal_semantics import (
@@ -49,11 +52,11 @@ class Ds:
         )
 
 
-def _chart(ds: Ds) -> Any:
-    return SimpleNamespace(id=1, params='{"a": 1}', table=ds)
+def _chart(ds: Ds, params: str = '{"a": 1}') -> Any:
+    return SimpleNamespace(id=1, params=params, table=ds)
 
 
-def _dash(*datasources: Ds) -> Any:
+def _dash(*datasources: Ds, slices: Any = ()) -> Any:
     return SimpleNamespace(
         id=1,
         charts=[],
@@ -61,6 +64,7 @@ def _dash(*datasources: Ds) -> Any:
         css="",
         json_metadata="{}",
         datasources=set(datasources),
+        slices=slices,
     )
 
 
@@ -73,6 +77,7 @@ def _digest(fn: Any, obj: Any, *, flag: bool, default: str | None = None) -> Any
         ),
         patch.object(digest_module, "app") as app,
         patch.object(digest_module, "security_manager") as sm,
+        patch.object(digest_module, "is_feature_enabled", return_value=flag),
         patch.object(Ds, "flag", flag),
         patch.object(Ds, "default", default),
     ):
@@ -105,6 +110,43 @@ def test_chart_digest_changes_with_zone_flag_and_default() -> None:
     assert base == _digest(f, _chart(Ds(1, "Europe/Berlin")), flag=False)
     # Deployment default (config only) moves the digest.
     assert _digest(f, _chart(Ds(1)), flag=True, default="Asia/Tokyo") != base
+
+
+def test_digests_follow_the_zone_of_an_annotating_chart() -> None:
+    """The host has its own zone, so only the annotation inherits the default."""
+    host = _chart(
+        Ds(1, "Asia/Tokyo"),
+        """{"annotation_layers": [
+            {"sourceType": "table", "value": 7},
+            {"sourceType": "NATIVE", "value": 8}
+        ]}""",
+    )
+    with patch.object(
+        QueryContextProcessor, "_annotation_source_datasource", return_value=Ds(2)
+    ) as find:
+        for digest, model in (
+            (digest_module.get_chart_digest, host),
+            (digest_module.get_dashboard_digest, _dash(host.table, slices=[host])),
+        ):
+            find.reset_mock()
+            paris = _digest(digest, model, flag=True, default="Europe/Paris")
+            berlin = _digest(digest, model, flag=True, default="Europe/Berlin")
+            assert paris != berlin
+            # An annotation layer of its own (NATIVE) has no dataset.
+            assert [call.args for call in find.call_args_list] == [(7,), (7,)]
+            # One digest for every user, whatever they can access.
+            assert find.call_args.kwargs == {"skip_base_filter": True}
+            find.reset_mock()
+            _digest(digest, model, flag=False)
+            find.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "params", ["", "not json", "[]", '{"annotation_layers": [1]}', "null"]
+)
+def test_unreadable_annotation_layers_do_not_fail_the_digest(params: str) -> None:
+    chart = _chart(Ds(1, "Asia/Tokyo"), params)
+    assert _digest(digest_module.get_chart_digest, chart, flag=True)
 
 
 def test_dashboard_digest_unchanged_without_zone() -> None:

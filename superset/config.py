@@ -806,8 +806,9 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # @lifecycle: development
     "DATASET_FOLDERS": False,
     # Build time buckets (for example "day") in the time zone of the dataset, or in
-    # DATASET_TIMEZONE_DEFAULT, instead of in UTC. Databases without support for it
-    # refuse to bucket a dataset that has a time zone.
+    # DATASET_TIMEZONE_DEFAULT, instead of in UTC. On databases without support for
+    # it, charts with a time grain fail for a dataset that has its own time zone, and
+    # keep UTC buckets for one that has only the default.
     # @lifecycle: development
     "DATASET_TIMEZONE_SQL_BUCKETING": False,
     # Enable support for date range timeshifts (e.g., "2015-01-03 : 2015-01-04")

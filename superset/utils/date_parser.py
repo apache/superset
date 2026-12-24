@@ -22,7 +22,7 @@ import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from functools import lru_cache
 from time import struct_time
 from zoneinfo import ZoneInfo
@@ -127,18 +127,32 @@ def resolve_wall_time(dttm: datetime, zone: ZoneInfo) -> datetime:
     return aware.astimezone(timezone.utc).astimezone(zone)
 
 
+def to_instant(bound: datetime, zone: ZoneInfo) -> datetime:
+    """
+    ``bound`` with a UTC offset, to compare or subtract. A naive one is a wall time
+    in ``zone``, and is returned in UTC.
+    """
+    if bound.utcoffset() is not None:
+        return bound
+    return resolve_wall_time(bound, zone).astimezone(timezone.utc)
+
+
+def move_elapsed(dttm: datetime, delta: timedelta, zone: ZoneInfo) -> datetime:
+    """``dttm`` moved by elapsed time. A naive one is a wall time in ``zone``."""
+    if dttm.utcoffset() is not None:
+        # An explicit offset already names an instant; keep it.
+        return dttm + delta
+    moved = to_instant(dttm, zone) + delta
+    return moved.astimezone(zone).replace(tzinfo=None)
+
+
 def _add_elapsed(dttm: datetime, delta: int, unit: str, zone: ZoneInfo) -> datetime:
     """
     ``dttm`` plus ``delta`` hours/minutes/seconds of ELAPSED time, as a naive
     wall time in ``zone``. Across a DST change the wall clock moves by more or
     less than ``delta``; that is the point.
     """
-    if dttm.utcoffset() is not None:
-        # An explicit offset already names an instant; keep it.
-        return dttm + timedelta(**{f"{unit}s": delta})
-    instant = resolve_wall_time(dttm, zone)
-    shifted = instant.astimezone(timezone.utc) + timedelta(**{f"{unit}s": delta})
-    return shifted.astimezone(zone).replace(tzinfo=None)
+    return move_elapsed(dttm, timedelta(**{f"{unit}s": delta}), zone)
 
 
 def _shift_now(human_readable: str, zone: ZoneInfo) -> datetime | None:
@@ -846,14 +860,44 @@ def _is_reversed(since: datetime, until: datetime) -> bool:
     With a zone in effect wall times are compared as instants, because inside a
     repeated hour the later instant can have the earlier wall time.
     """
+    if (zone := _ANCHOR_ZONE.get()) is not None:
+        return to_instant(since, zone) > to_instant(until, zone)
     since, until = get_comparable_bounds(since, until)
-    zone = _ANCHOR_ZONE.get()
-    if zone is not None and since.utcoffset() is None:
-        since, until = (
-            resolve_wall_time(bound, zone).astimezone(timezone.utc)
-            for bound in (since, until)
-        )
     return since > until
+
+
+def _shift_to_past(bound: datetime, time_shift: str) -> datetime:
+    """
+    ``bound`` moved back by ``time_shift``.
+
+    With a zone in effect hours, minutes and seconds are elapsed time, as they are
+    in a relative range. Days and longer move the wall clock.
+    """
+    delta = parse_past_timedelta(time_shift, bound)
+    if (zone := _ANCHOR_ZONE.get()) is not None:
+        shift = _parse_numeric_shift(time_shift.strip())
+        if shift and shift[2] in _FIXED_DURATION_UNITS:
+            return move_elapsed(bound, -delta, zone)
+    return bound - delta
+
+
+def _previous_period(since: datetime, until: datetime) -> tuple[datetime, datetime]:
+    """
+    The period of the same length that ends at ``since``.
+
+    With a zone in effect the length is elapsed time, except between two local
+    midnights: the day before a 23 hour day starts at midnight, not at 01:00.
+    """
+    zone = _ANCHOR_ZONE.get()
+    whole_days = all(
+        bound.utcoffset() is None and bound.time() == time.min
+        for bound in (since, until)
+    )
+    if zone is None or whole_days:
+        since_comparison, until_comparison = get_comparable_bounds(since, until)
+        return since - abs(until_comparison - since_comparison), since
+    length = to_instant(until, zone) - to_instant(since, zone)
+    return move_elapsed(since, -length, zone), since
 
 
 def get_since_until(  # pylint: disable=too-many-arguments
@@ -864,9 +908,10 @@ def get_since_until(  # pylint: disable=too-many-arguments
     relative_start: str | None = None,
     relative_end: str | None = None,
     instant_time_comparison_range: str | None = None,
-    zone: ZoneInfo | None = None,
     time_range_normalizer: Callable[[datetime, datetime], tuple[datetime, datetime]]
     | None = None,
+    *,
+    zone: ZoneInfo | None = None,
 ) -> tuple[datetime | None, datetime | None]:
     """
     Resolve a range, evaluating "now"/"today" in ``zone`` when one is given.
@@ -1194,9 +1239,9 @@ def _get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-
             # the phrase against the current time, which can raise (or
             # silently succeed) for a bound that is not even in the range.
             if _since is not None:
-                _since -= parse_past_timedelta(time_shift, _since)
+                _since = _shift_to_past(_since, time_shift)
             if _until is not None:
-                _until -= parse_past_timedelta(time_shift, _until)
+                _until = _shift_to_past(_until, time_shift)
 
     if instant_time_comparison_range:
         # This is only set using the new time comparison controls
@@ -1222,7 +1267,6 @@ def _get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-
                 )
 
             time_unit = ""
-            duration: timedelta | None = None
             if instant_time_comparison_range == InstantTimeComparison.YEAR:
                 time_unit = "YEAR"
             elif instant_time_comparison_range == InstantTimeComparison.MONTH:
@@ -1233,16 +1277,10 @@ def _get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-
                 if _since and _until:
                     if _is_reversed(_since, _until):
                         raise ValueError(_("From date cannot be larger than to date"))
-                    since_comparison, until_comparison = get_comparable_bounds(
-                        _since, _until
-                    )
-                    duration = abs(until_comparison - since_comparison)
+                    return _previous_period(_since, _until)
                 time_unit = "DAY"
 
             if time_unit:
-                if duration is not None and _since is not None:
-                    return _since - duration, _since
-
                 iso_since = _since.isoformat() if _since else relative_start
                 iso_until = _until.isoformat() if _until else relative_end
 

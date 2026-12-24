@@ -2523,6 +2523,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         Every consumer must read this rather than the zone, the deployment default,
         the feature flag or the Hours offset, so that surfaces cannot disagree. It
         is resolved per call because the flag and the default live in config.
+
+        With the feature flag off it reports no zone, which does not mean that none
+        applies: ``get_dataset_timezone`` still converts labels and filter bounds in
+        pandas, and then replaces the Hours offset.
         """
         enabled = feature_flag_manager.is_feature_enabled(FEATURE_FLAG)
         engine_supports = False
