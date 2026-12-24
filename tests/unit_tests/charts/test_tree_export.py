@@ -520,3 +520,19 @@ def test_relative_start_and_end_in_extras_are_used(config: None) -> None:
     query["post_processing"][0]["options"]["time_ranges"] = ["Last day"]
     options = step_options(apply_tree_export(make_form(query=query)))
     assert options["bounds"] == [["2020-01-09T00:00:00", "2020-01-10T00:00:00"]]
+
+
+@pytest.mark.parametrize(
+    "time_range",
+    [
+        "2026-11-08T00:00:00Z : 2026-11-09T00:00:00Z",
+        "2026-11-08T05:30:00+05:30 : 2026-11-09T05:30:00+05:30",
+    ],
+)
+def test_tz_aware_range_round_trips_through_tree_export(
+    config: None, time_range: str
+) -> None:
+    query = export_query(time_range="No filter")
+    query["filters"][0]["val"] = time_range
+    query["post_processing"][0]["options"]["time_ranges"] = [time_range]
+    assert exported_steps(make_form(query=query)) == ["b", "c"]

@@ -316,3 +316,30 @@ def test_the_operation_is_accepted_by_the_schema() -> None:
         {"operation": "tree_rows", "options": {"levels": two_levels()}}
     )
     assert loaded["operation"] == "tree_rows"
+
+
+@pytest.mark.parametrize(
+    "bounds,expected",
+    [
+        ([["2026-11-08T00:00:00Z", "2026-11-09T00:00:00Z"]], ["b", "c", "d"]),
+        ([["2026-11-08T00:00:00+00:00", "2026-11-09T00:00:00+00:00"]], ["b", "c", "d"]),
+        ([["2026-11-08T00:00:00+05:30", "2026-11-09T00:00:00+05:30"]], ["a", "b", "c"]),
+        ([[None, "2026-11-08T12:00:00Z"]], ["a", "b"]),
+        ([["2026-11-08T12:00:00+00:00", None]], ["c", "d", "e"]),
+    ],
+)
+def test_tz_aware_bounds_are_normalized_to_utc(
+    bounds: list[list[str | None]], expected: list[str]
+) -> None:
+    """Timezone-aware ISO bounds match ``_times``'s UTC-naive normalization."""
+    df = frame(
+        [
+            ("s1", "Voice", "a", "2026-11-07T20:00:00Z"),
+            ("s1", "Voice", "b", pd.Timestamp("2026-11-08 01:00", tz="Europe/Warsaw")),
+            ("s1", "Voice", "c", "2026-11-08T18:00:00Z"),
+            ("s1", "Voice", "d", "2026-11-08T19:00:00Z"),
+            ("s1", "Voice", "e", "2026-11-09T00:00:00Z"),
+            ("s1", "Voice", "f", pd.NaT),
+        ]
+    )
+    assert tree_rows(df, two_levels(), bounds)["step"].tolist() == expected

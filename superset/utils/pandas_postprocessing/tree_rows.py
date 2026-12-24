@@ -41,14 +41,22 @@ def _times(series: pd.Series) -> pd.Series:
     return times.dt.tz_localize(None)
 
 
+def _utc_bound(value: str) -> pd.Timestamp:
+    """Normalize an ISO bound to tz-naive UTC to match ``_times``."""
+    timestamp = pd.Timestamp(value)
+    if timestamp.tzinfo is not None:
+        return timestamp.tz_convert("UTC").tz_localize(None)
+    return timestamp
+
+
 def _in_bounds(times: pd.Series, bounds: Sequence[Sequence[str | None]]) -> pd.Series:
     """Identify timestamps within every active range."""
     inside = times.notna()
     for since, until in bounds:
         if since is not None:
-            inside &= times >= pd.Timestamp(since)
+            inside &= times >= _utc_bound(since)
         if until is not None:
-            inside &= times < pd.Timestamp(until)
+            inside &= times < _utc_bound(until)
     return inside
 
 
