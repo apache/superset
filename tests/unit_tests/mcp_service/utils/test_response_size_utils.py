@@ -489,6 +489,7 @@ class TestGenerateSizeReductionSuggestions:
         assert any(
             "params" in s.lower() or "query_context" in s.lower() for s in suggestions
         )
+        assert any("'dashboards'" in s for s in suggestions)
 
     def test_suggests_search_parameter(self) -> None:
         """Should suggest using search parameter."""

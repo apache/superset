@@ -556,7 +556,8 @@ def _get_tool_specific_suggestions(
     elif tool_name == "list_charts":
         suggestions.append(
             "For list_charts, exclude 'params' and 'query_context' columns which "
-            "contain large JSON blobs - use select_columns to pick specific fields"
+            "contain large JSON blobs, and 'dashboards' when charts are on many "
+            "dashboards - use select_columns to pick specific fields"
         )
 
     elif tool_name == "list_datasets":

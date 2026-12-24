@@ -214,7 +214,8 @@ class ChartInfo(BaseModel):
         description=(
             "Dashboards that contain the saved chart and that the current user "
             "can access. The chart may also be on dashboards the user cannot "
-            "access. Omitted when it was not looked up."
+            "access. Omitted when it was not looked up. Shortened, possibly to an "
+            "empty list, when _truncation_notes names it."
         ),
     )
 
