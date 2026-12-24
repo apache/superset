@@ -65,8 +65,7 @@ export type ParsedTreeNodeId =
       columnName: string;
     };
 
-const encodeNodeSegment = (value: string): string =>
-  encodeURIComponent(value);
+const encodeNodeSegment = (value: string): string => encodeURIComponent(value);
 
 export const getSchemaNodeId = (
   dbId: number | undefined,
@@ -90,9 +89,7 @@ export const getColumnNodeId = (
     tableName,
   )}:${encodeNodeSegment(columnName)}`;
 
-export const parseTreeNodeId = (
-  id: string,
-): ParsedTreeNodeId | null => {
+export const parseTreeNodeId = (id: string): ParsedTreeNodeId | null => {
   const [type, rawDbId, ...rawSegments] = id.split(':');
 
   // Reject unsupported node types and malformed database IDs.

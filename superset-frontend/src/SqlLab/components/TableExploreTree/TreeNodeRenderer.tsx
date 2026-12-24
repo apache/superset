@@ -152,8 +152,7 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
   const { data } = node;
   // Parse node identifiers using the shared, encoded-ID parser.
   // Empty placeholder nodes have their own ID format and are handled below.
-  const parsedNode =
-    data.type === 'empty' ? null : parseTreeNodeId(data.id);
+  const parsedNode = data.type === 'empty' ? null : parseTreeNodeId(data.id);
 
   const identifier = parsedNode?.type;
   const _dbId = parsedNode?.dbId;
@@ -165,7 +164,7 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
       : undefined;
 
   const schema = data.schema ?? parsedSchema ?? '';
-  const tableName = data.type === 'table' ? data.name : parsedTable ?? '';
+  const tableName = data.type === 'table' ? data.name : (parsedTable ?? '');
   const table = { schema, table_name: tableName };
 
   const isChecked = selectedTables.some(

@@ -231,10 +231,7 @@ const useTreeData = ({
     const { isSuccess, isError, isFetching, currentData, error } =
       erroredTablesResult;
 
-    const nodeId = getSchemaNodeId(
-      erroredNode.dbId,
-      erroredNode.schema,
-    );
+    const nodeId = getSchemaNodeId(erroredNode.dbId, erroredNode.schema);
 
     if (isFetching && !wasFetchingErroredRef.current) {
       dispatch({ type: 'SET_LOADING_NODE', nodeId, loading: true });
@@ -272,11 +269,7 @@ const useTreeData = ({
         return;
       }
 
-      const {
-        dbId: parsedDbId,
-        schema,
-        tableName: table,
-      } = parsedNode;
+      const { dbId: parsedDbId, schema, tableName: table } = parsedNode;
 
       const tableKey = getTableKey(parsedDbId, catalog, schema, table);
 
@@ -385,11 +378,7 @@ const useTreeData = ({
       }
 
       if (parsedNode.type === 'table') {
-        const {
-          dbId: parsedDbId,
-          schema,
-          tableName: table,
-        } = parsedNode;
+        const { dbId: parsedDbId, schema, tableName: table } = parsedNode;
 
         const tableKey = getTableKey(parsedDbId, catalog, schema, table);
 
@@ -502,12 +491,7 @@ const useTreeData = ({
           } else if (columns && columns.length > 0) {
             // Has columns
             tableChildren = columns.map(col => ({
-              id: getColumnNodeId(
-                dbId,
-                schema.value,
-                tableName,
-                col.name,
-              ),
+              id: getColumnNodeId(dbId, schema.value, tableName, col.name),
               name: col.name,
               type: 'column' as const,
               columnData: col,

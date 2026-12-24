@@ -349,11 +349,7 @@ export const TableBrowser = ({
   const treeSelectedSchemaRef = useRef<string | undefined>(undefined);
   const handlePreviewTable = useCallback(
     (table: TableReference) => {
-      const tableId = getTableNodeId(
-        dbId,
-        table.schema,
-        table.table_name,
-      );
+      const tableId = getTableNodeId(dbId, table.schema, table.table_name);
       const previousId = selectedTableIdRef.current;
 
       if (previousId && previousId !== tableId) {
@@ -379,11 +375,7 @@ export const TableBrowser = ({
 
   const selectedTableId =
     dbId && selectedTable
-      ? getTableNodeId(
-          dbId,
-          selectedTable.schema,
-          selectedTable.table_name,
-        )
+      ? getTableNodeId(dbId, selectedTable.schema, selectedTable.table_name)
       : undefined;
 
   useEffect(() => {
