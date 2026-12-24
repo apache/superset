@@ -1301,6 +1301,69 @@ test('Force refresh runs the time range check on the refreshed form data, and a 
   });
 });
 
+test('Force refresh queries nothing when the chart is removed during the fetch', async () => {
+  await runChartActionTest(async () => {
+    let removed = false;
+    fetchMock.get('glob:*/api/v1/chart/1*', () => {
+      removed = true;
+      return { result: { params: JSON.stringify(refreshChartDefinition) } };
+    });
+    const store = mockStore(() => ({
+      charts: removed
+        ? {}
+        : {
+            1: {
+              id: 1,
+              form_data: refreshChartDefinition,
+              latestQueryFormData: refreshDashboardFormData,
+            },
+          },
+      dashboardInfo: { common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 60 } } },
+      dataMask: {},
+      common: { conf: {} },
+    }));
+
+    await dispatchRefresh(store, withDashboardFilters);
+
+    expect(removed).toBe(true);
+    expect(updateChartFormDataActions(store)).toEqual([]);
+    expect(buildV1ChartDataPayloadStub).not.toHaveBeenCalled();
+  });
+});
+
+test('Force refresh uses a filter applied while the definition was being fetched', async () => {
+  await runChartActionTest(async () => {
+    let activeFilters: JsonObject = dashboardFilters;
+    const newFilters = {
+      filters: [{ col: 'country', op: 'IN', val: ['France'] }],
+    };
+    fetchMock.get('glob:*/api/v1/chart/1*', () => {
+      activeFilters = newFilters;
+      return {
+        result: {
+          params: JSON.stringify({
+            ...refreshChartDefinition,
+            metric: 'sum__num',
+          }),
+          viz_type: refreshChartDefinition.viz_type,
+        },
+      };
+    });
+    const store = createRefreshStore({
+      form_data: refreshChartDefinition,
+      latestQueryFormData: refreshDashboardFormData,
+    });
+
+    await dispatchRefresh(store, formData => ({
+      ...formData,
+      extra_form_data: activeFilters as QueryFormData['extra_form_data'],
+    }));
+
+    expect(queriedFormData().extra_form_data).toEqual(newFilters);
+    expect(queriedFormData().metric).toBe('sum__num');
+  });
+});
+
 test('redirectSQLLab shows a toast instead of opening SQL Lab when the response has no query', async () => {
   await runChartActionTest(
     async () => {
