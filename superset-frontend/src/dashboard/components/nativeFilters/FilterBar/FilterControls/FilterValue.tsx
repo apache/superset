@@ -719,7 +719,8 @@ const FilterValue: FC<FilterValueProps> = ({
                 extraFormData: getSelectExtraFormData(
                   groupby ?? '',
                   null,
-                  !!filter.controlValues?.enableEmptyFilter,
+                  !!filter.controlValues?.enableEmptyFilter &&
+                    !filter.controlValues?.inverseSelection,
                 ),
                 filterState: { ...currentFilterState, value: null },
               });

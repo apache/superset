@@ -35,8 +35,8 @@ import { isEmptyFilterValue } from 'src/dataMask/utils';
 /**
  * loading: still waiting on the dashboard, its native filters or its charts;
  * partial: done with failures; ready: all loaded; failed: the dashboard
- * itself could not load (e.g. a guest token without access), or a filter it
- * waits on before rendering failed.
+ * itself could not load (e.g. a guest token without access), or it waits on a
+ * filter that the hidden filter bar can never apply.
  */
 export type DashboardLoadStatus = 'loading' | 'ready' | 'partial' | 'failed';
 
@@ -221,24 +221,20 @@ function hasPendingNativeFilters(state: LoadTrackerInput): boolean {
 }
 
 /**
- * Returns true when a failed filter is holding the whole dashboard back. The
+ * Returns true when a filter is holding the whole dashboard back for good. The
  * dashboard waits for every `requiredFirst` filter (e.g. "Select first filter
- * value by default") to have a value before it renders (`useNativeFilters`),
- * so if that filter's query failed the charts never query and it can't
- * recover on its own.
+ * value by default") to have a value before it renders (`useNativeFilters`).
+ * With the filter bar off nothing will ever pick the value, so the dashboard
+ * shows "Unable to load dashboard" in place of its charts. A filter whose
+ * query failed does not block: the filter bar settles it on null.
  */
-function hasBlockingFailedFilter(state: LoadTrackerInput): boolean {
-  // With the filter bar off nothing will ever pick the value, so the
-  // dashboard shows "Unable to load dashboard" in place of its charts.
-  if (!state.failedNativeFilterIds?.size && !state.filterBarHidden) {
-    return false;
-  }
+function hasBlockingFilter(state: LoadTrackerInput): boolean {
+  if (!state.filterBarHidden) return false;
   return Object.values(state.nativeFilters?.filters ?? {}).some(
     filter =>
       filter?.type === NativeFilterType.NativeFilter &&
       filter.requiredFirst === true &&
       filter.filterType !== 'filter_time' &&
-      (state.filterBarHidden || state.failedNativeFilterIds?.has(filter.id)) &&
       state.dataMask?.[filter.id]?.filterState?.value === undefined,
   );
 }
@@ -247,7 +243,7 @@ function hasBlockingFailedFilter(state: LoadTrackerInput): boolean {
 export function summarizeLoadState(
   state: LoadTrackerInput,
 ): DashboardLoadState {
-  if (state.dashboardLoadFailed || hasBlockingFailedFilter(state)) {
+  if (state.dashboardLoadFailed || hasBlockingFilter(state)) {
     return {
       status: 'failed',
       totalCharts: 0,

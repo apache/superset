@@ -1611,9 +1611,13 @@ test.each([false, true])(
   },
 );
 
-test.each([false, true])(
-  'a failed requiredFirst fetch settles on null so the dashboard can render (required: %s)',
-  async enableEmptyFilter => {
+test.each([
+  [false, false, false],
+  [true, false, true],
+  [true, true, false],
+])(
+  'a failed requiredFirst fetch settles on null so the dashboard can render (required: %s, inverse: %s)',
+  async (enableEmptyFilter, inverseSelection, blocksCharts) => {
     mockUseTransitiveParentIds.mockReturnValue([]);
     mockUseFilterDependencies.mockReturnValue({});
     mockRequestChartData.mockRejectedValue({
@@ -1624,7 +1628,11 @@ test.each([false, true])(
     renderFilterValue({
       filter: createMockFilter({
         requiredFirst: true,
-        controlValues: { defaultToFirstItem: true, enableEmptyFilter },
+        controlValues: {
+          defaultToFirstItem: true,
+          enableEmptyFilter,
+          inverseSelection,
+        },
       }),
       onFilterSelectionChange,
     });
@@ -1633,11 +1641,7 @@ test.each([false, true])(
     expect(onFilterSelectionChange).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
-        extraFormData: getSelectExtraFormData(
-          'country',
-          null,
-          enableEmptyFilter,
-        ),
+        extraFormData: getSelectExtraFormData('country', null, blocksCharts),
         filterState: { value: null },
       }),
     );

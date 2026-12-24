@@ -351,12 +351,14 @@ test('summarizeLoadState does not wait for a filter whose query failed', () => {
   ).toBe('loading');
 });
 
-test('summarizeLoadState is failed when a filter the dashboard waits on fails', () => {
-  // A requiredFirst filter (e.g. defaultToFirstItem) holds back the whole
-  // dashboard until it has a value, so if its query fails nothing renders.
-  const loaded = makeState({ charts: { 1: { status: 'success' } } });
-  const requiredFirst = (value: unknown) => {
-    const state = withFilter(loaded, value);
+test('summarizeLoadState is not failed when the query of a requiredFirst filter fails', () => {
+  // The filter bar settles the failed filter on null right after the error is
+  // recorded, and only then do the charts query.
+  const requiredFirst = (value: unknown, chartStatus: string | null = null) => {
+    const state = withFilter(
+      makeState({ charts: { 1: { status: chartStatus } } }),
+      value,
+    );
     Object.assign(state.nativeFilters.filters['NATIVE_FILTER-1'], {
       requiredFirst: true,
       filterType: 'filter_select',
@@ -366,9 +368,14 @@ test('summarizeLoadState is failed when a filter the dashboard waits on fails', 
       failedNativeFilterIds: new Set(['NATIVE_FILTER-1']),
     };
   };
-  expect(summarizeLoadState(requiredFirst(undefined)).status).toBe('failed');
+  expect(summarizeLoadState(requiredFirst(undefined)).status).toBe('loading');
+  expect(summarizeLoadState(requiredFirst(null, 'success')).status).toBe(
+    'ready',
+  );
   // It already has a value, so the dashboard rendered; just skip the filter.
-  expect(summarizeLoadState(requiredFirst(['CA'])).status).toBe('ready');
+  expect(summarizeLoadState(requiredFirst(['CA'], 'success')).status).toBe(
+    'ready',
+  );
 });
 
 test('summarizeLoadState does not wait for a filter scoped only to hidden charts', () => {
