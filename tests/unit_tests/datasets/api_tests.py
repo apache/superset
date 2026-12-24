@@ -617,8 +617,12 @@ def test_detect_datetime_formats_unexpected_error_is_logged_not_returned(
     dataset = _create_dataset("test_detect_dttm_error")
     secret = "postgresql://admin:s3cr3t@10.0.0.5:5432/secret_prod"  # noqa: S105
 
+    mock_find_by_id = mocker.patch(
+        "superset.datasets.api.DatasetDAO.find_by_id",
+        return_value=dataset,
+    )
     mocker.patch.object(security_manager, "raise_for_editorship")
-    mocker.patch(
+    mock_detect = mocker.patch(
         "superset.datasets.datetime_format_detector.DatetimeFormatDetector.detect_all_formats",
         side_effect=RuntimeError(secret),
     )
@@ -639,7 +643,12 @@ def test_detect_datetime_formats_unexpected_error_is_logged_not_returned(
         "message": "An error occurred while processing the request."
     }
     assert secret not in response.get_data(as_text=True)
-    mock_logger.exception.assert_called_once()
+    mock_find_by_id.assert_called_once_with(dataset.id)
+    mock_detect.assert_called_once_with(dataset, force=False)
+    mock_logger.exception.assert_called_once_with(
+        "Error detecting datetime formats for dataset %s",
+        dataset.id,
+    )
 
 
 def test_put_dataset_rejects_stale_if_match(
