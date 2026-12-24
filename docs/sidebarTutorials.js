@@ -90,6 +90,7 @@ const sidebars = {
             'extensions/extension-points/semantic-layers',
             'extensions/extension-points/version-history',
             'extensions/extension-points/ui-overrides',
+            'extensions/extension-points/canvas',
           ],
         },
         'extensions/semantic-provider-transport',

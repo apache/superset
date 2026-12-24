@@ -210,6 +210,7 @@ def test_echarts_requests_and_answers_keep_their_shape() -> None:
         "props",
         "rows",
         "coltypes",
+        "fields",
         "theme",
         "scheme",
         "labelColors",

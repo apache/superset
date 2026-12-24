@@ -51,6 +51,7 @@ PREVIEW = "superset.mcp_service.canvas.tool.preview_widget"
 ROWS = [{"region": "EMEA", "revenue": 1200}]
 # Each column's GenericDataType, as the canvas page gets it with the rows.
 COLTYPES = {"region": 1, "revenue": 0}
+FIELDS = {"revenue": {"role": "metric", "d3format": ",.0f"}}
 TABLE = {
     "widgetType": "table",
     "props": {"title": "Revenue", "dataBinding": {"datasetId": 13}},
@@ -70,6 +71,7 @@ REQUEST_FIELDS = {
     "props",
     "rows",
     "coltypes",
+    "fields",
     "theme",
     "scheme",
     "labelColors",
@@ -225,7 +227,7 @@ def preview(
     rows: list[dict[str, Any]] = ROWS,
     **kwargs: Any,
 ) -> tuple[dict[str, Any], str | None]:
-    data = PlacementData(rows, None, None, COLTYPES)
+    data = PlacementData(rows, None, None, COLTYPES, FIELDS)
     with (
         patch(f"{PREVIEW}.CanvasDAO") as dao,
         patch(f"{PREVIEW}.run_binding", return_value=data),
@@ -277,6 +279,7 @@ def test_each_layer_asked_for_comes_back(
     assert request.body["props"] == TABLE["props"]
     assert request.body["rows"] == ROWS
     assert request.body["coltypes"] == COLTYPES
+    assert request.body["fields"] == FIELDS
     assert request.body["theme"] == THEMES["THEME_DEFAULT"]
     assert request.body["scheme"] == COLORS["scheme"]
     assert request.body["labelColors"] == COLORS["labelColors"]

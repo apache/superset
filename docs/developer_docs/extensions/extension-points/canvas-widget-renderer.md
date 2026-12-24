@@ -44,9 +44,10 @@ URL is kept, after the path. The body is a JSON object, sent as
 | Field             | What it holds                                                                                                  |
 | ----------------- | -------------------------------------------------------------------------------------------------------------- |
 | `widgetType`      | The widget type.                                                                                               |
-| `props`           | The widget's props, as saved.                                                                                  |
+| `props`           | The widget's props, at its type's current version, as the canvas page draws them.                              |
 | `rows`            | The rows the widget's query returned, as the caller may see them; empty for widgets without a query.           |
 | `coltypes`        | Each column's type, by name: `0` numeric, `1` string, `2` temporal, `3` boolean.                               |
+| `fields`          | Display hints for the fields the query selects, by name: `role`, `verbose_name`, `d3format`, `currency`.       |
 | `theme`           | The theme to draw with: the dark theme when the caller asked for `dark`.                                       |
 | `scheme`          | The canvas's categorical color scheme, if set; `null` otherwise.                                               |
 | `labelColors`     | The canvas's fixed colors by series label.                                                                     |
