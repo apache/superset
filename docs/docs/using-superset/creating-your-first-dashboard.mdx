@@ -36,7 +36,8 @@ to query and visualize data from it. If you're using Superset locally via
 skip this step because a Postgres database, named **examples**, is included and
 pre-configured in Superset for you.
 
-Under the **+** menu in the top right, select Data, and then the _Connect Database_ option:
+Under the **+** menu in the top right, select Data, and then the _Connect database_ option
+(_Connect data_ when [semantic layers](./semantic-layer-connections.mdx#opening-a-connection-form) are enabled):
 
 <img
   src={useBaseUrl('/img/tutorial/tutorial_01_add_database_connection.png')}
@@ -109,15 +110,18 @@ Navigate to **Data ‣ Datasets** and select the **+ Dataset** button in the top
 
 <img src={useBaseUrl('/img/tutorial/tutorial_08_sources_tables.png')} />
 
-A modal window should pop up in front of you. Select your **Database**,
-**Schema**, and **Table** using the drop downs that appear. In the following example,
-we register the **cleaned_sales_data** table from the **examples** database.
+This opens the dataset creation page. Pick the database at the top of the left panel, then
+browse its schemas and tables in the same tree SQL Lab uses. Click a table to preview its
+columns on the right. A warning icon marks tables that already have a dataset. In the following
+example, we register the **cleaned_sales_data** table from the **examples** database.
 
-<img src={useBaseUrl('/img/tutorial/tutorial_09_add_new_table.png')} />
+To finish, click **Create and explore dataset** to save the dataset and go on to pick a chart
+type for it, or choose **Create dataset** from that button's drop-down to save it and return to
+the list of datasets.
 
-To finish, click the **Add** button in the bottom right corner. You should now see your dataset in the list of datasets.
-
-To register several tables from the same connection, select up to 100 tables in the dataset picker and submit them together. Superset creates one physical dataset per new table and reports **Created**, **Skipped**, or **Failed** for each selection.
+To register several tables from the same connection, check **Select multiple tables**, select up
+to 100 tables, and click **Create datasets**. Superset creates one physical dataset per new table
+and reports **Created**, **Skipped**, or **Failed** for each selection.
 
 When Semantic Layers is enabled, the chart creation page calls datasets and semantic views
 **datasources**. Its **Add a datasource** link opens the Datasources list, where **New**
@@ -313,6 +317,14 @@ dataset's database supports. To show viewers fewer, turn on **Pre-filter
 available values** in its settings and pick the grains to keep. This is a UI
 allow-list only: it narrows the choices in the control and adds no conditions to
 the underlying queries. The option appears only when the dataset has time grains.
+
+### Restoring default filter values
+
+The filter bar's settings menu (the gear icon) has a **Restore default values** item, for
+viewers as well as editors. It sets every filter in scope back to its saved default value, and a
+filter set to **Select first filter value by default** goes back to its first value. Like other
+filter changes, nothing happens to the charts until you click **Apply filters** (**Apply** in a
+horizontal filter bar).
 
 ### Filters on charts from different datasets
 
@@ -613,6 +625,18 @@ match along with the rest.
 As with other shared links, filters applied from the URL are not saved as the viewer's own
 filter selections unless the viewer then changes a filter.
 
+### Remembered filter selections
+
+When you're signed in, the native filter selections you last applied on a dashboard are saved
+in your browser and restored the next time you open it, from the dashboard list, a menu or a
+bookmark. A link that carries its own filters (a permalink, a `native_filters_key`, or URL
+filters) wins over the saved selections.
+
+A saved selection is dropped when the filter's settings change, such as its column, type or
+query settings, but not when only its name, scope or default value changes. Saved selections are
+cleared when you log out and don't follow you to another browser. Nothing is saved for guests
+viewing an embedded dashboard.
+
 ### Mark a Dashboard as Favorite
 
 You can mark a dashboard as a favorite by clicking on the star icon next to the title of your dashboard. This makes it easier to find it in the list of dashboards or on the home page.
@@ -827,9 +851,11 @@ When Auto-detect is active, each row uses the currency code from the designated 
 
 ### ECharts Option Editor
 
-For ECharts-based chart types (line, bar, area, scatter, pie, and others), Explore includes an advanced **ECharts Option Editor** that accepts raw JSON overrides for the underlying ECharts configuration.
-
-Access it via the **Customize** tab → **ECharts Options** section at the bottom of the panel. The JSON you enter is deep-merged on top of Superset's generated ECharts config, so you can override specific options without rewriting the entire config.
+Line, Smooth Line, Area, Bar, Mixed and Candlestick charts have an **ECharts Options (JS object
+literals)** editor at the bottom of the **Customize** tab. It takes a JavaScript object literal
+(JSON works too) of [ECharts options](https://echarts.apache.org/en/option.html), which is
+deep-merged on top of the configuration Superset generates, so you can override specific options
+without rewriting the whole configuration.
 
 **Example:** override the legend position and add a custom title:
 
@@ -850,8 +876,31 @@ A `series` object is merged into every series of the chart, including forecast s
 }
 ```
 
+The same way, a `markLine` in `series` draws reference lines on every series. Each entry in its
+`data` is either a statistic of the series (`"type"` of `average`, `min`, `max` or `median`) or a
+fixed value on one axis (`xAxis` or `yAxis`):
+
+```json
+{
+  "series": {
+    "markLine": {
+      "data": [{ "type": "average", "name": "Average" }, { "yAxis": 100, "name": "Target" }]
+    }
+  }
+}
+```
+
+Series that already draw a reference line of their own, such as event annotations, keep it and
+don't get yours.
+
+Only static values are accepted: no functions, variables or expressions. Each option is checked
+against the options Superset knows about. Options it doesn't know are ignored, and an invalid
+value for a known option is listed as an error under the editor; while there is an error, the
+chart is drawn without any of your overrides.
+
 :::caution
-ECharts option overrides bypass Superset's validation layer. Invalid option keys are silently ignored by ECharts. Overrides that conflict with Superset-generated options (e.g., a `series` array, which replaces the generated series) may produce unexpected results.
+Overrides that conflict with Superset-generated options may produce unexpected results. For
+example, a `series` array replaces the generated series instead of being merged into them.
 :::
 
 ### Table Chart: Exporting Filtered Data
