@@ -39,6 +39,7 @@ import pytest
 
 from superset.app import SupersetApp
 from superset.canvas.data import PlacementData
+from superset.canvas.field_metadata import FieldMetadata
 from superset.mcp_service.canvas.tool.preview_widget import (
     _preview_widget_impl,
     RENDERER_FAILURE_MESSAGE,
@@ -51,7 +52,7 @@ PREVIEW = "superset.mcp_service.canvas.tool.preview_widget"
 ROWS = [{"region": "EMEA", "revenue": 1200}]
 # Each column's GenericDataType, as the canvas page gets it with the rows.
 COLTYPES = {"region": 1, "revenue": 0}
-FIELDS = {"revenue": {"role": "metric", "d3format": ",.0f"}}
+FIELDS: dict[str, FieldMetadata] = {"revenue": {"role": "metric", "d3format": ",.0f"}}
 TABLE = {
     "widgetType": "table",
     "props": {"title": "Revenue", "dataBinding": {"datasetId": 13}},
