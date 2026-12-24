@@ -49,6 +49,15 @@ from pydantic import (
 from superset_core.widgets import MetricControl
 from superset_core.widgets.base import PARTIAL_VALUES
 
+from superset.widgets.format_validation import (
+    format_rules_apply,
+    markdown_bound,
+    previous_value,
+    validate_markdown_formats,
+    validate_native_formats,
+    validate_template_formats,
+)
+
 FilterScalar = str | int | float | bool
 
 # The option keys ECharts calls as functions and otherwise draws as text: any
@@ -536,6 +545,24 @@ class MarkdownControls(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True)
 
+    @model_validator(mode="after")
+    def _valid_number_formats(self, info: ValidationInfo) -> MarkdownControls:
+        """Validate only active, changed numeric placeholders."""
+        if not format_rules_apply(info):
+            return self
+        old = previous_value(info)
+        if (
+            self.data_binding
+            and (self.data_binding.dataset_id or self.data_binding.semantic_view_id)
+            and not (
+                isinstance(old, dict)
+                and markdown_bound(old)
+                and old.get("content") == self.content
+            )
+        ):
+            validate_markdown_formats(self.content)
+        return self
+
     content: str = Field(
         title="Text",
         description=(
@@ -622,6 +649,25 @@ class EchartsChrome(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True)
 
+    @field_validator("tooltip_template")
+    @classmethod
+    def _valid_template_formats(cls, value: str, info: ValidationInfo) -> str:
+        """Apply the raw-template format rules to structured tooltips."""
+        if format_rules_apply(info):
+            validate_template_formats(
+                value, previous_value(info, "chrome", "tooltipTemplate")
+            )
+        return value
+
+    @field_validator("x_axis_format", "y_axis_format")
+    @classmethod
+    def _valid_axis_formats(cls, value: str, info: ValidationInfo) -> str:
+        """Apply the native-template rules to the structured axis formats."""
+        if format_rules_apply(info) and info.field_name:
+            alias = cls.model_fields[info.field_name].alias or info.field_name
+            validate_native_formats(value, previous_value(info, "chrome", alias))
+        return value
+
     title_text: str = Field(
         default="",
         alias="titleText",
@@ -672,7 +718,8 @@ class EchartsChrome(BaseModel):
             '`{{marker}} {{seriesName}}: {{formatNumber value ",.2f"}}` or '
             "`{{name}}\\n{{#each items}}{{marker}} {{seriesName}}: {{value}}\\n"
             "{{/each}}`. Helpers: `formatNumber value d3-format`, "
-            "`formatDate value d3-time-format`, `default value fallback`. Plain "
+            "`formatDate value d3-time-format` (e.g. `%b %Y`, not `MMM YYYY`), "
+            "`default value fallback`. Plain "
             "text, not HTML. Empty leaves the tooltip's own `formatter` (or "
             "none) untouched."
         ),
@@ -758,12 +805,18 @@ class EchartsControls(MetricFormatInheritanceControls):
 
     @field_validator("echarts_options")
     @classmethod
-    def _no_javascript(cls, options: dict[str, Any]) -> dict[str, Any]:
+    def _no_javascript(
+        cls, options: dict[str, Any], info: ValidationInfo
+    ) -> dict[str, Any]:
         if found := javascript_functions(options):
             raise ValueError(
                 f"{found[0]} is a JavaScript function, which a JSON option "
                 f"cannot carry; {FUNCTION_ALTERNATIVES}"
             )
+        if format_rules_apply(info):
+            previous = previous_value(info, "echartsOptions")
+            validate_template_formats(options, previous)
+            validate_native_formats(options, previous)
         return options
 
     data_binding: DataBinding = Field(
