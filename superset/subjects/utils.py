@@ -226,9 +226,7 @@ def get_user_subject_ids(user_id: int) -> list[int]:
     torn down when the request ends, giving the cache exactly the request
     lifetime the docstring promises.
 
-    Guest users don't reach this cache: ``is_viewer`` falls through to
-    ``subjects_from_roles`` for them, still paying a query per role per
-    resource. That path is out of scope here.
+    Guest users have no user id; :func:`get_guest_subject_ids` covers them.
     """
     if not has_request_context():
         return _query_user_subject_ids(user_id)
@@ -242,6 +240,28 @@ def get_user_subject_ids(user_id: int) -> list[int]:
     # Copy: callers hand this list on, and one of them puts it in the bootstrap
     # payload that COMMON_BOOTSTRAP_OVERRIDES_FUNC can edit.
     return list(cache[user_id])
+
+
+def get_guest_subject_ids(roles: list[Role | int]) -> list[int]:
+    """Return the Subject IDs of an embedded guest's roles.
+
+    Memoised on the request like :func:`get_user_subject_ids`, with the same
+    staleness window. The key is the role ids, the only input to the lookup, so
+    principals with different roles never share an entry.
+    """
+    if not has_request_context():
+        return [subject.id for subject in subjects_from_roles(roles)]
+    req = request._get_current_object()
+    cache: dict[tuple[int, ...], list[int]] | None = getattr(
+        req, "_guest_subject_ids", None
+    )
+    if cache is None:
+        cache = {}
+        req._guest_subject_ids = cache
+    key = tuple(role if isinstance(role, int) else role.id for role in roles)
+    if key not in cache:
+        cache[key] = [subject.id for subject in subjects_from_roles(roles)]
+    return list(cache[key])
 
 
 def _query_user_subject_ids(user_id: int) -> list[int]:

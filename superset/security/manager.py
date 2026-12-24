@@ -8745,12 +8745,12 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
 
     def _current_subject_ids(self) -> set[int]:
         """The subject IDs of the current user, or of the guest's roles."""
-        from superset.subjects.utils import get_user_subject_ids, subjects_from_roles
+        from superset.subjects.utils import get_guest_subject_ids, get_user_subject_ids
 
         if user_id := get_user_id():
             return set(get_user_subject_ids(user_id))
         if self.is_guest_user():
-            return {s.id for s in subjects_from_roles(getattr(g.user, "roles", []))}
+            return set(get_guest_subject_ids(getattr(g.user, "roles", [])))
         return set()
 
     def is_listed_viewer(self, resource: Model) -> bool:
