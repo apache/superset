@@ -1841,3 +1841,29 @@ def test_csv_reader_keeps_unparsed_dates_with_blank_chunk(small_chunks):
 
     assert df["day"].iloc[10:20].isna().all()
     assert df["day"].dropna().tolist() == ["unknown"] * 20
+
+
+@pytest.mark.parametrize("time", ["", " 10:00:00+01:00", "T10:00:00Z"])
+@pytest.mark.parametrize("blank_chunk", [0, 1, 2])
+def test_csv_reader_keeps_date_index_type_with_blank_chunk(
+    small_chunks, blank_chunk, time
+):
+    """
+    A date column that is also the index column stays a datetime index when it
+    is blank in a whole chunk, as a single read gives.
+    """
+    data = [["day", "value"]]
+    for i in range(30):
+        day = "" if i // 10 == blank_chunk else f"2024-01-{i + 1:02d}{time}"
+        data.append([day, str(i)])
+    file = create_csv_file(data)
+    expected = pd.read_csv(
+        io.BytesIO(file.stream.getvalue()), parse_dates=["day"], index_col="day"
+    )
+
+    df = CSVReader(
+        options=CSVReaderOptions(column_dates=["day"], index_column="day"),
+    ).file_to_dataframe(file)
+
+    assert pd.api.types.is_datetime64_any_dtype(df.index)
+    pd.testing.assert_frame_equal(df, expected)
