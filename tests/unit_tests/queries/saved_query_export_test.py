@@ -56,3 +56,32 @@ def test_saved_query_template_parameters_round_trip(
     imported = SavedQuery.import_from_dict(config)
 
     assert imported.template_parameters == template_parameters
+
+
+def test_overwrite_import_clears_template_parameters(session: Session) -> None:
+    """Overwriting from a bundle without parameters clears the old ones."""
+    from superset.commands.query.importers.v1.utils import import_saved_query
+    from superset.models.core import Database
+    from superset.models.sql_lab import SavedQuery
+
+    SavedQuery.metadata.create_all(db.session.get_bind())
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    existing = SavedQuery(
+        database=database,
+        label="by region",
+        sql="SELECT 1",
+        template_parameters='{"region": "emea"}',
+    )
+    db.session.add(existing)
+    db.session.flush()
+
+    config = {
+        "uuid": existing.uuid,
+        "db_id": database.id,
+        "label": "by region",
+        "sql": "SELECT 1",
+    }
+    imported = import_saved_query(config, overwrite=True, ignore_permissions=True)
+
+    assert imported.id == existing.id
+    assert imported.template_parameters is None
