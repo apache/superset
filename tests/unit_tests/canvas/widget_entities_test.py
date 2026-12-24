@@ -1278,3 +1278,89 @@ def test_a_draft_whose_edits_were_all_saved_elsewhere_publishes_nothing(
     assert published.status_code == 200
     assert canvas.revision == canvas_revision
     assert saved_widget(session, widget_id).revision == 2
+
+
+@pytest.mark.parametrize("version", [1, 2, 3])
+def test_draft_commit_preserves_saved_metric_compatibility(
+    version: int,
+    canvas: Any,
+    session: Session,
+    draft_cache: SimpleCache,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """Actual draft replacement and commit persist the old display pin."""
+    from superset.commands.canvas.draft import (
+        ApplyCanvasDraftOperationsCommand,
+        CreateCanvasDraftCommand,
+    )
+    from superset.widgets.builtin import MetricTile
+    from superset.widgets.registry import registry as widget_registry
+
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
+    )
+    props = {"dataBinding": {"datasetId": 1, "metrics": ["count"]}}
+    with patch.dict(widget_registry, {"metric-tile": MetricTile}):
+        apply_ops(
+            1, {"op": "add", "id": "sales", "widgetType": "metric-tile", "props": props}
+        )
+        widget_id = json.loads(canvas.definition)["nodes"]["sales"]["widgetId"]
+        widget = saved_widget(session, widget_id)
+        assert "inheritMetricFormats" not in widget.props
+        widget.schema_version = version
+        widget.props = {
+            **props,
+            **({"inheritMetricFormats": False} if version == 3 else {}),
+        }
+        session.commit()
+        draft = CreateCanvasDraftCommand(canvas.id).run()
+        draft, _ = ApplyCanvasDraftOperationsCommand(
+            draft.token,
+            draft.revision,
+            ops({"op": "set_props", "id": "sales", "props": {**props, "decimals": 2}}),
+        ).run()
+        response = commit_draft(client, draft)
+        assert response.status_code == 200
+        session.refresh(widget)
+        assert widget.schema_version == MetricTile.schema_version
+        assert widget.props["inheritMetricFormats"] is False
+        assert widget.props["decimals"] == 2
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_commit_upgrades_pending_legacy_metric_props(
+    version: int,
+    canvas: Any,
+    session: Session,
+    mocker: MockerFixture,
+) -> None:
+    """A draft authored before the upgrade is migrated by checked_widgets."""
+    from superset.commands.canvas.apply_ops import ApplyCanvasOperationsCommand
+    from superset.widgets.builtin import MetricTile
+    from superset.widgets.registry import registry as widget_registry
+
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
+    )
+    props = {"dataBinding": {"datasetId": 1, "metrics": ["count"]}}
+    with patch.dict(widget_registry, {"metric-tile": MetricTile}):
+        apply_ops(
+            1, {"op": "add", "id": "sales", "widgetType": "metric-tile", "props": props}
+        )
+        widget_id = json.loads(canvas.definition)["nodes"]["sales"]["widgetId"]
+        ApplyCanvasOperationsCommand(
+            100,
+            2,
+            [],
+            strict=True,
+            widgets={
+                widget_id: StoredWidget(
+                    "metric-tile", version, "Sales", props, revision=1
+                )
+            },
+        ).run()
+    widget = saved_widget(session, widget_id)
+    assert widget.schema_version == MetricTile.schema_version
+    assert widget.props["inheritMetricFormats"] is False
