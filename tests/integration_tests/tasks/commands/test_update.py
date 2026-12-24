@@ -53,7 +53,6 @@ def test_update_task_success(app_context, get_user, login_as) -> None:
         )
         result = command.run()
 
-        # Verify update
         assert result.uuid == task.uuid
         assert result.status == TaskStatus.SUCCESS.value
 
@@ -143,7 +142,6 @@ def test_update_task_payload(app_context, get_user, login_as) -> None:
         )
         result = command.run()
 
-        # Verify payload was updated
         assert result.uuid == task.uuid
         payload = result.payload_dict
         assert payload["progress"] == 50
@@ -192,7 +190,6 @@ def test_update_all_supported_fields(app_context, get_user, login_as) -> None:
         )
         result = command.run()
 
-        # Verify all fields were updated
         assert result.uuid == task.uuid
         assert result.status == TaskStatus.FAILURE.value
         assert result.properties_dict.get("error_message") == "Task failed due to error"
@@ -247,7 +244,6 @@ def test_update_task_skip_security_check(app_context, get_user, login_as) -> Non
         )
         result = command.run()
 
-        # Verify update succeeded
         assert result.uuid == task.uuid
         assert result.properties_dict.get("progress_percent") == 0.75
 

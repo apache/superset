@@ -87,6 +87,7 @@ from superset.mcp_service.utils.cache_utils import get_cache_status_from_result
 from superset.mcp_service.utils.oauth2_utils import build_oauth2_redirect_message
 from superset.mcp_service.utils.response_utils import format_data_columns
 from superset.mcp_service.utils.tool_errors import (
+    bounded_message,
     log_tool_exception,
     raised_by_host_validation,
     tool_error_message,
@@ -557,6 +558,75 @@ async def _query_dataset(  # noqa: C901
                 error_type="ValidationError",
             )
 
+        grain_column: str | None = None
+        if request.time_grain:
+            dttm_cols = _dttm_cols(dataset)
+            if request.time_column:
+                if request.time_column not in valid_columns:
+                    return DatasetError.create(
+                        error=(
+                            f"time_column '{request.time_column}' does not "
+                            "exist on this dataset."
+                        ),
+                        error_type="ValidationError",
+                    )
+                if request.time_column not in dttm_cols:
+                    return DatasetError.create(
+                        error=(
+                            f"time_column '{request.time_column}' is not "
+                            "marked as a datetime column on this dataset."
+                        ),
+                        error_type="ValidationError",
+                    )
+                grain_column = request.time_column
+            else:
+                grain_column = next(
+                    (col for col in request.columns if col in dttm_cols),
+                    None,
+                )
+                if grain_column is None:
+                    main_col = getattr(dataset, "main_dttm_col", None)
+                    if main_col and main_col in dttm_cols and main_col in valid_columns:
+                        grain_column = main_col
+            if grain_column is None:
+                return DatasetError.create(
+                    error=(
+                        "time_grain requires a temporal column. Set "
+                        "time_column, include a datetime column in columns, "
+                        "or set a main_dttm_col that is marked as datetime."
+                    ),
+                    error_type="ValidationError",
+                )
+            if (
+                granularity
+                and granularity != grain_column
+                and granularity in request.columns
+            ):
+                return DatasetError.create(
+                    error=(
+                        f"time_grain would bucket both '{grain_column}' and "
+                        f"the time_range column '{granularity}'. Set "
+                        "time_column to choose one."
+                    ),
+                    error_type="ValidationError",
+                )
+            supported_grains = {
+                duration
+                for grain in dataset.get_time_grains()
+                if isinstance(grain, dict)
+                and isinstance((duration := grain.get("duration")), str)
+                and duration
+            }
+            if request.time_grain not in supported_grains:
+                choices = ", ".join(sorted(supported_grains)) or "(none)"
+                return DatasetError.create(
+                    error=(
+                        f"Unsupported time_grain: '{request.time_grain}'. "
+                        f"Supported: {choices}."
+                    ),
+                    error_type="ValidationError",
+                )
+
         # ------------------------------------------------------------------
         # Step 4: Build query dict
         # ------------------------------------------------------------------
@@ -581,6 +651,8 @@ async def _query_dataset(  # noqa: C901
         # that filter from the processed QueryObject.
         query_dict: dict[str, Any] = build_query_dict(
             time_column=granularity,
+            time_grain=request.time_grain,
+            grain_column=grain_column,
             metrics=request.metrics,
             dimensions=request.columns,
             filters=query_filters,
@@ -843,7 +915,9 @@ def _time_range_error(
 
     Embedded guests get the generic message.
     """
-    detail: str = sanitize_error_message(str(exc.normalized_messages()))
+    detail: str = bounded_message(
+        sanitize_error_message(str(exc.normalized_messages()))
+    )
     return DatasetError.create(
         error=f"Invalid request: {detail}", error_type="ValidationError"
     )

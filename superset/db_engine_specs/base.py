@@ -932,6 +932,11 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
     # driver exposes it. This does not enable SQL Lab's cross-process stop path.
     supports_cancel_on_live_cursor = False
 
+    # Does canceling a query depend on its SQL Lab ``Query`` row? Chart-data runs
+    # have no such row (``query.id`` is ``None``), so an engine that sets this can
+    # cancel queries in SQL Lab but never a chart's.
+    cancel_requires_query_row = False
+
     @classmethod
     def can_cancel_live_cursor(  # pylint: disable=unused-argument
         cls, driver: str, cursor: Any
@@ -1732,6 +1737,36 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             time_expr = cls._apply_year_to_dttm(time_expr)
 
         return TimestampExpression(time_expr, col, type_=col.type)
+
+    @classmethod
+    def get_string_to_timestamp_template(cls, pdf: str | None) -> str | None:
+        """
+        SQL template converting a temporal string column (``{col}``) stored in
+        the ``python_date_format`` ``pdf`` to a timestamp, or ``None`` when the
+        engine has no conversion for that format.
+
+        Where this answers, a column may use a non-ISO ``python_date_format``
+        (e.g. ``%d/%m/%Y``), and time range filters compare it through this
+        conversion instead of as text. Elsewhere only formats that render ISO
+        8601, whose text sorts in date order, are accepted.
+        """
+        return None
+
+    @classmethod
+    def is_string_column_type(
+        cls, native_type: str | None, db_extra: dict[str, Any] | None = None
+    ) -> bool:
+        """
+        Whether ``native_type`` is a string type, the columns
+        `get_string_to_timestamp_template` converts.
+        """
+        column_spec = (
+            cls.get_column_spec(native_type, db_extra=db_extra) if native_type else None
+        )
+        sqla_type = column_spec.sqla_type if column_spec else None
+        return isinstance(sqla_type, types.String) or (
+            isinstance(sqla_type, type) and issubclass(sqla_type, types.String)
+        )
 
     @classmethod
     def get_temporal_column_shift_expr(
@@ -2903,7 +2938,12 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
                 qry = partition_query
         sql = database.compile_sqla_query(qry, table.catalog, table.schema)
         if indent:
-            sql = SQLScript(sql, engine=cls.engine).format()
+            try:
+                sql = SQLScript(sql, engine=cls.engine).format()
+            except SupersetParseError:
+                # Indenting is cosmetic. When sqlglot can't parse the dialect's own
+                # SQL (e.g. Firebird's ``ROWS 1 TO 100``), keep it as compiled.
+                pass
         return sql
 
     @classmethod

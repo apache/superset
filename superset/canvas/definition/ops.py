@@ -37,6 +37,7 @@ from pydantic import ValidationError
 from superset_core.canvas import GridPlacement, StoredWidget, WidgetResolver
 from superset_core.widgets import PropsVersionError, Widget
 
+from superset.canvas.data import SEMANTIC_VIEW, Source, SOURCE_KEYS, TABLE
 from superset.canvas.definition.grid import (
     drop_into_row,
     place_index,
@@ -127,32 +128,67 @@ class OperationError(ValueError):
 
 
 def current_props(
-    widget: type[Widget], props: dict[str, Any], version: int | None
+    widget: type[Widget],
+    props: dict[str, Any],
+    version: int | None,
+    previous: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """``props`` written at ``version`` (default current), at the current one."""
+    """Upgrade props, preserving opt-in compatibility fields omitted by a writer."""
     try:
         upgraded = widget.upgrade_props(props, version or widget.schema_version)
     except PropsVersionError as ex:
         raise ValueError(str(ex)) from ex
+    if previous is not None:
+        upgraded = dict(upgraded)
+        for name, field in widget.controls_class.model_fields.items():
+            extra = field.json_schema_extra
+            key = field.alias or name
+            if (
+                isinstance(extra, dict)
+                and extra.get("x-preserve-on-omit")
+                and key not in upgraded
+                and name not in upgraded
+                and key in previous
+            ):
+                upgraded[key] = previous[key]
     return widget.normalize_control_values(upgraded)
 
 
-def bound_datasets(props: dict[str, Any]) -> dict[int, tuple[str, ...]]:
+def saved_props(
+    widget: type[Widget], props: dict[str, Any], version: int | None
+) -> dict[str, Any]:
     """
-    The datasets ``props`` query, by id, with where each is named.
+    Stored props to compare a write against, at ``widget``'s current version.
 
-    Raises ``ValueError`` for a ``datasetId`` that isn't a plain integer: the
-    data path would still run ``17.0`` or ``"17"`` as dataset 17, so letting
-    one through here would skip the access check for it.
+    Props that can't be upgraded (a newer version, or a failing migrator) are
+    kept as stored, as ``upgrade_props`` asks of callers, so a full
+    replacement can still repair them.
     """
-    bound: dict[int, tuple[str, ...]] = {}
+    try:
+        return current_props(widget, props, version)
+    except ValueError:
+        return props
+
+
+def bound_sources(props: dict[str, Any]) -> dict[Source, tuple[str, ...]]:
+    """
+    The datasets and semantic views ``props`` query, with where each is named.
+
+    Raises ``ValueError`` for an id that isn't a plain integer: the data path
+    would still run ``17.0`` or ``"17"`` as source 17, so letting one through
+    here would skip the access check for it.
+    """
+    bound: dict[Source, tuple[str, ...]] = {}
     for path, source in (((), props), (("dataBinding",), props.get("dataBinding"))):
-        value = source.get("datasetId") if isinstance(source, dict) else None
-        if value is None:
+        if not isinstance(source, dict):
             continue
-        if not isinstance(value, int) or isinstance(value, bool):
-            raise ValueError(f"datasetId must be an integer, not {value!r}")
-        bound.setdefault(value, (*path, "datasetId"))
+        for key, source_type in SOURCE_KEYS.items():
+            value = source.get(key)
+            if value is None:
+                continue
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise ValueError(f"{key} must be an integer, not {value!r}")
+            bound.setdefault(Source(source_type, value), (*path, key))
     return bound
 
 
@@ -177,11 +213,36 @@ def unreadable_datasets(dataset_ids: Iterable[int]) -> set[int]:
     }
 
 
+def unreadable_semantic_views(view_ids: Iterable[int]) -> set[int]:
+    """Those of ``view_ids`` that don't exist or the current user can't read.
+
+    All of them while semantic layers are disabled: the data path refuses a
+    semantic view then too.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset import db
+    from superset.exceptions import SupersetSecurityException
+    from superset.semantic_layers.access import is_semantic_layers_enabled
+    from superset.semantic_layers.models import SemanticView
+
+    wanted = set(view_ids)
+    if not wanted or not is_semantic_layers_enabled():
+        return wanted
+    readable: set[int] = set()
+    for view in db.session.query(SemanticView).filter(SemanticView.id.in_(wanted)):
+        try:
+            view.raise_for_access()
+        except SupersetSecurityException:
+            continue
+        readable.add(view.id)
+    return wanted - readable
+
+
 def newly_unreadable(
     props: dict[str, Any], previous: dict[str, Any] | None
-) -> dict[int, tuple[str, ...]]:
+) -> dict[Source, tuple[str, ...]]:
     """
-    Datasets ``props`` binds that the user can't read, unless only the title
+    Sources ``props`` binds that the user can't read, unless only the title
     changed from ``previous``.
 
     Every other prop counts as part of the binding: its metrics and filters are
@@ -189,12 +250,23 @@ def newly_unreadable(
     decides where the rows end up. Someone retitling a widget another editor
     bound doesn't need access to its dataset.
     """
-    bound = bound_datasets(props)
+    bound = bound_sources(props)
     if not bound or (
         previous is not None and _without_title(props) == _without_title(previous)
     ):
         return {}
-    return {dataset_id: bound[dataset_id] for dataset_id in unreadable_datasets(bound)}
+    ids = {
+        source_type: {source.id for source in bound if source.type == source_type}
+        for source_type in (TABLE, SEMANTIC_VIEW)
+    }
+    denied = {
+        *(Source(TABLE, i) for i in unreadable_datasets(ids[TABLE])),
+        *(
+            Source(SEMANTIC_VIEW, i)
+            for i in unreadable_semantic_views(ids[SEMANTIC_VIEW])
+        ),
+    }
+    return {source: bound[source] for source in denied}
 
 
 def _without_title(props: dict[str, Any]) -> dict[str, Any]:
@@ -213,7 +285,10 @@ class WidgetContentError(ValueError):
 
 
 def checked_props(
-    widget: type[Widget], props: dict[str, Any], version: int | None
+    widget: type[Widget],
+    props: dict[str, Any],
+    version: int | None,
+    previous: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     ``props`` written at ``version``, upgraded to ``widget``'s current schema
@@ -221,7 +296,7 @@ def checked_props(
     ``WidgetContentError`` naming what it refuses.
     """
     try:
-        upgraded = current_props(widget, props, version)
+        upgraded = current_props(widget, props, version, previous)
     except ValueError as ex:
         raise WidgetContentError("props", {"/props": [str(ex)]}) from ex
     messages: dict[str, list[str]] = {}
@@ -240,6 +315,7 @@ def entity_props(
     version: int | None,
     widget_types: WidgetTypes | None = None,
     previous: dict[str, Any] | None = None,
+    previous_version: int | None = None,
 ) -> tuple[dict[str, Any], int]:
     """
     ``props`` for a widget entity of ``widget_type``, upgraded to the type's
@@ -254,7 +330,9 @@ def entity_props(
         raise WidgetContentError(
             "widget_type", {"/widgetType": [f"unknown widget {widget_type!r}"]}
         )
-    upgraded = checked_props(widget, props, version)
+    if previous is not None:
+        previous = saved_props(widget, previous, previous_version)
+    upgraded = checked_props(widget, props, version, previous)
     try:
         denied = newly_unreadable(upgraded, previous)
     except ValueError as ex:
@@ -263,8 +341,8 @@ def entity_props(
         raise WidgetContentError(
             "props",
             {
-                pointer("props", *path): ["unknown dataset, or no access to it"]
-                for path in denied.values()
+                pointer("props", *path): [f"unknown {source.noun}, or no access to it"]
+                for source, path in denied.items()
             },
         )
     return upgraded, widget.schema_version
@@ -540,8 +618,11 @@ class _Applier:
         widget = self.widget_types.get(node.get("widgetType") or "")
         if widget is None:
             raise ValueError(f"{op.id!r} does not hold a registered widget")
-        props = current_props(widget, op.props, op.schema_version)
-        self.check_bindings(props, node.get("props"))
+        previous = saved_props(
+            widget, node.get("props") or {}, node.get("schemaVersion")
+        )
+        props = current_props(widget, op.props, op.schema_version, previous)
+        self.check_bindings(props, previous)
         node["props"] = props
         node["schemaVersion"] = widget.schema_version
         return AppliedOperation(logged, [Touch(op.id, FieldGroup.PROPS)])
@@ -558,8 +639,9 @@ class _Applier:
             raise ValueError(
                 f"you may not change widget {widget_id!r}, which {op.id!r} holds"
             )
-        props = current_props(widget, op.props, op.schema_version)
-        self.check_bindings(props, stored.props)
+        previous = saved_props(widget, stored.props, stored.schema_version)
+        props = current_props(widget, op.props, op.schema_version, previous)
+        self.check_bindings(props, previous)
         self.pending[widget_id] = dataclasses.replace(
             stored, props=props, schema_version=widget.schema_version
         )
@@ -756,7 +838,7 @@ class _Applier:
     def check_bindings(props: dict[str, Any], previous: dict[str, Any] | None) -> None:
         if denied := newly_unreadable(props, previous):
             raise ValueError(
-                f"unknown dataset {min(denied)}, or no access to it",
+                f"unknown {min(denied).label}, or no access to it",
             )
 
     def widget_of(self, node_id: str) -> tuple[str, StoredWidget]:

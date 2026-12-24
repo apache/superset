@@ -54,8 +54,7 @@ class CreateCanvasCommand(CreateMixin, BaseCommand):
 
     @transaction(on_error=partial(on_error, reraise=CanvasCreateFailedError))
     def run(self) -> Canvas:
-        self.validate()
-        canvas = CanvasDAO.create(attributes=self._properties)
+        canvas = CanvasDAO.create(attributes=self._validated_properties())
         # Same post-create hook charts and dashboards fire, so a deployment
         # that registers new assets somewhere (folders, say) sees canvases too.
         if after_create := current_app.config.get("AFTER_ASSET_CREATE"):
@@ -63,16 +62,28 @@ class CreateCanvasCommand(CreateMixin, BaseCommand):
         return canvas
 
     def validate(self) -> None:
+        self._validated_properties()
+
+    def _validated_properties(self) -> dict[str, Any]:
+        """Prepare the create payload on a copy of the submitted properties.
+
+        ``populate_subjects`` and the definition rewrite land on the copy.
+        ``self._properties`` stays the payload the command was constructed with.
+        """
+        properties = dict(self._properties)
         exceptions: list[ValidationError] = []
         # Defaults the editors to the requesting user, and resolves viewers.
-        populate_subjects(self._properties, exceptions)
-        validate_metadata(self._properties, exceptions)
-        self._validate_definition(exceptions)
+        populate_subjects(properties, exceptions)
+        validate_metadata(properties, exceptions)
+        self._validate_definition(properties, exceptions)
         if exceptions:
             raise CanvasInvalidError(exceptions=exceptions)
+        return properties
 
-    def _validate_definition(self, exceptions: list[ValidationError]) -> None:
-        raw = self._properties.pop("definition", None) or empty_definition()
+    def _validate_definition(
+        self, properties: dict[str, Any], exceptions: list[ValidationError]
+    ) -> None:
+        raw = properties.pop("definition", None) or empty_definition()
         # Before validating, whose errors name what a widget is: one the
         # caller cannot read must look the same as one that does not exist.
         if hidden := self._hidden_widgets(raw):
@@ -106,13 +117,13 @@ class CreateCanvasCommand(CreateMixin, BaseCommand):
         if denied := self._unreadable_bindings(definition):
             exceptions.append(ValidationError(denied, field_name="definition"))
             return
-        self._properties["definition"] = json.dumps(definition)
-        self._properties["definition_version"] = definition["version"]
-        self._properties["revision"] = 1
+        properties["definition"] = json.dumps(definition)
+        properties["definition_version"] = definition["version"]
+        properties["revision"] = 1
 
     @staticmethod
     def _unreadable_bindings(definition: dict[str, Any]) -> dict[str, list[str]]:
-        """Inline props binding a dataset the caller can't read, by props path."""
+        """Inline props binding a source the caller can't read, by props path."""
         denied: dict[str, list[str]] = {}
         for node_id, node in definition["nodes"].items():
             props = node.get("props")
@@ -123,9 +134,9 @@ class CreateCanvasCommand(CreateMixin, BaseCommand):
             except ValueError as ex:
                 denied[f"/nodes/{node_id}/props"] = [str(ex)]
                 continue
-            for dataset_id, path in unreadable.items():
+            for source, path in unreadable.items():
                 pointer = "/".join(("", "nodes", node_id, "props", *path))
-                denied[pointer] = [f"unknown dataset {dataset_id}, or no access to it"]
+                denied[pointer] = [f"unknown {source.label}, or no access to it"]
         return denied
 
     @staticmethod

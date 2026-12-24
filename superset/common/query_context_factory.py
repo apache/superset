@@ -31,6 +31,7 @@ from superset.extensions import security_manager
 from superset.models.slice import Slice
 from superset.security.manager import STOCK_RAISE_FOR_ACCESS
 from superset.superset_typing import Column
+from superset.tasks.query_cancel import supports_chart_query_cancel
 from superset.utils.core import DatasourceDict, DatasourceType, is_adhoc_column
 from superset.utils.date_parser import is_no_time_range
 
@@ -57,10 +58,18 @@ def create_query_object_factory() -> QueryObjectFactory:
 class QueryContextFactory:  # pylint: disable=too-few-public-methods
     _query_object_factory: QueryObjectFactory
     _authorize_semantic_before_metadata: bool
+    _dashboard_render: bool
 
-    def __init__(self, authorize_semantic_before_metadata: bool = False) -> None:
+    def __init__(
+        self,
+        authorize_semantic_before_metadata: bool = False,
+        dashboard_render: bool = False,
+    ) -> None:
         self._query_object_factory = create_query_object_factory()
         self._authorize_semantic_before_metadata = authorize_semantic_before_metadata
+        # Whether the context renders a chart on a dashboard, as opposed to
+        # Explore; decides where the run's cancel bookkeeping is kept.
+        self._dashboard_render = dashboard_render
 
     def create(  # pylint: disable=too-many-arguments
         self,
@@ -143,7 +152,8 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             result_format in ChartDataResultFormat.table_like()
             and result_type != ChartDataResultType.POST_PROCESSED
         ):
-            # Plain tabular exports hold the detail rows only, without rollups.
+            # Plain tabular exports hold the detail rows only, without rollups,
+            # and apply the query's row_limit, which grouping-sets queries skip.
             for query_object in queries_:
                 query_object.grouping_sets = []
         cache_values = {
@@ -161,10 +171,28 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             result_format=result_format,
             force=force,
             force_nonce=force_nonce,
-            client_id=client_id,
+            client_id=self._cancel_client_id(client_id, datasource_model_instance),
             custom_cache_timeout=custom_cache_timeout,
             cache_values=cache_values,
+            honor_stop_intent=not self._dashboard_render,
         )
+
+    def _cancel_client_id(
+        self, client_id: str | None, datasource: Explorable | None
+    ) -> str | None:
+        """The run's ``client_id``, kept only where its cancel bookkeeping pays.
+
+        The id makes every statement of the run check the cancel registry
+        (see ``superset.tasks.query_cancel``). Explore keeps it on every engine:
+        its Stop skips the statements a run has not started yet even when the
+        engine cannot kill the one executing. Dashboard renders, far more
+        numerous and stopped only when the viewer leaves, keep it only on
+        engines that can cancel a running query.
+        """
+        if not client_id or not self._dashboard_render:
+            return client_id
+        database = getattr(datasource, "database", None)
+        return client_id if supports_chart_query_cancel(database) else None
 
     def _convert_to_model(self, datasource: DatasourceDict) -> Explorable:
         return DatasourceDAO.get_datasource(
@@ -332,13 +360,15 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             # (e.g. left over from when it was the physical x-axis) so helpers.py
             # doesn't emit the same WHERE condition twice: once from this
             # inferred granularity's from_dttm/to_dttm, once from the filter.
+            dropped_filters = [
+                filter_
+                for filter_ in query_object.filter
+                if filter_["op"] == "TEMPORAL_RANGE" and filter_["col"] == main_dttm_col
+            ]
             dropped_ranges: list[str] = [
                 val
-                for filter_ in query_object.filter
-                if filter_["op"] == "TEMPORAL_RANGE"
-                and filter_["col"] == main_dttm_col
-                and isinstance(val := filter_.get("val"), str)
-                and val
+                for filter_ in dropped_filters
+                if isinstance(val := filter_.get("val"), str) and val
             ]
             query_object.filter = [
                 filter_
@@ -356,6 +386,10 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             # resolved by the consumer, as for any other query.
             if not query_object.time_range and dropped_ranges:
                 query_object.time_range = dropped_ranges[0]
+                # The request carried no time range, only the filter. Keep it
+                # for the Jinja form data (``charts.data.form_data``), so
+                # ``get_time_filter()`` renders the same on every path.
+                query_object.folded_time_range_filters = dropped_filters
             return
 
         if (

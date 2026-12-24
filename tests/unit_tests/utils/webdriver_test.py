@@ -15,10 +15,15 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import atexit
 import io
 import struct
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
+from importlib import reload
+from typing import Any
 from unittest.mock import ANY, MagicMock, patch
 from uuid import UUID
 
@@ -26,6 +31,7 @@ import pytest
 from celery.exceptions import SoftTimeLimitExceeded
 from PIL import Image, ImageDraw
 
+from superset.utils import screenshot_utils, webdriver
 from superset.utils.report_execution import (
     ReportArtifactKind,
     ReportExecutionContext,
@@ -49,6 +55,33 @@ from superset.utils.webdriver import (
     PlaywrightError,
     WebDriverPlaywright,
 )
+
+
+@contextmanager
+def _playwright_unavailable() -> Iterator[None]:
+    """Reload the Playwright-dependent modules as if it were not installed.
+
+    Reloading rebinds every class in a module, and a second reload would create
+    yet another set, so the original namespaces are put back on exit. That keeps
+    the names other tests imported identical to the ones in the modules.
+    """
+    # screenshot_utils goes first: webdriver imports its fallback exceptions.
+    modules = (screenshot_utils, webdriver)
+    namespaces = [dict(vars(module)) for module in modules]
+    try:
+        with patch.dict("sys.modules", {"playwright.sync_api": None}):
+            for module in modules:
+                reload(module)
+        yield
+    finally:
+        # Reloading webdriver registers an exit handler for its new manager. If
+        # the reload failed before that, the manager is still the original one.
+        manager = webdriver._browser_manager
+        if manager is not namespaces[1]["_browser_manager"]:
+            atexit.unregister(manager._cleanup_at_exit)
+        for module, namespace in zip(modules, namespaces, strict=True):
+            vars(module).clear()
+            vars(module).update(namespace)
 
 
 def _report_context(
@@ -842,22 +875,63 @@ class TestWebDriverConstantsWithImportError:
         # PLAYWRIGHT_AVAILABLE should be boolean regardless of installation
         assert isinstance(PLAYWRIGHT_AVAILABLE, bool)
 
-    @patch("superset.utils.webdriver.sync_playwright", None)
-    def test_dummy_classes_when_playwright_unavailable(self):
+    def test_dummy_classes_when_playwright_unavailable(self) -> None:
         """Test that dummy classes are defined when Playwright unavailable."""
-        # Force reimport to test ImportError path
-        from importlib import reload
+        with _playwright_unavailable():
+            assert webdriver.sync_playwright is None
+            assert webdriver.PLAYWRIGHT_AVAILABLE is False
+            assert webdriver.BrowserContext is Any
+            assert webdriver.Locator is Any
+            assert webdriver.Page is Any
 
-        import superset.utils.webdriver as webdriver_module
+    def test_fallback_exceptions_when_playwright_unavailable(self) -> None:
+        """Test the fallback exceptions are shared with screenshot_utils."""
+        with _playwright_unavailable():
+            error = webdriver.PlaywrightError
+            timeout = webdriver.PlaywrightTimeout
 
-        # Mock the import to fail
-        with patch.dict("sys.modules", {"playwright.sync_api": None}):
-            reload(webdriver_module)
+            # Defined by the fallback branch, not imported from Playwright.
+            assert error.__module__ == screenshot_utils.__name__
+            assert timeout.__module__ == screenshot_utils.__name__
 
-        # Should have dummy classes defined
-        assert hasattr(webdriver_module, "BrowserContext")
-        assert hasattr(webdriver_module, "PlaywrightError")
-        assert hasattr(webdriver_module, "PlaywrightTimeout")
+            assert error is screenshot_utils.PlaywrightError
+            assert timeout is screenshot_utils.PlaywrightTimeout
+
+            # Same hierarchy as Playwright's own Error and TimeoutError.
+            assert issubclass(error, Exception)
+            assert issubclass(timeout, error)
+
+            # Handlers in webdriver catch what screenshot_utils raises.
+            with pytest.raises(error, match="page died"):
+                raise screenshot_utils.BrowserCrashedError("page died")
+            with pytest.raises(timeout, match="no holders"):
+                raise screenshot_utils.ChartHoldersNeverMountedError("no holders")
+
+    def test_modules_restored_after_playwright_unavailable(self) -> None:
+        """Test the reload leaves nothing behind, even when a test fails."""
+        modules = (screenshot_utils, webdriver)
+        originals = [dict(vars(module)) for module in modules]
+
+        def fail_while_reloaded() -> None:
+            with _playwright_unavailable():
+                assert webdriver.WebDriverPlaywright is not WebDriverPlaywright
+                raise AssertionError("failed test")
+
+        with (
+            patch.object(atexit, "register") as register,
+            patch.object(atexit, "unregister") as unregister,
+            pytest.raises(AssertionError, match="failed test"),
+        ):
+            fail_while_reloaded()
+
+        assert register.call_args_list
+        assert unregister.call_args_list == register.call_args_list
+
+        for module, original in zip(modules, originals, strict=True):
+            restored = vars(module)
+            assert restored.keys() == original.keys()
+            assert all(restored[name] is value for name, value in original.items())
+        assert webdriver.WebDriverPlaywright is WebDriverPlaywright
 
 
 class TestWebDriverPlaywrightErrorHandling:
@@ -1169,7 +1243,7 @@ class TestWebDriverPlaywrightErrorHandling:
         mock_context.new_page.return_value = mock_page
         mock_page.locator.return_value = mock_element
 
-        timeout = PlaywrightTimeout()
+        timeout = PlaywrightTimeout("Timeout exceeded")
         mock_page.wait_for_function.side_effect = timeout
         mock_page.evaluate.return_value = [
             {"chartId": "42", "state": "nothing_mounted"}
@@ -1217,7 +1291,7 @@ class TestWebDriverPlaywrightErrorHandling:
         mock_context.new_page.return_value = mock_page
 
         # Keep a reference to the exact instance so we can verify identity below.
-        timeout = PlaywrightTimeout()
+        timeout = PlaywrightTimeout("Timeout exceeded")
         mock_page.locator.return_value = mock_element
         mock_element.wait_for.side_effect = timeout
 
@@ -1539,7 +1613,7 @@ class TestWebDriverPlaywrightErrorHandling:
         mock_browser.new_context.return_value = mock_context
         mock_context.new_page.return_value = mock_page
 
-        timeout = PlaywrightTimeout()
+        timeout = PlaywrightTimeout("Timeout exceeded")
         rendered_ok = MagicMock()
         rendered_ok.wait_for.return_value = None
         never_renders = MagicMock()
@@ -2597,7 +2671,7 @@ class TestWebDriverPlaywrightChartReadiness:
         from superset.utils.webdriver import PlaywrightTimeout
 
         page = MagicMock()
-        page.wait_for_function.side_effect = PlaywrightTimeout()
+        page.wait_for_function.side_effect = PlaywrightTimeout("Timeout exceeded")
         page.evaluate.side_effect = lambda script: (
             "loading" if script == CHART_CONTAINER_STATE_JS else []
         )

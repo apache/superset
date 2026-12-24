@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import socket
+from functools import partial
 from http.client import HTTPConnection, HTTPResponse, HTTPSConnection
 from typing import Any, NamedTuple
 from urllib import request
@@ -29,9 +30,20 @@ from urllib.request import HTTPRedirectHandler
 
 import pandas as pd
 from flask import current_app as app
+from flask_babel import gettext as __
 from jinja2.exceptions import TemplateError
 from pandas.errors import OutOfBoundsDatetime
-from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, String, Text
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Date,
+    DateTime,
+    Float,
+    MetaData,
+    String,
+    Table as SqlAlchemyTable,
+    Text,
+)
 from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.types import TypeEngine
 
@@ -39,6 +51,7 @@ from superset import db, security_manager
 from superset.commands.dataset.exceptions import (
     DatasetAccessDeniedError,
     DatasetForbiddenDataURI,
+    DatasetRLSWriteRequiredError,
     get_template_render_error_msg,
     MultiCatalogDisabledValidationError,
     TEMPLATE_RENDER_ERRORS,
@@ -49,6 +62,7 @@ from superset.commands.exceptions import (
     ImportRefusedError,
 )
 from superset.commands.importers.exceptions import IncorrectFormatError
+from superset.commands.importers.v1.data_loads import defer_data_load
 from superset.commands.importers.v1.utils import (
     find_existing_by_import_identity,
     find_existing_for_import,
@@ -62,7 +76,7 @@ from superset.connectors.sqla.partition_mapping import (
     validate_transform,
 )
 from superset.constants import SKIP_VISIBILITY_FILTER_CLASSES
-from superset.daos.dataset import DatasetDAO
+from superset.daos.dataset import DatasetDAO, find_invalid_date_format_column
 from superset.daos.security import RLSDAO
 from superset.exceptions import SupersetParseError, SupersetSecurityException
 from superset.models.core import Database
@@ -538,6 +552,37 @@ def drop_unusable_partition_transforms(
             column["partition_transform_is_monotonic"] = False
 
 
+def _raise_for_unparseable_date_formats(
+    config: dict[str, Any], existing: SqlaTable | None
+) -> None:
+    """
+    Reject a column ``python_date_format`` the target database can't parse.
+
+    ``ImportV1ColumnSchema`` has no database, so it accepts any well-formed
+    format; a non-ISO one (``%d/%m/%Y``) is only valid on a string column of
+    an engine that converts it (`BaseEngineSpec.get_string_to_timestamp_template`).
+    On an overwrite a column keeps the stored type or format the bundle omits,
+    so those are checked together. Raised rather than dropped, like the
+    schema's own rejection of a malformed format.
+    """
+    columns = config.get("columns") or []
+    if not columns:
+        return
+    database = (
+        db.session.query(Database).filter_by(id=config.get("database_id")).first()
+    )
+    if database is None:
+        return
+    if name := find_invalid_date_format_column(
+        existing, columns, database, match_by_id=False
+    ):
+        raise IncorrectFormatError(
+            f"Column {name!r}: python_date_format is not valid for its type on "
+            f"{database.db_engine_spec.engine_name or database.backend}; use an "
+            "ISO 8601 format such as %Y-%m-%d or an epoch format"
+        )
+
+
 def import_dataset(
     config: dict[str, Any],
     overwrite: bool = False,
@@ -595,9 +640,9 @@ def import_dataset(
 
     # Checked before ``_import_dataset`` as well as after it: a dataset that
     # carries ``data`` can load its table into the target database outside the
-    # metadata transaction, where a later refusal cannot undo it. This covers
-    # only this dataset: data an earlier dataset of the same bundle loaded stays
-    # loaded when a later one is refused.
+    # metadata transaction, where a later refusal cannot undo it. Import
+    # commands defer such loads until the whole bundle is imported (see
+    # ``deferred_data_loads``); a direct call loads right away.
     _rls_filters_to_link(
         rls_filters, names, config["table_name"], existing, ignore_permissions
     )
@@ -640,17 +685,23 @@ def _can_write_rls() -> bool:
     return security_manager.can_access("can_write", "Row Level Security")
 
 
-def _rls_write_required(table_name: str, names: set[str]) -> ForbiddenError:
+def _rls_write_required(
+    table_name: str, names: set[str]
+) -> DatasetRLSWriteRequiredError:
     """
     The refusal for a user without RLS write permission.
 
     It names only what the bundle asked for, in the bundle's spelling, and
     reads the same whether a rule is missing or has to be linked.
     """
-    return ForbiddenError(
-        f"Linking dataset {table_name!r} to row level security rules "
-        f"{', '.join(sorted(names))} requires can_write on Row Level Security. "
-        "Ask a user who can manage row level security rules to run this import."
+    return DatasetRLSWriteRequiredError(
+        __(
+            "Linking dataset %(table_name)s to row level security rules "
+            "%(rule_names)s requires can_write on Row Level Security. Ask a "
+            "user who can manage row level security rules to run this import.",
+            table_name=repr(table_name),
+            rule_names=", ".join(sorted(names)),
+        )
     )
 
 
@@ -723,10 +774,13 @@ def _rls_filters_to_link(
     ``dataset`` is ``None`` for a dataset the import will create, or one the
     user may not see links of (see ``import_dataset``).
 
-    The permission check comes first, then the access check for each rule, so
-    a user who may not change RLS rules, or cannot access the dataset or the
-    rule's tables, learns nothing about a rule's subjects or group from the
-    refusals below.
+    The permission check comes first, for all the rules. The access check is
+    then made for each rule, before that rule's own refusals, so a user who
+    may not change RLS rules, or cannot access the dataset or that rule's
+    tables, learns nothing about that rule's subjects or group. With several
+    rules, a refusal for one rule can still come before the access check of
+    another, depending on the order the rules are read in; each rule's
+    refusal is only reached once its own tables pass.
 
     :raises ForbiddenError: if the user may not change RLS rules
     :raises ImportRefusedError: if a rule cannot protect the dataset as named
@@ -1024,6 +1078,10 @@ def _import_dataset(  # noqa: C901
         except TemplateError as ex:
             raise IncorrectFormatError(f"Invalid SQL: {ex}") from ex
 
+    # Only once the import is going to write the dataset: a chart import that
+    # reuses an existing one returned above, and doesn't apply these columns.
+    _raise_for_unparseable_date_formats(config, existing)
+
     # TODO (betodealmeida): move this logic to import_from_dict
     config = config.copy()
     for key in JSON_KEYS:
@@ -1255,7 +1313,15 @@ def _import_dataset(  # noqa: C901
             table_exists = True
 
         if not table_exists or force_data:
-            load_data(data_uri, dataset, dataset.database)
+            if _loads_inside_transaction(dataset.database):
+                load_data(data_uri, dataset, dataset.database)
+            else:
+                # Written outside the metadata transaction: wait until the whole
+                # bundle is imported, so a later refusal leaves no table behind.
+                defer_data_load(
+                    partial(load_data, data_uri, dataset, dataset.database),
+                    None if table_exists else partial(_drop_table, dataset),
+                )
 
     if user:
         from superset.subjects.utils import get_user_subject
@@ -1323,6 +1389,23 @@ def _read_bounded(stream: Any, max_bytes: int) -> io.BytesIO:
     return buffer
 
 
+def _loads_inside_transaction(database: Database) -> bool:
+    """Whether ``load_data`` writes to ``database`` in the import transaction."""
+    return database.sqlalchemy_uri == app.config.get("SQLALCHEMY_DATABASE_URI")
+
+
+def _drop_table(dataset: SqlaTable) -> None:
+    """Drop the table a deferred ``load_data`` created for ``dataset``."""
+    logger.warning("Dropping table %s loaded by a failed import", dataset.table_name)
+    with dataset.database.get_sqla_engine(
+        catalog=dataset.catalog,
+        schema=dataset.schema,
+    ) as engine:
+        SqlAlchemyTable(dataset.table_name, MetaData(), schema=dataset.schema).drop(
+            engine, checkfirst=True
+        )
+
+
 def load_data(data_uri: str, dataset: SqlaTable, database: Database) -> None:
     """
     Load data from a data URI into a dataset.
@@ -1363,7 +1446,7 @@ def load_data(data_uri: str, dataset: SqlaTable, database: Database) -> None:
     _convert_temporal_columns(df, dtype)
 
     # reuse session when loading data if possible, to make import atomic
-    if database.sqlalchemy_uri == app.config.get("SQLALCHEMY_DATABASE_URI"):
+    if _loads_inside_transaction(database):
         logger.info("Loading data inside the import transaction")
         connection = db.session.connection()
         df.to_sql(

@@ -1534,6 +1534,67 @@ def test_import_schema_asks_for_masks_an_existing_db_cannot_reveal(
     assert "$.embedded_credentials.password" in messages
 
 
+@pytest.mark.parametrize(
+    "changed_field, stored_secret, expect_prompt",
+    [
+        (None, "stored-secret", False),
+        ("authorization_request_uri", "stored-secret", True),
+        ("token_request_uri", "stored-secret", True),
+        ("redirect_uri", "stored-secret", True),
+        ("token_request_uri", "", False),
+    ],
+)
+def test_import_schema_asks_for_oauth2_secret_when_an_endpoint_changes(
+    mocker: MockerFixture,
+    changed_field: Optional[str],
+    stored_secret: str,
+    expect_prompt: bool,
+) -> None:
+    """
+    Overwriting a connection asks for the OAuth2 client secret when the bundle
+    changes an OAuth2 endpoint, as the update API requires a new secret then.
+    """
+    from superset.databases.schemas import ImportV1DatabaseSchema
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+
+    client: dict[str, str] = {
+        "id": "client",
+        "secret": stored_secret,
+        "authorization_request_uri": "https://idp.example.com/authorize",
+        "token_request_uri": "https://idp.example.com/token",
+        "redirect_uri": "https://superset.example.com/api/v1/database/oauth2/",
+    }
+    incoming: dict[str, str] = {**client, "secret": "XXXXXXXXXX"}
+    if changed_field:
+        incoming[changed_field] = "https://other.example.com/x"
+    existing = mocker.MagicMock()
+    existing.db_engine_spec = SqliteEngineSpec
+    existing.sqlalchemy_uri = "sqlite://"
+    existing.extra = "{}"
+    existing.encrypted_extra = json.dumps({"oauth2_client_info": client})
+    mock_session = mocker.patch("superset.databases.schemas.db.session")
+    mock_session.query.return_value.filter_by.return_value.first.return_value = existing
+    mocker.patch(
+        "superset.databases.schemas.security_manager.can_access", return_value=True
+    )
+
+    payload: dict[str, Any] = {
+        "database_name": "existing",
+        "sqlalchemy_uri": "sqlite://",
+        "uuid": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "masked_encrypted_extra": json.dumps({"oauth2_client_info": incoming}),
+        "extra": {},
+        "version": "1.0.0",
+    }
+
+    if not expect_prompt:
+        ImportV1DatabaseSchema().load(payload)
+        return
+    with pytest.raises(ValidationError) as excinfo:
+        ImportV1DatabaseSchema().load(payload)
+    assert "$.oauth2_client_info.secret" in str(excinfo.value.messages)
+
+
 def _stored_connection(
     mocker: MockerFixture,
     *,
@@ -2203,3 +2264,80 @@ def test_import_schema_reveals_a_stored_null_secret(mocker: MockerFixture) -> No
             }
         )
     )
+
+
+_KEYS_THAT_ARE_NOT_JSONPATH = pytest.mark.parametrize(
+    "key",
+    ["a b", 'a"b', "a&b", "`parent`"],
+    ids=["space", "quote", "ampersand", "backticks"],
+)
+
+
+@_KEYS_THAT_ARE_NOT_JSONPATH
+@pytest.mark.parametrize("stored_value", [None, "stored"])
+def test_import_schema_handles_masked_key_that_is_not_a_jsonpath(
+    mocker: MockerFixture, key: str, stored_value: Optional[str]
+) -> None:
+    """
+    Overwriting a connection with a masked Secure Extra key whose name isn't
+    valid JSONPath asks for its value when nothing is stored for it, and loads
+    when a value is stored.
+    """
+    from superset.databases.schemas import ImportV1DatabaseSchema
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+
+    existing = mocker.MagicMock()
+    existing.db_engine_spec = SqliteEngineSpec
+    existing.sqlalchemy_uri = "sqlite://"
+    existing.extra = "{}"
+    existing.encrypted_extra = json.dumps(
+        {"other": "x"} if stored_value is None else {key: stored_value}
+    )
+    mock_session = mocker.patch("superset.databases.schemas.db.session")
+    mock_session.query.return_value.filter_by.return_value.first.return_value = existing
+
+    config = {
+        "database_name": "test_db",
+        "sqlalchemy_uri": "sqlite://",
+        "uuid": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "masked_encrypted_extra": json.dumps({key: PASSWORD_MASK}),
+        "extra": {},
+        "version": "1.0.0",
+    }
+
+    if stored_value is None:
+        with pytest.raises(ValidationError) as excinfo:
+            ImportV1DatabaseSchema().load(config)
+        assert excinfo.value.messages == {
+            "_schema": [f"Must provide value for masked_encrypted_extra field: $.{key}"]
+        }
+    else:
+        ImportV1DatabaseSchema().load(config)
+
+
+@_KEYS_THAT_ARE_NOT_JSONPATH
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_update_schema_accepts_masked_key_that_is_not_a_jsonpath(
+    mocker: MockerFixture, key: str
+) -> None:
+    """
+    Updating a connection that stores an embedded credential, with a masked
+    Secure Extra key whose name isn't valid JSONPath next to it, loads: the key
+    is outside the credential, so the credential check has nothing to refuse.
+    """
+    from superset.databases.schemas import DatabasePutSchema
+
+    _stored_connection(mocker)
+    payload = {
+        "masked_encrypted_extra": json.dumps(
+            {
+                "oauth2_client_info": _CLIENT,
+                "embedded_credentials": _CREDENTIALS,
+                key: PASSWORD_MASK,
+            }
+        ),
+    }
+
+    loaded = DatabasePutSchema(database_id=1).load(payload)
+
+    assert loaded["masked_encrypted_extra"] == payload["masked_encrypted_extra"]

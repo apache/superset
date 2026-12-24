@@ -211,22 +211,20 @@ def saved_schedule(**changes: Any) -> SimpleNamespace:
     )
 
 
-def validate_update(
-    model: SimpleNamespace, changes: dict[str, Any]
-) -> update.UpdateReportScheduleCommand:
-    """Run the real update validator with saved values and submitted changes."""
+def validate_update(model: SimpleNamespace, changes: dict[str, Any]) -> dict[str, Any]:
+    """Run the real update validator and return the payload it would persist."""
     cast(MagicMock, update.ReportScheduleDAO.find_by_id).return_value = model
-    command = update.UpdateReportScheduleCommand(1, changes)
-    command.validate()
-    return command
+    _, properties = update.UpdateReportScheduleCommand(
+        1, changes
+    )._validated_model_and_properties()
+    return properties
 
 
 def test_create_valid_teams_alert_without_installation(
     configured_app: Flask, command_dependencies: None
 ) -> None:
-    command = create_command()
-    command.validate()
-    assert command._properties["recipients"] == [teams_recipient()]
+    properties = create_command()._validated_properties()
+    assert properties["recipients"] == [teams_recipient()]
 
 
 @pytest.mark.parametrize("updating", [False, True])
@@ -367,8 +365,8 @@ def test_pause_and_metadata_updates_allow_unavailable_teams(
 ) -> None:
     make_teams_unavailable(configured_app, mode)
     model = saved_schedule()
-    command = validate_update(model, changes)
-    assert all(command._properties[key] == value for key, value in changes.items())
+    properties = validate_update(model, changes)
+    assert all(properties[key] == value for key, value in changes.items())
     assert (
         model.recipients[0].recipient_config_json
         == teams_recipient(saved=True).recipient_config_json
@@ -378,19 +376,21 @@ def test_pause_and_metadata_updates_allow_unavailable_teams(
 def test_metadata_only_update_preserves_valid_saved_recipients(
     configured_app: Flask, command_dependencies: None
 ) -> None:
-    command = validate_update(saved_schedule(), {"description": "Changed description"})
-    assert "recipients" not in command._properties
-    assert "report_format" not in command._properties
-    assert "type" not in command._properties
+    properties = validate_update(
+        saved_schedule(), {"description": "Changed description"}
+    )
+    assert "recipients" not in properties
+    assert "report_format" not in properties
+    assert "type" not in properties
 
 
 def test_adding_teams_uses_saved_type_and_format(
     configured_app: Flask, command_dependencies: None
 ) -> None:
-    command = validate_update(
+    properties = validate_update(
         saved_schedule(recipients=[]), {"recipients": [teams_recipient()]}
     )
-    assert command._properties["recipients"] == [teams_recipient()]
+    assert properties["recipients"] == [teams_recipient()]
 
 
 @pytest.mark.parametrize(
@@ -401,7 +401,7 @@ def test_removing_teams_allows_format_and_type_change(
     configured_app: Flask, command_dependencies: None, replacement: list[dict[str, Any]]
 ) -> None:
     configured_app.config["ALERT_REPORTS_TEAMS"] = {}
-    command = validate_update(
+    properties = validate_update(
         saved_schedule(),
         {
             "recipients": replacement,
@@ -410,26 +410,26 @@ def test_removing_teams_allows_format_and_type_change(
             "database": None,
         },
     )
-    assert command._properties["recipients"] == replacement
+    assert properties["recipients"] == replacement
 
 
 @pytest.mark.parametrize("saved_format", ["PNG", "PDF", "CSV", "XLSX", "TEXT"])
 def test_metadata_update_can_preserve_legacy_invalid_teams_format(
     configured_app: Flask, command_dependencies: None, saved_format: str
 ) -> None:
-    command = validate_update(
+    properties = validate_update(
         saved_schedule(report_format=saved_format), {"name": "Rename only"}
     )
-    assert command._properties["name"] == "Rename only"
+    assert properties["name"] == "Rename only"
 
 
 def test_update_can_fix_invalid_saved_format_in_same_request(
     configured_app: Flask, command_dependencies: None
 ) -> None:
-    command = validate_update(
+    properties = validate_update(
         saved_schedule(report_format="PNG"), {"report_format": "NONE"}
     )
-    assert command._properties["report_format"] == "NONE"
+    assert properties["report_format"] == "NONE"
 
 
 @pytest.mark.parametrize("global_attachments", [False, True])
@@ -585,7 +585,7 @@ def test_echoed_delivery_values_do_not_revalidate_unavailable_teams(
         },
         teams_recipient(),
     ]
-    command = validate_update(
+    properties = validate_update(
         model,
         {
             "description": "Changed",
@@ -595,7 +595,7 @@ def test_echoed_delivery_values_do_not_revalidate_unavailable_teams(
             "recipients": recipients,
         },
     )
-    assert command._properties["recipients"] == recipients
+    assert properties["recipients"] == recipients
 
 
 def make_teams_unavailable(app: Flask, mode: str) -> None:

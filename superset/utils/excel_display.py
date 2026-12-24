@@ -31,6 +31,7 @@ from datetime import date, datetime
 from typing import Any, Mapping
 
 import pandas as pd
+from flask import current_app
 from openpyxl.reader.excel import load_workbook
 from openpyxl.styles import Alignment
 
@@ -121,6 +122,12 @@ def d3_number_to_excel(
     if ntype == "%":
         body = f"{body}%"
 
+    if "$" in d3_format and not (currency and currency.get("symbol")):
+        # d3 takes the symbol from D3_FORMAT, and a set currency replaces it
+        symbols = current_app.config["D3_FORMAT"].get("currency", ["$", ""])
+        prefix, suffix = (f'"{text}"' if text else "" for text in symbols)
+        body = f"{prefix}{body}{suffix}"
+
     sign = match.group(3)
     if sign == "+":
         body = f"+{body};-{body}"
@@ -183,9 +190,11 @@ def _currency_excel_format(number_body: str, currency: Mapping[str, Any] | None)
         return number_body
     symbol = _CURRENCY_EXCEL_SYMBOL.get(code, code)
     quoted = f'"{symbol}"'
+    # Excel formats negatives with the section after ";", so each one needs it
+    sections = number_body.split(";")
     if str(currency.get("symbolPosition") or "prefix").lower() == "suffix":
-        return f"{number_body}{quoted}"
-    return f"{quoted}{number_body}"
+        return ";".join(f"{section}{quoted}" for section in sections)
+    return ";".join(f"{quoted}{section}" for section in sections)
 
 
 def attach_datasource_formats(

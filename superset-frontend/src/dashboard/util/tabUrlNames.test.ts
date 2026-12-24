@@ -16,6 +16,8 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import fs from 'fs';
+import path from 'path';
 import {
   buildActiveTabsParam,
   fillTabUrlNames,
@@ -23,6 +25,7 @@ import {
   getTabUrlNameError,
   getTabUrlNames,
   getTabUrlPath,
+  preserveTabUrlNamesOnMove,
   resolveActiveTabs,
   setReadableSearchParam,
   slugifyTabTitle,
@@ -274,3 +277,66 @@ test.each([2024, false, {}, []])(
     expect(getTabUrlPath(layout, 'TAB-emea')).toBe('tab/emea');
   },
 );
+
+test('tabs inside a moved tab stay reserved against incoming tabs', () => {
+  // TAB-A moves under TAB-B while TAB-in moves into TAB-A, ahead of its
+  // resident child TAB-sales.
+  const previous: TabLayout = {
+    ROOT_ID: { type: 'ROOT', children: ['TABS-root'] },
+    'TABS-root': { type: 'TABS', children: ['TAB-A', 'TAB-B'] },
+    'TAB-A': tab('A', ['TABS-a']),
+    'TABS-a': { type: 'TABS', children: ['TAB-sales'] },
+    'TAB-sales': tab('Sales', [], { urlName: 'sales' }),
+    'TAB-B': tab('B', ['TABS-b']),
+    'TABS-b': { type: 'TABS', children: ['TAB-in'] },
+    'TAB-in': tab('Revenue', [], { urlName: 'sales' }),
+  };
+  const next: TabLayout = {
+    ...previous,
+    'TABS-root': { type: 'TABS', children: ['TAB-B'] },
+    'TABS-b': { type: 'TABS', children: ['TAB-A'] },
+    'TABS-a': { type: 'TABS', children: ['TAB-in', 'TAB-sales'] },
+  };
+  preserveTabUrlNamesOnMove(next, previous);
+  expect(getTabUrlNames(next)['TAB-sales']).toBe('sales');
+  expect(getTabUrlNames(next)['TAB-in']).toBe('sales-2');
+});
+
+interface SharedLayoutCase {
+  name: string;
+  layout: TabLayout;
+  urlNames: Record<string, string>;
+  urlPaths: Record<string, string>;
+  activeTabsCases: { activeTabs: string[]; param: string | null }[];
+  resolveCases: { entries: string[]; tabIds: string[]; unresolved: string[] }[];
+}
+
+// The cases `tests/unit_tests/dashboards/test_tab_url_names.py` runs as well,
+// so the server's copy of these rules cannot drift from this one. Read rather
+// than imported: `tsconfig.json`'s `include` does not take `.json` files in.
+const { slugCases, layoutCases } = JSON.parse(
+  fs.readFileSync(path.join(__dirname, 'tabUrlNamesCases.json'), 'utf8'),
+) as {
+  slugCases: { title: unknown; urlName: string }[];
+  layoutCases: SharedLayoutCase[];
+};
+
+test.each(slugCases)('shared case: slugifies $title', ({ title, urlName }) => {
+  expect(slugifyTabTitle(title)).toBe(urlName);
+});
+
+test.each(layoutCases)('shared case: $name', testCase => {
+  const { layout } = testCase;
+  expect(getTabUrlNames(layout)).toEqual(testCase.urlNames);
+  expect(
+    Object.fromEntries(
+      Object.keys(testCase.urlNames).map(id => [id, getTabUrlPath(layout, id)]),
+    ),
+  ).toEqual(testCase.urlPaths);
+  testCase.activeTabsCases.forEach(({ activeTabs, param }) => {
+    expect(buildActiveTabsParam(layout, activeTabs)).toBe(param);
+  });
+  testCase.resolveCases.forEach(({ entries, tabIds, unresolved }) => {
+    expect(resolveActiveTabs(layout, entries)).toEqual({ tabIds, unresolved });
+  });
+});
