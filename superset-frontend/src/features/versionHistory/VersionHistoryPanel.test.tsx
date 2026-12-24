@@ -522,6 +522,86 @@ test('Retry reloads a list that failed to reload and keeps the preview', async (
   expect(props.onClose).not.toHaveBeenCalled();
 });
 
+test('Retry keeps keyboard focus while the retry runs and after it fails', async () => {
+  const { newest, older } = dashboardPair();
+  const props = defaultProps([newest, older], 'dashboard');
+  const failed = activity([newest, older], {
+    isListCurrent: false,
+    error: 'Server error',
+  });
+  const { rerender } = render(
+    <VersionHistoryPanel {...props} activity={failed} />,
+  );
+
+  const retry = screen.getByRole('button', { name: 'Retry' });
+  retry.focus();
+  await userEvent.keyboard('{Enter}');
+  expect(failed.refresh).toHaveBeenCalledTimes(1);
+
+  // refresh() puts the probe and the list back in flight.
+  rerender(
+    <VersionHistoryPanel
+      {...props}
+      activity={activity([newest, older], {
+        isListCurrent: false,
+        isLoading: true,
+        newestGroup: null,
+        currentVersionStatus: 'loading',
+        refresh: failed.refresh,
+      })}
+    />,
+  );
+  const busyRetry = screen.getByRole('button', { name: /Retry/ });
+  expect(busyRetry).toHaveFocus();
+  expect(busyRetry).toHaveAttribute('aria-busy', 'true');
+
+  rerender(
+    <VersionHistoryPanel
+      {...props}
+      activity={{ ...failed, error: 'Server error again' }}
+    />,
+  );
+  expect(screen.getByRole('button', { name: 'Retry' })).toHaveFocus();
+  expect(screen.getByRole('button', { name: 'Retry' })).not.toHaveAttribute(
+    'aria-busy',
+    'true',
+  );
+});
+
+test('a successful Retry moves focus to the version list', async () => {
+  const { newest, older } = dashboardPair();
+  const props = defaultProps([newest, older], 'dashboard');
+  const failed = activity([newest, older], {
+    isListCurrent: false,
+    error: 'Server error',
+  });
+  const { rerender } = render(
+    <VersionHistoryPanel {...props} activity={failed} />,
+  );
+
+  screen.getByRole('button', { name: 'Retry' }).focus();
+  await userEvent.keyboard('{Enter}');
+  rerender(
+    <VersionHistoryPanel
+      {...props}
+      activity={activity([newest, older], {
+        isListCurrent: false,
+        isLoading: true,
+        newestGroup: null,
+        currentVersionStatus: 'loading',
+      })}
+    />,
+  );
+  rerender(
+    <VersionHistoryPanel {...props} activity={activity([newest, older])} />,
+  );
+
+  expect(
+    screen.queryByText(/version list could not be reloaded/i),
+  ).not.toBeInTheDocument();
+  expect(screen.getByTestId('version-history-list')).toHaveFocus();
+});
+
 test('a list still reloading withholds restore without a warning', async () => {
   const { newest, older } = dashboardPair();
   const props = defaultProps([newest, older], 'dashboard');
