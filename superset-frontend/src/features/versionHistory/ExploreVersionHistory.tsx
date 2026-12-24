@@ -34,6 +34,7 @@ import {
   clearVersionPreview,
   closeVersionHistoryPanel,
   openVersionHistoryPanel,
+  selectFocusVersionHistoryCloseOnOpen,
   selectIsVersionHistoryPanelOpen,
   selectVersionHistoryInclude,
   selectVersionPreview,
@@ -84,6 +85,7 @@ export default function ExploreVersionHistory() {
     [slice, user, canOverwrite],
   );
   const isPanelOpen = useSelector(selectIsVersionHistoryPanelOpen);
+  const focusCloseOnOpen = useSelector(selectFocusVersionHistoryCloseOnOpen);
   const include = useSelector(selectVersionHistoryInclude);
   const preview = useSelector(selectVersionPreview);
   const sessionLog = useSelector(selectVersionSessionLog);
@@ -107,7 +109,7 @@ export default function ExploreVersionHistory() {
   const urlParamHandledRef = useRef(false);
   useEffect(() => {
     // Match the menu entry's gating: version history is only offered to
-    // users who could restore (sc-107604) — the URL param must not open
+    // users who could restore — the URL param must not open
     // it for read-only viewers.
     if (
       !urlParamHandledRef.current &&
@@ -337,6 +339,7 @@ export default function ExploreVersionHistory() {
         <VersionHistoryPanel
           entityType="chart"
           canRestore={canRestore}
+          focusCloseOnOpen={focusCloseOnOpen}
           activity={activity}
           include={include}
           onIncludeChange={handleIncludeChange}

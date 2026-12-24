@@ -18,6 +18,8 @@
  */
 
 import fetchMock from 'fetch-mock';
+import rison from 'rison';
+import userEvent from '@testing-library/user-event';
 import createMockStore from 'redux-mock-store';
 import thunk from 'redux-thunk';
 import {
@@ -120,16 +122,36 @@ test('renders actions column for admin', async () => {
 test('renders the filters correctly', async () => {
   await renderComponent();
 
-  // The compact filter UI renders the first search filter as an input,
-  // and select filters as pill buttons. Only "Name" search renders inline;
-  // "Label" and "Description" searches are hidden (one search box per page).
-  expect(screen.getByTestId('filters-search')).toBeInTheDocument();
+  expect(screen.getAllByTestId('filters-search')).toHaveLength(1);
+  expect(screen.getByRole('textbox', { name: 'Search' })).toHaveAttribute(
+    'placeholder',
+    'Search groups',
+  );
 
   // Select filters render as compact pill buttons
   const pills = screen.getAllByTestId('compact-filter-pill');
   const pillLabels = pills.map(p => p.textContent ?? '');
   expect(pillLabels.some(l => /roles/i.test(l))).toBe(true);
   expect(pillLabels.some(l => /users/i.test(l))).toBe(true);
+});
+
+test('global search asks the server to match name, label or description', async () => {
+  await renderComponent();
+
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'Search' }),
+    'finance{Enter}',
+  );
+
+  await waitFor(() => {
+    const listCalls = fetchMock.callHistory
+      .calls(groupsEndpoint)
+      .filter(({ url }) => url.includes('/security/groups/?q='));
+    const { url } = listCalls[listCalls.length - 1];
+    expect(rison.decode(new URL(url).searchParams.get('q')!)).toMatchObject({
+      filters: [{ col: 'name', opr: 'group_all_text', value: 'finance' }],
+    });
+  });
 });
 
 test('renders correct columns in the table', async () => {

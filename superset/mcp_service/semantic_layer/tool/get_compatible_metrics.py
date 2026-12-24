@@ -31,6 +31,9 @@ from superset.mcp_service.privacy import (
     requires_data_model_metadata_access,
     user_can_view_data_model_metadata,
 )
+from superset.mcp_service.semantic_layer.compatibility_errors import (
+    compatibility_error_response,
+)
 from superset.mcp_service.semantic_layer.schemas import (
     CompatibleMetricsResponse,
     GetCompatibleMetricsRequest,
@@ -45,7 +48,6 @@ from superset.semantic_layers.access import (
     is_semantic_layers_enabled,
     SemanticLayersDisabledError,
 )
-from superset.semantic_layers.dimension_resolution import AmbiguousDimensionError
 
 logger = logging.getLogger(__name__)
 
@@ -137,6 +139,11 @@ async def _resolve_compatible_metrics(
         # Built-in dataset path
         # ------------------------------------------------------------------
         if request.dataset_id is not None:
+            if request.dimension_grains:
+                return SemanticLayerError.create(
+                    error="dimension_grains is only supported for semantic views.",
+                    error_type="ValidationError",
+                )
             from sqlalchemy.orm import subqueryload
 
             from superset.connectors.sqla.models import SqlaTable
@@ -186,6 +193,7 @@ async def _resolve_compatible_metrics(
                     description=m.description or None,
                     expression=m.expression or None,
                     d3format=m.d3format or None,
+                    currency=m.currency,
                     warning_text=m.warning_text or None,
                     source="builtin",
                     dataset_id=dataset.id,
@@ -240,6 +248,11 @@ async def _resolve_compatible_metrics(
         compatible_names: list[str] = view.get_compatible_metrics(
             request.selected_metrics,
             request.selected_dimensions,
+            **(
+                {"dimension_grains": request.dimension_grains}
+                if request.dimension_grains
+                else {}
+            ),
         )
 
         # Enrich with full metric metadata
@@ -258,6 +271,14 @@ async def _resolve_compatible_metrics(
                     all_metrics_map[name].expression
                     if name in all_metrics_map
                     else None
+                ),
+                d3format=(
+                    (all_metrics_map[name].d3format or None)
+                    if name in all_metrics_map
+                    else None
+                ),
+                currency=(
+                    all_metrics_map[name].currency if name in all_metrics_map else None
                 ),
                 source="external",
                 view_id=view.id,
@@ -278,17 +299,5 @@ async def _resolve_compatible_metrics(
             source="external",
         )
 
-    except AmbiguousDimensionError as exc:
-        return SemanticLayerError.create(error=str(exc), error_type="ValidationError")
-    except Exception as exc:
-        logger.exception(
-            "Unexpected error in get_compatible_metrics: %s: %s",
-            type(exc).__name__,
-            str(exc),
-        )
-        message: str = "Unable to retrieve compatible metrics."
-        await ctx.error(message)
-        return SemanticLayerError.create(
-            error=message,
-            error_type="InternalError",
-        )
+    except Exception as exc:  # noqa: BLE001
+        return await compatibility_error_response(exc, ctx, "metrics")

@@ -72,8 +72,15 @@ def _match_y_metric_name(raw_lower: str, y_configs: list[dict[str, Any]]) -> str
 
 
 def _resolve_xy_sort_name_and_metric_status(
-    raw_name: str, config_dict: dict[str, Any], dataset_context: Any
+    raw_name: str,
+    config_dict: dict[str, Any],
+    dataset_context: Any,
+    saved_metric: bool = False,
 ) -> tuple[str, bool]:
+    if saved_metric:
+        return DatasetValidator.get_canonical_metric_name(
+            raw_name, dataset_context
+        ), True
     raw_lower = raw_name.lower()
     if matched_y := _match_y_metric_name(raw_lower, config_dict.get("y") or []):
         return matched_y, False
@@ -91,14 +98,11 @@ def _resolve_xy_sort_name_and_metric_status(
             )
 
     if dataset_context and getattr(dataset_context, "available_metrics", None):
-        for m in dataset_context.available_metrics:
-            if m.get("name") and m["name"].lower() == raw_lower:
-                return (
-                    DatasetValidator.get_canonical_metric_name(
-                        raw_name, dataset_context
-                    ),
-                    True,
-                )
+        canonical = DatasetValidator.get_canonical_metric_name(
+            raw_name, dataset_context
+        )
+        if any(m.get("name") == canonical for m in dataset_context.available_metrics):
+            return canonical, True
 
     return DatasetValidator.get_canonical_column_name(raw_name, dataset_context), False
 
@@ -110,7 +114,10 @@ def _update_sort_by_column(
 ) -> Any:
     if isinstance(sort_item, dict) and "column" in sort_item:
         canonical_name, is_saved = _resolve_xy_sort_name_and_metric_status(
-            sort_item["column"], config_dict, dataset_context
+            sort_item["column"],
+            config_dict,
+            dataset_context,
+            saved_metric=bool(sort_item.get("saved_metric")),
         )
         sort_item["column"] = canonical_name
         if is_saved:
@@ -127,7 +134,10 @@ def _update_sort_by_column(
         }
     if isinstance(sort_item, SortByConfig):
         canonical_name, is_saved = _resolve_xy_sort_name_and_metric_status(
-            sort_item.column, config_dict, dataset_context
+            sort_item.column,
+            config_dict,
+            dataset_context,
+            saved_metric=bool(sort_item.saved_metric),
         )
         return SortByConfig(
             column=canonical_name,
@@ -284,6 +294,26 @@ class XYChartPlugin(BaseChartPlugin):
             if sort_col and sort_col.lower() not in _get_covered_xy_names(config):
                 refs.append(ColumnRef(name=sort_col, saved_metric=is_saved))
         return refs
+
+    def finalize_update_form_data(
+        self,
+        existing_form_data: dict[str, Any],
+        new_form_data: dict[str, Any],
+        merged: dict[str, Any],
+        config: Any,
+    ) -> dict[str, Any]:
+        """Retain saved time binding and predicate metadata on same-type edits."""
+        from superset.mcp_service.chart.chart_utils import (
+            _retain_axis_time_binding,
+            _retain_mixed_temporal_filters,
+        )
+
+        if existing_form_data.get("viz_type") == new_form_data.get("viz_type"):
+            _retain_axis_time_binding(existing_form_data, merged, config)
+            _retain_mixed_temporal_filters(
+                existing_form_data, new_form_data, merged, config, secondary=False
+            )
+        return merged
 
     def to_form_data(
         self, config: Any, dataset_id: int | str | None = None

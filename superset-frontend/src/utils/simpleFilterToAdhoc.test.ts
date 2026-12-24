@@ -170,3 +170,46 @@ test('numeric custom SQL drill filters keep stringified years bare', () => {
     sqlExpression: '(EXTRACT(YEAR FROM order_date)) IN (2024)',
   });
 });
+
+test.each(['US', '2024', '', 0, null])(
+  'an adhoc column stays the subject of a simple filter when asked to, with the raw comparator %p',
+  val => {
+    const adhoc = simpleFilterToAdhoc(
+      { col: adhocColumn, op: '==', val },
+      undefined,
+      { keepAdhocColumn: true },
+    );
+    expect(adhoc).toEqual({
+      expressionType: 'SIMPLE',
+      clause: 'WHERE',
+      subject: adhocColumn,
+      operator: '==',
+      operatorId: 'EQUALS',
+      comparator: val,
+    });
+    if (adhoc.expressionType !== 'SIMPLE') {
+      throw new Error('expected a simple filter');
+    }
+    expect(convertFilter(adhoc)).toEqual({ col: adhocColumn, op: '==', val });
+  },
+);
+
+test('keeping the adhoc column leaves dataset columns and grained buckets as they were', () => {
+  const physical: BinaryQueryObjectFilterClause = {
+    col: 'category',
+    op: '==',
+    val: 'a',
+  };
+  expect(
+    simpleFilterToAdhoc(physical, undefined, { keepAdhocColumn: true }),
+  ).toEqual(simpleFilterToAdhoc(physical));
+  const bucket: BinaryQueryObjectFilterClause = {
+    col: adhocColumn,
+    op: '==',
+    val: 1785542400000,
+    grain: TimeGranularity.MONTH,
+  };
+  expect(
+    simpleFilterToAdhoc(bucket, undefined, { keepAdhocColumn: true }),
+  ).toEqual(simpleFilterToAdhoc(bucket));
+});

@@ -258,6 +258,7 @@ export default function PivotTableChart(props: PivotTableProps) {
     onContextMenu,
     timeGrainSqla,
     allowRenderHtml,
+    rowLabelMaxWidth,
     defaultRowExpansionDepth = 0,
     defaultColExpansionDepth = 0,
   } = props;
@@ -492,7 +493,7 @@ export default function PivotTableChart(props: PivotTableProps) {
         return undefined;
       }
 
-      const [key, val] = Object.entries(value)[0];
+      const [[key, val]] = Object.entries(value);
       let values = { ...selectedFilters };
       if (isActiveFilterValue(key, val)) {
         values = {};
@@ -760,6 +761,7 @@ export default function PivotTableChart(props: PivotTableProps) {
           namesMapping={verboseMap}
           onContextMenu={handleContextMenu}
           allowRenderHtml={allowRenderHtml}
+          rowLabelMaxWidth={rowLabelMaxWidth}
           defaultRowExpansionDepth={defaultRowExpansionDepth}
           defaultColExpansionDepth={defaultColExpansionDepth}
           leadingMetricAxis={combineMetric ? undefined : metricAxis}

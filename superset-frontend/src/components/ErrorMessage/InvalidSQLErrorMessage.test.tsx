@@ -88,7 +88,7 @@ test('displays the SQL error line and column indicator', async () => {
 
   // Check for caret (`^`) under the error column
   const preTags = container.querySelectorAll('pre');
-  const secondPre = preTags[1];
+  const [, secondPre] = preTags;
   expect(secondPre).toHaveTextContent('^');
 
   unmount();
@@ -103,7 +103,6 @@ test('handles missing line number gracefully', async () => {
   };
   const { getByText, container, unmount } = renderComponent(overrides);
 
-  // Check that the full SQL is displayed
   expect(getByText('SELECT * FFROM table')).toBeInTheDocument();
 
   // Validate absence of caret indicator
@@ -122,7 +121,6 @@ test('handles missing column number gracefully', async () => {
   };
   const { getByText, container, unmount } = renderComponent(overrides);
 
-  // Check that the full SQL is displayed
   expect(getByText('SELECT * FFROM table')).toBeInTheDocument();
 
   // Validate absence of caret indicator

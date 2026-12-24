@@ -237,6 +237,37 @@ def test_df_to_records() -> None:
     ]
 
 
+def test_df_to_records_reads_column_labels_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The column labels are read once per call, however many rows there are.
+
+    Iterating the column ``Index`` converts every label, so reading it again
+    for each row makes the conversion cost grow with the row count.
+    """
+    label_reads: list[int] = []
+    original_iter = pd.Index.__iter__
+
+    def counting_iter(self: pd.Index) -> Any:
+        if list(self.array) == ["a", "b"]:
+            label_reads.append(1)
+        return original_iter(self)
+
+    monkeypatch.setattr(pd.Index, "__iter__", counting_iter)
+
+    def reads_for(rows: int) -> int:
+        label_reads.clear()
+        records = df_to_records(pd.DataFrame({"a": range(rows), "b": ["x"] * rows}))
+        assert len(records) == rows
+        return len(label_reads)
+
+    few, many = reads_for(2), reads_for(50)
+    assert few > 0
+    assert many == few, (
+        f"column labels were read {few} times for 2 rows and {many} for 50"
+    )
+
+
 def test_df_to_records_NaT_type() -> None:  # noqa: N802
     data = [(NaT,), (Timestamp("2023-01-06 20:50:31.749000+0000", tz="UTC"),)]
     cursor_descr: DbapiDescription = [
@@ -701,3 +732,57 @@ def test_high_scale_negative_decimal_csv() -> None:
         df_to_escaped_csv(pd.DataFrame(records), index=False, lineterminator="\n")
         == "value\n-0.000000100000000000\n"
     )
+
+
+def test_df_to_records_converts_typed_columns() -> None:
+    """Numeric, boolean, string and datetime columns convert like single cells."""
+    big = 2**53 + 1
+    frame = pd.DataFrame(
+        {
+            "int": pd.Series([1, big], dtype="int64"),
+            "uint": pd.Series([2, 3], dtype="uint8"),
+            "float": pd.Series([1.5, np.nan], dtype="float32"),
+            "inf": [np.inf, -np.inf],
+            "bool": [True, False],
+            "string": pd.Series(["a", None], dtype="string"),
+            "datetime": pd.to_datetime(["2026-01-01", None]),
+        }
+    )
+
+    records = df_to_records(frame)
+
+    assert records == [
+        {
+            "int": 1,
+            "uint": 2,
+            "float": 1.5,
+            "inf": None,
+            "bool": True,
+            "string": "a",
+            "datetime": pd.Timestamp("2026-01-01"),
+        },
+        {
+            "int": str(big),
+            "uint": 3,
+            "float": None,
+            "inf": None,
+            "bool": False,
+            "string": None,
+            "datetime": None,
+        },
+    ]
+    assert [type(value) for value in records[0].values()] == [
+        int,
+        int,
+        float,
+        type(None),
+        bool,
+        str,
+        pd.Timestamp,
+    ]
+    assert df_to_records(frame, convert_big_integers=False)[1]["int"] == big
+
+
+def test_df_to_records_rows_without_columns() -> None:
+    """Each row becomes an empty record when the DataFrame has no columns."""
+    assert df_to_records(pd.DataFrame(index=range(3))) == [{}, {}, {}]

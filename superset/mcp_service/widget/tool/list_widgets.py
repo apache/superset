@@ -28,6 +28,7 @@ from superset_core.mcp.decorators import tool, ToolAnnotations
 
 from superset.extensions import event_logger
 from superset.mcp_service.mcp_core import ModelListCore
+from superset.mcp_service.utils.tool_errors import report_tool_error
 from superset.mcp_service.widget.schemas import (
     ListWidgetsRequest,
     serialize_widget_object,
@@ -137,8 +138,11 @@ async def list_widgets(
             )
 
     except Exception as e:
-        await ctx.error(
-            "Widget listing failed: page=%s, page_size=%s, error=%s, error_type=%s"
-            % (request.page, request.page_size, str(e), type(e).__name__)
+        await report_tool_error(
+            ctx,
+            "Failed to list widgets",
+            e,
+            page=request.page,
+            page_size=request.page_size,
         )
         raise

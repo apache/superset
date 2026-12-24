@@ -31,13 +31,17 @@ from superset_core.semantic_layers.errors import (
     SemanticBackendError,
     SemanticQueryErrorCode,
     SemanticQueryRejectedError,
+    SemanticViewConfigurationError,
 )
 from superset_core.semantic_layers.transport import (
     ProviderRequestError,
     ProviderRequestFailure,
 )
-from superset_core.semantic_layers.types import Dimension, Metric, SemanticResult
-from superset_core.semantic_layers.view import SemanticView as ProviderView
+from superset_core.semantic_layers.types import Dimension, Metric
+from superset_core.semantic_layers.view import (
+    CompatibilityEvidence,
+    SemanticView as ProviderView,
+)
 
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
@@ -95,6 +99,24 @@ def rejection_message(code: SemanticQueryErrorCode) -> str:
             "query because the semantic view doesn't relate them. Remove a field "
             "or filter, or chart the metrics separately, then try again."
         )
+    # Compared by value: a host may run with an SDK that predates this code.
+    if code.value == "UNALIGNED_TIME_RANGE":
+        return _(
+            "This metric can only be filtered on whole time periods, such as "
+            "whole days or months. Choose a time range that starts and ends on "
+            "those period boundaries, for example a calendar range such as "
+            '"previous calendar month" or "previous calendar year", or remove '
+            "the time range. A filter with <= or > on a date or time must use "
+            ">= and < on period starts instead, for example < 2024-02-01 "
+            "rather than <= 2024-01-31."
+        )
+    # Compared by value: a host may run with an SDK that predates this code.
+    if code.value == "RESULT_LIMIT_EXCEEDED":
+        return _(
+            "This query asks for more rows than this semantic provider can "
+            "return. Request fewer rows, add filters, or go back to an earlier "
+            "page."
+        )
     if code == SemanticQueryErrorCode.INVALID_FILTER:
         return _(
             "A semantic query filter is invalid. "
@@ -120,6 +142,22 @@ class SemanticLayerQueryRejectedError(SupersetErrorException):
             ),
             status=400,
         )
+
+
+def configuration_recovery_message() -> str:
+    """Return fixed guidance; never display provider-supplied exception text."""
+    return _(
+        "This semantic view configuration version or its selected fields "
+        "are no longer supported. Ask the semantic view's owner to open it, "
+        "click Re-select fields and save."
+    )
+
+
+class SemanticLayerConfigurationError(QueryObjectValidationError):
+    """A saved view needs an explicit, authorized field selection."""
+
+    def __init__(self) -> None:
+        super().__init__(configuration_recovery_message())
 
 
 class SemanticLayerExecutionError(SupersetErrorException):
@@ -166,17 +204,34 @@ def log_provider_failure(
     view_id: int | None = None,
     layer_uuid: UUID | None = None,
 ) -> None:
-    """Keep typed failures quiet; retain unknown diagnostics in server DEBUG logs."""
-    message = f"{message} view_id={view_id} layer_uuid={layer_uuid}"
-    if isinstance(
-        error, (ProviderRequestError, SemanticBackendError, SemanticQueryRejectedError)
-    ):
-        logger.error("%s", message)
-        return
-    logger.error(
-        "%s (%s.%s)", message, type(error).__module__, type(error).__qualname__
-    )
-    logger.debug(message, exc_info=(type(error), error, error.__traceback__))
+    """Log validated diagnostics and frame locations without provider-owned text."""
+    try:
+        message = f"{message} view_id={view_id} layer_uuid={layer_uuid}"
+        transport: str = ""
+        if isinstance(error, ProviderRequestError):
+            fields: dict[str, Any] = vars(error)
+            failure: Any = fields.get("failure")
+            status: Any = fields.get("status")
+            if type(failure) is ProviderRequestFailure:
+                transport = f" failure={failure.value}"
+                if (
+                    failure is ProviderRequestFailure.HTTP_STATUS
+                    and type(status) is int
+                    and 100 <= status <= 599
+                ):
+                    transport += f" status={status}"
+        frames: traceback.StackSummary = traceback.StackSummary.extract(
+            traceback.walk_tb(error.__traceback__), lookup_lines=False
+        )
+        logger.error(
+            "%s error=%s%s\nTraceback (exception text and source omitted):\n%s",
+            message,
+            type(error).__name__,
+            transport,
+            _frame_locations(frames),
+        )
+    except Exception:  # pylint: disable=broad-except
+        logger.error("Semantic provider failure diagnostics unavailable")
 
 
 @contextmanager
@@ -184,6 +239,8 @@ def normalize_provider_request_errors() -> Iterator[None]:
     """Give query preparation and dispatch the same safe transport failure."""
     try:
         yield
+    except SemanticViewConfigurationError:
+        raise SemanticLayerConfigurationError() from None
     except ProviderRequestError as ex:
         raise QueryObjectValidationError(provider_request_message(ex)) from None
 
@@ -217,6 +274,8 @@ def provider_code() -> Iterator[None]:
     """
     try:
         yield
+    except SemanticViewConfigurationError:
+        raise SemanticLayerConfigurationError() from None
     except Exception as ex:
         # An exception that refuses attributes is logged as a Superset fault
         # rather than replaced; its text is still not chained into the log.
@@ -246,6 +305,25 @@ class DiscoveryTarget:
         )
 
 
+def read_compatibility_evidence(
+    view: ProviderView, target: DiscoveryTarget
+) -> CompatibilityEvidence | None:
+    """Degrade failed advisory evidence without swallowing host control signals."""
+    try:
+        with provider_code():
+            return view.get_compatibility_evidence()
+    except _HOST_SIGNALS:
+        raise
+    except Exception as ex:  # pylint: disable=broad-except
+        log_provider_failure(
+            "Semantic provider compatibility evidence unavailable",
+            ex,
+            view_id=target.view_id,
+            layer_uuid=target.layer_uuid,
+        )
+        return CompatibilityEvidence("unknown", 0)
+
+
 def discover_metrics(
     bind: Callable[[], ProviderView], target: DiscoveryTarget
 ) -> set[Metric]:
@@ -269,8 +347,9 @@ def _discover(
     """
     Run one metadata read, classifying any fault as a backend error.
 
-    Discovery takes no user input, so a fault here is never a correctable
-    request; it must not reach generic ``ValueError`` handlers that answer 400,
+    Apart from an explicitly obsolete saved configuration, discovery faults
+    are not correctable requests; they must not reach generic ``ValueError``
+    handlers that answer 400,
     and its text must not reach the response. ``bind`` returns the provider
     view; binding marks its provider calls with ``provider_code``, and the
     rest of it is Superset's own code.
@@ -329,10 +408,10 @@ def _frame_locations(frames: Iterable[traceback.FrameSummary]) -> str:
 
 
 def execute_semantic_query(
-    dispatcher: Callable[ProviderArguments, SemanticResult],
+    dispatcher: Callable[ProviderArguments, ProviderResult],
     *args: ProviderArguments.args,
     **kwargs: ProviderArguments.kwargs,
-) -> SemanticResult:
+) -> ProviderResult:
     """Translate provider signals without changing host validation or retries."""
     try:
         with provider_completeness(), normalize_provider_request_errors():

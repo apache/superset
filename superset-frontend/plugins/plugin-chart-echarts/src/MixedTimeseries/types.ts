@@ -108,6 +108,13 @@ export type EchartsMixedTimeseriesFormData = QueryFormData & {
   yAxisIndexB?: number;
   groupby: QueryFormColumn[];
   groupbyB: QueryFormColumn[];
+  /**
+   * Whether query A drops the metric name from its series names. The backend
+   * only applies it to a single-metric query with dimensions.
+   */
+  truncateMetric?: boolean;
+  /** The same, for query B. */
+  truncateMetricB?: boolean;
 } & LegendFormData &
   TitleFormData;
 
@@ -132,6 +139,7 @@ export const DEFAULT_FORM_DATA: EchartsMixedTimeseriesFormData = {
   tooltipTruncation: TIMESERIES_DEFAULTS.tooltipTruncation,
   xAxisBounds: TIMESERIES_DEFAULTS.xAxisBounds,
   xAxisForceCategorical: TIMESERIES_DEFAULTS.xAxisForceCategorical,
+  xAxisContinuousNumeric: TIMESERIES_DEFAULTS.xAxisContinuousNumeric,
   xAxisTimeFormat: TIMESERIES_DEFAULTS.xAxisTimeFormat,
   area: TIMESERIES_DEFAULTS.area,
   areaB: TIMESERIES_DEFAULTS.area,

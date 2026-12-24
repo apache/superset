@@ -68,6 +68,8 @@ export default function transformProps(
     ownState.pageSize,
     rawFormData.tree_server_page_length,
   );
+  const rowcount: number = queriesData[1]?.data?.[0]?.rowcount ?? 0;
+  const rowLimit = Number(rawFormData.row_limit ?? 0);
   return {
     width,
     height,
@@ -75,7 +77,8 @@ export default function transformProps(
     data,
     colnames,
     coltypes,
-    rowcount: queriesData[1]?.data?.[0]?.rowcount ?? 0,
+    rowcount,
+    rowLimitReached: rowLimit > 0 && rowcount >= rowLimit,
     columns: level
       ? buildColumns(
           [level.id_column, ...level.columns],

@@ -46,8 +46,6 @@ def calculate_dashboard_breakdown(
     """Calculate detailed dashboard breakdown metrics."""
     try:
         from superset.daos.base import ColumnOperator, ColumnOperatorEnum
-        from superset.extensions import db
-        from superset.models.dashboard import Dashboard
 
         dashboard_dao = dao_classes["dashboards"]
 
@@ -69,8 +67,12 @@ def calculate_dashboard_breakdown(
         )
 
         # Dashboards with/without charts
-        dashboards_with_charts = (
-            db.session.query(Dashboard).join(Dashboard.slices).distinct().count()
+        dashboards_with_charts = dashboard_dao.count(
+            column_operators=[
+                ColumnOperator(
+                    col="slices", opr=ColumnOperatorEnum.is_not_null, value=None
+                )
+            ]
         )
         dashboards_without_charts = max(
             0, base_counts.get("total_dashboards", 0) - dashboards_with_charts
@@ -84,7 +86,6 @@ def calculate_dashboard_breakdown(
             without_charts=dashboards_without_charts,
         )
     except Exception:
-        # Return empty breakdown on error
         return DashboardBreakdown(
             published=0,
             unpublished=0,
@@ -99,14 +100,18 @@ def calculate_database_breakdown(
     time_metrics: Dict[str, Dict[str, int]],
     dao_classes: Dict[str, Any],
 ) -> DatabaseBreakdown:
-    """Calculate database type breakdown."""
+    """Calculate database type breakdown.
+
+    The query goes through the DAO's base filter, so ``by_type`` covers the same
+    databases as ``total_databases``.
+    """
     try:
         from superset.extensions import db
         from superset.models.core import Database
 
-        # Get database types distribution
-        db_types = db.session.query(
-            Database.database_name, Database.sqlalchemy_uri
+        database_dao = dao_classes["databases"]
+        db_types = database_dao._apply_base_filter(  # pylint: disable=protected-access
+            db.session.query(Database.database_name, Database.sqlalchemy_uri)
         ).all()
 
         type_counts: Dict[str, int] = {}
@@ -120,7 +125,6 @@ def calculate_database_breakdown(
 
         return DatabaseBreakdown(by_type=type_counts)
     except Exception:
-        # Return empty breakdown on error
         return DatabaseBreakdown(by_type={})
 
 
@@ -156,7 +160,6 @@ def calculate_instance_summary(
             avg_charts_per_dashboard=round(avg_charts_per_dashboard, 2),
         )
     except Exception:
-        # Return empty summary on error
         return InstanceSummary(
             total_dashboards=0,
             total_charts=0,

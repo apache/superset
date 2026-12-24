@@ -26,7 +26,10 @@ In order to do that, we reproduce the post-processing in Python for these chart 
 
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
+from csv import QUOTE_NONE
 from decimal import Decimal
 from functools import partial
 from io import BytesIO, StringIO
@@ -177,9 +180,7 @@ def split_grouping_sets_levels(
     return leaf, levels
 
 
-def get_metric_rollup_reducers(
-    metrics: list[Any], verbose_map: Optional[dict[str, Any]] = None
-) -> dict[str, str]:
+def get_metric_rollup_reducers(metrics: list[Any]) -> dict[str, str]:
     """Map each metric's label to the reducer that rolls its cells up."""
     reducers: dict[str, str] = {}
     for metric in metrics:
@@ -188,7 +189,7 @@ def get_metric_rollup_reducers(
             reducer = _ROLLUP_REDUCERS.get(
                 metric.get("aggregate") or "", DEFAULT_ROLLUP_REDUCER
             )
-        reducers[get_metric_name(metric, verbose_map)] = reducer
+        reducers[get_metric_name(metric)] = reducer
     return reducers
 
 
@@ -516,6 +517,41 @@ def _apply_show_values_as(  # pylint: disable=too-many-arguments
     return numeric / denominator.replace(0, np.nan)
 
 
+def _holds_text_or_objects(dtype: Any) -> bool:
+    """
+    Whether a metric column can hold non-numeric literals.
+
+    pandas 3 stores a column of plain strings with the dedicated ``str`` dtype
+    instead of ``object``, so an object-only check misses an all-text metric
+    column and its values get concatenated instead of summed.
+    """
+    return pd.api.types.is_object_dtype(dtype) or isinstance(dtype, pd.StringDtype)
+
+
+def _numeric_guarded(
+    reducer: Callable[[pd.Series], Any],
+) -> Callable[[pd.Series], Any]:
+    """Wrap a numeric pivot reducer to tolerate a mixed-type metric column.
+
+    A metric cell can hold a non-numeric literal (e.g. a stray "NULL" string
+    from the source data) beside real numbers. A single-value group needs no
+    reduction and keeps that literal, the same as any other pass-through
+    value. A multi-value group that mixes types cannot be reduced
+    arithmetically -- pandas' object-dtype sum/min/max/etc. combines values
+    pairwise with +/</>, and raises as soon as a ``str`` meets a number
+    (``TypeError: can only concatenate str ... to str``). Coerce those groups
+    to numeric first, turning anything that doesn't parse into NaN, so the
+    aggregation behaves the way it would for an all-numeric column.
+    """
+
+    def reduce(series: pd.Series) -> Any:
+        if len(series) > 1 and _holds_text_or_objects(series.dtype):
+            series = pd.to_numeric(series, errors="coerce")
+        return reducer(series)
+
+    return reduce
+
+
 def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-statements, too-many-branches  # noqa: C901
     df: pd.DataFrame,
     rows: list[str],
@@ -576,11 +612,29 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
 
     # pivot data; we'll compute totals and subtotals later
     if rows or columns:
+        pivot_aggfunc: Any = pivot_v2_aggfunc_map[aggfunc]
+        if (
+            aggfunc not in _SERIES_ONLY_SUMMARY_REDUCERS
+            and aggfunc != CURRENCY_CONTEXT_AGGREGATION
+        ):
+            # Count/List Unique Values/First/Last and the currency-context
+            # pass all want the raw values, not a numeric reduction; guard
+            # only the aggfuncs that actually combine cells arithmetically,
+            # and only the metric columns that could hold a stray
+            # non-numeric literal in the first place.
+            pivot_aggfunc = {
+                metric: (
+                    _numeric_guarded(pivot_aggfunc)
+                    if _holds_text_or_objects(df[metric].dtype)
+                    else pivot_aggfunc
+                )
+                for metric in metrics
+            }
         df = df.pivot_table(
             index=rows,
             columns=columns,
             values=metrics,
-            aggfunc=pivot_v2_aggfunc_map[aggfunc],
+            aggfunc=pivot_aggfunc,
             margins=False,
         )
     else:
@@ -624,8 +678,10 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
     # totals below so each total divides by its own rollup, as the chart does.
     if not percent_mode:
         if aggfunc.endswith(" as Fraction of Total"):
+            # The grand total is a single number, so there are no per-column
+            # dtypes to cast to; dividing already gives fractions
             total = df.sum().sum()
-            df = df.astype(total.dtypes) / total
+            df = df / total
         elif aggfunc.endswith(" as Fraction of Columns"):
             total = df.sum(axis=axis["rows"])
             df = df.astype(total.dtypes).div(total, axis=axis["columns"])
@@ -1171,6 +1227,40 @@ def format_column(
         ]
 
 
+# Set by ``apply_client_processing`` so that its helpers share one build of
+# ``datasource.data``, keyed by ``id(datasource)``. The datasource is kept in
+# the value so the id cannot be reused while the memo is alive.
+_datasource_data_memo: ContextVar[dict[int, tuple[Any, Any]] | None] = ContextVar(
+    "_datasource_data_memo", default=None
+)
+
+
+@contextmanager
+def _memoize_datasource_data() -> Iterator[None]:
+    """Build each datasource's ``data`` payload at most once inside the block."""
+    token = _datasource_data_memo.set({})
+    try:
+        yield
+    finally:
+        _datasource_data_memo.reset(token)
+
+
+def _get_datasource_data(datasource: Union["BaseDatasource", "Query"]) -> Any:
+    """Return ``datasource.data``, reusing an earlier build when memoized.
+
+    ``data`` serializes every column and metric (and the database) on each
+    access, so it is reused within one ``apply_client_processing`` call rather
+    than rebuilt by every helper that reads a key from it.
+    """
+    memo = _datasource_data_memo.get()
+    if memo is None:
+        return datasource.data
+    key = id(datasource)
+    if key not in memo:
+        memo[key] = (datasource, datasource.data)
+    return memo[key][1]
+
+
 def get_datasource_column_formats(
     datasource: Optional[Union["BaseDatasource", "Query"]],
 ) -> tuple[dict[str, str | None], dict[str, str]]:
@@ -1178,7 +1268,7 @@ def get_datasource_column_formats(
     if not datasource:
         return {}, {}
 
-    datasource_data = datasource.data
+    datasource_data = _get_datasource_data(datasource)
     return (
         datasource_data.get("column_formats") or {},
         datasource_data.get("verbose_map") or {},
@@ -1197,7 +1287,7 @@ def get_datasource_currency_formats(
     if not datasource:
         return {}, {}
 
-    datasource_data = datasource.data
+    datasource_data = _get_datasource_data(datasource)
     stored_currency_formats = datasource_data.get("currency_formats")
     currency_formats: dict[str, dict[str, Any]] = (
         {
@@ -1229,7 +1319,7 @@ def get_datasource_currency_column(
     if not datasource:
         return None
 
-    datasource_data = datasource.data
+    datasource_data = _get_datasource_data(datasource)
     currency_column = datasource_data.get("currency_code_column")
     if not isinstance(currency_column, str):
         return None
@@ -1387,8 +1477,22 @@ def pivot_table_v2(
     """
     Pivot table v2.
     """
-    verbose_map = datasource.data["verbose_map"] if datasource else None
-    metrics = get_metric_names(form_data["metrics"], verbose_map)
+    verbose_map = (
+        _get_datasource_data(datasource)["verbose_map"] if datasource else None
+    )
+
+    def frame_label(raw_name: str) -> str:
+        """Return the name ``raw_name`` has in ``df``.
+
+        Every result column is renamed through ``verbose_map`` before it gets
+        here (by ``apply_client_processing`` for JSON, by
+        ``QueryContextProcessor.get_data`` for CSV/XLSX), an adhoc metric's or
+        column's own label included. Callers pass raw (unmapped) names so each
+        is mapped exactly once, the way the frame was.
+        """
+        return verbose_map.get(raw_name, raw_name) if verbose_map else raw_name
+
+    metrics = [frame_label(name) for name in get_metric_names(form_data["metrics"])]
     # A non-additive metric makes the chart query every rollup level at once:
     # the leaf rows describe the table, the rest are its database-computed
     # totals.
@@ -1405,8 +1509,13 @@ def pivot_table_v2(
     if aggregate_function not in pivot_v2_aggfunc_map:
         aggregate_function = "Sum"
     pivot_options: dict[str, Any] = {
-        "rows": get_column_names(form_data.get("groupbyRows"), verbose_map),
-        "columns": get_column_names(form_data.get("groupbyColumns"), verbose_map),
+        "rows": [
+            frame_label(name) for name in get_column_names(form_data.get("groupbyRows"))
+        ],
+        "columns": [
+            frame_label(name)
+            for name in get_column_names(form_data.get("groupbyColumns"))
+        ],
         "metrics": metrics,
         "aggfunc": aggregate_function,
         "transpose_pivot": bool(form_data.get("transposePivot")),
@@ -1415,11 +1524,36 @@ def pivot_table_v2(
         "show_columns_total": bool(form_data.get("colTotals")),
         "apply_metrics_on_rows": form_data.get("metricsLayout") == "ROWS",
         "show_values_as": percent_mode,
-        "metric_rollup_reducers": get_metric_rollup_reducers(
-            form_data["metrics"], verbose_map
-        ),
-        "rollup_levels": rollup_levels,
+        "metric_rollup_reducers": {
+            frame_label(name): reducer
+            for name, reducer in get_metric_rollup_reducers(
+                form_data["metrics"]
+            ).items()
+        },
+        # The GROUPING() markers keep the raw labels (``verbose_map`` never
+        # renames them), so key each level by the frame names its rows use.
+        "rollup_levels": {
+            frozenset(frame_label(name) for name in grouped): level
+            for grouped, level in rollup_levels.items()
+        },
     }
+
+    # A row/column/metric label the request names but the query result does
+    # not carry is a stale or malformed chart request: reject it up front so
+    # it reads as a validation error, while a KeyError raised further down by
+    # the pivot itself stays a server error that reaches the error logs.
+    # Without rows or columns the frame is not pivoted, so nothing is looked up.
+    dimensions = [*pivot_options["rows"], *pivot_options["columns"]]
+    requested = [*dimensions, *metrics] if dimensions else []
+    if missing := [
+        label for label in dict.fromkeys(requested) if label not in df.columns
+    ]:
+        raise QueryObjectValidationError(
+            __(
+                "Invalid column or metric name: %(column)s",
+                column=", ".join(str(label) for label in missing),
+            )
+        )
 
     pivoted = pivot_df(df, **pivot_options)
     if apply_number_format:
@@ -2028,8 +2162,54 @@ post_processors = {
 }
 
 
+def _write_excel_explore_export(
+    df: pd.DataFrame,
+    form_data: dict[str, Any],
+    viz_type: Optional[str],
+    include_index: bool,
+    number_format: Optional[str],
+    export_kwargs: Mapping[str, Any],
+    verbose_map: Optional[Mapping[str, Any]] = None,
+    datasource_data: Optional[Mapping[str, Any]] = None,
+) -> bytes:
+    """Write an Explore XLSX with formats, bars, and small-frame custom rules."""
+    from superset.utils.excel_conditional import write_explore_xlsx
+    from superset.utils.excel_display import attach_datasource_formats
+
+    merged = attach_datasource_formats(form_data, datasource_data)
+    if viz_type:
+        merged["viz_type"] = viz_type
+    return write_explore_xlsx(
+        df,
+        merged,
+        include_index=include_index,
+        number_format=number_format,
+        export_kwargs=export_kwargs,
+        verbose_map=verbose_map,
+    )
+
+
 def _is_default_index_column(series: pd.Series) -> bool:
     return series.tolist() == list(range(len(series)))
+
+
+def csv_read_options(csv_export_config: dict[str, Any]) -> dict[str, Any]:
+    """
+    The ``read_csv`` quoting options that parse a CSV written under ``CSV_EXPORT``.
+
+    ``QueryContextProcessor.get_data`` writes the CSV with every ``CSV_EXPORT``
+    key. A configured quote character has to be read with the same character, or
+    a quoted cell holding the separator splits. ``QUOTE_NONE`` quotes nothing,
+    and ``df_to_escaped_csv`` escapes the separator instead, so the reader quotes
+    nothing either and takes the configured ``escapechar``, or a backslash, as an
+    escape.
+    """
+    if csv_export_config.get("quoting") == QUOTE_NONE:
+        return {
+            "quoting": QUOTE_NONE,
+            "escapechar": csv_export_config.get("escapechar") or "\\",
+        }
+    return {"quotechar": csv_export_config.get("quotechar", '"')}
 
 
 def _read_excel_for_client_processing(
@@ -2105,7 +2285,16 @@ def payload_coltypes(
 
 
 @event_logger.log_this
-def apply_client_processing(  # noqa: C901
+def apply_client_processing(
+    result: dict[Any, Any],
+    form_data: Optional[dict[str, Any]] = None,
+    datasource: Optional[Union["BaseDatasource", "Query"]] = None,
+) -> dict[Any, Any]:
+    with _memoize_datasource_data():
+        return _apply_client_processing(result, form_data, datasource)
+
+
+def _apply_client_processing(  # noqa: C901
     result: dict[Any, Any],
     form_data: Optional[dict[str, Any]] = None,
     datasource: Optional[Union["BaseDatasource", "Query"]] = None,
@@ -2139,13 +2328,8 @@ def apply_client_processing(  # noqa: C901
             # fetches its own JSON result rather than reading them off an
             # attachment.
             #
-            # Parsing anyway can only lose. ``read_csv`` below is handed ``sep``
-            # and ``decimal`` but not the ``quotechar``, ``quoting``,
-            # ``escapechar`` or ``lineterminator`` the writer took from
-            # ``CSV_EXPORT``, so under a custom quote a cell holding the
-            # separator splits: it raises ``ParserError`` and fails the report
-            # where the row is not the first, and where it is, the extra field
-            # is read as an index and the value lands in the wrong column. A
+            # Parsing anyway can only lose. A round trip through ``read_csv``
+            # and the writer below is not exact for every ``CSV_EXPORT``, and a
             # large workbook also spends seconds in ``read_excel`` for a frame
             # that is thrown away.
             continue
@@ -2190,10 +2374,13 @@ def apply_client_processing(  # noqa: C901
                 na_values=na_values,
                 sep=sep,
                 decimal=decimal,
+                **csv_read_options(csv_export_config),
             )
         elif query["result_format"] == ChartDataResultFormat.XLSX:
             df = _read_excel_for_client_processing(
-                data, form_data, datasource.data["verbose_map"] if datasource else None
+                data,
+                form_data,
+                _get_datasource_data(datasource)["verbose_map"] if datasource else None,
             )
 
         if len(df.index) == 0:
@@ -2205,26 +2392,18 @@ def apply_client_processing(  # noqa: C901
         # Serialized exports already carry labels from QueryContextProcessor.get_data.
         # Remapping those labels can mistake them for another column's raw name.
         if datasource and query["result_format"] == ChartDataResultFormat.JSON:
-            df.rename(columns=datasource.data["verbose_map"], inplace=True)
+            df.rename(
+                columns=_get_datasource_data(datasource)["verbose_map"], inplace=True
+            )
 
         apply_number_format = query["result_format"] == ChartDataResultFormat.JSON
-        try:
-            processed_df = post_processor(
-                df,
-                form_data,
-                datasource,
-                apply_number_format,
-                query.get("detected_currency"),
-            )
-        except KeyError as ex:
-            # A requested row/column/metric label (e.g. a pivot table groupby
-            # or metric alias) that isn't actually a column of the query
-            # result is a malformed/stale chart request, not a server bug --
-            # surface it as a validation error (400) instead of letting it
-            # escape as an unhandled 500.
-            raise QueryObjectValidationError(
-                __("Invalid column or metric name: %(column)s", column=str(ex))
-            ) from ex
+        processed_df = post_processor(
+            df,
+            form_data,
+            datasource,
+            apply_number_format,
+            query.get("detected_currency"),
+        )
 
         query["colnames"] = list(processed_df.columns)
         query["indexnames"] = list(processed_df.index)
@@ -2296,8 +2475,17 @@ def apply_client_processing(  # noqa: C901
             )
         elif query["result_format"] == ChartDataResultFormat.XLSX:
             excel.apply_column_types(processed_df, query["coltypes"])
-            query["data"] = excel.df_to_excel(
+            include_index = show_default_index
+            ds_data = (
+                _get_datasource_data(datasource) if datasource is not None else None
+            )
+            if not isinstance(ds_data, dict):
+                ds_data = None
+            query["data"] = _write_excel_explore_export(
                 processed_df,
+                form_data,
+                viz_type,
+                include_index,
                 # A percent mode leaves every cell a fraction. Excel can render
                 # those as percentages without turning them into text, so the
                 # workbook reads like the chart and still calculates.
@@ -2307,10 +2495,12 @@ def apply_client_processing(  # noqa: C901
                     and effective_show_values_as(form_data) is not None
                     else None
                 ),
-                **{
+                export_kwargs={
                     **current_app.config["EXCEL_EXPORT"],
-                    "index": show_default_index,
+                    "index": include_index,
                 },
+                verbose_map=ds_data.get("verbose_map") if ds_data else None,
+                datasource_data=ds_data,
             )
 
     return result

@@ -37,6 +37,7 @@ from superset.mcp_service.constants import (
 )
 from superset.mcp_service.guest_token_verifier import GuestTokenVerifier
 from superset.mcp_service.jwt_verifier import DetailedJWTVerifier, MCPJWTVerifier
+from superset.mcp_service.utils.tool_errors import MCPValidationError
 
 if TYPE_CHECKING:
     from superset.mcp_service.dataset_scope import DatasetScopeResolver
@@ -44,7 +45,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class MCPAuthConfigError(ValueError):
+class MCPAuthConfigError(MCPValidationError):
     """Raised when MCP auth is enabled but configured in an unusable state.
 
     Distinct from the generic build errors (e.g. malformed key material) that
@@ -98,6 +99,33 @@ MCP_BUG_REPORT_CONTACT: str | None = None
 #     or returns a value that cannot be parsed as dataset UUIDs -- only the
 #     explicit UNSCOPED sentinel lifts the constraints.
 MCP_DATASET_ROLE_ALLOWLIST: "dict[str, list[str]] | DatasetScopeResolver | None" = None
+
+# Rendered PNG chart previews (get_chart_preview with format="png") drive a
+# headless Chromium per request. They are off unless explicitly enabled, which
+# also makes this the kill switch: set it to False and restart the MCP process
+# to stop all capture work. Only boolean True enables PNG, not strings.
+MCP_PNG_PREVIEW_ENABLED: bool = False
+
+# Positive, finite wall-clock budget for one capture, in seconds, cut to end
+# before the tool call's own deadline. On expiry (or when the client cancels,
+# or the tool call is abandoned) the capture's browser processes are killed,
+# freeing the worker instead of waiting for Playwright's own timeouts.
+# The tool deadline defaults to SQLLAB_TIMEOUT (30 seconds), leaving about 29
+# seconds for capture; raise that deadline too to allow the full 60-second budget.
+MCP_PNG_PREVIEW_TIMEOUT_SECONDS: float = 60
+
+# Maximum simultaneous captures per MCP process; also the capture pool size,
+# read once when the first capture runs. There is no queue: a request over the
+# cap fails at once with a ServerBusy error. Each capture is a full Chromium, so
+# size this to the host's memory, not to the number of callers. Each user may
+# hold only one capture slot. Concurrency must be a positive integer.
+MCP_PNG_PREVIEW_MAX_CONCURRENT: int = 2
+
+# Per-user rate limit: at most this many admitted captures per window, counted
+# per MCP process. A nonnegative integer; 0 disables the limit. The window
+# must be positive and finite. Malformed limits return ConfigurationError.
+MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER: int = 10
+MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS: float = 60
 
 # Maximum admitted warehouse-capable tool calls per application/process. There
 # is no waiting queue: a saturated pool returns a server-busy error. Timed-out
@@ -162,9 +190,10 @@ MCP_RBAC_ENABLED = True
 #   MCP_DISABLED_TOOLS = {"extensions.myorg.myext.some_tool"}
 MCP_DISABLED_TOOLS: set[str] = set()
 
-# Whether agents may publish canvas drafts with commit_canvas_draft. With
-# False the tool is removed and agents hand drafts to people to publish from
-# the canvas page.
+# Whether agents may publish canvases: commit_canvas_draft, and
+# convert_dashboard_to_canvas, whose canvas is published as it is created.
+# With False both tools are removed and agents hand drafts to people to
+# publish from the canvas page.
 MCP_CANVAS_AGENT_PUBLISH = True
 
 # Structured MCP tool output is opt-in because some clients and transport
@@ -428,7 +457,14 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
     "read_resource_ttl": 60 * 60,  # 1 hour
     "get_prompt_ttl": 60 * 60,  # 1 hour
     "call_tool_ttl": 60 * 60,  # 1 hour
+    # Responses larger than this many bytes are not cached.
     "max_item_size": 1024 * 1024,  # 1MB
+    # Optional keys, unset by default:
+    # - "<operation>_enabled" (list_tools, list_resources, list_prompts,
+    #   read_resource, get_prompt, call_tool): False skips caching for that
+    #   operation.
+    # - "included_tools": cache only these tools. An empty list turns
+    #   tool-call caching off. "excluded_tools" still takes precedence.
     # Every tool whose ToolAnnotations set readOnlyHint=False, i.e. every tool
     # with a side effect. A cache hit is served ahead of per-request
     # auth/RBAC, so caching a mutating tool can replay a stale create/update/
@@ -441,6 +477,7 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
         "add_chart_to_existing_dashboard",
         "apply_canvas_draft_ops",
         "commit_canvas_draft",
+        "convert_dashboard_to_canvas",
         "create_canvas",
         "create_canvas_draft",
         "delete_canvas_draft",
@@ -461,17 +498,25 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
         "duplicate_dashboard",
         "execute_sql",
         "generate_chart",
+        "duplicate_chart",
         "generate_dashboard",
         "generate_explore_link",
         "manage_dashboard_certification",
         "manage_dashboard_markdown",
+        "move_dashboard_component",
         "manage_dashboard_owners",
         "manage_dashboard_roles",
         "manage_native_filters",
         "remove_chart_from_dashboard",
         "restore_chart",
+        "restore_chart_version",
         "restore_dashboard",
+        "restore_dashboard_version",
         "restore_dataset",
+        # Version history is edit-gated per object and changes on every save,
+        # so a principal-blind cache must never serve it.
+        "list_chart_versions",
+        "list_dashboard_versions",
         "save_sql_query",
         "update_chart",
         "update_chart_preview",
@@ -1022,6 +1067,13 @@ def get_mcp_config(app_config: dict[str, Any] | None = None) -> dict[str, Any]:
         "MCP_STATELESS_HTTP": MCP_STATELESS_HTTP,
         "MCP_RBAC_ENABLED": MCP_RBAC_ENABLED,
         "MCP_DISABLED_TOOLS": set(MCP_DISABLED_TOOLS),
+        "MCP_PNG_PREVIEW_ENABLED": MCP_PNG_PREVIEW_ENABLED,
+        "MCP_PNG_PREVIEW_TIMEOUT_SECONDS": MCP_PNG_PREVIEW_TIMEOUT_SECONDS,
+        "MCP_PNG_PREVIEW_MAX_CONCURRENT": MCP_PNG_PREVIEW_MAX_CONCURRENT,
+        "MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER": MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER,
+        "MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS": (
+            MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS
+        ),
         "MCP_CANVAS_AGENT_PUBLISH": MCP_CANVAS_AGENT_PUBLISH,
         "MCP_STRUCTURED_OUTPUT_ENABLED": MCP_STRUCTURED_OUTPUT_ENABLED,
         "MCP_IGNORED_SCOPES": set(MCP_IGNORED_SCOPES),

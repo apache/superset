@@ -31,7 +31,11 @@ import {
   initialState,
   queryId,
 } from 'src/SqlLab/fixtures';
-import { SupersetClient, isFeatureEnabled } from '@superset-ui/core';
+import {
+  QueryState,
+  SupersetClient,
+  isFeatureEnabled,
+} from '@superset-ui/core';
 import { ADD_TOAST } from 'src/components/MessageToasts/actions';
 import { EMPTY_STATE_QE_ID } from 'src/SqlLab/hooks/useQueryEditor';
 import { api } from 'src/hooks/apiResources/queryApi';
@@ -161,7 +165,7 @@ test('posts the correct query object', async () => {
     await (async () => {
       const store = mockStore(initialState);
       return store.dispatch(actions.saveQuery(query, queryId)).then(() => {
-        const call = fetchMock.callHistory.calls(saveQueryEndpoint)[0];
+        const [call] = fetchMock.callHistory.calls(saveQueryEndpoint);
         const formData = JSON.parse(call.options.body as string);
         const mappedQueryToServer = actions.convertQueryToServer(query);
 
@@ -430,7 +434,7 @@ test('sends only sql in request body when no dbId or templateParams', async () =
         ),
       );
 
-      const call = fetchMock.callHistory.calls(formatQueryEndpoint)[0];
+      const [call] = fetchMock.callHistory.calls(formatQueryEndpoint);
       const body = JSON.parse(call.options.body as string);
 
       expect(body).toEqual({ sql: 'SELECT * FROM table' });
@@ -472,7 +476,7 @@ test('includes database_id in request when dbId is provided', async () => {
         ),
       );
 
-      const call = fetchMock.callHistory.calls(formatQueryEndpoint)[0];
+      const [call] = fetchMock.callHistory.calls(formatQueryEndpoint);
       const body = JSON.parse(call.options.body as string);
 
       expect(body).toEqual({
@@ -517,7 +521,7 @@ test('includes template_params as string when provided as string', async () => {
         ),
       );
 
-      const call = fetchMock.callHistory.calls(formatQueryEndpoint)[0];
+      const [call] = fetchMock.callHistory.calls(formatQueryEndpoint);
       const body = JSON.parse(call.options.body as string);
 
       expect(body).toEqual({
@@ -563,7 +567,7 @@ test('stringifies template_params when provided as object', async () => {
         ),
       );
 
-      const call = fetchMock.callHistory.calls(formatQueryEndpoint)[0];
+      const [call] = fetchMock.callHistory.calls(formatQueryEndpoint);
       const body = JSON.parse(call.options.body as string);
 
       expect(body).toEqual({
@@ -648,7 +652,7 @@ test('uses up-to-date query editor state from store', async () => {
         ),
       );
 
-      const call = fetchMock.callHistory.calls(formatQueryEndpoint)[0];
+      const [call] = fetchMock.callHistory.calls(formatQueryEndpoint);
       const body = JSON.parse(call.options.body as string);
 
       expect(body.sql).toBe('SELECT * FROM updated_table');
@@ -1014,7 +1018,7 @@ test('sends the correct data', async () => {
       expect.assertions(1);
 
       return makeStopQueryRequest().then(() => {
-        const call = fetchMock.callHistory.calls(stopQueryEndpoint)[0];
+        const [call] = fetchMock.callHistory.calls(stopQueryEndpoint);
         const body = JSON.parse(call.options.body as string);
         expect(body.client_id).toBe(baseQuery.id);
       });
@@ -1929,6 +1933,25 @@ test('updates the tab state in the backend', async () => {
       store.dispatch(actions.removeQueryEditor(queryEditor));
       expect(store.getActions()).toEqual(expectedActions);
     })();
+  } finally {
+    teardownBackendHistory();
+    teardownBackendFlag();
+    teardownDatasourceRoutes();
+    teardownAsyncHistory();
+  }
+});
+
+test('clears the closed tab northPane localStorage entry', async () => {
+  setupAsyncActions();
+  setupBackendSync();
+  try {
+    const key = `sqllab.northPaneView.${queryEditor.id}`;
+    localStorage.setItem(key, 'some-extension.panel');
+
+    const store = mockStore({});
+    store.dispatch(actions.removeQueryEditor(queryEditor));
+
+    expect(localStorage.getItem(key)).toBeNull();
   } finally {
     teardownBackendHistory();
     teardownBackendFlag();
@@ -3126,7 +3149,7 @@ test('clears a deleted database before migrating the tab state', async () => {
 
       await store.dispatch(actions.syncQueryEditor(oldQueryEditor));
 
-      const call = fetchMock.callHistory.calls(updateTabStateEndpoint)[0];
+      const [call] = fetchMock.callHistory.calls(updateTabStateEndpoint);
       const formData = call.options.body as FormData;
       const persistedQueryEditor = JSON.parse(
         formData.get('queryEditor') as string,
@@ -3356,4 +3379,190 @@ test('postStopQuery keeps the error toast when a target commit wins before publi
     }),
   ]);
   post.mockRestore();
+});
+
+test.each([
+  QueryState.Running,
+  QueryState.Pending,
+  QueryState.Scheduled,
+  QueryState.Started,
+])('removeQuery stops a %s query before deleting it', async state => {
+  isFeatureEnabledMock.mockReturnValue(true);
+  // Hold the stop open, so a DELETE that doesn't wait for its response shows
+  // up as a DELETE sent while the stop is still pending.
+  let resolveStop: (response: Response) => void = () => {};
+  const post = jest.spyOn(SupersetClient, 'post').mockImplementation(
+    () =>
+      new Promise<Response>(resolve => {
+        resolveStop = resolve;
+      }),
+  );
+  const del = jest
+    .spyOn(SupersetClient, 'delete')
+    .mockResolvedValue({} as Response);
+  const runningQuery = {
+    ...queryFixture,
+    id: queryId,
+    sqlEditorId: 'editor1',
+    state,
+  };
+  const removeAction = { type: actions.REMOVE_QUERY, query: runningQuery };
+  const store = mockStore(initialState);
+  try {
+    const removal = store.dispatch(actions.removeQuery(runningQuery));
+    // Let every already-settled promise run before checking.
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(post).toHaveBeenCalledWith(
+      expect.objectContaining({
+        endpoint: '/api/v1/query/stop',
+        body: JSON.stringify({ client_id: queryId }),
+      }),
+    );
+    // The server looks the query up by its row, so nothing may delete that
+    // row before the stop has been answered.
+    expect(del).not.toHaveBeenCalled();
+    expect(store.getActions()).not.toContainEqual(removeAction);
+
+    resolveStop({} as Response);
+    await removal;
+
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(del).toHaveBeenCalledWith({
+      endpoint: `/tabstateview/editor1/query/${queryId}`,
+    });
+    expect(store.getActions()).toEqual(
+      expect.arrayContaining([actions.stopQuery(runningQuery), removeAction]),
+    );
+  } finally {
+    post.mockRestore();
+    del.mockRestore();
+    isFeatureEnabledMock.mockReset();
+  }
+});
+
+test.each([
+  QueryState.Success,
+  QueryState.Failed,
+  QueryState.Stopped,
+  QueryState.TimedOut,
+  QueryState.Fetching,
+])('removeQuery does not try to stop a %s query', async state => {
+  isFeatureEnabledMock.mockReturnValue(true);
+  const post = jest
+    .spyOn(SupersetClient, 'post')
+    .mockResolvedValue({} as Response);
+  const del = jest
+    .spyOn(SupersetClient, 'delete')
+    .mockResolvedValue({} as Response);
+  const store = mockStore(initialState);
+  try {
+    await store.dispatch(
+      actions.removeQuery({ ...queryFixture, id: queryId, state }),
+    );
+
+    expect(post).not.toHaveBeenCalled();
+    expect(del).toHaveBeenCalledTimes(1);
+  } finally {
+    post.mockRestore();
+    del.mockRestore();
+    isFeatureEnabledMock.mockReset();
+  }
+});
+
+test('removeQuery stops a running query without backend persistence', async () => {
+  isFeatureEnabledMock.mockReturnValue(false);
+  const post = jest
+    .spyOn(SupersetClient, 'post')
+    .mockResolvedValue({} as Response);
+  const del = jest.spyOn(SupersetClient, 'delete');
+  const runningQuery = {
+    ...queryFixture,
+    id: queryId,
+    state: QueryState.Running,
+  };
+  const store = mockStore(initialState);
+  try {
+    await store.dispatch(actions.removeQuery(runningQuery));
+
+    expect(post).toHaveBeenCalledWith(
+      expect.objectContaining({ endpoint: '/api/v1/query/stop' }),
+    );
+    expect(del).not.toHaveBeenCalled();
+    expect(store.getActions()).toEqual(
+      expect.arrayContaining([
+        { type: actions.REMOVE_QUERY, query: runningQuery },
+      ]),
+    );
+  } finally {
+    post.mockRestore();
+    del.mockRestore();
+    isFeatureEnabledMock.mockReset();
+  }
+});
+
+test('removeQuery still removes a query the server could not stop', async () => {
+  isFeatureEnabledMock.mockReturnValue(true);
+  const post = jest
+    .spyOn(SupersetClient, 'post')
+    .mockRejectedValue({ status: 500, json: async () => ({}) });
+  const del = jest
+    .spyOn(SupersetClient, 'delete')
+    .mockResolvedValue({} as Response);
+  const runningQuery = {
+    ...queryFixture,
+    id: queryId,
+    state: QueryState.Running,
+  };
+  const store = mockStore(initialState);
+  try {
+    await store.dispatch(actions.removeQuery(runningQuery));
+
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(store.getActions()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: ADD_TOAST,
+          payload: expect.objectContaining({ toastType: ToastType.Danger }),
+        }),
+        { type: actions.REMOVE_QUERY, query: runningQuery },
+      ]),
+    );
+  } finally {
+    post.mockRestore();
+    del.mockRestore();
+    isFeatureEnabledMock.mockReset();
+  }
+});
+
+test('removeQuery still deletes the query when stop handling throws', async () => {
+  isFeatureEnabledMock.mockReturnValue(true);
+  // A rejection without a response object makes postStopQuery's own error
+  // handling throw, so its promise rejects instead of resolving.
+  const post = jest.spyOn(SupersetClient, 'post').mockRejectedValue(undefined);
+  const del = jest
+    .spyOn(SupersetClient, 'delete')
+    .mockResolvedValue({} as Response);
+  const runningQuery = {
+    ...queryFixture,
+    id: queryId,
+    sqlEditorId: 'editor1',
+    state: QueryState.Running,
+  };
+  const store = mockStore(initialState);
+  try {
+    await store.dispatch(actions.removeQuery(runningQuery));
+
+    expect(post).toHaveBeenCalled();
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(store.getActions()).toEqual(
+      expect.arrayContaining([
+        { type: actions.REMOVE_QUERY, query: runningQuery },
+      ]),
+    );
+  } finally {
+    post.mockRestore();
+    del.mockRestore();
+    isFeatureEnabledMock.mockReset();
+  }
 });

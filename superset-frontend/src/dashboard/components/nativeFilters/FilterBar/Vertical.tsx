@@ -33,7 +33,7 @@ import { useSelector } from 'react-redux';
 import cx from 'classnames';
 import { t } from '@apache-superset/core/translation';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
-import { RootState } from 'src/dashboard/types';
+import { FilterBarOrientation, RootState } from 'src/dashboard/types';
 import { DataMaskStateWithId } from '@superset-ui/core';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { EmptyState, Loading } from '@superset-ui/core/components';
@@ -167,14 +167,15 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
   height,
   isInitialized,
   onClearAllComplete,
+  onRestoreDefaults,
   offset,
   onSelectionChange,
   onPendingCustomizationDataMaskChange,
   toggleFiltersBar,
   width,
   mobileMode,
-  cascadeClearTriggers,
-  onCascadeClearComplete,
+  cascadeReinitTriggers,
+  onCascadeReinitComplete,
 }) => {
   const theme = useTheme();
   const [isScrolling, setIsScrolling] = useState(false);
@@ -274,8 +275,9 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
           }
           chartCustomizationValues={chartCustomizationValues}
           hideHeader={hasOnlyOneSectionType}
-          cascadeClearTriggers={cascadeClearTriggers}
-          onCascadeClearComplete={onCascadeClearComplete}
+          cascadeReinitTriggers={cascadeReinitTriggers}
+          onCascadeReinitComplete={onCascadeReinitComplete}
+          orientation={FilterBarOrientation.Vertical}
         />
       </FilterControlsWrapper>
     ) : (
@@ -304,8 +306,8 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
     onPendingCustomizationDataMaskChange,
     chartCustomizationValues,
     hasOnlyOneSectionType,
-    cascadeClearTriggers,
-    onCascadeClearComplete,
+    cascadeReinitTriggers,
+    onCascadeReinitComplete,
   ]);
 
   return (
@@ -366,7 +368,12 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
             `
           }
         >
-          {!mobileMode && <Header toggleFiltersBar={toggleFiltersBar} />}
+          {!mobileMode && (
+            <Header
+              toggleFiltersBar={toggleFiltersBar}
+              onRestoreDefaults={onRestoreDefaults}
+            />
+          )}
           {!isInitialized ? (
             <div
               css={{

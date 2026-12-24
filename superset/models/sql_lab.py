@@ -55,12 +55,14 @@ from superset_core.queries.models import (
 
 from superset import security_manager
 from superset.db_engine_specs.base import reuse_discovered_default_schema
+from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     SupersetException,
     SupersetParseError,
     SupersetSecurityException,
 )
 from superset.explorables.base import TimeGrainDict
+from superset.explorables.capabilities import ExplorableCapabilities, sql_capabilities
 from superset.jinja_context import BaseTemplateProcessor, get_template_processor
 from superset.models.helpers import (
     AuditMixinNullable,
@@ -80,6 +82,7 @@ from superset.utils import json
 from superset.utils.core import (
     GenericDataType,
     get_column_name,
+    get_user_id,
     LongText,
     MediumText,
     QueryStatus,
@@ -187,6 +190,15 @@ class Query(
         DateTime, default=naive_utcnow, onupdate=naive_utcnow, nullable=True
     )
 
+    @property
+    def explorable_capabilities(self) -> ExplorableCapabilities:
+        """Describe SQL operations, not saved metrics or compatibility discovery."""
+        return sql_capabilities(
+            samples=self.supports_samples,
+            # Query omits the attribute; subclasses that set it keep their value.
+            drill_to_detail=getattr(self, "supports_drill_to_detail", True),
+        )
+
     @hybrid_property
     def duration(self) -> Optional[float]:
         start = self.start_running_time or self.start_time
@@ -217,8 +229,8 @@ class Query(
 
     __table_args__ = (sqla.Index("ti_user_id_changed_on", user_id, changed_on),)
 
-    def get_template_processor(self, **kwargs: Any) -> BaseTemplateProcessor:
-        return get_template_processor(query=self, database=self.database, **kwargs)
+    def get_template_processor(self, /, **kwargs: Any) -> BaseTemplateProcessor:
+        return get_template_processor(self.database, None, self, **kwargs)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -334,10 +346,48 @@ class Query(
         set, keeping the table set aligned with execution even though the
         original ``template_params`` are not persisted on the query record.
 
+        This is the per-table authorization shared by every caller, including
+        the Explore ``datasource_type=query`` endpoints (column values,
+        expression validation, datasource metadata), so a query-backed chart
+        shared with another user keeps working. Result retrieval adds an
+        owner scope on top via :meth:`raise_for_results_access`.
+
         :raises SupersetSecurityException: If the user cannot access the resource
         """
 
         security_manager.raise_for_access(query=self, force_dataset_match=True)
+
+    def raise_for_results_access(self) -> None:
+        """
+        Raise an exception if the user cannot retrieve this query's results.
+
+        Beyond the per-table dataset and database checks in
+        :meth:`raise_for_access`, retrieving a query's stored results is scoped
+        to the user who ran the query, consistent with the visibility filter
+        that ``QueryFilter`` applies to the query list and detail endpoints
+        (``superset/queries/filters.py``): a user without the
+        ``all_query_access`` permission only reaches their own queries. The
+        result-retrieval commands look a ``Query`` up by a caller-supplied
+        ``client_id`` / ``results_key``, so this owner scope is applied there
+        rather than in :meth:`raise_for_access`, keeping the Explore
+        ``datasource_type=query`` endpoints (which authorize by table access)
+        usable for shared query-backed charts.
+
+        :raises SupersetSecurityException: If the user cannot access the resource
+        """
+
+        if self.user_id != get_user_id() and not (
+            security_manager.can_access_all_queries()
+        ):
+            raise SupersetSecurityException(
+                SupersetError(
+                    error_type=SupersetErrorType.QUERY_SECURITY_ACCESS_ERROR,
+                    message=__("Cannot access the query"),
+                    level=ErrorLevel.ERROR,
+                )
+            )
+
+        self.raise_for_access()
 
     @property
     def db_engine_spec(
@@ -528,10 +578,22 @@ class Query(
         has_timegrain = col.get("columnType") == "BASE_AXIS" and time_grain
         is_dttm = False
         pdf = None
+        sqla_type: Optional[sqla.types.TypeEngine] = None
 
         if col_in_metadata := self.get_column(sql_expression):
             is_dttm = col_in_metadata.is_temporal
             pdf = col_in_metadata.python_date_format
+            # A TIME result column reports a STRING generic type, but engines
+            # such as PostgreSQL reject LIKE/ILIKE on it without a string cast.
+            # Carrying the TIME type on the expression lets the filter loop
+            # apply that cast; other types keep an untyped column.
+            spec = (
+                self.db_engine_spec.get_column_spec(col_in_metadata.type)
+                if col_in_metadata.type
+                else None
+            )
+            if spec and isinstance(spec.sqla_type, sqla.types.Time):
+                sqla_type = spec.sqla_type
 
         expression = self._process_sql_expression(
             sql_expression,
@@ -541,7 +603,7 @@ class Query(
                 template_processor,
             ),
         )
-        sqla_column = literal_column(expression)
+        sqla_column = literal_column(expression, type_=sqla_type)
 
         if is_dttm and has_timegrain:
             sqla_column = self.db_engine_spec.get_timestamp_expr(

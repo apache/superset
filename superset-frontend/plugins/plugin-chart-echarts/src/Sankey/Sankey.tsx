@@ -21,10 +21,10 @@ import { ContextMenuFilters } from '@superset-ui/core';
 import { SankeyTransformedProps } from './types';
 import Echart from '../components/Echart';
 import { EventHandlers } from '../types';
+import { getSelectedCrossFilterKeys } from '../utils/crossFilter';
 import {
   getSankeyCrossFilterDataMask,
   getSankeyDrillFilters,
-  getSelectedSankeyKeys,
   isSankeyLinkDatum,
   isSankeyNodeDatum,
   SankeyLinkDatum,
@@ -60,7 +60,9 @@ export default function Sankey(props: SankeyTransformedProps) {
   const { source, target } = formData;
 
   const eventHandlers: EventHandlers = useMemo(() => {
-    const selectedKeys = getSelectedSankeyKeys(filterState?.selectedValues);
+    const selectedKeys = getSelectedCrossFilterKeys(
+      filterState?.selectedValues,
+    );
     const crossFilterFor = (datum: SankeyNodeDatum | SankeyLinkDatum) =>
       getSankeyCrossFilterDataMask({
         source,
