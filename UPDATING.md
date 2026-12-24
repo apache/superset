@@ -36,6 +36,15 @@ assists people when migrating to a new version.
   served until they expire. Time comparisons, annotation layers sourced from a
   chart, and the time range limits checks of chart queries use the same clock.
   Datasets without a timezone are unaffected.
+- Canvas ECharts, KPI tiles and tables use widget schema version 3. The chained
+  props migrator pins `inheritMetricFormats: false` on existing version 1/2
+  instances so upgrades and unrelated edits preserve their number displays.
+  Replacement writes retain an omitted compatibility flag; MCP control schemas
+  omit this internal field, and new widgets leave it unset.
+  Newly created instances inherit saved metric formats when no explicit widget
+  format applies. Positive KPI decimals and explicit ECharts templates retain
+  precedence; nonempty KPI affixes suppress the entire inherited format. No deployment
+  currency default or database migration is introduced (CANVAS remains opt-in).
 - The MCP `get_table` tool, given a time range but no `time_column` on a
   semantic view, applies the range to the one temporal dimension in
   `dimensions`, else the view's default time dimension, else the only temporal

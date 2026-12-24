@@ -1450,11 +1450,11 @@
       "compact_description_chars": 151,
       "description_chars": 996,
       "entry_bytes": {
-        "structured": 4471,
+        "structured": 5293,
         "text_only": 2315
       },
       "input_schema_bytes": 1053,
-      "output_schema_bytes": 2140
+      "output_schema_bytes": 2962
     },
     "query_dataset": {
       "annotations": {
@@ -1699,11 +1699,11 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 714293,
+      "structured": 715115,
       "text_only": 296140
     },
     "compact_catalog_bytes": {
-      "structured": 638508,
+      "structured": 639330,
       "text_only": 220355
     },
     "largest_entry": {
