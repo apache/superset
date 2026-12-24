@@ -1342,3 +1342,183 @@ def test_export_multiple_dashboards_includes_every_dashboards_tags() -> None:
 
     tag_names = {tag["tag_name"] for tag in yaml.safe_load(tags_content)["tags"]}
     assert tag_names == {"finance", "marketing"}
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        pytest.param({"datasetId": 404, "column": {"name": "col"}}, id="unknown-id"),
+        pytest.param({"datasetId": "404", "column": {"name": "col"}}, id="string-id"),
+        pytest.param({"datasetId": "abc", "column": {"name": "col"}}, id="malformed"),
+    ],
+)
+def test_file_content_warns_on_native_filter_target_with_missing_dataset(
+    target: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """
+    A native filter target whose dataset isn't found (deleted, or not readable
+    by the exporting user) loses its datasetId and gets no datasetUuid. That
+    must be logged, as it already is for display control targets.
+    """
+    from superset.commands.dashboard.export import ExportDashboardsCommand
+
+    mock_dashboard = _make_mock_dashboard(
+        {
+            "native_filter_configuration": [
+                {"id": "FILTER-1", "targets": [target]},
+            ],
+            "chart_customization_config": [],
+        }
+    )
+
+    with (
+        patch(
+            "superset.commands.dashboard.export.DatasetDAO.find_by_ids",
+            return_value=[],
+        ),
+        patch(
+            "superset.commands.dashboard.export.feature_flag_manager.is_feature_enabled",
+            return_value=False,
+        ),
+        caplog.at_level("WARNING", logger="superset.commands.dashboard.export"),
+    ):
+        content = ExportDashboardsCommand._file_content(mock_dashboard)
+
+    # The exported target is unchanged by the warning: no id, no uuid.
+    exported = yaml.safe_load(content)["metadata"]["native_filter_configuration"]
+    assert exported[0]["targets"] == [{"column": {"name": "col"}}]
+
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1
+    message = warnings[0].getMessage()
+    assert "Test Dashboard" in message
+    assert "native filter target" in message
+    assert str(target["datasetId"]) in message
+
+
+def test_file_content_does_not_warn_on_native_filter_target_without_dataset(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """
+    Targets that never referenced a dataset (no datasetId, or an explicit null)
+    and targets whose dataset is found log nothing.
+    """
+    from superset.commands.dashboard.export import ExportDashboardsCommand
+
+    dataset_uuid = str(uuid.uuid4())
+    mock_dashboard = _make_mock_dashboard(
+        {
+            "native_filter_configuration": [
+                {"id": "FILTER-1", "targets": [{}]},
+                {"id": "FILTER-2", "targets": [{"datasetId": None}]},
+                {"id": "FILTER-3", "targets": [{"datasetId": 7}]},
+                {"id": "FILTER-4"},
+            ],
+            "chart_customization_config": [],
+        }
+    )
+    mock_dataset = MagicMock()
+    mock_dataset.id = 7
+    mock_dataset.uuid = dataset_uuid
+
+    with (
+        patch(
+            "superset.commands.dashboard.export.DatasetDAO.find_by_ids",
+            return_value=[mock_dataset],
+        ),
+        patch(
+            "superset.commands.dashboard.export.feature_flag_manager.is_feature_enabled",
+            return_value=False,
+        ),
+        caplog.at_level("WARNING", logger="superset.commands.dashboard.export"),
+    ):
+        content = ExportDashboardsCommand._file_content(mock_dashboard)
+
+    exported = yaml.safe_load(content)["metadata"]["native_filter_configuration"]
+    assert exported[0]["targets"] == [{}]
+    assert exported[1]["targets"] == [{}]
+    assert exported[2]["targets"] == [{"datasetUuid": dataset_uuid}]
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+
+def test_file_content_warns_on_display_control_target_with_missing_dataset(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The existing display control warning keeps its wording and its datasetId."""
+    from superset.commands.dashboard.export import ExportDashboardsCommand
+
+    mock_dashboard = _make_mock_dashboard(
+        {
+            "native_filter_configuration": [],
+            "chart_customization_config": [
+                {
+                    "id": "CUSTOMIZATION-1",
+                    "type": "CHART_CUSTOMIZATION",
+                    "targets": [{"datasetId": 404}],
+                },
+            ],
+        }
+    )
+
+    with (
+        patch(
+            "superset.commands.dashboard.export.DatasetDAO.find_by_ids",
+            return_value=[],
+        ),
+        patch(
+            "superset.commands.dashboard.export.feature_flag_manager.is_feature_enabled",
+            return_value=False,
+        ),
+        caplog.at_level("WARNING", logger="superset.commands.dashboard.export"),
+    ):
+        content = ExportDashboardsCommand._file_content(mock_dashboard)
+
+    exported = yaml.safe_load(content)["metadata"]["chart_customization_config"]
+    assert exported[0]["targets"] == [{"datasetId": 404}]
+
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert warnings == [
+        "Dashboard 'Test Dashboard': display control target references "
+        "missing dataset 404; datasetUuid will not be set"
+    ]
+
+
+def test_export_warns_on_native_filter_target_with_missing_dataset(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The warning is logged when the export renders the dashboard file."""
+    from superset.commands.dashboard.export import ExportDashboardsCommand
+
+    mock_dashboard = _make_mock_dashboard(
+        {
+            "native_filter_configuration": [
+                {"id": "FILTER-1", "targets": [{"datasetId": 404}]},
+            ],
+            "chart_customization_config": [],
+        }
+    )
+
+    with (
+        patch(
+            "superset.commands.dashboard.export.DatasetDAO.find_by_ids",
+            return_value=[],
+        ),
+        patch(
+            "superset.commands.dashboard.export.feature_flag_manager.is_feature_enabled",
+            return_value=False,
+        ),
+        caplog.at_level("WARNING", logger="superset.commands.dashboard.export"),
+    ):
+        mock_dashboard.id = 1
+        files = dict(ExportDashboardsCommand._export(mock_dashboard, False))
+        assert list(files) == ["dashboards/Test_Dashboard_1.yaml"]
+        content = files["dashboards/Test_Dashboard_1.yaml"]()
+
+    exported = yaml.safe_load(content)["metadata"]["native_filter_configuration"]
+    assert exported[0]["targets"] == [{}]
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert warnings == [
+        "Dashboard 'Test Dashboard': native filter target references "
+        "missing dataset 404; datasetUuid will not be set"
+    ]
