@@ -1801,3 +1801,43 @@ def test_csv_reader_keeps_time_zone_with_blank_chunk(small_chunks):
     assert all(isinstance(day, pd.Timestamp) for day in dates)
     assert {str(day.tz) for day in dates} == {"UTC+01:00"}
     assert df["day"].iloc[29] == pd.Timestamp("2024-01-30 10:00:00+01:00")
+
+
+@pytest.mark.parametrize("time", ["", " 10:00:00+01:00", "T10:00:00Z"])
+@pytest.mark.parametrize("blank_chunk", [0, 1, 2])
+def test_csv_reader_keeps_date_type_with_blank_chunk(small_chunks, blank_chunk, time):
+    """
+    A chunk where a date column is blank has no time zone. Joined with chunks
+    that have one, the column must still be a datetime column, with the blanks
+    as NaT, as a single read gives.
+    """
+    data = [["day", "value"]]
+    for i in range(30):
+        day = "" if i // 10 == blank_chunk else f"2024-01-{i + 1:02d}{time}"
+        data.append([day, str(i)])
+    file = create_csv_file(data)
+    expected = pd.read_csv(io.BytesIO(file.stream.getvalue()), parse_dates=["day"])
+
+    df = CSVReader(
+        options=CSVReaderOptions(column_dates=["day"]),
+    ).file_to_dataframe(file)
+
+    assert pd.api.types.is_datetime64_any_dtype(df["day"])
+    pd.testing.assert_frame_equal(df, expected)
+
+
+def test_csv_reader_keeps_unparsed_dates_with_blank_chunk(small_chunks):
+    """
+    Text that can't be read as a date is kept, not turned into a blank, when
+    another chunk of that date column is blank.
+    """
+    data = [["day", "value"]]
+    for i in range(30):
+        data.append(["" if 10 <= i < 20 else "unknown", str(i)])
+
+    df = CSVReader(
+        options=CSVReaderOptions(column_dates=["day"]),
+    ).file_to_dataframe(create_csv_file(data))
+
+    assert df["day"].iloc[10:20].isna().all()
+    assert df["day"].dropna().tolist() == ["unknown"] * 20
