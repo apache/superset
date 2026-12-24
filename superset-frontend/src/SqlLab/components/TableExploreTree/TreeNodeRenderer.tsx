@@ -1,4 +1,3 @@
-
 /**
  * Licensed to the Apache Software Foundation (ASF) under one
  * or more contributor license agreements.  See the NOTICE file
@@ -151,7 +150,6 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
 }) => {
   const theme = useTheme();
   const { data } = node;
-
   // Parse node identifiers using the shared, encoded-ID parser.
   // Empty placeholder nodes have their own ID format and are handled below.
   const parsedNode =

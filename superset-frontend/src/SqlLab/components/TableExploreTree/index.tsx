@@ -1,4 +1,3 @@
-
 /**
  * Licensed to the Apache Software Foundation (ASF) under one
  * or more contributor license agreements.  See the NOTICE file
@@ -232,7 +231,6 @@ export const TableBrowser = ({
 }: TableBrowserProps) => {
   const theme = useTheme();
   const treeRef = useRef<TreeApi<TreeNodeData>>(null);
-
   // Tree data hook - manages schema/table/column data fetching and tree structure
   const {
     treeData,
@@ -349,7 +347,6 @@ export const TableBrowser = ({
 
   // Collapse the previously previewed table when a different table is selected.
   const treeSelectedSchemaRef = useRef<string | undefined>(undefined);
-
   const handlePreviewTable = useCallback(
     (table: TableReference) => {
       const tableId = getTableNodeId(

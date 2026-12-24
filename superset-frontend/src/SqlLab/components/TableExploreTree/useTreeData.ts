@@ -1,4 +1,3 @@
-
 /**
  * Licensed to the Apache Software Foundation (ASF) under one
  * or more contributor license agreements.  See the NOTICE file
@@ -167,7 +166,6 @@ const useTreeData = ({
   supportsSchemas = true,
 }: UseTreeDataParams): UseTreeDataResult => {
   const reduxDispatch = useAppDispatch();
-
   // Schema data from API
   const {
     currentData: schemaOptions,

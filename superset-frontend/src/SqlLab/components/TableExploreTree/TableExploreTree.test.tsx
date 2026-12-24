@@ -438,7 +438,6 @@ test.each([undefined, 'active-tab-view'])(
       queryEditorId: 'other-editor',
       persistData: { columns: mockColumns },
     };
-
     const store = createStore(
       getInitialState({
         queryEditors: [
