@@ -59,6 +59,10 @@ from superset.mcp_service.common.time_range_validation import (
     normalize_time_grain,
     validate_time_range,
 )
+from superset.mcp_service.common.version_schemas import (
+    ListVersionsRequestFields,
+    RestoreVersionRequestFields,
+)
 from superset.mcp_service.privacy import (
     filter_user_directory_fields,
     strip_user_directory_fields_from_schema,
@@ -1938,3 +1942,11 @@ def serialize_dataset_object(dataset: Any) -> DatasetInfo | None:
         metrics=metrics,
         is_favorite=getattr(dataset, "is_favorite", None),
     )
+
+
+class ListDatasetVersionsRequest(ListVersionsRequestFields):
+    """Request schema for list_dataset_versions."""
+
+
+class RestoreDatasetVersionRequest(RestoreVersionRequestFields):
+    """Request schema for restore_dataset_version."""

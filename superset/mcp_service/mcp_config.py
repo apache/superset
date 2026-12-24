@@ -513,10 +513,12 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
         "restore_dashboard",
         "restore_dashboard_version",
         "restore_dataset",
+        "restore_dataset_version",
         # Version history is edit-gated per object and changes on every save,
         # so a principal-blind cache must never serve it.
         "list_chart_versions",
         "list_dashboard_versions",
+        "list_dataset_versions",
         "save_sql_query",
         "update_chart",
         "update_chart_preview",

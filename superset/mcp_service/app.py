@@ -134,7 +134,11 @@ def get_default_instructions(
     # filter below never leaves a half-sentence of this privacy exception.
     _version_tools: str = "/".join(
         tool
-        for tool in ("list_chart_versions", "list_dashboard_versions")
+        for tool in (
+            "list_chart_versions",
+            "list_dashboard_versions",
+            "list_dataset_versions",
+        )
         if tool not in _disabled
     )
     _version_author_bullet: str = (
@@ -255,6 +259,8 @@ Dataset Management:
 - update_dataset_metric: Update a saved metric on a dataset — expression, name, verbose_name, format (requires dataset ownership)
 - delete_dataset: Delete a dataset by ID/UUID (requires editor rights — owner or Admin; destructive; charts built on it stop working; archives to Recently archived (trash) when SOFT_DELETE is on, permanently deletes when off)
 - restore_dataset: Restore a soft-deleted dataset from Recently archived (trash) by ID/UUID (requires editor rights — owner or Admin; only applies to datasets trashed under the SOFT_DELETE feature flag)
+- list_dataset_versions: List a dataset's saved versions, newest first, with who changed what (requires editor rights; only when version history is enabled)
+- restore_dataset_version: Restore a dataset (including its columns and metrics) to an earlier version, recorded as a new version (requires editor rights; only when version history is enabled; needs a version_uuid from list_dataset_versions)
 - query_dataset: Query a dataset using its semantic layer (saved metrics, dimensions, filters) without needing a saved chart
 
 Semantic Layer:
@@ -1035,9 +1041,11 @@ from superset.mcp_service.dataset.tool import (  # noqa: F401, E402
     delete_dataset_column,
     delete_dataset_metric,
     get_dataset_info,
+    list_dataset_versions,
     list_datasets,
     query_dataset,
     restore_dataset,
+    restore_dataset_version,
     update_dataset,
     update_dataset_column,
     update_dataset_metric,
