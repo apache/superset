@@ -363,6 +363,50 @@ def import_error_context(
         raise _asset_error(ex, asset, config, stand_in_uri=stand_in_uri) from ex
 
 
+def import_databases(
+    configs: dict[str, Any],
+    database_uuids: set[str] | None = None,
+    *,
+    overwrite: bool = False,
+    partial_secure_extra: bool = False,
+) -> tuple[dict[str, int], dict[str, dict[str, Any]]]:
+    """
+    Import a bundle's database files, each inside an ``import_error_context``.
+
+    ``database_uuids`` limits the import to those databases; ``None`` imports
+    every ``databases/`` file. With ``overwrite``, the file replaces a stored
+    connection's name and URI, so the stored ones don't describe a failure.
+
+    Returns two maps keyed by the imported database's UUID: its id, and a copy
+    of its config taken before ``import_database`` consumes it. Pass that copy
+    as the ``database_config`` of the context around each dependent asset.
+    """
+    # The database importer package imports this module, so a module-level
+    # import would be circular.
+    # pylint: disable=import-outside-toplevel
+    from superset.commands.database.importers.v1.utils import import_database
+
+    database_ids: dict[str, int] = {}
+    database_configs: dict[str, dict[str, Any]] = {}
+    for file_name, config in configs.items():
+        if file_name.startswith("databases/") and (
+            database_uuids is None or config["uuid"] in database_uuids
+        ):
+            # Keep engine metadata after import_database consumes the config.
+            database_config = config.copy()
+            with import_error_context(
+                file_name, database_config, use_existing=not overwrite
+            ):
+                database = import_database(
+                    config,
+                    overwrite=overwrite,
+                    partial_secure_extra=partial_secure_extra,
+                )
+            database_ids[str(database.uuid)] = database.id
+            database_configs[str(database.uuid)] = database_config
+    return database_ids, database_configs
+
+
 def _asset_error(
     ex: Exception,
     asset: str,

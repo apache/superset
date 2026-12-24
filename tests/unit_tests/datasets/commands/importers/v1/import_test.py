@@ -5088,7 +5088,7 @@ def test_import_command_names_failing_database(
     # Raised by the imported connection's engine, which marks its errors.
     mark_database_engine_error(SimpleNamespace(sqlalchemy_exception=error))
     mocker.patch(
-        "superset.commands.dataset.importers.v1.import_database",
+        "superset.commands.database.importers.v1.utils.import_database",
         side_effect=error,
     )
 
@@ -5140,6 +5140,7 @@ def test_import_command_metadata_write_failure_stays_500(
     """
     from sqlalchemy.exc import OperationalError
 
+    from superset.commands.database.importers.v1 import utils as database_utils
     from superset.commands.dataset.importers import v1 as importer
     from superset.commands.importers.v1.errors import ImportAssetError
 
@@ -5150,7 +5151,7 @@ def test_import_command_metadata_write_failure_stays_500(
         "datasets/imported_dataset.yaml": copy.deepcopy(dataset_fixture),
     }
     mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
-    import_database = importer.import_database
+    import_database = database_utils.import_database
     flush = db.session.flush
 
     def fail_pending_writes(*args: Any, **kwargs: Any) -> None:
@@ -5169,7 +5170,9 @@ def test_import_command_metadata_write_failure_stays_500(
         return database
 
     mocker.patch.object(
-        importer, "import_database", side_effect=import_database_then_fail_writes
+        database_utils,
+        "import_database",
+        side_effect=import_database_then_fail_writes,
     )
 
     with pytest.raises(ImportAssetError) as excinfo:

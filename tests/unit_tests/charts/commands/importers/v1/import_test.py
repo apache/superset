@@ -1012,7 +1012,7 @@ def test_import_charts_command_names_failing_database(
     # Raised by the imported connection's engine, which marks its errors.
     mark_database_engine_error(SimpleNamespace(sqlalchemy_exception=error))
     mocker.patch(
-        "superset.commands.chart.importers.v1.import_database",
+        "superset.commands.database.importers.v1.utils.import_database",
         side_effect=error,
     )
 
@@ -1039,7 +1039,7 @@ def test_import_charts_command_security_failure_is_403(
     configs = _chart_bundle_configs()
     database = mocker.MagicMock(uuid=configs["databases/examples.yaml"]["uuid"], id=1)
     mocker.patch(
-        "superset.commands.chart.importers.v1.import_database",
+        "superset.commands.database.importers.v1.utils.import_database",
         return_value=database,
     )
     mocker.patch(
@@ -1071,7 +1071,7 @@ def test_import_charts_command_unexpected_chart_failure_has_reference(
     Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
     configs = _chart_bundle_configs()
     mocker.patch(
-        "superset.commands.chart.importers.v1.import_database",
+        "superset.commands.database.importers.v1.utils.import_database",
         return_value=mocker.MagicMock(
             uuid=configs["databases/examples.yaml"]["uuid"], id=1
         ),
@@ -1096,6 +1096,41 @@ def test_import_charts_command_unexpected_chart_failure_has_reference(
     assert "chart bundle" in caught.value.message
     assert "Reference:" in caught.value.message
     assert "internal-secret" not in caught.value.message
+
+
+def test_import_charts_command_never_overwrites_databases(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """A chart bundle imported with ``overwrite=True`` still reuses its
+    databases: only the charts are overwritten."""
+    from superset.commands.chart.importers.v1 import ImportChartsCommand
+
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    configs = _chart_bundle_configs()
+    database_config = copy.deepcopy(configs["databases/examples.yaml"])
+    import_database = mocker.patch(
+        "superset.commands.database.importers.v1.utils.import_database",
+        return_value=mocker.MagicMock(uuid=database_config["uuid"], id=1),
+    )
+    mocker.patch(
+        "superset.commands.chart.importers.v1.import_dataset",
+        return_value=mocker.MagicMock(id=1, table_name="video_game_sales"),
+    )
+    mocker.patch(
+        "superset.commands.chart.importers.v1.get_default_viewers_for_current_user",
+        return_value=[],
+    )
+    import_charts = mocker.patch(
+        "superset.commands.chart.importers.v1.import_charts", return_value=[]
+    )
+
+    ImportChartsCommand._import(configs, overwrite=True)
+
+    import_database.assert_called_once_with(
+        database_config, overwrite=False, partial_secure_extra=False
+    )
+    # the flag still reaches the charts themselves
+    assert import_charts.call_args.kwargs["overwrite"] is True
 
 
 DATASET_FILE = "datasets/imported_dataset.yaml"
