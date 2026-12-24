@@ -86,6 +86,11 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 - `Widget.save_notes(props, *, widget_id)`: plain-text notes a widget type gives the editor,
   read-only, before they save a canvas that changed a widget of that type, such
   as what it asks of viewers. No notes by default.
+- `Widget.validate_control_values(control_values, *, previous_values=None)`:
+  the host passes the widget's saved props, and the validation context carries
+  them under `superset_core.widgets.base.PREVIOUS_VALUES`, so a controls model
+  can grandfather unchanged values at the write boundary.
+  `normalize_control_values` and `get_control_schema` validate without that key.
 - `superset_core.canvas.placements`: `load_placed_widget`, the saved widget a canvas
   placement shows, in the stored canvas, the caller's draft of it or a version it
   previews, read with the canvas's access rules, and `editable_widgets`, which of
@@ -102,6 +107,15 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 
 ### Compatibility
 
+- Overrides of `Widget.validate_control_values` keeping the older
+  `(control_values)` signature still work: the host passes `previous_values`
+  only to an override that accepts it (or `**kwargs`). Such an override gets no
+  grandfathering; accept `*, previous_values=None` and forward it to `super()`
+  to keep it.
+- `Widget.validate_control_values` now validates with a context, holding
+  `PREVIOUS_VALUES`, where it passed none. A rule that took any context to mean a
+  form being edited should test for `PARTIAL_VALUES` instead. The saved props it
+  carries can be at an older schema version than the values it checks.
 - The conformance kit's row-count, declared-grain and selection identity
   checks run on the fixtures providers already supply, so a provider that
   passed the kit before can fail them. See `UPDATING.md`.

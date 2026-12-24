@@ -24,18 +24,32 @@ assists people when migrating to a new version.
 
 ## Next
 
-- [48373](https://github.com/apache/superset/pull/48373): On a dataset with a
-  timezone (`"timezone"` in its extra settings), relative time ranges such as
-  `Current day`, `Last week` or `now` are now resolved on that timezone's clock
-  instead of the server's, before the bounds are converted to UTC. Before, the
-  server's date and time were read as the dataset's local ones. So during the
-  hours when the dataset's date differs from the server's, saved charts returned
-  the wrong day's rows, and ranges ending at `now` were shifted by the zone's UTC
-  offset. In those hours, such charts, and the scheduled reports built on them,
-  now return different rows than before. Results cached before the upgrade are
-  served until they expire. Time comparisons, annotation layers sourced from a
-  chart, and the time range limits checks of chart queries use the same clock.
-  Datasets without a timezone are unaffected.
+- With the `CANVAS` flag enabled (off by default), new or changed format-bearing widget props reject
+  malformed literal d3 number formats and `formatDate` arguments without a
+  percent directive or a supported named format (an empty format still means
+  the default, `smart_date`). Use `%b %Y`, not `MMM YYYY`,
+  in `formatDate`; put constant labels outside the helper. Native ECharts time
+  templates are unchanged. This applies to ECharts `$template`, structured
+  tooltips, and Markdown pipe-number formats as appropriate. Existing saved
+  rendering, renames, draft publication, moves/resizes and unrelated prop edits
+  preserve unchanged legacy formats. A changed format-bearing property must be
+  valid; other schema checks still run. Unbound Markdown is literal text, and
+  unknown string/date pipe helpers are not treated as malformed number formats.
+  No schema migration or currency default is added.
+  `preview_widget` returns non-blocking warnings for duplicate dollar affixes
+  without rewriting templates.
+  A changed template that calls a helper other than `formatNumber`,
+  `formatDate`, `default` and the Handlebars built-ins is rejected as well: it
+  drew `Missing helper: "…"` in place of the value. So is a call passing an
+  argument the helper ignores, such as `scale=`: `formatNumber` takes a value
+  and a format, and drew `{{formatNumber value '$,.0f' scale=0.001}}K` as
+  `$1,000,000K`. Two literal dollar signs right before a value are rejected in
+  changed `chrome.xAxisFormat`/`chrome.yAxisFormat`, native ECharts `formatter`
+  strings and templates: `$${value}` drew `$$10M`; write `${value}`. A changed
+  template holding an HTML line break (`<br/>`) or an ECharts placeholder
+  (`{b}`, `{c}`, `{value}`) is rejected too: templates are plain text and fill
+  in only their `{{…}}` expressions, so a tooltip read
+  `Avg Order Value<br/>{b}: $19,696.56`.
 - Canvas ECharts, KPI tiles and tables use widget schema version 3. The chained
   props migrator pins `inheritMetricFormats: false` on existing version 1/2
   instances so upgrades and unrelated edits preserve their number displays.
@@ -56,6 +70,18 @@ assists people when migrating to a new version.
   metrics can reach no temporal dimension, the refusal reports
   `error_code="UNRELATED_FIELDS"`. `time_range="No filter"` filters nothing and
   is not applied to any dimension.
+- [48373](https://github.com/apache/superset/pull/48373): On a dataset with a
+  timezone (`"timezone"` in its extra settings), relative time ranges such as
+  `Current day`, `Last week` or `now` are now resolved on that timezone's clock
+  instead of the server's, before the bounds are converted to UTC. Before, the
+  server's date and time were read as the dataset's local ones. So during the
+  hours when the dataset's date differs from the server's, saved charts returned
+  the wrong day's rows, and ranges ending at `now` were shifted by the zone's UTC
+  offset. In those hours, such charts, and the scheduled reports built on them,
+  now return different rows than before. Results cached before the upgrade are
+  served until they expire. Time comparisons, annotation layers sourced from a
+  chart, and the time range limits checks of chart queries use the same clock.
+  Datasets without a timezone are unaffected.
 - [47805](https://github.com/apache/superset/pull/47805): **Breaking:** an
   overwrite import that changes a database's OAuth2 endpoints (authorization
   request, token request or redirect URI) while leaving the client secret

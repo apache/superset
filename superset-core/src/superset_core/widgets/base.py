@@ -60,6 +60,10 @@ logger = logging.getLogger(__name__)
 # ``Widget.get_control_schema``.
 PARTIAL_VALUES = "partial_values"
 
+# Set in the Pydantic validation context by ``Widget.validate_control_values``
+# to the trusted saved props it was given (``None`` for a new widget).
+PREVIOUS_VALUES = "previous_values"
+
 # Upgrades stored props by one schema version.
 PropsMigrator = Callable[[dict[str, Any]], dict[str, Any]]
 
@@ -318,6 +322,8 @@ class Widget:
     def validate_control_values(
         cls,
         control_values: dict[str, Any] | None,
+        *,
+        previous_values: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         """
         Strictly validate ``control_values`` against ``controls_class``,
@@ -330,12 +336,25 @@ class Widget:
         on ``controls_class`` — so a caller (or an AI) gets an actionable
         message instead of a silently-broken widget. It is widget-agnostic:
         every rule lives declaratively on the model; this method just surfaces
-        whatever the model enforces.
+        whatever the model enforces. ``previous_values`` is trusted saved state
+        supplied by the host, allowing opt-in rules to grandfather unchanged
+        values: the props as saved, which can be at an older schema version
+        than ``control_values``, so a rule comparing them allows for this
+        widget's migrators.
+        It does not disable any other model or unknown-key checks.
+        The validation context always carries the ``PREVIOUS_VALUES`` key here,
+        so rules that need saved state can run only at this write boundary;
+        ``normalize_control_values`` (no context) and ``get_control_schema``
+        (``PARTIAL_VALUES`` only) carry no such key. Hosts pass
+        ``previous_values`` only to overrides that accept it, so an override
+        keeping the older signature still works.
         """
         if control_values is None:
             return []
         try:
-            parsed = cls.controls_class.model_validate(control_values)
+            parsed = cls.controls_class.model_validate(
+                control_values, context={PREVIOUS_VALUES: previous_values}
+            )
         except ValidationError as ex:
             return [
                 {
