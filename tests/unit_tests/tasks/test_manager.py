@@ -22,6 +22,7 @@ the tests here cover TaskManager's thin GTF-facing layer: channel naming, publis
 task signals through the service, and delegating waits/abort-listens to it.
 """
 
+import threading
 import uuid
 from unittest.mock import MagicMock, patch
 
@@ -542,6 +543,34 @@ class TestAbortCheckSessionCleanup:
 
         mock_db.session.rollback.assert_called_once()
         mock_db.session.remove.assert_called_once()
+
+    @patch("superset.db")
+    @patch("superset.tasks.manager.TaskManager._check_abort_status")
+    @patch("superset.coordination.base.CoordinationService.listen_for_signal")
+    def test_session_released_inside_app_context(
+        self, mock_listen, mock_check, mock_db
+    ):
+        """Without a long-lived context, the release runs in the per-poll context."""
+        from flask import current_app, has_app_context
+
+        mock_check.return_value = False
+        in_context: dict[str, bool] = {}
+        mock_db.session.rollback.side_effect = lambda: in_context.update(
+            rollback=has_app_context()
+        )
+        mock_db.session.remove.side_effect = lambda: in_context.update(
+            remove=has_app_context()
+        )
+        app = current_app._get_current_object()  # type: ignore[attr-defined]
+        TaskManager.listen_for_abort("u", MagicMock(), 1.0, app=app)
+        check = mock_listen.call_args.kwargs["check"]
+
+        # A fresh thread has no app context, like the listener thread.
+        thread = threading.Thread(target=check)
+        thread.start()
+        thread.join(timeout=2.0)
+
+        assert in_context == {"rollback": True, "remove": True}
 
 
 class TestTaskManagerWaitForCompletion:
