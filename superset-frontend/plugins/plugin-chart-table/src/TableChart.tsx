@@ -201,7 +201,7 @@ export function sanitizeHeaderId(columnId: string): string {
       .replace(/△/g, 'delta')
       // Generic sanitization for remaining special characters
       .replace(/\s+/g, '_')
-      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .replace(/[^\p{L}\p{M}\p{N}_-]/gu, '_')
       .replace(/_+/g, '_') // Collapse consecutive underscores
       .replace(/^_+|_+$/g, '') // Trim leading/trailing underscores
   );
@@ -1009,6 +1009,42 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     };
   }, [filteredColumnsMeta, headerGroups]);
 
+  // Generate unique header IDs while preserving existing IDs when possible.
+  const headerIds = useMemo(() => {
+    const sanitizedIds = visibleColumnsMeta.map(column =>
+      sanitizeHeaderId(column.originalLabel ?? column.key),
+    );
+
+    const counts = new Map<string, number>();
+
+    sanitizedIds.forEach(id => {
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    });
+
+    // Reserve all original IDs to prevent generated IDs from colliding
+    // with another column's sanitized ID.
+    const reservedIds = new Set(sanitizedIds);
+    const assignedIds = new Set<string>();
+
+    return sanitizedIds.map((id, index) => {
+      if (counts.get(id) === 1) {
+        assignedIds.add(id);
+        return id;
+      }
+
+      let uniqueId = `${id}-${index}`;
+      let suffix = 1;
+
+      while (reservedIds.has(uniqueId) || assignedIds.has(uniqueId)) {
+        uniqueId = `${id}-${index}-${suffix}`;
+        suffix += 1;
+      }
+
+      assignedIds.add(uniqueId);
+      return uniqueId;
+    });
+  }, [visibleColumnsMeta]);
+
   // Use visibleColumnsMeta for groupHeaderColumns to ensure indices match the actual
   // table columns. This fixes header misalignment when columns are filtered.
   const groupHeaderColumns = useMemo(
@@ -1310,8 +1346,8 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         }
       }
 
-      // Cache sanitized header ID to avoid recomputing it multiple times
-      const headerId = sanitizeHeaderId(column.originalLabel ?? column.key);
+      // Use the precomputed unique header ID for this column.
+      const headerId = headerIds[i];
 
       return {
         id: String(i), // to allow duplicate column keys
@@ -1729,6 +1765,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       };
     },
     [
+      headerIds,
       getSharedStyle,
       defaultAlignPN,
       defaultColorPN,
