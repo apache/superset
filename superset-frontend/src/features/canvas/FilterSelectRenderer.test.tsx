@@ -41,15 +41,25 @@ jest.mock('@superset-ui/core/components', () => ({
     options,
     value,
     onChange,
+    placeholder,
+    disabled,
+    oneLine,
   }: {
     options: { value: string; label: string }[];
     value: string[];
     onChange: (value: string[]) => void;
+    placeholder: string;
+    disabled?: boolean;
+    oneLine?: boolean;
   }) => (
     <>
       <select
         aria-label="values"
         multiple
+        disabled={disabled}
+        // Layout is beyond jsdom; what it can hold is that the filter asks
+        // for the collapsed control. See the reason beside the prop.
+        data-one-line={String(Boolean(oneLine))}
         value={value}
         onChange={event =>
           onChange(
@@ -64,6 +74,7 @@ jest.mock('@superset-ui/core/components', () => ({
         ))}
       </select>
       <output data-test="selection">{JSON.stringify(value)}</output>
+      <output data-test="placeholder">{placeholder}</output>
     </>
   ),
 }));
@@ -165,6 +176,77 @@ test.each([
     expect(screen.getByTestId('selection')).toHaveTextContent('["west"]');
   },
 );
+
+test('lists and publishes the values of a semantic view dimension', async () => {
+  const get = jest
+    .spyOn(SupersetClient, 'get')
+    .mockResolvedValue(response(['north', 'south']));
+  render(
+    <FilterSelectRenderer
+      {...widget}
+      props={{
+        semanticViewId: 4,
+        semanticSelectionVersion: 'v 2',
+        column: 'region',
+        defaultSelection: ['north'],
+      }}
+    />,
+  );
+
+  await screen.findByRole('option', { name: 'south' });
+  expect(get).toHaveBeenCalledWith({
+    endpoint:
+      '/api/v1/datasource/semantic_view/4/column/region/values/?semantic_selection_version=v%202',
+  });
+  expect(widget.setFilterValue).toHaveBeenCalledWith({
+    semanticViewId: 4,
+    semanticSelectionVersion: 'v 2',
+    column: 'region',
+    values: ['north'],
+  });
+});
+
+test('applies no selection and says why when the semantic view selection is outdated', async () => {
+  jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    response: new Response(),
+    json: { result: [], suggestions_status: 'unavailable_versioned_view' },
+  });
+  render(
+    <FilterSelectRenderer
+      {...widget}
+      props={{
+        semanticViewId: 4,
+        semanticSelectionVersion: 'v1',
+        column: 'region',
+        defaultSelection: ['north'],
+      }}
+    />,
+  );
+
+  expect(
+    await screen.findByText(
+      "This filter's semantic view changed; an editor has to update the filter.",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('listbox')).toBeDisabled();
+  expect(screen.getByTestId('selection')).toHaveTextContent('[]');
+  expect(widget.setFilterValue).toHaveBeenLastCalledWith(null);
+});
+
+test('collapses the selected values onto one line, whatever is selected', () => {
+  render(
+    <FilterSelectRenderer
+      {...widget}
+      props={{
+        ...widget.props,
+        options: ['north', 'west'],
+        defaultSelection: ['north', 'west'],
+      }}
+    />,
+  );
+
+  expect(screen.getByRole('listbox')).toHaveAttribute('data-one-line', 'true');
+});
 
 test('preserves selection on prop edits and applies defaults on a new source', () => {
   const initial = {

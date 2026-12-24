@@ -24,7 +24,7 @@ again. Downgrading drops the columns, which removes every recorded secondary
 and restores primary-only dashboard access.
 
 Revision ID: 5c1e8a94d2f7
-Revises: e399e0f6519e
+Revises: 2b6281b2a760
 Create Date: 2026-12-06 18:00:00.000000
 """
 
@@ -33,7 +33,7 @@ from sqlalchemy import Column, Integer, String
 from superset.migrations.shared.utils import add_columns, drop_columns
 
 revision = "5c1e8a94d2f7"
-down_revision = "e399e0f6519e"
+down_revision = "2b6281b2a760"
 
 TABLE_NAME = "slices"
 VERSION_TABLE_NAME = "slices_version"

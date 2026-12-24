@@ -167,14 +167,15 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
   height,
   isInitialized,
   onClearAllComplete,
+  onRestoreDefaults,
   offset,
   onSelectionChange,
   onPendingCustomizationDataMaskChange,
   toggleFiltersBar,
   width,
   mobileMode,
-  cascadeClearTriggers,
-  onCascadeClearComplete,
+  cascadeReinitTriggers,
+  onCascadeReinitComplete,
 }) => {
   const theme = useTheme();
   const [isScrolling, setIsScrolling] = useState(false);
@@ -274,8 +275,8 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
           }
           chartCustomizationValues={chartCustomizationValues}
           hideHeader={hasOnlyOneSectionType}
-          cascadeClearTriggers={cascadeClearTriggers}
-          onCascadeClearComplete={onCascadeClearComplete}
+          cascadeReinitTriggers={cascadeReinitTriggers}
+          onCascadeReinitComplete={onCascadeReinitComplete}
           orientation={FilterBarOrientation.Vertical}
         />
       </FilterControlsWrapper>
@@ -305,8 +306,8 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
     onPendingCustomizationDataMaskChange,
     chartCustomizationValues,
     hasOnlyOneSectionType,
-    cascadeClearTriggers,
-    onCascadeClearComplete,
+    cascadeReinitTriggers,
+    onCascadeReinitComplete,
   ]);
 
   return (
@@ -367,7 +368,12 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
             `
           }
         >
-          {!mobileMode && <Header toggleFiltersBar={toggleFiltersBar} />}
+          {!mobileMode && (
+            <Header
+              toggleFiltersBar={toggleFiltersBar}
+              onRestoreDefaults={onRestoreDefaults}
+            />
+          )}
           {!isInitialized ? (
             <div
               css={{

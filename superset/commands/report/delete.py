@@ -16,7 +16,6 @@
 # under the License.
 import logging
 from functools import partial
-from typing import Optional
 
 from superset import security_manager
 from superset.commands.base import BaseCommand
@@ -36,23 +35,23 @@ logger = logging.getLogger(__name__)
 class DeleteReportScheduleCommand(BaseCommand):
     def __init__(self, model_ids: list[int]):
         self._model_ids = model_ids
-        self._models: Optional[list[ReportSchedule]] = None
 
     @transaction(on_error=partial(on_error, reraise=ReportScheduleDeleteFailedError))
     def run(self) -> None:
-        self.validate()
-        assert self._models
-        ReportScheduleDAO.delete(self._models)
+        ReportScheduleDAO.delete(self._load_models())
 
     def validate(self) -> None:
-        # Validate/populate model exists
-        self._models = ReportScheduleDAO.find_by_ids(self._model_ids)
-        if not self._models or len(self._models) != len(self._model_ids):
+        self._load_models()
+
+    def _load_models(self) -> list[ReportSchedule]:
+        """Load the schedules and reject a missing id or a caller who cannot edit."""
+        models = ReportScheduleDAO.find_by_ids(self._model_ids)
+        if not models or len(models) != len(self._model_ids):
             raise ReportScheduleNotFoundError()
 
-        # Check editorship
-        for model in self._models:
+        for model in models:
             try:
                 security_manager.raise_for_editorship(model)
             except SupersetSecurityException as ex:
                 raise ReportScheduleForbiddenError() from ex
+        return models

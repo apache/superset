@@ -19,6 +19,7 @@ from typing import Any, Optional
 
 from flask import g
 from sqlalchemy.exc import NoResultFound
+from sqlalchemy.orm import lazyload, selectinload
 
 from superset.commands.tag.exceptions import TagNotFoundError
 from superset.commands.tag.utils import (
@@ -32,8 +33,10 @@ from superset.daos.dashboard import DashboardDAO
 from superset.daos.query import SavedQueryDAO
 from superset.exceptions import MissingUserContextException
 from superset.extensions import db
+from superset.models.dashboard import Dashboard
+from superset.models.slice import Slice
 from superset.tags.models import (
-    get_tag,
+    get_or_create_tag,
     ObjectType,
     Tag,
     TaggedObject,
@@ -43,6 +46,23 @@ from superset.tags.models import (
 from superset.utils.core import get_user_id
 
 logger = logging.getLogger(__name__)
+
+
+def _preload_tags_and_subjects(
+    model: type[Dashboard] | type[Slice], objects: list[Any]
+) -> None:
+    """Load tags, editors and viewers for *objects* in one query each.
+
+    Each of them is a lazy relationship, so reading them while building the
+    response would otherwise issue three statements per tagged asset.
+    """
+    if objects:
+        db.session.query(model).options(
+            lazyload("*"),
+            selectinload(model.tags),
+            selectinload(model.editors),
+            selectinload(model.viewers),
+        ).filter(model.id.in_([obj.id for obj in objects])).all()
 
 
 class TagDAO(BaseDAO[Tag]):
@@ -120,14 +140,18 @@ class TagDAO(BaseDAO[Tag]):
         returns a tag if one exists by that name, none otherwise.
         important!: Creates a tag by that name if the tag is not found.
         """
-        tag = (
-            db.session.query(Tag)
-            .filter(Tag.name == name, Tag.type == type_.name)
-            .first()
-        )
-        if not tag:
-            tag = get_tag(name, db.session, type_)
-        return tag
+        return TagDAO.get_or_create_by_name(name, type_)[0]
+
+    @staticmethod
+    def get_or_create_by_name(
+        name: str, type_: TagType = TagType.custom
+    ) -> tuple[Tag, bool]:
+        """
+        Returns the tag by that name, creating it if it is not found, and
+        whether this call created it. A tag that already existed, or that a
+        concurrent request created first, is not new.
+        """
+        return get_or_create_tag(name, db.session, type_)
 
     @staticmethod
     def find_by_name(name: str) -> Tag:
@@ -184,6 +208,8 @@ class TagDAO(BaseDAO[Tag]):
                 if tagged_object.object_type == ObjectType.dashboard
             ]
             if tagged_dashboards:
+                dashboards = DashboardDAO.find_by_ids(tagged_dashboards)
+                _preload_tags_and_subjects(Dashboard, dashboards)
                 results.extend(
                     {
                         "id": obj.id,
@@ -195,8 +221,10 @@ class TagDAO(BaseDAO[Tag]):
                         "creator": obj.creator(),
                         "tags": obj.tags,
                         "editors": obj.editors,
+                        "viewers": obj.viewers,
+                        "published": obj.published,
                     }
-                    for obj in DashboardDAO.find_by_ids(tagged_dashboards)
+                    for obj in dashboards
                 )
 
         # charts
@@ -207,6 +235,8 @@ class TagDAO(BaseDAO[Tag]):
                 if tagged_object.object_type == ObjectType.chart
             ]
             if tagged_charts:
+                charts = ChartDAO.find_by_ids(tagged_charts)
+                _preload_tags_and_subjects(Slice, charts)
                 results.extend(
                     {
                         "id": obj.id,
@@ -218,8 +248,9 @@ class TagDAO(BaseDAO[Tag]):
                         "creator": obj.creator(),
                         "tags": obj.tags,
                         "editors": obj.editors,
+                        "viewers": obj.viewers,
                     }
-                    for obj in ChartDAO.find_by_ids(tagged_charts)
+                    for obj in charts
                 )
 
         # saved queries
@@ -241,6 +272,7 @@ class TagDAO(BaseDAO[Tag]):
                         "creator": obj.creator(),
                         "tags": obj.tags,
                         "editors": [],
+                        "viewers": [],
                     }
                     for obj in SavedQueryDAO.find_by_ids(tagged_queries)
                 )

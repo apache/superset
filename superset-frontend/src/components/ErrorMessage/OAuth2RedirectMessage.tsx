@@ -18,12 +18,13 @@
  */
 import { useEffect, useRef } from 'react';
 
-import { useDispatch, useSelector } from 'react-redux';
+import { useSelector } from 'react-redux';
+import { useAppDispatch } from 'src/SqlLab/hooks/useAppDispatch';
 import { QueryEditor, SqlLabRootState } from 'src/SqlLab/types';
 import { ExplorePageState } from 'src/explore/types';
 import { RootState } from 'src/dashboard/types';
 import { reRunQuery } from 'src/SqlLab/actions/sqlLab';
-import { triggerQuery } from 'src/components/Chart/chartAction';
+import { retryExploreQuery } from 'src/explore/actions/timeRangeLimitsActions';
 import { onRefresh } from 'src/dashboard/actions/dashboardState';
 import { UNSAVED_CHART_ID } from 'src/explore/constants';
 import { api } from 'src/hooks/apiResources/queryApi';
@@ -206,7 +207,7 @@ export function OAuth2RedirectMessage({
             ? dashboardId
             : 'metadata'),
   ]);
-  const dispatch = useDispatch();
+  const dispatch = useAppDispatch();
   const lastHandledTabIdRef = useRef<string>();
   // Set when the user follows the authorization link, so the cross-origin
   // fallback only reacts to a return from that flow.
@@ -251,7 +252,7 @@ export function OAuth2RedirectMessage({
       } else if (src === 'sqllab' && q) {
         dispatch(reRunQuery(q));
       } else if (src === 'explore') {
-        dispatch(triggerQuery(true, cId));
+        dispatch(retryExploreQuery(cId));
       } else if (src === 'dashboard') {
         dispatch(onRefresh(cList.map(Number), true, 0, dId));
       } else if (src === 'crud') {

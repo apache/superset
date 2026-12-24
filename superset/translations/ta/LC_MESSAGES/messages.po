@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-03 06:27+0000\n"
+"POT-Creation-Date: 2026-12-23 03:09+0000\n"
 "PO-Revision-Date: 2026-03-31 02:00-0700\n"
 "Last-Translator: Maazin Ahamed\n"
 "Language: ta\n"
@@ -225,6 +225,38 @@ msgid "% of total"
 msgstr "மொத்தத்தில் %"
 
 #, python-format
+msgid "%(chart)s (%(range)s)"
+msgstr ""
+
+#, python-format
+msgid "%(chart)s (%(range)s): %(message)s"
+msgstr ""
+
+#, python-format
+msgid "%(chart)s: %(message)s"
+msgstr ""
+
+#, python-format
+msgid "%(chart)s: Time range limits could not be checked for this chart."
+msgstr ""
+
+#, python-format
+msgid "%(charts)s can't be limited: its dataset has no time column."
+msgid_plural "%(charts)s can't be limited: their datasets have no time column."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid ""
+"%(charts)s uses its own time range, longer than %(limit)s. Viewers see "
+"\"Waiting for a valid time range\" on it until you change it."
+msgid_plural ""
+"%(charts)s use their own time range, longer than %(limit)s. Viewers see "
+"\"Waiting for a valid time range\" on them until you change it."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
 msgid "%(children)s of %(parent)s %(id)s"
 msgstr ""
 
@@ -262,10 +294,36 @@ msgstr[0] "%(count)s சார்ந்த சொத்து காப்பக
 msgstr[1] "%(count)s சார்ந்த சொத்துகள் காப்பகப்படுத்தப்பட்டுள்ளன."
 
 #, python-format
+msgid "%(count)s more"
+msgid_plural "%(count)s more"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(dataset)s: %(rules)s"
+msgstr ""
+
+#, python-format
 msgid "%(dialect)s cannot be used as a data source for security reasons."
 msgstr ""
 "பாதுகாப்பு காரணங்களுக்காக %(dialect)s-ஐ ஒரு தரவு மூலமாகப் பயன்படுத்த "
 "முடியாது."
+
+#, python-format
+msgid "%(duration)s after %(time)s"
+msgstr ""
+
+#, python-format
+msgid "%(duration)s ago"
+msgstr ""
+
+#, python-format
+msgid "%(duration)s before %(time)s"
+msgstr ""
+
+#, python-format
+msgid "%(duration)s from now"
+msgstr ""
 
 #, python-format
 msgid ""
@@ -274,7 +332,31 @@ msgid ""
 msgstr ""
 
 #, python-format
+msgid ""
+"%(fields)s can't be combined with the other selected fields. Remove it, "
+"or choose fields the semantic view relates."
+msgid_plural ""
+"%(fields)s can't be combined with the other selected fields. Remove them,"
+" or choose fields the semantic view relates."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid ""
+"%(fields)s can't be reached from the selected metrics. Remove it, or "
+"choose a dimension these metrics share."
+msgid_plural ""
+"%(fields)s can't be reached from the selected metrics. Remove them, or "
+"choose dimensions these metrics share."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
 msgid "%(file)s (database \"%(name)s\")"
+msgstr ""
+
+#, python-format
+msgid "%(first)s and %(last)s"
 msgstr ""
 
 #. i18n: %(firstSuggestions)s is a comma-separated list of every suggested
@@ -288,8 +370,16 @@ msgstr ""
 " %(lastSuggestion)s"
 
 #, python-format
+msgid "%(global)s and %(dashboard)s; both enforced"
+msgstr ""
+
+#, python-format
 msgid "%(label)s file"
 msgstr "%(label)s கோப்பு"
+
+#, python-format
+msgid "%(length)s, longer than this dashboard allows (%(limit)s)"
+msgstr ""
 
 #, python-format
 msgid "%(loaded)s of %(total)s %(children)s"
@@ -365,6 +455,54 @@ msgstr[0] "%(num)d வினாடி"
 msgstr[1] "%(num)d வினாடிகள்"
 
 #, python-format
+msgid "%(num)s day"
+msgid_plural "%(num)s days"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(num)s hour"
+msgid_plural "%(num)s hours"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(num)s minute"
+msgid_plural "%(num)s minutes"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(num)s month"
+msgid_plural "%(num)s months"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(num)s quarter"
+msgid_plural "%(num)s quarters"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(num)s second"
+msgid_plural "%(num)s seconds"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(num)s week"
+msgid_plural "%(num)s weeks"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(num)s year"
+msgid_plural "%(num)s years"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
 msgid "%(number)s %(name)s"
 msgstr ""
 
@@ -407,7 +545,31 @@ msgid "%(rows)d rows returned"
 msgstr "%(rows)d வரிசைகள் கிடைத்தன"
 
 #, python-format
+msgid "%(rule)s %(limit)s"
+msgstr ""
+
+#, python-format
+msgid "%(rule)s %(limit)s (both limits apply)"
+msgstr ""
+
+#, python-format
+msgid "%(rule)s quantity"
+msgstr ""
+
+#, python-format
+msgid "%(rule)s unit"
+msgstr ""
+
+#, python-format
+msgid "%(start)s to %(end)s"
+msgstr ""
+
+#, python-format
 msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
 msgstr ""
 
 #. i18n: %(suggestion)s is one quoted parameter name.
@@ -417,6 +579,16 @@ msgstr "\"%(undefinedParameter)s?\" என்பதற்குப் பதி�
 
 #, python-format
 msgid "%(total)s %(children)s"
+msgstr ""
+
+#, python-format
+msgid ""
+"%(username)s is named in %(setting)s; change that setting before deleting"
+" the account."
+msgstr ""
+
+#, python-format
+msgid "%(username)s was changed while it was being deleted; reload and try again."
 msgstr ""
 
 #, python-format
@@ -436,6 +608,10 @@ msgid "%s %s"
 msgstr "%s %s"
 
 #, python-format
+msgid "%s (%s → %s)"
+msgstr ""
+
+#, python-format
 msgid "%s (Bot installation required)"
 msgstr ""
 
@@ -447,10 +623,26 @@ msgstr ""
 msgid "%s (Unavailable)"
 msgstr ""
 
+#, python-format
+msgid "%s (already added)"
+msgstr ""
+
+#, python-format
+msgid "%s (archived)"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s (copy from %s)"
 msgstr "%s (%s இலிருந்து நகல்)"
+
+#, python-format
+msgid "%s (missing)"
+msgstr ""
+
+#, python-format
+msgid "%s (now temporal)"
+msgstr ""
 
 #, python-format
 msgid "%s (semantic view, not selectable)"
@@ -558,7 +750,15 @@ msgid "%s aggregates(s)"
 msgstr "%s திரட்டல்(கள்) (aggregates)"
 
 #, python-format
+msgid "%s bytes"
+msgstr ""
+
+#, python-format
 msgid "%s change(s)"
+msgstr ""
+
+#, python-format
+msgid "%s change(s) no longer apply to the latest canvas and were left out: %s"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -568,12 +768,28 @@ msgid_plural "%s charts"
 msgstr[0] "%s விளக்கப்படம்"
 msgstr[1] "%s விளக்கப்படங்கள்"
 
+#, python-format
+msgid "%s chart has a cache timeout of 0, so its cached data never expires."
+msgid_plural "%s charts have a cache timeout of 0, so their cached data never expires."
+msgstr[0] ""
+msgstr[1] ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s chart updated"
 msgid_plural "%s charts updated"
 msgstr[0] "%s விளக்கப்படம் புதுப்பிக்கப்பட்டது"
 msgstr[1] "%s விளக்கப்படங்கள் புதுப்பிக்கப்பட்டன"
+
+#, python-format
+msgid ""
+"%s chart, dashboard or filter uses this semantic view and will show an "
+"error until it is restored."
+msgid_plural ""
+"%s charts, dashboards or filters use this semantic view and will show an "
+"error until it is restored."
+msgstr[0] ""
+msgstr[1] ""
 
 #, fuzzy, python-format
 msgid "%s column"
@@ -584,6 +800,10 @@ msgstr[1] "%s நெடுவரிசை(கள்)"
 #, python-format
 msgid "%s column(s)"
 msgstr "%s நெடுவரிசை(கள்)"
+
+#, python-format
+msgid "%s created, %s skipped, %s failed"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -687,6 +907,18 @@ msgid_plural "%s keys"
 msgstr[0] "%s விசை"
 msgstr[1] "%s விசைகள்"
 
+#, python-format
+msgid "%s loaded chart freshly queried"
+msgid_plural "%s loaded charts freshly queried"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%s loaded chart served from cache"
+msgid_plural "%s loaded charts served from cache"
+msgstr[0] ""
+msgstr[1] ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, pt, pt_BR, ru, sl, sr, sr_Latn, zh_TW]
 #, fuzzy, python-format
@@ -703,22 +935,9 @@ msgid_plural "%s min ago"
 msgstr[0] "%s நிமிடத்திற்கு முன்"
 msgstr[1] "%s நிமிடங்களுக்கு முன்"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid ""
-"%s of the selected items is a semantic view, which cannot be archived: it"
-" will be deleted permanently and cannot be recovered."
-msgid_plural ""
-"%s of the selected items are semantic views, which cannot be archived: "
-"they will be deleted permanently and cannot be recovered."
-msgstr[0] ""
-"தேர்ந்தெடுக்கப்பட்ட உருப்படிகளில் %s ஒரு சொற்பொருள் காட்சி, அதை "
-"காப்பகப்படுத்த முடியாது: அது நிரந்தரமாக நீக்கப்படும், மீட்டெடுக்க "
-"முடியாது."
-msgstr[1] ""
-"தேர்ந்தெடுக்கப்பட்ட உருப்படிகளில் %s சொற்பொருள் காட்சிகள், அவற்றை "
-"காப்பகப்படுத்த முடியாது: அவை நிரந்தரமாக நீக்கப்படும், மீட்டெடுக்க "
-"முடியாது."
+#, python-format
+msgid "%s ms"
+msgstr ""
 
 #, python-format
 msgid "%s operator(s)"
@@ -791,6 +1010,10 @@ msgid "%s second"
 msgid_plural "%s seconds"
 msgstr[0] "%s விநாடி"
 msgstr[1] "%s விநாடிகள்"
+
+#, python-format
+msgid "%s selected"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, pt, ru, sl, sr, sr_Latn]
@@ -990,6 +1213,12 @@ msgstr "... மற்றும் %s மற்றவை"
 msgid "0 Selected"
 msgstr "0 தேர்ந்தெடுக்கப்பட்டது"
 
+msgid "0.5 (more detail)"
+msgstr ""
+
+msgid "1 (default)"
+msgstr ""
+
 msgid "1 calendar day frequency"
 msgstr "1 காலண்டர் நாள் அதிர்வெண்"
 
@@ -1090,6 +1319,9 @@ msgstr "1M"
 msgid "1T"
 msgstr "1T"
 
+msgid "2 (smoother)"
+msgstr ""
+
 msgid "2 years"
 msgstr "2 வருடங்கள்"
 
@@ -1098,9 +1330,6 @@ msgstr "2 வருடங்களுக்கு முன்"
 
 msgid "2/98 percentiles"
 msgstr "2/98 பெர்சென்டைல்கள்"
-
-msgid "22"
-msgstr "22"
 
 msgid "24 hours"
 msgstr "24 மணிநேரம்"
@@ -1338,6 +1567,24 @@ msgstr ""
 "பதிப்பில் உள்ள ஒரு விளக்கப்படம் நிரந்தரமாக நீக்கப்பட்டது, எனவே எதுவும் "
 "மாற்றப்படவில்லை. மீண்டும் முயற்சிக்கவும்."
 
+#, python-format
+msgid ""
+"A chart on this dashboard uses a time range longer than this dashboard "
+"allows (%(limit)s)."
+msgstr ""
+
+#, python-format
+msgid ""
+"A chart on this dashboard uses a time range that ends later than this "
+"dashboard allows (%(limit)s)."
+msgstr ""
+
+#, python-format
+msgid ""
+"A chart on this dashboard uses a time range that starts earlier than this"
+" dashboard allows (%(limit)s)."
+msgstr ""
+
 msgid "A comma separated list of columns that should be parsed as dates"
 msgstr ""
 "தேதிகளாக பாகுபடுத்தப்பட வேண்டிய நெடுவரிசைகளின் கமாவால் பிரிக்கப்பட்ட "
@@ -1367,6 +1614,9 @@ msgstr ""
 "புலங்களை அல்லது சேமிக்கப்பட்ட மதிப்புகளை மீட்டமைத்து மீண்டும் "
 "தேர்ந்தெடுக்கவும். இது வேறொரு சொற்பொருள் காட்சியை இலக்காகக் "
 "கொண்டிருந்தால், இந்த விளக்கப்படத்தை அதன் வரம்பிலிருந்து நீக்கவும்."
+
+msgid "A database error occurred. Please try again shortly."
+msgstr ""
 
 msgid ""
 "A database operation failed. Test the destination database connection and"
@@ -1399,6 +1649,9 @@ msgstr ""
 "அவற்றின் தரவு வகைகளைக் கொண்ட அகராதி (dictionary). உதாரணம்: "
 "{\"user_id\":\"int\"}. ஆதரிக்கப்படும் தரவு வகைகளுக்கு Python-இன் Pandas "
 "லைப்ரரியைச் சரிபார்க்கவும்."
+
+msgid "A download reason is required"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -1610,6 +1863,9 @@ msgstr ""
 msgid "A readable URL for your dashboard"
 msgstr "உங்கள் டேஷ்போர்டிற்கான வாசிக்கக்கூடிய URL"
 
+msgid "A reason is required to download data."
+msgstr ""
+
 msgid "A reference to the [Time] configuration, taking granularity into account"
 msgstr ""
 "நுட்பத்தை (granularity) கருத்தில் கொண்டு, [நேரம்] உள்ளமைவுக்கான ஒரு "
@@ -1638,6 +1894,11 @@ msgstr "இந்தப் பெயரில் ஒரு விதி ஏற�
 msgid "A saved query with this name already exists"
 msgstr ""
 
+msgid ""
+"A semantic layer cannot be deleted while it contains semantic views. Its "
+"semantic views could not be listed."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -1646,6 +1907,11 @@ msgid ""
 msgstr ""
 "சொற்பொருள் வினவல் வடிகட்டி செல்லாதது. அதன் செயலி மற்றும் மதிப்புகளைச் "
 "சரிபார்த்து மீண்டும் முயற்சிக்கவும்."
+
+msgid ""
+"A semantic view with the same name and definition already exists in this "
+"semantic layer. Delete or rename it before restoring this one."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -1856,8 +2122,11 @@ msgstr "வெற்றி"
 msgid "Access token"
 msgstr "அணுகல் டோக்கன்"
 
-msgid "Account"
-msgstr "கணக்கு"
+msgid "Accessible"
+msgstr ""
+
+msgid "Account identifier"
+msgstr ""
 
 msgid "Action"
 msgstr "செயல்"
@@ -1966,9 +2235,6 @@ msgstr "புதிய தாவலைச் சேர்"
 msgid "Add a new tab to create SQL Query"
 msgstr "SQL வினவலை உருவாக்க ஒரு புதிய தாவலைச் சேர்க்கவும்"
 
-msgid "Add additional custom parameters"
-msgstr "கூடுதல் தனிப்பயன் அளவுருக்களைச் சேர்க்கவும்"
-
 msgid "Add alert"
 msgstr "எச்சரிக்கையைச் சேர்"
 
@@ -2032,6 +2298,9 @@ msgstr ""
 "உள்ளிடும்போது அல்லது ஒட்டும்போது, காற்புள்ளிகள் மதிப்புகளைப் பல "
 "உள்ளீடுகளாகப் பிரிக்கும். ஒரு மதிப்பிற்குள் காற்புள்ளியைச் சேர்க்க, அதை "
 "இரட்டை மேற்கோள்குறிகளுக்குள் இடவும்: \"San Francisco, CA\""
+
+msgid "Add condition"
+msgstr ""
 
 msgid "Add cross-filter"
 msgstr "குறுக்கு வடிகட்டியை (cross-filter) சேர்க்கவும்"
@@ -2138,6 +2407,12 @@ msgstr ""
 msgid "Add required control values to save chart"
 msgstr "சார்ட்டைச் சேமிக்க தேவையான கட்டுப்பாட்டு மதிப்புகளைச் சேர்க்கவும்"
 
+msgid "Add semantic views"
+msgstr ""
+
+msgid "Add semantic views to chart its metrics and dimensions."
+msgstr ""
+
 #, fuzzy
 msgid "Add service credentials"
 msgstr "அங்கீகாரத் தகவலைப் பதிவேற்றவும்"
@@ -2222,11 +2497,9 @@ msgid_plural "Added to %s dashboards"
 msgstr[0] "1 டேஷ்போர்டில் சேர்க்கப்பட்டது"
 msgstr[1] "%s டேஷ்போர்டுகளில் சேர்க்கப்பட்டது"
 
-msgid "Additional Parameters"
-msgstr "கூடுதல் அளவுருக்கள் (Parameters)"
-
-msgid "Additional fields may be required"
-msgstr "கூடுதல் புலங்கள் தேவைப்படலாம்"
+#, python-format
+msgid "Added: %s"
+msgstr ""
 
 msgid "Additional information"
 msgstr "கூடுதல் தகவல்"
@@ -2263,6 +2536,17 @@ msgstr "தற்காலிக அளவீட்டின் SQL கோவை
 msgid "Adhoc metric aggregate is invalid"
 msgstr "JSON மெட்டாடேட்டா தவறானது!"
 
+msgid "Adjust and copy"
+msgstr ""
+
+msgid "Adjust and import"
+msgstr ""
+
+msgid ""
+"Adjust and import to import with these changes, or cancel to import "
+"nothing."
+msgstr ""
+
 msgid "Adjust how this database will interact with SQL Lab."
 msgstr ""
 "இந்தத் தரவுத்தளம் SQL Lab-உடன் எவ்வாறு தொடர்பு கொள்ளும் என்பதைச் "
@@ -2270,6 +2554,13 @@ msgstr ""
 
 msgid "Adjust performance settings of this database."
 msgstr "இந்தத் தரவுத்தளத்தின் செயல்திறன் அமைப்புகளைச் சரிசெய்யவும்."
+
+msgid "Adjust time ranges?"
+msgstr ""
+
+#, python-format
+msgid "Admin limit: %(limits)s."
+msgstr ""
 
 msgid "Advanced"
 msgstr "மேம்பட்ட"
@@ -2313,11 +2604,6 @@ msgstr "பாதிக்கப்பட்ட டேஷ்போர்டு�
 msgid "Affected Datasets"
 msgstr "பாதிக்கப்பட்ட தரவுத்தொகுப்புகள்"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid "Affected semantic views"
-msgstr "பாதிக்கப்பட்ட சொற்பொருள் காட்சிகள்"
-
 msgid "After"
 msgstr "பிறகு"
 
@@ -2327,6 +2613,13 @@ msgid ""
 msgstr ""
 "மாற்றங்களைச் செய்த பிறகு, வினவலைப் பிரதி எடுத்து விர்ச்சுவல் "
 "தரவுத்தொகுப்பின் SQL ஸ்னிப்பட் அமைப்புகளில் ஒட்டவும்."
+
+#, python-format
+msgid "After the latest end allowed (%(date)s)"
+msgstr ""
+
+msgid "After today"
+msgstr ""
 
 msgid "Aggregate"
 msgstr "திரட்டு (Aggregate)"
@@ -2387,6 +2680,9 @@ msgstr "எச்சரிக்கை"
 msgid "Alert \"%(alertName)s\" triggered successfully"
 msgstr ""
 
+msgid "Alert History Chart"
+msgstr ""
+
 msgid "Alert Triggered, In Grace Period"
 msgstr "எச்சரிக்கை தூண்டப்பட்டது, கருணைக் காலத்தில் (Grace Period) உள்ளது"
 
@@ -2421,6 +2717,9 @@ msgstr "எச்சரிக்கையின் குறைந்தபட�
 
 msgid "Alert name"
 msgstr "எச்சரிக்கைப் பெயர்"
+
+msgid "Alert name is required"
+msgstr ""
 
 msgid "Alert on grace period"
 msgstr "கருணைக் காலத்தில் எச்சரிக்கை"
@@ -2564,10 +2863,16 @@ msgstr "அனைத்து பேனல்கள் (panels)"
 msgid "All records"
 msgstr "அனைத்து பதிவுகள்"
 
+msgid "All selected tables already have datasets."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "All time"
 msgstr "எல்லா காலமும்"
+
+msgid "All users"
+msgstr ""
 
 msgid "Allow CREATE TABLE AS"
 msgstr "CREATE TABLE AS அனுமதிக்கவும்"
@@ -2625,6 +2930,9 @@ msgstr ""
 "DDL (CREATE, DROP போன்றவை) மற்றும் DML (INSERT, UPDATE போன்றவை) கட்டளைகளை"
 " இயக்க அனுமதிக்கவும்"
 
+msgid "Allow these addresses in your firewall or network policy."
+msgstr ""
+
 msgid "Allow this database to be explored"
 msgstr "இந்தத் தரவுத்தளத்தை ஆராய (explore) அனுமதிக்கவும்"
 
@@ -2645,6 +2953,9 @@ msgstr "அனுமதிக்கப்பட்ட மின்னஞ்ச�
 msgid "Alphabetical"
 msgstr "அகரவரிசை (Alphabetical)"
 
+msgid "Already a dataset (will be skipped)"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Already at this version"
@@ -2654,13 +2965,10 @@ msgid ""
 "Also known as a box and whisker plot, this visualization compares the "
 "distributions of a related metric across multiple groups. The box in the "
 "middle emphasizes the mean, median, and inner 2 quartiles. The whiskers "
-"around each box visualize the min, max, range, and outer 2 quartiles."
+"around each box visualize the min, max, range, and outer 2 quartiles. "
+"Switch to the violin style to also show the full shape of each "
+"distribution."
 msgstr ""
-"பாக்ஸ் மற்றும் விஸ்கர் பிளாட் (box and whisker plot) என்றும் "
-"அழைக்கப்படும் இது, பல குழுக்களுக்கு இடையேயான தரவுப் பரவலை ஒப்பிடுகிறது. "
-"நடுவிலுள்ள பெட்டி சராசரி மற்றும் இடைநிலை மதிப்புகளைக் குறிக்கிறது. "
-"பெட்டியைச் சுற்றியுள்ள கோடுகள் (whiskers) குறைந்தபட்ச, அதிகபட்ச மற்றும் "
-"வரம்பு மதிப்புகளைக் காட்சிப்படுத்துகின்றன."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -2699,11 +3007,24 @@ msgid "An alert named \"%(name)s\" already exists"
 msgstr "\"%(name)s\" என்ற பெயரில் ஒரு எச்சரிக்கை ஏற்கனவே உள்ளது"
 
 msgid ""
+"An alert or report uses this semantic view. Remove or repoint it before "
+"archiving the view."
+msgstr ""
+
+msgid ""
+"An archived semantic view has the same name and definition. Restore it "
+"from Recently Archived, or delete it permanently."
+msgstr ""
+
+msgid ""
 "An enclosed time range (both start and end) must be specified when using "
 "a Time Comparison."
 msgstr ""
 "நேர ஒப்பீட்டைப் (Time Comparison) பயன்படுத்தும் போது முழுமையான நேர வரம்பு"
 " (தொடக்க மற்றும் முடிவு) குறிப்பிடப்பட வேண்டும்."
+
+msgid "An end date is required."
+msgstr ""
 
 msgid ""
 "An engine must be specified when passing individual parameters to a "
@@ -2717,6 +3038,10 @@ msgstr "ஒரு பிழை ஏற்பட்டுள்ளது"
 
 msgid "An error occurred"
 msgstr "ஒரு பிழை ஏற்பட்டது"
+
+#, python-format
+msgid "An error occurred (status %s)"
+msgstr ""
 
 msgid "An error occurred saving dataset"
 msgstr "தரவுத்தொகுப்பைச் சேமிக்கும்போது ஒரு பிழை ஏற்பட்டது"
@@ -2965,6 +3290,10 @@ msgstr ""
 msgid "An error occurred while importing %s: %s"
 msgstr "%s-ஐ இறக்குமதி செய்யும்போது ஒரு பிழை ஏற்பட்டது: %s"
 
+#, python-format
+msgid "An error occurred while importing CSS templates: %s"
+msgstr ""
+
 #, fuzzy
 msgid ""
 "An error occurred while loading SQL Lab. This may be caused by a "
@@ -3208,6 +3537,9 @@ msgstr ""
 "இந்தத் தரவுத்தொகுப்புக்கு மற்றொரு சேமிப்பு நடைபெற்று வருகிறது. அதே "
 "கோரிக்கையை மீண்டும் முயற்சிக்கவும்."
 
+msgid "Another tab at this level already uses this URL name."
+msgstr ""
+
 msgid "Ant Design Theme Editor"
 msgstr "Ant Design தீம் எடிட்டர்"
 
@@ -3236,18 +3568,8 @@ msgstr ""
 "இந்தத் தீமைப் பயன்படுத்தும் எந்தவொரு டேஷ்போர்டும் தானாகவே அதிலிருந்து "
 "பிரிக்கப்படும்."
 
-msgid "Any databases that allow connections via SQL Alchemy URIs can be added. "
+msgid "Any database with a SQLAlchemy URI can be added."
 msgstr ""
-"SQL Alchemy URI-கள் வழியாக இணைப்பை அனுமதிக்கும் எந்தவொரு தரவுத்தளத்தையும்"
-" சேர்க்கலாம். "
-
-msgid ""
-"Any databases that allow connections via SQL Alchemy URIs can be added. "
-"Learn about how to connect a database driver "
-msgstr ""
-"SQL Alchemy URI-கள் வழியாக இணைப்பை அனுமதிக்கும் எந்தவொரு தரவுத்தளத்தையும்"
-" சேர்க்கலாம். தரவுத்தள டிரைவரை எவ்வாறு இணைப்பது என்பதைப் பற்றி அறியுங்கள்"
-" "
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3280,17 +3602,11 @@ msgstr "பயன்படுத்தப்பட்ட வடிகட்ட�
 msgid "Applied filters: %s"
 msgstr "பயன்படுத்தப்பட்ட வடிகட்டிகள்: %s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
-# ja, pt, sl, sr, sr_Latn, zh]
-#, fuzzy
 msgid ""
-"Applies only when \"Cell bars\" formatting is selected: the background of"
-" the histogram columns is displayed if the \"Show cell bars\" flag is "
-"enabled."
+"Applies only when \"Cell bars\" formatting is selected: cells matching "
+"the rule draw a bar even with \"Show cell bars\" off; enabling that flag "
+"also draws bars for the whole column."
 msgstr ""
-"\"செல் பார்கள்\" வடிவமைப்பு தேர்ந்தெடுக்கப்பட்டிருக்கும்போது மட்டுமே "
-"பொருந்தும்: \"செல் பார்களைக் காட்டு\" கொடி இயக்கப்பட்டிருந்தால் "
-"ஹிஸ்டோகிராம் நெடுவரிசைகளின் பின்னணி காட்டப்படும்."
 
 msgid "Apply"
 msgstr "பயன்படுத்து"
@@ -3300,6 +3616,9 @@ msgstr "வடிகட்டியைப் பயன்படுத்து"
 
 msgid "Apply another dashboard filter"
 msgstr "மற்றொரு டேஷ்போர்டு வடிகட்டியைப் பயன்படுத்து"
+
+msgid "Apply conditional color formatting to columns"
+msgstr ""
 
 msgid "Apply conditional color formatting to metric"
 msgstr ""
@@ -3328,6 +3647,9 @@ msgstr "வடிகட்டிகளைப் பயன்படுத்த�
 
 msgid "Apply metrics on"
 msgstr "அளவீடுகளை எதில் பயன்படுத்துவது"
+
+msgid "Apply or Discard the changes from \"Sync columns from source\" first."
+msgstr ""
 
 msgid "Apply the level 1 date range to this level's time column."
 msgstr ""
@@ -3363,6 +3685,19 @@ msgstr "தேர்ந்தெடுக்கப்பட்ட விளக�
 msgid "Archive selected dashboards?"
 msgstr "தேர்ந்தெடுக்கப்பட்ட டாஷ்போர்டுகளை காப்பகப்படுத்தவா?"
 
+#, python-format
+msgid ""
+"Archive the other semantic view, %s? You can restore it from Recently "
+"Archived."
+msgid_plural ""
+"Archive the other semantic views, %s? You can restore them from Recently "
+"Archived."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Archive the other semantic views?"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "Archived"
@@ -3373,12 +3708,11 @@ msgstr "காப்பகப்படுத்தப்பட்டது"
 msgid "Archived %s item(s)"
 msgstr "%s உருப்படி(கள்) காப்பகப்படுத்தப்பட்டன"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid "Archived %s item(s); permanently deleted %s semantic view(s)"
-msgstr ""
-"%s உருப்படி(கள்) காப்பகப்படுத்தப்பட்டன; %s சொற்பொருள் காட்சி(கள்) "
-"நிரந்தரமாக நீக்கப்பட்டன"
+#, python-format
+msgid "Archived %s semantic view"
+msgid_plural "Archived %s semantic views"
+msgstr[0] ""
+msgstr[1] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -3402,6 +3736,12 @@ msgstr ""
 #, fuzzy, python-format
 msgid "Archived: %s"
 msgstr "காப்பகப்படுத்தப்பட்டது: %s"
+
+msgid ""
+"Archiving is blocked while an alert or report uses a selected semantic "
+"view. Charts and dashboards on archived semantic views show an error "
+"until the views are restored."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3540,9 +3880,6 @@ msgstr "அம்பு (Arrow)"
 msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
 msgstr ""
 
-msgid "Ask the chat to add widgets to it."
-msgstr ""
-
 msgid "Assign a set of parameters as"
 msgstr "அளவுருக்களின் தொகுப்பை இவ்வாறு ஒதுக்கவும்"
 
@@ -3556,6 +3893,9 @@ msgstr "தொடர்புடைய எச்சரிக்கைகள் �
 
 msgid "Asynchronous query execution"
 msgstr "ஒத்திசைவற்ற வினவல் இயக்கம் (Asynchronous query execution)"
+
+msgid "At least one editor is required"
+msgstr ""
 
 msgid "Athena work group to run queries against"
 msgstr ""
@@ -3603,6 +3943,9 @@ msgstr "புதுப்பிக்கும் அதிர்வெண் �
 msgid "Auto-detect"
 msgstr "தானாகக் கண்டறிதல்"
 
+msgid "Auto-select when only one value is available"
+msgstr ""
+
 msgid "Autocomplete"
 msgstr "தானாகப் பூர்த்தியாதல் (Autocomplete)"
 
@@ -3611,6 +3954,9 @@ msgstr "தானாகப் பூர்த்தியாகும் வட�
 
 msgid "Autocomplete query predicate"
 msgstr "தானாகப் பூர்த்தியாகும் வினவல் ப்ரெடிகேட் (predicate)"
+
+msgid "Automatic selection cleared: more than one option is available"
+msgstr ""
 
 msgid "Automatically adjust column width based on available space"
 msgstr "கிடைக்கக்கூடிய இடத்திற்கு ஏற்ப நெடுவரிசை அகலத்தைத் தானாகச் சரிசெய்யவும்"
@@ -3690,6 +4036,9 @@ msgstr "அனைத்திற்கும் திரும்பு"
 msgid "Back to current"
 msgstr ""
 
+msgid "Back to execution log"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Back to sign in"
@@ -3729,6 +4078,9 @@ msgstr "அடிமானம் (Base)"
 msgid "Base background"
 msgstr ""
 
+msgid "Base chart title"
+msgstr ""
+
 msgid "Base exponent"
 msgstr "அடிமான அடுக்கு (Base exponent)"
 
@@ -3755,6 +4107,9 @@ msgstr "அடிப்படை அடுக்கு வரைபட நடை
 
 msgid "Base slope"
 msgstr "அடிமானச் சரிவு (Base slope)"
+
+msgid "Base title"
+msgstr ""
 
 msgid "Base width"
 msgstr "அடிமான அகலம்"
@@ -3788,6 +4143,13 @@ msgstr "கவனமாக இருக்கவும்."
 
 msgid "Before"
 msgstr "முன்பு"
+
+#, python-format
+msgid "Before the earliest start allowed (%(date)s)"
+msgstr ""
+
+msgid "Before you save"
+msgstr ""
 
 msgid "Big Number"
 msgstr "பெரிய எண்"
@@ -3911,8 +4273,17 @@ msgstr ""
 "இரண்டாம் நிலை Y-அச்சிற்கான எல்லைகள். இது தனித்தனி Y-அச்சு எல்லைகள் "
 "இயக்கப்பட்டால் மட்டுமே வேலை செய்யும்."
 
+msgid "Box"
+msgstr ""
+
 msgid "Box Plot"
 msgstr "பாக்ஸ் பிளாட் (Box Plot)"
+
+msgid ""
+"Box shows quartiles and whiskers. Violin also draws the shape of each "
+"distribution as a smoothed curve, which reveals clusters and multiple "
+"peaks that a box can hide."
+msgstr ""
 
 msgid "Break"
 msgstr ""
@@ -4044,11 +4415,20 @@ msgstr "CSS டெம்ப்ளேட்"
 msgid "CSS template not found."
 msgstr "CSS டெம்ப்ளேட் கண்டறியப்படவில்லை."
 
+msgid "CSS template parameters are invalid."
+msgstr ""
+
 msgid "CSS templates"
 msgstr "CSS டெம்ப்ளேட்கள்"
 
 msgid "CSS templates could not be deleted."
 msgstr "CSS டெம்ப்ளேட்களை நீக்க முடியவில்லை."
+
+msgid "CSS templates could not be imported."
+msgstr ""
+
+msgid "CSS templates imported"
+msgstr ""
 
 msgid "CSV Export"
 msgstr "CSV ஏற்றுமதி"
@@ -4102,6 +4482,9 @@ msgstr ""
 "ஒவ்வொருவருக்கும் தனித்தனியாக தரவுகளை கேச் செய்யவும். இது முடக்கப்பட்டால்,"
 " அனைத்து பயனர்களுக்கும் ஒரே கேச் பயன்படுத்தப்படும்."
 
+msgid "Cache hits"
+msgstr ""
+
 msgid "Cache timeout"
 msgstr "கேச் (Cache) காலாவதி நேரம்"
 
@@ -4115,6 +4498,18 @@ msgstr "கேச் செய்யப்பட்டது"
 msgid "Cached %s"
 msgstr "%s கேச் செய்யப்பட்டது"
 
+#, python-format
+msgid "Cached %s, expires %s"
+msgstr ""
+
+#, python-format
+msgid "Cached %s, no expiry set"
+msgstr ""
+
+#, python-format
+msgid "Cached data: up to %s old"
+msgstr ""
+
 msgid "Calculate contribution per series or row"
 msgstr "ஒவ்வொரு தரவு வரிசை அல்லது வரிசைக்கான பங்களிப்பைக் கணக்கிடவும்"
 
@@ -4123,6 +4518,10 @@ msgstr "முதல் படியிலிருந்து கணக்க�
 
 msgid "Calculate from previous step"
 msgstr "முந்தைய படியிலிருந்து கணக்கிடவும்"
+
+#, python-format
+msgid "Calculated column \"%s\" (%s)"
+msgstr ""
 
 #, python-format
 msgid "Calculated column [%s] requires an expression"
@@ -4147,6 +4546,9 @@ msgid ""
 "Bar chart."
 msgstr ""
 
+msgid "Can make limits stricter, never looser"
+msgstr ""
+
 msgid "Can not move top level tab into nested tabs"
 msgstr ""
 "மேல் நிலைத் தாவலை (top level tab) உள்ளமைக்கப்பட்ட தாவல்களுக்குள் நகர்த்த "
@@ -4154,6 +4556,18 @@ msgstr ""
 
 msgid "Can select multiple values"
 msgstr "பல மதிப்புகளைத் தேர்ந்தெடுக்கலாம்"
+
+#, python-format
+msgid "Can't be earlier than the admin limit (%(limit)s)"
+msgstr ""
+
+#, python-format
+msgid "Can't be later than the admin limit (%(limit)s)"
+msgstr ""
+
+#, python-format
+msgid "Can't be longer than the admin limit (%(limit)s)"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -4191,6 +4605,9 @@ msgstr ""
 
 msgid "Cannot access the query"
 msgstr "வினவலை அணுக முடியவில்லை"
+
+msgid "Cannot archive semantic views"
+msgstr ""
 
 #, python-format
 msgid "Cannot compute percentages over the row limit: %(column)s is not numeric."
@@ -4258,6 +4675,12 @@ msgstr "இயல்புநிலை கோப்புறைகளுக்�
 msgid "Cannot parse time string [%(human_readable)s]"
 msgstr "[%(human_readable)s] நேர சரத்தை (time string) பாகுபடுத்த முடியவில்லை"
 
+#, python-format
+msgid ""
+"Cannot sort by metric %(metric)s because it is not among the chart's "
+"metrics. Add it to the chart's metrics or change the sort."
+msgstr ""
+
 msgid "Canvas"
 msgstr ""
 
@@ -4284,6 +4707,9 @@ msgstr "கார்டோகிராம் (Cartodiagram)"
 
 msgid "Catalog"
 msgstr "கேடலாக் (Catalog)"
+
+msgid "Catalog name"
+msgstr ""
 
 msgid "Categorical"
 msgstr "வகைப்படுத்தப்பட்ட (Categorical)"
@@ -4433,6 +4859,10 @@ msgstr "ஒரு வடிகட்டி மாற்றப்பட்டத�
 msgid "Changed a metric"
 msgstr "ஒரு அளவீடு மாற்றப்பட்டது"
 
+#, python-format
+msgid "Changed access to: %s"
+msgstr ""
+
 msgid "Changed by"
 msgstr "மாற்றியவர்"
 
@@ -4467,6 +4897,16 @@ msgstr "நேர வரம்பு மாற்றப்பட்டது"
 #, fuzzy, python-format
 msgid "Changed time range to '%s'"
 msgstr "நேர வரம்பு '%s' ஆக மாற்றப்பட்டது"
+
+#, python-format
+msgid "Changed: %s"
+msgstr ""
+
+msgid "Changes discarded"
+msgstr ""
+
+msgid "Changes saved"
+msgstr ""
 
 msgid "Changes saved."
 msgstr "மாற்றங்கள் சேமிக்கப்பட்டன."
@@ -4565,6 +5005,10 @@ msgstr ""
 "\"%(chart)s\" விளக்கப்படம் எச்சரிக்கைகள் அல்லது அறிக்கைகளால் "
 "பயன்படுத்தப்படுகிறது: %(names)s."
 
+#, python-format
+msgid "Chart \"%s\" (%s)"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, ru, sl, sr, sr_Latn, zh]
 #, fuzzy, python-format
@@ -4622,6 +5066,9 @@ msgstr ""
 msgid "Chart cache timeout"
 msgstr "சார்ட் கேச் (cache) காலாவதி நேரம்"
 
+msgid "Chart changed since you opened it"
+msgstr ""
+
 msgid "Chart changes"
 msgstr "சார்ட் மாற்றங்கள்"
 
@@ -4665,6 +5112,9 @@ msgstr "சார்ட் உயரம்"
 
 msgid "Chart imported"
 msgstr "சார்ட் இறக்குமதி செய்யப்பட்டது"
+
+msgid "Chart load time"
+msgstr ""
 
 msgid "Chart name"
 msgstr "சார்ட் பெயர்"
@@ -4745,6 +5195,9 @@ msgstr "சார்ட்டுகள்"
 msgid "Charts could not be deleted."
 msgstr "சார்ட்டுகளை நீக்க முடியவில்லை."
 
+msgid "Charts on these datasets are held to the dataset's limit."
+msgstr ""
+
 msgid "Charts per row"
 msgstr "ஒரு வரிசைக்கு எத்தனை சார்ட்டுகள்"
 
@@ -4801,6 +5254,9 @@ msgstr ""
 msgid "Checking for affected charts and dashboards…"
 msgstr "பாதிக்கப்பட்ட விளக்கப்படங்கள் மற்றும் டாஷ்போர்டுகள் சரிபார்க்கப்படுகின்றன…"
 
+msgid "Checking what uses these columns..."
+msgstr ""
+
 msgid "Checking which charts will be removed…"
 msgstr ""
 
@@ -4831,11 +5287,20 @@ msgstr ""
 "சார்ட் அல்லது டேஷ்போர்டு இரண்டில் ஒன்றைத் தேர்ந்தெடுக்கவும், இரண்டையும் "
 "அல்ல"
 
+msgid "Choose a data connection to browse schemas, tables, and views."
+msgstr ""
+
+msgid "Choose a database"
+msgstr ""
+
 msgid "Choose a database..."
 msgstr "தரவுத்தளத்தைத் தேர்ந்தெடுக்கவும்..."
 
 msgid "Choose a delimiter"
 msgstr "பிரிப்பானைத் (delimiter) தேர்ந்தெடுக்கவும்"
+
+msgid "Choose a filter or the base title"
+msgstr ""
 
 msgid "Choose a metric for right axis"
 msgstr "வலது அச்சிற்கான அளவீட்டைத் தேர்ந்தெடுக்கவும்"
@@ -4848,13 +5313,11 @@ msgstr "புதிய கடவுச்சொல்லைத் தேர்�
 msgid "Choose a number format"
 msgstr "எண் வடிவத்தைத் தேர்ந்தெடுக்கவும்"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy
-msgid "Choose a semantic layer type to see its setup information."
-msgstr "அதன் அமைவுத் தகவலைக் காண ஒரு சொற்பொருள் அடுக்கு வகையைத் தேர்ந்தெடுக்கவும்."
-
 msgid "Choose a source"
 msgstr "மூலத்தைத் (source) தேர்ந்தெடுக்கவும்"
+
+msgid "Choose a start and an end date. Time range limits are on."
+msgstr ""
 
 msgid "Choose a target"
 msgstr "இலக்கைத் தேர்ந்தெடுக்கவும்"
@@ -5033,6 +5496,9 @@ msgstr "அனைத்து தரவையும் நீக்கு"
 msgid "Clear all filters"
 msgstr "அனைத்து வடிகட்டிகளையும் நீக்கு"
 
+msgid "Clear cached metadata so it is fetched again on next use."
+msgstr ""
+
 msgid "Clear default dark theme"
 msgstr "இயல்புநிலை டார்க் தீமை நீக்கு"
 
@@ -5048,6 +5514,9 @@ msgstr "உள்ளூர் தீமை நீக்கு"
 #, fuzzy
 msgid "Clear search"
 msgstr "அனைத்தையும் நீக்கு"
+
+msgid "Clear selection"
+msgstr ""
 
 msgid "Clear the selection to revert to the system default theme"
 msgstr "கணினி இயல்புநிலை தீமிற்குத் திரும்ப தேர்வை நீக்கவும்"
@@ -5356,6 +5825,9 @@ msgid ""
 "comparison value. Defaults to green."
 msgstr ""
 
+msgid "Color used to fill every feature."
+msgstr ""
+
 msgid ""
 "Color used when the close value is greater than or equal to the open "
 "value."
@@ -5392,6 +5864,12 @@ msgid ""
 msgstr ""
 "\"%(column)s\" என்ற நெடுவரிசை எண் சார்ந்தது அல்ல அல்லது வினவல் "
 "முடிவுகளில் இல்லை."
+
+#, python-format
+msgid ""
+"Column %(column)s: invalid python_date_format for this database. Use an "
+"ISO 8601 format such as %%Y-%%m-%%d or an epoch format"
+msgstr ""
 
 msgid "Column Configuration"
 msgstr "நெடுவரிசை உள்ளமைவு"
@@ -5435,6 +5913,15 @@ msgstr "நெடுவரிசைப் பெயர்"
 #, python-format
 msgid "Column name [%s] is duplicated"
 msgstr "[%s] என்ற நெடுவரிசைப் பெயர் மீண்டும் வந்துள்ளது"
+
+msgid ""
+"Column or metric used to order the X-axis categories. Pick a dedicated "
+"sort column to control the category order — for example, to drive a "
+"waterfall movement narrative. A column that is not the X-axis or the "
+"breakdown is ordered by its lowest value within each category, so the "
+"sort never changes what the bars aggregate. Leave empty to sort by the "
+"X-axis value."
+msgstr ""
 
 #, python-format
 msgid "Column referenced by aggregate is undefined: %(column)s"
@@ -5611,6 +6098,9 @@ msgstr "பொதுவானது (பெரிதாக்கல் 0 இல�
 msgid "Comparator option"
 msgstr "ஒப்பீட்டு விருப்பம் (Comparator option)"
 
+msgid "Compare"
+msgstr ""
+
 msgid ""
 "Compare multiple time series charts (as sparklines) and related metrics "
 "quickly."
@@ -5679,12 +6169,6 @@ msgstr "நம்பிக்கை இடைவெளி 0 மற்றும�
 msgid "Configuration"
 msgstr "உள்ளமைவு (Configuration)"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
-# it, ja, pt, pt_BR, sl, sr, sr_Latn, zh]
-#, fuzzy, python-format
-msgid "Configure %s"
-msgstr "%s ஐ உள்ளமை"
-
 msgid "Configure Advanced Time Range "
 msgstr "மேம்பட்ட நேர வரம்பை உள்ளமைக்கவும் "
 
@@ -5702,6 +6186,9 @@ msgstr "டேஷ்போர்டு தானாகப் புதுப்�
 
 msgid "Configure caching and performance settings"
 msgstr "கேச் மற்றும் செயல்திறன் அமைப்புகளை உள்ளமைக்கவும்"
+
+msgid "Configure chart title"
+msgstr ""
 
 msgid "Configure custom time range"
 msgstr "தனிப்பயன் நேர வரம்பை உள்ளமைக்கவும்"
@@ -5736,6 +6223,12 @@ msgid "Configure your how you overlay is displayed here."
 msgstr "மேலடுக்கு (overlay) எவ்வாறு காட்டப்பட வேண்டும் என்பதை இங்கே உள்ளமைக்கவும்."
 
 msgid "Configured"
+msgstr ""
+
+#, python-format
+msgid ""
+"Configured time grain %(value)s is no longer available. Select a "
+"supported unit."
 msgstr ""
 
 msgid "Confirm"
@@ -5778,8 +6271,17 @@ msgstr "கூகுள் ஷீட்களை இந்தத் தரவு
 msgid "Connect a database"
 msgstr "ஒரு தரவுத்தளத்தை இணைக்கவும்"
 
+msgid "Connect a semantic layer"
+msgstr ""
+
+msgid "Connect data"
+msgstr ""
+
 msgid "Connect database"
 msgstr "தரவுத்தளத்தை இணைக்கவும்"
+
+msgid "Connect null values"
+msgstr ""
 
 msgid "Connect this database using the dynamic form instead"
 msgstr ""
@@ -5895,10 +6397,22 @@ msgstr ""
 "%s @import விதி(கள்) இன்லைன் CSS ஆக மாற்றப்பட்டன. சேமிக்கும் முன் முடிவை "
 "சரிபார்க்கவும்."
 
+#, python-format
+msgid ""
+"Converted %s @import rule(s), but the result still references external "
+"URLs, which cannot be saved: %s. Serve these files from the Superset host"
+" and reference them by relative path, or embed them as data: URIs before "
+"saving."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Copied"
 msgstr "நகலெடுக்கப்பட்டது"
+
+#, python-format
+msgid "Copied link to the \"%s\" tab"
+msgstr ""
 
 msgid "Copied to clipboard!"
 msgstr "கிளிப்போர்டில் நகலெடுக்கப்பட்டது!"
@@ -5909,6 +6423,9 @@ msgstr "குறியீடு பிரதி எடுக்கப்பட�
 
 msgid "Copy"
 msgstr "நகலெடு"
+
+msgid "Copy IP addresses"
+msgstr ""
 
 msgid "Copy SELECT statement"
 msgstr "SELECT கூற்றை நகலெடு"
@@ -5928,6 +6445,12 @@ msgstr "குறியீட்டை கிளிப்போர்டில�
 #, fuzzy
 msgid "Copy column name"
 msgstr "நெடுவரிசைப் பெயர்"
+
+msgid "Copy link to this tab"
+msgstr ""
+
+msgid "Copy link with current filters"
+msgstr ""
 
 #, python-format
 msgid "Copy of %s"
@@ -5950,6 +6473,9 @@ msgstr "URL-ஐ நகலெடு"
 msgid "Copy query link to your clipboard"
 msgstr "வினவல் இணைப்பை உங்கள் கிளிப்போர்டில் நகலெடுக்கவும்"
 
+msgid "Copy the HTTP path of your cluster."
+msgstr ""
+
 msgid "Copy the current data"
 msgstr "தற்போதைய தரவை நகலெடுக்கவும்"
 
@@ -5957,12 +6483,6 @@ msgid "Copy the identifier of the account you are trying to connect to."
 msgstr ""
 "நீங்கள் இணைக்க முயற்சிக்கும் கணக்கின் அடையாளங்காட்டியை (identifier) "
 "நகலெடுக்கவும்."
-
-msgid "Copy the name of the HTTP Path of your cluster."
-msgstr "உங்கள் கிளஸ்டரின் HTTP பாதையின் பெயரை நகலெடுக்கவும்."
-
-msgid "Copy the name of the database you are trying to connect to."
-msgstr "நீங்கள் இணைக்க முயற்சிக்கும் தரவுத்தளத்தின் பெயரை நகலெடுக்கவும்."
 
 msgid "Copy to Clipboard"
 msgstr "கிளிப்போர்டில் நகலெடு"
@@ -6002,6 +6522,9 @@ msgstr ""
 "தடுக்கப்படுகிறது (CORS); அதற்குப் பதிலாக அதன் உள்ளடக்கத்தை கைமுறையாக "
 "நகலெடுத்து ஒட்டவும்."
 
+msgid "Could not check what uses these columns."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid ""
@@ -6021,6 +6544,11 @@ msgstr ""
 "தேர்ந்தெடுக்கப்பட்ட %s ஐ எந்த விளக்கப்படங்களும் டாஷ்போர்டுகளும் "
 "சார்ந்துள்ளன என்பதைச் சரிபார்க்க முடியவில்லை. அவற்றை நீக்கினால் "
 "விளக்கப்படங்களும் டாஷ்போர்டுகளும் பாதிக்கப்படலாம்."
+
+msgid ""
+"Could not check which charts and dashboards use this semantic view. "
+"Archiving it may make them unavailable."
+msgstr ""
 
 msgid ""
 "Could not check which charts will be removed. Restoring may remove charts"
@@ -6055,6 +6583,10 @@ msgstr ""
 #, fuzzy
 msgid "Could not load SQL Lab"
 msgstr "தரவுத்தள டிரைவரை (driver) ஏற்ற முடியவில்லை"
+
+#, python-format
+msgid "Could not load TileJSON: %s. Showing dataset columns instead."
+msgstr ""
 
 msgid "Could not load database driver"
 msgstr "தரவுத்தள டிரைவரை (driver) ஏற்ற முடியவில்லை"
@@ -6125,7 +6657,18 @@ msgstr ""
 "பரிமாணங்களும் காட்டப்படுகின்றன."
 
 #, python-format
+msgid "Couldn't connect to %(name)s: %(reason)s"
+msgstr ""
+
+#, python-format
+msgid "Couldn't connect to the database: %(reason)s"
+msgstr ""
+
+#, python-format
 msgid "Couldn't load %s —"
+msgstr ""
+
+msgid "Couldn't validate the selected fields. Check the selection and try again."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -6236,16 +6779,14 @@ msgstr "டேட்டாஃபிரேம் (dataframe) குறியீ�
 msgid "Create dataset"
 msgstr "தரவுத்தொகுப்பை உருவாக்கு"
 
+msgid "Create datasets"
+msgstr ""
+
 msgid "Create new chart"
 msgstr "புதிய சார்ட்டை உருவாக்கு"
 
 msgid "Create or select schema..."
 msgstr "ஸ்கீமாவை (schema) உருவாக்கவும் அல்லது தேர்ந்தெடுக்கவும்..."
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy
-msgid "Create semantic layer"
-msgstr "சொற்பொருள் அடுக்கை உருவாக்கு"
 
 msgid "Created"
 msgstr "உருவாக்கப்பட்டது"
@@ -6357,6 +6898,9 @@ msgstr "இந்த ஆண்டு"
 msgid "Currently rendered: %s"
 msgstr "தற்போது காட்டப்படுவது: %s"
 
+msgid "Curve smoothness"
+msgstr ""
+
 msgid "Custom"
 msgstr "தனிப்பயன்"
 
@@ -6424,6 +6968,9 @@ msgstr "திரட்டப்பட்ட (aggregated) ஹீட்மேப�
 
 msgid "Custom time filter plugin"
 msgstr "தனிப்பயன் நேர வடிகட்டி செருகுநிரல்"
+
+msgid "Custom time presets"
+msgstr ""
 
 msgid "Custom width of the screenshot in pixels"
 msgstr "திரைப்பிடிப்பின் (screenshot) தனிப்பயன் அகலம் (பிக்சல்களில்)"
@@ -6558,14 +7105,55 @@ msgstr "டார்க் (Dark)"
 msgid "Dark (Carto)"
 msgstr "டார்க் சியான் (Dark Cyan)"
 
+msgid "Dark (inactive)"
+msgstr ""
+
 msgid "Dark Cyan"
 msgstr "டார்க் சியான் (Dark Cyan)"
 
 msgid "Dark mode"
 msgstr "டார்க் மோடு (Dark mode)"
 
+msgid ""
+"Dark mode is turned off for this deployment, so a dark theme cannot be "
+"applied"
+msgstr ""
+
+msgid ""
+"Dark mode is turned off for this deployment, so a system dark theme would"
+" have no effect"
+msgstr ""
+
 msgid "Dashboard"
 msgstr "டேஷ்போர்டு"
+
+#, python-format
+msgid "Dashboard \"%(dashboard)s\": %(rule)s %(old)s → %(new)s"
+msgstr ""
+
+#, python-format
+msgid ""
+"Dashboard \"%(dashboard)s\": time range filter \"%(name)s\" applied range"
+" \"%(old)s\" → \"%(new)s\""
+msgstr ""
+
+#, python-format
+msgid ""
+"Dashboard \"%(dashboard)s\": time range filter \"%(name)s\" default "
+"\"%(old)s\" → \"%(new)s\""
+msgstr ""
+
+#, python-format
+msgid "Dashboard \"%s\""
+msgstr ""
+
+#, python-format
+msgid "Dashboard \"%s\" (%s)"
+msgstr ""
+
+#, python-format
+msgid "Dashboard \"%s\", filters %s (%s)"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, pt, pt_BR, ru, sl, sr, sr_Latn, zh]
@@ -6607,6 +7195,9 @@ msgstr ""
 msgid "Dashboard cannot be unfavorited."
 msgstr "டேஷ்போர்டை விருப்பமானவற்றிலிருந்து நீக்க முடியாது."
 
+msgid "Dashboard changed since you opened it"
+msgstr ""
+
 msgid "Dashboard chart customizations could not be updated."
 msgstr "டேஷ்போர்டு சார்ட் தனிப்பயனாக்கங்களைப் புதுப்பிக்க முடியவில்லை."
 
@@ -6634,6 +7225,9 @@ msgstr "டாஷ்போர்டு தரவு Excel-க்கு ஏற்
 msgid "Dashboard does not exist"
 msgstr "டேஷ்போர்டு இல்லை"
 
+msgid "Dashboard editors"
+msgstr ""
+
 msgid "Dashboard exported as example successfully"
 msgstr "டேஷ்போர்டு உதாரணமாக வெற்றிகரமாக ஏற்றுமதி செய்யப்பட்டது"
 
@@ -6647,6 +7241,21 @@ msgstr "ஏற்றுமதி செய்ய டாஷ்போர்டி�
 
 msgid "Dashboard imported"
 msgstr "டேஷ்போர்டு இறக்குமதி செய்யப்பட்டது"
+
+msgid "Dashboard limits will be removed when you save."
+msgstr ""
+
+#, python-format
+msgid "Dashboard maximum look-back must be %(limit)s or less."
+msgstr ""
+
+#, python-format
+msgid "Dashboard maximum look-forward must be %(limit)s or less."
+msgstr ""
+
+#, python-format
+msgid "Dashboard maximum span must be %(limit)s or less."
+msgstr ""
 
 msgid "Dashboard name and URL configuration"
 msgstr "டேஷ்போர்டு பெயர் மற்றும் URL உள்ளமைவு"
@@ -6687,6 +7296,9 @@ msgid ""
 msgstr ""
 "டேஷ்போர்டு நேர வரம்பு வடிகட்டிகள், ஒவ்வொரு சார்ட்டிலும் வரையறுக்கப்பட்ட "
 "கால நெடுவரிசைகளுக்குப் பொருந்தும்."
+
+msgid "Dashboard time range limits could not be saved."
+msgstr ""
 
 msgid "Dashboard title"
 msgstr "டேஷ்போர்டு தலைப்பு"
@@ -6792,6 +7404,9 @@ msgstr ""
 msgid "DataFrame include at least one series"
 msgstr "டேட்டாஃபிரேமில் குறைந்தபட்சம் ஒரு வரிசை இருக்க வேண்டும்"
 
+msgid "DataFrame must include at least one numeric series"
+msgstr ""
+
 msgid "DataFrame must include temporal column"
 msgstr "டேட்டாஃபிரேமில் கால நெடுவரிசை (temporal column) இருக்க வேண்டும்"
 
@@ -6800,9 +7415,6 @@ msgstr "தரவுத்தளம்"
 
 msgid "Database Connections"
 msgstr "தரவுத்தள இணைப்புகள்"
-
-msgid "Database Creation Error"
-msgstr "தரவுத்தள உருவாக்கப் பிழை"
 
 msgid "Database connected"
 msgstr "தரவுத்தளம் இணைக்கப்பட்டது"
@@ -6886,11 +7498,21 @@ msgid "Dataset"
 msgstr "தரவுத்தொகுப்பு"
 
 #, python-format
+msgid ""
+"Dataset \"%(name)s\" already exists in Recently Archived. Restore it to "
+"use the existing dataset, or delete it permanently before creating a new "
+"dataset with the same name."
+msgstr ""
+
+#, python-format
 msgid "Dataset %(table)s already exists"
 msgstr "%(table)s என்ற தரவுத்தொகுப்பு ஏற்கனவே உள்ளது"
 
 msgid "Dataset Name"
 msgstr "தரவுத்தொகுப்பு பெயர்"
+
+msgid "Dataset already exists."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, ru, sl, zh]
@@ -6935,6 +7557,21 @@ msgstr "தரவுத்தொகுப்பு இல்லை"
 msgid "Dataset is required"
 msgstr "தரவுத்தொகுப்பு தேவை"
 
+msgid "Dataset limits will be removed when you save."
+msgstr ""
+
+#, python-format
+msgid "Dataset maximum look-back must be %(limit)s or less."
+msgstr ""
+
+#, python-format
+msgid "Dataset maximum look-forward must be %(limit)s or less."
+msgstr ""
+
+#, python-format
+msgid "Dataset maximum span must be %(limit)s or less."
+msgstr ""
+
 msgid "Dataset metric delete failed."
 msgstr "தரவுத்தொகுப்பு அளவீட்டை நீக்க முடியவில்லை."
 
@@ -6946,6 +7583,9 @@ msgstr "தரவுத்தொகுப்பு பெயர்"
 
 msgid "Dataset parameters are invalid."
 msgstr "தரவுத்தொகுப்பு அளவுருக்கள் செல்லாதவை."
+
+msgid "Dataset registration results"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -6960,6 +7600,9 @@ msgstr "தரவுத்தொகுப்பின் பெயர் '%s' �
 #, python-format
 msgid "Dataset schema is invalid, caused by: %(error)s"
 msgstr "தரவுத்தொகுப்பு ஸ்கீமா செல்லாது, காரணம்: %(error)s"
+
+msgid "Dataset time range limits could not be saved."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -6989,6 +7632,9 @@ msgstr "தரவுத்தொகுப்புகளை நீக்க ம�
 msgid "Datasets do not contain a temporal column"
 msgstr "தரவுத்தொகுப்புகளில் கால நெடுவரிசை இல்லை"
 
+msgid "Datasets with stricter limits"
+msgstr ""
+
 msgid "Datasource"
 msgstr "தரவு மூலம் (Datasource)"
 
@@ -7017,6 +7663,13 @@ msgstr "தரவு மூலம் (Datasource)"
 
 msgid "Date Time Format"
 msgstr "தேதி நேர வடிவம்"
+
+msgid "Date arithmetic out of range"
+msgstr ""
+
+#, python-format
+msgid "Date arithmetic out of range: %(phrase)s"
+msgstr ""
 
 msgid "Date format"
 msgstr "தேதி வடிவம்"
@@ -7061,6 +7714,10 @@ msgstr ""
 
 msgid "Decimal character"
 msgstr "தசம எழுத்து"
+
+#, python-format
+msgid "Decimal degrees, %s to %s"
+msgstr ""
 
 msgid "Deck.gl Layer Visibility"
 msgstr "Deck.gl அடுக்கின் தெரிவுநிலை"
@@ -7579,17 +8236,6 @@ msgstr ""
 "போகலாம்."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid ""
-"Deleting this semantic layer also permanently deletes any semantic views "
-"it contains. This cannot be undone. The affected views could not be "
-"listed."
-msgstr ""
-"இந்தச் சொற்பொருள் அடுக்கை நீக்குவது, அதில் உள்ள அனைத்துச் சொற்பொருள் "
-"காட்சிகளையும் நிரந்தரமாக நீக்கும். இதை மீளமைக்க முடியாது. பாதிக்கப்படும் "
-"காட்சிகளைப் பட்டியலிட முடியவில்லை."
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid ""
 "Deletion is blocked by %s dependent assets (%s archived). Remove or "
@@ -7626,6 +8272,9 @@ msgstr "விநியோக முறை"
 msgid "Density"
 msgstr "அடர்த்தி (Density)"
 
+msgid "Density requires numeric values"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Dependencies"
@@ -7660,6 +8309,12 @@ msgid "Deselect all"
 msgstr "அனைத்தையும் தேர்வு நீக்கு"
 
 msgid "Deselect the items you cannot modify and try again."
+msgstr ""
+
+msgid "Deselected series"
+msgstr ""
+
+msgid "Deselected series opacity"
 msgstr ""
 
 msgid "Design with"
@@ -7785,6 +8440,13 @@ msgstr ""
 "தரமான மதிப்புகளைக் கொண்டுள்ளன. உங்கள் தரவை வகைப்படுத்தவும் விவரங்களை "
 "வெளிப்படுத்தவும் இதைப் பயன்படுத்தவும்."
 
+#, python-format
+msgid ""
+"Dimensions not in this semantic view: %(names)s. They may have been "
+"removed or renamed in the semantic layer. Select available dimensions or "
+"remove them."
+msgstr ""
+
 msgid "Directional"
 msgstr "திசைசார்ந்த (Directional)"
 
@@ -7814,6 +8476,13 @@ msgstr "இந்தத் தரவுத்தளத்திற்கான �
 
 msgid "Discard"
 msgstr "கைவிடு (Discard)"
+
+#, python-format
+msgid "Discard %s change(s)?"
+msgstr ""
+
+msgid "Discard changes?"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -7950,6 +8619,9 @@ msgstr "இதன் வழியே விநியோகி (Distribute across
 msgid "Distribution"
 msgstr "பரவல் (Distribution)"
 
+msgid "Distribution style"
+msgstr ""
+
 msgid "Divider"
 msgstr "பிரிப்பான் (Divider)"
 
@@ -8003,6 +8675,9 @@ msgstr "படமாகப் பதிவிறக்கு"
 msgid "Download is on the way"
 msgstr "பதிவிறக்கம் தயாராகி வருகிறது"
 
+msgid "Download reason"
+msgstr ""
+
 msgid "Download to CSV"
 msgstr "CSV ஆகப் பதிவிறக்கு"
 
@@ -8021,15 +8696,6 @@ msgid "Draft"
 msgstr "வரைவு (Draft)"
 
 msgid "Draft dashboard access"
-msgstr ""
-
-msgid "Draft discarded"
-msgstr ""
-
-msgid "Draft published"
-msgstr ""
-
-msgid "Draft. Only you can see these changes."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -8081,6 +8747,19 @@ msgstr "சிறிய y-அச்சு அடையாளங்களுக�
 #, fuzzy
 msgid "Draw split lines for the main value axis ticks."
 msgstr "முதன்மை மதிப்பு அச்சின் குறியீடுகளுக்கு பிரிப்புக் கோடுகளை வரை."
+
+msgid "Draw the line through missing values instead of leaving a gap"
+msgstr ""
+
+msgid ""
+"Draws a narrow box plot inside each violin to mark the median and "
+"quartiles."
+msgstr ""
+
+msgid ""
+"Draws vector tiles (MVT) fetched directly from a tile server. Only the "
+"tiles visible on screen are loaded."
+msgstr ""
 
 msgid "Drill by"
 msgstr "டிரில் பை (Drill by)"
@@ -8200,10 +8879,18 @@ msgstr ""
 "(வினாடிகளில்)."
 
 msgid ""
-"Duration (in seconds) of the caching timeout for this chart. Set to -1 to"
-" bypass the cache. Note this defaults to the dataset's timeout if "
-"undefined."
-msgstr "இந்தச் சார்ட்டிற்கான கேச்சிங் காலாவதி நேரம் (வினாடிகளில்)."
+"Duration (in seconds) of the caching timeout for charts of this dataset. "
+"A timeout of 0 indicates that the cache never expires, and -1 bypasses "
+"the cache. Note this defaults to the database's timeout, then the global "
+"timeout if undefined."
+msgstr ""
+
+msgid ""
+"Duration (in seconds) of the caching timeout for this chart. A timeout of"
+" 0 indicates that the cache never expires, and -1 bypasses the cache. "
+"Note this defaults to the dataset's timeout, then the database's timeout,"
+" then the global timeout if undefined."
+msgstr ""
 
 msgid ""
 "Duration (in seconds) of the metadata caching timeout for schemas of this"
@@ -8286,12 +8973,6 @@ msgstr ""
 msgid "ERROR"
 msgstr "பிழை"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
-# ja, pt, pt_BR, sl, zh]
-#, fuzzy, python-format
-msgid "ERROR: %s"
-msgstr "பிழை: %s"
-
 msgid "Each level needs an id_column"
 msgstr ""
 
@@ -8299,6 +8980,12 @@ msgstr ""
 #, fuzzy
 msgid "Each metric's own"
 msgstr "ஒவ்வொரு அளவீட்டின் சொந்த"
+
+msgid "Earliest start"
+msgstr ""
+
+msgid "Earliest start from now."
+msgstr ""
 
 msgid "Edge length"
 msgstr "விளிம்பு நீளம் (Edge length)"
@@ -8367,9 +9054,6 @@ msgstr "சிறுகுறிப்பு அடுக்கைத் தி�
 msgid "Edit annotation layer properties"
 msgstr "சிறுகுறிப்பு அடுக்கு பண்புகளைத் திருத்து"
 
-msgid "Edit canvas"
-msgstr ""
-
 msgid "Edit chart"
 msgstr "சார்ட்டைத் திருத்து"
 
@@ -8392,6 +9076,9 @@ msgstr "ஃபார்மேட்டரைத் (formatter) திருத�
 msgid "Edit group"
 msgstr "குழுவைத் திருத்து"
 
+msgid "Edit in dashboard properties"
+msgstr ""
+
 msgid "Edit properties"
 msgstr "பண்புகளைத் திருத்து"
 
@@ -8404,6 +9091,9 @@ msgstr "அறிக்கையைத் திருத்து"
 
 msgid "Edit role"
 msgstr "பதவியைத் திருத்து"
+
+msgid "Edit semantic layer"
+msgstr ""
 
 msgid "Edit tag"
 msgstr "டேக்-ஐத் திருத்து"
@@ -8443,8 +9133,14 @@ msgstr[1] ""
 msgid "Edited widget content"
 msgstr ""
 
+msgid "Editing"
+msgstr ""
+
 msgid "Editing 1 filter:"
 msgstr "1 வடிகட்டியைத் திருத்துகிறது:"
+
+msgid "Editing could not be started."
+msgstr ""
 
 #, fuzzy
 msgid "Editor"
@@ -8453,6 +9149,11 @@ msgstr "திருத்து"
 #, fuzzy
 msgid "Editors"
 msgstr "திருத்து"
+
+msgid ""
+"Editors is a list of subjects who can alter the canvas. Searchable by "
+"name."
+msgstr ""
 
 #, fuzzy
 msgid "Editors is a list of subjects who can alter the dashboard."
@@ -8463,6 +9164,9 @@ msgid ""
 "Editors is a list of subjects who can alter the dashboard. Searchable by "
 "name."
 msgstr "உரிமையாளர்கள் பட்டியல்."
+
+msgid "Effective"
+msgstr ""
 
 msgid "Either the database is spelled incorrectly or does not exist."
 msgstr "தரவுத்தளப் பெயர் தவறாக இருக்கலாம் அல்லது அது இல்லை."
@@ -8638,6 +9342,9 @@ msgstr "ஸ்கீமாக்களில் வரிசை விரிவ�
 msgid "Enable server side pagination of results (experimental feature)"
 msgstr "முடிவுகளின் சர்வர்-சைடு பக்கமாக்கலை இயக்கு (சோதனை அம்சம்)"
 
+msgid "Enable the Highlight button in the legend."
+msgstr ""
+
 msgid "Enables rendering of icons for GeoJSON points"
 msgstr "GeoJSON புள்ளிகளுக்கான ஐகான்களை உருவாக்குவதை அனுமதிக்கிறது"
 
@@ -8650,10 +9357,6 @@ msgid "Encrypted extra field must be a mapping from string keys to values."
 msgstr ""
 "மறைகுறியாக்கப்பட்ட கூடுதல் புலம் என்பது சரம் விசைகளிலிருந்து "
 "மதிப்புகளுக்கான இணைவாக இருக்க வேண்டும்."
-
-#, fuzzy
-msgid "Encrypted extra fields"
-msgstr "பகிரப்பட்ட வினவல் புலங்கள்"
 
 msgid "End"
 msgstr "முடிவு"
@@ -8673,6 +9376,10 @@ msgstr "முடிவு நேரம்"
 msgid "End angle"
 msgstr "முடிவு கோணம்"
 
+#, python-format
+msgid "End can't be later than %(date)s."
+msgstr ""
+
 msgid "End date"
 msgstr "முடிவு தேதி"
 
@@ -8681,6 +9388,9 @@ msgstr "நேர வரம்பிலிருந்து முடிவு 
 
 msgid "End date must be after start date"
 msgstr "முடிவு தேதி, தொடக்க தேதிக்கு பிந்தையதாக இருக்க வேண்டும்"
+
+msgid "End is required on this dashboard"
+msgstr ""
 
 msgid "Ends With"
 msgstr "இதில் முடியும்"
@@ -8726,13 +9436,36 @@ msgstr "புதிய கடவுச்சொல்லை உள்ளிட�
 msgid "Enter a part of the object name"
 msgstr "பொருளின் பெயரின் ஒரு பகுதியை உள்ளிடவும்"
 
+msgid "Enter a title template."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Enter a value transform before validating against data."
 msgstr "தரவுக்கு எதிராகச் சரிபார்க்கும் முன் ஒரு மதிப்பு மாற்றத்தை உள்ளிடவும்."
 
+#, python-format
+msgid "Enter a whole number from %(low)s to %(high)s."
+msgstr ""
+
 msgid "Enter alert name"
 msgstr "எச்சரிக்கை பெயரை உள்ளிடவும்"
+
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
+msgstr ""
+
+msgid ""
+"Enter decimal degrees (for example 40.7128), not degrees, minutes and "
+"seconds. Latitude ranges from -90 to 90."
+msgstr ""
+
+msgid ""
+"Enter decimal degrees (for example 40.7128), not degrees, minutes and "
+"seconds. Longitude ranges from -180 to 180."
+msgstr ""
 
 msgid "Enter duration in seconds"
 msgstr "கால அளவை விநாடிகளில் உள்ளிடவும்"
@@ -8760,6 +9493,9 @@ msgstr "அறிக்கை பெயரை உள்ளிடவும்"
 #, fuzzy
 msgid "Enter stored epoch partition keys, not timestamps"
 msgstr "நேரமுத்திரைகளை அல்ல, சேமிக்கப்பட்ட epoch பகிர்வு விசைகளை உள்ளிடவும்"
+
+msgid "Enter the database passwords to import them."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -8789,9 +9525,6 @@ msgid ""
 "the user's default role."
 msgstr ""
 
-msgid "Enter the unique project id for your database."
-msgstr "உங்கள் தரவுத்தளத்திற்கான தனித்துவமான திட்ட ஐடியை (project id) உள்ளிடவும்."
-
 msgid "Enter the user's email"
 msgstr "பயனரின் மின்னஞ்சலை உள்ளிடவும்"
 
@@ -8807,6 +9540,9 @@ msgstr "பயனரின் கடவுச்சொல்லை உள்ள�
 msgid "Enter the user's username"
 msgstr "பயனரின் பயனர் பெயரை உள்ளிடவும்"
 
+msgid "Enter the values that were masked on export to import this database."
+msgstr ""
+
 msgid "Enter theme name"
 msgstr "தீம் பெயரை உள்ளிடவும்"
 
@@ -8814,6 +9550,14 @@ msgstr "தீம் பெயரை உள்ளிடவும்"
 #, fuzzy
 msgid "Enter values"
 msgstr "மதிப்புகளை உள்ளிடவும்"
+
+#, python-format
+msgid "Enter your %(dbModelName)s database connection details"
+msgstr ""
+
+#, python-format
+msgid "Enter your %(provider)s connection details"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -8889,6 +9633,12 @@ msgstr "சார்ட்டுகளைப் பெறுவதில் ப�
 #, fuzzy
 msgid "Error handling"
 msgstr "பிழை கையாளுதல்"
+
+msgid "Error importing dashboard"
+msgstr ""
+
+msgid "Error importing dataset"
+msgstr ""
 
 msgid "Error importing theme."
 msgstr "தீமை இறக்குமதி செய்வதில் பிழை."
@@ -8998,6 +9748,9 @@ msgstr "தேர்ந்தெடுக்கப்பட்ட வினவ�
 msgid "Estimate the cost before running a query"
 msgstr "வினவலை இயக்குவதற்கு முன் அதன் செலவை மதிப்பிடவும்"
 
+msgid "Estimated output rows"
+msgstr ""
+
 msgid "Event"
 msgstr "நிகழ்வு"
 
@@ -9028,6 +9781,9 @@ msgid "Example export does not support charts or filters using semantic views."
 msgstr ""
 "எடுத்துக்காட்டு ஏற்றுமதி சொற்பொருள் காட்சிகளைப் பயன்படுத்தும் "
 "விளக்கப்படங்கள் அல்லது வடிப்பான்களை ஆதரிக்காது."
+
+msgid "Example: {{chart_title}} - {{country}}"
+msgstr ""
 
 msgid "Examples"
 msgstr "உதாரணங்கள்"
@@ -9190,6 +9946,9 @@ msgstr ""
 "தெளிவற்ற மதிப்புகள் வெற்றுப் பகுதிகளைக் காட்டுவதற்குப் பதிலாகத் "
 "தோல்வியடையும்."
 
+msgid "Explicit grain required"
+msgstr ""
+
 msgid "Explore"
 msgstr "ஆராய் (Explore)"
 
@@ -9230,6 +9989,13 @@ msgstr "PDF ஆக ஏற்றுமதி செய்"
 
 msgid "Export cancelled"
 msgstr "ஏற்றுமதி ரத்து செய்யப்பட்டது"
+
+msgid ""
+"Export cannot re-execute scripts that modify data or schema, opaque "
+"control-flow blocks on any engine, or BigQuery statements that cannot be "
+"fully parsed. Export stored results instead; if unavailable, run a "
+"standalone read-only query to export the data."
+msgstr ""
 
 msgid "Export dashboards?"
 msgstr "டேஷ்போர்டுகளை ஏற்றுமதி செய்யவா?"
@@ -9361,6 +10127,10 @@ msgstr "நீட்டிப்புகள் (Extensions)"
 msgid "Extensions are not enabled on this server"
 msgstr "இந்தச் சேவையகத்தில் நீட்சிகள் இயக்கப்படவில்லை"
 
+#, python-format
+msgid "Extensions failed to load: %s"
+msgstr ""
+
 msgid "Extent"
 msgstr "அளவு (Extent)"
 
@@ -9396,6 +10166,9 @@ msgid "Extra field must be a mapping from string keys to values."
 msgstr ""
 "கூடுதல் புலம் என்பது சரம் விசைகளிலிருந்து மதிப்புகளுக்கான வரைபடமாக இருக்க"
 " வேண்டும்."
+
+msgid "Extra must be a JSON object to keep the time range limits."
+msgstr ""
 
 msgid "Extra parameters for use in jinja templated queries"
 msgstr "Jinja டெம்ப்ளேட் வினவல்களில் பயன்படுத்த கூடுதல் அளவுருக்கள்"
@@ -9739,6 +10512,12 @@ msgstr ""
 "இந்த உலாவியில் கோப்பு கையாளுதல் ஆதரிக்கப்படவில்லை. தயவுசெய்து Chrome "
 "அல்லது Edge போன்ற நவீன உலாவியைப் பயன்படுத்தவும்."
 
+msgid "File name"
+msgstr ""
+
+msgid "File name (optional)"
+msgstr ""
+
 msgid "File settings"
 msgstr "கோப்பு அமைப்புகள்"
 
@@ -9820,6 +10599,9 @@ msgstr ""
 
 msgid "Filter has default value"
 msgstr "வடிகட்டி இயல்புநிலை மதிப்பைக் கொண்டுள்ளது"
+
+msgid "Filter has default value (required while time range limits are on)"
+msgstr ""
 
 msgid "Filter menu"
 msgstr "வடிகட்டி மெனு"
@@ -10067,11 +10849,9 @@ msgid "Font size for the smallest value in the list"
 msgstr "பட்டியலில் உள்ள மிகச்சிறிய மதிப்பிற்கான எழுத்து அளவு"
 
 msgid ""
-"For Bigquery, Presto, Postgres and Oracle, shows a button to compute cost"
-" before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
+"shows a button to compute cost before running a query."
 msgstr ""
-"Bigquery, Presto மற்றும் Postgres மற்றும் Oracle ஆகியவற்றுக்கு, வினவலை "
-"இயக்குவதற்கு முன் செலவைக் கணக்கிட ஒரு பொத்தானைக் காட்டும்."
 
 msgid ""
 "For Trino, describe full schemas of nested ROW types, expanding them with"
@@ -10265,6 +11045,9 @@ msgstr "வெள்ளிக்கிழமை"
 msgid "From date cannot be larger than to date"
 msgstr "தொடங்கும் தேதி, முடியும் தேதியை விட அதிகமாக இருக்கக்கூடாது"
 
+msgid "From now to the end of the current hour"
+msgstr ""
+
 msgid "Full name"
 msgstr "முழு பெயர்"
 
@@ -10352,6 +11135,9 @@ msgstr "விடுமுறைக்கான குறிப்பிட்�
 msgid "Give access to multiple catalogs in a single database connection."
 msgstr "ஒரே தரவுத்தள இணைப்பில் பல கேட்டலாக்குகளுக்கான அணுகலை வழங்கவும்."
 
+msgid "Global"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -10381,12 +11167,11 @@ msgstr "தங்கம் (Gold)"
 msgid "Google Sheet Name and URL"
 msgstr "Google Sheet பெயர் மற்றும் URL"
 
+msgid "Got it"
+msgstr ""
+
 msgid "Grace period"
 msgstr "கருணை காலம் (Grace period)"
-
-#, fuzzy
-msgid "Grain"
-msgstr "நேர நுணுக்கம்"
 
 msgid "Graph Chart"
 msgstr "வரைபட சார்ட் (Graph Chart)"
@@ -10460,6 +11245,11 @@ msgid ""
 "metric."
 msgstr ""
 
+msgid ""
+"Group remaining as \"Others\" is not supported on this semantic view. "
+"Turn it off to continue."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Groupable columns"
@@ -10501,6 +11291,9 @@ msgid "HTTP Path"
 msgstr "HTTP பாதை"
 
 msgid "HTTPS will be used to connect to the Druid SQL endpoint."
+msgstr ""
+
+msgid "HTTPS will be used to connect to the Trino coordinator."
 msgstr ""
 
 #. do-not-translate
@@ -10587,6 +11380,14 @@ msgstr "உயர் விலை"
 
 msgid "Highest value for each period."
 msgstr "ஒவ்வொரு காலகட்டத்திற்கும் உயர் மதிப்பு."
+
+msgid ""
+"Highest zoom level the tile server has tiles for. When zoomed in further,"
+" these tiles are enlarged instead of fetching new ones."
+msgstr ""
+
+msgid "Highlight"
+msgstr ""
 
 msgid "Histogram"
 msgstr "ஹிஸ்டோகிராம் (Histogram)"
@@ -10684,7 +11485,20 @@ msgstr ""
 msgid "Huge"
 msgstr "மிகப்பெரியது"
 
+msgid "ID"
+msgstr ""
+
 msgid "ID column"
+msgstr ""
+
+#, python-format
+msgid "ID: %s"
+msgstr ""
+
+msgid "IP addresses"
+msgstr ""
+
+msgid "IP addresses to allow"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -10800,6 +11614,9 @@ msgstr "வெற்று (null) இடங்களைப் புறக்க
 msgid "Ignore time"
 msgstr "நேரத்தைப் புறக்கணிக்கவும்"
 
+msgid "Ignore unrecognized fields and import the rest"
+msgstr ""
+
 msgid "Image (PNG) embedded in email"
 msgstr "மின்னஞ்சலில் இணைக்கப்பட்ட படம் (PNG)"
 
@@ -10821,6 +11638,9 @@ msgstr "இறக்குமதி"
 #, python-format
 msgid "Import %s"
 msgstr "%s ஐ இறக்குமதி செய்"
+
+msgid "Import CSS templates"
+msgstr ""
 
 msgid "Import Error"
 msgstr "இறக்குமதி பிழை"
@@ -10864,6 +11684,18 @@ msgstr "தீம்களை இறக்குமதி செய்"
 #, fuzzy
 msgid "Imported"
 msgstr "இறக்குமதி செய்யப்பட்டது"
+
+#, python-format
+msgid "Imported %(num)d CSS template"
+msgid_plural "Imported %(num)d CSS templates"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid ""
+"Imported, but skipped fields not recognized by this version of Superset: "
+"%s"
+msgstr ""
 
 msgid "In"
 msgstr "இதில்"
@@ -10977,6 +11809,9 @@ msgstr "அடுக்கு (Layer) URL ஐச் செருகவும்"
 
 msgid "Insert Layer title"
 msgstr "அடுக்கு தலைப்பைச் செருகவும்"
+
+msgid "Insert token"
+msgstr ""
 
 msgid "Inside"
 msgstr "உள்ளே"
@@ -11153,6 +11988,9 @@ msgstr "தவறான ஒட்டுமொத்த இயக்கி (cumul
 msgid "Invalid currency code in saved metrics"
 msgstr "சேமிக்கப்பட்ட அளவீடுகளில் தவறான நாணயக் குறியீடு உள்ளது"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -11205,6 +12043,10 @@ msgstr "தவறான தீர்க்கரேகை/அட்சரேக�
 #, python-format
 msgid "Invalid metric object: %(metric)s"
 msgstr "தவறான அளவீட்டு பொருள்: %(metric)s"
+
+#, python-format
+msgid "Invalid metric or column: %(error)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -11261,6 +12103,12 @@ msgstr "தவறான தாவல் ஐடிகள்: %(tab_ids)s"
 #, fuzzy, python-format
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "%(column)s நெடுவரிசைக்கான செல்லாத கால அடிப்படையிலான வடிகட்டி மதிப்பு"
+
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -11343,9 +12191,6 @@ msgstr "சிக்கல் 1000 - தரவுத்தொகுப்பு 
 msgid "Issue 1001 - The database is under an unusual load."
 msgstr "சிக்கல் 1001 - தரவுத்தளம் வழக்கத்திற்கு மாறான சுமையில் உள்ளது."
 
-msgid "It was published, discarded or expired, or it belongs to someone else."
-msgstr ""
-
 msgid ""
 "It won't be removed even if empty. It won't be shown in chart editing "
 "view if empty."
@@ -11416,6 +12261,9 @@ msgstr ""
 "பகிர்வு மதிப்பு மாற்றத்தில் Jinja டெம்ப்ளேட்டிங் ஆதரிக்கப்படவில்லை. இந்த "
 "மாற்றம் விளக்கப்பட வினவலில் இருந்து வேறுபட்ட சூழலிலும் வேறுபட்ட "
 "நேரத்திலும் மதிப்பிடப்படுகிறது, எனவே டெம்ப்ளேட் அதே வழியில் வழங்கப்படாது."
+
+msgid "Join"
+msgstr ""
 
 msgid "July"
 msgstr "ஜூலை"
@@ -11545,6 +12393,10 @@ msgstr "பெரியது"
 msgid "Last"
 msgstr "கடைசி"
 
+#, python-format
+msgid "Last %(duration)s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "Last 30 days"
@@ -11619,6 +12471,12 @@ msgstr "கடந்த ஆண்டு"
 msgid "Lat"
 msgstr "அட்ச"
 
+msgid "Latest end"
+msgstr ""
+
+msgid "Latest end from now."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Latest save"
@@ -11642,6 +12500,9 @@ msgstr "அடுக்கு URL"
 msgid "Layer configuration"
 msgstr "அடுக்கு உள்ளமைவு"
 
+msgid "Layer style"
+msgstr ""
+
 msgid "Layer title"
 msgstr "அடுக்கு தலைப்பு"
 
@@ -11662,6 +12523,9 @@ msgstr "வரைபடத்தின் அமைப்பு வகை"
 
 msgid "Layout type of tree"
 msgstr "மரத்தின் (tree) அமைப்பு வகை"
+
+msgid "Learn how to connect a database driver"
+msgstr ""
 
 msgid "Least recently modified"
 msgstr "மிகக் குறைவாக மாற்றப்பட்டது"
@@ -11858,10 +12722,28 @@ msgstr "போன்றது (எழுத்து வடிவம் உண�
 msgid "Limit"
 msgstr "வரம்பு (Limit)"
 
+msgid "Limit how wide a time range any chart on this dashboard can query"
+msgstr ""
+
+#, python-format
+msgid "Limit on this dashboard: %(limits)s"
+msgstr ""
+
+#, python-format
+msgid "Limit on this dashboard: %(limits)s."
+msgstr ""
+
+#, python-format
+msgid "Limit on this dataset: %(limits)s."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Limit recipients to users"
 msgstr "பெறுநர்களை பயனர்களுக்கு மட்டுப்படுத்து"
+
+msgid "Limit time ranges on all dashboards"
+msgstr ""
 
 msgid "Limit type"
 msgstr "வரம்பு வகை"
@@ -11878,19 +12760,17 @@ msgstr ""
 "ஏற்கனவே இல்லாத அனுமதிகளை ஒருபோதும் வழங்காது. முந்தைய RBAC-மட்டும் "
 "நடத்தைக்கு காலியாக விடவும்."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid ""
-"Limits the number of cells that get retrieved. Not applied when non-"
-"additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles) are "
-"present, since totals and subtotals are then computed via a database "
-"rollup query that must see every row to stay correct."
+"Limits of a day or longer count whole calendar days, from midnight in the"
+" server's time zone."
 msgstr ""
-"மீட்டெடுக்கப்படும் கலங்களின் எண்ணிக்கையை வரம்பிடுகிறது. கூட்டாத அளவீடுகள்"
-" (எ.கா. விகிதங்கள், COUNT_DISTINCT, AVG, சதமானங்கள்) இருக்கும்போது இது "
-"பயன்படுத்தப்படாது, ஏனெனில் மொத்தங்களும் துணை மொத்தங்களும் தரவுத்தள "
-"ரோல்அப் வினவல் மூலம் கணக்கிடப்படுகின்றன; சரியாக இருக்க அது ஒவ்வொரு "
-"வரிசையையும் பார்க்க வேண்டும்."
+
+msgid ""
+"Limits the number of cells that get retrieved. With non-additive metrics "
+"(e.g. ratios, COUNT_DISTINCT, AVG, percentiles), totals and subtotals are"
+" computed via a database rollup query over the groups kept by this limit,"
+" so they reflect those groups rather than the whole dataset."
+msgstr ""
 
 msgid "Limits the number of rows that get displayed."
 msgstr "காட்டப்படும் வரிசைகளின் எண்ணிக்கையைக் கட்டுப்படுத்துகிறது."
@@ -11976,6 +12856,17 @@ msgid "Linked to %(parent)s by"
 msgstr ""
 
 msgid "Linked to parent by"
+msgstr ""
+
+#, python-format
+msgid ""
+"Linking dataset %(table_name)s to row level security rules %(rule_names)s"
+" requires can_write on Row Level Security. Ask a user who can manage row "
+"level security rules to run this import."
+msgstr ""
+
+#, python-format
+msgid "Links to this tab use ?active_tabs=%s"
 msgstr ""
 
 msgid "List"
@@ -12147,6 +13038,17 @@ msgstr "தீர்க்கரேகை"
 msgid "Long dashed"
 msgstr "நீண்ட இடைவெளிக் கோடு"
 
+#, python-format
+msgid "Longer than %(limit)s"
+msgstr ""
+
+#, python-format
+msgid "Longer than this dashboard allows (%(limit)s)"
+msgstr ""
+
+msgid "Longest range"
+msgstr ""
+
 msgid "Longitude"
 msgstr "தீர்க்கரேகை (Longitude)"
 
@@ -12161,6 +13063,9 @@ msgstr "தீர்க்கரேகை மற்றும் அட்சர�
 
 msgid "Longitude of default viewport"
 msgstr "இயல்புநிலை வியூபோர்ட்டின் தீர்க்கரேகை"
+
+msgid "Look-back and look-forward can't both be 0: no time range would fit."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -12195,6 +13100,9 @@ msgstr "குறைந்த வரம்பு மேல் வரம்பை
 
 msgid "Lowest value for each period."
 msgstr "ஒவ்வொரு காலகட்டத்திற்கும் தாழ் மதிப்பு."
+
+msgid "Lowest zoom level the tile server has tiles for."
+msgstr ""
 
 msgid "MAR"
 msgstr "மார்ச்"
@@ -12268,9 +13176,6 @@ msgstr ""
 "நோக்கம், விளக்கங்கள் மற்றும் வரம்புகளை அமைக்க வடிப்பான்களையும் "
 "தனிப்பயனாக்கங்களையும் நிர்வகிக்கவும். சிறந்த டாஷ்போர்டு நுண்ணறிவுகளுக்கு "
 "புதிய கூறுகளை உருவாக்கவும்."
-
-msgid "Manage your databases"
-msgstr "உங்கள் தரவுத்தளங்களை நிர்வகிக்கவும்"
 
 msgid "Mandatory"
 msgstr "கட்டாயமானது"
@@ -12457,6 +13362,9 @@ msgstr ""
 msgid "Max value"
 msgstr "அதிகபட்ச மதிப்பு"
 
+msgid "Max zoom"
+msgstr ""
+
 msgid "Max. features"
 msgstr "அதிகபட்ச அம்சங்கள்"
 
@@ -12486,6 +13394,12 @@ msgstr "அதிகபட்ச புள்ளி அளவு"
 msgid "Maximum folder nesting depth reached"
 msgstr "அதிகபட்ச கோப்புறை அடுக்கு ஆழம் எட்டப்பட்டது"
 
+msgid "Maximum look-back"
+msgstr ""
+
+msgid "Maximum look-forward"
+msgstr ""
+
 msgid "Maximum number of features to fetch from service"
 msgstr "சேவையிலிருந்து பெற வேண்டிய அதிகபட்ச அம்சங்களின் எண்ணிக்கை"
 
@@ -12498,6 +13412,9 @@ msgid ""
 "Maximum radius size of the circle, in pixels. As the zoom level changes, "
 "this insures that the circle respects this maximum radius."
 msgstr "வட்டத்தின் அதிகபட்ச ஆரம் (பிக்சல்களில்)."
+
+msgid "Maximum span"
+msgstr ""
 
 msgid "Maximum value"
 msgstr "அதிகபட்ச மதிப்பு"
@@ -12520,6 +13437,9 @@ msgstr "பாதையின் அதிகபட்ச அகலம், ப�
 
 msgid "May"
 msgstr "மே"
+
+msgid "May be affected:"
+msgstr ""
 
 msgid "Mean of values over specified period"
 msgstr "குறிப்பிட்ட காலத்தில் மதிப்புகளின் சராசரி"
@@ -12595,6 +13515,10 @@ msgstr "காட்டப்படும் மதிப்பைக் கண�
 
 msgid "Metric"
 msgstr "அளவீடு (Metric)"
+
+#, python-format
+msgid "Metric \"%s\" (%s)"
+msgstr ""
 
 #, python-format
 msgid "Metric '%(metric)s' does not exist"
@@ -12709,6 +13633,13 @@ msgstr ""
 msgid "Metrics folder can only contain metric items"
 msgstr "அளவீடுகள் கோப்புறையில் அளவீட்டு உருப்படிகள் மட்டுமே இருக்க முடியும்"
 
+#, python-format
+msgid ""
+"Metrics not in this semantic view: %(names)s. They may have been removed "
+"or renamed in the semantic layer. Select available metrics or remove "
+"them."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, ru, sl, sr, sr_Latn, zh]
 #, fuzzy
@@ -12772,6 +13703,9 @@ msgid "Min value should be smaller or equal to max value"
 msgstr ""
 "குறைந்தபட்ச மதிப்பு அதிகபட்ச மதிப்பிற்கு குறைவாகவோ அல்லது சமமாகவோ இருக்க "
 "வேண்டும்"
+
+msgid "Min zoom"
+msgstr ""
 
 msgid "Min/max (no outliers)"
 msgstr "குறைந்தபட்சம்/அதிகபட்சம் (வெளிப்புறங்கள் இன்றி)"
@@ -12878,6 +13812,10 @@ msgstr "URL அளவுருக்கள் இல்லை"
 
 msgid "Missing URL parameters"
 msgstr "URL அளவுருக்கள் இல்லை"
+
+#, python-format
+msgid "Missing time range limits key(s): %(keys)s"
+msgstr ""
 
 msgid "Mixed Chart"
 msgstr "கலப்பு சார்ட் (Mixed Chart)"
@@ -13039,6 +13977,13 @@ msgstr "பெருக்கி (Multiplier)"
 msgid "Multiplier for hexagon elevation"
 msgstr ""
 
+#, python-format
+msgid ""
+"Multiplies the automatically chosen kernel bandwidth. Higher values give "
+"a smoother curve; lower values follow the data more closely. Must be "
+"between %s and %s."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, ro, ru, sl, sr, sr_Latn, zh]
 #, fuzzy
@@ -13099,6 +14044,9 @@ msgstr "பெயர்"
 msgid "Name a group of items at this level."
 msgstr ""
 
+msgid "Name cannot consist of whitespace only."
+msgstr ""
+
 msgid "Name is required"
 msgstr "பெயர் தேவை"
 
@@ -13114,9 +14062,10 @@ msgstr "பெற்றோர் நோட் (parent node) ஐடியைக�
 msgid "Name of the id column"
 msgstr "ஐடி நெடுவரிசையின் பெயர்"
 
-#, fuzzy
-msgid "Name of the semantic layer"
-msgstr "ஆதார நோட்களின் பெயர்"
+msgid ""
+"Name of the layer inside each tile to draw. Leave empty to draw every "
+"layer."
+msgstr ""
 
 msgid "Name of the source nodes"
 msgstr "ஆதார நோட்களின் பெயர்"
@@ -13148,17 +14097,27 @@ msgid ""
 " port the instance listens on, or connect with a SQLAlchemy URI instead."
 msgstr ""
 
+msgid "Native"
+msgstr ""
+
+msgid "Native allowed"
+msgstr ""
+
 msgid "Native filter column is required"
 msgstr "இயல்பான வடிகட்டி நெடுவரிசை தேவை"
 
 msgid "Native filter values has no values"
 msgstr "இயல்பான வடிகட்டியில் மதிப்புகள் இல்லை"
 
+msgid "Native grain"
+msgstr ""
+
 msgid "Need help? Learn how to connect your database"
 msgstr "உதவி தேவையா? உங்கள் தரவுத்தளத்தை இணைப்பது எப்படி என்று அறியுங்கள்"
 
-msgid "Need help? Learn more about"
-msgstr "உதவி தேவையா? இதைப் பற்றி மேலும் அறியுங்கள்"
+#, python-format
+msgid "Need help? Read the %(dbModelName)s setup guide"
+msgstr ""
 
 msgid "Network Error"
 msgstr "பிணையப் பிழை (Network Error)"
@@ -13184,12 +14143,6 @@ msgstr "பைட்/விநாடியில் பிணையத் தி
 
 msgid "New"
 msgstr "புதியது"
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
-# it, ja, pt, ru, sl, sr, sr_Latn, zh]
-#, fuzzy
-msgid "New Semantic Layer"
-msgstr "புதிய சொற்பொருள் அடுக்கு"
 
 msgid "New chart"
 msgstr "புதிய சார்ட்"
@@ -13219,6 +14172,10 @@ msgstr "புதிய தாவல் (Ctrl + t)"
 
 msgid "Next"
 msgstr "அடுத்து"
+
+#, python-format
+msgid "Next %(duration)s"
+msgstr ""
 
 msgid "Nightingale"
 msgstr "நைட்டிங்கேல்"
@@ -13362,14 +14319,11 @@ msgstr "தரவு இல்லை"
 msgid "No data in file"
 msgstr "கோப்பில் தரவு இல்லை"
 
-msgid "No databases available"
-msgstr "தரவுத்தளங்கள் எதுவும் இல்லை"
-
-msgid "No databases match your search"
-msgstr "உங்கள் தேடலுக்குப் பொருத்தமான தரவுத்தளங்கள் இல்லை"
-
 msgid "No description available."
 msgstr "விளக்கம் எதுவும் இல்லை."
+
+msgid "No eligible time grains configured"
+msgstr ""
 
 msgid "No ending is available for this secret."
 msgstr ""
@@ -13394,6 +14348,9 @@ msgstr ""
 
 msgid "No filter is selected."
 msgstr "வடிகட்டி எதுவும் தேர்ந்தெடுக்கப்படவில்லை."
+
+msgid "No filter isn't offered while time range limits are on."
+msgstr ""
 
 msgid "No filters"
 msgstr "வடிகட்டிகள் இல்லை"
@@ -13431,6 +14388,9 @@ msgstr "இதுவரை வரலாறு இல்லை"
 msgid "No items"
 msgstr "உருப்படிகள் இல்லை"
 
+msgid "No limit"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "No mapping"
@@ -13446,10 +14406,18 @@ msgstr "பொருத்தமான முடிவுகள் எதுவ�
 msgid "No multilayer deck.gl charts are currently added to this dashboard."
 msgstr "இந்த டேஷ்போர்டில் தற்போது வடிகட்டிகள் எதுவும் சேர்க்கப்படவில்லை."
 
+msgid "No native filters affect this chart."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "No partition column is set."
 msgstr "பகிர்வு நெடுவரிசை எதுவும் அமைக்கப்படவில்லை."
+
+msgid ""
+"No past runs with a numeric value yet. The chart appears once the alert "
+"has run a few times."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -13459,8 +14427,14 @@ msgstr "இந்த இயக்கத்திற்கு வழங்கு�
 msgid "No records found"
 msgstr "பதிவுகள் எதுவும் காணப்படவில்லை"
 
+msgid "No response data is available yet."
+msgstr ""
+
 msgid "No results"
 msgstr "முடிவுகள் இல்லை"
+
+msgid "No results for the current filters"
+msgstr ""
 
 msgid "No results found"
 msgstr "முடிவுகள் எதுவும் காணப்படவில்லை"
@@ -13521,16 +14495,11 @@ msgstr ""
 "சொற்பொருள் அடுக்கு அமைப்பைச் சரிபார்க்குமாறு உங்கள் நிர்வாகியிடம் "
 "கேளுங்கள்."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy
 msgid ""
 "No semantic layers are available to you. A semantic layer connects your "
-"data to its business definitions. Create a semantic layer before adding a"
-" semantic view."
+"data to its business definitions. Connect a semantic layer before adding "
+"a semantic view."
 msgstr ""
-"உங்களுக்குக் கிடைக்கும் சொற்பொருள் அடுக்குகள் எதுவும் இல்லை. சொற்பொருள் "
-"அடுக்கு உங்கள் தரவை அதன் வணிக வரையறைகளுடன் இணைக்கிறது. சொற்பொருள் "
-"காட்சியைச் சேர்ப்பதற்கு முன் ஒரு சொற்பொருள் அடுக்கை உருவாக்கவும்."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -13543,7 +14512,14 @@ msgstr ""
 "நிர்வாகியிடம் கேளுங்கள்."
 
 #, python-format
+msgid "No semantic views were archived because alerts or reports depend on %s."
+msgstr ""
+
+#, python-format
 msgid "No semantic views were deleted because other assets depend on %s."
+msgstr ""
+
+msgid "No series available"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -13571,6 +14547,13 @@ msgstr "நேரம் சார்ந்த (temporal) நெடுவரி�
 
 msgid "No time columns"
 msgstr "நேர நெடுவரிசைகள் இல்லை"
+
+#, python-format
+msgid ""
+"No time range fits the limits: the earliest start (%(earliest)s) is not "
+"before the latest end (%(latest)s). Ask an editor or admin to fix the "
+"limits."
+msgstr ""
 
 msgid "No user registrations yet"
 msgstr "இன்னும் பயனர் பதிவுகள் இல்லை"
@@ -13611,6 +14594,11 @@ msgstr ""
 "மதிப்பு உருமாற்றம் எதுவும் அமைக்கப்படவில்லை, எனவே பகிர்வு நெடுவரிசையில் "
 "எந்த வடிப்பானும் பிரதிபலிக்கப்படாது."
 
+msgid ""
+"No viewers are defined, so this is accessible to all users with "
+"appropriate datasource permissions."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "No views provided"
@@ -13633,6 +14621,12 @@ msgstr "ஏதுமில்லை -> அம்பு"
 
 msgid "None -> None"
 msgstr "ஏதுமில்லை -> ஏதுமில்லை"
+
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -13693,6 +14687,9 @@ msgstr ""
 msgid "Not a valid ZIP file"
 msgstr "செல்லுபடியாகும் ZIP கோப்பு அல்ல"
 
+msgid "Not a valid mapping type."
+msgstr ""
+
 msgid "Not added to any dashboard"
 msgstr "எந்த டேஷ்போர்டிலும் சேர்க்கப்படவில்லை"
 
@@ -13708,6 +14705,14 @@ msgid "Not available"
 msgstr "கிடைக்கவில்லை"
 
 msgid "Not available while editing. Save or discard your changes to export."
+msgstr ""
+
+msgid ""
+"Not available with \"Inverse selection\" or \"Select first filter value "
+"by default\"."
+msgstr ""
+
+msgid "Not available yet"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -13861,6 +14866,9 @@ msgstr ""
 msgid "Number of rows to skip at start of file."
 msgstr "கோப்பின் தொடக்கத்தில் தவிர்க்கப்பட வேண்டிய வரிசைகளின் எண்ணிக்கை."
 
+msgid "Number of runs"
+msgstr ""
+
 msgid "Number of split segments on the axis"
 msgstr "அச்சில் உள்ள பிளவுப் பகுதிகளின் எண்ணிக்கை"
 
@@ -13879,6 +14887,9 @@ msgstr "எண்கள் %(min)s மற்றும் %(max)s க்குள
 
 msgid "Numeric column used to calculate the histogram."
 msgstr "ஹிஸ்டோகிராம் கணக்கிடப் பயன்படும் எண் நெடுவரிசை."
+
+msgid "Numeric tile property whose value picks each feature's breakpoint."
+msgstr ""
 
 msgid "Numerical range"
 msgstr "எண் வரம்பு"
@@ -13932,12 +14943,18 @@ msgstr "ஆஃப்லைன் (Offline)"
 msgid "Older history exists but is beyond what can be shown here."
 msgstr "பழைய வரலாறு உள்ளது, ஆனால் அது இங்கே காட்டக்கூடியதற்கு அப்பாற்பட்டது."
 
+msgid "Omitted grain"
+msgstr ""
+
 msgid "On Grace"
 msgstr "சலுகைக் காலத்தில்"
 
 #, fuzzy
 msgid "On dashboards"
 msgstr "டேஷ்போர்டுகளில்"
+
+msgid "On semantic views you can sort only by metrics on the chart."
+msgstr ""
 
 msgid ""
 "One or many columns to group by. High cardinality groupings should "
@@ -14036,6 +15053,11 @@ msgstr ""
 msgid "Only exact match is available for non-string columns."
 msgstr "சரம் அல்லாத நெடுவரிசைகளுக்கு துல்லியமான பொருத்தம் மட்டுமே கிடைக்கும்."
 
+msgid ""
+"Only needed when the server uses a private CA or a self-signed "
+"certificate. Paste the CA_BUNDLE contents."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, ru, sl, sr, sr_Latn, zh]
 #, fuzzy
@@ -14056,6 +15078,12 @@ msgstr "இந்த இணைப்பிற்கு இயல்புநி�
 #, python-format
 msgid "Only the ending of secrets with at least %s characters is shown."
 msgstr ""
+
+#, python-format
+msgid "Only the first %(count)s chart was checked."
+msgid_plural "Only the first %(count)s charts were checked."
+msgstr[0] ""
+msgstr[1] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -14100,8 +15128,14 @@ msgstr "ஏரியா சார்ட்டின் ஒளிப்புக�
 msgid "Opacity of bubbles, 0 means completely transparent, 1 means opaque"
 msgstr "குமிழ்களின் ஒளிப்புகாமை (0 - வெளிப்படையானது, 1 - ஒளிப்புகாதது)"
 
+msgid "Opacity of deselected series."
+msgstr ""
+
 msgid "Opacity, expects values between 0 and 100"
 msgstr "ஒளிப்புகாமை, 0 முதல் 100 வரையிலான மதிப்புகளை எதிர்பார்க்கிறது"
+
+msgid "Open AI assistant"
+msgstr ""
 
 msgid "Open Datasource tab"
 msgstr "தரவு ஆதாரம் (Datasource) தாவலைத் திற"
@@ -14208,8 +15242,19 @@ msgid "Optional if your workgroup sets a result location."
 msgstr ""
 
 msgid ""
+"Optional maximum width in pixels for row header labels. Long labels will "
+"be truncated with an ellipsis and shown in a tooltip on hover."
+msgstr ""
+
+msgid ""
 "Optional metric drawn as a target tick on each row, using that row's own "
 "value, e.g. a per-region quota."
+msgstr ""
+
+msgid ""
+"Optional metric that scales each arc between the minimum and maximum "
+"width. Rows are grouped by start and end point, plus the dimension and "
+"tooltip columns."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
@@ -14240,6 +15285,12 @@ msgstr "தரவு நெடுவரிசையின் விருப்�
 msgid "Optional warning about use of this metric"
 msgstr "இந்த அளவீட்டைப் பயன்படுத்துவது குறித்த விருப்பத்தேர்வு எச்சரிக்கை"
 
+msgid ""
+"Optional. Address of the tile server's TileJSON, e.g. "
+"http://localhost:3000/places. Used to list the properties the tiles "
+"contain; without it, the dataset's columns are listed."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, no-python-format
 msgid ""
@@ -14257,13 +15308,23 @@ msgstr ""
 "தீர்மானிக்கப்பட்ட மையம் இன்னும் நிற வரம்புக்குள் இருக்க வேண்டும்; "
 "இல்லையெனில் விதி அதன் ஒற்றை நிறத்தைப் பயன்படுத்தும்."
 
+msgid "Optional: CA certificate (PEM)"
+msgstr ""
+
 msgid "Options"
 msgstr "விருப்பங்கள்"
 
-msgid "Or choose from a list of other databases we support:"
+msgid "Options outside the time range limit are disabled."
 msgstr ""
-"அல்லது நாங்கள் ஆதரிக்கும் பிற தரவுத்தளங்களின் பட்டியலிலிருந்து "
-"தேர்ந்தெடுக்கவும்:"
+
+msgid "Options unavailable: the semantic view has changed"
+msgstr ""
+
+msgid "Or choose from all databases"
+msgstr ""
+
+msgid "Or choose from all semantic layer types"
+msgstr ""
 
 msgid "Order results by selected columns"
 msgstr "தேர்ந்தெடுக்கப்பட்ட நெடுவரிசைகளின்படி முடிவுகளை வரிசைப்படுத்து"
@@ -14540,6 +15601,11 @@ msgstr ""
 "அதன் மதிப்பு மாற்றத்தை முன்னோட்டமிடவும்."
 
 msgid ""
+"Partition time-series options are not yet supported on semantic views. "
+"Choose \"Not Time Series\" or use a Line or Bar chart."
+msgstr ""
+
+msgid ""
 "Partitions whose height to parent height proportions are below this value"
 " are pruned"
 msgstr "சிறிய பகுதிகள் நீக்கப்படுகின்றன."
@@ -14568,7 +15634,7 @@ msgstr "ஒட்டு (Paste)"
 msgid "Paste Private Key here"
 msgstr "தனிப்பட்ட சாவியை (Private Key) இங்கே ஒட்டவும்"
 
-msgid "Paste a new token into Secure extra and click Finish."
+msgid "Paste a new token into Secure extra and click Save."
 msgstr ""
 
 msgid "Paste content of service credentials JSON file here"
@@ -14576,9 +15642,6 @@ msgstr "சேவை நற்சான்றிதழ் JSON கோப்ப�
 
 msgid "Paste the shareable Google Sheet URL here"
 msgstr "பகிரக்கூடிய Google Sheet URL ஐ இங்கே ஒட்டவும்"
-
-msgid "Paste your access token here"
-msgstr "உங்கள் அணுகல் டோக்கனை இங்கே ஒட்டவும்"
 
 #, fuzzy
 msgid "Path Color"
@@ -14675,6 +15738,11 @@ msgid ""
 " pagination."
 msgstr ""
 
+msgid ""
+"Percentages over the row limit on this datasource need every page of the "
+"request to select the same metrics."
+msgstr ""
+
 msgid "Performance"
 msgstr "செயல்திறன்"
 
@@ -14734,10 +15802,8 @@ msgstr "வண்ணங்களை வரையறுக்க ஒரு பர
 msgid "Pick a name to help you identify this database."
 msgstr "இந்த தரவுத்தளத்தை அடையாளம் காண ஒரு பெயரைத் தேர்ந்தெடுக்கவும்."
 
-msgid "Pick a nickname for how the database will display in Superset."
+msgid "Pick a range"
 msgstr ""
-"தரவுத்தளம் எவ்வாறு காட்டப்பட வேண்டும் என்பதற்கான புனைப்பெயரைத் "
-"தேர்ந்தெடுக்கவும்."
 
 msgid "Pick a title for you annotation."
 msgstr "உங்கள் குறிப்பிற்கு ஒரு தலைப்பைத் தேர்ந்தெடுக்கவும்."
@@ -14835,6 +15901,11 @@ msgstr ""
 
 msgid "Plain"
 msgstr "சாதாரண (Plain)"
+
+msgid ""
+"Please check your connection details and database settings, and ensure "
+"that your database is accepting connections, then try connecting again."
+msgstr ""
 
 msgid ""
 "Please check your query and confirm that all template parameters are "
@@ -15302,6 +16373,9 @@ msgstr "வினவல் இம்போர்ட் செய்யப்ப�
 msgid "Query in a new tab"
 msgstr "புதிய தாவலில் வினவவும்"
 
+msgid "Query inspector"
+msgstr ""
+
 msgid "Query is too complex and takes too long to run."
 msgstr "வினவல் மிகவும் சிக்கலானது மற்றும் இயங்க அதிக நேரம் எடுக்கிறது."
 
@@ -15370,6 +16444,10 @@ msgstr "வரம்பு உள்ளீடுகள்"
 msgid "Range Type"
 msgstr "வரம்பு வகை"
 
+#, python-format
+msgid "Range can't be longer than %(limit)s. This one is %(length)s."
+msgstr ""
+
 msgid "Range colors"
 msgstr ""
 
@@ -15381,6 +16459,9 @@ msgstr "AntD பயன்படுத்தும் வரம்பு வட�
 
 msgid "Range labels"
 msgstr "வரம்பு லேபிள்கள்"
+
+msgid "Range not applied. Correct the highlighted dates."
+msgstr ""
 
 msgid "Range type"
 msgstr "வரம்பு வகை"
@@ -15412,7 +16493,13 @@ msgstr ""
 msgid "Raw records"
 msgstr "மூலப் பதிவுகள் (Raw records)"
 
+msgid "Re-enter the access token to test this connection"
+msgstr ""
+
 msgid "Re-enter the access token when changing the connection destination."
+msgstr ""
+
+msgid "Re-enter the password to test this connection"
 msgstr ""
 
 msgid ""
@@ -15430,6 +16517,13 @@ msgstr "புலங்களை மீண்டும் தேர்ந்த�
 msgid "Re-pick fields for this chart"
 msgstr "இந்த விளக்கப்படத்திற்கான புலங்களை மீண்டும் தேர்ந்தெடு"
 
+msgid "Re-select fields"
+msgstr ""
+
+#, python-format
+msgid "Re-select fields for %s"
+msgstr ""
+
 msgid "Read from the token's exp claim."
 msgstr ""
 
@@ -15441,6 +16535,9 @@ msgstr ""
 msgid ""
 "Read ranges as percentages of each row's target, e.g. 50,90,120, so the "
 "bands scale with each row. Requires Target from metric."
+msgstr ""
+
+msgid "Ready to create"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -15647,12 +16744,21 @@ msgstr "கணினி இயல்புநிலை தீமை நீக்
 msgid "Remove color mapping"
 msgstr "வண்ண வரைபடத்தை அகற்று"
 
+msgid "Remove condition"
+msgstr ""
+
 msgid "Remove cross-filter"
 msgstr "குறுக்கு வடிகட்டியை நீக்கு"
 
 #, fuzzy
 msgid "Remove customization"
 msgstr "[தலைப்பில்லாத தனிப்பயனாக்கம்]"
+
+msgid "Remove dashboard limits"
+msgstr ""
+
+msgid "Remove dataset limits"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -15707,6 +16813,11 @@ msgstr "பதிவிலிருந்து வினவலை நீக்�
 #, fuzzy
 msgid "Remove sheet"
 msgstr "உருப்படியை நீக்கு"
+
+msgid ""
+"Remove the time_range_limits key. Set the limits in the Time range limits"
+" section."
+msgstr ""
 
 msgid "Remove widget"
 msgstr ""
@@ -15766,6 +16877,10 @@ msgstr "ஒரு அளவீடு அகற்றப்பட்டது"
 msgid "Removed filter on '%s'"
 msgstr "'%s' மீதான வடிகட்டி அகற்றப்பட்டது"
 
+#, python-format
+msgid "Removed: %s"
+msgstr ""
+
 msgid "Rename tab"
 msgstr "தாவலுக்கு மறுபெயரிடு"
 
@@ -15776,6 +16891,11 @@ msgstr "விளக்கப்படம் மறுபெயரிடப்�
 
 #, python-format
 msgid "Renamed to “%s”"
+msgstr ""
+
+msgid ""
+"Renaming the tab keeps its URL name. Links that use a previous URL name "
+"keep working."
 msgstr ""
 
 msgid "Render HTML"
@@ -15923,6 +17043,9 @@ msgstr "அறிக்கையின் குறைந்தபட்ச இ�
 msgid "Report name"
 msgstr "அறிக்கை பெயர்"
 
+msgid "Report name is required"
+msgstr ""
+
 #, fuzzy
 msgid "Report not yet run"
 msgstr "அறிக்கை உள்ளடக்கங்கள்"
@@ -15986,6 +17109,9 @@ msgstr "உங்கள் கடவுச்சொல்லை மீட்ட�
 #, fuzzy
 msgid "Request access"
 msgstr "அணுகலைக் கோரவும்"
+
+msgid "Request failed. Check the dataset list before retrying."
+msgstr ""
 
 #, python-format
 msgid "Request is incorrect: %(error)s"
@@ -16062,6 +17188,11 @@ msgstr ""
 "மறுமாதிரி விதி %(rows)s வரிசைகளை உருவாக்கும், இது %(max)s வரிசைகள் என்ற "
 "வரம்பை மீறுகிறது"
 
+msgid ""
+"Resample rule: a number and a unit, such as 1H, 1D, 7D, 1W (weeks end on "
+"Sunday), 1M, 1MS, 1Q or 1AS"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Reselect saved filter values"
@@ -16107,6 +17238,9 @@ msgstr "உங்கள் %(app_name)s கடவுச்சொல்லை ம
 msgid "Resize"
 msgstr "அளவை மாற்று (Resize)"
 
+msgid "Resize column"
+msgstr ""
+
 #, python-format
 msgid "Resize widget from the %s corner"
 msgstr ""
@@ -16125,6 +17259,15 @@ msgstr "வளம் காணப்படவில்லை."
 #, fuzzy
 msgid "Resource was removed before editorship could be verified"
 msgstr "திருத்த உரிமையைச் சரிபார்க்கும் முன் வளம் அகற்றப்பட்டது"
+
+msgid "Response"
+msgstr ""
+
+msgid "Response size"
+msgstr ""
+
+msgid "Restore default values"
+msgstr ""
 
 msgid "Restore filter"
 msgstr "வடிகட்டியை மீட்டமை"
@@ -16190,8 +17333,8 @@ msgstr ""
 "இழக்கப்படாது."
 
 msgid ""
-"Restoring saves a new version, so no history is lost. Drafts started "
-"before the restore can no longer be published."
+"Restoring saves a new version, so no history is lost. Unsaved changes "
+"made before the restore can no longer be saved."
 msgstr ""
 
 #, python-format
@@ -16226,6 +17369,9 @@ msgstr "ஒத்திசைவற்ற வினவல்களுக்க�
 msgid "Resume auto-refresh"
 msgstr "தானியங்கி புதுப்பித்தலை அமைக்கவும்"
 
+msgid "Resume editing"
+msgstr ""
+
 msgid "Retry"
 msgstr "மீண்டும் முயற்சி"
 
@@ -16257,6 +17403,9 @@ msgstr "குறிப்பிட்ட தேதி/நேரத்திற�
 msgid "Return to specific datetime."
 msgstr "குறிப்பிட்ட தேதி/நேரத்திற்குத் திரும்பு."
 
+msgid "Returned rows"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Reused by 1 other submission"
@@ -16269,6 +17418,9 @@ msgstr "அட்சரேகை & தீர்க்கரேகையைத்
 
 msgid "Reverse lat/long "
 msgstr "அட்சரேகை/தீர்க்கரேகையைத் தலைகீழாக்கு"
+
+msgid "Review the changes from the source before applying them"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, pt, ru, sl, sr, sr_Latn, zh]
@@ -16411,6 +17563,9 @@ msgstr "நெடுவரிசைப் பெயர்களாகப் ப�
 msgid "Row height"
 msgstr "வரிசை உயரம்"
 
+msgid "Row label max width (px)"
+msgstr ""
+
 msgid "Row limit"
 msgstr "வரிசை வரம்பு"
 
@@ -16525,6 +17680,9 @@ msgstr "புதிய தாவலில் வினவலை இயக்க
 msgid "Run selection"
 msgstr "தேர்ந்தெடுக்கப்பட்டதை இயக்கு"
 
+msgid "Run the chart to load series"
+msgstr ""
+
 msgid "Running"
 msgstr "இயங்குகிறது"
 
@@ -16549,6 +17707,9 @@ msgstr "செப்"
 
 msgid "SQL"
 msgstr "SQL"
+
+msgid "SQL Editor"
+msgstr ""
 
 msgid "SQL Lab"
 msgstr "SQL லேப்"
@@ -16771,6 +17932,9 @@ msgstr "டேஷ்போர்டைச் சேமி"
 msgid "Save dataset"
 msgstr "தரவுத்தொகுப்பைச் சேமி"
 
+msgid "Save fields"
+msgstr ""
+
 msgid "Save for this session"
 msgstr "இந்த அமர்விற்குச் சேமி"
 
@@ -16793,6 +17957,9 @@ msgstr ""
 
 msgid "Save query"
 msgstr "வினவலைச் சேமி"
+
+msgid "Save the dashboard to persist these changes."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -16870,6 +18037,9 @@ msgstr ""
 "கோரிக்கைகளுக்கு, தற்போதைய உறுப்பினர் ID களைத் தேர்ந்தெடுத்து, தரவு மூல "
 "மெட்டாடேட்டா அல்லது MCP list_metrics இலிருந்து semantic_selection_version"
 " ஐ வழங்கவும்."
+
+msgid "Saved when you apply, separately from the dashboard."
+msgstr ""
 
 msgid "Saving your changes…"
 msgstr ""
@@ -17052,6 +18222,9 @@ msgstr "நெடுவரிசைகளைத் தேடு..."
 msgid "Search editors"
 msgstr "உரிமையாளர்களைத் தேடு"
 
+msgid "Search groups"
+msgstr ""
+
 msgid "Search in filters"
 msgstr "வடிகட்டிகளில் தேடு"
 
@@ -17059,8 +18232,14 @@ msgstr "வடிகட்டிகளில் தேடு"
 msgid "Search metrics by key or label"
 msgstr "அளவீடுகள் & நெடுவரிசைகளைத் தேடு"
 
+msgid "Search rules"
+msgstr ""
+
 msgid "Search tags"
 msgstr "குறிச்சொற்களைத் (tags) தேடு"
+
+msgid "Search users"
+msgstr ""
 
 #, fuzzy
 msgid "Search viewers"
@@ -17077,8 +18256,26 @@ msgstr ""
 "அனைத்து உரைப் புலங்களிலும் தேடுகிறது: பெயர், விளக்கம், தரவுத்தளம் மற்றும்"
 " ஸ்கீமா"
 
+msgid "Searches first name, last name, username and email"
+msgstr ""
+
+msgid "Searches name, description, group key and clause"
+msgstr ""
+
+msgid "Searches name, label and description"
+msgstr ""
+
+msgid "Searches username, first name, last name and email"
+msgstr ""
+
 msgid "Second"
 msgstr "வினாடி"
+
+msgid "Second column"
+msgstr ""
+
+msgid "Second operator"
+msgstr ""
 
 msgid "Secondary"
 msgstr "துணை (Secondary)"
@@ -17193,9 +18390,15 @@ msgstr "ஒரு நெடுவரிசையைத் தேர்ந்த�
 msgid "Select a dashboard"
 msgstr "ஒரு டேஷ்போர்டைத் தேர்ந்தெடு"
 
+msgid "Select a data connection"
+msgstr ""
+
 #, fuzzy
 msgid "Select a database"
 msgstr "ஒரு தரவுத்தளத்தைத் தேர்ந்தெடு"
+
+msgid "Select a database or semantic layer to connect"
+msgstr ""
 
 msgid "Select a database table and create dataset"
 msgstr "ஒரு தரவுத்தள அட்டவணையைத் தேர்ந்தெடுத்து தரவுத்தொகுப்பை உருவாக்கு"
@@ -17246,6 +18449,9 @@ msgstr "தரவுத்தளம் ஆதரித்தால் ஒரு 
 msgid "Select a semantic layer"
 msgstr "ஒரு ஸ்கீமாவைத் தேர்ந்தெடு"
 
+msgid "Select a semantic layer to connect"
+msgstr ""
+
 #, fuzzy
 msgid "Select a semantic layer type"
 msgstr "சார்ட் வகையைத் தேர்ந்தெடு"
@@ -17264,6 +18470,12 @@ msgid ""
 " represented by a single point on the chart."
 msgstr "வரைபடத்திற்காக ஒரு கால இடைவெளியைத் (time grain) தேர்ந்தெடுக்கவும்."
 
+msgid "Select a time range within this dashboard's limits."
+msgstr ""
+
+msgid "Select a unit."
+msgstr ""
+
 msgid "Select a visualization type"
 msgstr "ஒரு வரைபட வகையைத் (visualization type) தேர்ந்தெடு"
 
@@ -17278,6 +18490,12 @@ msgstr "அனைத்து தரவையும் தேர்ந்தெ�
 
 msgid "Select all items"
 msgstr "அனைத்து உருப்படிகளையும் தேர்ந்தெடு"
+
+#, python-format
+msgid ""
+"Select all tables in the loaded schemas that match your search, up to %s "
+"tables."
+msgstr ""
 
 msgid "Select an approved Teams channel"
 msgstr ""
@@ -17342,12 +18560,6 @@ msgstr "டேஷ்போர்டுகளைத் தேர்ந்தெ�
 msgid "Select database"
 msgstr "தரவுத்தளத்தைத் தேர்ந்தெடு"
 
-msgid ""
-"Select databases require additional fields to be completed in the "
-"Advanced tab to successfully connect the database. Learn what "
-"requirements your databases has "
-msgstr "சில தரவுத்தளங்களை இணைக்க கூடுதல் புலங்கள் தேவைப்படலாம்."
-
 msgid "Select dataset source"
 msgstr "தரவுத்தொகுப்பு மூலத்தைத் தேர்ந்தெடு"
 
@@ -17366,12 +18578,18 @@ msgstr "Top N க்கான டைமென்ஷனைத் தேர்ந�
 msgid "Select dimension values"
 msgstr "டைமென்ஷன் மதிப்புகளைத் தேர்ந்தெடு"
 
+msgid "Select each table only once."
+msgstr ""
+
 #, fuzzy
 msgid "Select editors"
 msgstr "பயனர்களைத் தேர்ந்தெடு"
 
 msgid "Select file"
 msgstr "கோப்பைத் தேர்ந்தெடு"
+
+msgid "Select files"
+msgstr ""
 
 msgid "Select filter"
 msgstr "வடிகட்டியைத் தேர்ந்தெடு"
@@ -17398,6 +18616,9 @@ msgstr "அடுக்கப்பட வேண்டிய வரிசைய�
 
 msgid "Select layers to hide"
 msgstr "மறைக்க வேண்டிய லேயர்களைத் தேர்ந்தெடு"
+
+msgid "Select multiple tables"
+msgstr ""
 
 #, fuzzy
 msgid "Select object name"
@@ -17472,6 +18693,9 @@ msgstr "திட்டத்தைத் (scheme) தேர்ந்தெட�
 msgid "Select semantic views"
 msgstr "சேமிக்கப்பட்ட அளவீடுகளைத் தேர்ந்தெடு"
 
+msgid "Select series"
+msgstr ""
+
 msgid ""
 "Select shape for computing values. \"FIXED\" sets all zoom levels to the "
 "same size. \"LINEAR\" increases sizes linearly based on specified slope. "
@@ -17483,6 +18707,10 @@ msgstr "பொருளைத் (subject) தேர்ந்தெடு"
 
 msgid "Select tab"
 msgstr "தாவலைத் தேர்ந்தெடு"
+
+#, python-format
+msgid "Select table %s.%s"
+msgstr ""
 
 msgid "Select table or type to search tables"
 msgstr "அட்டவணையைத் தேர்ந்தெடு அல்லது தேட தட்டச்சு செய்க"
@@ -17537,6 +18765,9 @@ msgstr "நிலையான நிறத்தைத் தேர்ந்த�
 msgid "Select the geojson column"
 msgstr "geojson நெடுவரிசையைத் தேர்ந்தெடு"
 
+msgid "Select the legend series to fade."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, ru, sl, sr, sr_Latn, zh]
 #, fuzzy
@@ -17560,6 +18791,9 @@ msgstr ""
 
 msgid "Select the type of color scheme to use."
 msgstr "பயன்படுத்த வேண்டிய வண்ணத் திட்டத்தின் வகையைத் தேர்ந்தெடுக்கவும்."
+
+msgid "Select up to 100 tables per request."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -17596,6 +18830,12 @@ msgstr ""
 #, fuzzy
 msgid "Selected"
 msgstr "0 தேர்ந்தெடுக்கப்பட்டது"
+
+msgid "Selected automatically (only option)"
+msgstr ""
+
+msgid "Selected table or view"
+msgstr ""
 
 msgid "Selecting a database is required"
 msgstr "தரவுத்தளத்தைத் தேர்ந்தெடுப்பது அவசியம்"
@@ -17635,19 +18875,12 @@ msgstr "சொற்பொருள் தற்காலிக சேமிப�
 msgid "Semantic colors"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
-msgid ""
-"Semantic dimension '%(name)s' has ambiguous variants for grain "
-"'%(grain)s'. Use one dimension per name and grain."
-msgstr ""
-"சொற்பொருள் பரிமாணம் '%(name)s' க்கு '%(grain)s' அளவிற்கு தெளிவற்ற "
-"மாறுபாடுகள் உள்ளன. ஒரு பெயர் மற்றும் அளவிற்கு ஒரு பரிமாணத்தைப் "
-"பயன்படுத்தவும்."
-
 #, fuzzy
 msgid "Semantic layer"
 msgstr "சிறுகுறிப்பு அடுக்கு"
+
+msgid "Semantic layer connected"
+msgstr ""
 
 #, fuzzy
 msgid "Semantic layer could not be created."
@@ -17686,6 +18919,9 @@ msgstr "சிறுகுறிப்பு அடுக்கின் வக�
 msgid "Semantic layer updated"
 msgstr "சிறுகுறிப்பு டெம்ப்ளேட் புதுப்பிக்கப்பட்டது"
 
+msgid "Semantic layers"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid ""
@@ -17701,6 +18937,9 @@ msgstr[1] ""
 "சொற்பொருள் மூலத்தை %(count)s சார்ந்த சொத்துகள் பயன்படுத்துகின்றன, எனவே "
 "அதை நீக்க முடியாது."
 
+msgid "Semantic view"
+msgstr ""
+
 #, fuzzy
 msgid "Semantic view could not be created."
 msgstr "தரவுத்தொகுப்பை உருவாக்க முடியவில்லை."
@@ -17709,6 +18948,9 @@ msgstr "தரவுத்தொகுப்பை உருவாக்க ம�
 msgid "Semantic view could not be deleted."
 msgstr "CSS டெம்ப்ளேட்களை நீக்க முடியவில்லை."
 
+msgid "Semantic view could not be restored."
+msgstr ""
+
 #, fuzzy
 msgid "Semantic view could not be updated."
 msgstr "தரவுத்தொகுப்பைப் புதுப்பிக்க முடியவில்லை."
@@ -17716,6 +18958,15 @@ msgstr "தரவுத்தொகுப்பைப் புதுப்ப�
 #, fuzzy
 msgid "Semantic view does not exist"
 msgstr "தரவுத்தொகுப்பு இல்லை"
+
+msgid "Semantic view fields could not be updated"
+msgstr ""
+
+msgid "Semantic view fields could not be updated. Please try again."
+msgstr ""
+
+msgid "Semantic view fields updated"
+msgstr ""
 
 #, fuzzy
 msgid "Semantic view parameters are invalid."
@@ -17749,6 +19000,9 @@ msgid "Semantic views cannot enforce guest row-level security rules."
 msgstr ""
 "சொற்பொருள் காட்சிகளால் விருந்தினர் வரிசை-நிலைப் பாதுகாப்பு விதிகளை "
 "நடைமுறைப்படுத்த முடியாது."
+
+msgid "Semantic views in this layer"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -17874,6 +19128,11 @@ msgstr "இயல்புநிலை லைட் தீம் ஆக அம�
 msgid "Set auto-refresh"
 msgstr "தானியங்கி புதுப்பித்தலை அமைக்கவும்"
 
+msgid ""
+"Set default time ranges that fit this dashboard's limits. Viewers see "
+"\"Waiting for a valid time range\" until you do."
+msgstr ""
+
 msgid "Set filter mapping"
 msgstr "வடிகட்டி மேப்பிங்கை அமைக்கவும்"
 
@@ -17885,6 +19144,9 @@ msgid ""
 msgstr ""
 "மேலுள்ள இயல்புநிலை தேதிநேர நெடுவரிசையிலிருந்து அமைக்கப்பட்டது; எனவே அந்த "
 "நெடுவரிசையை மாற்றினால் இணைப்பும் அதனுடன் மாறும்."
+
+msgid "Set in the deployment configuration. Changing it needs a restart."
+msgstr ""
 
 msgid "Set local theme for testing"
 msgstr "சோதனைக்காக உள்ளூர் தீம் அமைக்கவும்"
@@ -17939,6 +19201,9 @@ msgstr "வடிவம்"
 
 msgid "Share"
 msgstr "பகிர்"
+
+msgid "Share canvas"
+msgstr ""
 
 msgid "Share chart by email"
 msgstr "சார்ட்டை மின்னஞ்சல் மூலம் பகிரவும்"
@@ -18003,11 +19268,6 @@ msgid_plural "Show %s more changes"
 msgstr[0] "மேலும் %s மாற்றத்தைக் காட்டு"
 msgstr[1] "மேலும் %s மாற்றங்களைக் காட்டு"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid "Show All/Invert buttons in legend"
-msgstr "லெஜண்டில் அனைத்தையும் காட்டு/தலைகீழாக்கு பொத்தான்களைக் காட்டு"
-
 msgid "Show Bubbles"
 msgstr "குமிழிகளைக் காண்பி"
 
@@ -18016,6 +19276,9 @@ msgstr "CREATE VIEW அறிக்கையைக் காண்பி"
 
 msgid "Show Dashboard"
 msgstr "டாஷ்போர்டைக் காண்பி"
+
+msgid "Show Highlight button in legend"
+msgstr ""
 
 msgid "Show Labels"
 msgstr "லேபிள்களைக் காண்பி"
@@ -18108,6 +19371,9 @@ msgstr "அனைத்தையும் காட்டு"
 msgid "Show all columns"
 msgstr "எல்லா நெடுவரிசைகளையும் காண்பி"
 
+msgid "Show axis labels"
+msgstr ""
+
 msgid "Show axis line ticks"
 msgstr "அச்சுக் கோடு குறிகளைக் காண்பி"
 
@@ -18135,6 +19401,9 @@ msgstr "நெடுவரிசை சுருக்கங்களைக் �
 msgid "Show columns subtotal"
 msgstr "நெடுவரிசைகளின் துணை மொத்தத்தைக் காண்பி"
 
+msgid "Show control buttons in legend"
+msgstr ""
+
 msgid "Show empty columns"
 msgstr "வெற்று நெடுவரிசைகளைக் காண்பி"
 
@@ -18157,6 +19426,9 @@ msgstr "தரவுகளின் படிநிலை உறவுகளை�
 
 msgid "Show info tooltip"
 msgstr "தகவல் டூல்டிப்பைக் காண்பி"
+
+msgid "Show inner box"
+msgstr ""
 
 msgid "Show label"
 msgstr "லேபிளைக் காண்பி"
@@ -18245,6 +19517,9 @@ msgstr "பிரிப்புக் கோடுகளைக் காண்�
 msgid "Show summary"
 msgstr "சுருக்கத்தைக் காண்பி"
 
+msgid "Show the IP addresses to allow"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Show the main ticks on axes."
@@ -18255,7 +19530,7 @@ msgstr "அச்சுகளில் முக்கியக் குறி�
 msgid "Show the numbers along the value axis."
 msgstr "மதிப்பு அச்சில் எண்களைக் காட்டு."
 
-msgid "Show the published canvas"
+msgid "Show the saved canvas"
 msgstr ""
 
 msgid "Show total"
@@ -18323,6 +19598,9 @@ msgstr "இலக்கிற்கு எதிராக ஒரு மெட்
 #, python-format
 msgid "Showing %s of %s items"
 msgstr "%s பொருட்களில் %s காண்பிக்கப்படுகிறது"
+
+msgid "Showing access as it was last loaded"
+msgstr ""
 
 msgid "Shows a list of all series available at that point in time"
 msgstr "அந்த நேரத்தில் கிடைக்கும் அனைத்து தொடர்களின் பட்டியலைக் காட்டுகிறது"
@@ -18396,6 +19674,12 @@ msgstr "வரிசைகளைத் தவிர்ப்பது கட்�
 msgid "Skip spaces after delimiter"
 msgstr "பிரிப்பானுக்குப் பின் உள்ள இடைவெளிகளைத் தவிர்க்கவும்"
 
+msgid "Skip to main content"
+msgstr ""
+
+msgid "Skipped"
+msgstr ""
+
 #, python-format
 msgid "Skipped %d system themes that cannot be deleted"
 msgstr "நீக்க முடியாத %d கணினி தீம்கள் தவிர்க்கப்பட்டன"
@@ -18466,6 +19750,10 @@ msgid ""
 msgstr ""
 "ஏற்கனவே உள்ள சில எச்சரிக்கைகள்/அறிக்கைகள் புதிய கட்டமைப்புடன் "
 "முரண்படுகின்றன. முதலில் அவற்றைப் புதுப்பிக்கவும்."
+
+#, python-format
+msgid "Some extensions failed to load: %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -18586,6 +19874,9 @@ msgstr ""
 msgid "Sorry, something went wrong. Please try again."
 msgstr "மன்னிக்கவும், ஏதோ தவறு நடந்துவிட்டது. மீண்டும் முயற்சிக்கவும்."
 
+msgid "Sorry, something went wrong. The changes could not be saved."
+msgstr ""
+
 msgid "Sorry, something went wrong. Try again later."
 msgstr ""
 "மன்னிக்கவும், ஏதோ தவறு நடந்துவிட்டது. சற்று நேரம் கழித்து மீண்டும் "
@@ -18647,6 +19938,11 @@ msgstr "தரவுப்படி வரிசைப்படுத்து"
 msgid "Sort by metric"
 msgstr "மெட்ரிக் படி வரிசைப்படுத்து"
 
+msgid ""
+"Sort by must be one of the chart's metrics on this semantic view. Choose "
+"one or clear it."
+msgstr ""
+
 #, fuzzy
 msgid "Sort by original table order"
 msgstr "அசல் அட்டவணையின் நெடுவரிசை வரிசை"
@@ -18672,6 +19968,13 @@ msgstr "வடிகட்டி மதிப்புகளை வரிசை�
 
 msgid "Sort legend"
 msgstr "விளக்கக் குறிப்பை வரிசைப்படுத்து"
+
+#, python-format
+msgid ""
+"Sort members not in this semantic view: %(names)s. They may have been "
+"removed or renamed in the semantic layer. Choose another sort or remove "
+"it."
+msgstr ""
 
 msgid "Sort metric"
 msgstr "மெட்ரிக்கை வரிசைப்படுத்து"
@@ -18712,6 +20015,9 @@ msgstr "மூல SQL"
 
 msgid "Source category"
 msgstr "மூல வகை"
+
+msgid "Source layer"
+msgstr ""
 
 #, fuzzy
 msgid "Source location"
@@ -18809,6 +20115,10 @@ msgstr "தொடக்கக் கோணம்"
 msgid "Start at (UTC)"
 msgstr "தொடக்க நேரம் (UTC)"
 
+#, python-format
+msgid "Start can't be earlier than %(date)s."
+msgstr ""
+
 msgid "Start date"
 msgstr "தொடக்க தேதி"
 
@@ -18852,6 +20162,12 @@ msgstr ""
 "Y-அச்சை பூஜ்ஜியத்தில் தொடங்கவும். தரவிலுள்ள குறைந்தபட்ச மதிப்பில் தொடங்க "
 "இதைக் குறிநீக்கவும்."
 
+msgid "Start-to-end duration."
+msgstr ""
+
+msgid "Start-up cost"
+msgstr ""
+
 msgid "Started"
 msgstr "தொடங்கியது"
 
@@ -18872,6 +20188,9 @@ msgstr "நிலை / மாநிலம்"
 
 msgid "Statistical"
 msgstr "புள்ளிவிவரம்"
+
+msgid "Stats"
+msgstr ""
 
 msgid "Status"
 msgstr "நிலை"
@@ -19129,8 +20448,13 @@ msgstr "கட்டளையை இயக்கும்போது சூப�
 msgid "Superset encountered an unexpected error."
 msgstr "சூப்பர்செட் எதிர்பாராத பிழையைச் சந்தித்தது."
 
-msgid "Supported databases"
-msgstr "ஆதரிக்கப்படும் தரவுத்தளங்கள்"
+msgid ""
+"Superset needs at least one active administrator, and this is the last "
+"one."
+msgstr ""
+
+msgid "Supported grains"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, pt, pt_BR, sl, sr, sr_Latn, zh]
@@ -19213,6 +20537,11 @@ msgstr ""
 msgid "THU"
 msgstr "வியா"
 
+msgid ""
+"TIME_RANGE_LIMITS_GLOBAL: max_look_back and max_look_forward can't both "
+"be 0"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "TTL must be a positive integer."
@@ -19232,6 +20561,9 @@ msgstr "தாவல் பெயர்"
 #, python-format
 msgid "Tab schema is invalid, caused by: %(error)s"
 msgstr "தாவல் ஸ்கீமா செல்லாதது, காரணம்: %(error)s"
+
+msgid "Tab settings"
+msgstr ""
 
 msgid "Tab title"
 msgstr "தாவல் தலைப்பு"
@@ -19280,6 +20612,9 @@ msgstr "அட்டவணை பெயர் வரையறுக்கப்�
 #, python-format
 msgid "Table or View \"%(table)s\" does not exist."
 msgstr "அட்டவணை அல்லது பார்வை \"%(table)s\" இல்லை."
+
+msgid "Table or view"
+msgstr ""
 
 msgid "Table side"
 msgstr "அட்டவணையின் பக்கம்"
@@ -19438,6 +20773,9 @@ msgstr ""
 msgid "Teams recipients require disabled attachments (NONE format)"
 msgstr ""
 
+msgid "Tell the AI assistant what you want to see."
+msgstr ""
+
 msgid "Template"
 msgstr "டெம்ப்ளேட்"
 
@@ -19509,9 +20847,6 @@ msgid "That change could not be saved."
 msgstr ""
 
 msgid "That change could not be undone."
-msgstr ""
-
-msgid "That draft could not be started."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -19621,6 +20956,22 @@ msgstr ""
 msgid "The Length filter requires a numeric value."
 msgstr "நீள வடிகட்டிக்கு எண் மதிப்பு தேவை."
 
+#, python-format
+msgid ""
+"The PDF shows %s of %s columns. Use CSV or Excel export to get all the "
+"data."
+msgstr ""
+
+#, python-format
+msgid ""
+"The PDF shows %s of %s rows and %s of %s columns. Use CSV or Excel export"
+" to get all the data."
+msgstr ""
+
+#, python-format
+msgid "The PDF shows %s of %s rows. Use CSV or Excel export to get all the data."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "The SQL query mutator removed all executable statements from this query."
@@ -19650,6 +21001,17 @@ msgid ""
 "The Snowflake connection could not be established. Check the account "
 "identifier, connection address, network access, and authentication "
 "settings, then retry the import."
+msgstr ""
+
+msgid ""
+"The Trino catalog to connect to (e.g. hive, iceberg). To also set a "
+"default schema, enter it as catalog/schema (e.g. hive/sales)."
+msgstr ""
+
+msgid ""
+"The Trino server's SSL certificate could not be verified. If it was "
+"issued by a private CA or is self-signed, add the CA certificate under "
+"Root certificate."
 msgstr ""
 
 msgid "The URL is missing the dataset_id or slice_id parameters."
@@ -19718,6 +21080,11 @@ msgstr ""
 msgid "The background color of the charts."
 msgstr "சார்ட்டுகளின் பின்னணி நிறம்."
 
+msgid ""
+"The base title is shown when a referenced filter has no value or no "
+"longer affects this chart."
+msgstr ""
+
 #, python-format
 msgid ""
 "The bundle is missing a %(asset_type)s required by an imported asset. Re-"
@@ -19725,10 +21092,23 @@ msgid ""
 "version, then retry."
 msgstr ""
 
-msgid "The canvas changed since this draft started; start a new draft."
+msgid ""
+"The canvas changed since this draft started, so your changes were "
+"reapplied to the latest version. Review them, then save."
+msgstr ""
+
+msgid ""
+"The canvas changed since this draft started; rebase the draft onto it to "
+"keep its changes."
 msgstr ""
 
 msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+msgid ""
+"The canvas was replaced since this draft started, so all your changes "
+"were reapplied to it without checking what they overwrite. Review them, "
+"then save."
 msgstr ""
 
 #, python-format
@@ -19736,9 +21116,31 @@ msgid "The canvas will be restored to %s."
 msgstr ""
 
 msgid ""
+"The canvas' current access could not be read, so this may be out of date."
+" Reopen to try again."
+msgstr ""
+
+#, python-format
+msgid ""
+"The catalog '%(catalog)s' does not exist on this Trino server. Check the "
+"Catalog name."
+msgstr ""
+
+msgid "The catalog does not exist on this Trino server. Check the Catalog name."
+msgstr ""
+
+msgid ""
 "The category of source nodes used to assign colors. If a node is "
 "associated with more than one category, only the first will be used."
 msgstr "நிறங்களை ஒதுக்கப் பயன்படுத்தப்படும் மூல நோட்களின் வகை."
+
+msgid ""
+"The changes needed changed since you reviewed them. No changes are needed"
+" any more."
+msgstr ""
+
+msgid "The changes needed changed since you reviewed them. Review the new list."
+msgstr ""
 
 msgid "The chart could not be loaded."
 msgstr ""
@@ -19772,6 +21174,12 @@ msgstr ""
 "இந்த அறிக்கை இலக்காகக் கொண்ட விளக்கப்படம் நீக்கப்பட்டது. விளக்கப்படத்தை "
 "மீட்டமைக்கவும், அல்லது செயலில் உள்ள விளக்கப்படத்தைச் சுட்டும்படி "
 "அறிக்கையைப் புதுப்பிக்கவும்."
+
+msgid ""
+"The chart was changed by another user or browser tab after you opened it."
+" Reopen it to pick up the latest version, then choose the version to "
+"restore again."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -19864,6 +21272,11 @@ msgstr ""
 msgid "The configuration for the map layers"
 msgstr "வரைபட அடுக்குகளுக்கான உள்ளமைப்பு"
 
+msgid ""
+"The copy's time ranges don't fit the time range limits. Saving the copy "
+"makes these changes:"
+msgstr ""
+
 msgid "The corner radius of the chart background"
 msgstr "சார்ட் பின்னணியின் மூலை ஆரம்"
 
@@ -19893,6 +21306,9 @@ msgstr ""
 msgid "The dashboard has been saved"
 msgstr "டாஷ்போர்டு சேமிக்கப்பட்டது"
 
+msgid "The dashboard layout (position_json) is not a JSON object"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, ru, sl, zh]
 #, fuzzy
@@ -19903,6 +21319,19 @@ msgstr ""
 "இந்த அறிக்கை இலக்காகக் கொண்ட டாஷ்போர்டு நீக்கப்பட்டது. டாஷ்போர்டை "
 "மீட்டமைக்கவும், அல்லது செயலில் உள்ள டாஷ்போர்டைச் சுட்டும்படி அறிக்கையைப் "
 "புதுப்பிக்கவும்."
+
+#, python-format
+msgid ""
+"The dashboard time ranges don't fit the time range limits. To apply these"
+" changes, send the request again with adjust_time_ranges set to true: "
+"%(changes)s"
+msgstr ""
+
+msgid ""
+"The dashboard was changed by another user or browser tab after you opened"
+" it. Reopen it to pick up the latest version, then choose the version to "
+"restore again."
+msgstr ""
 
 #, fuzzy
 msgid "The dashboard you are looking for may have been deleted or moved."
@@ -20027,6 +21456,12 @@ msgid ""
 " the required catalog."
 msgstr ""
 
+msgid ""
+"The dataset was changed by another user or browser tab after you opened "
+"it. Reopen it to pick up the latest version, then choose the version to "
+"restore again."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -20043,11 +21478,17 @@ msgstr "தரவு மூலத்தை ஏற்ற முடியவில
 msgid "The datasource is too large to query."
 msgstr "தரவு மூலம் வினவுவதற்கு மிகவும் பெரியது."
 
-msgid "The default catalog that should be used for the connection."
-msgstr "இணைப்பிற்குப் பயன்படுத்தப்பட வேண்டிய இயல்புநிலை பட்டியல்."
+#, python-format
+msgid ""
+"The default datetime column \"%s\" is not a column of this dataset. "
+"Choose another default datetime column."
+msgstr ""
 
-msgid "The default schema that should be used for the connection."
-msgstr "இணைப்பிற்குப் பயன்படுத்தப்பட வேண்டிய இயல்புநிலை ஸ்கீமா."
+#, python-format
+msgid ""
+"The default datetime column \"%s\" will be removed. Choose another "
+"default datetime column."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -20073,11 +21514,6 @@ msgstr "செல்களுக்கு இடையிலான தூரம�
 
 msgid "The draft changed since your revision; reload it."
 msgstr ""
-
-msgid ""
-"The duration of time in seconds before the cache is invalidated. Set to "
-"-1 to bypass the cache."
-msgstr "கேச் (Cache) காலாவதியாவதற்கு முந்தைய விநாடிகள்."
 
 msgid ""
 "The embedded guest private key could not be read. Provide a PEM private "
@@ -20144,6 +21580,12 @@ msgstr ""
 "தவிர்க்கப்பட்டன:"
 
 msgid ""
+"The following charts were omitted because of the time range limits an "
+"administrator set: their time range is too wide, or the limits could not "
+"be checked."
+msgstr ""
+
+msgid ""
 "The following charts were omitted because their chart type is not yet "
 "supported on semantic views. To include them, switch each chart to a "
 "supported type such as Table, Bar or Line."
@@ -20178,25 +21620,14 @@ msgstr ""
 "`series_columns` இல் உள்ள பின்வரும் உள்ளீடுகள் `columns` இல் இல்லை: "
 "%(columns)s. "
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
-# ja, pt, ru, sl, sr, sr_Latn, zh]
-#, fuzzy
-msgid ""
-"The following fields contain sensitive information that was masked during"
-" export. Please provide the values to import this database."
-msgstr ""
-"பின்வரும் புலங்களில் ஏற்றுமதியின் போது மறைக்கப்பட்ட முக்கியமான தகவல்கள் "
-"உள்ளன. இந்தத் தரவுத்தளத்தை இறக்குமதி செய்ய மதிப்புகளை வழங்கவும்."
-
 #, python-format
 msgid ""
 "The following filters have the 'Select first filter value by default'\n"
-"                    option checked and could not be loaded, which is "
-"preventing the dashboard\n"
+"                    or 'Auto-select when only one value is available' "
+"option checked and could not be loaded, which is preventing the dashboard"
+"\n"
 "                    from rendering: %s"
 msgstr ""
-"பின்வரும் வடிகட்டிகளை ஏற்ற முடியவில்லை, இது டாஷ்போர்டு காட்டப்படுவதைத் "
-"தடுக்கிறது: %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -20313,6 +21744,11 @@ msgstr ""
 "உள்ளமைக்கப்படவில்லை. %(key)s விசை செல்லாதது."
 
 msgid ""
+"The metadata_params in Extra field must be a mapping from string keys to "
+"values."
+msgstr ""
+
+msgid ""
 "The metadata_params object gets unpacked into the sqlalchemy.MetaData "
 "call."
 msgstr ""
@@ -20402,11 +21838,32 @@ msgstr ""
 "வினவல் மற்றும் வரம்பு பட்டியலால் வரிசைகளின் எண்ணிக்கை %(rows)d ஆக "
 "வரையறுக்கப்பட்டுள்ளது."
 
+#, python-format
+msgid ""
+"The number of rows displayed is limited to %(rows)d due to memory "
+"constraints."
+msgstr ""
+
+#, python-format
+msgid ""
+"The number of rows displayed is limited to %(rows)d due to memory "
+"constraints. CSV downloads rerun eligible read-only queries up to the "
+"query limit. Scripts with writes, opaque control-flow blocks on any "
+"engine, and BigQuery statements that cannot be fully parsed export only "
+"stored rows, which may remain memory-capped. Without stored results, "
+"their downloads fail."
+msgstr ""
+
 msgid "The number of seconds before expiring the cache"
 msgstr "கேச் காலாவதியாவதற்கு முந்தைய விநாடிகளின் எண்ணிக்கை"
 
 msgid "The object does not exist in the given database."
 msgstr "கொடுக்கப்பட்ட தரவுத்தளத்தில் பொருள் இல்லை."
+
+msgid ""
+"The original dashboard is not changed. Adjust and copy to save the copy "
+"with these changes, or cancel to copy nothing."
+msgstr ""
 
 #, python-format
 msgid "The parameter %(parameters)s in your query is undefined."
@@ -20480,26 +21937,21 @@ msgid ""
 " should be added manually after the import if it is needed."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
-# ja, pt, ru, sl, sr, sr_Latn, zh]
-#, fuzzy
-msgid "The passwords for the databases below are needed in order to import them."
-msgstr "கீழுள்ள தரவுத்தளங்களை இறக்குமதி செய்ய அவற்றின் கடவுச்சொற்கள் தேவை."
-
 #. i18n: translate the whole sentence, including the link
 #. text; keep the [text](%(…)s) link syntax, the backticks
 #. and both placeholders unchanged
 #, python-format
 msgid ""
 "The pattern of timestamp format. For strings use [Python datetime string "
-"pattern](%(python_url)s) expression which needs to adhere to the [ISO "
-"8601](%(iso_url)s) standard to ensure that the lexicographical ordering "
-"coincides with the chronological ordering. If the timestamp format does "
-"not adhere to the ISO 8601 standard you will need to define an expression"
-" and type for transforming the string into a date or timestamp. Note "
-"currently time zones are not supported. If time is stored in epoch "
-"format, put `epoch_s`, `epoch_ms` or `epoch_us`. If no pattern is "
-"specified we fall back to using the optional defaults on a per "
+"pattern](%(python_url)s) expression. A pattern that adheres to the [ISO "
+"8601](%(iso_url)s) standard works on every database, since its "
+"lexicographical ordering coincides with the chronological ordering. Other"
+" patterns, such as day/month/year, work on string columns in databases "
+"that can parse them, such as PostgreSQL; elsewhere you will need to "
+"define an expression and type for transforming the string into a date or "
+"timestamp. Note currently time zones are not supported. If time is stored"
+" in epoch format, put `epoch_s`, `epoch_ms` or `epoch_us`. If no pattern "
+"is specified we fall back to using the optional defaults on a per "
 "database/column name level via the extra parameter."
 msgstr ""
 
@@ -20575,6 +22027,14 @@ msgstr ""
 "இந்த முடிவுகளுடன் தொடர்புடைய வினவல் காணப்படவில்லை. அசல் வினவலை மீண்டும் "
 "இயக்க வேண்டும்."
 
+msgid "The query contains no executable statements."
+msgstr ""
+
+msgid ""
+"The query contains no executable statements. Please write a query and try"
+" again."
+msgstr ""
+
 msgid "The query contains one or more malformed template parameters."
 msgstr "வினவலில் ஒன்று அல்லது அதற்கு மேற்பட்ட தவறான டெம்ப்ளேட் அளவுருக்கள் உள்ளன."
 
@@ -20611,6 +22071,11 @@ msgstr "வினவலில் ஒரு தொடரியல் பிழை
 msgid "The query returned no data"
 msgstr "வினவல் தரவு எதையும் தரவில்லை"
 
+msgid ""
+"The query used a function (e.g. sequence()) that generated more entries "
+"than the engine allows. Reduce the range or step size."
+msgstr ""
+
 #, python-format
 msgid ""
 "The query was killed after %(sqllab_timeout)s seconds. It might be too "
@@ -20639,11 +22104,6 @@ msgstr ""
 "கீழே குறிப்பிடப்பட்ட அலகுகளில் புள்ளி கூறுகளின் ஆரம். இறுதியாக "
 "வரையப்படும் அளவு, இந்த மதிப்பை புள்ளி ஆர அளவுகோலால் பெருக்கியதாகும்."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid "The remaining %s will be moved to Recently Archived."
-msgstr "மீதமுள்ள %s சமீபத்தில் காப்பகப்படுத்தப்பட்டவை பிரிவுக்கு நகர்த்தப்படும்."
-
 msgid "The report has been created"
 msgstr "அறிக்கை உருவாக்கப்பட்டது"
 
@@ -20658,6 +22118,9 @@ msgstr ""
 
 msgid "The report will be sent to your email at"
 msgstr "அறிக்கை உங்கள் மின்னஞ்சலுக்கு அனுப்பப்படும் நேரம்"
+
+msgid "The restored time range limits are invalid."
+msgstr ""
 
 msgid ""
 "The result of this query must be a value capable of numeric "
@@ -20689,6 +22152,12 @@ msgstr "பாத்திரம் வெற்றிகரமாக நகல�
 
 msgid "The role has been updated successfully."
 msgstr "பாத்திரம் வெற்றிகரமாக புதுப்பிக்கப்பட்டது."
+
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -20855,6 +22324,16 @@ msgstr "சமர்ப்பிக்கப்பட்ட பேலோட் �
 msgid "The submitted payload has the incorrect schema."
 msgstr "சமர்ப்பிக்கப்பட்ட பேலோட் தவறான ஸ்கீமாவைக் கொண்டுள்ளது."
 
+msgid ""
+"The tab in this link no longer exists, so the dashboard opened on its "
+"first tab."
+msgstr ""
+
+msgid ""
+"The tab in this link no longer exists, so the dashboard opened on the "
+"closest available tab."
+msgstr ""
+
 #, python-format
 msgid ""
 "The table \"%(table)s\" does not exist. A valid table must be used to run"
@@ -20910,6 +22389,16 @@ msgstr ""
 "ஒரு தேதி மாற்றத்தைப் பயன்படுத்துகிறது."
 
 msgid ""
+"The time range changes you agreed to are no longer needed. To continue "
+"without changes, send the request again with the new "
+"time_range_adjustments_fingerprint."
+msgstr ""
+
+#, python-format
+msgid "The time range ends later than this dashboard allows (%(limit)s)."
+msgstr ""
+
+msgid ""
 "The time range for the visualization. All relative times, e.g. \"Last "
 "month\", \"Last 7 days\", \"now\", etc. are evaluated on the server using"
 " the server's local time (sans timezone). All tooltips and placeholder "
@@ -20918,6 +22407,37 @@ msgid ""
 " explicitly set the timezone per the ISO 8601 format if specifying either"
 " the start and/or end time."
 msgstr "காட்சிப்படுத்துதலுக்கான நேர வரம்பு."
+
+msgid "The time range has no start or end date."
+msgstr ""
+
+#, python-format
+msgid "The time range is longer than this dashboard allows (%(limit)s)."
+msgstr ""
+
+msgid "The time range is outside the allowed limits"
+msgstr ""
+
+msgid ""
+"The time range is outside the allowed limits, or the limits can't be "
+"verified."
+msgstr ""
+
+#, python-format
+msgid ""
+"The time range on '%(column)s' can't be combined with the selected "
+"metrics and dimensions. Remove the time range, use a different time "
+"column, or choose fields that share '%(column)s'."
+msgstr ""
+
+#, python-format
+msgid "The time range starts earlier than this dashboard allows (%(limit)s)."
+msgstr ""
+
+msgid ""
+"The time ranges in this file don't fit the time range limits. Importing "
+"it makes these changes:"
+msgstr ""
 
 msgid ""
 "The time unit for each block. Should be a smaller unit than "
@@ -21301,6 +22821,9 @@ msgstr ""
 "உங்கள் டாஷ்போர்டைப் புதுப்பிப்பதில் சிக்கல் ஏற்பட்டது. திட்டமிட்டபடி %s "
 "இல் மீண்டும் முயல்வோம்."
 
+msgid "There was an error connecting to the database"
+msgstr ""
+
 msgid "There was an error creating the group. Please, try again."
 msgstr "குழுவை உருவாக்குவதில் பிழை ஏற்பட்டது. மீண்டும் முயற்சிக்கவும்."
 
@@ -21417,6 +22940,10 @@ msgid "There was an issue cancelling the task: %s"
 msgstr "பணியை ரத்து செய்வதில் சிக்கல் ஏற்பட்டது: %s"
 
 #, python-format
+msgid "There was an issue changing access to %s: %s"
+msgstr ""
+
+#, python-format
 msgid "There was an issue creating the canvas: %s"
 msgstr ""
 
@@ -21515,6 +23042,12 @@ msgstr "தேர்ந்தெடுக்கப்பட்ட டாஷ்�
 msgid "There was an issue exporting the selected queries"
 msgstr "தேர்ந்தெடுக்கப்பட்ட தீம்களை ஏற்றுமதி செய்வதில் சிக்கல் ஏற்பட்டது"
 
+msgid "There was an issue exporting the selected template"
+msgstr ""
+
+msgid "There was an issue exporting the selected templates"
+msgstr ""
+
 msgid "There was an issue exporting the selected themes"
 msgstr "தேர்ந்தெடுக்கப்பட்ட தீம்களை ஏற்றுமதி செய்வதில் சிக்கல் ஏற்பட்டது"
 
@@ -21542,6 +23075,10 @@ msgstr "உங்கள் சமீபத்திய செயல்பாட�
 #, python-format
 msgid "There was an issue fetching your saved queries: %s"
 msgstr "உங்கள் சேமிக்கப்பட்ட வினவல்களைப் பெறுவதில் சிக்கல் ஏற்பட்டது: %s"
+
+#, python-format
+msgid "There was an issue loading access for %s: %s"
+msgstr ""
 
 #, python-format
 msgid "There was an issue previewing the selected query %s"
@@ -21586,6 +23123,48 @@ msgstr ""
 
 msgid "These are the datasets this filter will be applied to."
 msgstr "இந்த வடிகட்டி பயன்படுத்தப்படும் தரவுத்தொகுப்புகள் இவை."
+
+msgid "These changes are no longer available"
+msgstr ""
+
+msgid ""
+"These changes are no longer available. They were saved, discarded or "
+"expired elsewhere."
+msgstr ""
+
+msgid ""
+"These charts on this dataset use their own time range, which these limits"
+" don't allow. Their queries stop until you change it."
+msgstr ""
+
+msgid ""
+"These charts use their own time range, which this dashboard's limits "
+"don't allow. Viewers see \"Waiting for a valid time range\" on them until"
+" you change it."
+msgstr ""
+
+msgid ""
+"These databases already exist. Overwriting them may lose some of your "
+"work."
+msgstr ""
+
+msgid ""
+"These limits apply to every temporal chart query on this dataset, in "
+"Explore and on dashboards."
+msgstr ""
+
+msgid ""
+"These limits apply to every time range filter and temporal chart query on"
+" this dashboard."
+msgstr ""
+
+msgid ""
+"These time ranges don't fit this dashboard's limits. Viewers see "
+"\"Waiting for a valid time range\" until you change them."
+msgstr ""
+
+msgid "They were saved, discarded or expired, or they belong to someone else."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -21666,6 +23245,11 @@ msgid ""
 "and for power users who may want to alter specific parameters."
 msgstr "இந்த JSON பொருள் தானாகவே உருவாக்கப்படுகிறது."
 
+msgid ""
+"This Snowflake account is suspended due to a lack of payment method. "
+"Please contact your Snowflake account administrator."
+msgstr ""
+
 #, python-format
 msgid "This action will permanently delete %s."
 msgstr "இந்தச் செயல் %s ஐ நிரந்தரமாக நீக்கிவிடும்."
@@ -21725,10 +23309,12 @@ msgstr "இதைத் திரும்பப் பெற முடியா
 msgid "This canvas changed while you were editing, so your change was undone."
 msgstr ""
 
-msgid "This canvas does not exist, or you do not have access to it"
+msgid ""
+"This canvas changed while you were editing, so your changes couldn't be "
+"saved."
 msgstr ""
 
-msgid "This canvas is empty"
+msgid "This canvas does not exist, or you do not have access to it"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
@@ -21757,8 +23343,7 @@ msgid ""
 "up for embedded dashboards. Please contact the dashboard's owner."
 msgstr ""
 
-#, python-format
-msgid "This chart could not be drawn: %s"
+msgid "This chart couldn't be drawn."
 msgstr ""
 
 msgid "This chart has been moved to a different filter scope."
@@ -21804,6 +23389,11 @@ msgstr "இந்த விளக்கப்படம் இனி இல்ல
 #, fuzzy
 msgid "This chart only"
 msgstr "இந்த விளக்கப்படம் மட்டும்"
+
+msgid ""
+"This chart requires a bounded time range. Ask a dashboard editor to add "
+"or scope a time range filter."
+msgstr ""
 
 msgid ""
 "This chart uses legacy color positions past the end of the selected color"
@@ -21996,6 +23586,10 @@ msgstr ""
 "இந்த டாஷ்போர்டு உட்பொதிக்கத் தயாராக உள்ளது. உங்கள் பயன்பாட்டில் பின்வரும்"
 " ஐடியை SDK க்கு அனுப்பவும்:"
 
+#, python-format
+msgid "This dashboard limits time ranges to %(limit)s."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "This dashboard only"
@@ -22008,6 +23602,17 @@ msgstr "டாஷ்போர்டு வெற்றிகரமாக சே�
 #, fuzzy
 msgid "This dashboard will be restored to the following version:"
 msgstr "இந்த டாஷ்போர்டு பின்வரும் பதிப்பிற்கு மீட்டெடுக்கப்படும்:"
+
+msgid ""
+"This dashboard's time range filter defaults to a range these limits don't"
+" allow. Viewers see \"Waiting for a valid time range\" until you change "
+"it."
+msgid_plural ""
+"This dashboard's time range filters default to ranges these limits don't "
+"allow. Viewers see \"Waiting for a valid time range\" until you change "
+"them."
+msgstr[0] ""
+msgstr[1] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22061,6 +23666,9 @@ msgstr ""
 "சேமிக்கப்படும், மேலும் நீங்கள் இயக்கும் வினவல்களுக்கு மட்டுமே "
 "பயன்படுத்தப்படும்."
 
+msgid "This dataset has no time column, so time range limits don't apply."
+msgstr ""
+
 msgid "This dataset is managed externally, and can't be edited in Superset"
 msgstr ""
 "இந்த தரவுத்தொகுப்பு வெளியிலிருந்து நிர்வகிக்கப்படுகிறது, சூப்பர்செட்டில் "
@@ -22092,12 +23700,6 @@ msgid ""
 msgstr ""
 "இந்தப் பரிமாணம் தற்போதைய தேர்வுகளுடன் இணக்கமற்றது. இணக்கமான பரிமாணத்தைத் "
 "தேர்ந்தெடுக்கவும்."
-
-msgid "This draft is no longer available"
-msgstr ""
-
-msgid "This draft was published, discarded or expired elsewhere."
-msgstr ""
 
 msgid ""
 "This email is already associated with an account. Please choose another "
@@ -22142,6 +23744,9 @@ msgstr ""
 "மெட்ரிக்கை சார்ட்டுகளுடன் இணைக்க இது தனித்துவ அடையாளங்காட்டியாகப் "
 "பயன்படுத்தப்படுகிறது."
 
+msgid "This file contains fields this version of Superset does not recognize"
+msgstr ""
+
 msgid ""
 "This file is not a supported dashboard export. Re-export the dashboard "
 "from a compatible Superset version, then retry with the new ZIP file."
@@ -22173,6 +23778,12 @@ msgstr "இந்த வடிகட்டி இதுவரை எந்த �
 #, fuzzy, python-format
 msgid "This filter might be incompatible with current %s"
 msgstr "இந்த வடிகட்டி தற்போதைய %s உடன் இணக்கமற்றதாக இருக்கலாம்"
+
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "This folder is currently empty"
 msgstr "இந்த கோப்புறை தற்போது காலியாக உள்ளது"
@@ -22212,6 +23823,11 @@ msgstr "இது WHERE பிரிவில் சேர்க்கப்ப�
 msgid "This is the default dark theme"
 msgstr "இது இயல்புநிலை டார்க் தீம்"
 
+msgid ""
+"This is the default dark theme, which has no effect while dark mode is "
+"turned off for this deployment"
+msgstr ""
+
 msgid "This is the default folder"
 msgstr "இது இயல்புநிலை கோப்புறை"
 
@@ -22225,6 +23841,12 @@ msgid "This is the only time you will see this key. Store it securely."
 msgstr ""
 "இந்த விசையை நீங்கள் பார்ப்பது இது ஒரே முறைதான். இதைப் பாதுகாப்பாகச் "
 "சேமித்து வைக்கவும்."
+
+msgid ""
+"This item was changed by another user or browser tab after you opened it."
+" Reopen it to pick up the latest version, then choose the version to "
+"restore again."
+msgstr ""
 
 msgid ""
 "This json object describes the positioning of the widgets in the "
@@ -22249,6 +23871,27 @@ msgstr "இந்த இணைப்பின் முகவரி பாது
 #, fuzzy, python-format
 msgid "This link expires in %(duration)s (%(when)s UTC)."
 msgstr "இந்த இணைப்பு %(duration)s இல் (%(when)s UTC) காலாவதியாகும்."
+
+#, python-format
+msgid ""
+"This link opened a time range longer than this dashboard allows "
+"(%(limit)s)."
+msgstr ""
+
+#, python-format
+msgid ""
+"This link opened a time range that ends later than this dashboard allows "
+"(%(limit)s)."
+msgstr ""
+
+#, python-format
+msgid ""
+"This link opened a time range that starts earlier than this dashboard "
+"allows (%(limit)s)."
+msgstr ""
+
+msgid "This link opened a time range with no start or end date."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, ru, sl, sr, sr_Latn, zh]
@@ -22277,6 +23920,15 @@ msgstr ""
 
 msgid "This may be triggered by:"
 msgstr "இது எதனால் தூண்டப்படலாம்:"
+
+msgid ""
+"This metric can only be filtered on whole time periods, such as whole "
+"days or months. Choose a time range that starts and ends on those period "
+"boundaries, for example a calendar range such as \"previous calendar "
+"month\" or \"previous calendar year\", or remove the time range. A filter"
+" with <= or > on a date or time must use >= and < on period starts "
+"instead, for example < 2024-02-01 rather than <= 2024-01-31."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22365,6 +24017,11 @@ msgstr ""
 msgid "This placement has no data binding."
 msgstr ""
 
+msgid ""
+"This query asks for more rows than this semantic provider can return. "
+"Request fewer rows, add filters, or go back to an earlier page."
+msgstr ""
+
 #, python-format
 msgid ""
 "This report runs as %(username)s, who cannot access this %(kind)s. Choose"
@@ -22420,14 +24077,69 @@ msgstr ""
 msgid "This section contains validation errors"
 msgstr "இந்தப் பிரிவில் சரிபார்ப்பு பிழைகள் உள்ளன"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
+#, python-format
 msgid ""
-"This semantic layer has no dependent semantic views. This cannot be "
-"undone."
+"This semantic layer cannot be deleted because it still contains %s "
+"archived semantic view. Open Recently Archived and delete it permanently "
+"first."
+msgid_plural ""
+"This semantic layer cannot be deleted because it still contains %s "
+"archived semantic views. Open Recently Archived and delete them "
+"permanently first."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid ""
+"This semantic layer cannot be deleted because it still contains %s "
+"semantic view. Delete it first."
+msgid_plural ""
+"This semantic layer cannot be deleted because it still contains %s "
+"semantic views. Delete them first."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "This semantic layer contains no semantic views. This cannot be undone."
 msgstr ""
-"இந்தச் சொற்பொருள் அடுக்கில் சார்ந்துள்ள சொற்பொருள் காட்சிகள் எதுவும் "
-"இல்லை. இதைத் திரும்பப் பெற முடியாது."
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s archived semantic view. Open"
+" Recently Archived and delete it permanently before deleting the semantic"
+" layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s archived semantic views. "
+"Open Recently Archived and delete them permanently before deleting the "
+"semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s archived semantic view. Turn"
+" soft delete back on to delete it permanently from Recently Archived "
+"before deleting the semantic layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s archived semantic views. "
+"Turn soft delete back on to delete them permanently from Recently "
+"Archived before deleting the semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s semantic view. Delete it "
+"before deleting the semantic layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s semantic views. Delete them "
+"before deleting the semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid ""
+"This semantic layer still contains semantic views. Delete them before "
+"deleting the semantic layer."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22448,6 +24160,12 @@ msgstr ""
 "இந்தச் சொற்பொருள் வழங்குநர் இந்த வினவலை ஆதரிக்கவில்லை. ஆதரிக்கப்படாத "
 "வடிகட்டிகள் அல்லது குழுவாக்கத்தை நீக்கிவிட்டு மீண்டும் முயற்சிக்கவும்."
 
+msgid ""
+"This semantic view configuration version or its selected fields are no "
+"longer supported. Ask the semantic view's owner to open it, click Re-"
+"select fields and save."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "This semantic view does not support server pagination."
@@ -22458,6 +24176,9 @@ msgid ""
 "work as intended. If you are the developer of this app, please check that"
 " the guest token is being generated correctly."
 msgstr "இந்த அமர்வில் இடையூறு ஏற்பட்டுள்ளது."
+
+msgid "This storage entry cannot be changed through the REST API."
+msgstr ""
 
 msgid "This table already has a dataset"
 msgstr "இந்த அட்டவணையில் ஏற்கனவே ஒரு தரவுத்தொகுப்பு உள்ளது"
@@ -22507,6 +24228,9 @@ msgstr ""
 msgid "This time range is empty. Choose an end time later than the start time."
 msgstr ""
 
+msgid "This unit is no longer available."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -22553,6 +24277,12 @@ msgstr "இந்த காட்சிப்படுத்தல் வகை 
 msgid "This visualization type is not supported."
 msgstr "இந்த காட்சிப்படுத்தல் வகை ஆதரிக்கப்படவில்லை."
 
+msgid ""
+"This was saved after the version history loaded, so the restore was "
+"cancelled to keep that save. Reopen or refresh the version history to see"
+" the latest version, then choose the version to restore again."
+msgstr ""
+
 #, fuzzy
 msgid "This was triggered by:"
 msgid_plural "This may be triggered by:"
@@ -22562,26 +24292,17 @@ msgstr[1] "இவை எதனால் தூண்டப்படலாம்:
 msgid "This widget is unavailable"
 msgstr ""
 
+msgid "This widget names no chart."
+msgstr ""
+
+msgid "This widget's data couldn't be loaded."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, ru, sl, sr, sr_Latn]
 #, fuzzy, python-format
 msgid "This will abort (stop) the task for all %s subscriber(s)."
 msgstr "இது %s சந்தாதாரர்கள் அனைவருக்கும் பணியை நிறுத்தும் (ரத்து செய்யும்)."
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
-msgid ""
-"This will also permanently delete its %s semantic view. This cannot be "
-"undone."
-msgid_plural ""
-"This will also permanently delete its %s semantic views. This cannot be "
-"undone."
-msgstr[0] ""
-"இது அதன் %s சொற்பொருள் காட்சியையும் நிரந்தரமாக நீக்கும். இதைச் "
-"செயல்தவிர்க்க முடியாது."
-msgstr[1] ""
-"இது அதன் %s சொற்பொருள் காட்சிகளையும் நிரந்தரமாக நீக்கும். இதைச் "
-"செயல்தவிர்க்க முடியாது."
 
 msgid ""
 "This will be applied to the whole table. Arrows (↑ and ↓) will be added "
@@ -22625,8 +24346,31 @@ msgstr "சிறுபடங்கள் (Thumbnails)"
 msgid "Thursday"
 msgstr "வியாழன்"
 
+msgid "Tidy up layout"
+msgstr ""
+
+msgid "Tile URL"
+msgstr ""
+
+msgid ""
+"Tile properties to list in the tooltip, in this order. To place them "
+"yourself, write {{ name }} in the template below."
+msgstr ""
+
+msgid "Tile property whose values decide each feature's color."
+msgstr ""
+
+msgid "Tile source"
+msgstr ""
+
+msgid "TileJSON URL"
+msgstr ""
+
 msgid "Time"
 msgstr "நேரம்"
+
+msgid "Time (UTC)"
+msgstr ""
 
 msgid "Time Column"
 msgstr "நேர நெடுவரிசை"
@@ -22687,6 +24431,10 @@ msgstr "நேர வரம்பைப் பயன்படுத்த வே
 msgid "Time comparison"
 msgstr "நேர ஒப்பீடு"
 
+#, python-format
+msgid "Time comparison \"%(offset)s\": %(message)s"
+msgstr ""
+
 msgid ""
 "Time comparison is not yet supported on semantic views. Remove the time "
 "shift and try again."
@@ -22713,8 +24461,17 @@ msgstr "நேர வடிகட்டி"
 msgid "Time format"
 msgstr "நேர வடிவம்"
 
+msgid ""
+"Time from chart update start until rendering completes; this is not query"
+" execution time."
+msgstr ""
+
 msgid "Time grain"
 msgstr "நேர நுணுக்கம்"
+
+#, python-format
+msgid "Time grain %(value)s is not available. Select a supported unit."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22745,6 +24502,63 @@ msgstr "நேரத் தாமதம்"
 
 msgid "Time range"
 msgstr "நேர வரம்பு"
+
+msgid "Time range could not be checked."
+msgstr ""
+
+#, python-format
+msgid "Time range filter \"%(filter)s\" defaults to %(range)s: %(message)s"
+msgstr ""
+
+#, python-format
+msgid "Time range filter \"%(filter)s\" has no default range."
+msgstr ""
+
+#, python-format
+msgid "Time range filter \"%s\": applied range \"%s\" → \"%s\""
+msgstr ""
+
+#, python-format
+msgid "Time range filter \"%s\": default \"%s\" → \"%s\""
+msgstr ""
+
+#, python-format
+msgid "Time range limit \"%s\": \"%s\" → \"%s\""
+msgstr ""
+
+#, python-format
+msgid "Time range limit: %(limits)s."
+msgstr ""
+
+msgid "Time range limits"
+msgstr ""
+
+msgid ""
+"Time range limits are on. Save the filter to load its values here, or set"
+" a pre-filter time range."
+msgstr ""
+
+msgid ""
+"Time range limits could not be checked for some charts. Only those charts"
+" are paused."
+msgstr ""
+
+msgid "Time range limits could not be checked for this chart."
+msgstr ""
+
+msgid ""
+"Time range limits could not be loaded. Queries are paused to protect the "
+"database."
+msgstr ""
+
+msgid "Time range limits could not be verified. Retry the request."
+msgstr ""
+
+msgid "Time range limits must be an object"
+msgstr ""
+
+msgid "Time range not allowed"
+msgstr ""
 
 msgid ""
 "Time range of the time filters Explore adds for this dataset, such as on "
@@ -22810,6 +24624,10 @@ msgstr ""
 msgid "Timeout error"
 msgstr "காலாவதி பிழை"
 
+#, python-format
+msgid "Times in %(timezone)s."
+msgstr ""
+
 msgid "Timestamp format"
 msgstr "நேர முத்திரை வடிவம்"
 
@@ -22839,14 +24657,8 @@ msgstr "தலைப்பு தேவை"
 msgid "Title or Slug"
 msgstr "தலைப்பு அல்லது ஸ்லக்"
 
-msgid ""
-"To begin using your Google Sheets, you need to create a database first. "
-"Databases are used as a way to identify your data so that it can be "
-"queried and visualized. This database will hold all of your individual "
-"Google Sheets you choose to connect here."
+msgid "Title template"
 msgstr ""
-"உங்கள் கூகுள் ஷீட்களைப் பயன்படுத்தத் தொடங்க, முதலில் ஒரு தரவுத்தளத்தை "
-"உருவாக்க வேண்டும்."
 
 msgid ""
 "To enable multiple column sorting, hold down the ⇧ Shift key while "
@@ -22873,17 +24685,19 @@ msgid_plural "To request access, reach out to the chart owners: %s."
 msgstr[0] "அணுகலைக் கோர, விளக்கப்பட உரிமையாளரைத் தொடர்பு கொள்ளவும்: %s."
 msgstr[1] "அணுகலைக் கோர, விளக்கப்பட உரிமையாளர்களைத் தொடர்பு கொள்ளவும்: %s."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid "Toggle to show/hide the \"All/Invert\" buttons in the legend."
+msgid "Today"
 msgstr ""
-"விளக்கக்குறிப்பில் \"அனைத்தும்/தலைகீழ்\" பொத்தான்களைக் காட்ட/மறைக்க "
-"மாற்றவும்."
+
+msgid "Toggle to show/hide the All, Invert, and Highlight buttons in the legend."
+msgstr ""
 
 msgid "Token Request URI"
 msgstr "டோக்கன் கோரிக்கை URI"
 
 msgid "Tokens expired or expiring soon"
+msgstr ""
+
+msgid "Too many custom time presets"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -22910,6 +24724,10 @@ msgid ""
 msgstr ""
 "மிக அதிகமான துணை-துண்டுகள் கோரப்பட்டுள்ளன. அனுமதிக்கப்பட்ட அதிகபட்சம் "
 "%(max)s, ஆனால் %(count)s கோரப்பட்டுள்ளன."
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -22943,6 +24761,9 @@ msgstr "டூல்டிப் உள்ளடக்கங்கள்"
 
 msgid "Tooltip contents"
 msgstr "டூல்டிப் உள்ளடக்கங்கள்"
+
+msgid "Tooltip properties"
+msgstr ""
 
 msgid "Tooltip sort by metric"
 msgstr "டூல்டிப் மெட்ரிக் படி வரிசைப்படுத்து"
@@ -22986,6 +24807,9 @@ msgstr ""
 
 msgid "Total color"
 msgstr "மொத்த நிறம்"
+
+msgid "Total cost"
+msgstr ""
 
 msgid "Total label"
 msgstr "மொத்த லேபிள்"
@@ -23066,6 +24890,14 @@ msgstr "விழிப்பூட்டலைத் தூண்டவும�
 #, fuzzy
 msgid "Trigger now"
 msgstr "இப்போது தூண்டு"
+
+msgid "Trino denied access. Check that the username and password are correct."
+msgstr ""
+
+msgid ""
+"Trino requires an encrypted connection when a password is used. Turn on "
+"SSL and check that the port serves HTTPS (usually 443)."
+msgstr ""
 
 msgid "True"
 msgstr "சரி / உண்மை"
@@ -23232,8 +25064,17 @@ msgstr "URL அளவுருக்கள்"
 msgid "URL Slug"
 msgstr "URL ஸ்லக்"
 
+msgid "URL name"
+msgstr ""
+
 msgid "URL parameters"
 msgstr "URL அளவுருக்கள்"
+
+#, python-brace-format
+msgid ""
+"URL template of the vector tile server, e.g. "
+"http://localhost:3000/places/{z}/{x}/{y}"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -23291,6 +25132,9 @@ msgstr "\"%(catalog_name)s\" என்ற பெயருடைய பட்ட�
 #, python-format
 msgid "Unable to connect to database \"%(database)s\"."
 msgstr "தரவுத்தளம் \"%(database)s\" உடன் இணைக்க முடியவில்லை."
+
+msgid "Unable to connect to the metadata database."
+msgstr ""
 
 msgid ""
 "Unable to connect. Verify that the following roles are set on the service"
@@ -23380,6 +25224,9 @@ msgstr "தேர்ந்தெடுக்கப்பட்ட அட்ட�
 #, fuzzy
 msgid "Unable to load dashboard"
 msgstr "டாஷ்போர்டை ஏற்ற முடியவில்லை"
+
+msgid "Unable to load databases. Try again or ask your administrator for help."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -23528,6 +25375,10 @@ msgstr "தெரியாத பிழை"
 
 msgid "Unknown input format"
 msgstr "தெரியாத உள்ளீடு வடிவம்"
+
+#, python-format
+msgid "Unknown time range limits key(s): %(keys)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, ru, sl, sr, sr_Latn, zh]
@@ -23690,6 +25541,10 @@ msgstr "தானியங்கி புதுப்பித்தலை அ�
 msgid "Update chart"
 msgstr "சார்ட்டைப் புதுப்பிக்கவும்"
 
+#, python-format
+msgid "Update or remove invalid tokens: %s"
+msgstr ""
+
 msgid "Updating chart was stopped"
 msgstr "சார்ட்டைப் புதுப்பிப்பது நிறுத்தப்பட்டது"
 
@@ -23777,11 +25632,20 @@ msgid ""
 "based on your tooltip contents selection above."
 msgstr "தனிப்பயன் டூல்டிப்புகளை உருவாக்க Handlebars தொடரியல் பயன்படுத்தவும்."
 
+msgid "Use a dynamic title"
+msgstr ""
+
 msgid "Use a log scale"
 msgstr "லாக் அளவைப் (Log scale) பயன்படுத்தவும்"
 
 msgid "Use a log scale for the Y-axis"
 msgstr "Y-அச்சிற்கு லாக் அளவைப் பயன்படுத்தவும்"
+
+msgid "Use a logarithmic scale for the Y axis"
+msgstr ""
+
+msgid "Use a unit shorter than a day."
+msgstr ""
 
 msgid "Use an encrypted connection to the database"
 msgstr "தரவுத்தளத்திற்கு மறைகுறியாக்கப்பட்ட இணைப்பைப் பயன்படுத்தவும்"
@@ -23848,6 +25712,14 @@ msgstr "கிரேடியண்ட் (Gradient) பயன்படுத்
 msgid "Use instance default"
 msgstr ""
 
+#, python-format
+msgid "Use last %(limit)s"
+msgstr ""
+
+#, python-format
+msgid "Use lowercase letters, numbers and single hyphens, up to %s characters."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Use metric definition"
@@ -23864,6 +25736,10 @@ msgstr "ஒற்றை மதிப்பை மட்டும் பயன்
 msgid "Use scheme colors"
 msgstr ""
 
+#, python-format
+msgid "Use suggested slug: %s"
+msgstr ""
+
 msgid "Use the Advanced Analytics options below"
 msgstr "கீழே உள்ள மேம்பட்ட பகுப்பாய்வு விருப்பங்களைப் பயன்படுத்தவும்"
 
@@ -23875,6 +25751,15 @@ msgstr "தனித்தனி வரிசைகளை வினவ விர
 
 msgid "Use this to define a static color for all circles"
 msgstr "அனைத்து வட்டங்களுக்கும் நிலையான நிறத்தை வரையறுக்க இதைப் பயன்படுத்தவும்"
+
+msgid "Use tokens in the format {{filter_name}}."
+msgstr ""
+
+msgid "Use whole seconds in Workers Analytics Engine timestamp filters."
+msgstr ""
+
+msgid "Used by:"
+msgstr ""
 
 msgid ""
 "Used internally to identify the plugin. Should be set to the package name"
@@ -23981,6 +25866,9 @@ msgid "Uses the first 25 values if the dimension has more."
 msgstr ""
 "பரிமாணத்தில் அதிக மதிப்புகள் இருந்தால் முதல் 25 மதிப்புகளைப் "
 "பயன்படுத்தும்."
+
+msgid "Using a firewall?"
+msgstr ""
 
 msgid "Valid SQL expression"
 msgstr "சரியான SQL வெளிப்பாடு"
@@ -24125,6 +26013,9 @@ msgstr "மதிப்புகள் இதைச் சார்ந்து�
 msgid "Values less than this percentage will be grouped into the Other category."
 msgstr "இந்த சதவீதத்தை விடக் குறைவான மதிப்புகள் 'மற்றவை' பிரிவில் சேர்க்கப்படும்."
 
+msgid "Values load after you save"
+msgstr ""
+
 msgid ""
 "Values selected in other filters will affect the filter options to only "
 "show relevant values"
@@ -24178,6 +26069,9 @@ msgstr "எல்லா சார்ட்டுகளையும் பார�
 msgid "View as table"
 msgstr "அட்டவணையாகப் பார்"
 
+msgid "View datasets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "View in Recently Archived →"
@@ -24215,6 +26109,11 @@ msgstr "பார்க்கப்பட்டது"
 msgid "Viewers cannot be added while the ENABLE_VIEWERS feature flag is disabled"
 msgstr ""
 
+msgid ""
+"Viewers is a list of subjects who can view the canvas. Editors and admins"
+" can always view it."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: ca, cs, de,
 # fr, it, ja, lv, mi, nl, pt, ru, sk, sl, tr, uk, zh]
 #, fuzzy
@@ -24238,6 +26137,12 @@ msgstr "வ்யூ-போர்ட் (Viewport)"
 #, fuzzy
 msgid "Views must be a list of objects"
 msgstr "காட்சிகள் பொருள்களின் பட்டியலாக இருக்க வேண்டும்"
+
+msgid "Violin"
+msgstr ""
+
+msgid "Violin style"
+msgstr ""
 
 msgid "Virtual"
 msgstr "மெய்நிகர் (Virtual)"
@@ -24371,6 +26276,9 @@ msgstr "WFS"
 msgid "WMS"
 msgstr "WMS"
 
+msgid "Waiting for a valid time range"
+msgstr ""
+
 #, fuzzy
 msgid "Waiting for first refresh"
 msgstr "நேரத் தொடருக்கான அமைப்புகள்"
@@ -24386,9 +26294,6 @@ msgstr "%s முன்தேவை பணி(கள்) முடிவடை�
 
 msgid "Waiting on database..."
 msgstr "தரவுத்தளத்திற்காகக் காத்திருக்கிறது..."
-
-msgid "Want to add a new database?"
-msgstr "புதிய தரவுத்தளத்தைச் சேர்க்க விரும்புகிறீர்களா?"
 
 msgid "Warehouse"
 msgstr "தரவுக் கிடங்கு (Warehouse)"
@@ -24422,9 +26327,6 @@ msgstr "உங்கள் வினவலைச் சரிபார்க்�
 msgid "Waterfall Chart"
 msgstr "வாட்டர்ஃபால் சார்ட் (Waterfall Chart)"
 
-msgid "We are unable to connect to your database."
-msgstr "உங்கள் தரவுத்தளத்துடன் எங்களால் இணைக்க முடியவில்லை."
-
 msgid "We are working on your query"
 msgstr "உங்கள் வினவலை நாங்கள் செயலாக்கி வருகிறோம்"
 
@@ -24455,10 +26357,6 @@ msgid ""
 "We couldn’t load the filters from this link, so you’re seeing the default"
 " view."
 msgstr ""
-
-#, python-format
-msgid "We have the following keys: %s"
-msgstr "எங்களிடம் பின்வரும் விசைகள் உள்ளன: %s"
 
 msgid "We were unable to activate or deactivate this report."
 msgstr "இந்த அறிக்கையைச் செயல்படுத்தவோ அல்லது முடக்கவோ எங்களால் முடியவில்லை."
@@ -24604,6 +26502,11 @@ msgstr ""
 "இது இயக்கப்பட்டால், பயனர்கள் SQL Lab முடிவுகளை Explore இல் பார்க்க "
 "முடியும்."
 
+msgid ""
+"When grouping by a column, sort the rows by the first time series column,"
+" descending (otherwise ascending), when the table first loads."
+msgstr ""
+
 msgid "When only a primary metric is provided, a categorical color scale is used."
 msgstr ""
 "முதன்மை மெட்ரிக் மட்டும் வழங்கப்படும் போது, வகைப்படுத்தப்பட்ட வண்ண "
@@ -24615,6 +26518,13 @@ msgid ""
 "generated parent queries.If changes are made to your SQL query, columns "
 "in your dataset will be synced when saving the dataset."
 msgstr "SQL ஐக் குறிப்பிடும்போது, தரவு மூலம் ஒரு பார்வையாகச் செயல்படுகிறது."
+
+msgid ""
+"When the filter has no value and its options narrow to a single value, "
+"for example after a parent filter changes or because of data access "
+"rules, that value is selected automatically. Saved, shared and default "
+"values are never replaced."
+msgstr ""
 
 msgid ""
 "When the secondary temporal columns are filtered, apply the same filter "
@@ -24687,6 +26597,11 @@ msgstr ""
 "எங்கு இடுவது. முழு லேபிளையும் எப்போதும் காட்ட \"முடக்கு\" என்பதைத் "
 "தேர்ந்தெடுக்கவும், அல்லது லேபிள்கள் பொதுவான முன்னொட்டைப் பகிர்ந்தால் "
 "\"தொடக்கம்\" என்பதைத் தேர்ந்தெடுக்கவும்."
+
+msgid ""
+"Whether the X-axis categories are ordered ascending or descending by the "
+"selected sort field."
+msgstr ""
 
 msgid "Whether the progress bar overlaps when there are multiple groups of data"
 msgstr "பல தரவு குழுக்கள் இருக்கும்போது முன்னேற்றப் பட்டி மேலெழுகிறதா"
@@ -24827,6 +26742,9 @@ msgstr "தானாகப் பூர்த்தி செய்யும் 
 msgid "Whether to show as Nightingale chart."
 msgstr "நைட்டிங்கேல் வரைபடமாகக் காட்ட வேண்டுமா."
 
+msgid "Whether to show axis labels on the gauge"
+msgstr ""
+
 msgid ""
 "Whether to show extra controls or not. Extra controls include things like"
 " making multiBar charts stacked or side by side."
@@ -24880,8 +26798,8 @@ msgstr "சுட்டியை நகர்த்தும்போது எ�
 msgid "Whisker/outlier options"
 msgstr "விஸ்கர்/அவுட்லையர் விருப்பங்கள்"
 
-msgid "Why do I need to create a database?"
-msgstr "நான் ஏன் ஒரு தரவுத்தளத்தை உருவாக்க வேண்டும்?"
+msgid "Why are you downloading this data?"
+msgstr ""
 
 msgid "Widget could not be created."
 msgstr ""
@@ -24895,11 +26813,27 @@ msgstr ""
 msgid "Widget parameters are invalid."
 msgstr ""
 
-msgid "Widgets this draft changes were changed since; start a new draft."
+msgid ""
+"Widgets this draft changes were saved since; rebase the draft onto the "
+"canvas to keep its other changes."
+msgstr ""
+
+msgid "Widgets you changed say this about what they ask of viewers."
 msgstr ""
 
 msgid "Width"
 msgstr "அகலம்"
+
+msgid "Width metric"
+msgstr ""
+
+msgid "Width of the arc with the highest width metric value, in pixels."
+msgstr ""
+
+msgid ""
+"Width of the arc with the lowest width metric value, in pixels. Arcs with"
+" no value use this width."
+msgstr ""
 
 msgid "Width of the confidence interval. Should be between 0 and 1"
 msgstr "நம்பிக்கை இடைவெளியின் அகலம். 0 மற்றும் 1 க்கு இடையில் இருக்க வேண்டும்"
@@ -25029,6 +26963,9 @@ msgstr "Y-அச்சு வடிவம்"
 msgid "Y Axis Label"
 msgstr "Y-அச்சு லேபிள்"
 
+msgid "Y Axis Log Scale"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Y Axis Minimum Interval"
@@ -25107,6 +27044,11 @@ msgstr "ஆம், மாற்றங்களை மேலெழுது"
 msgid "You"
 msgstr ""
 
+msgid ""
+"You already had unsaved changes to this canvas, so they were reopened. "
+"Discard them to start over."
+msgstr ""
+
 #, python-format
 msgid "You are adding tags to %s %ss"
 msgstr "நீங்கள் %s %ss களுக்கு டேக்குகளைச் சேர்க்கிறீர்கள்"
@@ -25139,14 +27081,6 @@ msgid ""
 "overwrite?"
 msgstr ""
 "ஏற்கனவே உள்ள டாஷ்போர்டுகளை இறக்குமதி செய்கிறீர்கள். மேலெழுதுவது உங்கள் "
-"வேலையை இழக்கச் செய்யலாம்."
-
-msgid ""
-"You are importing one or more databases that already exist. Overwriting "
-"might cause you to lose some of your work. Are you sure you want to "
-"overwrite?"
-msgstr ""
-"ஏற்கனவே உள்ள தரவுத்தளங்களை இறக்குமதி செய்கிறீர்கள். மேலெழுதுவது உங்கள் "
 "வேலையை இழக்கச் செய்யலாம்."
 
 msgid ""
@@ -25267,10 +27201,16 @@ msgstr ""
 "இந்தத் தரவுப் புள்ளியில் உங்களால் குறுக்கு வடிகட்டியைப் பயன்படுத்த "
 "முடியாது."
 
+msgid "You can't undo this."
+msgstr ""
+
 msgid ""
 "You cannot delete the last temporal filter as it's used for time range "
 "filters in dashboards."
 msgstr "கடைசி நேர வடிகட்டியை உங்களால் நீக்க முடியாது."
+
+msgid "You cannot delete your own account."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -25288,6 +27228,11 @@ msgstr "பின்வரும் அட்டவணைகளை அணுக 
 #, fuzzy
 msgid "You do not have permission to access this datasource"
 msgstr "இந்தத் தரவு மூலத்தை அணுக உங்களுக்கு அனுமதி இல்லை"
+
+msgid ""
+"You do not have permission to change the embedded configuration for this "
+"dashboard. Only dashboard editors and admins can make this change."
+msgstr ""
 
 msgid "You do not have permission to change this layout."
 msgstr ""
@@ -25400,6 +27345,9 @@ msgstr "டேக்குகளைப் படிக்க உங்களு�
 msgid "You don't have permission to export images"
 msgstr "டேக்குகளைப் படிக்க உங்களுக்கு அனுமதி இல்லை"
 
+msgid "You don't have permission to import CSS templates."
+msgstr ""
+
 msgid "You don't have permission to modify the value."
 msgstr "மதிப்பை மாற்ற உங்களுக்கு அனுமதி இல்லை."
 
@@ -25438,6 +27386,9 @@ msgstr "நீங்கள் இந்த வடிகட்டியை அக
 
 msgid "You have unsaved changes"
 msgstr "உங்களிடம் சேமிக்கப்படாத மாற்றங்கள் உள்ளன"
+
+msgid "You have unsaved changes to this canvas."
+msgstr ""
 
 msgid "You have unsaved changes."
 msgstr "உங்களிடம் சேமிக்கப்படாத மாற்றங்கள் உள்ளன."
@@ -25585,6 +27536,16 @@ msgstr ""
 "சந்தாதாரர்(கள்)க்கு இது தொடர்ந்து இயங்கும்."
 
 msgid ""
+"You're editing. Only you can see changes until you save. You can also ask"
+" the AI assistant or use MCP to make changes."
+msgstr ""
+
+msgid ""
+"You're editing. Only you can see changes until you save. You can also use"
+" MCP to make changes."
+msgstr ""
+
+msgid ""
 "You've changed datasets. Any controls with data (columns, metrics) that "
 "match this new dataset have been retained."
 msgstr "நீங்கள் தரவுத்தொகுப்புகளை மாற்றிவிட்டீர்கள்."
@@ -25594,7 +27555,42 @@ msgstr ""
 "உங்கள் கணக்கு செயல்படுத்தப்பட்டது. உங்கள் அங்கீகாரத் தகவல்களுடன் "
 "உள்நுழையலாம்."
 
+#, python-format
+msgid "Your admin changed time range limits: %(limits)s."
+msgstr ""
+
+#, python-format
+msgid "Your admin turned on time range limits: %(limits)s."
+msgstr ""
+
+#, python-format
+msgid ""
+"Your admin's limit (%(global)s) and this dashboard's limit (%(level)s) "
+"both apply."
+msgstr ""
+
+#, python-format
+msgid ""
+"Your admin's limit (%(global)s) and this dataset's limit (%(level)s) both"
+" apply."
+msgstr ""
+
+#, python-format
+msgid ""
+"Your admin's limit (%(global)s) is stricter than %(level)s, so %(global)s"
+" applies."
+msgstr ""
+
+msgid "Your canvas is empty"
+msgstr ""
+
+msgid "Your changes could not be reapplied to the latest canvas."
+msgstr ""
+
 msgid "Your changes were accepted but are not live yet."
+msgstr ""
+
+msgid "Your changes were saved, discarded or expired elsewhere."
 msgstr ""
 
 msgid "Your changes will be lost if you leave without saving."
@@ -25769,6 +27765,9 @@ msgstr "பெரிதாக்கும் நிலை"
 msgid "Zoom level of the map"
 msgstr "வரைபடத்தின் பெரிதாக்கும் நிலை"
 
+msgid "[ untitled chart ]"
+msgstr ""
+
 msgid "[ untitled dashboard ]"
 msgstr "[ தலைப்பில்லாத டாஷ்போர்டு ]"
 
@@ -25863,8 +27862,23 @@ msgstr "ஒரு தரவுத்தொகுப்பு"
 msgid "a few seconds"
 msgstr "5 வினாடிகள்"
 
+msgid "a move"
+msgstr ""
+
+msgid "a new widget"
+msgstr ""
+
+msgid "a removal"
+msgstr ""
+
+msgid "a resize"
+msgstr ""
+
 msgid "aggregate"
 msgstr "திரட்டு"
+
+msgid "ago"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -25883,8 +27897,17 @@ msgstr "அனைத்தும்"
 msgid "also copy (duplicate) charts"
 msgstr "சார்ட்டுகளையும் நகலெடுக்கவும்"
 
+msgid "an edit"
+msgstr ""
+
 msgid "ancestor"
 msgstr "மூதாதையர்"
+
+#, python-format
+msgid "and %(count)s more"
+msgid_plural "and %(count)s more"
+msgstr[0] ""
+msgstr[1] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy, python-format
@@ -25984,6 +28007,10 @@ msgstr[1] "%s தரவுத்தொகுப்புகள் இன்ன�
 msgid "cannot be empty"
 msgstr "காலியாக இருக்க முடியாது"
 
+#, python-format
+msgid "cannot exceed %s"
+msgstr ""
+
 msgid "canvases"
 msgstr ""
 
@@ -26023,10 +28050,6 @@ msgstr "வண்ண வகை"
 
 msgid "column"
 msgstr "நெடுவரிசை"
-
-#, python-format
-msgid "connecting to %(dbModelName)s"
-msgstr "%(dbModelName)s உடன் இணைக்கிறது"
 
 msgid "containing"
 msgstr "கொண்டுள்ளது"
@@ -26118,6 +28141,9 @@ msgstr "மாதத்தின் நாள்"
 msgid "day of the week"
 msgstr "வாரத்தின் நாள்"
 
+msgid "days"
+msgstr ""
+
 msgid "deck.gl 3D Hexagon"
 msgstr "deck.gl 3D Hexagon"
 
@@ -26155,6 +28181,9 @@ msgstr "deck.gl Scatterplot"
 msgid "deck.gl Screen Grid"
 msgstr "deck.gl Screen Grid"
 
+msgid "deck.gl Vector Tiles"
+msgstr ""
+
 msgid "deck.gl layers (charts)"
 msgstr "deck.gl அடுக்குகள் (சார்ட்டுகள்)"
 
@@ -26163,6 +28192,14 @@ msgstr "deckGL"
 
 msgid "default"
 msgstr "இயல்புநிலை"
+
+#, python-format
+msgid "density_bandwidth must be a number between %(min)s and %(max)s"
+msgstr ""
+
+#, python-format
+msgid "density_points must be an integer between %(min)s and %(max)s"
+msgstr ""
 
 msgid "descendant"
 msgstr "வழித்தோன்றல்"
@@ -26188,8 +28225,9 @@ msgstr "ஆவணங்கள்"
 msgid "dttm"
 msgstr "dttm"
 
-msgid "e.g. ********"
-msgstr "உதாரணமாக: ********"
+#, python-format
+msgid "e.g. %(example)s"
+msgstr ""
 
 msgid "e.g. 127.0.0.1"
 msgstr "உதாரணமாக: 127.0.0.1"
@@ -26197,8 +28235,14 @@ msgstr "உதாரணமாக: 127.0.0.1"
 msgid "e.g. 1433"
 msgstr ""
 
+msgid "e.g. 22"
+msgstr ""
+
 msgid "e.g. 5432"
 msgstr "உதாரணமாக: 5432"
+
+msgid "e.g. 8080 (443 for HTTPS)"
+msgstr ""
 
 msgid "e.g. 8082 (8888 for the router)"
 msgstr ""
@@ -26206,11 +28250,11 @@ msgstr ""
 msgid "e.g. AKIAIOSFODNN7EXAMPLE"
 msgstr ""
 
-msgid "e.g. AccountAdmin"
-msgstr "உதாரணமாக: AccountAdmin"
-
 msgid "e.g. Analytics"
 msgstr "உதாரணமாக: Analytics"
+
+msgid "e.g. analyst"
+msgstr ""
 
 msgid "e.g. compute_wh"
 msgstr "உதாரணமாக: compute_wh"
@@ -26221,8 +28265,14 @@ msgstr "உதாரணமாக: default"
 msgid "e.g. embedded_viewer"
 msgstr ""
 
+msgid "e.g. hive or hive/sales"
+msgstr ""
+
 msgid "e.g. hive_metastore"
 msgstr "உதாரணமாக: hive_metastore"
+
+msgid "e.g. myorg-myaccount"
+msgstr ""
 
 msgid "e.g. param1=value1&param2=value2"
 msgstr "உதாரணமாக: param1=value1&param2=value2"
@@ -26236,6 +28286,9 @@ msgstr ""
 msgid "e.g. s3://my-bucket/athena-results/"
 msgstr ""
 
+msgid "e.g. schema1,schema2"
+msgstr ""
+
 msgid "e.g. sql/protocolv1/o/12345"
 msgstr "உதாரணமாக: sql/protocolv1/o/12345"
 
@@ -26245,14 +28298,17 @@ msgstr ""
 msgid "e.g. world_population"
 msgstr "உதாரணமாக: world_population"
 
-msgid "e.g. xy12345.us-east-2.aws"
-msgstr "உதாரணமாக: xy12345.us-east-2.aws"
+msgid "e.g. your-project-1234-a1"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, ru, sl, sr, sr_Latn, zh]
 #, fuzzy
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "எ.கா., CI/CD பைப்லைன், பகுப்பாய்வு ஸ்கிரிப்ட்"
+
+msgid "e.g., Last 5 minutes"
+msgstr ""
 
 msgid "edit mode"
 msgstr "எடிட் பயன்முறை"
@@ -26310,19 +28366,10 @@ msgstr "விரிவுபடுத்து"
 msgid "extra.dashboard must be an object"
 msgstr "extra.dashboard ஒரு பொருளாக இருக்க வேண்டும்"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid "extra.dashboard.position_json is not valid JSON"
-msgstr "extra.dashboard.position_json செல்லுபடியாகும் JSON அல்ல"
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
-"extra.nativeFilters could not be validated: dashboard metadata is not "
-"valid JSON"
+"extra.nativeFilters could not be validated: dashboard metadata is not a "
+"valid JSON object"
 msgstr ""
-"extra.nativeFilters ஐ சரிபார்க்க முடியவில்லை: டாஷ்போர்டு மெட்டாடேட்டா "
-"செல்லுபடியாகும் JSON அல்ல"
 
 msgid "failed"
 msgstr "தோல்வியடைந்தது"
@@ -26351,6 +28398,12 @@ msgstr "உங்கள் URI ஐ எவ்வாறு கட்டமைப�
 
 msgid "formatted"
 msgstr "வடிவமைக்கப்பட்டது"
+
+msgid "from now"
+msgstr ""
+
+msgid "from today"
+msgstr ""
 
 msgid "function type icon"
 msgstr "செயல்பாடு வகை ஐகான்"
@@ -26392,6 +28445,9 @@ msgstr "இங்கே"
 
 msgid "hour"
 msgstr "மணிநேரம்"
+
+msgid "hours"
+msgstr ""
 
 msgid "in"
 msgstr "இல்"
@@ -26453,6 +28509,10 @@ msgstr "வெற்று (is null)"
 msgid "is true"
 msgstr "உண்மை"
 
+#, python-format
+msgid "it has no layer named \"%s\""
+msgstr ""
+
 msgid "key a-z"
 msgstr "விசை a-z"
 
@@ -26494,6 +28554,15 @@ msgstr "Markdown"
 msgid "max"
 msgstr "அதிகபட்சம்"
 
+msgid "maximum look-back"
+msgstr ""
+
+msgid "maximum look-forward"
+msgstr ""
+
+msgid "maximum span"
+msgstr ""
+
 msgid "mean"
 msgstr "சராசரி (mean)"
 
@@ -26526,6 +28595,9 @@ msgstr "நிமிடங்கள்"
 msgid "month"
 msgstr "மாதம்"
 
+msgid "month to date"
+msgstr ""
+
 #, python-brace-format
 msgid "more than {max} {name}"
 msgstr "{max} {name} ஐ விட அதிகமானது"
@@ -26534,6 +28606,24 @@ msgstr "{max} {name} ஐ விட அதிகமானது"
 #, fuzzy
 msgid "multi-value type icon"
 msgstr "பல-மதிப்பு வகை சின்னம்"
+
+msgid "must be 1"
+msgstr ""
+
+#, python-format
+msgid "must be a whole number from %(low)s to %(high)s"
+msgstr ""
+
+#, python-format
+msgid "must be at least %s"
+msgstr ""
+
+msgid "must be null or an object with exactly quantity and time_grain"
+msgstr ""
+
+#, python-brace-format
+msgid "must contain {z}, {x} and {y}"
+msgstr ""
 
 msgid "must have a value"
 msgstr "ஒரு மதிப்பைக் கொண்டிருக்க வேண்டும்"
@@ -26589,8 +28679,14 @@ msgstr "SQL சரிபார்ப்பான் அமைக்கப்ப�
 msgid "no SQL validator is configured for %(engine_spec)s"
 msgstr "%(engine_spec)s க்கான SQL சரிபார்ப்பான் அமைக்கப்படவில்லை"
 
+msgid "no future dates"
+msgstr ""
+
 msgid "not containing"
 msgstr "கொண்டிருக்கவில்லை"
+
+msgid "now"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, pt, ru, sl, sr, sr_Latn]
@@ -26644,6 +28740,9 @@ msgstr "p95"
 msgid "p99"
 msgstr "p99"
 
+msgid "pages"
+msgstr ""
+
 msgid "pending"
 msgstr "நிலுவையில் உள்ளது"
 
@@ -26683,6 +28782,9 @@ msgstr "அங்கீகாரம் வழங்கவும்"
 msgid "quarter"
 msgstr "காலாண்டு"
 
+msgid "quarter to date"
+msgstr ""
+
 #, fuzzy
 msgid "queries"
 msgstr "வினவல்கள் (Queries)"
@@ -26692,6 +28794,9 @@ msgstr "வினவல்"
 
 #, python-format
 msgid "query_context is invalid: %(details)s"
+msgstr ""
+
+msgid "query_context is required"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
@@ -26746,6 +28851,9 @@ msgstr "வரிசை"
 msgid "rowlevelsecurity"
 msgstr "வரிசை நிலை பாதுகாப்பு"
 
+msgid "rows"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "run as"
@@ -26762,16 +28870,15 @@ msgstr "சேமி"
 msgid "schedule \"%s\" runs more often than the minimum interval"
 msgstr "அட்டவணை \"%s\" குறைந்தபட்ச இடைவெளியை விட அடிக்கடி இயங்குகிறது"
 
-#. do-not-translate
-msgid "schema1,schema2"
-msgstr ""
-
 msgid "seconds"
 msgstr "விநாடிகள்"
 
 #, fuzzy
 msgid "semantic layer"
 msgstr "தானியங்கி நிறத்தைப் பயன்படுத்தவும்"
+
+msgid "semantic view"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -26898,6 +29005,24 @@ msgstr "உரைப்பகுதி (textarea)"
 msgid "the Handlebars chart documentation"
 msgstr "Handlebars விளக்கப்பட ஆவணங்கள்"
 
+msgid "the URL must start with http:// or https://"
+msgstr ""
+
+msgid "the response has no vector_layers"
+msgstr ""
+
+msgid "the response is not valid JSON"
+msgstr ""
+
+msgid ""
+"the server could not be reached, or it does not allow requests from "
+"Superset (CORS)"
+msgstr ""
+
+#, python-format
+msgid "the server responded with status %s"
+msgstr ""
+
 msgid "theme"
 msgstr "தீம்"
 
@@ -26910,6 +29035,9 @@ msgstr "நேர முத்திரையைக் காண்பி"
 
 msgid "to"
 msgstr "வரை / க்கு"
+
+msgid "today"
+msgstr ""
 
 msgid "top"
 msgstr "மேல்"
@@ -26932,6 +29060,17 @@ msgstr ""
 
 msgid "unset"
 msgstr "நீக்கு (unset)"
+
+#, python-format
+msgid "up to %(limit)s"
+msgstr ""
+
+#, python-format
+msgid "up to %(limit)s ahead"
+msgstr ""
+
+msgid "up to now"
+msgstr ""
 
 msgid "updated"
 msgstr "புதுப்பிக்கப்பட்டது"
@@ -26980,6 +29119,13 @@ msgstr "சனிக்கிழமையுடன் முடியும் �
 msgid "week starting Sunday"
 msgstr "ஞாயிற்றுக்கிழமையுடன் தொடங்கும் வாரம்"
 
+msgid "week to date"
+msgstr ""
+
+#, python-format
+msgid "within the last %(limit)s"
+msgstr ""
+
 msgid "working timeout"
 msgstr "செயல்பாட்டு காலாவதி"
 
@@ -26998,12 +29144,11 @@ msgstr "y: மதிப்புகள் ஒவ்வொரு வரிசை�
 msgid "year"
 msgstr "ஆண்டு"
 
-msgid "you do not have permission to edit this dashboard."
+msgid "year to date"
 msgstr ""
 
-#. do-not-translate
-msgid "your-project-1234-a1"
-msgstr "your-project-1234-a1"
+msgid "you do not have permission to edit this dashboard."
+msgstr ""
 
 msgid "zoom area"
 msgstr "பெரிதாக்கும் பரப்பு"

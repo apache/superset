@@ -278,7 +278,12 @@ def _filter_bar_dataset(
 
 
 def _column_values(
-    dataset: "SqlaTable", column: str, search: str | None = None
+    dataset: "SqlaTable",
+    column: str,
+    search: str | None = None,
+    *,
+    expected: Sequence[FilterSelectValue] = (),
+    force: bool = False,
 ) -> tuple[list[Any], bool]:
     """Return ``column``'s distinct values and whether that list is complete.
 
@@ -291,21 +296,38 @@ def _column_values(
     and timeout), so a heavy virtual dataset is not re-queried per filter or
     per tool call, and the UI and this tool warm each other. The key is
     partitioned by the effective RLS, so entries are not shared across users
-    with different row-level security; the caller authorizes the dataset
-    before this runs. Searches are cached too, under the API's short
-    search-term timeout.
+    with different row-level security or OAuth2 identities; the caller
+    authorizes the dataset before this runs. Searches are cached too, under
+    the API's short search-term timeout.
+
+    If a complete cached list lacks an expected selection, refresh it at most
+    once per short cache window before establishing absence. If that refresh
+    fails, retain the cached evidence. With no expected selections, reuse the
+    cache; ``force`` explicitly bypasses the cached read.
+
+    While time range limits bound the list to a window, it is never complete:
+    a value seen only before the window is still in the column.
     """
-    from superset.datasource.api import get_cached_column_values
+    from superset.datasource.api import (
+        _column_values_cache_key,
+        cache_manager,
+        get_cached_column_values,
+        SEARCH_CACHE_TIMEOUT,
+    )
+    from superset.time_range_limits.enforcement import column_values_window
 
     limit = apply_max_row_limit(current_app.config["FILTER_SELECT_ROW_LIMIT"])
     if limit <= 0:
         raise ValueError("Column-value validation requires a positive row limit")
-    values, _ = get_cached_column_values(
+    time_window = column_values_window(dataset)
+    values, cache_hit = get_cached_column_values(
         dataset,
         column_name=column,
         limit=limit,
         denormalize_column=not dataset.normalize_columns,
         search=search or None,
+        force=force,
+        time_window=time_window,
     )
     # Match the JSON scalar options the column-values API sends to the UI,
     # rather than returning driver-specific date/decimal/numpy objects to the
@@ -315,7 +337,40 @@ def _column_values(
         v is not None and not isinstance(v, (str, int, float, bool)) for v in candidates
     ):
         raise NotImplementedError("Structured column values are not scalar selections")
-    return candidates, len(values) < limit
+    complete = time_window is None and len(values) < limit
+    if (
+        not force
+        and cache_hit
+        and complete
+        and any(_match_value(value, candidates) is _NOT_FOUND for value in expected)
+    ):
+        # Use the full value-query key so refresh budgets share its identity,
+        # RLS and search partitions. Failed refreshes consume the budget too.
+        refresh_key = "col_values_refreshed:" + _column_values_cache_key(
+            dataset,
+            {
+                "col": column,
+                "limit": limit,
+                "denorm": not dataset.normalize_columns,
+                "elements": False,
+                "q": search or None,
+            },
+        )
+        try:
+            if cache_manager.data_cache.get(refresh_key) is None:
+                cache_manager.data_cache.set(
+                    refresh_key, True, timeout=SEARCH_CACHE_TIMEOUT
+                )
+                return _column_values(dataset, column, search, force=True)
+        except Exception:  # noqa: BLE001 pylint: disable=broad-except
+            # A failed optional refresh does not invalidate a complete list.
+            # Initial reads retain their existing exception handling.
+            logger.warning(
+                "Could not refresh values of column %s; using cached values",
+                column,
+                exc_info=True,
+            )
+    return candidates, complete
 
 
 def _normalize_value(value: FilterSelectValue) -> str:
@@ -512,7 +567,12 @@ def _search_value(
                 return value, []
             # Count failed attempts too, and reuse their unchecked result.
             cache[key] = ([], False)
-            cache[key] = _column_values(dataset, column, search=term)
+            cache[key] = _column_values(dataset, column, search=term, expected=[value])
+        elif cache[key][1] and _match_value(value, cache[key][0]) is _NOT_FOUND:
+            # A shared term may have been read for a different selection that
+            # was present. Give this missing selection the same bounded refresh
+            # check before treating the reused complete result as evidence.
+            cache[key] = _column_values(dataset, column, search=term, expected=[value])
         searched, complete = cache[key]
     except Exception:  # noqa: BLE001 pylint: disable=broad-except
         logger.warning(
@@ -546,7 +606,10 @@ def _verify_select_values(
     blocking the request. Active dashboard scope suppresses suggestions, not
     membership validation: a value missing from the whole RLS-visible column
     cannot occur in the scoped subset. A match does not establish that the
-    scoped subset contains rows for that value.
+    scoped subset contains rows for that value. While time range limits bound
+    the column's values to a window, the list is never complete, so a value
+    missing from it, a typo included, is applied as given after a search, not
+    refused; values the limits refuse to read are applied unchecked.
     """
     from superset.exceptions import SupersetSecurityException
     from superset.mcp_service.dashboard_scope import get_request_dashboard_scope
@@ -562,7 +625,7 @@ def _verify_select_values(
             return values
         # The column-values API gates on the same check before reading values.
         dataset.raise_for_access()
-        candidates, complete = _column_values(dataset, column)
+        candidates, complete = _column_values(dataset, column, expected=values)
     except SupersetSecurityException:
         return values
     except Exception:  # noqa: BLE001 pylint: disable=broad-except

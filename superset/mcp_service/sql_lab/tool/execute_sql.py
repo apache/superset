@@ -42,6 +42,8 @@ from superset.exceptions import (
     OAuth2RedirectError,
     SupersetParseError,
     SupersetSecurityException,
+    SupersetSyntaxErrorException,
+    SupersetTemplateEngineException,
     SupersetTemplateException,
 )
 from superset.extensions import event_logger
@@ -56,14 +58,14 @@ from superset.mcp_service.utils.oauth2_utils import (
     build_oauth2_redirect_message,
     OAUTH2_CONFIG_ERROR_MESSAGE,
 )
-from superset.mcp_service.utils.tool_errors import report_tool_error
+from superset.mcp_service.utils.tool_errors import report_tool_error, safe_error
 from superset.sql.parse import SQLScript
 
 logger = logging.getLogger(__name__)
 
 
 def _invalid_sql_response() -> ExecuteSqlResponse:
-    """Response for SQL that could not be rendered or parsed for validation."""
+    """Response for SQL that could not be parsed for validation."""
     return ExecuteSqlResponse(
         success=False,
         error=(
@@ -74,30 +76,80 @@ def _invalid_sql_response() -> ExecuteSqlResponse:
     )
 
 
+def _malformed_template_response() -> ExecuteSqlResponse:
+    """Response for a template jinja2 could not render.
+
+    The same fixed text SQL Lab returns for it, rather than jinja2's own.
+    """
+    return ExecuteSqlResponse(
+        success=False,
+        error=(
+            "The query contains one or more malformed template parameters. "
+            "Please check your query and confirm that all template "
+            "parameters are surrounded by double braces, for example, "
+            '"{{ ds }}". Then, try running your query again.'
+        ),
+        error_type=SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR.value,
+    )
+
+
+def _render_failure_response(ex: Exception) -> ExecuteSqlResponse:
+    """Response for a query that could not be rendered or parsed.
+
+    Separates the cases the way SQL Lab does
+    (``superset/sqllab/query_render.py``). The query runs in none of them.
+    """
+    from superset.jinja_context import UndefinedTemplateFunctionException
+
+    if isinstance(ex, SupersetTemplateEngineException):
+        # The template engine itself failed: a server problem, so its details
+        # stay in the server log. Checked before its parent class below.
+        logger.error("Template engine failed while rendering query", exc_info=ex)
+        return ExecuteSqlResponse(
+            success=False,
+            error=(
+                "The query's template could not be rendered because of a server error."
+            ),
+            error_type=SupersetErrorType.GENERIC_BACKEND_ERROR.value,
+        )
+    if isinstance(ex, UndefinedTemplateFunctionException):
+        # SQL Lab runs the unrendered SQL in this case. That text was never
+        # checked here, so nothing runs.
+        return _malformed_template_response()
+    if isinstance(ex, SupersetTemplateException):
+        # A macro or template expression failed while rendering (a missing
+        # key, a value of the wrong type, a table name a macro can't use).
+        # That is the query's problem, so the response carries the template
+        # error's own message, as SQL Lab's does. The message can quote a value
+        # from the template or a custom macro, so ``safe_error`` bounds it and
+        # applies the guest rule.
+        if not (message := safe_error(ex).message):
+            return _malformed_template_response()
+        return ExecuteSqlResponse(
+            success=False,
+            error=message,
+            error_type=SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR.value,
+        )
+    # The template processor reports a template that does not compile as a
+    # SupersetSyntaxErrorException.
+    if isinstance(ex, (TemplateError, SupersetSyntaxErrorException)):
+        return _malformed_template_response()
+    return _invalid_sql_response()
+
+
 async def _validate_non_destructive_sql(
-    request: ExecuteSqlRequest,
     ctx: Context,
     database: Any,
+    rendered_sql: str,
     sql_preview: str,
-    template_params: dict[str, Any],
 ) -> ExecuteSqlResponse | None:
-    """Return an error response when SQL cannot safely be executed."""
+    """Return an error response when SQL cannot safely be executed.
+
+    :param rendered_sql: The rendered SQL that is executed, inspected as-is
+    """
     with event_logger.log_context(action="mcp.execute_sql.ddl_check"):
         try:
-            # Render the same way the executor does
-            # (``SQLExecutor._render_sql_template`` -> ``process_template``) so
-            # this guard inspects the string that will actually run and
-            # destructive SQL that only appears after rendering cannot slip
-            # past it. Deliberately not ``process_jinja_sql``, which
-            # neutralizes partition macros for parsing and so yields a
-            # different string.
-            from superset.jinja_context import get_template_processor
-
-            tp = get_template_processor(database=database)
-            tp.set_default_location(request.catalog, request.schema_name)
-            sql_to_check = tp.process_template(request.sql, **template_params)
-
-            script = SQLScript(sql_to_check, database.db_engine_spec.engine)
+            script = SQLScript(rendered_sql, database.db_engine_spec.engine)
             if script.has_destructive():
                 await ctx.error("Destructive DDL blocked: sql_preview=%r" % sql_preview)
                 return ExecuteSqlResponse(
@@ -154,16 +206,13 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
 
     try:
         # Import inside function to avoid initialization issues
-        from superset import db, is_feature_enabled, security_manager
+        from superset import db, is_feature_enabled
         from superset.models.core import Database
+        from superset.sqllab.utils import render_and_authorize_sql
 
-        # The access check below renders unconditionally
-        # (``raise_for_access`` -> ``process_jinja_sql``), so execution has to
-        # render too, otherwise the authorized SQL is not the SQL that runs and
-        # a template that hides a table reference from the renderer (e.g. one
-        # wrapped in ``{% if 0 %}`` inside a comment) would be authorized in
-        # its rendered form and executed in its raw form. SQL Lab has no such
-        # gap because its ``template_params`` defaults to ``{}``; match that.
+        # Rendered once below; the access check, the DDL guard and execution
+        # all use that one rendered text. SQL Lab's ``template_params``
+        # defaults to ``{}`` as well, so templates always render.
         template_params = request.template_params or {}
 
         # 1. Get database and check access
@@ -189,14 +238,15 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
             # surfaces scope a query the same way: it covers database-level
             # access and, for a user without it, requires every table the
             # query references to resolve to a dataset they are granted.
+            # The template is rendered once here, and the rendered text is
+            # what gets checked, inspected and executed below.
             try:
-                security_manager.raise_for_access(
-                    database=database,
-                    sql=request.sql,
+                rendered_sql = render_and_authorize_sql(
+                    database,
+                    request.sql,
+                    template_params,
                     catalog=request.catalog,
                     schema=request.schema_name,
-                    template_params=template_params,
-                    force_dataset_match=True,
                 )
             except SupersetSecurityException as ex:
                 await ctx.warning(
@@ -207,19 +257,22 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
                     error=ex.error.message,
                     error_type=ex.error.error_type.value,
                 )
-            except (SupersetParseError, SupersetTemplateException, TemplateError):
-                # Authorising a query the user has no database-wide grant on
-                # means rendering and parsing it, so malformed Jinja or SQL can
-                # surface here rather than in the DDL pre-check below.
-                await ctx.error("Query could not be parsed for access validation")
-                return _invalid_sql_response()
+            except (
+                SupersetParseError,
+                SupersetSyntaxErrorException,
+                SupersetTemplateException,
+                TemplateError,
+            ) as ex:
+                # Rendering and checking the query parses it, so malformed
+                # Jinja or SQL surfaces here.
+                await ctx.error("Query could not be rendered or parsed for validation")
+                return _render_failure_response(ex)
 
         # 2. Block destructive DDL (DROP, TRUNCATE, ALTER)
         # Fail-closed: if parsing fails, block the query rather than
         # allowing potentially destructive SQL to bypass the check.
-        # Render Jinja2 templates first so templated SQL can be parsed.
         if validation_error := await _validate_non_destructive_sql(
-            request, ctx, database, sql_preview, template_params
+            ctx, database, rendered_sql, sql_preview
         ):
             return validation_error
 
@@ -230,14 +283,15 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
             schema=request.schema_name,
             limit=request.limit,
             timeout_seconds=request.timeout,
-            template_params=template_params,
+            # Already rendered above: ``None`` executes the text as-is.
+            template_params=None,
             dry_run=request.dry_run,
             cache=cache_opts,
         )
 
         # 4. Execute query
         with event_logger.log_context(action="mcp.execute_sql.query_execution"):
-            result = database.execute(request.sql, options)
+            result = database.execute(rendered_sql, options)
 
         # 5. Convert to MCP response format
         with event_logger.log_context(action="mcp.execute_sql.response_conversion"):

@@ -22,13 +22,15 @@ from collections.abc import Sequence
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timedelta
-from typing import Any, Optional, TYPE_CHECKING, Union
+from typing import Any, cast, NamedTuple, Optional, TYPE_CHECKING, Union
 from urllib.error import URLError
 from uuid import UUID
 
 import pandas as pd
+import rison
 from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app as app
+from flask_babel import gettext as _
 from sqlalchemy.exc import SQLAlchemyError
 
 from superset import db, security_manager
@@ -60,6 +62,8 @@ from superset.commands.report.exceptions import (
     ReportScheduleSystemErrorsException,
     ReportScheduleTargetChartDeletedError,
     ReportScheduleTargetDashboardDeletedError,
+    ReportScheduleTimeRangeLimitError,
+    ReportScheduleTimeRangeLimitsUnavailableError,
     ReportScheduleUnexpectedError,
     ReportScheduleWorkingTimeoutError,
     ReportScheduleXlsxFailedError,
@@ -73,6 +77,7 @@ from superset.commands.report.execution_claim import (
 )
 from superset.commands.report.slack_upgrade import SlackV1UpgradeCoordinator
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
+from superset.common.unpaged_queries import unpage_queries
 from superset.daos.report import (
     REPORT_SCHEDULE_ERROR_NOTIFICATION_MARKER,
     REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
@@ -87,6 +92,8 @@ from superset.exceptions import (
     SupersetSecurityException,
 )
 from superset.extensions import feature_flag_manager, machine_auth_provider_factory
+from superset.models.dashboard import Dashboard
+from superset.models.slice import Slice
 from superset.reports.models import (
     ReportConfigKey,
     ReportDataFormat,
@@ -111,14 +118,39 @@ from superset.reports.notifications.slack_transport import (
 from superset.reports.utils import get_dynamic_executor, get_email_addresses
 from superset.semantic_layers.chart_types import (
     pin_saved_chart_type,
+    saved_chart_form_data,
     semantic_chart_refusal,
 )
 from superset.subjects.types import SubjectType
 from superset.tasks.exceptions import ExecutorNotFoundError
 from superset.tasks.utils import get_executor
+from superset.time_range_limits.enforcement import (
+    chart_dashboard,
+    check_chart_date_ranges,
+    data_mask_is_readable,
+    has_temporal_column,
+    limits_unavailable_error,
+    report_dashboard_charts,
+    report_time_data_mask,
+    Target,
+    time_filter_ids_in_scope,
+)
+from superset.time_range_limits.policy import (
+    FEATURE_FLAG as TIME_RANGE_LIMITS_FLAG,
+    get_effective_time_range_limits,
+    TimeRangeLimitError,
+    TimeRangeLimitsInvalidError,
+    TimeRangeLimitsUnavailableError,
+)
+from superset.time_range_limits.telemetry import (
+    limit_path,
+    limit_scope,
+    record_report_unchecked,
+)
 from superset.utils import json
 from superset.utils.core import (
     apply_max_row_limit,
+    DatasourceType,
     get_user,
     HeaderDataType,
     override_query_log_context,
@@ -159,7 +191,34 @@ from superset.utils.webdriver import PlaywrightTimeout
 if TYPE_CHECKING:
     from flask_appbuilder.security.sqla.models import User
 
+    from superset.explorables.base import Explorable
+
 logger = logging.getLogger(__name__)
+
+# The ``urlParams`` keys the report pre-check models: ``native_filters`` is read,
+# ``show_filters`` only shows the filter bar, ``force`` never reaches the page
+# (``_get_tab_url`` strips it), and ``standalone`` is checked with ``activeTabs``.
+_MODELLED_URL_PARAMS = frozenset({"native_filters", "show_filters", "force"})
+_MODELLED_STATE_KEYS = frozenset(
+    {
+        "anchor",
+        "hash",
+        "urlParams",
+        "dataMask",
+        "activeTabs",
+        "chartStates",
+        "nativeFilters",
+    }
+)
+
+
+class _ReportPage(NamedTuple):
+    """What the dashboard page of a report renders with: the tab ``anchors`` (a
+    page per anchor), its ``activeTabs`` and its native filter data mask."""
+
+    anchors: Optional[list[str]]
+    active_tabs: Optional[list[str]]
+    data_mask: dict[str, Any]
 
 
 def get_executor_user(model: ReportSchedule) -> tuple["User | None", str | None]:
@@ -218,42 +277,6 @@ def _get_embedded_row_limit(row_limit: int | str) -> int:
     except (TypeError, ValueError, OverflowError):
         parsed_limit = 0
     return apply_max_row_limit(parsed_limit)
-
-
-def _unpaged_data_query(query: dict[str, Any], row_limit: int | str) -> dict[str, Any]:
-    """Rewrite a paged chart's page query to hold its whole result."""
-    unpaged = {**query, "row_limit": row_limit, "row_offset": 0}
-    if unpaged.get("post_processing"):
-        # A single query holds every row: its percentages divide by its own
-        # rows, as they did before paged charts declared a window.
-        unpaged["post_processing"] = _without_window_row_limit(
-            unpaged["post_processing"]
-        )
-    return unpaged
-
-
-def _without_window_row_limit(post_processing: Any) -> Any:
-    """Drop the paged row-limit window a saved ``contribution`` rule declares."""
-    if not isinstance(post_processing, list):
-        return post_processing
-    rules: list[Any] = []
-    for rule in post_processing:
-        options = rule.get("options") if isinstance(rule, dict) else None
-        if (
-            isinstance(options, dict)
-            and rule.get("operation") == "contribution"
-            and "window_row_limit" in options
-        ):
-            rule = {
-                **rule,
-                "options": {
-                    key: value
-                    for key, value in options.items()
-                    if key != "window_row_limit"
-                },
-            }
-        rules.append(rule)
-    return rules
 
 
 def alerts_attach_reports_enabled() -> bool:
@@ -1508,6 +1531,7 @@ class BaseReportState:
         if refusal := semantic_chart_refusal(
             self._report_schedule.chart.datasource_type,
             self._report_schedule.chart.viz_type,
+            form_data=saved_chart_form_data(self._report_schedule.chart),
         ):
             raise failed_error(refusal)
 
@@ -1572,18 +1596,7 @@ class BaseReportState:
                 )
                 queries = query_context.get("queries")
                 if isinstance(queries, list):
-                    data_query_updated = False
-                    download_queries = []
-                    for query in queries:
-                        if isinstance(query, dict) and (
-                            query.get("is_rowcount") or query.get("is_window_totals")
-                        ):
-                            continue
-                        if isinstance(query, dict) and not data_query_updated:
-                            query = _unpaged_data_query(query, row_limit)
-                            data_query_updated = True
-                        download_queries.append(query)
-                    query_context["queries"] = download_queries
+                    query_context["queries"] = unpage_queries(queries, row_limit)
 
         return query_context
 
@@ -2184,6 +2197,322 @@ class BaseReportState:
         if disallowed:
             raise ReportScheduleRecipientsNotAllowedError(disallowed)
 
+    @staticmethod
+    def _anchor_list(anchor: Any) -> Optional[list[Any]]:
+        """The anchors when ``get_dashboard_urls`` renders one page per item."""
+        if not anchor:
+            return None
+        try:
+            anchor_list = json.loads(anchor)
+        except (json.JSONDecodeError, TypeError):
+            return None
+        return anchor_list if isinstance(anchor_list, list) else None
+
+    @staticmethod
+    def _page_data_mask(
+        native_filters: str, permalink_data_mask: Any
+    ) -> dict[str, Any]:
+        """
+        The data mask the page renders with. The permalink redirect URL-encodes
+        the report's ``native_filters`` and the page decodes it once, so the page
+        reads it as built; when it rison-decodes to an object, that object is the
+        data mask, else the permalink's stored ``dataMask`` is (none: the
+        dashboard defaults).
+
+        :raises ValueError: when ``native_filters`` doesn't decode here, since the
+            page's rison.js accepts text this decoder rejects and may render it,
+            or the stored ``dataMask`` the page uses isn't an object
+        """
+        try:
+            data_mask = rison.loads(native_filters)
+        except Exception as ex:  # pylint: disable=broad-except
+            raise ValueError(
+                "native_filters may decode on the page but not here"
+            ) from ex
+        if isinstance(data_mask, dict):
+            return data_mask
+        if permalink_data_mask is None:
+            return {}
+        if not isinstance(permalink_data_mask, dict):
+            raise ValueError("dataMask is not a dict")
+        return permalink_data_mask
+
+    def _permalink_page(
+        self,
+        url_params: Any,
+        native_filters: str,
+        anchors: Optional[list[str]],
+        active_tabs: Any = None,
+        permalink_data_mask: Any = None,
+        chart_states: Any = None,
+    ) -> _ReportPage:
+        """
+        The page of a permalink ``get_dashboard_urls`` builds from the stored
+        ``url_params``, with the report's ``native_filters`` merged in.
+
+        :raises ValueError: when the stored state can't be read, or the page reads
+            a stored key the pre-check doesn't model
+        """
+        if not isinstance(active_tabs, list) or not all(
+            isinstance(tab, str) for tab in active_tabs
+        ):
+            active_tabs = None
+        if chart_states:
+            raise ValueError("The report state has chartStates")
+        url_params = url_params or []
+        if not isinstance(url_params, list) or not all(
+            isinstance(entry, (list, tuple)) and len(entry) == 2 for entry in url_params
+        ):
+            raise ValueError("urlParams is not a list of pairs")
+        for key, _value in url_params:
+            if key in _MODELLED_URL_PARAMS or (key == "standalone" and not active_tabs):
+                continue
+            raise ValueError(f"urlParams has {key}, which the check doesn't model")
+        return _ReportPage(
+            anchors,
+            active_tabs,
+            self._page_data_mask(native_filters, permalink_data_mask),
+        )
+
+    def _report_page(self) -> _ReportPage:
+        """
+        What the report's dashboard page renders with, following the URLs
+        ``get_dashboard_urls`` builds: the stored state reaches the page only
+        through a permalink, and the report's own ``native_filters`` replaces a
+        stored one.
+
+        :raises ValueError: when the stored state can't be read, or the page reads
+            a stored key the pre-check doesn't model
+        """
+        native_filters, _warnings = self._report_schedule.get_native_filters_params()
+        has_native_filters = bool(native_filters) and native_filters != "()"
+        dashboard_state = self._report_schedule.extra.get("dashboard")
+        if dashboard_state and feature_flag_manager.is_feature_enabled(
+            "ALERT_REPORT_TABS"
+        ):
+            if not isinstance(dashboard_state, dict):
+                raise ValueError("The report state is not a dict")
+            anchor = dashboard_state.get("anchor")
+            if (anchor_list := self._anchor_list(anchor)) is not None:
+                return self._permalink_page(
+                    dashboard_state.get("urlParams"),
+                    native_filters,
+                    [item if isinstance(item, str) else "" for item in anchor_list],
+                )
+            if anchor or dashboard_state.get("urlParams") or has_native_filters:
+                if unmodelled := set(dashboard_state) - _MODELLED_STATE_KEYS:
+                    raise ValueError(
+                        f"The report state has {sorted(unmodelled)}, "
+                        "which the check doesn't model"
+                    )
+                # The tab as the permalink redirect picks its fragment.
+                tab = dashboard_state.get(
+                    "anchor", cast(Optional[str], dashboard_state.get("hash"))
+                )
+                return self._permalink_page(
+                    dashboard_state.get("urlParams"),
+                    native_filters,
+                    [tab] if tab else None,
+                    active_tabs=dashboard_state.get("activeTabs"),
+                    permalink_data_mask=dashboard_state.get("dataMask"),
+                    chart_states=dashboard_state.get("chartStates"),
+                )
+        if has_native_filters:
+            fallback_state = self._report_schedule.extra.get("dashboard") or {}
+            if not isinstance(fallback_state, dict):
+                raise ValueError("The report state is not a dict")
+            return self._permalink_page(
+                fallback_state.get("urlParams"), native_filters, None
+            )
+        return _ReportPage(None, None, {})
+
+    @staticmethod
+    def _chart_name(chart: Slice) -> str:
+        return chart.slice_name or f"Chart {chart.id}"
+
+    def _chart_error(self, chart: Slice, error: SupersetError) -> SupersetError:
+        return SupersetError(
+            message=f"{self._chart_name(chart)}: {error.message}",
+            error_type=error.error_type,
+            level=error.level,
+            extra={**(error.extra or {}), "chart_id": chart.id},
+        )
+
+    def _unchecked_error(self, chart: Slice) -> SupersetError:
+        record_report_unchecked(chart.id, self._report_schedule.dashboard_id)
+        message = _("Time range limits could not be checked for this chart.")
+        return SupersetError(
+            message=f"{self._chart_name(chart)}: {message}",
+            error_type=SupersetErrorType.TIME_RANGE_LIMIT_ERROR,
+            level=ErrorLevel.ERROR,
+            extra={"reason_code": "POLICY_UNAVAILABLE", "chart_id": chart.id},
+        )
+
+    @staticmethod
+    def _limits_could_apply(chart: Slice, dashboard: Optional[Dashboard]) -> bool:
+        datasource = cast("Explorable", chart.resolved_datasource)
+        try:
+            temporal = datasource is not None and has_temporal_column(datasource)
+        except Exception:  # pylint: disable=broad-except
+            temporal = True
+        if not temporal:
+            return False
+        with limit_scope(
+            dataset_id=chart.datasource_id
+            if chart.datasource_type == DatasourceType.TABLE
+            else None,
+            chart_id=chart.id,
+            dashboard_id=dashboard.id if dashboard else None,
+        ):
+            try:
+                limits = get_effective_time_range_limits(
+                    datasource, datetime.now(), dashboard
+                )
+            except TimeRangeLimitsInvalidError as ex:
+                unavailable = limits_unavailable_error(datasource, dashboard)
+                raise ReportScheduleTimeRangeLimitsUnavailableError(
+                    [unavailable.error]
+                ) from ex
+        return limits is not None
+
+    @staticmethod
+    def _saved_dashboard(chart: Slice) -> Optional[Dashboard]:
+        """
+        The dashboard the check applies to a chart report: the one saved in the
+        chart's query context, by the check's own rule for the executor.
+        """
+        if (datasource := chart.resolved_datasource) is None:
+            return None
+        try:
+            context = json.loads(chart.query_context or "{}")
+        except (TypeError, json.JSONDecodeError):
+            return None
+        form_data = context.get("form_data") if isinstance(context, dict) else None
+        if not isinstance(form_data, dict):
+            return None
+        explorable = cast("Explorable", datasource)
+        try:
+            return chart_dashboard(
+                explorable, Target(explorable, form_data, None, chart.id)
+            )
+        except TimeRangeLimitsUnavailableError as ex:
+            raise ReportScheduleTimeRangeLimitsUnavailableError([ex.error]) from ex
+
+    def _check_chart_date_ranges(
+        self,
+        chart: Slice,
+        errors: list[SupersetError],
+        dashboard: Optional[Dashboard] = None,
+        data_mask: Optional[dict[str, Any]] = None,
+    ) -> None:
+        try:
+            check_chart_date_ranges(chart, dashboard=dashboard, data_mask=data_mask)
+        except TimeRangeLimitError as ex:
+            errors.append(
+                ex.error if dashboard is None else self._chart_error(chart, ex.error)
+            )
+        except TimeRangeLimitsUnavailableError as ex:
+            raise ReportScheduleTimeRangeLimitsUnavailableError([ex.error]) from ex
+        except Exception as ex:  # pylint: disable=broad-except
+            lookup = (
+                dashboard if dashboard is not None else self._saved_dashboard(chart)
+            )
+            if self._limits_could_apply(chart, lookup):
+                logger.warning(
+                    "Time range limits could not be checked for chart %s of "
+                    "report schedule %s: %s - execution_id: %s",
+                    chart.id,
+                    self._report_schedule.id,
+                    ex,
+                    self._execution_id,
+                )
+                errors.append(self._unchecked_error(chart))
+
+    def _check_dashboard_date_ranges(
+        self, dashboard: Dashboard, errors: list[SupersetError]
+    ) -> None:
+        try:
+            page = self._report_page()
+            if not data_mask_is_readable(dashboard, page.data_mask):
+                raise ValueError("The data mask can't be read")
+            charts = report_dashboard_charts(dashboard, page.anchors, page.active_tabs)
+        except Exception as ex:  # pylint: disable=broad-except
+            logger.warning(
+                "Time range limits could not be checked for dashboard %s of "
+                "report schedule %s: %s - execution_id: %s",
+                dashboard.id,
+                self._report_schedule.id,
+                ex,
+                self._execution_id,
+            )
+            errors.extend(
+                self._unchecked_error(chart)
+                for chart in dashboard.slices
+                if self._limits_could_apply(chart, dashboard)
+            )
+            return
+        for chart in charts:
+            self._check_chart_date_ranges(chart, errors, dashboard, page.data_mask)
+        self._check_stored_date_ranges(dashboard, charts, errors)
+
+    def _check_stored_date_ranges(
+        self, dashboard: Dashboard, charts: list[Slice], errors: list[SupersetError]
+    ) -> None:
+        """
+        Check each of ``charts`` that a time filter value stored on the report
+        applies to, with the stored values and the dashboard defaults of its
+        other filters. A chart that has already failed is skipped.
+        """
+        state = self._report_schedule.extra.get("dashboard")
+        stored = report_time_data_mask(
+            state.get("nativeFilters") if isinstance(state, dict) else None
+        )
+        if not stored:
+            return
+        failed = {(error.extra or {}).get("chart_id") for error in errors}
+        for chart in charts:
+            if chart.id not in failed and stored.keys() & time_filter_ids_in_scope(
+                dashboard, chart.id
+            ):
+                self._check_chart_date_ranges(chart, errors, dashboard, stored)
+
+    def _check_date_ranges(self) -> None:
+        """
+        Check the report's time ranges against the time range limits before
+        anything renders or queries: the saved chart, or each chart the dashboard
+        report shows, with the native filters its page renders. A dashboard
+        report is also checked with the time filter values stored on it, whether
+        or not its page applies them. A chart that can't be checked fails while a
+        limit could apply. An alert is checked the same way once it triggers,
+        when its notification attaches the chart or dashboard.
+
+        The report's missing target, missing executor and the executor's
+        dashboard access fail first, with their own errors.
+
+        :raises: ReportScheduleTimeRangeLimitError,
+            ReportScheduleTimeRangeLimitsUnavailableError
+        """
+        if (
+            not feature_flag_manager.is_feature_enabled(TIME_RANGE_LIMITS_FLAG)
+            or not self._attachments_enabled()
+        ):
+            return
+        chart = self._report_schedule.chart
+        dashboard = None if chart else self._report_schedule.dashboard
+        if chart is None and dashboard is None:
+            return
+        resolve_executor_user(self._report_schedule)
+        if dashboard is not None:
+            self._raise_for_executor_dashboard_access()
+        errors: list[SupersetError] = []
+        with limit_path("report"):
+            if dashboard is not None:
+                self._check_dashboard_date_ranges(dashboard, errors)
+            elif chart is not None:
+                self._check_chart_date_ranges(chart, errors)
+        if errors:
+            raise ReportScheduleTimeRangeLimitError(errors)
+
     def send(self) -> None:
         """
         Creates the notification content and sends them to all recipients
@@ -2191,6 +2520,7 @@ class BaseReportState:
         :raises: CommandException
         """
         self._validate_recipients_policy()
+        self._check_date_ranges()
         notification_content = self._get_notification_content()
         self._send(notification_content, self._report_schedule.recipients)
 
@@ -2408,6 +2738,7 @@ class BaseReportState:
                 ReportScheduleExecutorAccessDeniedError,
                 ReportScheduleExecutorNotFoundError,
                 ReportScheduleRecipientsNotAllowedError,
+                ReportScheduleTimeRangeLimitError,
             ),
         ):
             self._reset_retry_counter()
@@ -3086,7 +3417,6 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
         expected_owner: str | None = None,
     ):
         self._model_id = model_id
-        self._model: Optional[ReportSchedule] = None
         self._scheduled_dttm = scheduled_dttm
         self._execution_id = UUID(task_id)
         self._is_retry = is_retry
@@ -3097,25 +3427,24 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
         report_execution_context: ReportExecutionContext | None = None
         owns_working_state = False
         state_machine: ReportScheduleStateMachine | None = None
+        model: ReportSchedule | None = None
         try:
-            self.validate()
-            if not self._model:
-                raise ReportScheduleExecuteUnexpectedError()
+            model = self._load_model()
 
             retries_enabled = feature_flag_manager.is_feature_enabled(
                 "ALERT_REPORTS_RETRY"
             )
             if self._is_retry and (
                 not retries_enabled
-                or not self._model.retry_on_failure
-                or self._model.last_state != ReportState.RETRYING
-                or normalize_window(self._model.retry_scheduled_dttm)
+                or not model.retry_on_failure
+                or model.last_state != ReportState.RETRYING
+                or normalize_window(model.retry_scheduled_dttm)
                 != normalize_window(self._scheduled_dttm)
             ):
-                if not retries_enabled or not self._model.retry_on_failure:
+                if not retries_enabled or not model.retry_on_failure:
                     cancelled = cancel_disabled_retry(
                         db.session,
-                        self._model.id,
+                        model.id,
                         self._scheduled_dttm,
                         self._expected_owner,
                         retries_enabled=retries_enabled,
@@ -3134,44 +3463,44 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
                 return
 
             # All scheduled executions share ownership and retry fencing.
-            if _should_build_execution_context(self._model):
+            if _should_build_execution_context(model):
                 # An invocation that enters on WORKING is a duplicate or stale
                 # recovery, not the owner that created the active row. Its state
                 # handler may terminalize a stale execution, but the command
                 # boundary must never infer ownership from a replayed UUID.
-                total_seconds = _execution_budget_seconds(self._model)
+                total_seconds = _execution_budget_seconds(model)
                 deadline = ReportExecutionDeadline(
                     total_seconds=total_seconds,
                     started_at=monotonic_started_at,
                 )
-                dashboard = self._model.dashboard
+                dashboard = model.dashboard
                 expected_chart_count = (
                     len(dashboard.slices)
                     if dashboard is not None and dashboard.slices is not None
-                    else (1 if self._model.chart_id is not None else None)
+                    else (1 if model.chart_id is not None else None)
                 )
                 report_execution_context = ReportExecutionContext(
                     execution_id=self._execution_id,
-                    attempt=self._model.retry_attempt + 1 if self._is_retry else 1,
-                    report_schedule_id=self._model.id,
-                    dashboard_id=self._model.dashboard_id,
-                    chart_id=self._model.chart_id,
+                    attempt=model.retry_attempt + 1 if self._is_retry else 1,
+                    report_schedule_id=model.id,
+                    dashboard_id=model.dashboard_id,
+                    chart_id=model.chart_id,
                     expected_chart_count=expected_chart_count,
                     deadline=deadline,
                     capture_reserve_seconds=float(
                         app.config["ALERT_REPORTS_EXECUTION_CAPTURE_RESERVE_SECONDS"]
                     )
-                    if self._model.type == ReportScheduleType.REPORT
+                    if model.type == ReportScheduleType.REPORT
                     else 0.0,
                     delivery_reserve_seconds=float(
                         app.config["ALERT_REPORTS_EXECUTION_DELIVERY_RESERVE_SECONDS"]
                     )
-                    if self._model.type == ReportScheduleType.REPORT
+                    if model.type == ReportScheduleType.REPORT
                     else 0.0,
                     cleanup_reserve_seconds=float(
                         app.config["ALERT_REPORTS_EXECUTION_CLEANUP_RESERVE_SECONDS"]
                     )
-                    if self._model.type == ReportScheduleType.REPORT
+                    if model.type == ReportScheduleType.REPORT
                     else 0.0,
                 )
                 logger.info(
@@ -3186,12 +3515,12 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
             # Resolve content identity without rejecting an attachment-free alert.
             # Content fetches and AlertCommand validate their respective identities
             # inside the state machine, where failures are logged and terminalized.
-            user, username = get_executor_user(self._model)
+            user, username = get_executor_user(model)
 
             start_time: datetime = naive_utcnow()
             with (
                 override_user(user),
-                override_query_log_context({"report_id": self._model.id}),
+                override_query_log_context({"report_id": model.id}),
             ):
                 # Pre-commit any permalink rows before the state machine's
                 # @transaction() opens. When called inside a transaction,
@@ -3202,9 +3531,9 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
                 # machine's inner call to get_dashboard_urls() hits get_entry()
                 # for the same deterministic UUID and returns the
                 # already-committed row without a second INSERT.
-                if self._model.dashboard_id and user is not None:
+                if model.dashboard_id and user is not None:
                     state = BaseReportState(
-                        self._model,
+                        model,
                         self._scheduled_dttm,
                         self._execution_id,
                         report_execution_context,
@@ -3225,15 +3554,15 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
                                 "report_permalink_precommit_skipped "
                                 "report_schedule_id=%s execution_id=%s "
                                 "reason=%s",
-                                self._model.id,
+                                model.id,
                                 self._execution_id,
                                 type(ex).__name__,
                             )
                 execution_claim = None
-                if self._model.last_state != ReportState.WORKING:
+                if model.last_state != ReportState.WORKING:
                     execution_claim = claim_execution(
                         db.session,
-                        self._model.id,
+                        model.id,
                         str(self._execution_id),
                         self._scheduled_dttm,
                         is_retry=self._is_retry,
@@ -3248,7 +3577,7 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
                     if execution_claim is None:
                         logger.info(
                             "report_execution_not_claimed schedule_id=%s",
-                            self._model.id,
+                            model.id,
                         )
                         return
                     owns_working_state = True
@@ -3261,7 +3590,7 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
                 # asks it whether this run's own takeover matched the row.
                 state_machine = ReportScheduleStateMachine(
                     self._execution_id,
-                    self._model,
+                    model,
                     self._scheduled_dttm,
                     report_execution_context,
                     execution_claim,
@@ -3279,9 +3608,9 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
             took_over = (
                 state_machine is not None and state_machine.took_over_stuck_execution
             )
-            if self._model and (owns_working_state or took_over):
+            if model and (owns_working_state or took_over):
                 persist_owned_report_execution_terminal_error(
-                    self._model.id,
+                    model.id,
                     self._execution_id,
                     str(ex) or type(ex).__name__,
                     type(ex).__name__,
@@ -3296,9 +3625,9 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
             took_over = (
                 state_machine is not None and state_machine.took_over_stuck_execution
             )
-            if self._model and (owns_working_state or took_over):
+            if model and (owns_working_state or took_over):
                 persist_owned_report_execution_terminal_error(
-                    self._model.id,
+                    model.id,
                     self._execution_id,
                     str(ex) or type(ex).__name__,
                     type(ex).__name__,
@@ -3330,14 +3659,18 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
         return context
 
     def validate(self) -> None:
-        # Validate/populate model exists
+        self._load_model()
+
+    def _load_model(self) -> ReportSchedule:
+        """Return the schedule to execute without storing it on the command."""
         logger.info(
             "session is validated: id %s, executionid: %s",
             self._model_id,
             self._execution_id,
         )
-        self._model = (
+        found = (
             db.session.query(ReportSchedule).filter_by(id=self._model_id).one_or_none()
         )
-        if not self._model:
+        if found is None:
             raise ReportScheduleNotFoundError()
+        return found

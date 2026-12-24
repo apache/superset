@@ -66,7 +66,7 @@ def _columns(engine: Engine, table_name: str) -> dict[str, dict[str, object]]:
 def test_revision_chain() -> None:
     """The migration extends the head it was authored against."""
     assert migration.revision == "5c1e8a94d2f7"
-    assert migration.down_revision == "e399e0f6519e"
+    assert migration.down_revision == "2b6281b2a760"
 
 
 @pytest.mark.parametrize("table_name", TABLE_NAMES)
