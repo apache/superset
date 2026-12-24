@@ -213,15 +213,18 @@ def attach_datasource_formats(
             merged["columnFormats"] = column_formats
     if not merged.get("currencyFormats") and not merged.get("currency_formats"):
         # Datasets store the currency on each metric, not as a ready-made map
-        currency_formats = (
-            datasource_data.get("currency_formats")
-            or datasource_data.get("currencyFormats")
-            or {
+        currency_formats = {
+            **(
+                datasource_data.get("currency_formats")
+                or datasource_data.get("currencyFormats")
+                or {}
+            ),
+            **{
                 metric["metric_name"]: metric["currency"]
                 for metric in datasource_data.get("metrics") or []
                 if (metric.get("currency") or {}).get("symbol")
-            }
-        )
+            },
+        }
         if currency_formats:
             merged["currencyFormats"] = currency_formats
     if "currency_code_column" not in merged:

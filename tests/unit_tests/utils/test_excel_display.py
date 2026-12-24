@@ -198,6 +198,28 @@ def test_attach_datasource_formats_reads_metric_currencies() -> None:
     assert styles["sales"].number_format == '"$"#,##0.00'
 
 
+def test_attach_datasource_formats_metric_currency_wins_over_map() -> None:
+    """Metric currencies are added to a currency map and replace its entries."""
+    merged = attach_datasource_formats(
+        {"viz_type": "table"},
+        {
+            "currency_formats": {
+                "sales": {"symbol": "EUR"},
+                "refunds": {"symbol": "GBP"},
+            },
+            "metrics": [
+                {"metric_name": "sales", "currency": {"symbol": "USD"}},
+                {"metric_name": "tax", "currency": {"symbol": "USD"}},
+            ],
+        },
+    )
+    assert merged["currencyFormats"] == {
+        "sales": {"symbol": "USD"},
+        "refunds": {"symbol": "GBP"},
+        "tax": {"symbol": "USD"},
+    }
+
+
 def test_styles_from_pivot_form_data_matches_flattened_metric() -> None:
     """Per-metric columnFormats win over valueFormat on flattened pivot headers."""
     styles = styles_from_pivot_form_data(
