@@ -1443,7 +1443,10 @@ def test_multi_query_chart_gets_indexed_sheet_names(mocks: dict[str, Any]) -> No
 
 def test_single_chart_workbook_has_no_summary_sheet(mocks: dict[str, Any]) -> None:
     """A single-chart workbook with no skipped charts has no Export Summary tab."""
-    mocks["dashboard"].slices = [mocks["dashboard"].slices[0]]
+    mocks["get_charts_in_layout_order"].return_value = [_chart(10, "First")]
+    mocks["ChartDataCommand"].return_value.run.return_value = {
+        "queries": [{"colnames": ["a"], "data": [{"a": 1}]}]
+    }
     uploaded: dict[str, Any] = {}
 
     def _capture(path: str, bucket: str, key: str) -> None:

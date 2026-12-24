@@ -419,3 +419,20 @@ def test_add_summary_sheet_with_sheet_links(tmp_path: Path) -> None:
     assert summary["A4"].hyperlink.location == "'Quarterly Revenue_ Men''s Clothi'!A1"
     assert summary["A5"].hyperlink.location == "'Chart Image'!A1"
     workbook.close()
+
+
+def test_add_summary_sheet_strips_control_chars_from_link_display(
+    tmp_path: Path,
+) -> None:
+    path = str(tmp_path / "control_chars.xlsx")
+    title = "10 - " + "A" * 40 + " tail\x0bmore"
+    writer = StreamingXlsxWriter(path)
+    writer.add_sheet(title, ["a"], [[1]])
+    writer.add_summary_sheet("Export Summary", [], sheet_links=writer.sheets)
+    writer.close()
+
+    openpyxl = pytest.importorskip("openpyxl")
+    workbook = openpyxl.load_workbook(path)
+    summary = workbook["Export Summary"]
+    assert summary["A2"].value == "10 - " + "A" * 40 + " tailmore"
+    workbook.close()
