@@ -17,13 +17,10 @@
  * under the License.
  */
 import { useMemo } from 'react';
+import { GenericDataType } from '@apache-superset/core/common';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
-import {
-  getNumberFormatter,
-  NumberFormats,
-  NumberFormatter,
-} from '@superset-ui/core';
+import { NumberFormats } from '@superset-ui/core';
 import {
   Statistic,
   Table,
@@ -33,6 +30,16 @@ import {
 } from '@superset-ui/core/components';
 import { dataFilters, useWidgetRows } from './useWidgetRows';
 import WithQuery from './WithQuery';
+import type { FieldMetadata } from './echarts/chartData';
+import {
+  exactFormat,
+  metricFormat,
+  inheritsMetricFormats,
+  valueFormatter,
+  type ValueFormatter,
+  type DisplayFormat,
+} from './valueFormat';
+import { formatTemporalLabel } from './temporalFormat';
 import { WidgetError, WidgetNoData, WidgetSkeleton } from './WidgetStates';
 
 type Props = CanvasRendererProps;
@@ -78,24 +85,39 @@ const adhocMetricLabels = (binding: unknown): ReadonlySet<string> => {
 };
 
 /**
- * The metric as a compact number, with the full figure in a tooltip. Asking
- * for decimal places shows the full figure instead.
+ * The metric as a compact number, with the exact figure in a tooltip. A widget
+ * or saved format keeps its currency, sign and percent scaling in both; only
+ * its compaction is left out of the tooltip. Asking for decimal places shows the
+ * full figure instead.
  */
 export function formatMetric(
   value: number | null | undefined,
   decimals = 0,
+  field?: FieldMetadata,
+  suppressInherited = false,
+  display: DisplayFormat = {},
 ): { short: string; full: string } {
   if (value === null || value === undefined || Number.isNaN(value)) {
     return { short: NO_VALUE, full: NO_VALUE };
   }
-  const full = getNumberFormatter(decimals > 0 ? `,.${decimals}f` : ',')(value);
-  return {
-    short:
-      decimals > 0
-        ? full
-        : getNumberFormatter(NumberFormats.SMART_NUMBER)(value),
-    full,
-  };
+  const explicit =
+    display.numberFormat || (decimals > 0 ? `,.${decimals}f` : undefined);
+  const inherited = suppressInherited ? undefined : metricFormat(field);
+  const short = valueFormatter(
+    field,
+    NumberFormats.SMART_NUMBER,
+    explicit,
+    suppressInherited,
+    display.currencyFormat ?? undefined,
+  )(value);
+  const full = valueFormatter(
+    field,
+    ',',
+    exactFormat(explicit ?? inherited?.d3format),
+    suppressInherited,
+    display.currencyFormat ?? undefined,
+  )(value);
+  return { short, full };
 }
 
 /** The first row's value of the tile's metric, as a big number. */
@@ -103,8 +125,9 @@ export function MetricTileRenderer(widget: Props) {
   const { props, refreshKey, title } = widget;
   const theme = useTheme();
   const filters = dataFilters(widget);
-  const { rows, loading, error, query, language, datasource, retry } =
+  const { rows, fields, loading, error, query, language, datasource, retry } =
     useWidgetRows(widget, filters, refreshKey);
+  const metadata = inheritsMetricFormats(widget) ? fields : undefined;
   if (loading && rows.length === 0) return <WidgetSkeleton shape="metric" />;
   if (error) return <WidgetError message={error} onRetry={retry} />;
   if (rows.length === 0)
@@ -121,7 +144,13 @@ export function MetricTileRenderer(widget: Props) {
   const raw = column ? row[column] : undefined;
   const value = typeof raw === 'number' ? raw : null;
   const decimals = typeof props?.decimals === 'number' ? props.decimals : 0;
-  const { short, full } = formatMetric(value, decimals);
+  const { short, full } = formatMetric(
+    value,
+    decimals,
+    column ? metadata?.[column] : undefined,
+    Boolean(text(props?.prefix) || text(props?.suffix)),
+    props as DisplayFormat,
+  );
   // Nothing to prefix or suffix when there is no value: `$--%` reads wrong.
   const prefix = value === null ? '' : text(props?.prefix);
   const suffix = value === null ? '' : text(props?.suffix);
@@ -152,7 +181,8 @@ export function MetricTileRenderer(widget: Props) {
   );
 }
 
-interface ColumnDef {
+interface ColumnDef extends DisplayFormat {
+  dateFormat?: string | null;
   field?: string;
   headerName?: string;
 }
@@ -166,13 +196,28 @@ export function columnNumberFormatter(
   field: string,
   rows: Record<string, unknown>[],
   metrics: string[],
-): NumberFormatter {
-  if (metrics.includes(field)) return getNumberFormatter();
+  metadata?: FieldMetadata,
+  display: DisplayFormat = {},
+): ValueFormatter {
+  if (metrics.includes(field))
+    return valueFormatter(
+      metadata,
+      NumberFormats.SMART_NUMBER,
+      display.numberFormat || undefined,
+      false,
+      display.currencyFormat,
+    );
   const integers = rows.every(row => {
     const value = row[field];
     return typeof value !== 'number' || Number.isInteger(value);
   });
-  return getNumberFormatter(integers ? ',d' : ',.2f');
+  return valueFormatter(
+    undefined,
+    integers ? ',d' : ',.2f',
+    display.numberFormat || undefined,
+    false,
+    display.currencyFormat,
+  );
 }
 
 const HEADER_ABBREVIATIONS: Record<string, string> = {
@@ -219,8 +264,18 @@ const columnTitle = (
 export function TableRenderer(widget: Props) {
   const { props, refreshKey } = widget;
   const filters = dataFilters(widget);
-  const { rows, loading, error, query, language, datasource, retry } =
-    useWidgetRows(widget, filters, refreshKey);
+  const {
+    rows,
+    fields,
+    coltypes,
+    loading,
+    error,
+    query,
+    language,
+    datasource,
+    retry,
+  } = useWidgetRows(widget, filters, refreshKey);
+  const metadata = inheritsMetricFormats(widget) ? fields : undefined;
   const defs = (props?.columnDefs ?? []) as ColumnDef[];
   const binding = props?.dataBinding;
   const columns = useMemo(() => {
@@ -231,16 +286,38 @@ export function TableRenderer(widget: Props) {
     const authoredLabels = adhocMetricLabels(binding);
     return fields.map(def => {
       const field = def.field as string;
-      const format = columnNumberFormatter(field, rows, metrics);
+      const format = columnNumberFormatter(
+        field,
+        rows,
+        metrics,
+        metadata?.[field],
+        {
+          numberFormat:
+            def.numberFormat ||
+            (metrics.includes(field)
+              ? (props as DisplayFormat).numberFormat
+              : undefined),
+          currencyFormat:
+            def.currencyFormat !== undefined
+              ? def.currencyFormat
+              : metrics.includes(field)
+                ? ((props as DisplayFormat).currencyFormat ?? undefined)
+                : undefined,
+        },
+      );
       return {
         key: field,
         dataIndex: field,
         title: columnTitle(field, def.headerName, authoredLabels),
         render: (value: unknown) =>
-          typeof value === 'number' ? format(value) : String(value ?? ''),
+          coltypes?.[field] === GenericDataType.Temporal && def.dateFormat
+            ? formatTemporalLabel(value, def.dateFormat)
+            : typeof value === 'number'
+              ? format(value)
+              : String(value ?? ''),
       };
     });
-  }, [defs, rows, binding]);
+  }, [defs, rows, binding, metadata, props, coltypes]);
   if (loading && rows.length === 0) return <WidgetSkeleton shape="table" />;
   if (error) return <WidgetError message={error} onRetry={retry} />;
   if (rows.length === 0) {
