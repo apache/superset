@@ -707,15 +707,17 @@ const AGED_OUT = "no removal among the PR's latest";
  * (`refuseUnreadable`), so the check is the same in a full pass and in a
  * status-only pass.
  *
- * `keptOff` is `removedHolds`' answer in a full pass. A hold that a
- * reviewer cleared, but that is not in it, counts as well: the PR's change
- * under its paths differs since, and the labeler did not put it back
- * (it matches a renamed file's new name only).
+ * `keptOff` is `removedHolds`' answer in a full pass, for the head `sha`.
+ * A hold that a reviewer cleared, but that is not in it, is looked up again
+ * with `removedHolds`, since that answer is from before the labelers ran and
+ * the removal can be newer. If it is still not kept off, it counts as well:
+ * the PR's change under its paths differs since, and the labeler did not
+ * put it back (it matches a renamed file's new name only).
  *
  * Throws if the PR or the page can't be read, or the page is refused; the
  * caller fails the check.
  */
-async function unclearedHolds({ github, context, core }, { number, page = null, keptOff = null }) {
+async function unclearedHolds({ github, context, core }, { number, sha = null, page = null, keptOff = null }) {
   const { owner, repo } = context.repo;
   const { repository } = await github.graphql(REMOVALS_QUERY, { owner, repo, number });
   const pr = repository.pullRequest;
@@ -749,6 +751,16 @@ async function unclearedHolds({ github, context, core }, { number, page = null, 
       else if ((await cleared.authorCanWrite()) === null) reason = `removed by @${by}, the PR author, whose write access could not be confirmed`;
       else reason = `removed by @${by}, the PR author, without write access`;
     } else if (keptOff && !keptOff.includes(label)) {
+      // The removal can be newer than `keptOff`, so ask again for this
+      // label. The rule is the same: the PR's change under its paths must
+      // be what it was at the head labeled before the removal.
+      const now = await removedHolds({ github, context, core }, {
+        number,
+        sha,
+        rules: new Map([[label, hold.rules.get(label)]]),
+        reviewers: hold.reviewers,
+      });
+      if (now.includes(label)) continue;
       // `removedHolds` also leaves a hold out when it could not look the
       // clearance up (no trigger run found, too many files, an API error).
       reason = 'its files changed since it was cleared, or the clearance could not be confirmed';
@@ -1079,6 +1091,7 @@ async function setHoldCheck({ github, context, core }, { number, sha, labeled, h
       if (labeled) {
         const found = await unclearedHolds({ github, context, core }, {
           number: each.number,
+          sha,
           page,
           // `keptOff` is about this PR at this pass only.
           keptOff: each.number === number ? passed?.keptOff ?? null : null,

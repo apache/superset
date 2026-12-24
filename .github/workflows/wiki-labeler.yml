@@ -12,8 +12,8 @@ name: "Wiki Labeler"
 # only `.github` from the base branch.
 #
 # A run does one of two passes:
-# - a full pass (roster labels, wiki and repository path labels, review
-#   requests, then the hold status) for a new commit, and for any event on a
+# - a full pass (roster labels, wiki and repository path labels, the hold
+#   status, then review requests) for a new commit, and for any event on a
 #   commit that has not been labeled successfully yet;
 # - a status-only pass for a label added or removed on a commit this
 #   workflow already labeled, which runs no labeler and only recomputes the
@@ -259,21 +259,6 @@ jobs:
         pr-number: ${{ steps.pr.outputs.number }}
         sync-labels: true
 
-    # The pages can name reviewers for a label. Asks them once the PR is out
-    # of draft, leaving out the author and anyone already asked or already
-    # reviewing. Only ever warns.
-    - name: Request reviews from the reviewers named on the wiki
-      if: steps.pr.outputs.mode == 'full'
-      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-      env:
-        PATH_REVIEWERS: ${{ steps.paths.outputs.reviewers }}
-        PR_NUMBER: ${{ steps.pr.outputs.number }}
-      with:
-        script: |
-          const wiki = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/wiki-labels.js`);
-          const payload = { pull_request: { number: Number(process.env.PR_NUMBER) } };
-          await wiki.requestReviews({ github, context: wiki.withPayload(context, payload), core }, process.env.PATH_REVIEWERS);
-
     # The informational path labels in .github/labeler.yml, from the base
     # branch checkout above. These never gate a merge, so a failure here
     # only warns.
@@ -311,6 +296,25 @@ jobs:
             labeled: process.env.LABELED === 'yes',
             holds: process.env.HOLDS,
           });
+
+    # The pages can name reviewers for a label. Asks them once the PR is out
+    # of draft, leaving out the author and anyone already asked or already
+    # reviewing. Only ever warns. Runs after the hold step, which adds the
+    # holds the labeler can't decide, since it asks for the labels that are
+    # on the PR by then. Runs even if an earlier step failed the job (the
+    # hold step does when it could not evaluate the holds), as long as the
+    # wiki's path rules were read.
+    - name: Request reviews from the reviewers named on the wiki
+      if: ${{ !cancelled() && steps.pr.outputs.mode == 'full' && steps.paths.outcome == 'success' }}
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      env:
+        PATH_REVIEWERS: ${{ steps.paths.outputs.reviewers }}
+        PR_NUMBER: ${{ steps.pr.outputs.number }}
+      with:
+        script: |
+          const wiki = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/wiki-labels.js`);
+          const payload = { pull_request: { number: Number(process.env.PR_NUMBER) } };
+          await wiki.requestReviews({ github, context: wiki.withPayload(context, payload), core }, process.env.PATH_REVIEWERS);
 
   # workflow_dispatch: set the hold status on open PRs from the labels
   # already on them. This does not apply wiki path labels, so its success

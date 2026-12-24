@@ -47,7 +47,7 @@ PRs are squash-merged; merge commits and rebase merges are turned off. The branc
 - It also fails, with a "Not evaluated" description, when the wiki hold labels could not be applied (for example, the wiki page could not be read, it has a section CI can't read in full, or a hold could not be put back on the PR). Re-running the Wiki Labeler fixes that once the cause is gone.
 - It is set to pending once the labeler run starts, so a commit doesn't keep an old green status while labels are being applied.
 
-On every new commit the labeler does a full pass: roster labels, wiki path labels, review requests, the path labels from `.github/labeler.yml`, then the hold status. When a hold label is added or removed on a commit it has already labeled, it runs no labeler and only recomputes the status, so a reviewer removing a hold doesn't get undone by the same run. Both kinds of pass put back a `hold:audit-*` label the PR needs that nobody who may clear it has cleared, with one comment.
+On every new commit the labeler does a full pass: roster labels, wiki path labels, the path labels from `.github/labeler.yml`, the hold status, then review requests. When a hold label is added or removed on a commit it has already labeled, it runs no labeler and only recomputes the status, so a reviewer removing a hold doesn't get undone by the same run. Both kinds of pass put back a `hold:audit-*` label the PR needs that nobody who may clear it has cleared, with one comment.
 
 A hold label added by hand only blocks the merge once that run starts and writes `pending`. While Actions is backed up, a commit that already had a green `check-hold-label` keeps it until then, so check the status, not just the label.
 
