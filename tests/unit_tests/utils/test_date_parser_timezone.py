@@ -23,8 +23,6 @@ difference below is a real zone difference.
 
 from __future__ import annotations
 
-import time
-from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from unittest import mock
@@ -48,18 +46,7 @@ SAO_PAULO = ZoneInfo("America/Sao_Paulo")  # 2018: DST began AT local midnight
 HAVANA = ZoneInfo("America/Havana")  # DST ends at 01:00 -> 00:00 (midnight repeats)
 
 
-@pytest.fixture(autouse=True)
-def server_clock_is_utc(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """
-    Pin the server's local zone. parsedatetime reads ``time.localtime`` and
-    freezegun does not apply the machine's zone to it, so on a non-UTC machine
-    the "server" side of these tests would otherwise be unreproducible.
-    """
-    monkeypatch.setenv("TZ", "UTC")
-    time.tzset()
-    yield
-    monkeypatch.undo()
-    time.tzset()
+pytestmark = pytest.mark.usefixtures("server_clock_is_utc")
 
 
 def _elapsed(start: datetime | None, end: datetime | None, zone: ZoneInfo) -> timedelta:

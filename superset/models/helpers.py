@@ -7308,6 +7308,25 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             else None,
         )
 
+    def _refuse_local_bucket_filter(self, time_col: "TableColumn") -> None:
+        """
+        Raise when a filter would compare the local buckets of ``time_col`` with
+        bounds in UTC, which returns the wrong rows.
+        """
+        semantics = self.temporal_semantics
+        if (
+            semantics.sql_bucketing
+            and not semantics.needs_no_conversion
+            and not self._holds_dates(time_col.type, time_col.python_date_format)
+        ):
+            raise QueryObjectValidationError(
+                _(
+                    "Cannot filter by a time bucket in the time zone %(zone)s. Remove "
+                    "the time grain of the filter.",
+                    zone=semantics.zone_name,
+                )
+            )
+
     def get_time_filter(  # pylint: disable=too-many-arguments
         self,
         time_col: "TableColumn",
@@ -7329,7 +7348,18 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             )
         )
 
-        start_dttm, end_dttm = self.adjust_time_bounds(start_dttm, end_dttm, time_col)
+        if time_grain:
+            self._refuse_local_bucket_filter(time_col)
+        if time_grain and self.temporal_semantics.keeps_utc_buckets:
+            # The range selects buckets by their label, which is in UTC.
+            start_dttm, end_dttm = (
+                normalize_time_bound(bound) if bound is not None else None
+                for bound in (start_dttm, end_dttm)
+            )
+        else:
+            start_dttm, end_dttm = self.adjust_time_bounds(
+                start_dttm, end_dttm, time_col
+            )
 
         literal = self.dttm_sql_literal
         if string_to_timestamp := self.string_time_filter_template(time_col):
@@ -8514,6 +8544,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     and offset_column.is_dttm
                     and op in _DISPLAYED_BUCKET_OPERATORS
                 )
+                if displayed_bucket_shifted and offset_column is not None:
+                    self._refuse_local_bucket_filter(offset_column)
                 eq = (
                     val
                     if literal_filter

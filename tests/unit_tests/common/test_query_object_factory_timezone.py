@@ -29,6 +29,8 @@ from superset.common.chart_data import ChartDataResultType
 from superset.common.query_object_factory import QueryObjectFactory
 from superset.utils.temporal_semantics import resolve_temporal_semantics
 
+pytestmark = pytest.mark.usefixtures("server_clock_is_utc")
+
 
 # 02:00 UTC on the 16th is still the 15th in New York.
 @freeze_time("2026-01-16 02:00:00")

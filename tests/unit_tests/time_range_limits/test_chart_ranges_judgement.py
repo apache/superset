@@ -539,6 +539,7 @@ def test_bad_levels_are_a_400(
 
 @freeze_time(NOW)
 @with_feature_flags(**FLAG_ON)
+@pytest.mark.usefixtures("server_clock_is_utc")
 def test_a_chart_is_judged_on_the_clock_of_its_dataset(
     client: Any, answers: dict[str, Any], mocker: MockerFixture
 ) -> None:

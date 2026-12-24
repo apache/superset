@@ -170,9 +170,8 @@ from superset.utils.sqlalchemy_events import (
     register_delete_listener,
 )
 from superset.utils.temporal_semantics import (
-    CONFIG_DEFAULT_KEY,
+    merges_repeated_hour,
     TemporalSemantics,
-    ZoneSource,
 )
 
 if TYPE_CHECKING:
@@ -407,12 +406,15 @@ def _timezone_bucketed_timestamp_expr(
     The time-grain expression for a dataset whose time zone resolved, and whether
     its values are final: local wall clock, or dates, that pandas must not convert.
 
-    An engine without a verified SQL path refuses, because bucketing in UTC would
-    silently ignore the zone.
+    On an engine without a verified SQL path, ``semantics`` says whether the dataset
+    is refused or keeps UTC buckets with UTC labels.
     """
     col_type = getattr(col, "type", None)
     if db_engine_spec.has_no_time_of_day(col, pdf):
         # A zone does not move a date.
+        return db_engine_spec.get_timestamp_expr(col, pdf, time_grain), True
+    if time_grain and semantics.keeps_utc_buckets:
+        # Final, because a UTC day relabelled in the zone starts at an odd hour.
         return db_engine_spec.get_timestamp_expr(col, pdf, time_grain), True
     if (
         not time_grain
@@ -430,24 +432,24 @@ def _timezone_bucketed_timestamp_expr(
         col = sa.type_coerce(col, DateTime())
 
     engine = db_engine_spec.engine_name or db_engine_spec.engine
-    if not semantics.sql_bucketing:
-        # Say where the zone came from: a deployment default is not visible on the
-        # dataset the reader would open.
-        if semantics.source == ZoneSource.DEPLOYMENT:
-            remedy = _(
-                "The zone is the deployment default (%(setting)s). Set the time "
-                "zone of this dataset to UTC to opt it out.",
-                setting=CONFIG_DEFAULT_KEY,
-            )
-        else:
-            remedy = _("Remove the time zone of this dataset, or set it to UTC.")
+    if semantics.refuses_buckets:
         raise QueryObjectValidationError(
             _(
                 "This dataset has the time zone %(zone)s, but Superset cannot group "
-                "by time in a time zone on %(engine)s. %(remedy)s",
+                "by time in a time zone on %(engine)s. Remove the time zone of this "
+                "dataset, or set it to UTC.",
                 zone=semantics.zone_name,
                 engine=engine,
-                remedy=remedy,
+            )
+        )
+    if merges_repeated_hour(time_grain, semantics.zone):
+        # A local bucket carries no UTC offset that could tell the two hours apart.
+        raise QueryObjectValidationError(
+            _(
+                "Cannot group by an hour or less in the time zone %(zone)s: when its "
+                "clocks go back, two different hours would be counted as one. Choose "
+                "a longer time grain, or set the time zone of this dataset to UTC.",
+                zone=semantics.zone_name,
             )
         )
 

@@ -3604,11 +3604,19 @@ msgid "Cannot delete theme that is set as system default or dark theme."
 msgstr ""
 
 #, python-format
+msgid "Cannot filter by a time bucket in the time zone %(zone)s. Remove the time grain of the filter."
+msgstr ""
+
+#, python-format
 msgid "Cannot find the table (%s) metadata."
 msgstr ""
 
 #, python-format
 msgid "Cannot group by %(grain)s in the time zone %(zone)s on %(engine)s: %(message)s"
+msgstr ""
+
+#, python-format
+msgid "Cannot group by an hour or less in the time zone %(zone)s: when its clocks go back, two different hours would be counted as one. Choose a longer time grain, or set the time zone of this dataset to UTC."
 msgstr ""
 
 msgid "Cannot have multiple credentials for the SSH Tunnel"
@@ -13278,9 +13286,6 @@ msgstr ""
 msgid "Remove sheet"
 msgstr ""
 
-msgid "Remove the time zone of this dataset, or set it to UTC."
-msgstr ""
-
 msgid "Remove the time_range_limits key. Set the limits in the Time range limits section."
 msgstr ""
 
@@ -17585,10 +17590,6 @@ msgstr ""
 msgid "The width of the lines as either a fixed value or variable width based on a metric."
 msgstr ""
 
-#, python-format
-msgid "The zone is the deployment default (%(setting)s). Set the time zone of this dataset to UTC to opt it out."
-msgstr ""
-
 msgid "Theme"
 msgstr ""
 
@@ -18208,7 +18209,7 @@ msgid "This dataset has no time column, so time range limits don't apply."
 msgstr ""
 
 #, python-format
-msgid "This dataset has the time zone %(zone)s, but Superset cannot group by time in a time zone on %(engine)s. %(remedy)s"
+msgid "This dataset has the time zone %(zone)s, but Superset cannot group by time in a time zone on %(engine)s. Remove the time zone of this dataset, or set it to UTC."
 msgstr ""
 
 msgid "This dataset is managed externally, and can't be edited in Superset"

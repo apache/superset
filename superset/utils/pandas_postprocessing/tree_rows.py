@@ -136,10 +136,9 @@ def tree_rows(
         for column in path:
             member &= _present(df[column])
         time_column = levels[j].get("time_column")
-        if time_column and bounds:
-            member &= _in_bounds(
-                _times(df[time_column]), levels[j].get("bounds") or bounds
-            )
+        level_bounds = levels[j].get("bounds") or bounds
+        if time_column and level_bounds:
+            member &= _in_bounds(_times(df[time_column]), level_bounds)
 
         group_keys = df.groupby(path, sort=False, dropna=False).ngroup()
         has_member = member.groupby(group_keys).transform("any")

@@ -1814,6 +1814,16 @@ This change applies with the `DATASET_TIMEZONE_SQL_BUCKETING` feature flag off t
 - A date with no local time in the timezone of the dataset, such as `9999-12-31` used
   for "no end", is shown as it is stored.
 - The `extra` field of a dataset is ignored when it is valid JSON but not an object.
+- Where clocks skip midnight, such as in `America/Santiago`, a time range on a `DATE`
+  column includes the day on which they do.
+
+With the feature flag on:
+
+- No database can group in a time zone yet. Charts with a time grain fail for a dataset
+  that has its own time zone, unless it is UTC. A dataset that has only
+  `DATASET_TIMEZONE_DEFAULT` keeps UTC buckets, and its time ranges use the zone.
+- Charts cannot use a time grain of an hour or less in a zone whose clocks go back,
+  because the repeated hour would be counted as one.
 
 ### Table and AG Grid server pagination for semantic views
 

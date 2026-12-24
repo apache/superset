@@ -40,12 +40,14 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime, MAXYEAR, MINYEAR, timezone
+from datetime import datetime, MAXYEAR, MINYEAR, timedelta, timezone
 from enum import Enum
 from functools import lru_cache
+from itertools import pairwise
 from typing import Any
 from zoneinfo import available_timezones, ZoneInfo, ZoneInfoNotFoundError
 
+import isodate
 import pandas as pd
 
 logger = logging.getLogger(__name__)
@@ -58,7 +60,7 @@ FEATURE_FLAG = "DATASET_TIMEZONE_SQL_BUCKETING"
 
 #: Part of the cache key. Raise it with any change to the results of a dataset that
 #: has a zone, so that servers on two versions do not share cached results.
-SEMANTICS_VERSION = 1
+SEMANTICS_VERSION = 2
 
 
 class ZoneSource(str, Enum):
@@ -118,6 +120,42 @@ _UTC_NAMES = frozenset(
 def zone_needs_no_conversion(name: str | None) -> bool:
     """Whether a zone name is UTC (or an alias), so no engine support is needed."""
     return name in _UTC_NAMES
+
+
+@lru_cache(maxsize=1024)
+def _repeats_an_hour(zone: ZoneInfo) -> bool:
+    """
+    Whether clocks go back in ``zone`` at some point from 2000 to 2037.
+
+    Older changes do not count, or a zone such as Asia/Shanghai, which last changed
+    its clocks in 1991, would lose hourly charts. A weekly step finds every change:
+    the shortest time between two, Ramadan in Morocco, is about a month.
+    """
+    start = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    offsets = [
+        (start + timedelta(weeks=week)).astimezone(zone).utcoffset() or timedelta(0)
+        for week in range(38 * 52)
+    ]
+    return any(after < before for before, after in pairwise(offsets))
+
+
+def merges_repeated_hour(time_grain: str | None, zone: ZoneInfo) -> bool:
+    """
+    Whether local buckets of ``time_grain`` count two different hours as one.
+
+    When clocks go back an hour repeats, and both passes have the same wall time. A
+    longer bucket, such as a 25 hour day, holds both on purpose.
+    """
+    try:
+        width = isodate.parse_duration(time_grain or "")
+    except ValueError:
+        # A week with an anchor date, or a grain that a deployment has named.
+        return False
+    return (
+        isinstance(width, timedelta)
+        and width <= timedelta(hours=1)
+        and _repeats_an_hour(zone)
+    )
 
 
 def series_to_local(series: pd.Series, zone: ZoneInfo) -> pd.Series:

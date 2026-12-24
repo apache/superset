@@ -27,6 +27,7 @@ from pytest_mock import MockerFixture
 from sqlalchemy import table as sa_table
 from sqlalchemy.engine.default import DefaultDialect
 
+from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.db_engine_specs.sqlite import SqliteEngineSpec
 from superset.exceptions import QueryObjectValidationError
@@ -123,15 +124,62 @@ def test_an_unsupported_engine_is_refused(mocker: MockerFixture) -> None:
         assert "Remove the time zone of this dataset" in message
 
 
-def test_a_refused_deployment_default_names_its_setting(
+def test_an_inherited_zone_keeps_utc_buckets_on_an_unsupported_engine(
     app: Flask, mocker: MockerFixture
 ) -> None:
-    """That zone is not visible on the dataset the reader would open."""
+    """Nobody chose that zone for the dataset, so its charts must not fail."""
+    plain = _physical(_table(UNSUPPORTED, zone=None))[0]
     mocker.patch.dict(app.config, {"DATASET_TIMEZONE_DEFAULT": "Europe/Berlin"})
-    with pytest.raises(
-        QueryObjectValidationError, match="deployment default .DATASET_TIMEZONE_DEFAULT"
-    ):
-        _physical(_table(UNSUPPORTED, zone=None))
+    table = _table(UNSUPPORTED, zone=None)
+    # In the set of final labels, so pandas does not move a UTC day into the zone.
+    assert _physical(table) == (plain, {"x"})
+    assert _adhoc(table, mocker)[1] == {"x"}
+
+    midnight = datetime(2026, 3, 8)
+    (column,) = table.columns
+    # A range on rows uses the zone. One on buckets selects their UTC labels.
+    assert "2026-03-07 23:00:00" in _compile(
+        table.get_time_filter(column, midnight, None)
+    )
+    assert "2026-03-08 00:00:00" in _compile(
+        table.get_time_filter(column, midnight, None, "P1D")
+    )
+
+
+@pytest.mark.parametrize("grain", ["PT1S", "PT0.5H", "PT30M", "PT1H"])
+def test_hours_that_would_be_merged_are_refused(grain: str) -> None:
+    """05:30Z and 06:30Z on 2026-11-01 are both 01:30 in New York."""
+    with pytest.raises(QueryObjectValidationError, match="counted as one"):
+        _physical(_table(zone="America/New_York"), grain)
+
+
+@pytest.mark.parametrize(
+    ("zone", "grain"),
+    [
+        ("America/New_York", "PT6H"),
+        ("America/New_York", "P1D"),
+        ("America/New_York", "1969-12-28T00:00:00Z/P1W"),
+        ("Asia/Kathmandu", "PT1H"),
+        ("Asia/Shanghai", "PT1H"),  # changed its clocks until 1991
+        ("UTC", "PT1H"),
+    ],
+)
+def test_other_grains_and_zones_are_bucketed(zone: str, grain: str) -> None:
+    assert _physical(_table(zone=zone), grain)[0].startswith("LOCAL_BUCKET")
+
+
+def test_a_filter_on_local_buckets_is_refused() -> None:
+    """Its bounds are in UTC, so it would keep the bucket of the next day."""
+    day = (datetime(2026, 11, 1), datetime(2026, 11, 2))
+    table = _table()
+    with pytest.raises(QueryObjectValidationError, match="time bucket"):
+        table.get_time_filter(table.columns[0], *day, "P1D")
+    clicked: Any = {"col": "ts", "op": "IN", "val": [0], "grain": "P1D"}
+    query = QueryObject(datasource=table, columns=["ts"], filters=[clicked])
+    with pytest.raises(QueryObjectValidationError, match="time bucket"):
+        table.get_query_str(query.to_dict())
+    dates = _table(column_type="DATE")
+    assert dates.get_time_filter(dates.columns[0], *day, "P1D") is not None
 
 
 @pytest.mark.parametrize(

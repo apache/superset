@@ -30,7 +30,10 @@ from typing import Any, Callable, cast, TYPE_CHECKING
 
 from marshmallow import ValidationError
 
-from superset.common.utils.time_range_utils import get_since_until_from_time_range
+from superset.common.utils.time_range_utils import (
+    get_since_until_from_time_range,
+    get_zone_from_datasource,
+)
 from superset.constants import NO_TIME_RANGE
 from superset.extensions import feature_flag_manager
 from superset.time_range_limits.adjustments import (
@@ -676,6 +679,7 @@ def dashboard_save_check(
                 ("dashboard", proposed),
             ],
             datasource_now(datasource, now),
+            get_zone_from_datasource(datasource),
         )
         if limits is not None:
             _check_chart(chart, limits, result, dashboard)
@@ -723,6 +727,7 @@ def dataset_save_check(
     limits = resolve_time_range_limits(
         [("global", levels.global_limits), ("dataset", proposed)],
         datasource_now(dataset, now),
+        get_zone_from_datasource(dataset),
     )
     if limits is None:
         return {**result, "truncated": False}

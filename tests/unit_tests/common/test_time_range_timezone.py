@@ -35,7 +35,7 @@ from superset.common.utils.time_range_utils import (
 from superset.utils.temporal_semantics import resolve_temporal_semantics
 from tests.fixtures.time_range_policy import policy as limits_policy
 
-pytestmark = pytest.mark.usefixtures("app_context")
+pytestmark = pytest.mark.usefixtures("app_context", "server_clock_is_utc")
 
 
 def _datasource(zone: str | None, flag: bool = True) -> Any:

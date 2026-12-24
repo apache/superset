@@ -20,13 +20,17 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pytest
 from pytest_mock import MockerFixture
 
 from superset.charts.data.tree_export import _fill_bounds
-from superset.common.query_context_processor import _apply_time_range
+from superset.common.query_context_processor import (
+    _apply_interval_overlap,
+    _apply_time_range,
+)
 from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.mcp_service.dashboard_scope import (
@@ -39,12 +43,23 @@ from superset.models.sql_lab import Query
 from superset.sql.parse import Table
 from superset.superset_typing import QueryObjectDict
 from superset.time_range_limits import api as limits_api, enforcement, save_check
+from superset.time_range_limits.policy import (
+    date_range_failures,
+    parse_time_range_limits,
+    resolve_time_range_limits,
+)
 from superset.utils import json
 from superset.utils.pandas_postprocessing import tree_rows
+from tests.fixtures.time_range_policy import policy
 
 pytestmark = pytest.mark.usefixtures(
-    "app_context", "dataset_timezone_flag", "sqlite_supports_timezone_bucketing"
+    "app_context",
+    "dataset_timezone_flag",
+    "server_clock_is_utc",
+    "sqlite_supports_timezone_bucketing",
 )
+
+NEW_YORK = ZoneInfo("America/New_York")
 
 # Late on the 8th in New York, and already the 9th in UTC.
 NOW = datetime(2026, 7, 9, 2)
@@ -165,6 +180,56 @@ def test_an_annotation_reads_today_in_the_dataset_zone(
         ]
     else:
         assert query.from_dttm == datetime(2026, 7, 8)
+
+
+def test_an_annotation_keeps_the_second_pass_of_a_repeated_hour(
+    mocker: MockerFixture,
+) -> None:
+    now = datetime(2026, 11, 1, 6, 15, tzinfo=timezone.utc).astimezone(NEW_YORK)
+    mocker.patch(
+        "superset.utils.date_parser._now", return_value=now.replace(tzinfo=None)
+    )
+    query: Any = SimpleNamespace(
+        datasource=_table(), filter=[], extras={}, time_range="1 hour ago : now"
+    )
+    _apply_interval_overlap(query, "ts", "end")
+    until, since = (flt["val"].strip(" :") for flt in query.filter)
+    # 01:15 twice: 05:15Z, and 06:15Z with its offset.
+    assert (since, until) == ("2026-11-01 01:15:00", "2026-11-01T01:15:00-05:00")
+
+
+@pytest.mark.parametrize(
+    ("since", "until", "limit", "fits"),
+    [
+        # 24 hours are 25 on the clock when it goes forward, and 23 when back.
+        ("2026-03-07T17:00", "2026-03-08T17:00", (24, "PT1H"), True),
+        ("2026-10-31T17:00", "2026-11-01T18:00", (24, "PT1H"), False),
+        ("2026-11-01T05:45", "2026-11-01T06:15", (30, "PT1M"), True),
+        ("2026-11-01T05:15", "2026-11-01T06:45", (1, "PT1H"), False),
+        # A day is a local day, of 23 or 25 hours.
+        ("2026-11-01T04:00", "2026-11-02T05:00", (1, "P1D"), True),
+    ],
+)
+def test_limits_measure_elapsed_time_across_clock_changes(
+    since: str, until: str, limit: tuple[int, str], fits: bool
+) -> None:
+    now, start, end = (
+        datetime.fromisoformat(f"{value}+00:00")
+        .astimezone(NEW_YORK)
+        .replace(tzinfo=None)
+        for value in (until, since, until)
+    )
+    limits = resolve_time_range_limits(
+        # The look-back from the end of the range allows exactly the same.
+        [("global", parse_time_range_limits(policy(limit, limit, None)))],
+        now,
+        NEW_YORK,
+    )
+    assert limits
+    failures = date_range_failures(start, end, limits)
+    assert [failure.rule for failure in failures] == (
+        [] if fits else ["max_span", "max_look_back"]
+    )
 
 
 def test_time_range_limits_read_the_clock_of_the_dataset(mocker: MockerFixture) -> None:

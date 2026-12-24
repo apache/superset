@@ -20,6 +20,7 @@ import dataclasses
 import logging
 from datetime import datetime
 from typing import Any, TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
 from flask import current_app, g, request, Response
 from flask_appbuilder.api import expose, protect, safe
@@ -34,6 +35,7 @@ from superset.commands.chart.exceptions import (
     TimeRangeParseFailError,
 )
 from superset.commands.exceptions import CommandException, CommandInvalidError
+from superset.common.utils.time_range_utils import get_zone_from_datasource
 from superset.daos.exceptions import DatasourceNotFound
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
@@ -285,7 +287,10 @@ _OPEN_TIME_FILTER_RANGE: dict[str, Any] = {
 
 
 def _judged_limits(
-    answer: dict[str, Any], levels: dict[str, Any], now: datetime
+    answer: dict[str, Any],
+    levels: dict[str, Any],
+    now: datetime,
+    zone: ZoneInfo | None,
 ) -> ResolvedTimeRangeLimits | None:
     """
     The limits the query check holds one chart to: the global policy, the
@@ -309,7 +314,7 @@ def _judged_limits(
     ]
     if answer["dashboard_id"] is not None:
         chart_levels.append({"source": "dashboard", "policy": levels["dashboard"]})
-    return resolve_time_range_limits(parse_check_levels(chart_levels), now)
+    return resolve_time_range_limits(parse_check_levels(chart_levels), now, zone)
 
 
 def _parse(value: str | None) -> datetime | None:
@@ -320,6 +325,7 @@ def _judge(
     answer: dict[str, Any],
     levels: dict[str, Any],
     now: datetime,
+    zone: ZoneInfo | None = None,
     *,
     open_time_filter: bool,
     explore: bool,
@@ -337,7 +343,7 @@ def _judge(
         "limits": {"earliest_start": None},
     }
     try:
-        limits = _judged_limits(answer, levels, now)
+        limits = _judged_limits(answer, levels, now, zone)
     except TimeRangeLimitsInvalidError:
         return unavailable
     if limits is None:
@@ -460,6 +466,7 @@ class ChartRangesRestApi(BaseSupersetApi):
                             answer,
                             levels,
                             datasource_now(datasource, now),
+                            get_zone_from_datasource(datasource),
                             open_time_filter=entry.get("open_time_filter") is True,
                             explore=entry.get("wording") == "explore",
                         )
