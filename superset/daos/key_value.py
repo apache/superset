@@ -132,13 +132,25 @@ class KeyValueDAO(BaseDAO[KeyValueEntry]):
         single keyed entry. It locks only that key's row. The bulk delete locks
         every expired row of the resource and waits on rows other transactions
         hold, so on MySQL two transactions running it can deadlock.
+
+        The row is looked up first and deleted by primary key, so transactions
+        replacing the same expired entry don't wait on each other's locks in the
+        unique ``uuid`` index, which the following insert also needs. The delete
+        checks the expiry again in case the row changed after the lookup.
         """
-        (
-            db.session.query(KeyValueEntry)
+        now = datetime.now()
+        entry_id = (
+            db.session.query(KeyValueEntry.id)
             .filter_by(**get_filter(resource, key))
-            .filter(KeyValueEntry.expires_on <= datetime.now())
-            .delete(synchronize_session=False)
+            .filter(KeyValueEntry.expires_on <= now)
+            .scalar()
         )
+        if entry_id is not None:
+            (
+                db.session.query(KeyValueEntry)
+                .filter(KeyValueEntry.id == entry_id, KeyValueEntry.expires_on <= now)
+                .delete(synchronize_session=False)
+            )
 
     @staticmethod
     def create_entry(

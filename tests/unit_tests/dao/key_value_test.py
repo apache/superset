@@ -19,13 +19,14 @@ from __future__ import annotations
 
 import pickle
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 from unittest.mock import patch
 from uuid import UUID
 
 import pytest
 from flask.ctx import AppContext
 from flask_appbuilder.security.sqla.models import User
+from sqlalchemy import event
 
 from superset.extensions import db
 from superset.key_value.exceptions import (
@@ -500,3 +501,50 @@ def test_delete_expired_entry_keeps_an_unexpired_entry(
 
     assert KeyValueDAO.get_entry(RESOURCE, UUID_KEY) is not None
     assert KeyValueDAO.get_entry(KeyValueResource.LOCK, ID_KEY) is not None
+
+
+def test_delete_expired_entry_deletes_by_primary_key(
+    app_context: AppContext,
+    after_each: None,  # noqa: F811
+) -> None:
+    """The delete looks the row up by primary key, not by ``uuid``, and still
+    checks the expiry. A missing or unexpired row gets no delete at all, so it
+    never waits on the row's holder."""
+    from superset.daos.key_value import KeyValueDAO
+
+    deletes: list[str] = []
+
+    def record(_conn: Any, _cursor: Any, statement: str, *_args: Any) -> None:
+        if statement.startswith("DELETE"):
+            deletes.append(statement)
+
+    KeyValueDAO.create_entry(
+        resource=RESOURCE,
+        value=JSON_VALUE,
+        codec=JSON_CODEC,
+        key=UUID_KEY,
+        expires_on=datetime.now() - timedelta(days=1),
+    )
+    KeyValueDAO.create_entry(
+        resource=RESOURCE,
+        value=JSON_VALUE,
+        codec=JSON_CODEC,
+        key=ID_KEY,
+        expires_on=datetime.now() + timedelta(days=1),
+    )
+    db.session.flush()
+
+    engine = db.session.get_bind()
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        KeyValueDAO.delete_expired_entry(RESOURCE, UUID_KEY)
+        KeyValueDAO.delete_expired_entry(RESOURCE, UUID_KEY)
+        KeyValueDAO.delete_expired_entry(RESOURCE, ID_KEY)
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+    assert len(deletes) == 1
+    where = deletes[0].split("WHERE", 1)[1]
+    assert "key_value.id =" in where
+    assert "key_value.expires_on <=" in where
+    assert "uuid" not in where
