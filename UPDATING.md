@@ -3656,7 +3656,7 @@ The thumbnail endpoint redirects to the current digest URL regardless of whether
 
 Re-importing an existing dashboard previously overwrote only the dashboard itself; its related charts, datasets, and databases were never updated (the importer hardcoded `overwrite=False` for them). They can now be overwritten as part of the import.
 
-A new `overwrite_all` form field controls this, and defaults to `false` everywhere, so existing behavior is preserved: passing `overwrite=true` alone still overwrites only the dashboard, exactly as before. To also overwrite the related charts, datasets, and databases on the `/api/v1/dashboard/import/` endpoint, pass `overwrite_all=true` explicitly. The import modal in the UI exposes this as an "also overwrite all assets" checkbox, and the CLI `superset import-dashboards` and the `ImportDashboardsCommand` likewise default `overwrite_all` to `false`.
+A new `overwrite_all` form field controls this, and defaults to `false` everywhere, so existing behavior is preserved: passing `overwrite=true` alone still overwrites only the dashboard, exactly as before. To also overwrite the related charts, datasets, and databases on the `/api/v1/dashboard/import/` endpoint, pass `overwrite_all=true` explicitly. The import modal in the UI exposes this as an "also overwrite all assets" checkbox, the CLI `superset import-dashboards` turns it on with `--overwrite-all`, and `ImportDashboardsCommand` likewise defaults `overwrite_all` to `false`. With it on, dataset columns and metrics that exist on the target but not in the file are deleted, and every annotation layer in the file is overwritten, with its annotations that aren't in the file deleted.
 
 ### Tagging fix for `create_all`-bootstrapped schemas
 

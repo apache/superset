@@ -493,6 +493,49 @@ test('asks for the overwrite first and keeps it when asking for the adjustments'
   ]);
 });
 
+test('says what overwriting all assets deletes and sends overwrite_all when ticked', async () => {
+  const endpoint = 'glob:*/api/v1/dashboard/import/';
+  fetchMock.postOnce(endpoint, {
+    status: 422,
+    body: {
+      errors: [
+        {
+          message: 'Error importing dashboard',
+          error_type: 'GENERIC_COMMAND_ERROR',
+          extra: {
+            'dashboards/sales.yaml':
+              'Dashboard already exists and `overwrite=true` was not passed',
+          },
+        },
+      ],
+    },
+  });
+  const onModelImport = jest.fn();
+  const { getByTestId, getByRole, findByRole } = setup({
+    resourceName: 'dashboard',
+    resourceLabel: 'dashboard',
+    onModelImport,
+  });
+  await selectDashboardFile(getByTestId, getByRole);
+  fireEvent.click(getByRole('button', { name: 'Import' }));
+  const overwriteAll = await findByRole('checkbox', {
+    name: /annotation layers\). Dataset columns, metrics and annotations missing from the file are deleted\./,
+  });
+  fireEvent.click(overwriteAll);
+  fireEvent.change(getByTestId('overwrite-modal-input'), {
+    target: { value: 'OVERWRITE' },
+  });
+  fetchMock.postOnce(endpoint, { result: 'OK' });
+
+  fireEvent.click(getByRole('button', { name: 'Overwrite' }));
+
+  await waitFor(() => expect(onModelImport).toHaveBeenCalledTimes(1));
+  const body = fetchMock.callHistory.lastCall(endpoint)?.options
+    .body as FormData;
+  expect(body.get('overwrite')).toBe('true');
+  expect(body.get('overwrite_all')).toBe('true');
+});
+
 test('lets the import continue when the reviewed changes are no longer needed', async () => {
   const endpoint = 'glob:*/api/v1/dashboard/import/';
   fetchMock.postOnce(endpoint, { status: 422, body: ADJUSTMENTS_PROMPT });

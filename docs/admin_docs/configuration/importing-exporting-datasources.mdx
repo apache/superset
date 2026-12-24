@@ -11,7 +11,7 @@ The superset cli allows you to import and export datasources from and to YAML. D
 databases. The data is expected to be organized in the following hierarchy:
 
 :::info
-Superset's ZIP-based import/export also covers **dashboards**, **charts**, and **saved queries**, exercised through the UI and REST API. The [Dashboard Import Overwrite Behavior](#dashboard-import-overwrite-behavior) and [UUIDs in API Responses](#uuids-in-api-responses) sections below document the behavior shared across all asset types.
+Superset's ZIP-based import/export also covers **dashboards**, **charts**, and **saved queries**, exercised through the UI and REST API. The [UUIDs in API Responses](#uuids-in-api-responses) section below documents behavior shared across all asset types, and [Dashboard Import Overwrite Behavior](#dashboard-import-overwrite-behavior) covers what overwriting a dashboard import replaces and deletes.
 :::
 
 ```text
@@ -198,8 +198,8 @@ that already exist and need **overwrite**, or database passwords to provide):
 
 To skip them, check **Ignore unrecognized fields and import the rest** in the import dialog,
 send the form field `ignore_unknown_fields=true` to any `/api/v1/*/import/` endpoint, or pass
-`--ignore-unknown-fields` to the `import_dashboards`, `import_datasources` or
-`import_directory` CLI command. The skipped fields are returned in the `warnings` array of the
+`--ignore-unknown-fields` to the `import-dashboards`, `import-datasources` or
+`import-directory` CLI command. The skipped fields are returned in the `warnings` array of the
 200 response (and printed by the CLI) as `<file>: <field path>`:
 
 ```json
@@ -233,17 +233,30 @@ When importing a dashboard ZIP with the **overwrite** option enabled, a dashboar
 matches one already present in the target instance is replaced by the imported version. The
 charts, datasets and databases it uses are reused as they are when they already exist.
 
-To replace those too, check **Also overwrite all assets (charts, datasets and databases)** in
-the import dialog, send the form field `overwrite_all=true` along with `overwrite=true` to
-`/api/v1/dashboard/import/`, or pass `--overwrite-all` to the `import-dashboards` CLI command
-(which always overwrites dashboards):
+To replace those too, check **Also overwrite all assets** in the import dialog, send the form
+field `overwrite_all=true` along with `overwrite=true` to `/api/v1/dashboard/import/`, or pass
+`--overwrite-all` to the `import-dashboards` CLI command (which always overwrites dashboards):
 
 ```bash
 superset import-dashboards -p <path / filename> -u 'admin' --overwrite-all
 ```
 
 Use this when you want to push a fully updated dashboard (including chart definitions) from a
-development or staging environment to production.
+development or staging environment to production. It replaces more than the dashboard's own
+definition:
+
+- The databases the dashboards' datasets use, the datasets in the file on those databases, and
+  the charts in the file on those datasets are replaced by the file's versions.
+- **Dataset columns and metrics that exist on the target but not in the file are deleted.** A
+  column or metric added on the target since the export is lost.
+- **Every annotation layer in the file is replaced**, even one no imported chart uses, and its
+  annotations that aren't in the file are deleted. Replacing a layer needs write access to
+  annotations; without it, an existing layer is left as it is.
+- Charts, dashboards and datasets keep a version history, but databases and annotation layers
+  don't, so export those first if you may need to roll back.
+
+In a terminal, `--overwrite-all` asks you to confirm first. Pass `--yes` (`-y`) to skip the
+question. When stdin isn't a terminal, as in scripts and CI jobs, the command doesn't ask.
 
 Dashboard exports omit role and viewer assignments. After importing into another instance, use dashboard properties to assign viewers there. With `ENABLE_VIEWERS` enabled, you can also set `viewers` on `PUT /api/v1/dashboard/<id>` using subjects from the destination instance. On Superset 6.0 and 6.1 with `DASHBOARD_RBAC`, the same endpoint accepts `roles` with a list of destination role IDs. Later versions replace `roles` with `viewers` and no longer accept it.
 
