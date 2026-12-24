@@ -51,7 +51,7 @@ from superset.commands.utils import (
 )
 from superset.daos.dashboard import DashboardDAO, reconcile_position_json
 from superset.daos.report import ReportScheduleDAO
-from superset.dashboards.schemas import validate_css, validate_dashboard_title
+from superset.dashboards.schemas import validate_css
 from superset.exceptions import SupersetSecurityException
 from superset.extensions import feature_flag_manager
 from superset.models.dashboard import Dashboard
@@ -68,6 +68,7 @@ from superset.time_range_limits.save_check import filter_default_errors
 from superset.utils import json
 from superset.utils.core import remove_duplicates, send_email_smtp
 from superset.utils.decorators import on_error, transaction
+from superset.utils.schema import validate_not_whitespace_only
 
 logger = logging.getLogger(__name__)
 
@@ -238,7 +239,7 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
         if new_title == self._model.dashboard_title:
             return
         try:
-            validate_dashboard_title(new_title)
+            validate_not_whitespace_only(new_title)
         except ValidationError as ex:
             exceptions.append(
                 ValidationError(ex.messages, field_name="dashboard_title")
