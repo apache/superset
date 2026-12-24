@@ -206,7 +206,7 @@ class UserDAO(BaseDAO[User]):
         # PostgreSQL, key_share (FOR NO KEY UPDATE) still lets the role be
         # granted meanwhile. MySQL takes a plain FOR UPDATE instead, so granting
         # the role waits for the delete, and can deadlock with it when the
-        # deleted user was the last to change the grantee's account.
+        # deleted user created or last changed the grantee's account.
         db.session.query(Role).filter_by(name=admin_role_name).with_for_update(
             key_share=True
         ).one_or_none()
