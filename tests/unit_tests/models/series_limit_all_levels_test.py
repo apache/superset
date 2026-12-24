@@ -42,7 +42,9 @@ INSERT_ROWS = (
     "('a', 'x', 10), ('a', 'y', 20), ('b', 'x', 30), ('b', 'y', 40), "
     "('c', 'x', 1), ('c', 'y', 2)"
 )
-AVG = [{"expressionType": "SQL", "sqlExpression": "AVG(amount)", "label": "avg"}]
+AVG: list[Any] = [
+    {"expressionType": "SQL", "sqlExpression": "AVG(amount)", "label": "avg"}
+]
 
 
 def _total(session: Session, **overrides: Any) -> float:
@@ -103,8 +105,9 @@ def test_fallback_row_limit_keeps_the_same_leaf_groups_at_every_level(
 ) -> None:
     """
     The top two leaf groups are (NULL, z) and one of the tied (a, y) / (b, x).
-    Every level must keep the NULL group and settle the tie the same way, even
-    though the levels select the columns in different orders.
+    Every level must keep the NULL group and settle the tie in column order, as
+    the native query does, even though the levels select the columns in
+    different orders.
     """
     SqlaTable.metadata.create_all(session.get_bind())
     table = SqlaTable(
@@ -127,7 +130,9 @@ def test_fallback_row_limit_keeps_the_same_leaf_groups_at_every_level(
         )
 
     def run(query: QueryObject) -> QueryResult:
-        query_obj = {k: v for k, v in query.to_dict().items() if k in SQLA_QUERY_KEYS}
+        query_obj: dict[str, Any] = {
+            k: v for k, v in query.to_dict().items() if k in SQLA_QUERY_KEYS
+        }
         sqla_query = table.get_sqla_query(**query_obj).sqla_query
         sql = str(
             sqla_query.compile(
@@ -169,9 +174,9 @@ def test_fallback_row_limit_keeps_the_same_leaf_groups_at_every_level(
     assert len(df) == 7
     assert rows == {
         (None, "z", 50.0),
-        ("b", "x", 10.0),
-        (None, "x", 10.0),
+        ("a", "y", 10.0),
+        (None, "y", 10.0),
         (None, None, 50.0),
-        ("b", None, 10.0),
+        ("a", None, 10.0),
         (None, None, 110 / 3),
     }
