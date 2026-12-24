@@ -9396,22 +9396,22 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             qry = sa.select(*sums).select_from(window)
             labels_expected = [metric.key for metric in metrics_exprs]
 
-        filter_columns = [flt.get("col") for flt in filter] if filter else []
+        filter_columns = [
+            col
+            for flt in filter or []
+            if (col := flt.get("col")) and not is_adhoc_column(col)
+        ]
+        column_names = self.column_names if filter_columns else []
         rejected_filter_columns = [
             col
             for col in filter_columns
-            if col
-            and not is_adhoc_column(col)
-            and col not in self.column_names
-            and col not in applied_template_filters
+            if col not in column_names and col not in applied_template_filters
         ] + rejected_adhoc_filters_columns
 
         applied_filter_columns = [
             col
             for col in filter_columns
-            if col
-            and not is_adhoc_column(col)
-            and (col in self.column_names or col in applied_template_filters)
+            if col in column_names or col in applied_template_filters
         ] + applied_adhoc_filters_columns
 
         return SqlaQuery(
