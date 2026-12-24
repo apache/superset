@@ -152,6 +152,28 @@ test('clicking a cell in a not-filterable column emits no cross-filter', async (
   expect(setDataMask).not.toHaveBeenCalled();
 });
 
+test('a dataset column without a filterable field still cross-filters', async () => {
+  const props = {
+    ...notFilterableProps(9112),
+    datasource: {
+      ...testData.basic.datasource,
+      columns: [{ column_name: 'name' } as any],
+    },
+  };
+  expect(
+    transformProps(props).columns.find(col => col.key === 'name')?.isFilterable,
+  ).toBeUndefined();
+
+  const setDataMask = jest.fn();
+  renderChart(props, setDataMask);
+  await waitFor(() => expect(captured.props?.onCellClicked).toBeDefined());
+
+  captured.props?.onCellClicked(clickEvent('name', 'Michael'));
+  captured.props?.onSelectionChanged(selectionEvent([{ name: 'Michael' }]));
+
+  expect(setDataMask).toHaveBeenCalledTimes(1);
+});
+
 test('clicking a not-filterable column after a filterable one sends nothing', async () => {
   const setDataMask = jest.fn();
   renderChart(notFilterableProps(9103), setDataMask);
