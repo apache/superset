@@ -33,7 +33,6 @@ from superset_core.mcp.decorators import tool, ToolAnnotations
 from superset.canvas.definition.registry import get_widget_resolver, get_widget_types
 from superset.canvas.definition.render import render_context
 from superset.canvas.definition.versions import DefinitionVersionError
-from superset.canvas.field_metadata import FieldMetadata
 from superset.commands.canvas.draft import CanvasDraft, load_draft
 from superset.commands.canvas.exceptions import (
     CanvasDraftNotFoundError,
@@ -54,6 +53,7 @@ from superset.models.canvas import Canvas
 from superset.utils import json
 from superset.widgets.controls import FUNCTION_ALTERNATIVES, javascript_functions
 from superset.widgets.data import run_binding, RuntimeFilter, source_of
+from superset.widgets.field_metadata import FieldMetadata
 from superset.widgets.format_validation import format_warnings
 from superset.widgets.validation import current_props
 

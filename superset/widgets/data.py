@@ -36,7 +36,6 @@ from pydantic import (
     ValidationError,
 )
 
-from superset.canvas.field_metadata import bound_field_metadata, FieldMetadata
 from superset.exceptions import QueryObjectValidationError
 from superset.widgets.controls import (
     ColumnFilter,
@@ -44,6 +43,7 @@ from superset.widgets.controls import (
     parse_binding_filters,
     parse_time_range,
 )
+from superset.widgets.field_metadata import bound_field_metadata, FieldMetadata
 
 # The query object spells equality differently from the binding.
 QUERY_OPERATOR = {"=": "=="}

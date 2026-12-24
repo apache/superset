@@ -20,9 +20,9 @@ from types import ModuleType
 
 import pytest
 
-from superset.canvas import data as canvas_data
+from superset.canvas import data as canvas_data, field_metadata as canvas_fields
 from superset.canvas.definition import ops
-from superset.widgets import data, validation
+from superset.widgets import data, field_metadata, validation
 
 
 @pytest.mark.parametrize(
@@ -33,6 +33,7 @@ from superset.widgets import data, validation
         (ops, validation, "current_props"),
         (ops, validation, "entity_props"),
         (ops, validation, "newly_unreadable"),
+        (ops, validation, "saved_props"),
         (ops, validation, "unreadable_datasets"),
         (ops, validation, "unreadable_semantic_views"),
         (ops, validation, "WidgetContentError"),
@@ -47,6 +48,9 @@ from superset.widgets import data, validation
         (canvas_data, data, "source_of"),
         (canvas_data, data, "TABLE"),
         (canvas_data, data, "temporal_columns"),
+        (canvas_fields, field_metadata, "bound_field_metadata"),
+        (canvas_fields, field_metadata, "FieldCurrency"),
+        (canvas_fields, field_metadata, "FieldMetadata"),
     ],
 )
 def test_moved_name_is_reexported(old: ModuleType, new: ModuleType, name: str) -> None:
