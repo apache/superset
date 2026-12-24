@@ -1654,6 +1654,11 @@ assists people when migrating to a new version.
   the default for independently supplied time-range bounds. No chart migration
   or compatibility shim is applied. The provider conformance kit validates the
   optional declaration and its stability across equivalent catalog reloads.
+- [47963](https://github.com/apache/superset/pull/47963): Webhook reports in the
+  Text format now include the chart's table in the payload, as `embedded_data`,
+  so request bodies grow with the chart's row limit. If the table can't be
+  converted to JSON, the webhook isn't sent and the failure is recorded in the
+  report's execution log.
 
 ### Dashboard layout chart access
 
