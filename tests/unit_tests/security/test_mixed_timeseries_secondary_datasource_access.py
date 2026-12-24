@@ -35,6 +35,7 @@ from superset.models.slice import Slice
 from superset.security.guest_token import GuestToken, GuestUser
 from superset.security.manager import (
     _matches_chart_datasource_or_secondary,
+    _stored_params_for_target,
     query_context_modified,
     SupersetSecurityManager,
 )
@@ -71,7 +72,7 @@ def _chart(
             {
                 "viz_type": viz_type,
                 "use_secondary_dataset": True,
-                "datasource_b": "2__table",
+                "datasource_b": f"{secondary_id}__{secondary_type}",
             }
         ),
         secondary_datasource_id=secondary_id,
@@ -803,3 +804,36 @@ def test_guest_cannot_execute_query_b_with_query_a_metric(
 
     with pytest.raises(SupersetSecurityException):
         manager.raise_for_access(query_context=context)
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        "{not valid json",
+        "[]",
+        json.dumps({"use_secondary_dataset": False, "datasource_b": "2__table"}),
+        json.dumps({"use_secondary_dataset": True, "datasource_b": "3__table"}),
+    ],
+)
+def test_stale_secondary_columns_grant_nothing(params: str) -> None:
+    """Params rewritten outside the update command revoke the saved grant."""
+    chart = _chart()
+    chart.params = params
+
+    assert chart.secondary_datasource_ref is None
+
+
+def test_primary_target_does_not_accept_query_b_sql() -> None:
+    """Query B's saved SQL must not be replayable against Dataset A."""
+    chart = _chart()
+    chart.params = json.dumps(
+        {
+            "use_secondary_dataset": True,
+            "datasource_b": "2__table",
+            "where_b": "secret = 1",
+        }
+    )
+    params = _stored_params_for_target(chart, _datasource("table", 1))
+
+    assert params is not None
+    assert "where_b" not in params

@@ -309,7 +309,10 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
         params = self._properties.get("params", self._model.params)
         viz_type = self._properties.get("viz_type", self._model.viz_type)
         try:
-            parsed = json.loads(params) if isinstance(params, str) else params
+            try:
+                parsed = json.loads(params) if isinstance(params, str) else params
+            except ValueError:
+                parsed = None
             declared = resolve_trusted_secondary_for_save(
                 parsed if isinstance(parsed, dict) else None, viz_type
             )

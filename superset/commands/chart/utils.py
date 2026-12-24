@@ -107,6 +107,7 @@ def resolve_trusted_secondary_for_save(
     # Local import avoids a circular dependency with the commands package.
     from superset.commands.utils import get_datasource_by_id
 
+    validate_chart_datasource_type(declared[1])
     datasource = get_datasource_by_id(declared[0], declared[1])
     raise_for_saved_query_ownership(datasource)
     raise_for_chart_datasource_access(datasource)

@@ -254,6 +254,19 @@ class Slice(  # pylint: disable=too-many-public-methods
             or self.secondary_datasource_type is None
         ):
             return None
+        # Chart import and the legacy Explore overwrite rewrite ``params``
+        # without updating these columns, so the params must still agree.
+        try:
+            params: Any = self.params_dict
+        except (TypeError, ValueError):
+            return None
+        declared = f"{self.secondary_datasource_id}__{self.secondary_datasource_type}"
+        if (
+            not isinstance(params, dict)
+            or params.get("use_secondary_dataset") is not True
+            or params.get("datasource_b") != declared
+        ):
+            return None
         return self.secondary_datasource_id, self.secondary_datasource_type
 
     def _display_datasource(

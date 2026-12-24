@@ -134,7 +134,10 @@ class CreateChartCommand(CreateMixin, BaseCommand):
         """Set the trusted secondary columns from validated params (see SIP)."""
         try:
             params = self._properties.get("params")
-            parsed = json.loads(params) if isinstance(params, str) else params
+            try:
+                parsed = json.loads(params) if isinstance(params, str) else params
+            except ValueError:
+                parsed = None
             declared = resolve_trusted_secondary_for_save(
                 parsed if isinstance(parsed, dict) else None,
                 self._properties.get("viz_type"),

@@ -17,12 +17,15 @@
 """Save-time validation for a chart's declared secondary datasource."""
 
 from unittest.mock import MagicMock
+from uuid import uuid4
 
 import pytest
+from marshmallow import ValidationError
 from pytest_mock import MockerFixture
 
 from superset.commands.chart.create import CreateChartCommand
 from superset.commands.chart.exceptions import ChartForbiddenError, ChartInvalidError
+from superset.commands.chart.restore_version import RestoreChartVersionCommand
 from superset.commands.chart.update import UpdateChartCommand
 from superset.commands.chart.utils import resolve_trusted_secondary_for_save
 from superset.commands.exceptions import DatasourceNotFoundValidationError
@@ -366,3 +369,31 @@ def test_update_collects_secondary_validation_error(
         ).validate()
 
     assert missing in exc_info.value._exceptions
+
+
+@pytest.mark.parametrize("datasource_b", ["12__foo", "12__query"])
+def test_resolve_trusted_secondary_rejects_unsupported_type(
+    mocker: MockerFixture, datasource_b: str
+) -> None:
+    """An unsupported type is a validation error, raised before any lookup."""
+    lookup = mocker.patch("superset.commands.utils.get_datasource_by_id")
+
+    with pytest.raises(ValidationError):
+        resolve_trusted_secondary_for_save(
+            {"use_secondary_dataset": True, "datasource_b": datasource_b},
+            "mixed_timeseries",
+        )
+
+    lookup.assert_not_called()
+
+
+def test_restore_is_refused_without_secondary_access(mocker: MockerFixture) -> None:
+    """A restore cannot bring back a secondary the restoring user cannot read."""
+    mocker.patch(
+        "superset.commands.chart.restore_version.resolve_trusted_secondary_for_save",
+        side_effect=_security_exception(),
+    )
+    command = RestoreChartVersionCommand(uuid4(), uuid4())
+
+    with pytest.raises(ChartForbiddenError):
+        command._after_revert(mocker.MagicMock(), None)
