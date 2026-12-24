@@ -253,3 +253,52 @@ previously ignored column `dateFormat` keys (including the `date_format` alias).
 Other column options, explicit axis formats, and earlier compatibility pins
 survive. Number, currency and date controls authored at v4 are active. Formatting changes labels
 only, never row values, filters, sort keys, or query order.
+
+## Canvas template formats
+
+Canvas is available only when the `CANVAS` feature flag is enabled. New or
+changed format-bearing properties validate literal number-format arguments in ECharts `$template` formatters,
+`chrome.tooltipTemplate`, and Markdown `{{amount|,.2f}}` placeholders. Invalid
+formats are rejected with the property's path.
+
+The `formatDate` helper takes d3-time-format, not Moment-style tokens: use
+`{{formatDate value "%b %Y"}}` for `Jan 2003`, not `MMM YYYY`. Its literal format
+argument must contain a `%` directive or a registered name (`smart_date`,
+`smart_date_verbose`, or `smart_date_detailed`). An empty format (`""`) uses
+the default, `smart_date`, as omitting the format does. Put constant text outside
+the helper. Native ECharts time templates such as `{MMM} {yyyy}` are unchanged.
+
+Templates can call `formatNumber`, `formatDate` and `default`, and the
+Handlebars built-ins (`if`, `unless`, `each`, `with`, `lookup`). A new or
+changed template that calls any other helper is rejected, because it would draw
+the helper's error (`Missing helper: "divide"`) in place of the value. A call
+that passes more than its helper reads is rejected too: `formatNumber` and
+`formatDate` take a value and a format, and `default` a value and a fallback,
+so `{{formatNumber value "$,.0f" scale=0.001}}K` would draw `$1,000,000K`. To
+show thousands or millions, use a d3 format that scales, such as
+`{{formatNumber value "$,.3s"}}` for `$1.23M`.
+
+Templates are drawn as plain text and fill in only their `{{...}}`
+expressions. A new or changed template holding an HTML line break (`<br/>`) or
+an ECharts placeholder (`{a}`, `{b}`, `{c}`, `{d}` or `{value}`) is rejected,
+since either would show as written. Use a new line (`\n`) and `{{seriesName}}`,
+`{{name}}`, `{{value}}` or `{{percent}}` instead. Native ECharts template
+strings keep their own placeholders.
+
+Two literal dollar signs right before a value are rejected in new or changed
+axis formats (`chrome.xAxisFormat`, `chrome.yAxisFormat`), native ECharts
+`formatter` strings and templates, since `$${value}` would draw `$$10M`. Write
+`${value}` in an ECharts template, or `{{formatNumber value "$,.3s"}}` in a
+`$template`.
+
+`preview_widget` warns when a literal dollar immediately precedes a helper that
+already adds currency, for example `${{formatNumber value "$,.2s"}}`. Use
+`{{formatNumber value "$,.2s"}}` instead. These warnings do not rewrite templates
+or prevent saving. Existing saved templates continue to render unchanged;
+invalid literal formats must be corrected when their format-bearing properties
+are changed.
+
+Unchanged legacy formats remain valid for renames, draft publication, moves,
+resizes and unrelated property edits. New or changed format-bearing properties
+are checked; all other widget schema checks still apply. Unbound Markdown and
+string/date-looking pipe helpers are not validated as numeric formats.

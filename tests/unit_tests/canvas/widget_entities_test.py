@@ -1280,6 +1280,130 @@ def test_a_draft_whose_edits_were_all_saved_elsewhere_publishes_nothing(
     assert saved_widget(session, widget_id).revision == 2
 
 
+@pytest.mark.parametrize("widget_type", ["echarts", "markdown"])
+def test_legacy_formats_survive_rename_unrelated_edits_and_draft_publish(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    session: Session,
+    draft_cache: SimpleCache,
+    mocker: MockerFixture,
+    widget_type: str,
+) -> None:
+    """REST and Canvas rename/publish preserve unchanged legacy format properties."""
+    from copy import deepcopy
+
+    from superset.commands.canvas.draft import (
+        ApplyCanvasDraftOperationsCommand,
+        CommitCanvasDraftCommand,
+        CreateCanvasDraftCommand,
+    )
+    from superset.commands.canvas.exceptions import DefinitionInvalidError
+    from superset.widgets.builtin import Echarts, Markdown
+    from superset.widgets.models import Widget
+    from superset.widgets.registry import registry
+
+    with patch.dict(registry, {"echarts": Echarts, "markdown": Markdown}):
+        mocker.patch(
+            "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
+        )
+        props: dict[str, Any] = (
+            {
+                "dataBinding": {"datasetId": 1, "metrics": []},
+                "echartsOptions": {
+                    "series": [
+                        {
+                            "label": {
+                                "formatter": {"$template": "{{formatDate value 'DD'}}"}
+                            }
+                        }
+                    ]
+                },
+                "chrome": {"tooltipTemplate": '{{formatDate value "MMM YYYY"}}'},
+            }
+            if widget_type == "echarts"
+            else {
+                "dataBinding": {"datasetId": 1, "metrics": []},
+                "content": "{{amount|,$,.2s}}",
+            }
+        )
+        widget = Widget(
+            widget_type=widget_type,
+            name="Legacy",
+            props=deepcopy(props),
+            schema_version=registry[widget_type].schema_version,
+            editors=list(canvas.editors),
+        )
+        session.add(widget)
+        session.commit()
+        widget_id = str(widget.uuid)
+        definition = json.loads(canvas.definition)
+        definition["root"]["children"] = ["legacy"]
+        definition["nodes"]["legacy"] = {"widgetId": widget_id, "layout": {}}
+        canvas.definition = json.dumps(definition)
+        session.commit()
+
+        response = client.put(
+            f"/api/v1/widget/{widget_id}", json={"name": "REST rename"}
+        )
+        assert response.status_code == 200
+        apply_ops(
+            canvas.revision, {"op": "rename", "id": "legacy", "name": "Canvas rename"}
+        )
+        assert widget.name == "Canvas rename"
+        apply_ops(
+            canvas.revision, {"op": "place", "id": "legacy", "layout": {"colSpan": 6}}
+        )
+        unrelated = deepcopy(props)
+        if widget_type == "echarts":
+            unrelated["chrome"]["titleText"] = "Changed title"
+        else:
+            unrelated["dataBinding"]["rowLimit"] = 5
+        apply_ops(
+            canvas.revision, {"op": "set_props", "id": "legacy", "props": unrelated}
+        )
+        assert widget.props == unrelated
+
+        draft = CreateCanvasDraftCommand(canvas.id).run()
+        draft, _ = ApplyCanvasDraftOperationsCommand(
+            draft.token,
+            draft.revision,
+            ops({"op": "rename", "id": "legacy", "name": "Published rename"}),
+        ).run()
+        # A persisted draft can contain formats accepted by an older validator.
+        from dataclasses import replace
+
+        from superset.commands.canvas.draft import _save
+
+        draft_props = deepcopy(unrelated)
+        if widget_type == "echarts":
+            draft_props["chrome"]["tooltipTemplate"] = '{{formatDate value "%F"}}'
+        else:
+            draft_props["content"] += " saved draft"
+        draft.widgets[widget_id] = replace(draft.widgets[widget_id], props=draft_props)
+        _save(draft)
+        CommitCanvasDraftCommand(draft.token, draft.revision).run()
+        assert widget.name == "Published rename"
+        assert widget.props == draft_props
+
+        changed = deepcopy(unrelated)
+        if widget_type == "echarts":
+            changed["chrome"]["tooltipTemplate"] = '{{formatDate value "%D"}}'
+        else:
+            changed["content"] += " changed"
+        with pytest.raises(DefinitionInvalidError):
+            apply_ops(
+                canvas.revision, {"op": "set_props", "id": "legacy", "props": changed}
+            )
+        fixed = deepcopy(changed)
+        if widget_type == "echarts":
+            fixed["chrome"]["tooltipTemplate"] = '{{formatDate value "%b %Y"}}'
+        else:
+            fixed["content"] = "{{amount|,.2f}}"
+        apply_ops(canvas.revision, {"op": "set_props", "id": "legacy", "props": fixed})
+        assert widget.props == fixed
+
+
 @pytest.mark.parametrize("version", [1, 2, 3])
 def test_draft_commit_preserves_saved_metric_compatibility(
     version: int,

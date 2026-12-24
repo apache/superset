@@ -145,6 +145,43 @@ def test_human_filter_schema_keeps_enriched_dropdowns(client, full_api_access) -
 
 
 @pytest.mark.parametrize(
+    "widget_type,props",
+    [
+        (
+            "echarts",
+            {
+                "dataBinding": {"datasetId": 1, "metrics": ["count"]},
+                "chrome": {"tooltipTemplate": '{{formatDate value "MMM YYYY"}}'},
+            },
+        ),
+        (
+            "markdown",
+            {
+                "content": "{{amount|,$,.2s}}",
+                "dataBinding": {"datasetId": 1, "metrics": []},
+            },
+        ),
+    ],
+)
+def test_format_validation_matches_the_shared_boundary(
+    client, full_api_access, widget_type, props
+) -> None:
+    """Inspector validation exposes the same paths as programmatic widget writes."""
+    from superset.widgets.registry import registry
+
+    errors = registry[widget_type].validate_control_values(props)
+    response = client.post(
+        f"/api/v1/widgets/type/{widget_type}/validate", json={"control_values": props}
+    )
+    assert response.status_code == 200
+    assert response.get_json()["result"]["values"] is None
+    assert response.get_json()["result"]["errors"] == errors
+    assert [error["loc"] for error in errors] == [
+        ["chrome", "tooltipTemplate"] if widget_type == "echarts" else ["content"]
+    ]
+
+
+@pytest.mark.parametrize(
     "widget_type, extra, location",
     [
         ("metric-tile", {"numberFormat": ",$,.2s"}, ["numberFormat"]),
