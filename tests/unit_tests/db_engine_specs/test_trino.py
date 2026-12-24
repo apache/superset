@@ -2757,21 +2757,12 @@ def _record_query_ids_seen_by_handle_cursor(
     return observed
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Known defect: g is copied shallowly into the worker thread.",
-)
 def test_execute_with_cursor_isolates_mutable_g_state_from_worker(
     app, mocker: MockerFixture
 ) -> None:
     """
-    A mutation the worker thread makes to a value on ``g`` should not leak back
-    into the request thread's ``g``.
-
-    Known defect, hence ``xfail(strict=True)``: the worker rebuilds ``g`` with
-    ``setattr(g, key, value)`` per attribute, a shallow copy, so a mutable value
-    (here a dict) is the same object on both sides.
+    A mutation the worker thread makes to a value on ``g`` does not leak back
+    into the request thread's ``g``: plain containers are copied for the worker.
     """
     _record_query_ids_seen_by_handle_cursor(mocker)
     mock_cursor = mocker.MagicMock(query_id="existing-query-id")
@@ -2785,6 +2776,82 @@ def test_execute_with_cursor_isolates_mutable_g_state_from_worker(
     )
 
     assert shared_state["count"] == 0
+
+
+def test_execute_with_cursor_copies_nested_containers_but_shares_objects(
+    app, mocker: MockerFixture
+) -> None:
+    """
+    Containers nested inside ``g`` values are copied too, while other objects
+    (such as ``g.user``, a session-bound model) reach the worker unchanged.
+    """
+    _record_query_ids_seen_by_handle_cursor(mocker)
+    mock_cursor = mocker.MagicMock(query_id="existing-query-id")
+    user = object()
+    cache = (user, {"checks": [1]})
+    seen: dict[str, Any] = {}
+
+    def _mutate_in_worker(*args: Any, **kwargs: Any) -> None:
+        seen["user"] = g.user
+        seen["cache_user"] = g.cache[0]
+        g.cache[1]["checks"].append(2)
+        g.cache[1]["new"] = True
+
+    _run_execute_with_cursor(
+        app,
+        mock_cursor,
+        _mutate_in_worker,
+        g_values={"user": user, "cache": cache},
+    )
+
+    assert seen == {"user": user, "cache_user": user}
+    assert seen["user"] is user
+    assert seen["cache_user"] is user
+    assert cache == (user, {"checks": [1]})
+
+
+def test_execute_with_cursor_copies_cyclic_and_shared_containers(
+    app, mocker: MockerFixture
+) -> None:
+    """
+    A container on ``g`` that contains itself is copied with the cycle intact,
+    and a container reachable from two ``g`` values stays one object.
+    """
+    _record_query_ids_seen_by_handle_cursor(mocker)
+    mock_cursor = mocker.MagicMock(query_id="existing-query-id")
+    shared: dict[str, Any] = {"checks": []}
+    cyclic_dict: dict[str, Any] = {}
+    cyclic_dict["self"] = cyclic_dict
+    cyclic_list: list[Any] = []
+    cyclic_list.append(cyclic_list)
+    cyclic_tuple: tuple[Any, ...] = ([],)
+    cyclic_tuple[0].append(cyclic_tuple)
+    g_values = {
+        "first": shared,
+        "second": [shared],
+        "cyclic_dict": cyclic_dict,
+        "cyclic_list": cyclic_list,
+        "cyclic_tuple": cyclic_tuple,
+    }
+    seen: dict[str, Any] = {}
+
+    def _record_in_worker(*args: Any, **kwargs: Any) -> None:
+        seen.update({key: getattr(g, key) for key in g_values})
+        g.first["checks"].append(1)
+
+    _run_execute_with_cursor(app, mock_cursor, _record_in_worker, g_values=g_values)
+
+    assert seen["first"] is not shared
+    assert seen["second"][0] is seen["first"]
+    assert seen["first"] == {"checks": [1]}
+    assert shared == {"checks": []}
+
+    assert seen["cyclic_dict"] is not cyclic_dict
+    assert seen["cyclic_dict"]["self"] is seen["cyclic_dict"]
+    assert seen["cyclic_list"] is not cyclic_list
+    assert seen["cyclic_list"][0] is seen["cyclic_list"]
+    assert seen["cyclic_tuple"] is not cyclic_tuple
+    assert seen["cyclic_tuple"][0][0] is seen["cyclic_tuple"]
 
 
 @pytest.mark.parametrize("exception", [RuntimeError("boom"), MemoryError("oom")])
@@ -2830,29 +2897,24 @@ def test_execute_with_cursor_reraises_worker_exception_after_query_id(
     assert observed_query_ids == ["myQueryId"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,
-    reason="Known defect: the worker only records Exception subclasses.",
-)
-@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
 def test_execute_with_cursor_reraises_base_exception_from_worker(
     app, mocker: MockerFixture
 ) -> None:
     """
-    A worker that dies with a ``BaseException`` should not be reported as a
-    successful query: the error should be re-raised in the calling thread.
-
-    Known defect, hence ``xfail(strict=True)``: the worker's ``except Exception``
-    does not record ``BaseException`` subclasses, so ``execute_with_cursor``
-    returns normally. ``SystemExit`` stands in for ``KeyboardInterrupt``, which
-    pytest would treat as a request to abort the whole session.
+    A worker that dies with a ``BaseException`` is not reported as a successful
+    query. The caller raises it as a ``RuntimeError`` chained from the original,
+    so SQL Lab's ``except Exception`` handlers mark the query failed instead of
+    the error escaping them. ``SystemExit`` stands in for ``KeyboardInterrupt``
+    and gevent's ``Timeout``; pytest would treat the former as a request to
+    abort the whole session.
     """
     _record_query_ids_seen_by_handle_cursor(mocker)
     mock_cursor = mocker.MagicMock(query_id="myQueryId")
 
-    with pytest.raises(SystemExit):
+    with pytest.raises(RuntimeError) as excinfo:
         _run_execute_with_cursor(app, mock_cursor, SystemExit)
+
+    assert isinstance(excinfo.value.__cause__, SystemExit)
 
 
 def test_update_params_from_encrypted_extra_malformed_json_reraises() -> None:

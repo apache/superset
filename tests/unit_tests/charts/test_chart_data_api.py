@@ -20,6 +20,7 @@ import inspect
 from collections.abc import Iterator
 from contextlib import contextmanager
 from copy import deepcopy
+from functools import partial
 from typing import Any, TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
@@ -31,7 +32,7 @@ from superset.charts.data.api import ChartDataRestApi
 from superset.charts.data.dashboard_filter_context import (
     apply_dashboard_filter_context,
 )
-from superset.charts.schemas import ChartDataTimingSchema
+from superset.charts.schemas import ChartDataQueryContextSchema, ChartDataTimingSchema
 from superset.commands.chart.data.get_data_command import ChartDataCommand
 from superset.commands.chart.exceptions import (
     ChartDataCacheLoadError,
@@ -1681,6 +1682,36 @@ def test_data_marks_form_submitted_exports_as_downloads(
     assert create_query_context.return_value.is_download is submitted_as_form
 
 
+@pytest.mark.parametrize(
+    ("query_string", "dashboard_render"),
+    [("?dashboard_id=3", True), ("", False)],
+)
+def test_create_query_context_from_form_marks_dashboard_renders(
+    query_string: str, dashboard_render: bool
+) -> None:
+    """Only dashboard chart requests (``dashboard_id`` in the query string) are
+    built as dashboard renders; Explore's, even for a chart opened from a
+    dashboard, are not."""
+    api = ChartDataRestApi()
+    seen: list[bool] = []
+
+    def load(schema: ChartDataQueryContextSchema, data: dict[str, Any]) -> None:
+        factory = schema.query_context_factory
+        assert factory is not None
+        seen.append(factory._dashboard_render)
+
+    app = Flask(__name__)
+    with app.test_request_context(
+        f"/api/v1/chart/data{query_string}",
+        method="POST",
+        json={"form_data": {"dashboardId": 3}},
+    ):
+        with patch.object(ChartDataQueryContextSchema, "load", load):
+            api._create_query_context_from_form({"form_data": {"dashboardId": 3}})
+
+    assert seen == [dashboard_render]
+
+
 def test_create_query_context_from_form_converts_value_error_to_400() -> None:
     """
     A ValueError raised while loading the query context (e.g. a reversed date
@@ -1754,6 +1785,223 @@ def test_get_data_returns_503_on_chart_lookup_timeout(app: SupersetApp) -> None:
 
     assert response.status_code == 503
     mock_db.session.rollback.assert_called_once()
+
+
+def _metadata_db_timeout() -> Exception:
+    from sqlalchemy.exc import OperationalError
+
+    return OperationalError("canceling statement due to statement timeout", None, None)
+
+
+@contextmanager
+def _chart_data_request(
+    app: SupersetApp, endpoint: str, *, run_async: bool
+) -> Iterator[tuple[Any, MagicMock]]:
+    """
+    Drive ``data`` (POST) or ``get_data`` (GET) past query-context building,
+    which #46903 already covers, so a failure can be raised during execution.
+    Yields the unwrapped route call and the ``ChartDataCommand`` instance.
+    """
+    api = ChartDataRestApi()
+    chart = MagicMock(slice_name="Saved Chart")
+    chart.query_context = json.dumps({"datasource": {"id": 1, "type": "table"}})
+    chart.params = "{}"
+    api.datamodel = MagicMock()
+    api.datamodel.get.return_value = chart
+    api._base_filters = []
+
+    if endpoint == "data":
+        context = app.test_request_context(
+            "/api/v1/chart/data",
+            method="POST",
+            json={"datasource": {"id": 1, "type": "table"}},
+        )
+        route = partial(inspect.unwrap(ChartDataRestApi.data), api)
+    else:
+        context = app.test_request_context("/api/v1/chart/1/data/?format=csv")
+        route = partial(inspect.unwrap(ChartDataRestApi.get_data), api, 1)
+
+    with (
+        context,
+        patch.object(ChartDataRestApi, "_create_query_context_from_form"),
+        patch("superset.charts.data.api.ChartDataCommand") as command_cls,
+        patch("superset.charts.data.api.is_feature_enabled", return_value=False),
+        patch.object(ChartDataRestApi, "_should_run_async", return_value=run_async),
+    ):
+        command = command_cls.return_value
+        command.query_context.result_format = ChartDataResultFormat.CSV
+        yield route, command
+
+
+@pytest.mark.parametrize("endpoint", ["data", "get_data"])
+def test_returns_503_on_metadata_db_timeout_during_sync_execution(
+    app: SupersetApp, endpoint: str
+) -> None:
+    """
+    ``_get_data_response`` checks the export permission against the role
+    tables before running the query. A statement timeout on that metadata-DB
+    lookup must surface as the same 503 as one raised while building the query
+    context, not escape as an unhandled 500.
+    """
+    with (
+        _chart_data_request(app, endpoint, run_async=False) as (route, command),
+        patch(
+            "superset.charts.data.api.security_manager", new_callable=MagicMock
+        ) as mock_security_manager,
+        patch("superset.charts.data.api.db") as mock_db,
+    ):
+        mock_security_manager.can_access.side_effect = _metadata_db_timeout()
+        response = route()
+
+    assert response.status_code == 503
+    assert "database error" in response.json["message"].lower()
+    mock_db.session.rollback.assert_called_once()
+    command.execute.assert_not_called()
+
+
+@pytest.mark.parametrize("endpoint", ["data", "get_data"])
+def test_returns_503_on_metadata_db_timeout_during_async_submit(
+    app: SupersetApp, endpoint: str
+) -> None:
+    """
+    On a cache miss, ``_run_async`` creates the async query tasks, which
+    inserts Task rows into the metadata DB. A statement timeout there must
+    surface as a 503, not an unhandled 500.
+    """
+    with (
+        _chart_data_request(app, endpoint, run_async=True) as (route, command),
+        patch(
+            "superset.charts.data.api.submit_chart_data_query_tasks",
+            side_effect=_metadata_db_timeout(),
+        ) as submit,
+        patch("superset.charts.data.api.get_user_id", return_value=1),
+        patch("superset.charts.data.api.db") as mock_db,
+    ):
+        command.execute.side_effect = ChartDataCacheLoadError("cache miss")
+        response = route()
+
+    assert response.status_code == 503
+    assert "database error" in response.json["message"].lower()
+    mock_db.session.rollback.assert_called_once()
+    submit.assert_called_once()
+
+
+def test_engine_operational_error_during_execution_is_not_a_metadata_503(
+    app: SupersetApp,
+) -> None:
+    """
+    An ``OperationalError`` the analytics database's engine raised (marked by
+    ``mark_database_engine_error``) is not a metadata-DB outage, so the new
+    503 mapping must leave it alone.
+    """
+    from superset.databases.error_provenance import _DATABASE_ENGINE_ERROR_MARKER
+
+    error = _metadata_db_timeout()
+    setattr(error, _DATABASE_ENGINE_ERROR_MARKER, True)
+
+    with (
+        _chart_data_request(app, "data", run_async=True) as (route, command),
+        patch(
+            "superset.charts.data.api.submit_chart_data_query_tasks",
+            side_effect=error,
+        ),
+        patch("superset.charts.data.api.get_user_id", return_value=1),
+        patch("superset.charts.data.api.db") as mock_db,
+    ):
+        command.execute.side_effect = ChartDataCacheLoadError("cache miss")
+        with pytest.raises(type(error)):
+            route()
+
+    mock_db.session.rollback.assert_not_called()
+
+
+def _submit_task_with_failing_lookup(error: Exception) -> Any:
+    """
+    Build a stand-in for ``submit_chart_data_query_tasks`` that runs the real
+    ``SubmitTaskCommand._create_or_join`` with its first metadata-DB statement
+    (the lookup of an existing task) raising ``error``. The exception the route
+    sees is therefore whatever the command's own ``@transaction`` raises.
+    """
+    from superset.commands.tasks.submit import SubmitTaskCommand
+
+    def submit(*args: Any, **kwargs: Any) -> None:
+        with patch(
+            "superset.daos.tasks.TaskDAO.find_by_task_key",
+            side_effect=error,
+        ):
+            SubmitTaskCommand({})._create_or_join(
+                "chart_query", "key", "shared", 1, None, None
+            )
+
+    return submit
+
+
+@pytest.mark.parametrize("endpoint", ["data", "get_data"])
+def test_returns_503_on_metadata_db_timeout_inside_task_creation(
+    app: SupersetApp, endpoint: str
+) -> None:
+    """
+    The Task lookup and insert run inside ``SubmitTaskCommand._create_or_join``,
+    whose ``@transaction`` re-raises any SQLAlchemy error as
+    ``TaskCreateFailedError``. A statement timeout there must still surface as
+    the 503, not as that error's 500.
+    """
+    from superset.commands.tasks.exceptions import TaskCreateFailedError
+
+    submit = _submit_task_with_failing_lookup(_metadata_db_timeout())
+    with pytest.raises(TaskCreateFailedError):
+        submit()
+
+    with (
+        _chart_data_request(app, endpoint, run_async=True) as (route, command),
+        patch(
+            "superset.charts.data.api.submit_chart_data_query_tasks",
+            side_effect=submit,
+        ) as mock_submit,
+        patch("superset.charts.data.api.get_user_id", return_value=1),
+        patch("superset.charts.data.api.db") as mock_db,
+    ):
+        command.execute.side_effect = ChartDataCacheLoadError("cache miss")
+        response = route()
+
+    assert response.status_code == 503
+    assert "database error" in response.json["message"].lower()
+    mock_db.session.rollback.assert_called_once()
+    mock_submit.assert_called_once()
+
+
+def test_task_creation_failure_without_a_metadata_db_error_is_not_a_503(
+    app: SupersetApp,
+) -> None:
+    """
+    ``TaskCreateFailedError`` covers every failed task creation. Only one
+    caused by a metadata-DB ``OperationalError`` is an availability problem;
+    any other cause, and an error the analytics database's engine raised,
+    propagates unchanged.
+    """
+    from sqlalchemy.exc import IntegrityError
+
+    from superset.commands.tasks.exceptions import TaskCreateFailedError
+    from superset.databases.error_provenance import _DATABASE_ENGINE_ERROR_MARKER
+
+    engine_error = _metadata_db_timeout()
+    setattr(engine_error, _DATABASE_ENGINE_ERROR_MARKER, True)
+
+    for error in (IntegrityError("duplicate key", None, None), engine_error):
+        with (
+            _chart_data_request(app, "data", run_async=True) as (route, command),
+            patch(
+                "superset.charts.data.api.submit_chart_data_query_tasks",
+                side_effect=_submit_task_with_failing_lookup(error),
+            ),
+            patch("superset.charts.data.api.get_user_id", return_value=1),
+            patch("superset.charts.data.api.db") as mock_db,
+        ):
+            command.execute.side_effect = ChartDataCacheLoadError("cache miss")
+            with pytest.raises(TaskCreateFailedError):
+                route()
+
+        mock_db.session.rollback.assert_not_called()
 
 
 # ``security_manager`` is a proxy, so a plain ``patch`` turns ``can_access`` into

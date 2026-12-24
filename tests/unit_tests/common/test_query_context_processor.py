@@ -1226,8 +1226,9 @@ def test_get_data_invalid_dataframe(processor, mock_query_context):
     coltypes = [GenericDataType.NUMERIC, GenericDataType.STRING]
     mock_query_context.result_format = ChartDataResultFormat.JSON
 
-    with patch.object(
-        pd.DataFrame, "itertuples", side_effect=ValueError("Invalid DataFrame")
+    with patch(
+        "superset.common.query_context_processor.df_to_records",
+        side_effect=ValueError("Invalid DataFrame"),
     ):
         with pytest.raises(ValueError, match="Invalid DataFrame"):
             processor.get_data(df, coltypes)
@@ -6211,6 +6212,7 @@ def test_ensure_totals_available_runs_the_totals_query_cancellably() -> None:
     totals_query = QueryObject(datasource=mock_datasource, columns=["state"])
     query_context = MagicMock()
     query_context.client_id = "client-1"
+    query_context.honor_stop_intent = False
     query_context.queries = [totals_query]
     query_context.get_query_result.return_value = _stub_result()
     processor = QueryContextProcessor(query_context)
@@ -6228,7 +6230,9 @@ def test_ensure_totals_available_runs_the_totals_query_cancellably() -> None:
     ):
         processor.ensure_totals_available(queries_needing_totals=[0], totals_idx=0)
 
-    scope.assert_called_once_with("client-1", mock_datasource.database)
+    scope.assert_called_once_with(
+        "client-1", mock_datasource.database, honor_stop_intent=False
+    )
     scope.return_value.__enter__.assert_called_once()
     query_context.get_query_result.assert_called_once_with(totals_query)
 
@@ -6240,6 +6244,7 @@ def test_main_query_runs_inside_the_cancel_scope() -> None:
     mock_query_context = MagicMock()
     mock_query_context.force = False
     mock_query_context.client_id = "client-1"
+    mock_query_context.honor_stop_intent = False
     mock_datasource = MagicMock()
     mock_datasource.column_names = ["col1"]
     processor = QueryContextProcessor(mock_query_context)
@@ -6272,7 +6277,9 @@ def test_main_query_runs_inside_the_cancel_scope() -> None:
         cache_manager.get.return_value = cache
         processor.get_df_payload(query_obj)
 
-    scope.assert_called_once_with("client-1", mock_datasource.database)
+    scope.assert_called_once_with(
+        "client-1", mock_datasource.database, honor_stop_intent=False
+    )
     scope.return_value.__enter__.assert_called_once()
     get_query_result.assert_called_once_with(query_obj)
 
@@ -6281,6 +6288,7 @@ def test_get_payload_result_scopes_the_run_for_cancellation() -> None:
     """The run-level scope wraps the whole payload, clearing the intent after."""
     query_context = MagicMock()
     query_context.client_id = "client-1"
+    query_context.honor_stop_intent = False
     query_context.queries = []
     query_context.prepare_contribution_totals.return_value = ([], None)
     query_context.cache_values = {"queries": []}
@@ -6290,7 +6298,7 @@ def test_get_payload_result_scopes_the_run_for_cancellation() -> None:
     with patch("superset.common.query_context_processor.chart_query_run", run):
         result = processor.get_payload_result(force_cached=True)
 
-    run.assert_called_once_with("client-1")
+    run.assert_called_once_with("client-1", honor_stop_intent=False)
     run.return_value.__enter__.assert_called_once()
     run.return_value.__exit__.assert_called_once()
     assert result.queries == ()

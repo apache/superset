@@ -690,9 +690,10 @@ def submit_chart_data_query_tasks(
     # the client can poll `status_changes` from it and is guaranteed to observe
     # each task's completion — closing the race where a task finishes before the
     # client's waiter/poll is established. Returned in the 202 (one small value,
-    # unlike echoing every task id back). Floored to whole seconds via the shared
-    # helper so it can't sit after a same-second change under the metastore's
-    # ``changed_on`` precision (see floored_status_cursor).
+    # unlike echoing every task id back). The shared helper floors it to whole
+    # seconds, so it can't sit after a same-second change under the metastore's
+    # ``changed_on`` precision, and lags it by one second (see
+    # floored_status_cursor).
     poll_cursor = floored_status_cursor()
     request_log_context = get_query_log_context()
     query_log_context = (

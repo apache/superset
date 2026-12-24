@@ -42,7 +42,7 @@ cachelib==0.17.0
     # via
     #   flask-caching
     #   flask-session
-cachetools==8.0.3
+cachetools==8.0.5
     # via apache-superset (pyproject.toml)
 cattrs==25.1.1
     # via requests-cache
@@ -341,7 +341,7 @@ pyyaml==6.0.3
     # via
     #   apache-superset (pyproject.toml)
     #   apispec
-redis==8.1.0
+redis==8.2.1
     # via apache-superset (pyproject.toml)
 referencing==0.36.2
     # via
@@ -452,7 +452,7 @@ werkzeug==3.1.9
     #   flask-login
 wrapt==1.17.2
     # via deprecated
-wtforms==3.3.1
+wtforms==3.3.2
     # via
     #   apache-superset (pyproject.toml)
     #   flask-appbuilder

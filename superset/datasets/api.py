@@ -21,7 +21,7 @@ import logging
 import time
 from datetime import datetime
 from io import BytesIO
-from typing import Any, Callable, ClassVar
+from typing import Any, Callable, ClassVar, TYPE_CHECKING
 from zipfile import is_zipfile, ZipFile
 
 from flask import current_app as app, request, Response
@@ -111,8 +111,12 @@ from superset.datasets.schemas import (
     openapi_spec_methods_override,
     PartitionMappingPreviewSchema,
 )
+from superset.db_engine_specs.exceptions import SupersetDBAPIProgrammingError
+from superset.errors import SupersetErrorType
 from superset.exceptions import (
     OAuth2RedirectError,
+    SupersetGenericDBErrorException,
+    SupersetParseError,
     SupersetSecurityException,
     SupersetSyntaxErrorException,
     SupersetTemplateException,
@@ -188,6 +192,10 @@ from superset.views.filters import (
     SoftDeleteApiMixin,
 )
 
+if TYPE_CHECKING:
+    from superset.db_engine_specs.base import BaseEngineSpec
+    from superset.models.core import Database
+
 logger = logging.getLogger(__name__)
 
 _DATASET_PURGE_BINDING = SoftDeleteBinding(
@@ -201,6 +209,110 @@ _DATASET_PURGE_BINDING = SoftDeleteBinding(
 
 #: How long one preview budget lasts, in seconds.
 PREVIEW_RATE_LIMIT_WINDOW = 60
+
+
+#: Error types an engine spec's ``extract_errors`` assigns to SQL the caller
+#: can fix. They decide an HTTP status (422 rather than 500), so an engine-spec
+#: regex mapped to one of these types must not match a permission, capacity or
+#: configuration failure. One mapping is ambiguous by nature: Snowflake reports
+#: a missing object and one the role has no grant on with the same "does not
+#: exist or not authorized" message, mapped to ``OBJECT_DOES_NOT_EXIST_ERROR``.
+_USER_SQL_ERROR_TYPES = frozenset(
+    {
+        SupersetErrorType.COLUMN_DOES_NOT_EXIST_ERROR,
+        SupersetErrorType.TABLE_DOES_NOT_EXIST_ERROR,
+        SupersetErrorType.SCHEMA_DOES_NOT_EXIST_ERROR,
+        SupersetErrorType.OBJECT_DOES_NOT_EXIST_ERROR,
+        SupersetErrorType.SYNTAX_ERROR,
+    }
+)
+
+
+def _refresh_engine_spec(database: Database | None) -> type[BaseEngineSpec] | None:
+    """The database's engine spec, or None if it cannot be resolved."""
+    if database is None:
+        return None
+    try:
+        return database.db_engine_spec
+    except Exception:  # pylint: disable=broad-except
+        logger.warning("Could not resolve engine spec for refresh error", exc_info=True)
+        return None
+
+
+def _is_engine_user_sql_error(
+    cause: BaseException,
+    engine_spec: type[BaseEngineSpec] | None,
+    database_name: str | None,
+) -> bool:
+    """
+    Whether the database's engine spec classifies a driver error as user SQL.
+
+    Not every driver raises ``ProgrammingError`` for bad SQL: SQLite reports an
+    unknown column as ``sqlite3.OperationalError``, the same class it uses for
+    a database file it cannot open. The engine spec's ``custom_errors`` tell
+    the two apart by message, so ask it rather than widening the class check.
+    """
+    if engine_spec is None or not isinstance(cause, Exception):
+        return False
+    try:
+        errors = engine_spec.extract_errors(cause, database_name=database_name)
+    except Exception:  # pylint: disable=broad-except
+        logger.warning("Could not classify refresh error", exc_info=True)
+        return False
+    return any(error.error_type in _USER_SQL_ERROR_TYPES for error in errors)
+
+
+def _is_user_sql_error(ex: Exception, database: Database | None) -> bool:
+    """
+    Whether a refresh failure was caused by the dataset's own SQL being rejected.
+
+    ``get_columns_description`` wraps every failure, connection errors included,
+    in ``SupersetGenericDBErrorException``. Wrapped infrastructure failures
+    carry their driver error as the cause, while rejected user SQL carries a
+    parse error or a DBAPI programming/data error, or a driver error that the
+    database's engine spec maps to a user SQL error type. A generic error
+    raised directly (e.g. an empty virtual dataset query) has no cause at all.
+    """
+    if ex.__cause__ is None and ex.__context__ is None:
+        return True
+    engine_spec = _refresh_engine_spec(database)
+    database_name = database.database_name if database else None
+    cause: BaseException | None = ex
+    seen: set[int] = set()
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        if isinstance(cause, SupersetParseError):
+            return True
+        if any(
+            cls.__name__ in {"ProgrammingError", "DataError"}
+            for cls in type(cause).__mro__
+        ):
+            return True
+        # Only driver errors are classified by message, not ``ex`` itself:
+        # ``ex`` is Superset's wrapper, and one raised while handling another
+        # failure (a ``__context__`` only) could carry text that matches a
+        # user-SQL pattern while its cause is an outage.
+        if cause is not ex and _is_engine_user_sql_error(
+            cause, engine_spec, database_name
+        ):
+            return True
+        cause = cause.__cause__ or cause.__context__
+    return False
+
+
+def _refreshed_database(command: RefreshDatasetCommand) -> Database | None:
+    """
+    The database of the dataset a failed refresh loaded, to pick the engine
+    spec. None if the command never loaded it, or if reading it back after the
+    rollback fails, so the driver error is what gets reported either way.
+    """
+    if (dataset := command.model) is None:
+        return None
+    try:
+        return dataset.database
+    except Exception:  # pylint: disable=broad-except
+        logger.warning("Could not load database for refresh error", exc_info=True)
+        return None
 
 
 def _consume_preview_rate_limit(dataset_id: int) -> bool:
@@ -1356,8 +1468,9 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             500:
               $ref: '#/components/responses/500'
         """
+        command = RefreshDatasetCommand(pk)
         try:
-            RefreshDatasetCommand(pk).run()
+            command.run()
             return self.response(200, message="OK")
         except DatasetNotFoundError:
             return self.response_404()
@@ -1371,6 +1484,24 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                 exc_info=True,
             )
             return self.response_422(message=str(ex))
+        except (
+            SupersetGenericDBErrorException,
+            SupersetDBAPIProgrammingError,
+            SupersetParseError,
+        ) as ex:
+            if not _is_user_sql_error(ex, _refreshed_database(command)):
+                # Connection and other infrastructure failures stay loud.
+                raise
+            # The dataset's own SQL is unrunnable (ambiguous column, malformed
+            # SELECT, ...) -- a caller-correctable condition, not a server
+            # fault. Left to escape, ``@safe`` would log it at ERROR and
+            # return a 500.
+            logger.warning(
+                "Error refreshing dataset %s: %s",
+                self.__class__.__name__,
+                ex.message,
+            )
+            return self.response_422(message=ex.message)
 
     @expose("/<pk>/detect_datetime_formats", methods=("POST",))
     @protect()
@@ -2358,7 +2489,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
 
         if parse_boolean_string(request.args.get("include_rendered_sql")):
             try:
-                processor = get_template_processor(database=table.database, table=table)
+                processor = get_template_processor(table.database, table)
                 response["result"] = self.render_dataset_fields(
                     response["result"], processor
                 )

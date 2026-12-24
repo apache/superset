@@ -996,6 +996,7 @@ def test_dataset_check_hides_charts_user_cannot_see(
     mocker.patch.object(
         security_manager, "can_access_all_datasources", return_value=False
     )
+    mocker.patch.object(security_manager, "can_view_all_charts", return_value=False)
     mocker.patch.object(security_manager, "get_accessible_databases", return_value=[])
     mocker.patch.object(
         security_manager,
