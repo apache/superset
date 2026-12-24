@@ -48,6 +48,7 @@ from superset.canvas.definition.pending import PendingWidgetResolver
 from superset.canvas.definition.placements import (
     new_placement_id,
     placement_types,
+    row_limits,
     upgrade_inline_props,
 )
 from superset.canvas.definition.registry import (
@@ -726,14 +727,35 @@ class _Applier:
             self.span_limits(node_id),
         )
 
-    def span_limits(self, node_id: str) -> SpanLimits:
-        resolved = placement_types(
+    def placed_widget(self, node_id: str) -> type[Widget] | None:
+        """The registered widget type ``node_id`` places, if any."""
+        if node_id == ROOT_ID:
+            return None
+        return placement_types(
             {node_id: self.nodes[node_id]}, self.widget_types, self.resolver
+        ).get(node_id)
+
+    def stacks_children(self, parent_id: str) -> bool:
+        """Whether ``parent_id`` stacks its children one to a row of its own."""
+        parent = self.placed_widget(parent_id)
+        return parent is not None and parent.stacks_children(
+            self.nodes[parent_id].get("props")
         )
+
+    def span_limits(self, node_id: str) -> SpanLimits:
+        parent_id = self.parent_of(node_id)
+        placed = {node_id: self.nodes[node_id]}
+        if parent_id != ROOT_ID:
+            placed[parent_id] = self.nodes[parent_id]
+        resolved = placement_types(placed, self.widget_types, self.resolver)
         widget = resolved.get(node_id)
         if widget is None:
             return SpanLimits()
-        return SpanLimits(widget.ui.min_row_span, widget.ui.max_row_span)
+        return row_limits(
+            widget,
+            resolved.get(parent_id),
+            placed.get(parent_id, {}).get("props"),
+        )
 
     def tidy_up(self, op: TidyOp, logged: dict[str, Any]) -> AppliedOperation:
         """Even out row heights and close gaps on one grid, or every grid."""
@@ -908,8 +930,15 @@ class _Applier:
         self.insert(new_children, op.id, op.index)
         if op.parent != old_parent:
             self.shrink.add(old_parent)
+        # Spans left out are the widget's default size, as on ``add``: a widget
+        # re-flowed at one row may be under its minimum. Not where the parent
+        # stacks its children one to a row of its own, as a vertical filter
+        # bar does: one row each is how they sit there.
+        widget = None if self.stacks_children(op.parent) else self.placed_widget(op.id)
         if op.layout is not None:
-            layout = self.grid_layout(op.id, op.parent, op.layout)
+            layout = self.default_layout(
+                widget, op.parent, self.grid_layout(op.id, op.parent, op.layout)
+            )
             node["layout"] = self.into_row(
                 op.id,
                 op.parent,
@@ -919,7 +948,7 @@ class _Applier:
             logged["layout"] = layout
         elif op.parent != old_parent:
             # Placement is relative to the parent; re-flow in the new one.
-            node["layout"] = {}
+            node["layout"] = self.default_layout(widget, op.parent, {})
         return AppliedOperation(
             logged, [Touch(op.id, FieldGroup.TREE), Touch(op.id, FieldGroup.LAYOUT)]
         )

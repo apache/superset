@@ -411,8 +411,9 @@ class FilterSelect(Widget):
     # Not filterable: its options are the column's distinct values, which other
     # filters don't narrow.
     behavior = WidgetBehavior(filter=True)
-    # Titled by its name, in the same row as every other widget's.
-    ui = WidgetUi(default_size=(6, 2))
+    # Titled by its name, in the same row as every other widget's. Its title
+    # and its control take two rows: in one, the control is clipped away.
+    ui = WidgetUi(default_size=(6, 2), min_row_span=2)
 
     # The most datasets the dataset picker lists, by name.
     MAX_DATASET_CHOICES: ClassVar[int] = 500
@@ -555,7 +556,8 @@ class FilterTimeRange(Widget):
         ),
     }
     behavior = WidgetBehavior(filter=True)
-    ui = WidgetUi(default_size=(6, 2))
+    # Its title and its control take two rows, as a select filter's do.
+    ui = WidgetUi(default_size=(6, 2), min_row_span=2)
 
     @staticmethod
     def _populate_columns(
@@ -640,6 +642,11 @@ class FilterBar(Widget):
         if props.get("orientation") != "vertical":
             return super().content_rows(props, rows)
         return vertical_bar_rows(rows, props.get("applyMode") == "manual")
+
+    @classmethod
+    def stacks_children(cls, props: dict[str, Any] | None) -> bool:
+        """A vertical bar's rows each hold one whole filter."""
+        return (props or {}).get("orientation") == "vertical"
 
 
 @widget(

@@ -34,6 +34,7 @@ from typing import Any
 from superset_core.canvas import StoredWidget, WidgetResolver
 from superset_core.widgets import PropsVersionError, Widget
 
+from superset.canvas.definition.grid import SpanLimits
 from superset.canvas.definition.registry import WidgetTypes
 from superset.canvas.definition.schemas import NODE_ID_MAX_LENGTH, RESERVED_IDS
 
@@ -68,6 +69,21 @@ def placement_types(
         if widget is not None:
             resolved[node_id] = widget
     return resolved
+
+
+def row_limits(
+    widget: type[Widget],
+    parent: type[Widget] | None,
+    parent_props: dict[str, Any] | None,
+) -> SpanLimits:
+    """
+    The row spans ``widget`` allows in ``parent``. Its limits count the
+    canvas's rows, so none apply in a container that stacks its children one
+    to a row of its own height, as a vertical filter bar does.
+    """
+    if parent is not None and parent.stacks_children(parent_props):
+        return SpanLimits()
+    return SpanLimits(widget.ui.min_row_span, widget.ui.max_row_span)
 
 
 def upgrade_entities(
