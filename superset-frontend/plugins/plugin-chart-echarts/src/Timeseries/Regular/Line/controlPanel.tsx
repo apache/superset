@@ -35,7 +35,9 @@ import {
   TIME_SERIES_DESCRIPTION_TEXT,
 } from '../../constants';
 import {
+  connectNullsControl,
   legendSection,
+  highlightSection,
   minorTicks,
   axisTicks,
   gridlines,
@@ -127,6 +129,7 @@ const config: ControlPanelConfig = {
             },
           },
         ],
+        [connectNullsControl],
         [
           {
             name: 'markerEnabled',
@@ -165,6 +168,7 @@ const config: ControlPanelConfig = {
         [gridlines],
         [valueAxisLabels],
         ...legendSection,
+        ...highlightSection,
         [<ControlSubSectionHeader>{t('X Axis')}</ControlSubSectionHeader>],
         [
           {

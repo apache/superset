@@ -32,6 +32,7 @@ from pydantic import (
 )
 
 from superset.canvas.definition.schemas import DraftOperationsRequest, Operation
+from superset.canvas.field_metadata import FieldMetadata
 
 
 def _keep_raw_ops(value: Any) -> Any:
@@ -56,6 +57,7 @@ InitialOpsInput = Annotated[
 CanvasErrorType = Literal[
     "ValidationError",
     "CanvasNotFoundError",
+    "DashboardNotFoundError",
     "CanvasForbiddenError",
     "DatasetNotAccessible",
     "DefinitionVersionError",
@@ -153,6 +155,30 @@ class CanvasWriteResponse(_Compact):
     )
 
 
+class ConversionIssue(BaseModel):
+    """One part of a dashboard the canvas does not model."""
+
+    code: str
+    message: str
+    source: str | None = Field(
+        default=None, description="The dashboard component or filter concerned."
+    )
+
+
+class ConvertDashboardResponse(_Compact):
+    """The result of copying a dashboard into a canvas."""
+
+    id: int | None = None
+    url: str | None = None
+    revision: int | None = None
+    report: list[ConversionIssue] | None = Field(
+        default=None, description="What the dashboard had that was left out."
+    )
+    error: str | None = None
+    error_type: CanvasErrorType | None = None
+    errors: Any | None = None
+
+
 class PreviewWidgetResponse(_Compact):
     canvas_id: int | None = None
     url: str | None = None
@@ -171,6 +197,12 @@ class PreviewWidgetResponse(_Compact):
         "users who can view queries.",
     )
     query_language: str | None = None
+    coltypes: dict[str, int] | None = None
+    fields: dict[str, FieldMetadata] | None = Field(
+        default=None,
+        description="Display metadata for selected, unambiguous datasource fields; "
+        "also sent to the renderer. Does not change row values or infer formats.",
+    )
     option: dict[str, Any] | None = Field(
         default=None,
         description=(
@@ -180,7 +212,8 @@ class PreviewWidgetResponse(_Compact):
     )
     warnings: list[str] = Field(
         default_factory=list,
-        description="Problems found without looking: unbound fields, empty "
+        description="Problems found without looking: duplicate currency affixes in "
+        "number-format templates, unbound fields, empty "
         "data, tooltips or labels that would print raw objects.",
     )
     image: str | None = Field(
@@ -313,6 +346,23 @@ class CanvasDraftResponse(_Compact):
     canvas_changed: bool | None = Field(
         default=None,
         description="Commit was rejected because the canvas changed meanwhile.",
+    )
+    resumed: bool | None = Field(
+        default=None,
+        description="The user's open draft of the canvas was returned rather "
+        "than a new one; it may already hold changes.",
+    )
+    dropped: list[dict[str, Any]] | None = Field(
+        default=None,
+        description="Changes left out when the draft was carried onto the "
+        "latest canvas, each with its nodeId, title and reason.",
+    )
+    unchecked: bool | None = Field(
+        default=None,
+        description="The draft was carried onto the latest canvas without "
+        "checking its changes against what was published since, because the "
+        "canvas was restored or the draft outlived the change log; the user "
+        "should review it before publishing.",
     )
     error: str | None = None
     error_type: CanvasErrorType | None = None

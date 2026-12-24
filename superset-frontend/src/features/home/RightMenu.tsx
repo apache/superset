@@ -71,6 +71,7 @@ import {
 } from 'src/types/bootstrapTypes';
 import { RootState } from 'src/dashboard/types';
 import DatabaseModal from 'src/features/databases/DatabaseModal';
+import { canConnectSemanticLayers } from 'src/features/semanticLayers/label';
 import UploadDataModal from 'src/features/databases/UploadDataModel';
 import { uploadUserPerms } from 'src/views/CRUD/utils';
 import { useThemeContext } from 'src/theme/ThemeProvider';
@@ -84,6 +85,7 @@ import {
   RightMenuProps,
 } from './types';
 import { asIcon, NAVBAR_MENU_POPUP_OFFSET } from './commonMenuData';
+import { clearSavedDashboardFilters } from 'src/dashboard/util/dashboardFilterPersistence';
 
 const extensionsRegistry = getExtensionsRegistry();
 
@@ -169,6 +171,13 @@ const RightMenu = ({
   const canDashboard = findPermission('can_write', 'Dashboard', roles);
   const canChart = findPermission('can_write', 'Chart', roles);
   const canDatabase = findPermission('can_write', 'Database', roles);
+  // With semantic layers on, the engine list needs can_read too, as on the
+  // database list page.
+  const canConnectDatabase =
+    canDatabase &&
+    (!isFeatureEnabled('SEMANTIC_LAYERS' as FeatureFlag) ||
+      findPermission('can_read', 'Database', roles));
+  const canWriteLayer = canConnectSemanticLayers(roles);
   const canDataset = findPermission('can_write', 'Dataset', roles);
 
   const { canUploadData, canUploadCSV, canUploadColumnar, canUploadExcel } =
@@ -199,11 +208,19 @@ const RightMenu = ({
       label: t('Data'),
       icon: <Icons.DatabaseOutlined data-test={`menu-item-${t('Data')}`} />,
       childs: [
-        {
-          label: t('Connect database'),
-          name: GlobalMenuDataOptions.DbConnection,
-          perm: canDatabase && !nonExamplesDBConnected,
-        },
+        // With semantic layers, one item opens a picker that lists databases
+        // and semantic layers, and stays available after the first database.
+        canWriteLayer
+          ? {
+              label: t('Connect data'),
+              name: GlobalMenuDataOptions.DbConnection,
+              perm: true,
+            }
+          : {
+              label: t('Connect database'),
+              name: GlobalMenuDataOptions.DbConnection,
+              perm: canConnectDatabase && !nonExamplesDBConnected,
+            },
         {
           label: t('Create dataset'),
           name: GlobalMenuDataOptions.DatasetCreation,
@@ -377,6 +394,10 @@ const RightMenu = ({
     try {
       window.localStorage.removeItem('redux');
       window.sessionStorage.removeItem('login_attempted');
+      // Saved dashboard filter selections can be business-sensitive, so they
+      // must not stay behind for the next person using this browser. Startup
+      // also clears them (see preamble.ts) for logouts that skip this handler.
+      clearSavedDashboardFilters();
       // Purge the namespaced Cache API store so cached GET responses are not
       // retained on the device after the session ends. Best-effort: the
       // returned promise is not awaited since logout navigates away.
@@ -397,6 +418,7 @@ const RightMenu = ({
     hasLocalOverride: hasDevOverride(),
     onClearLocalSettings: clearLocalOverrides,
     allowOSPreference: canDetectOSPreference(),
+    allowModeSelection: canSetMode(),
   });
 
   const languageMenuItem = useLanguageMenuItems({
@@ -655,7 +677,9 @@ const RightMenu = ({
       });
     }
 
-    if (canSetMode()) {
+    // Without a dark theme there is no mode to pick, but a user still holding
+    // a local theme needs the menu to clear it.
+    if (canSetMode() || hasDevOverride()) {
       items.push(themeMenuItem);
     }
 
@@ -678,6 +702,7 @@ const RightMenu = ({
     navbarRight,
     showActionDropdown,
     canSetMode,
+    hasDevOverride,
     theme.colorPrimary,
     themeMenuItem,
     languageMenuItem,
@@ -750,12 +775,16 @@ const RightMenu = ({
   return (
     <StyledDiv align={align}>
       <ViewListExtension viewId={ViewLocations.navbar.right} />
-      {canDatabase && (
+      {(canDatabase || canWriteLayer) && (
         <DatabaseModal
+          kind="connection"
+          canConnectDatabase={canConnectDatabase}
+          canConnectSemanticLayer={canWriteLayer}
           onHide={handleOnHideModal}
           show={showDatabaseModal}
           dbEngine={engine}
           onDatabaseAdd={handleDatabaseAdd}
+          onSemanticLayerChange={handleDatabaseAdd}
         />
       )}
       {canUploadCSV && (

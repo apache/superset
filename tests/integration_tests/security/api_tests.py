@@ -58,6 +58,9 @@ def create_test_roles_with_users(app_context: AppContext):
         )
         for i in range(3)
     ]
+    assert user1
+    assert user2
+    assert user3
 
     test_group = security_manager.add_group(
         name="test_group_1",
@@ -186,6 +189,8 @@ class TestSecurityGuestTokenApi(SupersetTestCase):
             self.uri, data="not-json", content_type="text/plain"
         )
         self.assert400(response)
+        data = json.loads(response.data.decode("utf-8"))
+        assert data["errors"][0]["message"] == "Request is not JSON"
 
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     def test_post_guest_token_authorized(self):
@@ -395,6 +400,29 @@ class TestSecurityGuestTokenApi(SupersetTestCase):
         )
 
         self.assert400(response)
+
+    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+    def test_post_guest_token_blank_rls_clause(self) -> None:
+        """
+        Security API: an RLS rule with an empty or whitespace-only clause is
+        rejected with a 400 instead of issuing a token whose queries fail.
+        """
+        self.dash = db.session.query(Dashboard).filter_by(slug="births").first()
+        self.embedded = EmbeddedDashboardDAO.upsert(self.dash, [])
+        self.login(ADMIN_USERNAME)
+        user = {"username": "bob", "first_name": "Bob", "last_name": "Also Bob"}
+        resource = {"type": "dashboard", "id": str(self.embedded.uuid)}
+        for clause in ("", "   "):
+            params = {
+                "user": user,
+                "resources": [resource],
+                "rls": [{"dataset": 1, "clause": clause}],
+            }
+            response = self.client.post(
+                self.uri, data=json.dumps(params), content_type="application/json"
+            )
+            self.assert400(response)
+            assert "clause" in response.json["message"]["rls"]["0"]
 
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     def test_post_guest_token_bad_resources(self):

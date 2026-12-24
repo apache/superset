@@ -17,6 +17,7 @@
 import logging
 import urllib.request
 from contextlib import closing
+from csv import QUOTE_NONE
 from decimal import Decimal
 from numbers import Real
 from typing import Any, Optional, Union
@@ -112,6 +113,19 @@ def _escape_csv_cell(value: Any, decimal_separator: str) -> Any:
     return value
 
 
+def _with_default_escapechar(kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Add an escape character to ``to_csv`` arguments only where one is needed.
+
+    An escape character makes the writer double every backslash in the data
+    (C:\\Users becomes C:\\\\Users). Only QUOTE_NONE, which cannot quote a
+    delimiter or a line break, needs one; Python 3.10's writer also wanted one
+    for a NUL character (#28755), which Python 3.11 writes without it.
+    """
+    if kwargs.get("quoting") == QUOTE_NONE and kwargs.get("escapechar") is None:
+        return {**kwargs, "escapechar": "\\"}
+    return kwargs
+
+
 def df_to_escaped_csv(df: pd.DataFrame, **kwargs: Any) -> Any:
     def escape_values(v: Any) -> Union[str, Any]:
         return escape_value(v) if isinstance(v, str) else v
@@ -142,8 +156,28 @@ def df_to_escaped_csv(df: pd.DataFrame, **kwargs: Any) -> Any:
     # only in object columns, matching streaming CSV exports.
     decimal_separator = kwargs.get("decimal", ".")
     for column_position, (_, column) in enumerate(df.items()):
-        if pd.api.types.is_string_dtype(column.dtype):
-            escaped = [_escape_csv_cell(value, decimal_separator) for value in column]
+        if isinstance(column.dtype, pd.CategoricalDtype):
+            # A categorical column is not a string dtype, so the branch below
+            # skips it, but its categories can be strings and are written out
+            # like any other cell. ``map`` escapes each category once and keeps
+            # the column categorical; when two categories escape to the same
+            # text it returns a plain column instead, which writes the same
+            # values. ``map`` also re-infers the categories' dtype, which would
+            # rewrite object categories holding no strings (a big integer as a
+            # rounded float, a timestamp without its time), so a column is only
+            # mapped when one of its categories needs escaping, as for the axis
+            # levels below.
+            if needs_escaping(column.cat.categories):
+                df.isetitem(column_position, column.map(escape_values))
+        elif pd.api.types.is_string_dtype(column.dtype):
+            # Iterating a pandas 3 ``str`` column boxes every value on its way
+            # out of the Arrow-backed array, which costs about as much as the
+            # escaping itself; an object array hands over the same values
+            # without it.
+            escaped = [
+                _escape_csv_cell(value, decimal_separator)
+                for value in column.to_numpy(dtype=object)
+            ]
             df.isetitem(
                 column_position,
                 pd.Series(escaped, index=column.index, dtype=column.dtype),
@@ -207,7 +241,7 @@ def df_to_escaped_csv(df: pd.DataFrame, **kwargs: Any) -> Any:
         [escape_values(name) for name in df.columns.names]
     )
 
-    return df.to_csv(escapechar="\\", **kwargs)
+    return df.to_csv(**_with_default_escapechar(kwargs))
 
 
 def get_chart_csv_data(
@@ -240,41 +274,52 @@ def get_chart_dataframe(
     return chart_data_to_dataframe(get_chart_csv_data(chart_url, auth_cookies, timeout))
 
 
+def _convert_temporal_columns(df: pd.DataFrame, coltypes: list[Any]) -> None:
+    """Cast columns reported as TEMPORAL to datetime64[ms] in place."""
+    if GenericDataType.TEMPORAL not in coltypes:
+        return
+    for i, coltype in enumerate(coltypes):
+        if coltype == GenericDataType.TEMPORAL and i < len(df.columns):
+            try:
+                df.isetitem(i, df.iloc[:, i].astype("datetime64[ms]"))
+            except (ValueError, TypeError, OverflowError) as err:
+                logger.warning(
+                    "Failed to parse column %s as datetime: %s",
+                    df.columns[i],
+                    err,
+                )
+
+
 def chart_data_to_dataframe(content: bytes | None) -> pd.DataFrame | None:
     """Convert chart-data JSON into the existing notification table representation."""
-    # pylint: disable=unnecessary-lambda
     if content is None:
         return None
 
     result: dict[str, Any] = json.loads(content.decode("utf-8"))
-    # need to convert float value to string to show full long number
-    pd.set_option("display.float_format", lambda x: str(x))
-    df: pd.DataFrame = pd.DataFrame.from_dict(result["result"][0]["data"])
+    results = result.get("result")
+    if not results or not isinstance(results, list):
+        return None
+    query_result = results[0]
+    data = query_result.get("data")
+    if not data:
+        return None
 
+    df: pd.DataFrame = pd.DataFrame(data)
     if df.empty:
         return None
 
-    i: int
-    err: BaseException
-    try:
-        # if any column type is equal to 2, need to convert data into
-        # datetime timestamp for that column.
-        if GenericDataType.TEMPORAL in result["result"][0]["coltypes"]:
-            for i in range(len(result["result"][0]["coltypes"])):
-                if result["result"][0]["coltypes"][i] == GenericDataType.TEMPORAL:
-                    df[result["result"][0]["colnames"][i]] = df[
-                        result["result"][0]["colnames"][i]
-                    ].astype("datetime64[ms]")
-    except BaseException as err:
-        logger.error(err)
+    if colnames := query_result.get("colnames", []):
+        df.columns = pd.MultiIndex.from_tuples(
+            tuple(colname) if isinstance(colname, (list, tuple)) else (colname,)
+            for colname in colnames
+        )
 
-    # rebuild hierarchical columns and index
-    df.columns = pd.MultiIndex.from_tuples(
-        tuple(colname) if isinstance(colname, list) else (colname,)
-        for colname in result["result"][0]["colnames"]
-    )
-    df.index = pd.MultiIndex.from_tuples(
-        tuple(indexname) if isinstance(indexname, list) else (indexname,)
-        for indexname in result["result"][0]["indexnames"]
-    )
+    _convert_temporal_columns(df, query_result.get("coltypes") or [])
+
+    if indexnames := query_result.get("indexnames"):
+        df.index = pd.MultiIndex.from_tuples(
+            tuple(indexname) if isinstance(indexname, (list, tuple)) else (indexname,)
+            for indexname in indexnames
+        )
+
     return df

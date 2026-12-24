@@ -43,10 +43,12 @@ import yaml
 
 from flask import g
 from freezegun import freeze_time
-from sqlalchemy import and_, event, func
+from sqlalchemy import and_, event, false, func, select
+from sqlalchemy.sql import Select
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.orm.exc import StaleDataError
 from superset import db, security_manager  # noqa: F401
+from superset.extensions import feature_flag_manager
 from superset.commands.dashboard.permalink.create import CreateDashboardPermalinkCommand
 from superset.daos.dashboard import (
     DashboardDAO,
@@ -90,6 +92,17 @@ from tests.integration_tests.constants import (
     ADMIN_USERNAME,
     ALPHA_USERNAME,
     GAMMA_USERNAME,
+)
+from tests.integration_tests.fixtures.dashboard_access import (
+    ALPHA_USER1,
+    GAMMA_USER1,
+    GAMMA_USER2,
+    GAMMA_USER3,
+    ALPHA_DRAFT_DASHBOARD_SLUG,
+    CHART_NAME,
+    PUBLISHED_DASHBOARD_SLUG,
+    UNPUBLISHED_DASHBOARD_SLUG,
+    dashboard_with_chart_and_users,  # noqa: F401
 )
 from tests.integration_tests.fixtures.importexport import (
     chart_config,
@@ -1081,7 +1094,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         response = self.get_assert_metric(uri, "get_datasets")
         assert response.status_code == 404
         logger_mock.warning.assert_called_once_with(
-            "Dashboard not found.", exc_info=True
+            "Dashboard not found.", exc_info=False
         )
 
     @pytest.mark.usefixtures("load_world_bank_dashboard_with_slices")
@@ -1096,7 +1109,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         response = self.get_assert_metric(uri, "get_datasets")
         assert response.status_code == 422
         logger_mock.warning.assert_called_once_with(
-            "Dataset schema is invalid, caused by: Invalid schema", exc_info=True
+            "Dataset schema is invalid, caused by: Invalid schema", exc_info=False
         )
 
     @pytest.mark.usefixtures("create_dashboards")
@@ -1416,6 +1429,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
                 "css": "",
                 "dashboard_title": "title",
                 "localized_title": "title",
+                "localized_native_filter_names": None,
                 "datasources": [],
                 "json_metadata": "",
                 "editors": [
@@ -1457,7 +1471,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
     def test_get_dashboard_derives_stale_filter_scope(self):
         """
         Dashboard API: ``chartsInScope`` is derived from the layout, not read
-        back from the stored cache (sc-116923).
+        back from the stored cache.
         """
         admin = self.get_user("admin")
         slices = db.session.query(Slice).limit(2).all()
@@ -2770,7 +2784,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         db.session.commit()
 
     def test_create_dashboard_slug_held_by_soft_deleted(self) -> None:
-        """sc-107581: a slug held by a soft-deleted dashboard is actionable.
+        """A slug held by a soft-deleted dashboard is actionable.
 
         Whether a soft-deleted dashboard still reserves its slug depends on
         the schema, not the code: migration 9e1f3b8c4d2a gives PostgreSQL and
@@ -2804,7 +2818,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         )
         test_index: str | None = None
         if not slug_reserved_by_deleted and db.engine.dialect.name == "sqlite":
-            test_index = "uq_test_sc107581_dashboards_slug"
+            test_index = "uq_test_dashboards_slug"
             with db.engine.connect() as conn:
                 conn.execute(
                     text(f"CREATE UNIQUE INDEX {test_index} ON dashboards (slug)")
@@ -2815,7 +2829,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         uri: str = "api/v1/dashboard/"
         try:
             first: TestResponse = self.post_assert_metric(
-                uri, {"dashboard_title": "held", "slug": "sc107581-held"}, "post"
+                uri, {"dashboard_title": "held", "slug": "slug-reuse-held"}, "post"
             )
             assert first.status_code == 201
             first_id: int = json.loads(first.data.decode("utf-8"))["id"]
@@ -2825,7 +2839,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
             db.session.commit()
 
             rv: TestResponse = self.post_assert_metric(
-                uri, {"dashboard_title": "reclaim", "slug": "sc107581-held"}, "post"
+                uri, {"dashboard_title": "reclaim", "slug": "slug-reuse-held"}, "post"
             )
 
             if slug_reserved_by_deleted:
@@ -2841,7 +2855,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
             with skip_visibility_filter(db.session, Dashboard):
                 rows: list[Dashboard] = (
                     db.session.query(Dashboard)
-                    .filter(Dashboard.slug == "sc107581-held")
+                    .filter(Dashboard.slug == "slug-reuse-held")
                     .all()
                 )
             row: Dashboard
@@ -2860,8 +2874,8 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         # UUID uniqueness on SQLite; no test-created index is needed here.
         self.login(ADMIN_USERNAME)
         uri: str = "api/v1/dashboard/"
-        archived_slug: str = "sc107581-uuid-archived"
-        live_slug: str = "sc107581-uuid-live"
+        archived_slug: str = "slug-reuse-uuid-archived"
+        live_slug: str = "slug-reuse-uuid-live"
         try:
             first: TestResponse = self.post_assert_metric(
                 uri,
@@ -3254,7 +3268,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
 
     def test_update_dashboard_reconciles_dangling_position_json(self) -> None:
         """PUT: a raw ``position_json`` layout node referencing a chart absent
-        from every Slice row is persisted as a markdown placeholder (sc-115325).
+        from every Slice row is persisted as a markdown placeholder.
 
         Pins that ``UpdateDashboardCommand.run`` actually invokes
         ``reconcile_position_json`` on the raw-``position_json`` path — the DAO
@@ -3578,28 +3592,55 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         db.session.delete(db.session.query(Slice).get(chart_id))
         db.session.commit()
 
-    def test_update_dashboard_position_json_non_object_is_left_intact(self) -> None:
+    def test_update_dashboard_position_json_non_object_is_rejected(self) -> None:
         """A raw ``position_json`` that is valid JSON but not an object
-        (``"[]"``, ``"null"``, a scalar) must survive the PUT unchanged, not
-        500 (sc-115325 python-review: the reconcile guard and the tab-diff
-        guard both tolerate a non-dict layout). Exercises the whole command,
-        where tab-diff processing runs before reconciliation."""
+        (``"[]"``, ``"null"``, a scalar) is rejected with a 400 and the stored
+        layout is left as it was."""
         admin: User = self.get_user("admin")
         self.login(ADMIN_USERNAME)
+        original_position: str = json.dumps({"ROOT_ID": {"type": "ROOT"}})
         payload: str
         for payload in ("[]", "null", "5", '"just a string"'):
             dashboard_id: int = self.insert_dashboard(
-                f"nonobj-{payload!r}", None, [admin.id]
+                f"nonobj-{payload!r}", None, [admin.id], position_json=original_position
             ).id
             rv: TestResponse = self.put_assert_metric(
                 f"api/v1/dashboard/{dashboard_id}",
                 {"position_json": payload},
                 "put",
             )
-            assert rv.status_code == 200, (payload, rv.data)
+            assert rv.status_code == 400, (payload, rv.data)
+            assert "position_json" in json.loads(rv.data)["message"]
             model: Dashboard | None = db.session.query(Dashboard).get(dashboard_id)
             assert model is not None
-            assert json.loads(model.position_json) == json.loads(payload)
+            assert model.position_json == original_position
+            db.session.delete(model)
+            db.session.commit()
+
+    def test_update_dashboard_stored_non_object_position_json_is_tolerated(
+        self,
+    ) -> None:
+        """A dashboard already stored with a non-object ``position_json``
+        (older rows, imports) can still be updated without a 500: the
+        reconcile guard and the tab-diff guard both tolerate a non-dict
+        layout. Exercises the whole command, where tab-diff processing runs
+        before reconciliation."""
+        admin: User = self.get_user("admin")
+        self.login(ADMIN_USERNAME)
+        stored: str
+        for stored in ("[]", "null", "5", '"just a string"'):
+            dashboard_id: int = self.insert_dashboard(
+                f"nonobj-{stored!r}", None, [admin.id], position_json=stored
+            ).id
+            rv: TestResponse = self.put_assert_metric(
+                f"api/v1/dashboard/{dashboard_id}",
+                {"dashboard_title": f"renamed-{stored!r}"},
+                "put",
+            )
+            assert rv.status_code == 200, (stored, rv.data)
+            model: Dashboard | None = db.session.query(Dashboard).get(dashboard_id)
+            assert model is not None
+            assert model.position_json == stored
             db.session.delete(model)
             db.session.commit()
 
@@ -4734,7 +4775,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         dashboard = (
             db.session.query(Dashboard).filter_by(uuid=dashboard_config["uuid"]).one()
@@ -4859,7 +4900,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         # import again without overwrite flag
         buf = self.create_import_v1_zip_file("dashboard")
@@ -4891,7 +4932,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         # cleanup
         dashboard = (
@@ -4906,6 +4947,87 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         db.session.delete(dataset)
         db.session.delete(database)
         db.session.commit()
+
+    @patch("superset.commands.database.importers.v1.utils.add_permissions")
+    def test_import_dashboard_unknown_field(self, mock_add_permissions):
+        """
+        Dashboard API: an unknown field in an export is reported together with
+        the "already exists" error, and can be skipped with ignore_unknown_fields
+        """
+        self.login(ADMIN_USERNAME)
+        uri = "api/v1/dashboard/import/"
+
+        buf = self.create_import_v1_zip_file("dashboard")
+        rv = self.client.post(
+            uri,
+            data={"formData": (buf, "dashboard_export.zip")},
+            content_type="multipart/form-data",
+        )
+        assert rv.status_code == 200
+
+        # an export from a Superset version with a field this one doesn't know
+        database_file = "databases/dashboard_1.yaml"
+        databases = [{**database_config, "cluster": "test"}]
+        dashboards = [{**dashboard_config, "dashboard_title": "Updated dash"}]
+
+        try:
+            buf = self.create_import_v1_zip_file(
+                "dashboard", databases=databases, dashboards=dashboards
+            )
+            rv = self.client.post(
+                uri,
+                data={"formData": (buf, "dashboard_export.zip")},
+                content_type="multipart/form-data",
+            )
+            response = json.loads(rv.data.decode("utf-8"))
+
+            assert rv.status_code == 422
+            extra = response["errors"][0]["extra"]
+            assert extra["unknown_fields"] == [f"{database_file}: cluster"]
+            assert database_file not in extra
+            assert "already exists" in str(extra["dashboards/dashboard_1.yaml"])
+
+            buf = self.create_import_v1_zip_file(
+                "dashboard", databases=databases, dashboards=dashboards
+            )
+            rv = self.client.post(
+                uri,
+                data={
+                    "formData": (buf, "dashboard_export.zip"),
+                    "overwrite": "true",
+                    "ignore_unknown_fields": "true",
+                },
+                content_type="multipart/form-data",
+            )
+            response = json.loads(rv.data.decode("utf-8"))
+
+            assert rv.status_code == 200
+            assert response == {
+                "message": "OK",
+                "warnings": [f"{database_file}: cluster"],
+            }
+            dashboard = (
+                db.session.query(Dashboard)
+                .filter_by(uuid=dashboard_config["uuid"])
+                .one()
+            )
+            assert dashboard.dashboard_title == "Updated dash"
+        finally:
+            db.session.rollback()
+            dashboard = (
+                db.session.query(Dashboard)
+                .filter_by(uuid=dashboard_config["uuid"])
+                .one()
+            )
+            chart = dashboard.slices[0]
+            dataset = chart.table
+            database = dataset.database
+
+            db.session.delete(dashboard)
+            db.session.delete(chart)
+            db.session.delete(dataset)
+            db.session.delete(database)
+            db.session.commit()
 
     def test_import_dashboard_invalid(self):
         """
@@ -6136,6 +6258,81 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         resp = self.get_assert_metric(uri, "get_embedded")
         assert resp.status_code == 404
 
+    def test_set_embedded_requires_editorship(self):
+        """
+        Dashboard API: setting the embedded config requires editorship
+
+        ``can_set_embedded`` is admin-only in the stock roles, but an
+        operator can grant it to a custom role. Holding the permission must
+        not be enough to change the embedded configuration (allowed
+        domains) of a dashboard the user can merely view: deleting the
+        embedded config already requires editorship, and setting it is at
+        least as sensitive.
+        """
+        admin = self.get_user(ADMIN_USERNAME)
+        alpha = self.get_user(ALPHA_USERNAME)
+        # Published dashboard edited by admin only; alpha can view it but
+        # is not an editor.
+        dashboard = self.insert_dashboard(
+            "embedded editorship",
+            "embedded-editorship",
+            [admin.id],
+            published=True,
+        )
+        uri = f"api/v1/dashboard/{dashboard.id}/embedded"
+
+        # Simulate a custom role explicitly granted can_set_embedded.
+        alpha_role = security_manager.find_role("Alpha")
+        pvm = security_manager.add_permission_view_menu("can_set_embedded", "Dashboard")
+        alpha_role.permissions.append(pvm)
+        db.session.commit()
+        try:
+            self.login(ALPHA_USERNAME)
+            # Alpha can view the dashboard, so the 403 below comes from the
+            # editorship check rather than from dashboard access.
+            resp = self.get_assert_metric(f"api/v1/dashboard/{dashboard.id}", "get")
+            assert resp.status_code == 200
+
+            resp = self.post_assert_metric(
+                uri,
+                {"allowed_domains": ["other.example.com"]},
+                "set_embedded",
+            )
+            assert resp.status_code == 403
+
+            # The embedded config must be untouched.
+            self.login(ADMIN_USERNAME)
+            resp = self.get_assert_metric(uri, "get_embedded")
+            assert resp.status_code == 404
+
+            # An editor holding the permission can still set it.
+            dashboard = db.session.query(Dashboard).filter_by(id=dashboard.id).one()
+            alpha_subject = (
+                db.session.query(Subject)
+                .filter_by(user_id=alpha.id, type=SubjectType.USER)
+                .one()
+            )
+            dashboard.editors.append(alpha_subject)
+            db.session.commit()
+
+            self.login(ALPHA_USERNAME)
+            resp = self.post_assert_metric(
+                uri,
+                {"allowed_domains": ["embedded.example"]},
+                "set_embedded",
+            )
+            assert resp.status_code == 200
+            result = json.loads(resp.data.decode("utf-8"))["result"]
+            assert result["allowed_domains"] == ["embedded.example"]
+        finally:
+            alpha_role.permissions.remove(pvm)
+            dashboard = (
+                db.session.query(Dashboard).filter_by(id=dashboard.id).one_or_none()
+            )
+            if dashboard is not None:
+                db.session.delete(dashboard)
+            db.session.commit()
+
     @pytest.mark.usefixtures("create_created_by_gamma_dashboards")
     def test_gets_created_by_user_dashboards_filter(self):
         expected_models = (
@@ -7317,6 +7514,160 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         uri = f"/api/v1/dashboard/{dashboard_id}/screenshot/{cache_key}/?download_format={download_format}"  # noqa: E501
         return self.client.get(uri)
 
+    def _dashboard_digest(self, dashboard: Dashboard) -> str:
+        # Resolve the digest under the requesting user: THUMBNAIL_EXECUTORS
+        # defaults to CURRENT_USER, so the digest is only resolvable with a user
+        # in context. Mirrors the chart screenshot tests. The read path binds a
+        # served entry to the digest recomputed for the current request, so a
+        # served payload must carry the requester's own digest.
+        with override_user(self.get_user(ADMIN_USERNAME)):
+            digest = dashboard.digest
+        assert digest is not None
+        return digest
+
+    @with_feature_flags(THUMBNAILS=True, ENABLE_DASHBOARD_SCREENSHOT_ENDPOINTS=True)
+    @pytest.mark.usefixtures("create_dashboard_with_tag")
+    @patch("superset.dashboards.api.DashboardScreenshot.get_from_cache_key")
+    def test_screenshot_rejects_render_bound_to_another_digest(
+        self, mock_get_from_cache_key
+    ):
+        """The cached entry is bound to the render key it was produced under. A
+        dashboard's digest captures the rendering context, so an entry produced
+        under one context carries a different digest than the same dashboard
+        produced under another. The read path must refuse (404) an entry whose
+        stored digest does not match the digest recomputed for the current
+        request, consistent with the chart screenshot endpoint. The
+        matching-digest path still serves (200)."""
+        self.login(ADMIN_USERNAME)
+
+        dashboard = (
+            db.session.query(Dashboard)
+            .filter(Dashboard.dashboard_title == "dash with tag")
+            .first()
+        )
+        # The digest the current requester (admin) would compute for this
+        # dashboard.
+        requester_digest = self._dashboard_digest(dashboard)
+
+        # An entry produced under a different render key: same dashboard (scope
+        # matches), different digest.
+        foreign_payload = ScreenshotCachePayload(
+            b"render for a different key",
+            scope=f"dashboard:{dashboard.id}",
+            digest=f"{requester_digest}-different",
+        )
+        mock_get_from_cache_key.return_value = foreign_payload
+        response = self._get_screenshot(dashboard.id, "some-cache-key", "png")
+        assert response.status_code == 404
+        assert response.data != b"render for a different key"
+        # A finished entry under another digest never becomes servable, so the
+        # response is terminal and pollers stop.
+        assert response.json["extra"]["task_status"] == StatusValues.ERROR.value
+
+        # An in-progress entry keeps its status: the worker stamps the current
+        # digest when it renders, so polling must continue.
+        foreign_payload.pending()
+        foreign_payload.retain_image(b"render for a different key")
+        response = self._get_screenshot(dashboard.id, "some-cache-key", "png")
+        assert response.status_code == 404
+        assert response.json["extra"]["task_status"] == StatusValues.PENDING.value
+
+        # The same read path still serves an entry whose digest matches the
+        # current request.
+        own_payload = ScreenshotCachePayload(
+            b"render for this key",
+            scope=f"dashboard:{dashboard.id}",
+            digest=requester_digest,
+        )
+        mock_get_from_cache_key.return_value = own_payload
+        response = self._get_screenshot(dashboard.id, "some-cache-key", "png")
+        assert response.status_code == 200
+        assert response.data == b"render for this key"
+
+    @parameterized.expand(
+        [
+            ("no_digest", None, True),
+            ("other_digest", "-other", True),
+            ("current_digest", "", False),
+        ]
+    )
+    @with_feature_flags(THUMBNAILS=True, ENABLE_DASHBOARD_SCREENSHOT_ENDPOINTS=True)
+    @pytest.mark.usefixtures("create_dashboard_with_tag")
+    def test_cache_screenshot_rerenders_finished_entry_with_other_digest(
+        self, case: str, digest_suffix: str | None, expect_enqueue: bool
+    ) -> None:
+        """A finished entry whose digest differs from the current one (including
+        entries written before the digest was recorded) cannot be served, so a
+        force-less request enqueues a new generation instead of returning an
+        image_url that 404s until the entry goes stale."""
+        self.login(ADMIN_USERNAME)
+        dashboard = (
+            db.session.query(Dashboard)
+            .filter(Dashboard.dashboard_title == "dash with tag")
+            .one()
+        )
+        digest = (
+            None
+            if digest_suffix is None
+            else self._dashboard_digest(dashboard) + digest_suffix
+        )
+        pointer = {"key": "prior-generation"}
+
+        def publish(
+            _request_key: str,
+            cache_key: str,
+            _scope: str,
+            previous_cache_key: str | None,
+        ) -> bool:
+            if pointer["key"] != previous_cache_key:
+                return False
+            pointer["key"] = cache_key
+            return True
+
+        with (
+            patch(
+                "superset.utils.screenshots.DashboardScreenshot.cache",
+                new_callable=SimpleCache,
+            ) as cache,
+            patch("superset.dashboards.api.DistributedLock"),
+            patch(
+                "superset.dashboards.api.DashboardScreenshot.get_current_api_generation_cache_key",
+                side_effect=lambda *_args: pointer["key"],
+            ),
+            patch(
+                "superset.dashboards.api.DashboardScreenshot.get_next_api_generation_cache_key",
+                return_value="next-generation",
+            ),
+            patch(
+                "superset.dashboards.api.DashboardScreenshot.set_current_api_generation_cache_key",
+                side_effect=publish,
+            ),
+            patch("superset.dashboards.api.cache_dashboard_screenshot") as task,
+        ):
+            cache.set(
+                "prior-generation",
+                ScreenshotCachePayload(
+                    image=b"\x89PNG\r\n\x1a\nprior capture",
+                    scope=f"dashboard:{dashboard.id}",
+                    digest=digest,
+                ).to_dict(),
+            )
+            response = self._cache_screenshot(dashboard.id)
+
+            if expect_enqueue:
+                assert response.status_code == 202
+                assert response.json["cache_key"] == "next-generation"
+                task.delay.assert_called_once()
+                successor = ScreenshotCachePayload.from_dict(
+                    cache.get("next-generation")
+                )
+                assert successor.is_in_progress()
+                assert successor.to_dict()["image"] is None
+            else:
+                assert response.status_code == 200
+                assert response.json["cache_key"] == "prior-generation"
+                task.delay.assert_not_called()
+
     @with_feature_flags(THUMBNAILS=True, ENABLE_DASHBOARD_SCREENSHOT_ENDPOINTS=True)
     @with_config({"THUMBNAIL_COMPUTING_CACHE_TTL": 42})
     @pytest.mark.usefixtures("create_dashboard_with_tag")
@@ -7765,6 +8116,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
                     image=old_image,
                     timestamp=(datetime.now() - timedelta(seconds=400)).isoformat(),
                     scope=scope,
+                    digest=self._dashboard_digest(dashboard),
                 ).to_dict(),
             )
             refresh = self._cache_screenshot(dashboard.id)
@@ -7905,7 +8257,11 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
                 "prior-generation",
                 ScreenshotCachePayload(image=old_image, scope=scope).to_dict(),
             )
-            winner = ScreenshotCachePayload(status=winner_status, scope=scope)
+            winner = ScreenshotCachePayload(
+                status=winner_status,
+                scope=scope,
+                digest=self._dashboard_digest(dashboard),
+            )
             winner.retain_image(old_image)
             cache.set("racing-generation", winner.to_dict())
 
@@ -8234,6 +8590,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         old_payload = ScreenshotCachePayload(
             image=old_image,
             scope=f"dashboard:{dashboard.id}",
+            digest=self._dashboard_digest(dashboard),
         )
         assert old_payload.get_invalid_image_reason() is None
         mock_get_from_cache_key.return_value = old_payload
@@ -8802,6 +9159,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
             b"\x89PNG\r\n\x1a\nfake image data",
             scope=f"dashboard:{dashboard.id}",
             timestamp=worker_ahead_timestamp,
+            digest=self._dashboard_digest(dashboard),
         )
 
         cache_resp = self._cache_screenshot(dashboard.id)
@@ -8860,6 +9218,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
             retained_image,
             scope=f"dashboard:{dashboard.id}",
             timestamp=stale_timestamp,
+            digest=self._dashboard_digest(dashboard),
         )
 
         cache_resp = self._cache_screenshot(dashboard.id)
@@ -8931,6 +9290,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
             retained_image,
             scope=f"dashboard:{dashboard.id}",
             timestamp=stale_timestamp,
+            digest=self._dashboard_digest(dashboard),
         )
         errored.status = StatusValues.ERROR
         mock_get_from_cache_key.return_value = errored
@@ -9155,7 +9515,9 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
             .first()
         )
         mock_get_from_cache_key.return_value = ScreenshotCachePayload(
-            b"fake image data", scope=f"dashboard:{dashboard.id}"
+            b"fake image data",
+            scope=f"dashboard:{dashboard.id}",
+            digest=self._dashboard_digest(dashboard),
         )
         cache_resp = self._cache_screenshot(dashboard.id)
         assert cache_resp.status_code == 200
@@ -9201,7 +9563,9 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
             .first()
         )
         mock_get_from_cache_key.return_value = ScreenshotCachePayload(
-            b"fake image data", scope=f"dashboard:{dashboard.id}"
+            b"fake image data",
+            scope=f"dashboard:{dashboard.id}",
+            digest=self._dashboard_digest(dashboard),
         )
         cache_resp = self._cache_screenshot(dashboard.id)
         assert cache_resp.status_code == 200
@@ -9357,7 +9721,9 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
             .first()
         )
         mock_get_from_cache_key.return_value = ScreenshotCachePayload(
-            b"fake image data", scope=f"dashboard:{dashboard.id}"
+            b"fake image data",
+            scope=f"dashboard:{dashboard.id}",
+            digest=self._dashboard_digest(dashboard),
         )
 
         cache_resp = self._cache_screenshot(dashboard.id)
@@ -9401,7 +9767,9 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         db.session.add(dashboard)
         db.session.commit()
         mock_get_from_cache_key.return_value = ScreenshotCachePayload(
-            b"fake image data", scope=f"dashboard:{dashboard.id}"
+            b"fake image data",
+            scope=f"dashboard:{dashboard.id}",
+            digest=self._dashboard_digest(dashboard),
         )
 
         cache_resp = self._cache_screenshot(dashboard.id)
@@ -9692,4 +10060,470 @@ class TestDashboardCustomTagsFiltering(SupersetTestCase):
             db.session.commit()
             for tag in (custom_tag, editor_tag, type_tag):
                 db.session.delete(tag)
+            db.session.commit()
+
+
+@pytest.mark.usefixtures("dashboard_with_chart_and_users")
+class TestAlphaRoleViewAccess(SupersetTestCase):
+    """Alpha access to dashboards and charts it neither edits nor views by grant."""
+
+    def _list_dashboard_slugs(self, username: str) -> list[str]:
+        """Slugs of the test dashboards visible to ``username`` in the list view."""
+        query = {
+            "filters": [
+                {
+                    "col": "dashboard_title",
+                    "opr": "title_or_slug",
+                    "value": PUBLISHED_DASHBOARD_SLUG,
+                }
+            ]
+        }
+        self.logout()
+        response = self.get_list("dashboard", query, username)
+        assert response.status_code == 200
+        return [d["slug"] for d in json.loads(response.data.decode("utf-8"))["result"]]
+
+    @parameterized.expand([("viewers_on", True), ("viewers_off", False)])
+    def test_dataset_access_fallback_for_dashboard_list_view(
+        self, name: str, viewers_enabled: bool
+    ):
+        """
+        Situation: a published and an unpublished dashboard, neither with viewers,
+        sharing one chart. ``ENABLE_VIEWERS`` is on or off. gamma_user1 has
+        access to the chart's dataset.
+
+        List view - check that earlier dataset based access holds:
+        - alpha_user1 sees the published dashboard but not the unpublished one.
+        - alpha_user1 sees the unpublished dashboard they edit.
+        - gamma_user1 sees the published dashboard.
+        - gamma_user2 does not see the published dashboard.
+        """
+        with patch.dict(
+            feature_flag_manager._feature_flags, {"ENABLE_VIEWERS": viewers_enabled}
+        ):
+            alpha_slugs = self._list_dashboard_slugs(ALPHA_USER1)
+            assert PUBLISHED_DASHBOARD_SLUG in alpha_slugs
+            assert UNPUBLISHED_DASHBOARD_SLUG not in alpha_slugs
+            assert ALPHA_DRAFT_DASHBOARD_SLUG in alpha_slugs
+            # Gamma user 1 has permission due to dataset based access
+            assert PUBLISHED_DASHBOARD_SLUG in self._list_dashboard_slugs(GAMMA_USER1)
+            assert PUBLISHED_DASHBOARD_SLUG not in self._list_dashboard_slugs(
+                GAMMA_USER2
+            )
+
+    @parameterized.expand([("viewers_on", True), ("viewers_off", False)])
+    def test_dataset_access_fallback_for_chart_list_view(
+        self, name: str, viewers_enabled: bool
+    ):
+        """
+        Situation: same as ``test_dataset_access_fallback_for_dashboard_list_view``.
+
+        Essentially check if anyone who has access to the dataset at this point has
+        access to the chart since no viewers are added to the dashboard or chart
+
+        Chart list views - check that earlier dataset based access holds:
+        - alpha_user1 and gamma_user1 see the chart in the chart list and in the
+          published dashboard's chart list.
+        - gamma_user2 does not see the chart in the chart list.
+        - gamma_user2 cannot get the published dashboard's chart list (403), as
+          they have no access to the data and there are no dashboard viewers for
+          this dashboard.
+        """
+        published = (
+            db.session.query(Dashboard).filter_by(slug=PUBLISHED_DASHBOARD_SLUG).one()
+        )
+        chart = published.slices[0]
+        chart_query = {
+            "filters": [{"col": "slice_name", "opr": "eq", "value": CHART_NAME}]
+        }
+        with patch.dict(
+            feature_flag_manager._feature_flags, {"ENABLE_VIEWERS": viewers_enabled}
+        ):
+            for username, expected_chart_ids in (
+                (ALPHA_USER1, [chart.id]),
+                (GAMMA_USER1, [chart.id]),
+                (GAMMA_USER2, []),
+            ):
+                self.logout()
+                response = self.get_list("chart", chart_query, username)
+                assert response.status_code == 200, username
+                result = json.loads(response.data.decode("utf-8"))["result"]
+                assert [c["id"] for c in result] == expected_chart_ids, username
+
+            for username in (ALPHA_USER1, GAMMA_USER1):
+                self.logout()
+                self.login(username)
+                response = self.client.get(f"api/v1/dashboard/{published.id}/charts")
+                assert response.status_code == 200, username
+                result = json.loads(response.data.decode("utf-8"))["result"]
+                assert chart.id in [c["id"] for c in result], username
+
+            self.logout()
+            self.login(GAMMA_USER2)
+            response = self.client.get(f"api/v1/dashboard/{published.id}/charts")
+            assert response.status_code == 403
+
+    @parameterized.expand([("viewers_on", True), ("viewers_off", False)])
+    def test_dataset_access_fallback_for_dashboard_and_chart(
+        self, name: str, viewers_enabled: bool
+    ):
+        """
+        Situation: same as ``test_dataset_access_fallback_for_dashboard_list_view``.
+
+        Check that dataset based access holds true.
+        - alpha_user1 and gamma_user1 can open the published dashboard, its chart
+          and the chart in explore.
+        - alpha_user1 gets 403 on the unpublished dashboard.
+        - gamma_user2 gets 403 on the published dashboard and 404 on the chart.
+        - gamma_user2 gets 200 from explore, with no chart in the response.
+        """
+        published = (
+            db.session.query(Dashboard).filter_by(slug=PUBLISHED_DASHBOARD_SLUG).one()
+        )
+        unpublished = (
+            db.session.query(Dashboard).filter_by(slug=UNPUBLISHED_DASHBOARD_SLUG).one()
+        )
+        chart = published.slices[0]
+        with patch.dict(
+            feature_flag_manager._feature_flags, {"ENABLE_VIEWERS": viewers_enabled}
+        ):
+            for username in (ALPHA_USER1, GAMMA_USER1):
+                self.logout()
+                self.login(username)
+                response = self.get_assert_metric(
+                    f"api/v1/dashboard/{published.id}", "get"
+                )
+                assert response.status_code == 200, username
+                response = self.get_assert_metric(f"api/v1/chart/{chart.id}", "get")
+                assert response.status_code == 200, username
+                # Explore answers 200 even without access, returning an empty
+                # placeholder, so check that the chart itself comes back.
+                response = self.client.get(f"api/v1/explore/?slice_id={chart.id}")
+                assert response.status_code == 200, username
+                result = json.loads(response.data.decode("utf-8"))["result"]
+                assert result["slice"]["slice_id"] == chart.id, username
+
+            self.logout()
+            self.login(ALPHA_USER1)
+            response = self.get_assert_metric(
+                f"api/v1/dashboard/{unpublished.id}", "get"
+            )
+            assert response.status_code == 403
+
+            self.logout()
+            self.login(GAMMA_USER2)
+            # A hidden dashboard is denied (403), a hidden chart reads as missing (404).
+            response = self.client.get(f"api/v1/dashboard/{published.id}")
+            assert response.status_code == 403
+            response = self.client.get(f"api/v1/chart/{chart.id}")
+            assert response.status_code == 404
+            # Explore does not deny: it returns an empty placeholder without the chart.
+            response = self.client.get(f"api/v1/explore/?slice_id={chart.id}")
+            assert response.status_code == 200
+            assert json.loads(response.data.decode("utf-8"))["result"]["slice"] is None
+
+    @parameterized.expand([("viewers_on", True), ("viewers_off", False)])
+    def test_all_dashboards_view_without_dataset_access(
+        self, name: str, viewers_enabled: bool
+    ):
+        """
+        Situation: same as ``test_dataset_access_fallback_for_dashboard_list_view``.
+        gamma_user3 holds ``all_dashboards_view`` but has no access to the chart's
+        dataset.
+
+        - gamma_user3 sees both the published and the unpublished dashboard in
+          the list view.
+        - gamma_user3 can open both dashboards (200).
+        - gamma_user3 cannot read the data of the dashboard's first chart (403).
+        - gamma_user3 does not see the chart in the chart list - no chart access
+        and no dataset access
+        """
+        published = (
+            db.session.query(Dashboard).filter_by(slug=PUBLISHED_DASHBOARD_SLUG).one()
+        )
+        unpublished = (
+            db.session.query(Dashboard).filter_by(slug=UNPUBLISHED_DASHBOARD_SLUG).one()
+        )
+        chart = published.slices[0]
+        with patch.dict(
+            feature_flag_manager._feature_flags, {"ENABLE_VIEWERS": viewers_enabled}
+        ):
+            slugs = self._list_dashboard_slugs(GAMMA_USER3)
+            assert PUBLISHED_DASHBOARD_SLUG in slugs
+            assert UNPUBLISHED_DASHBOARD_SLUG in slugs
+
+            self.logout()
+            self.login(GAMMA_USER3)
+            response = self.client.get(f"api/v1/dashboard/{published.id}")
+            assert response.status_code == 200
+            response = self.client.get(f"api/v1/dashboard/{unpublished.id}")
+            assert response.status_code == 200
+            response = self.client.post(
+                "api/v1/chart/data",
+                json={
+                    "datasource": {"id": chart.datasource_id, "type": "table"},
+                    "queries": [{"metrics": ["count"]}],
+                },
+            )
+            assert response.status_code == 403
+
+            self.logout()
+            chart_query = {
+                "filters": [{"col": "slice_name", "opr": "eq", "value": CHART_NAME}]
+            }
+            response = self.get_list("chart", chart_query, GAMMA_USER3)
+            assert response.status_code == 200
+            result = json.loads(response.data.decode("utf-8"))["result"]
+            assert [c["id"] for c in result] == []
+
+    def test_extra_access_query_filters_for_published_dashboards_view(self):
+        """
+        Situation: an ``EXTRA_ACCESS_QUERY_FILTERS["dashboards"]`` hook grants
+        alpha_user1 the unpublished dashboard, which admin edits.
+
+        - Without the hook, alpha_user1 does not see the draft: the
+          all_published_dashboards_view path only adds drafts they edit.
+        - With the hook, alpha_user1 sees it, as the hook is OR'd into that path.
+        - gamma_user2 is not named by the hook and still does not see it.
+        """
+        draft = (
+            db.session.query(Dashboard).filter_by(slug=UNPUBLISHED_DASHBOARD_SLUG).one()
+        )
+        draft_id = draft.id
+        alpha_id = self.get_user(ALPHA_USER1).id
+
+        def extra_dashboards(user_id: int) -> Select:
+            if user_id == alpha_id:
+                return select(Dashboard.id).where(Dashboard.id == draft_id)
+            return select(Dashboard.id).where(false())
+
+        assert UNPUBLISHED_DASHBOARD_SLUG not in self._list_dashboard_slugs(ALPHA_USER1)
+        with patch.dict(
+            current_app.config,
+            {"EXTRA_ACCESS_QUERY_FILTERS": {"dashboards": extra_dashboards}},
+        ):
+            assert UNPUBLISHED_DASHBOARD_SLUG in self._list_dashboard_slugs(ALPHA_USER1)
+            assert UNPUBLISHED_DASHBOARD_SLUG not in self._list_dashboard_slugs(
+                GAMMA_USER2
+            )
+
+    def test_viewer_access_list_view(self):
+        """
+        Situation: ``ENABLE_VIEWERS`` is on and gamma_user2 is the only viewer of
+        the published dashboard. Only gamma_user1 has access to the chart's dataset.
+
+        List view:
+        - alpha_user1 sees the dashboard due to the all_published_dashboards_view
+          permission.
+        - alpha_user1 sees the unpublished dashboard they edit.
+        - gamma_user1 does not see it, as the dataset fallback no longer applies.
+        - gamma_user2 sees it due to being a viewer
+        """
+        published = (
+            db.session.query(Dashboard).filter_by(slug=PUBLISHED_DASHBOARD_SLUG).one()
+        )
+        published.viewers = subjects_from_users([self.get_user(GAMMA_USER2)])
+        db.session.commit()
+        with patch.dict(feature_flag_manager._feature_flags, {"ENABLE_VIEWERS": True}):
+            alpha_slugs = self._list_dashboard_slugs(ALPHA_USER1)
+            assert PUBLISHED_DASHBOARD_SLUG in alpha_slugs
+            assert ALPHA_DRAFT_DASHBOARD_SLUG in alpha_slugs
+            assert PUBLISHED_DASHBOARD_SLUG not in self._list_dashboard_slugs(
+                GAMMA_USER1
+            )
+            assert PUBLISHED_DASHBOARD_SLUG in self._list_dashboard_slugs(GAMMA_USER2)
+
+    def test_dashboard_viewer_access_for_chart_list_view(self):
+        """
+        Situation: same as ``test_viewer_access_list_view``. The chart has no
+        viewers of its own.
+
+        Chart list views:
+        - alpha_user1 sees the chart in the chart list and in the dashboard's
+          chart list.
+        - gamma_user1 sees the chart in the chart list, as the chart has no
+          viewers and falls back to dataset access.
+        - gamma_user1 cannot get the dashboard's chart list (403), as they are
+          not a viewer of the dashboard.
+        - gamma_user2 does not see the chart in the chart list, as being a
+          dashboard viewer does not grant access to its charts.
+        - gamma_user2 sees the chart in the dashboard's chart list.
+        """
+        published = (
+            db.session.query(Dashboard).filter_by(slug=PUBLISHED_DASHBOARD_SLUG).one()
+        )
+        chart = published.slices[0]
+        published.viewers = subjects_from_users([self.get_user(GAMMA_USER2)])
+        db.session.commit()
+        chart_query = {
+            "filters": [{"col": "slice_name", "opr": "eq", "value": CHART_NAME}]
+        }
+        try:
+            with patch.dict(
+                feature_flag_manager._feature_flags, {"ENABLE_VIEWERS": True}
+            ):
+                for username, expected_chart_ids in (
+                    (ALPHA_USER1, [chart.id]),
+                    (GAMMA_USER1, [chart.id]),
+                    (GAMMA_USER2, []),
+                ):
+                    self.logout()
+                    response = self.get_list("chart", chart_query, username)
+                    assert response.status_code == 200, username
+                    result = json.loads(response.data.decode("utf-8"))["result"]
+                    assert [c["id"] for c in result] == expected_chart_ids, username
+
+                for username in (ALPHA_USER1, GAMMA_USER2):
+                    self.logout()
+                    self.login(username)
+                    response = self.client.get(
+                        f"api/v1/dashboard/{published.id}/charts"
+                    )
+                    assert response.status_code == 200, username
+                    result = json.loads(response.data.decode("utf-8"))["result"]
+                    assert chart.id in [c["id"] for c in result], username
+
+                self.logout()
+                self.login(GAMMA_USER1)
+                response = self.client.get(f"api/v1/dashboard/{published.id}/charts")
+                assert response.status_code == 403
+        finally:
+            published.viewers = []
+            db.session.commit()
+
+    def test_viewer_access_dashboard_and_chart(self):
+        """
+        Situation: same as ``test_viewer_access_list_view``. The chart has no
+        viewers of its own, so it follows dataset access.
+
+        Alpha user experiences no changes as they have the
+        all_published_dashboards_view permission.
+        Gamma user can nno longer access the dashboard but they can access the chart in
+        explore view as they can still use the dataset access.
+
+        - alpha_user1: dashboard 200, chart 200, chart data 200.
+        - gamma_user1: dashboard 403, chart 200, chart data 200.
+        - gamma_user2: dashboard 200, chart 404, chart data 403.
+        """
+        published = (
+            db.session.query(Dashboard).filter_by(slug=PUBLISHED_DASHBOARD_SLUG).one()
+        )
+        chart = published.slices[0]
+        published.viewers = subjects_from_users([self.get_user(GAMMA_USER2)])
+        db.session.commit()
+        try:
+            with patch.dict(
+                feature_flag_manager._feature_flags, {"ENABLE_VIEWERS": True}
+            ):
+                for username, dashboard_status, chart_status, data_status in (
+                    (ALPHA_USER1, 200, 200, 200),
+                    (GAMMA_USER1, 403, 200, 200),
+                    (GAMMA_USER2, 200, 404, 403),
+                ):
+                    self.logout()
+                    self.login(username)
+                    response = self.client.get(f"api/v1/dashboard/{published.id}")
+                    assert response.status_code == dashboard_status, username
+                    response = self.client.get(f"api/v1/chart/{chart.id}")
+                    assert response.status_code == chart_status, username
+                    response = self.client.post(
+                        "api/v1/chart/data",
+                        json={
+                            "datasource": {"id": chart.datasource_id, "type": "table"},
+                            "queries": [{"metrics": ["count"]}],
+                        },
+                    )
+                    assert response.status_code == data_status, username
+                    if data_status == 200:
+                        data = json.loads(response.data.decode("utf-8"))
+                        assert data["result"][0]["data"] == [{"count": 3}], username
+        finally:
+            published.viewers = []
+            db.session.commit()
+
+    def test_viewer_access_chart_list_view(self):
+        """
+        Situation: ``ENABLE_VIEWERS`` is on and gamma_user2 is the only direct
+        viewer of the chart as well as dashboard. gamma_user1 has access to the
+        chart's dataset.
+
+        Chart list view:
+        - alpha_user1 sees the chart due to all_charts_view permission
+        - gamma_user1 does not see it, as the dataset fallback no longer applies.
+        - gamma_user2 sees it due to being part of chart view
+        """
+        chart = (
+            db.session.query(Dashboard)
+            .filter_by(slug=PUBLISHED_DASHBOARD_SLUG)
+            .one()
+            .slices[0]
+        )
+        chart.viewers = subjects_from_users([self.get_user(GAMMA_USER2)])
+        db.session.commit()
+        query = {"filters": [{"col": "slice_name", "opr": "eq", "value": CHART_NAME}]}
+        try:
+            with patch.dict(
+                feature_flag_manager._feature_flags, {"ENABLE_VIEWERS": True}
+            ):
+                for username, expected_ids in (
+                    (ALPHA_USER1, [chart.id]),
+                    (GAMMA_USER1, []),
+                    (GAMMA_USER2, [chart.id]),
+                ):
+                    self.logout()
+                    response = self.get_list("chart", query, username)
+                    assert response.status_code == 200, username
+                    result = json.loads(response.data.decode("utf-8"))["result"]
+                    assert [c["id"] for c in result] == expected_ids, username
+        finally:
+            chart.viewers = []
+            db.session.commit()
+
+    def test_viewer_access_dashboard_and_chart_with_chart_viewer(self):
+        """
+        Situation: same as test_viewer_access_chart_list_view
+
+        In this case, both dashboard.viewers and chart.viewers are present
+
+        - alpha_user1: Has all permissions.
+        - gamma_user1: Has no permission to view chart or dashboard.
+        - gamma_user2: can view dashboard and chart, but not the data
+        """
+        published = (
+            db.session.query(Dashboard).filter_by(slug=PUBLISHED_DASHBOARD_SLUG).one()
+        )
+        chart = published.slices[0]
+        gamma_user2_subjects = subjects_from_users([self.get_user(GAMMA_USER2)])
+        published.viewers = gamma_user2_subjects
+        chart.viewers = gamma_user2_subjects
+        db.session.commit()
+        try:
+            with patch.dict(
+                feature_flag_manager._feature_flags, {"ENABLE_VIEWERS": True}
+            ):
+                for username, dashboard_status, chart_status, data_status in (
+                    (ALPHA_USER1, 200, 200, 200),
+                    (GAMMA_USER1, 403, 404, 200),
+                    (GAMMA_USER2, 200, 200, 403),
+                ):
+                    self.logout()
+                    self.login(username)
+                    response = self.client.get(f"api/v1/dashboard/{published.id}")
+                    assert response.status_code == dashboard_status, username
+                    response = self.client.get(f"api/v1/chart/{chart.id}")
+                    assert response.status_code == chart_status, username
+                    response = self.client.post(
+                        "api/v1/chart/data",
+                        json={
+                            "datasource": {"id": chart.datasource_id, "type": "table"},
+                            "queries": [{"metrics": ["count"]}],
+                        },
+                    )
+                    assert response.status_code == data_status, username
+                    if data_status == 200:
+                        data = json.loads(response.data.decode("utf-8"))
+                        assert data["result"][0]["data"] == [{"count": 3}], username
+        finally:
+            published.viewers = []
+            chart.viewers = []
             db.session.commit()

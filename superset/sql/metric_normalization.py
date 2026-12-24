@@ -30,8 +30,8 @@ class CommentConversionError(ValueError):
     """The fast comment converter cannot safely rewrite an expression.
 
     Raised when :class:`SqlCommentConverter` meets input it will not rewrite in
-    place -- a line comment that already contains a ``*/`` sequence, or an
-    unterminated string/quoted/dollar region. It subclasses ``ValueError`` so
+    place -- a line comment that already contains a ``/*`` or ``*/`` sequence,
+    or an unterminated string/quoted/dollar region. It subclasses ``ValueError`` so
     existing ``pytest.raises(ValueError, ...)`` call sites keep matching, while
     letting ``normalize_custom_metric`` catch only this signal and defer to the
     slower SQLGlot-based sanitizer rather than swallowing unrelated errors.
@@ -84,7 +84,9 @@ class SqlCommentConverter:
             default=len(self.expression),
         )
         contents = self.expression[self.index + 2 : line_end]
-        if "*/" in contents:
+        # Postgres block comments nest, so a /* in the body would leave the
+        # converted comment unterminated and swallow the following SQL.
+        if "/*" in contents or "*/" in contents:
             raise CommentConversionError("Line comment cannot be converted safely")
         self.result.append(f"/*{contents} */")
         self.index = line_end
@@ -170,10 +172,11 @@ def normalize_custom_metric(
         return SqlCommentConverter(normalized_expression).convert()
     except CommentConversionError:
         # The fast in-place converter bailed on an expression it cannot rewrite
-        # safely (a ``*/`` inside a line comment, or an unterminated region). Fall
-        # back to the SQLGlot-based sanitizer, which either re-renders the comments
-        # into a safe form or raises QueryClauseValidationException for genuinely
-        # invalid SQL -- so the failure is never swallowed, only the fast path is
+        # safely (a ``/*``/``*/`` inside a line comment, or an unterminated
+        # region). Fall back to the SQLGlot-based sanitizer, which either
+        # re-renders the comments into a safe form or raises
+        # QueryClauseValidationException for genuinely invalid SQL -- so the
+        # failure is never swallowed, only the fast path is
         # given up. Source can no longer be preserved because it was re-rendered.
         return NormalizedMetric(
             sanitize_clause(normalized_expression, engine),

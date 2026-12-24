@@ -42,18 +42,30 @@ def test_normalize_date_trunc_units_preserves_unparseable_expression() -> None:
 
 
 @pytest.mark.parametrize(
-    "expression, expected",
+    "expression, expected, may_preserve_source",
     [
-        ("SELECT 'abc\\' -- trailing", "SELECT 'abc\\' /* trailing */"),
+        ("SELECT 'abc\\' -- trailing", "SELECT 'abc\\' /* trailing */", True),
         (
             "SELECT DATE_TRUNC('QUARTER', created_at) -- contains */",
             "SELECT DATE_TRUNC('quarter', created_at) /* contains * / */",
+            False,
+        ),
+        (
+            "SUM(x) -- ratio /* see notes\n+ SUM(y)",
+            "SUM(x) /* ratio / * see notes */\n+ SUM(y)",
+            False,
+        ),
+        (
+            "DATE_TRUNC('QUARTER', created_at) -- note /* x",
+            "DATE_TRUNC('quarter', created_at) /* note / * x */",
+            False,
         ),
     ],
 )
 def test_comment_conversion_fallback(
     expression: str,
     expected: str,
+    may_preserve_source: bool,
 ) -> None:
     normalized_metric = normalize_custom_metric(
         expression,
@@ -62,7 +74,7 @@ def test_comment_conversion_fallback(
     )
 
     assert normalized_metric.expression == expected
-    assert normalized_metric.may_preserve_source is ("*/" not in expression)
+    assert normalized_metric.may_preserve_source is may_preserve_source
 
 
 def test_postgres_alias_preserves_normalized_source() -> None:

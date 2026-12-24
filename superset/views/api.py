@@ -72,8 +72,11 @@ class Api(BaseSupersetView):
 
         raises SupersetSecurityException: If the user cannot access the resource
         """
+        raw_query_context = request.form.get("query_context")
+        if raw_query_context is None:
+            raise QueryObjectValidationError(_("query_context is required"))
         try:
-            query_context_params = json.loads(request.form["query_context"])
+            query_context_params = json.loads(raw_query_context)
         except ValueError as ex:
             raise QueryObjectValidationError(
                 _("query_context must be valid JSON")
@@ -88,7 +91,7 @@ class Api(BaseSupersetView):
         payload_json = result["queries"]
         # These are the same query-context payloads ``/api/v1/chart/data``
         # returns, including the generated SQL under ``query``, so apply the same
-        # guest redaction before responding.
+        # "can view query on Dashboard" and guest redaction before responding.
         redact_sensitive_query_fields(payload_json)
         return self.json_response(payload_json)
 

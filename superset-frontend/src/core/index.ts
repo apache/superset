@@ -40,6 +40,8 @@ export * from './models';
 export * from './navigation';
 export * from './sqlLab';
 export * from './storage';
+export * from './theme';
+export * from './window';
 export * from './utils';
 export * from './views';
 export * from './viewLocations';

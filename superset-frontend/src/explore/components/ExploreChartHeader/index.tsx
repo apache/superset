@@ -20,6 +20,7 @@ import { FC, memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { useHistory } from 'react-router-dom';
 import type { Location } from 'history';
 import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import {
   Tooltip,
   Button,
@@ -62,6 +63,7 @@ import { ReportObject } from 'src/features/reports/types';
 import { User, isUserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
 import { canOverwriteSlice } from 'src/explore/exploreUtils/canOverwriteSlice';
 import { selectIsChartVersionPreviewActive } from 'src/features/versionHistory/reducer';
+import { VERSION_HISTORY_TRIGGER_IDS } from 'src/features/versionHistory/constants';
 import { useExploreAdditionalActionsMenu } from '../useExploreAdditionalActionsMenu';
 import { useExploreMetadataBar } from './useExploreMetadataBar';
 
@@ -91,6 +93,7 @@ export interface ExploreChartHeaderProps {
   chart: ChartState;
   user: User;
   saveDisabled?: boolean;
+  saveDescribedBy?: string;
   metadata?: ExplorePageInitialData['metadata'];
   isSaveModalVisible?: boolean;
 }
@@ -125,6 +128,7 @@ const ExploreChartHeader: FC<ExploreChartHeaderProps> = ({
   isStarred,
   sliceName,
   saveDisabled,
+  saveDescribedBy,
   metadata,
   isSaveModalVisible,
 }) => {
@@ -143,7 +147,7 @@ const ExploreChartHeader: FC<ExploreChartHeaderProps> = ({
     { explore?: { can_add?: boolean } },
     boolean
   >(state => state.explore?.can_add ?? false);
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const isVersionPreviewActive = useSelector(selectIsChartVersionPreviewActive);
   const { latestQueryFormData, sliceFormData } = chart;
   const [isPropertiesModalOpen, setIsPropertiesModalOpen] = useState(false);
@@ -396,16 +400,17 @@ const ExploreChartHeader: FC<ExploreChartHeaderProps> = ({
             buttonStyle="secondary"
             onClick={showModal}
             disabled={saveDisabled || isVersionPreviewActive}
+            aria-describedby={saveDescribedBy}
             data-test="query-save-button"
             css={saveButtonStyles}
-            icon={<Icons.SaveOutlined />}
+            icon={<Icons.SaveOutlined aria-hidden />}
           >
             {t('Save')}
           </Button>
         </div>
       </Tooltip>
     ),
-    [isVersionPreviewActive, saveDisabled, showModal],
+    [isVersionPreviewActive, saveDescribedBy, saveDisabled, showModal],
   );
 
   const menuDropdownProps = useMemo(
@@ -429,6 +434,7 @@ const ExploreChartHeader: FC<ExploreChartHeaderProps> = ({
         titlePanelAdditionalItems={titlePanelAdditionalItems}
         rightPanelAdditionalItems={rightPanelAdditionalItems}
         additionalActionsMenu={menu}
+        actionsTriggerId={VERSION_HISTORY_TRIGGER_IDS.chart}
         menuDropdownProps={menuDropdownProps}
       />
       {isPropertiesModalOpen && (

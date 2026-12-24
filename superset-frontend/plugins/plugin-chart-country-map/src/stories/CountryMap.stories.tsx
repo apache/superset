@@ -99,6 +99,7 @@ export const BasicCountryMapStory = ({
         linear_color_scheme: colorSchema,
         number_format: '.3s',
         select_country: country,
+        metric: 'metric',
       }}
     />
   );

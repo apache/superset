@@ -222,6 +222,38 @@ test('suppresses the loading spinner for a chart included in the in-flight auto-
   expect(capturedChartContainerProps.suppressLoadingSpinner).toBe(true);
 });
 
+test('names the chart wrapper with its description and a figure role', () => {
+  const { container } = setup(
+    {},
+    {
+      sliceEntities: {
+        ...sliceEntities,
+        slices: {
+          [queryId]: {
+            ...sliceEntities.slices[queryId],
+            description: 'Catalogue indicator: notifiable-cases.',
+            viz_type: VizType.Table,
+          },
+        },
+      },
+    },
+  );
+  const wrapper = container.querySelector('.dashboard-chart');
+  expect(wrapper).toHaveAttribute('role', 'figure');
+  expect(wrapper).toHaveAttribute(
+    'aria-label',
+    'Catalogue indicator: notifiable-cases.',
+  );
+});
+
+test('leaves the chart wrapper without a role or aria-label when there is no description', () => {
+  const { container } = setup();
+  const wrapper = container.querySelector('.dashboard-chart');
+  expect(wrapper).toBeInTheDocument();
+  expect(wrapper).not.toHaveAttribute('role');
+  expect(wrapper).not.toHaveAttribute('aria-label');
+});
+
 test('should render a SliceHeader', () => {
   const { getByTestId, container } = setup();
   expect(getByTestId('slice-header')).toBeInTheDocument();
@@ -244,6 +276,7 @@ test('shows the localized name when the panel is not overridden', () => {
     },
   );
   expect(getByText('Ventes')).toBeInTheDocument();
+  expect(capturedChartContainerProps.sliceName).toBe('Ventes');
 });
 
 test('keeps a panel title override instead of the localized name', () => {
@@ -266,6 +299,7 @@ test('keeps a panel title override instead of the localized name', () => {
   );
   expect(getByText('Q2 Sales')).toBeInTheDocument();
   expect(queryByText('Ventes')).not.toBeInTheDocument();
+  expect(capturedChartContainerProps.sliceName).toBe('Q2 Sales');
 });
 
 test('should render a ChartContainer', () => {
@@ -693,6 +727,68 @@ test('should call exportChart with row_limit props.maxRows when exportFullCSV is
   stubbedExportCSV.mockRestore();
 });
 
+test('should skip streaming export for semantic_view charts above threshold', async () => {
+  Object.assign(globalThis, {
+    featureFlags: {
+      [FeatureFlag.AllowFullCsvExport]: true,
+    },
+  });
+  const stubbedExportCSV = jest
+    .spyOn(exploreUtils, 'exportChart')
+    .mockResolvedValue(undefined);
+  const { findByText, getByRole } = setup(
+    {},
+    {
+      charts: {
+        ...defaultState.charts,
+        [queryId]: {
+          ...defaultState.charts[queryId],
+          form_data: {
+            ...chartQueries[queryId].form_data,
+            datasource: '2__semantic_view',
+          },
+          queriesResponse: [{ sql_rowcount: 2000 }],
+        },
+      },
+      datasources: {
+        ...defaultState.datasources,
+        '2__semantic_view': {
+          ...mockDatasource['7__table'],
+          type: DatasourceType.SemanticView,
+        },
+      },
+      dashboardInfo: {
+        ...defaultState.dashboardInfo,
+        superset_can_download: true,
+        common: {
+          conf: {
+            SUPERSET_WEBSERVER_TIMEOUT: 0,
+            SQL_MAX_ROW: 666,
+            CSV_STREAMING_ROW_THRESHOLD: 500,
+          },
+        },
+      },
+    },
+  );
+  fireEvent.click(getByRole('button', { name: 'More Options' }));
+  fireEvent.mouseOver(getByRole('menuitem', { name: 'Download right' }));
+  const exportAction = await findByText(
+    'Export to full .CSV',
+    {},
+    { timeout: 5000 },
+  );
+  fireEvent.click(exportAction);
+  expect(stubbedExportCSV).toHaveBeenCalledTimes(1);
+  expect(stubbedExportCSV).toHaveBeenCalledWith(
+    expect.objectContaining({
+      resultType: 'full',
+      resultFormat: 'csv',
+      onStartStreamingExport: null,
+    }),
+  );
+  stubbedExportCSV.mockRestore();
+});
+
 test.each([
   [VizType.Table, 150000, true, undefined],
   [VizType.TableAgGrid, 150000, true, 'tree'],
@@ -738,6 +834,45 @@ test.each([
     stubbedExportCSV.mockRestore();
   },
 );
+
+test('a pivoted CSV export sends the post-processed result under the typed filename', async () => {
+  const stubbedExportCSV = jest
+    .spyOn(exploreUtils, 'exportChart')
+    .mockImplementation((() => {}) as any);
+  const { findByTestId, findByText, getByRole } = setup(
+    {},
+    {
+      sliceEntities: {
+        ...defaultState.sliceEntities,
+        slices: {
+          [queryId]: {
+            ...defaultState.sliceEntities.slices[queryId],
+            viz_type: VizType.PivotTable,
+          },
+        },
+      },
+      dashboardInfo: {
+        ...defaultState.dashboardInfo,
+        superset_can_download: true,
+      },
+    },
+  );
+  fireEvent.click(getByRole('button', { name: 'More Options' }));
+  fireEvent.mouseOver(getByRole('menuitem', { name: 'Download right' }));
+  fireEvent.change(
+    await findByTestId('download-filename-input', {}, { timeout: 5000 }),
+    { target: { value: 'pivot report' } },
+  );
+  fireEvent.click(await findByText('Export to Pivoted .CSV'));
+  expect(stubbedExportCSV).toHaveBeenCalledWith(
+    expect.objectContaining({
+      resultType: 'post_processed',
+      resultFormat: 'csv',
+      filename: 'pivotreport.csv',
+    }),
+  );
+  stubbedExportCSV.mockRestore();
+});
 
 test('should call exportChart when exportXLSX is clicked', async () => {
   const stubbedExportXLSX = jest
@@ -934,9 +1069,9 @@ test.each(['permalink', 'table_state'])(
         }),
       );
     });
-    const query = buildTreeQuery(formData, {
+    const [query] = buildTreeQuery(formData, {
       ownState: capturedChartContainerProps.ownState as TreeTableOwnState,
-    }).queries[0];
+    }).queries;
     expect(query.row_limit).toBe(20);
     expect(query.orderby?.[0]).toEqual(['value', false]);
   },

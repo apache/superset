@@ -16,6 +16,7 @@
 # under the License.
 
 import logging
+from datetime import datetime
 from typing import Any
 from unittest.mock import Mock, patch, PropertyMock
 
@@ -23,9 +24,18 @@ import pytest
 import sqlalchemy as sqla
 from flask import current_app
 from flask_appbuilder.security.sqla.models import User
+from sqlalchemy.orm.session import Session
 
-from superset.connectors.sqla.models import BaseDatasource
+from superset.commands.dashboard.importers.v0 import decode_dashboards
+from superset.connectors.sqla.models import (
+    BaseDatasource,
+    SqlaTable,
+    SqlMetric,
+    TableColumn,
+)
+from superset.models.core import Database
 from superset.models.dashboard import Dashboard
+from superset.models.slice import Slice
 from superset.utils import json
 
 
@@ -928,3 +938,117 @@ def test_copy_dashboard_rebinds_subjects_in_isolated_session(
     cloned_dashboard = added_objects[0]
     assert cloned_dashboard.editors == [rebound_subject]
     assert cloned_dashboard.viewers == [rebound_subject]
+
+
+def test_update_thumbnail_skips_trashed_dashboard(app_context: None) -> None:
+    """A dashboard in the trash queues no thumbnail job.
+
+    The thumbnail task loads the dashboard through the soft-delete filter and
+    finds nothing, so a job queued for a trashed dashboard can only fail.
+    """
+    dash = Dashboard()
+    dash.id = 1
+    dash.deleted_at = datetime(2026, 1, 1)
+
+    with patch("superset.models.dashboard.cache_dashboard_thumbnail") as task:
+        dash.update_thumbnail()
+
+    task.delay.assert_not_called()
+
+
+def test_update_thumbnail_queues_active_dashboard(app_context: None) -> None:
+    """An active dashboard still queues its thumbnail job."""
+    dash = Dashboard()
+    dash.id = 1
+
+    with (
+        patch("superset.models.dashboard.cache_dashboard_thumbnail") as task,
+        patch("superset.models.dashboard.get_current_user", return_value="admin"),
+    ):
+        dash.update_thumbnail()
+
+    task.delay.assert_called_once_with(current_user="admin", dashboard_id=1, force=True)
+
+
+def test_export_dashboards_round_trips_through_legacy_decoder(
+    session: Session,
+) -> None:
+    """The legacy JSON export serializes models and can be decoded again."""
+    Dashboard.metadata.create_all(session.get_bind())
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    dataset = SqlaTable(
+        table_name="my_table",
+        database=database,
+        columns=[TableColumn(column_name="ds", is_dttm=True, type="TIMESTAMP")],
+        metrics=[
+            SqlMetric(
+                metric_name="cnt",
+                expression="COUNT(*)",
+                currency={"symbol": "USD", "symbolPosition": "prefix"},
+            )
+        ],
+    )
+    session.add(dataset)
+    session.flush()
+    chart = Slice(
+        slice_name="My chart",
+        datasource_id=dataset.id,
+        datasource_type="table",
+        datasource_name="my_table",
+        viz_type="table",
+        params="{}",
+    )
+    dashboard = Dashboard(
+        dashboard_title="My dashboard",
+        json_metadata="{}",
+        position_json="{}",
+        slices=[chart],
+    )
+    session.add(dashboard)
+    session.flush()
+
+    exported = Dashboard.export_dashboards({dashboard.id})
+
+    decoded = json.loads(exported, object_hook=decode_dashboards)
+    (decoded_dashboard,) = decoded["dashboards"]
+    assert isinstance(decoded_dashboard, Dashboard)
+    assert decoded_dashboard.dashboard_title == "My dashboard"
+    assert [slc.slice_name for slc in decoded_dashboard.slices] == ["My chart"]
+    (decoded_dataset,) = decoded["datasources"]
+    assert isinstance(decoded_dataset, SqlaTable)
+    assert decoded_dataset.table_name == "my_table"
+    (column,) = decoded_dataset.columns
+    assert (column.column_name, column.is_dttm, column.type) == (
+        "ds",
+        True,
+        "TIMESTAMP",
+    )
+    (metric,) = decoded_dataset.metrics
+    assert (metric.metric_name, metric.expression) == ("cnt", "COUNT(*)")
+    assert metric.currency == {"symbol": "USD", "symbolPosition": "prefix"}
+
+
+@pytest.mark.parametrize(
+    "json_metadata",
+    [
+        pytest.param(None, id="null-metadata"),
+        pytest.param('{"native_filter_configuration": null}', id="null-filter-list"),
+        pytest.param(
+            '{"native_filter_configuration": [{"id": "F", "targets": null}]}',
+            id="null-targets",
+        ),
+    ],
+)
+def test_export_dashboards_accepts_null_metadata(
+    session: Session, json_metadata: str | None
+) -> None:
+    """Null metadata, filter lists or targets reference no datasets."""
+    Dashboard.metadata.create_all(session.get_bind())
+    dashboard = Dashboard(dashboard_title="My dashboard", json_metadata=json_metadata)
+    session.add(dashboard)
+    session.flush()
+
+    exported = json.loads(Dashboard.export_dashboards({dashboard.id}))
+
+    assert len(exported["dashboards"]) == 1
+    assert exported["datasources"] == []

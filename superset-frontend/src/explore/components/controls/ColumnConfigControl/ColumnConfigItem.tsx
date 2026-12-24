@@ -91,13 +91,13 @@ export default memo(function ColumnConfigItem({
   return (
     <Popover
       title={column.name}
-      content={() => (
+      content={
         <ColumnConfigPopover
           column={column}
           onChange={onChange}
           configFormLayout={configFormLayout}
         />
-      )}
+      }
       trigger="click"
       placement="right"
       style={{ width, height }}

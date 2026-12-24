@@ -26,191 +26,216 @@ beforeAll(() => {
   setupAGGridModules();
 });
 
-// eslint-disable-next-line no-restricted-globals -- TODO: Migrate from describe blocks
-describe('SamplesPane', () => {
-  fetchMock.post(
-    'end:/datasource/samples?force=false&datasource_type=table&datasource_id=34&per_page=100&page=1',
-    {
-      result: {
-        data: [],
-        colnames: [],
-        coltypes: [],
-      },
+fetchMock.post(
+  'end:/datasource/samples?force=false&datasource_type=table&datasource_id=34&per_page=100&page=1',
+  {
+    result: {
+      data: [],
+      colnames: [],
+      coltypes: [],
     },
-  );
+  },
+);
 
-  fetchMock.post(
-    'end:/datasource/samples?force=true&datasource_type=table&datasource_id=35&per_page=100&page=1',
-    {
-      result: {
-        data: [
-          { __timestamp: 1230768000000, genre: 'Action' },
-          { __timestamp: 1230768000010, genre: 'Horror' },
-        ],
-        colnames: ['__timestamp', 'genre'],
-        coltypes: [2, 1],
-        rowcount: 2,
-        sql_rowcount: 2,
-      },
+fetchMock.post(
+  'end:/datasource/samples?force=true&datasource_type=table&datasource_id=35&per_page=100&page=1',
+  {
+    result: {
+      data: [
+        { __timestamp: 1230768000000, genre: 'Action' },
+        { __timestamp: 1230768000010, genre: 'Horror' },
+      ],
+      colnames: ['__timestamp', 'genre'],
+      coltypes: [2, 1],
+      rowcount: 2,
+      sql_rowcount: 2,
     },
-  );
+  },
+);
 
-  fetchMock.post(
-    'end:/datasource/samples?force=false&datasource_type=table&datasource_id=36&per_page=100&page=1',
-    400,
-  );
+fetchMock.post(
+  'end:/datasource/samples?force=false&datasource_type=table&datasource_id=36&per_page=100&page=1',
+  400,
+);
 
-  fetchMock.post(
-    'end:/datasource/samples?force=false&datasource_type=table&datasource_id=40&per_page=100&page=1',
-    {
-      status: 400,
-      body: {
-        message:
-          'Hive requires a partition filter for this table. Add a filter and try again.',
-      },
+fetchMock.post(
+  'end:/datasource/samples?force=false&datasource_type=table&datasource_id=40&per_page=100&page=1',
+  {
+    status: 400,
+    body: {
+      message:
+        'Hive requires a partition filter for this table. Add a filter and try again.',
     },
-  );
+  },
+);
 
-  // A 200 response that carries no `result` payload, as reported in #36840.
-  fetchMock.post(
-    'end:/datasource/samples?force=false&datasource_type=table&datasource_id=37&per_page=100&page=1',
-    {},
-  );
+// A 200 response that carries no `result` payload, as reported in #36840.
+fetchMock.post(
+  'end:/datasource/samples?force=false&datasource_type=table&datasource_id=37&per_page=100&page=1',
+  {},
+);
 
-  // A 200 whose result carries rows but omits `rowcount`.
-  fetchMock.post(
-    'end:/datasource/samples?force=false&datasource_type=table&datasource_id=38&per_page=100&page=1',
-    {
-      result: {
-        data: [
-          { __timestamp: 1230768000000, genre: 'Action' },
-          { __timestamp: 1230768000010, genre: 'Horror' },
-        ],
-        colnames: ['__timestamp', 'genre'],
-        coltypes: [2, 1],
-      },
+// A 200 whose result carries rows but omits `rowcount`.
+fetchMock.post(
+  'end:/datasource/samples?force=false&datasource_type=table&datasource_id=38&per_page=100&page=1',
+  {
+    result: {
+      data: [
+        { __timestamp: 1230768000000, genre: 'Action' },
+        { __timestamp: 1230768000010, genre: 'Horror' },
+      ],
+      colnames: ['__timestamp', 'genre'],
+      coltypes: [2, 1],
     },
-  );
+  },
+);
 
-  // A partitioned dataset: the backend skipped COUNT(*) and reports that rows
-  // exist past this page instead of an exact total.
-  fetchMock.post(
-    'end:/datasource/samples?force=false&datasource_type=table&datasource_id=39&per_page=100&page=1',
-    {
-      result: {
-        data: [
-          { __timestamp: 1230768000000, genre: 'Action' },
-          { __timestamp: 1230768000010, genre: 'Horror' },
-        ],
-        colnames: ['__timestamp', 'genre'],
-        coltypes: [2, 1],
-        rowcount: 2,
-        total_count: 2,
-        total_count_is_lower_bound: true,
-      },
+// A partitioned dataset: the backend skipped COUNT(*) and reports that rows
+// exist past this page instead of an exact total.
+fetchMock.post(
+  'end:/datasource/samples?force=false&datasource_type=table&datasource_id=39&per_page=100&page=1',
+  {
+    result: {
+      data: [
+        { __timestamp: 1230768000000, genre: 'Action' },
+        { __timestamp: 1230768000010, genre: 'Horror' },
+      ],
+      colnames: ['__timestamp', 'genre'],
+      coltypes: [2, 1],
+      rowcount: 2,
+      total_count: 2,
+      total_count_is_lower_bound: true,
     },
+  },
+);
+
+const setForceQuery = jest.fn();
+
+afterAll(() => {
+  fetchMock.clearHistory().removeRoutes();
+  jest.resetAllMocks();
+});
+
+test('render', async () => {
+  const props = createSamplesPaneProps({ datasourceId: 34 });
+  const { findByText } = render(
+    <SamplesPane {...props} setForceQuery={setForceQuery} />,
   );
+  expect(
+    await findByText('No samples were returned for this dataset'),
+  ).toBeVisible();
+  await waitFor(() => {
+    expect(setForceQuery).toHaveBeenCalledTimes(0);
+  });
+});
 
-  const setForceQuery = jest.fn();
-
-  afterAll(() => {
-    fetchMock.clearHistory().removeRoutes();
-    jest.resetAllMocks();
+test('error response', async () => {
+  const props = createSamplesPaneProps({
+    datasourceId: 36,
+  });
+  const { findByText, findByRole } = render(<SamplesPane {...props} />, {
+    useRedux: true,
   });
 
-  test('render', async () => {
-    const props = createSamplesPaneProps({ datasourceId: 34 });
-    const { findByText } = render(
-      <SamplesPane {...props} setForceQuery={setForceQuery} />,
-    );
-    expect(
-      await findByText('No samples were returned for this dataset'),
-    ).toBeVisible();
-    await waitFor(() => {
-      expect(setForceQuery).toHaveBeenCalledTimes(0);
-    });
+  // The error is now rendered inside an Alert component, with a clear
+  // headline message and the raw error text as the description.
+  expect(await findByRole('alert')).toBeVisible();
+  expect(await findByText('Failed to load samples')).toBeVisible();
+  const errorDescription = await findByText('Error: Bad request');
+  expect(errorDescription).toHaveStyle({ whiteSpace: 'pre-wrap' });
+});
+
+test('Samples renders a readable Hive strict-mode error', async () => {
+  const { findByRole, queryByText } = render(
+    <SamplesPane {...createSamplesPaneProps({ datasourceId: 40 })} />,
+    { useRedux: true },
+  );
+  expect(await findByRole('alert')).toHaveTextContent(
+    'Hive requires a partition filter',
+  );
+  expect(queryByText(/TExecuteStatementResp/)).not.toBeInTheDocument();
+});
+
+test('force query, render', async () => {
+  const props = createSamplesPaneProps({
+    datasourceId: 35,
+    queryForce: true,
+  });
+  const { queryByText } = render(
+    <SamplesPane {...props} setForceQuery={setForceQuery} />,
+    {
+      useRedux: true,
+    },
+  );
+
+  await waitFor(() => {
+    expect(setForceQuery).toHaveBeenCalledTimes(1);
+  });
+  expect(queryByText('2 rows')).toBeVisible();
+  expect(queryByText('Action')).toBeVisible();
+  expect(queryByText('Horror')).toBeVisible();
+});
+
+test('renders the empty state when the response carries no result payload', async () => {
+  const props = createSamplesPaneProps({ datasourceId: 37 });
+  const { findByText, queryByRole } = render(<SamplesPane {...props} />, {
+    useRedux: true,
   });
 
-  test('error response', async () => {
-    const props = createSamplesPaneProps({
-      datasourceId: 36,
-    });
-    const { findByText, findByRole } = render(<SamplesPane {...props} />, {
+  expect(
+    await findByText('No samples were returned for this dataset'),
+  ).toBeVisible();
+  // The pane should not leak an internal TypeError through the error alert.
+  expect(queryByRole('alert')).not.toBeInTheDocument();
+});
+
+test('counts the returned rows when the response omits rowcount', async () => {
+  const props = createSamplesPaneProps({ datasourceId: 38 });
+  const { findByText, queryByText } = render(<SamplesPane {...props} />, {
+    useRedux: true,
+  });
+
+  expect(await findByText('Action')).toBeVisible();
+  // Falling back to 0 here would label a populated table as "0 rows".
+  expect(queryByText('0 rows')).not.toBeInTheDocument();
+  expect(queryByText('2 rows')).toBeVisible();
+});
+
+test('labels the row count as a lower bound when the total is not exact', async () => {
+  const props = createSamplesPaneProps({ datasourceId: 39 });
+  const { findByText, queryByText } = render(<SamplesPane {...props} />, {
+    useRedux: true,
+  });
+
+  expect(await findByText('Action')).toBeVisible();
+  expect(queryByText('2+ rows')).toBeVisible();
+  expect(queryByText('2 rows')).not.toBeInTheDocument();
+});
+
+const SAMPLES_41 = 'glob:*/datasource/samples?*datasource_id=41*';
+const NO_ROWS = { result: { data: [], colnames: [], coltypes: [] } };
+
+const samplesUrl = async (dashboardId?: number) => {
+  fetchMock.post(SAMPLES_41, NO_ROWS, { name: 'samples-41' });
+  try {
+    const props = createSamplesPaneProps({ datasourceId: 41 });
+    render(<SamplesPane {...props} dashboardId={dashboardId} />, {
       useRedux: true,
     });
-
-    // The error is now rendered inside an Alert component, with a clear
-    // headline message and the raw error text as the description.
-    expect(await findByRole('alert')).toBeVisible();
-    expect(await findByText('Failed to load samples')).toBeVisible();
-    const errorDescription = await findByText('Error: Bad request');
-    expect(errorDescription).toHaveStyle({ whiteSpace: 'pre-wrap' });
-  });
-
-  test('Samples renders a readable Hive strict-mode error', async () => {
-    const { findByRole, queryByText } = render(
-      <SamplesPane {...createSamplesPaneProps({ datasourceId: 40 })} />,
-      { useRedux: true },
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls('samples-41')).toHaveLength(1),
     );
-    expect(await findByRole('alert')).toHaveTextContent(
-      'Hive requires a partition filter',
-    );
-    expect(queryByText(/TExecuteStatementResp/)).not.toBeInTheDocument();
-  });
+    return fetchMock.callHistory.calls('samples-41')[0].url;
+  } finally {
+    fetchMock.removeRoute('samples-41');
+    fetchMock.clearHistory();
+  }
+};
 
-  test('force query, render', async () => {
-    const props = createSamplesPaneProps({
-      datasourceId: 35,
-      queryForce: true,
-    });
-    const { queryByText } = render(
-      <SamplesPane {...props} setForceQuery={setForceQuery} />,
-      {
-        useRedux: true,
-      },
-    );
+test('the samples request names the dashboard when given one', async () => {
+  expect(await samplesUrl(7)).toContain('dashboard_id=7');
+});
 
-    await waitFor(() => {
-      expect(setForceQuery).toHaveBeenCalledTimes(1);
-    });
-    expect(queryByText('2 rows')).toBeVisible();
-    expect(queryByText('Action')).toBeVisible();
-    expect(queryByText('Horror')).toBeVisible();
-  });
-
-  test('renders the empty state when the response carries no result payload', async () => {
-    const props = createSamplesPaneProps({ datasourceId: 37 });
-    const { findByText, queryByRole } = render(<SamplesPane {...props} />, {
-      useRedux: true,
-    });
-
-    expect(
-      await findByText('No samples were returned for this dataset'),
-    ).toBeVisible();
-    // The pane should not leak an internal TypeError through the error alert.
-    expect(queryByRole('alert')).not.toBeInTheDocument();
-  });
-
-  test('counts the returned rows when the response omits rowcount', async () => {
-    const props = createSamplesPaneProps({ datasourceId: 38 });
-    const { findByText, queryByText } = render(<SamplesPane {...props} />, {
-      useRedux: true,
-    });
-
-    expect(await findByText('Action')).toBeVisible();
-    // Falling back to 0 here would label a populated table as "0 rows".
-    expect(queryByText('0 rows')).not.toBeInTheDocument();
-    expect(queryByText('2 rows')).toBeVisible();
-  });
-
-  test('labels the row count as a lower bound when the total is not exact', async () => {
-    const props = createSamplesPaneProps({ datasourceId: 39 });
-    const { findByText, queryByText } = render(<SamplesPane {...props} />, {
-      useRedux: true,
-    });
-
-    expect(await findByText('Action')).toBeVisible();
-    expect(queryByText('2+ rows')).toBeVisible();
-    expect(queryByText('2 rows')).not.toBeInTheDocument();
-  });
+test('the samples request names no dashboard without one', async () => {
+  expect(await samplesUrl()).not.toContain('dashboard_id');
 });

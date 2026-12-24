@@ -4,25 +4,61 @@ inputs:
   token:
     description: GitHub token for authentication
     required: true
+  since-last-run:
+    description: >-
+      For push events, diff from the head of this workflow's last run on the
+      branch that was not cancelled, instead of the push's own `before`.
+      Workflows that collapse queued push runs need this so replaced pushes
+      are still covered. Needs `actions: read`.
+    required: false
+    default: "false"
+  skip-failed-runs:
+    description: >-
+      With since-last-run, also pass over earlier runs that finished without
+      succeeding, so a run whose build failed doesn't count as covering its
+      commit. For workflows that publish what they build.
+    required: false
+    default: "false"
 outputs:
   python:
     description: Whether Python-related files were changed
     value: ${{ steps.change-detector.outputs.python }}
+  python-app:
+    description: >-
+      Whether files the app-level suites (Integration, E2E, App CLI) depend on
+      were changed: "python" minus unit tests, plus the unit-test modules the
+      integration suites import. Neither group covers translation catalogs.
+    value: ${{ steps.change-detector.outputs.python-app }}
+  translations:
+    description: Whether translation catalogs or their tooling were changed
+    value: ${{ steps.change-detector.outputs.translations }}
   frontend:
     description: Whether frontend-related files were changed
     value: ${{ steps.change-detector.outputs.frontend }}
+  e2e-app-root:
+    description: Whether files the E2E `/app/prefix` leg guards were changed
+    value: ${{ steps.change-detector.outputs.e2e-app-root }}
   docker:
     description: Whether docker-related files were changed
     value: ${{ steps.change-detector.outputs.docker }}
+  docker-deps:
+    description: Whether dependency manifests the Docker image installs from were changed
+    value: ${{ steps.change-detector.outputs.docker-deps }}
   docs:
     description: Whether docs-related files were changed
     value: ${{ steps.change-detector.outputs.docs }}
+  e2e-async-queries:
+    description: Whether files the E2E Global Async Queries suite guards were changed
+    value: ${{ steps.change-detector.outputs.e2e-async-queries }}
   superset-extensions-cli:
     description: Whether superset-extensions-cli package-related files were changed
     value: ${{ steps.change-detector.outputs.superset-extensions-cli }}
   semantic-layers:
     description: Whether semantic-layer files were changed
     value: ${{ steps.change-detector.outputs.semantic-layers }}
+  db-engines:
+    description: Whether files the Presto/Hive legs exercise were changed
+    value: ${{ steps.change-detector.outputs.db-engines }}
   languages:
     description: >-
       JSON array of CodeQL languages touched, classified by file extension
@@ -40,3 +76,5 @@ runs:
       env:
         GITHUB_TOKEN: ${{ inputs.token }}
         GITHUB_OUTPUT: ${{ github.output }}
+        CHANGE_DETECTOR_SINCE_LAST_RUN: ${{ inputs.since-last-run }}
+        CHANGE_DETECTOR_SKIP_FAILED_RUNS: ${{ inputs.skip-failed-runs }}

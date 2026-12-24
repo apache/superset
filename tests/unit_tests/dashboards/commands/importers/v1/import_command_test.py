@@ -23,6 +23,7 @@ This addresses GitHub issue #22127.
 """
 
 import copy
+from types import SimpleNamespace
 from typing import Any
 
 from pytest_mock import MockerFixture
@@ -231,6 +232,7 @@ def test_dashboard_import_database_failure_has_asset_context(
     from superset import db, security_manager
     from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
     from superset.commands.importers.v1.errors import ImportAssetError
+    from superset.databases.error_provenance import mark_database_engine_error
     from superset.models.dashboard import Dashboard
 
     mocker.patch.object(security_manager, "can_access", return_value=True)
@@ -242,13 +244,16 @@ def test_dashboard_import_database_failure_has_asset_context(
         **copy.deepcopy(dashboards_config_1),
     }
     configs["databases/examples.yaml"]["sqlalchemy_uri"] = "postgresql://user@host/db"
+    error = OperationalError(
+        None,
+        None,
+        Exception('password authentication failed for user "hidden-user"'),
+    )
+    # Raised by the imported connection's engine, which marks its errors.
+    mark_database_engine_error(SimpleNamespace(sqlalchemy_exception=error))
     mocker.patch(
         "superset.commands.dashboard.importers.v1.import_database",
-        side_effect=OperationalError(
-            None,
-            None,
-            Exception('password authentication failed for user "hidden-user"'),
-        ),
+        side_effect=error,
     )
     with pytest.raises(ImportAssetError) as caught:
         ImportDashboardsCommand._import(configs)
@@ -458,6 +463,33 @@ def test_layout_only_chart_reference_does_not_reject_import(
     configs = copy.deepcopy(dashboards_config_1)
     ImportDashboardsCommand._import(configs)
     assert db.session.query(Dashboard).count() == len(configs)
+
+
+def test_native_filter_only_missing_dataset_does_not_reject_import(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """An exported dashboard can keep native-filter UUIDs for unbundled datasets."""
+    from superset import db, security_manager
+    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
+    from superset.models.dashboard import Dashboard
+    from superset.utils import json
+
+    Dashboard.metadata.create_all(db.session.get_bind())
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    configs = copy.deepcopy(dashboards_config_1)
+    dashboard_config = next(iter(configs.values()))
+    dashboard_config.setdefault("metadata", {})["native_filter_configuration"] = [
+        {
+            "id": "NATIVE_FILTER-dangling",
+            "targets": [{"datasetId": 999, "datasetUuid": "missing-dataset-uuid"}],
+        }
+    ]
+
+    ImportDashboardsCommand._import(configs)
+
+    imported = db.session.query(Dashboard).one()
+    metadata = json.loads(imported.json_metadata)
+    assert metadata["native_filter_configuration"][0]["targets"][0] == {}
 
 
 def test_dataset_failure_does_not_disclose_inaccessible_connection_name(
