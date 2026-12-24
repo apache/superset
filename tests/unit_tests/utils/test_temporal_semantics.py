@@ -34,10 +34,14 @@ from superset.utils.temporal_semantics import (
     ZoneSource,
 )
 
+MODULE = "superset.utils.temporal_semantics"
+
 UNUSABLE_ZONES: list[Any] = [
     "Not/AZone",
-    "/x",  # ZoneInfo raises ValueError
-    "America",  # a directory in the tz database: ZoneInfo raises OSError
+    "/x",
+    "America",  # a directory in the tz database
+    "europe/berlin",  # a case-insensitive filesystem would find it
+    "Factory",  # the tz database entry for "not configured"
     "../../etc/passwd",
     " UTC",
     "UTC\x00",
@@ -80,8 +84,9 @@ def test_parse_zone_rejects_everything_else_without_raising(name: Any) -> None:
         ("Asia/Tokyo", "America/New_York", "Asia/Tokyo", ZoneSource.DATASET),
         ("UTC", "America/New_York", "UTC", ZoneSource.DATASET),
         (None, "America/New_York", "America/New_York", ZoneSource.DEPLOYMENT),
-        ("", "America/New_York", "America/New_York", ZoneSource.DEPLOYMENT),
-        ("Not/AZone", "Asia/Tokyo", "Asia/Tokyo", ZoneSource.DEPLOYMENT),
+        # Only a dataset that says nothing inherits the default.
+        ("", "America/New_York", None, ZoneSource.NONE),
+        ("Not/AZone", "Asia/Tokyo", None, ZoneSource.NONE),
         ("Not/AZone", None, None, ZoneSource.NONE),
         (None, None, None, ZoneSource.NONE),
     ],
@@ -123,12 +128,36 @@ def test_flag_off_resolves_no_zone_and_keeps_the_offset() -> None:
     assert semantics.offset_hours == -4
 
 
-def test_an_engine_without_support_keeps_the_zone_so_callers_can_refuse() -> None:
+@pytest.mark.parametrize(
+    "dataset,default,supported,refuses,keeps_utc",
+    [
+        ("Asia/Tokyo", None, False, True, False),
+        ("Asia/Tokyo", "Europe/Paris", False, True, False),
+        (None, "Asia/Tokyo", False, False, True),
+        ("Asia/Tokyo", None, True, False, False),
+        (None, "Asia/Tokyo", True, False, False),
+        # Every engine can bucket in UTC.
+        ("UTC", "Asia/Tokyo", False, False, False),
+        (None, "UTC", False, False, False),
+        (None, None, False, False, False),
+    ],
+)
+def test_an_engine_without_support_fails_only_a_zone_chosen_for_the_dataset(
+    dataset: str | None,
+    default: str | None,
+    supported: bool,
+    refuses: bool,
+    keeps_utc: bool,
+) -> None:
     semantics = _resolve(
-        dataset_zone_name="Asia/Tokyo", engine_supports_bucketing=False
+        dataset_zone_name=dataset,
+        deployment_default=default,
+        engine_supports_bucketing=supported,
     )
-    assert semantics.zone_name == "Asia/Tokyo"
-    assert semantics.sql_bucketing is False
+    assert semantics.refuses_buckets is refuses
+    assert semantics.keeps_utc_buckets is keeps_utc
+    # Relative dates and time range bounds use the zone on every engine.
+    assert semantics.zone_name == (dataset or default)
 
 
 def test_cache_key_differs_for_everything_that_changes_a_result() -> None:
@@ -141,6 +170,13 @@ def test_cache_key_differs_for_everything_that_changes_a_result() -> None:
         _resolve(dataset_zone_name="Asia/Tokyo", engine_supports_bucketing=False),
     ]
     assert len({variant.cache_key_parts() for variant in variants}) == len(variants)
+
+
+def test_cache_key_differs_between_versions(monkeypatch: pytest.MonkeyPatch) -> None:
+    semantics = _resolve(dataset_zone_name="Asia/Tokyo")
+    before = semantics.cache_key_parts()
+    monkeypatch.setattr(f"{MODULE}.SEMANTICS_VERSION", -1)
+    assert semantics.cache_key_parts() != before
 
 
 @pytest.mark.parametrize(

@@ -25,11 +25,15 @@ so that the axis, filters, drills and exports cannot disagree.
 Resolution order, first match wins:
 
 1. feature flag off: no zone; the Hours offset applies as before
-2. the dataset's own zone
+2. the dataset's own zone. An empty string is a choice of no zone, and an unusable
+   name is no zone either. Neither inherits the deployment default.
 3. the deployment default
 4. no zone; the Hours offset applies as before
 
 A resolved zone replaces the Hours offset. The two are never added together.
+
+With the feature flag off, "no zone" describes SQL buckets only: the older
+``extra["timezone"]`` still converts labels and time range bounds.
 """
 
 from __future__ import annotations
@@ -40,7 +44,7 @@ from datetime import datetime, MAXYEAR, MINYEAR, timezone
 from enum import Enum
 from functools import lru_cache
 from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import available_timezones, ZoneInfo, ZoneInfoNotFoundError
 
 import pandas as pd
 
@@ -51,6 +55,10 @@ CONFIG_DEFAULT_KEY = "DATASET_TIMEZONE_DEFAULT"
 
 #: Feature flag gating SQL-side time zone bucketing.
 FEATURE_FLAG = "DATASET_TIMEZONE_SQL_BUCKETING"
+
+#: Part of the cache key. Raise it with any change to the results of a dataset that
+#: has a zone, so that servers on two versions do not share cached results.
+SEMANTICS_VERSION = 1
 
 
 class ZoneSource(str, Enum):
@@ -66,16 +74,21 @@ class ZoneSource(str, Enum):
 _NOT_A_REAL_ZONE = frozenset({"Factory"})
 
 
+@lru_cache(maxsize=1)
+def _zone_names() -> frozenset[str]:
+    """The names in the tz database. Cached, because each call reads the disk."""
+    return frozenset(available_timezones()) - _NOT_A_REAL_ZONE
+
+
 def parse_zone(name: Any) -> ZoneInfo | None:
     """
     Resolve an IANA zone name, or ``None`` if it is absent or unusable.
 
-    This is the only zone-validity check. ``ZoneInfo`` rejects bad names in
-    several ways: ``ZoneInfoNotFoundError`` for an unknown zone, ``ValueError``
-    for a malformed key such as ``"/x"``, and an ``OSError`` for a directory in
-    the tz database such as ``"America"``.
+    This is the only zone-validity check. Names must match the tz database
+    exactly, because ``ZoneInfo`` opens a file: ``europe/berlin`` would work on
+    macOS and fail on Linux.
     """
-    if not isinstance(name, str) or not name or name in _NOT_A_REAL_ZONE:
+    if not isinstance(name, str) or name not in _zone_names():
         return None
     try:
         return ZoneInfo(name)
@@ -152,9 +165,8 @@ class TemporalSemantics:
     #: The Hours offset. Applies only when :attr:`zone` is ``None``.
     offset_hours: float = 0
 
-    #: Whether a zone resolved and the engine has a verified SQL path. When
-    #: this is False with a zone set, callers must refuse to bucket rather than
-    #: fall back to UTC.
+    #: Whether a zone resolved and the engine has a verified SQL path. When this
+    #: is False, see :attr:`refuses_buckets` and :attr:`keeps_utc_buckets`.
     sql_bucketing: bool = False
 
     @property
@@ -173,6 +185,33 @@ class TemporalSemantics:
         """
         return zone_needs_no_conversion(self.zone_name)
 
+    @property
+    def refuses_buckets(self) -> bool:
+        """
+        True when grouping by time must fail: somebody chose this zone for the
+        dataset, and the engine cannot bucket in it.
+        """
+        return self._lacks_engine and self.source is ZoneSource.DATASET
+
+    @property
+    def keeps_utc_buckets(self) -> bool:
+        """
+        True when time buckets, and their labels, stay in UTC: the engine cannot
+        bucket in the zone, and the dataset only inherited it.
+
+        The zone still applies to relative dates and time range bounds, which need
+        no engine support.
+        """
+        return self._lacks_engine and self.source is ZoneSource.DEPLOYMENT
+
+    @property
+    def _lacks_engine(self) -> bool:
+        return (
+            self.zone is not None
+            and not self.sql_bucketing
+            and not self.needs_no_conversion
+        )
+
     def cache_key_parts(self) -> tuple[Any, ...]:
         """
         Contribution to the query cache key.
@@ -181,6 +220,7 @@ class TemporalSemantics:
         does not touch any row that would otherwise change the key.
         """
         return (
+            SEMANTICS_VERSION,
             self.zone_name,
             self.source.value,
             self.offset_hours,
@@ -205,8 +245,8 @@ def resolve_temporal_semantics(
     """
     Resolve the temporal semantics of a dataset. See the module docstring.
 
-    :param dataset_zone_name: the dataset's own zone; an explicit ``"UTC"`` wins
-        over a non-UTC deployment default
+    :param dataset_zone_name: the dataset's own zone, ``""`` for a dataset that has
+        opted out of one, or ``None`` to inherit the deployment default
     :param deployment_default: the ``DATASET_TIMEZONE_DEFAULT`` config value
     :param offset_hours: the Hours offset
     :param engine_supports_bucketing: whether the engine has a verified SQL path
@@ -217,7 +257,7 @@ def resolve_temporal_semantics(
             (dataset_zone_name, ZoneSource.DATASET),
             (deployment_default, ZoneSource.DEPLOYMENT),
         ):
-            if not name:
+            if name is None:
                 continue
             if (zone := parse_zone(name)) is not None:
                 return TemporalSemantics(
@@ -227,7 +267,9 @@ def resolve_temporal_semantics(
                     offset_hours=offset_hours,
                     sql_bucketing=engine_supports_bucketing,
                 )
-            _warn_unusable_zone(source, str(name))
+            if name != "":
+                _warn_unusable_zone(source, str(name))
+            break
 
     return TemporalSemantics(
         zone=None,

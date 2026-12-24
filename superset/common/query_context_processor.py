@@ -1198,13 +1198,21 @@ class QueryContextProcessor:
         return context
 
     @staticmethod
-    def _annotation_source_datasource(layer_value: Any) -> Datasource | None:
+    def _annotation_source_datasource(
+        layer_value: Any, skip_base_filter: bool = False
+    ) -> Datasource | None:
         """
         The datasource a chart-backed annotation layer's data comes from: the
         one in the referenced chart's saved query context when it has one, else
         the chart's own datasource. ``None`` when it cannot be resolved.
+
+        :param skip_base_filter: also find a chart the current user cannot access
         """
-        chart = ChartDAO.find_by_id(layer_value) if layer_value is not None else None
+        chart = (
+            ChartDAO.find_by_id(layer_value, skip_base_filter=skip_base_filter)
+            if layer_value is not None
+            else None
+        )
         if not chart:
             return None
         if not isinstance(chart.query_context, str):

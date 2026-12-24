@@ -1817,6 +1817,11 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         SELECT and GROUP BY only: filters convert their bounds instead, which
         keeps the column bare and its indexes usable.
 
+        When clocks go back an hour repeats, and a naive wall clock gives both
+        passes one value. Callers must therefore refuse a grain of an hour or less
+        in such a zone. To support one, this contract must first carry the instant
+        or the UTC offset of each bucket.
+
         :param col: the temporal column
         :param pdf: Python date format of the stored value, or ``None``
         :param time_grain: ISO duration grain, or ``None`` for no bucketing

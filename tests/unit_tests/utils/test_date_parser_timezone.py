@@ -26,6 +26,7 @@ from __future__ import annotations
 import time
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
+from typing import Any
 from unittest import mock
 from zoneinfo import ZoneInfo
 
@@ -38,6 +39,7 @@ from superset.utils.date_parser import (
     parse_human_datetime,
     parse_human_timedelta,
     resolve_wall_time,
+    to_instant,
 )
 
 LA = ZoneInfo("America/Los_Angeles")
@@ -230,6 +232,74 @@ def test_hours_ago_are_elapsed_hours_like_the_last_hours(
         assert _elapsed(*get_since_until(time_range, zone=LA), LA) == timedelta(
             hours=24
         )
+
+
+NEW_YORK = ZoneInfo("America/New_York")
+
+
+def _bounds_at(now: str, **kwargs: Any) -> list[str]:
+    """The bounds, in UTC, of a New York range evaluated at the UTC time ``now``."""
+    instant = datetime.fromisoformat(now).replace(tzinfo=timezone.utc)
+    local = instant.astimezone(NEW_YORK).replace(tzinfo=None)
+    parser = "superset.utils.date_parser"
+    with (
+        # freezegun drops ``fold``, which the real clock sets.
+        mock.patch(f"{parser}._now", return_value=local),
+        mock.patch("superset.feature_flag_manager.is_feature_enabled"),
+    ):
+        bounds = get_since_until(zone=NEW_YORK, **kwargs)
+    return [f"{to_instant(b, NEW_YORK):%m-%d %H:%M}" for b in bounds if b]
+
+
+@pytest.mark.parametrize(
+    "now,time_range,expected",
+    [
+        # 01:15 for the second time: the hour before is the first pass.
+        ("2026-11-01T06:15", "Last 1 hour", ["11-01 04:15", "11-01 05:15"]),
+        ("2026-03-08T07:30", "Last 1 hour", ["03-08 05:30", "03-08 06:30"]),
+        # The day before a day of 23 or 25 hours is a whole day too.
+        ("2026-03-08T17:00", "Current day", ["03-07 05:00", "03-08 05:00"]),
+        ("2026-11-01T17:00", "Current day", ["10-31 04:00", "11-01 04:00"]),
+    ],
+)
+def test_the_inherited_comparison_is_the_period_before(
+    now: str, time_range: str, expected: list[str]
+) -> None:
+    assert (
+        _bounds_at(now, time_range=time_range, instant_time_comparison_range="r")
+        == expected
+    )
+
+
+@pytest.mark.parametrize("time_shift", ["1 hour ago", "1 hour", "60 minutes ago"])
+def test_a_shift_by_hours_is_elapsed_time(time_shift: str) -> None:
+    """The first hour after clocks go forward, compared with the hour before."""
+    assert _bounds_at(
+        "2026-03-09T00:00",
+        time_range="2026-03-08T03:30:00 : 2026-03-08T04:30:00",
+        time_shift=time_shift,
+    ) == ["03-08 06:30", "03-08 07:30"]
+
+
+def test_a_shift_by_days_keeps_the_time_of_day() -> None:
+    noon = "2026-03-08T12:00:00 : 2026-03-08T13:00:00"
+    shifted = _bounds_at("2026-03-09T00:00", time_range=noon, time_shift="1 day ago")
+    assert shifted == ["03-07 17:00", "03-07 18:00"]
+
+
+def test_a_bound_with_an_offset_is_ordered_with_a_local_one() -> None:
+    now, since = "2024-06-16T00:00", "2024-06-15T12:00:00Z"
+    assert _bounds_at(now, since=since, until="2024-06-15T09:00:00") == [
+        "06-15 12:00",
+        "06-15 13:00",
+    ]
+    with pytest.raises(ValueError, match="From date cannot be larger"):
+        _bounds_at(now, since=since, until="2024-06-15T07:00:00")
+
+
+def test_the_normalizer_keeps_its_position() -> None:
+    args: Any = ["2024-01-01 : 2024-01-02", *[None] * 6, mock.Mock()]
+    assert get_since_until(*args)[0] == datetime(2024, 1, 1)
 
 
 # --- missing and repeated local midnight ----------------------------------------
