@@ -710,6 +710,25 @@ def test_get_columns_description_zero_row_probe_without_types(
     assert [column["type"] for column in columns] == ["INT", "STRING"]
 
 
+def test_get_columns_description_zero_row_probe_with_nul_in_name(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """A name that the driver returns with a NUL in it is read again."""
+    database, _ = _create_probe_database(mocker, tmp_path, limit_size=0)
+    probe_columns = mocker.patch(
+        "superset.connectors.sqla.utils._probe_columns",
+        side_effect=[
+            [{"column_name": "a long name\x00\x05", "type": "STRING"}],
+            [{"column_name": "a long name", "type": "STRING"}],
+        ],
+    )
+
+    columns = get_columns_description(database, None, None, "SELECT id FROM events")
+
+    assert probe_columns.call_count == 2
+    assert [column["column_name"] for column in columns] == ["a long name"]
+
+
 def test_get_columns_description_zero_row_probe_not_a_subquery(
     mocker: MockerFixture, tmp_path: Path
 ) -> None:
@@ -720,6 +739,34 @@ def test_get_columns_description_zero_row_probe_not_a_subquery(
 
     assert statements == ["PRAGMA user_version"]
     assert [column["column_name"] for column in columns] == ["user_version"]
+
+
+def test_get_columns_description_zero_row_probe_connects_once(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """The one-row probe runs on the connection that the zero-row probe opened."""
+    database, _ = _create_probe_database(mocker, tmp_path, limit_size=0)
+
+    get_columns_description(database, None, None, "PRAGMA user_version")
+
+    database.get_raw_connection.assert_called_once()  # type: ignore[attr-defined]
+
+
+def test_get_columns_description_zero_row_probe_database_down(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """A database that can't be reached isn't tried again with the one-row probe."""
+    database, _ = _create_probe_database(mocker, tmp_path, limit_size=0)
+    get_raw_connection = mocker.patch.object(
+        database,
+        "get_raw_connection",
+        side_effect=sqlite3.OperationalError("unable to connect"),
+    )
+
+    with pytest.raises(SupersetGenericDBErrorException, match="unable to connect"):
+        get_columns_description(database, None, None, "SELECT id FROM events")
+
+    get_raw_connection.assert_called_once()
 
 
 def test_get_columns_description_zero_row_probe_reports_query_error(

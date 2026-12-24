@@ -160,6 +160,17 @@ def test_zero_row_probe_falls_back_on_duplicate_column_names(
     assert [column["type"] for column in columns] == ["LONG", "LONG"]
 
 
+def test_zero_row_probe_falls_back_on_long_column_names(
+    probe_database: Database,
+) -> None:
+    """A long name read through a derived table can end in a NUL."""
+    query = f"SELECT CONCAT(c_varchar, '{'x' * 240}') FROM {PROBE_TABLE}"  # noqa: S608
+
+    columns = get_columns_description(probe_database, None, None, query)
+
+    assert "\x00" not in columns[0]["column_name"]
+
+
 class TestMySQLEngineSpecsDbEngineSpec(SupersetTestCase):
     @unittest.skipUnless(
         SupersetTestCase.is_module_installed("MySQLdb"), "mysqlclient not installed"
