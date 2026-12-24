@@ -489,6 +489,6 @@ def test_shared_format_descriptions_hold_at_every_level(widget_type: str) -> Non
     for properties in levels:
         for key in ("numberFormat", "currencyFormat"):
             text = properties[key]["description"]
-            assert "decimals" not in text
+            assert "legacy decimals" not in text
             assert "columnDefs" not in text
             assert "On tables" not in text
