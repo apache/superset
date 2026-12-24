@@ -278,7 +278,6 @@
     "babel-plugin-dynamic-import-node": "^2.3.3",
     "babel-plugin-jsx-remove-data-test-id": "^3.0.0",
     "baseline-browser-mapping": "^2.11.42",
-    "cheerio": "1.2.0",
     "cross-env": "^10.1.0",
     "css-loader": "^7.1.5",
     "fetch-mock": "^12.6.0",
@@ -351,9 +350,6 @@
     "@luma.gl/webgl": "~9.4.0",
     "@storybook/react-webpack5": {
       "webpack-dev-middleware": "^7.4.6"
-    },
-    "cheerio": {
-      "undici": "^7.30.2"
     },
     "core-js": "^3.38.1",
     "css-what": "^8.1.0",

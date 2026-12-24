@@ -266,6 +266,64 @@ class Markdown(Widget):
     ui = WidgetUi(default_size=(6, 4))
 
 
+def _readable_semantic_view(view_id: int, widget_type: str) -> Any | None:
+    """
+    The semantic view ``view_id`` when the caller can read it and its
+    provider is installed, else ``None``.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.daos.datasource import DatasourceDAO
+    from superset.semantic_layers.registry import registry
+    from superset.utils.core import DatasourceType
+
+    try:
+        view = DatasourceDAO.get_datasource(DatasourceType.SEMANTIC_VIEW, view_id)
+        view.raise_for_access()
+    except (SupersetException, SupersetSecurityException):
+        logger.info(
+            "Not enriching %s for semantic view %s, which the caller can't read",
+            widget_type,
+            view_id,
+        )
+        return None
+    if view.semantic_layer.type not in registry:
+        logger.info(
+            "Not enriching %s for semantic view %s, whose provider %r is not installed",
+            widget_type,
+            view_id,
+            view.semantic_layer.type,
+        )
+        return None
+    return view
+
+
+def _populate_selection_version(
+    _schema: dict[str, Any],
+    node: dict[str, Any],
+    parsed: BaseModel | None,
+    _series: list[str],
+    _upstream: dict[str, Any],
+) -> None:
+    """
+    Offer the chosen semantic view's current selection version as the one
+    choice, and the default, so a form fills in what a versioned view needs;
+    blank for an unversioned view, a dataset, or no source yet.
+    """
+    node["enum"] = []
+    node.pop("default", None)
+    source = getattr(parsed, "data_binding", None) if parsed else None
+    source = source if source is not None else parsed
+    view_id = getattr(source, "semantic_view_id", None) if source else None
+    if not view_id:
+        return
+    # pylint: disable=import-outside-toplevel
+    from superset.canvas.definition.ops import current_selection_version
+
+    if version := current_selection_version(view_id):
+        node["enum"] = [version]
+        node["default"] = version
+
+
 @widget(
     widget_type="echarts",
     name="ECharts",
@@ -329,7 +387,8 @@ class Echarts(Widget):
         node["properties"] = properties
 
     enrichers: ClassVar[dict[str, EnricherFn]] = {
-        "customize/series": _populate_chart_series
+        "customize/series": _populate_chart_series,
+        "dataBinding/semanticSelectionVersion": _populate_selection_version,
     }
 
 
@@ -344,6 +403,9 @@ class MetricTile(Widget):
     schema_version = DISPLAY_SCHEMA_VERSION
     migrators = DISPLAY_MIGRATORS
     ui = WidgetUi(default_size=(6, 3))
+    enrichers: ClassVar[dict[str, EnricherFn]] = {
+        "dataBinding/semanticSelectionVersion": _populate_selection_version,
+    }
 
 
 @widget(
@@ -357,6 +419,9 @@ class AgGridTable(Widget):
     schema_version = DISPLAY_SCHEMA_VERSION
     migrators = DISPLAY_MIGRATORS
     ui = WidgetUi(default_size=(12, 8))
+    enrichers: ClassVar[dict[str, EnricherFn]] = {
+        "dataBinding/semanticSelectionVersion": _populate_selection_version,
+    }
 
 
 def readable_chart(chart_id: Any) -> Slice | None:
@@ -564,14 +629,21 @@ class FilterSelect(Widget):
         # pylint: disable=import-outside-toplevel
         from superset.daos.semantic_layer import SemanticViewDAO
         from superset.semantic_layers.access import is_semantic_layers_enabled
+        from superset.semantic_layers.registry import registry
 
         node["enum"] = []
         node["x-enumNames"] = []
         if parsed is None or not is_semantic_layers_enabled():
             return
-        views = SemanticViewDAO.find_accessible_summaries(
-            search=None, offset=0, limit=FilterSelect.MAX_DATASET_CHOICES
-        )
+        # A view whose provider is not installed here can't be queried, so
+        # it isn't offered.
+        views = [
+            view
+            for view in SemanticViewDAO.find_accessible_summaries(
+                search=None, offset=0, limit=FilterSelect.MAX_DATASET_CHOICES
+            )
+            if view.provider in registry
+        ]
         chosen = getattr(parsed, "semantic_view_id", None)
         if chosen and chosen not in {view.id for view in views}:
             if view := SemanticViewDAO.find_by_id(chosen):
@@ -579,7 +651,7 @@ class FilterSelect(Widget):
                     view.raise_for_access()
                 except SupersetSecurityException:
                     view = None
-            if view is not None:
+            if view is not None and view.semantic_layer.type in registry:
                 views = [*views, view]
         node["enum"] = [view.id for view in views]
         node["x-enumNames"] = [view.name for view in views]
@@ -601,24 +673,24 @@ class FilterSelect(Widget):
     @staticmethod
     def _semantic_dimensions(view_id: int) -> list[str]:
         """The filterable dimensions of a semantic view the caller can read."""
-        # pylint: disable=import-outside-toplevel
-        from superset.daos.datasource import DatasourceDAO
-        from superset.utils.core import DatasourceType
-
+        view = _readable_semantic_view(view_id, "filter.select")
+        if view is None:
+            return []
         try:
-            view = DatasourceDAO.get_datasource(DatasourceType.SEMANTIC_VIEW, view_id)
-            view.raise_for_access()
-        except (SupersetException, SupersetSecurityException):
-            logger.info(
-                "Not enriching filter.select column enum for semantic view %s",
+            return list(view.column_names)
+        except Exception:  # pylint: disable=broad-except
+            # A failing provider leaves this control unenumerated, not the form.
+            logger.warning(
+                "Could not list the dimensions of semantic view %s",
                 view_id,
+                exc_info=True,
             )
             return []
-        return list(view.column_names)
 
     enrichers: ClassVar[dict[str, EnricherFn]] = {
         "datasetId": _populate_datasets,
         "semanticViewId": _populate_semantic_views,
+        "semanticSelectionVersion": _populate_selection_version,
         "column": _populate_columns,
     }
 
@@ -647,9 +719,14 @@ class FilterTimeRange(Widget):
             "Select an accessible ID with list_datasets; "
             "choices are not enumerated here."
         ),
-        "column": (
-            "Discover temporal columns with get_dataset_info; "
+        "semanticViewId": (
+            "Select an accessible ID with list_semantic_views; "
             "choices are not enumerated here."
+        ),
+        "column": (
+            "Discover temporal columns with get_dataset_info, or a semantic "
+            "view's temporal dimensions with list_metrics; choices are not "
+            "enumerated here."
         ),
     }
     behavior = WidgetBehavior(filter=True)
@@ -663,11 +740,28 @@ class FilterTimeRange(Widget):
         _series: list[str],
         _upstream: dict[str, Any],
     ) -> None:
-        if dataset := _readable_dataset(node, parsed, "filter.time_range"):
+        view_id = getattr(parsed, "semantic_view_id", None) if parsed else None
+        if view_id:
+            node["enum"] = []
+            if view := _readable_semantic_view(view_id, "filter.time_range"):
+                try:
+                    node["enum"] = [
+                        column.column_name for column in view.columns if column.is_dttm
+                    ]
+                except Exception:  # pylint: disable=broad-except
+                    # A failing provider leaves this control unenumerated.
+                    logger.warning(
+                        "Could not list the dimensions of semantic view %s",
+                        view_id,
+                        exc_info=True,
+                    )
+        elif dataset := _readable_dataset(node, parsed, "filter.time_range"):
             node["enum"] = dataset.dttm_cols
 
     enrichers: ClassVar[dict[str, EnricherFn]] = {
         "datasetId": FilterSelect._populate_datasets,
+        "semanticViewId": FilterSelect._populate_semantic_views,
+        "semanticSelectionVersion": _populate_selection_version,
         "column": _populate_columns,
     }
 
@@ -676,9 +770,9 @@ class FilterTimeRange(Widget):
         cls, control_values: dict[str, Any] | None
     ) -> list[dict[str, Any]]:
         """
-        The schema's errors, plus one for a dataset without its column or a
-        column without its dataset. Checked on every write, drafts included,
-        so a dataset is set together with its column.
+        The schema's errors, plus one for a source without its column or a
+        column without its source. Checked on every write, drafts included,
+        so a dataset or semantic view is set together with its column.
 
         Props are stored as written and the renderer reads the aliases, so a
         field's Python name (``dataset_id``) is refused rather than accepted
@@ -696,16 +790,18 @@ class FilterTimeRange(Widget):
         if errors:
             return errors
         parsed = cls.controls_class.model_validate(control_values)
-        if (getattr(parsed, "dataset_id", None) is None) != (
-            not getattr(parsed, "column", "")
-        ):
+        no_source = (
+            getattr(parsed, "dataset_id", None) is None
+            and getattr(parsed, "semantic_view_id", None) is None
+        )
+        if no_source != (not getattr(parsed, "column", "")):
             errors.append(
                 {
                     "loc": ["column"],
                     "message": (
-                        "A time range filter takes a dataset and a column "
-                        "together, or neither to reach every saved chart's own "
-                        "time column"
+                        "A time range filter takes a dataset or semantic view "
+                        "and a column together, or neither to reach every "
+                        "saved chart's own time column"
                     ),
                 }
             )
