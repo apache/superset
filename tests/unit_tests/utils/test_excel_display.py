@@ -179,6 +179,25 @@ def test_attach_datasource_formats_fills_omitted_chart_maps() -> None:
     assert unchanged["columnFormats"] == {"sales": ".0f"}
 
 
+def test_attach_datasource_formats_reads_metric_currencies() -> None:
+    """A currency saved on a dataset metric reaches the Table styles."""
+    merged = attach_datasource_formats(
+        {"viz_type": "table"},
+        {
+            "column_formats": {"sales": ",.2f"},
+            "metrics": [
+                {"metric_name": "sales", "currency": {"symbol": "USD"}},
+                {"metric_name": "orders", "currency": None},
+                {"metric_name": "rate", "currency": {"symbolPosition": "prefix"}},
+            ],
+        },
+    )
+    assert merged["currencyFormats"] == {"sales": {"symbol": "USD"}}
+    styles = styles_from_table_form_data(["sales", "orders", "rate"], merged)
+    assert list(styles) == ["sales"]
+    assert styles["sales"].number_format == '"$"#,##0.00'
+
+
 def test_styles_from_pivot_form_data_matches_flattened_metric() -> None:
     """Per-metric columnFormats win over valueFormat on flattened pivot headers."""
     styles = styles_from_pivot_form_data(
