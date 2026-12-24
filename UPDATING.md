@@ -231,6 +231,14 @@ assists people when migrating to a new version.
   automatically. If the metadata tables aren't on the default `search_path`,
   use the schema-qualified name the check prints in the `DROP`, and
   `ON <schema>.ab_user` in the `CREATE`.
+- [43536](https://github.com/apache/superset/pull/43536): The Settings > Info
+  profile page (`/user_info/`) is gated by `can_userinfo` on `UserInfo`
+  instead of `can_read` on `user`, so Alpha and Gamma users can open it.
+  `superset init` grants the new permission to the built-in roles, and the
+  `f3aeb46c8210` migration adds it to any custom role that held `can_read` on
+  `user`; the old permission is not removed. Role definitions managed outside
+  Superset (scripts, exported roles) should grant `can_userinfo` on `UserInfo`
+  for profile access.
 - Import failures on the chart, dataset, database and saved-query
   `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
   one of those bundles, are reported the way dashboard imports have been since
