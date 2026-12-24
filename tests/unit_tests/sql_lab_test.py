@@ -900,6 +900,95 @@ def test_execute_sql_statements_raises_when_mutator_strips_all_statements(
         )
 
 
+@pytest.mark.parametrize(
+    "ctas_method, create",
+    [("TABLE", "CREATE TABLE"), ("VIEW", "CREATE VIEW")],
+)
+@pytest.mark.parametrize(
+    "sqllab_ctas_no_limit, expected_limit",
+    [(False, "LIMIT 101"), (True, None)],
+)
+def test_execute_sql_statements_ctas_limit(
+    mocker: MockerFixture,
+    app: SupersetApp,
+    ctas_method: str,
+    create: str,
+    sqllab_ctas_no_limit: bool,
+    expected_limit: str | None,
+) -> None:
+    """
+    CTAS/CVAS queries keep the SQL Lab row limit unless `SQLLAB_CTAS_NO_LIMIT`
+    is set. The limit goes on the `SELECT` before it is wrapped in the
+    `CREATE`, which `apply_limit()` would otherwise skip as mutating.
+    """
+    from superset.sql.parse import LimitMethod
+
+    query = mocker.MagicMock()
+    query.limit = 100
+    query.database = mocker.MagicMock()
+    query.database.cache_timeout = 100
+    query.status = "RUNNING"
+    query.select_as_cta = True
+    query.ctas_method = ctas_method
+    query.tmp_table_name = "tmp_table"
+    query.tmp_schema_name = None
+    query.database.allow_run_async = True
+    query.database.allow_dml = False
+    query.database.db_engine_spec.engine = "sqlite"
+    query.database.db_engine_spec.run_multiple_statements_as_one = False
+    query.database.db_engine_spec.allows_sql_comments = True
+    query.database.db_engine_spec.supports_cross_catalog_queries = False
+    query.database.db_engine_spec.get_limit_method.return_value = (
+        LimitMethod.FORCE_LIMIT
+    )
+
+    executed: list[str] = []
+
+    def record(sql: str, **kwargs: Any) -> str:
+        executed.append(sql)
+        return sql
+
+    mocker.patch.object(
+        query.database, "mutate_sql_based_on_config", side_effect=record
+    )
+    mocker.patch("superset.sql_lab.get_query", return_value=query)
+    mocker.patch("superset.sql_lab.execute_query")
+    mocker.patch(
+        "superset.sql_lab._serialize_and_expand_data", return_value=([], [], [], [])
+    )
+    mocker.patch("superset.sql_lab._serialize_payload", return_value="payload")
+    mocker.patch("superset.sql_lab.db.session.refresh", return_value=None)
+    mocker.patch("superset.sql_lab.commit_query_unless_stopped", return_value=True)
+    mocker.patch("superset.sql_lab.commit_target_transaction", return_value=True)
+    mocker.patch("superset.sql_lab.results_backend", return_value=True)
+    mocker.patch.dict(
+        app.config,
+        {
+            "SQLLAB_CTAS_NO_LIMIT": sqllab_ctas_no_limit,
+            "SQL_MAX_ROW": 1000,
+            "STATS_LOGGER": MagicMock(),
+        },
+    )
+
+    execute_sql_statements(
+        query_id=1,
+        rendered_query="SELECT id, name FROM users",
+        return_results=True,
+        store_results=True,
+        start_time=None,
+        expand_data=False,
+        log_params={},
+    )
+
+    executed_sql = executed[-1]
+    assert executed_sql.startswith(f'{create} "tmp_table" AS')
+    if expected_limit:
+        assert expected_limit in executed_sql
+    else:
+        assert "LIMIT" not in executed_sql
+    assert query.select_as_cta_used
+
+
 def test_execute_sql_statements_raises_when_mutator_strips_single_block(
     mocker: MockerFixture, app: SupersetApp
 ) -> None:

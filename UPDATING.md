@@ -24,6 +24,11 @@ assists people when migrating to a new version.
 
 ## Next
 
+- SQL Lab CTAS/CVAS queries apply the SQL Lab row limit (`query.limit`, capped
+  by `SQL_MAX_ROW`) to their `SELECT` again when `SQLLAB_CTAS_NO_LIMIT` is
+  `False` (the default), as they did before 6.0. Set
+  `SQLLAB_CTAS_NO_LIMIT = True` to keep creating tables and views from the
+  full result.
 - Canvas ECharts, KPI tiles and tables use widget schema version 3. The chained
   props migrator pins `inheritMetricFormats: false` on existing version 1/2
   instances so upgrades and unrelated edits preserve their number displays.
