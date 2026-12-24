@@ -260,7 +260,7 @@ commands.registerCommand(
 
 ### Menus
 
-Extensions can contribute new menu items or context menus to the host application, providing users with additional actions and options. Each menu item specifies the view and command to execute, the target area, and the location (`primary`, `secondary`, or `context`). Menu contribution areas are uniquely identified (e.g., `sqllab.editor` for the SQL Lab editor).
+Extensions can contribute new menu items or context menus to the host application, providing users with additional actions and options. Each menu item specifies the view and command to execute, the target area, and the location (`primary`, `secondary`, or `context`). Menu contribution areas are uniquely identified (e.g., `sqllab.editor` for the SQL Lab editor). An item's optional `when` names a single context key, and only a location whose menu repeats per target, such as the [canvas widget menu](#canvas-widget-menu), reads it; every other location shows the item regardless.
 
 ```typescript
 import { menus } from '@apache-superset/core';
@@ -282,6 +282,53 @@ menus.registerMenuItem(
   'sqllab.editor',
   'context',
 );
+```
+
+#### Canvas widget menu
+
+Each widget on a canvas has a menu at its top right (behind the `CANVAS` feature flag). Register an item at `canvas.WIDGET_MENU_LOCATION` whose `view` is the widget type it is for, or `*` for every widget that isn't a container. The item's label is its command's `title`. The menu only appears once it has an item to show, and not while the canvas is being edited.
+
+This menu repeats once per widget, like the per-row locations under [Views](#views), so there is no "current" widget for the `canvas` namespace to report. The command is handed the one thing it cannot work out for itself, a `canvas.WidgetRef` with the canvas and placement ids, and reads the rest from the namespace: `canvas.getWidget(nodeId)` is the widget's type, props, and the filter and cross-filter values that reach it, and `canvas.onDidChangeWidgets` fires as the widgets on the open canvas change.
+
+```typescript
+import { canvas, commands, menus } from '@apache-superset/core';
+
+commands.registerCommand(
+  { id: 'acme.kpi.copy', title: 'Copy as JSON' },
+  ({ nodeId }: canvas.WidgetRef) => {
+    const widget = canvas.getWidget(nodeId);
+    return navigator.clipboard.writeText(JSON.stringify(widget?.props));
+  },
+);
+
+menus.registerMenuItem(
+  { view: 'extensions.acme.kpi.kpi', command: 'acme.kpi.copy' },
+  canvas.WIDGET_MENU_LOCATION,
+  'primary',
+);
+```
+
+An item that applies to only some widgets of its type, such as an action the current user may take on one widget but not another, names a context key in `when`. The widget's renderer sets the keys its widget holds through its `setMenuContext` prop, replacing the ones it set before, and the item shows on the widgets that hold its key. Keys are plain strings; prefix them with your extension's id. They go with the widget when it leaves the canvas.
+
+```typescript
+menus.registerMenuItem(
+  {
+    view: 'extensions.acme.kpi.kpi',
+    command: 'acme.kpi.copy',
+    when: 'acme.kpi.hasValue',
+  },
+  canvas.WIDGET_MENU_LOCATION,
+  'primary',
+);
+
+// In the KPI's renderer, which knows whether it has a value:
+function Kpi({ setMenuContext }: canvas.CanvasWidgetProps) {
+  const value = useKpiValue();
+  useEffect(() => {
+    setMenuContext?.(value === undefined ? [] : ['acme.kpi.hasValue']);
+  }, [setMenuContext, value]);
+  // ...
+}
 ```
 
 ### Editors
