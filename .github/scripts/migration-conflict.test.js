@@ -1,0 +1,339 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+// Runs migration-conflict.js against a migrations folder written to a
+// temporary directory and a fake `github`.
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+
+const {
+  MARKER,
+  check,
+  parseMigration,
+} = require('./migration-conflict.js');
+
+const VERSIONS = 'superset/migrations/versions';
+const LEGACY_BODY =
+  '### ⚠️ Possible DB migration conflict\n\n@someone the base branch `master` picked up a new database migration';
+
+const script = (revision, downRevision) =>
+  `"""a migration\n\nRevision ID: ${revision}\n"""\n\n` +
+  `revision = "${revision}"\ndown_revision = ${downRevision === null ? 'None' : `"${downRevision}"`}\n`;
+
+// A branch whose chain is aaa <- bbb <- ccc, so ccc is the head.
+function branchTree(extra = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'migration-conflict-'));
+  const dir = path.join(root, VERSIONS);
+  fs.mkdirSync(dir, { recursive: true });
+  const files = {
+    '2026-01-01_00-00_aaa_first.py': script('aaa', null),
+    '2026-01-02_00-00_bbb_second.py': script('bbb', 'aaa'),
+    '2026-01-03_00-00_ccc_third.py': script('ccc', 'bbb'),
+    '__init__.py': '',
+    ...extra,
+  };
+  for (const [name, body] of Object.entries(files)) {
+    fs.writeFileSync(path.join(dir, name), body);
+  }
+  return root;
+}
+
+// `pulls` maps a PR number to { files: [{ filename, status, content }],
+// comments: [...] }; `failContent` lists PR numbers whose reads throw.
+function fakeGithub(pulls, { failContent = [] } = {}) {
+  const calls = { created: [], updated: [], deleted: [], contentReads: 0 };
+  let nextId = 1000;
+  const list = fn => fn;
+  const rest = {
+    pulls: {
+      list: list(() =>
+        Object.keys(pulls).map(n => ({
+          number: Number(n),
+          user: { login: `author${n}` },
+          head: { sha: `sha${n}` },
+        })),
+      ),
+      listFiles: list(({ pull_number }) =>
+        pulls[pull_number].files.map(({ filename, status }) => ({
+          filename,
+          status,
+        })),
+      ),
+    },
+    issues: {
+      listComments: list(({ issue_number }) => pulls[issue_number].comments || []),
+      createComment: async ({ issue_number, body }) => {
+        calls.created.push({ issue_number, body });
+        return { data: { id: nextId++ } };
+      },
+      updateComment: async ({ comment_id, body }) => {
+        calls.updated.push({ comment_id, body });
+      },
+      deleteComment: async ({ comment_id }) => {
+        calls.deleted.push(comment_id);
+      },
+    },
+    repos: {
+      getContent: async ({ path: file, ref }) => {
+        calls.contentReads += 1;
+        const number = Number(ref.replace('sha', ''));
+        if (failContent.includes(number)) {
+          throw Object.assign(new Error('Not Found'), { status: 404 });
+        }
+        const found = pulls[number].files.find(f => f.filename === file);
+        return {
+          data: {
+            content: Buffer.from(found.content).toString('base64'),
+            encoding: 'base64',
+          },
+        };
+      },
+    },
+  };
+  return {
+    calls,
+    github: { rest, paginate: async (fn, args) => fn(args) },
+  };
+}
+
+const context = {
+  ref: 'refs/heads/master',
+  repo: { owner: 'apache', repo: 'superset' },
+};
+const core = { info() {}, warning() {} };
+const added = (revision, parent) => ({
+  filename: `${VERSIONS}/2026-02-01_00-00_${revision}_new.py`,
+  status: 'added',
+  content: script(revision, parent),
+});
+const botComment = (id, body) => ({
+  id,
+  body,
+  user: { login: 'github-actions[bot]' },
+});
+
+async function run(pulls, options, extra) {
+  const { github, calls } = fakeGithub(pulls, options);
+  const results = await check({ github, context, core }, branchTree(extra));
+  return { calls, results };
+}
+
+test('a push that only modifies a migration gives no comments', async () => {
+  // The tree after such a push still has the single chain aaa <- bbb <- ccc;
+  // PRs that only edit a migration or only touch migrations/shared get nothing.
+  const { calls } = await run({
+    47975: {
+      files: [
+        { filename: `${VERSIONS}/2026-01-02_00-00_bbb_second.py`, status: 'modified' },
+      ],
+    },
+    48386: {
+      files: [
+        { filename: 'superset/migrations/shared/migrate_viz/processors.py', status: 'modified' },
+      ],
+    },
+  });
+  assert.deepEqual(calls.created, []);
+  assert.deepEqual(calls.updated, []);
+  assert.deepEqual(calls.deleted, []);
+  assert.equal(calls.contentReads, 0);
+});
+
+test('a PR already pointing at the head gets no comment', async () => {
+  const { calls, results } = await run({
+    47420: { files: [added('ddd', 'ccc')], comments: [botComment(1, LEGACY_BODY)] },
+    47451: { files: [added('eee', 'ccc')] },
+  });
+  assert.deepEqual(calls.created, []);
+  assert.deepEqual(calls.deleted, []);
+  assert.deepEqual(results, { 47420: 'clear', 47451: 'clear' });
+});
+
+test('a PR whose migration shares a parent with one on the branch gets one comment', async () => {
+  const { calls, results } = await run({
+    100: { files: [added('ddd', 'bbb')] },
+  });
+  assert.equal(calls.created.length, 1);
+  assert.equal(calls.created[0].issue_number, 100);
+  assert.match(calls.created[0].body, new RegExp(MARKER));
+  assert.match(calls.created[0].body, /`ddd` has `down_revision` `bbb`.*`ccc`/);
+  assert.match(calls.created[0].body, /@author100/);
+  assert.deepEqual(results, { 100: 'notified' });
+});
+
+test('a conflict already reported is not posted again', async () => {
+  const first = await run({ 100: { files: [added('ddd', 'bbb')] } });
+  const comment = botComment(5, first.calls.created[0].body);
+  const { calls, results } = await run({
+    100: { files: [added('ddd', 'bbb')], comments: [comment] },
+  });
+  assert.deepEqual(calls.created, []);
+  assert.deepEqual(calls.deleted, []);
+  assert.deepEqual(results, { 100: 'reported' });
+});
+
+test('a new conflict replaces the old comment with one new comment', async () => {
+  // Reported against ccc; another migration then lands on bbb as well.
+  const first = await run({ 100: { files: [added('ddd', 'bbb')] } });
+  const old = botComment(5, first.calls.created[0].body);
+  const { calls, results } = await run(
+    {
+      100: {
+        files: [added('ddd', 'bbb')],
+        comments: [
+          botComment(3, LEGACY_BODY),
+          { id: 4, body: `> ${MARKER}`, user: { login: 'someone' } },
+          old,
+        ],
+      },
+    },
+    {},
+    { '2026-01-04_00-00_fff_sibling.py': script('fff', 'bbb') },
+  );
+  assert.equal(calls.created.length, 1);
+  assert.match(calls.created[0].body, /`ccc`, `fff`/);
+  // Only the bot's marked comment goes; a person's quote and the earlier
+  // version's comment stay.
+  assert.deepEqual(calls.deleted, [5]);
+  assert.deepEqual(calls.updated, []);
+  assert.deepEqual(results, { 100: 'notified' });
+});
+
+test('a conflict the earlier workflow already warned about takes over its newest comment', async () => {
+  const { calls, results } = await run({
+    100: {
+      files: [added('ddd', 'bbb')],
+      comments: [botComment(3, LEGACY_BODY), botComment(4, LEGACY_BODY)],
+    },
+  });
+  assert.deepEqual(calls.created, []);
+  assert.deepEqual(calls.deleted, []);
+  assert.equal(calls.updated.length, 1);
+  assert.equal(calls.updated[0].comment_id, 4);
+  assert.match(calls.updated[0].body, new RegExp(MARKER));
+  assert.deepEqual(results, { 100: 'adopted' });
+
+  // The next run sees it as reported.
+  const again = await run({
+    100: {
+      files: [added('ddd', 'bbb')],
+      comments: [botComment(3, LEGACY_BODY), botComment(4, calls.updated[0].body)],
+    },
+  });
+  assert.deepEqual(again.calls.created, []);
+  assert.deepEqual(again.calls.updated, []);
+  assert.deepEqual(again.results, { 100: 'reported' });
+});
+
+test('a re-pointed PR has its comment edited to say so, without a new one', async () => {
+  const first = await run({ 100: { files: [added('ddd', 'bbb')] } });
+  const comment = botComment(5, first.calls.created[0].body);
+  const { calls, results } = await run({
+    100: { files: [added('ddd', 'ccc')], comments: [comment] },
+  });
+  assert.deepEqual(calls.created, []);
+  assert.equal(calls.updated.length, 1);
+  assert.equal(calls.updated[0].comment_id, 5);
+  assert.match(calls.updated[0].body, /conflict resolved/);
+  assert.deepEqual(results, { 100: 'clear' });
+
+  const again = await run({
+    100: { files: [added('ddd', 'ccc')], comments: [botComment(5, calls.updated[0].body)] },
+  });
+  assert.deepEqual(again.calls.updated, []);
+});
+
+test('two chained migrations in one PR conflict only through the first', async () => {
+  const { calls } = await run({
+    100: { files: [added('ddd', 'ccc'), added('eee', 'ddd')] },
+  });
+  assert.deepEqual(calls.created, []);
+});
+
+test('a migration the branch already has is not its own conflict', async () => {
+  // E.g. a release-branch PR carrying a migration that also reached the
+  // branch another way.
+  const { calls } = await run({
+    100: {
+      files: [
+        { filename: `${VERSIONS}/2026-01-03_00-00_ccc_third.py`, status: 'added', content: script('ccc', 'bbb') },
+      ],
+    },
+  });
+  assert.deepEqual(calls.created, []);
+});
+
+test('only new files under migrations/versions are read', async () => {
+  const { calls } = await run({
+    100: {
+      files: [
+        { filename: 'superset/migrations/shared/helpers.py', status: 'added', content: script('ddd', 'bbb') },
+        { filename: `${VERSIONS}/README.md`, status: 'added', content: script('ddd', 'bbb') },
+      ],
+    },
+  });
+  assert.deepEqual(calls.created, []);
+  assert.equal(calls.contentReads, 0);
+});
+
+test('a PR that fails to read is skipped and the others still checked', async () => {
+  const { calls, results } = await run(
+    {
+      100: { files: [added('ddd', 'bbb')] },
+      200: { files: [added('eee', 'bbb')] },
+    },
+    { failContent: [100] },
+  );
+  assert.deepEqual(results, { 100: 'error', 200: 'notified' });
+  assert.deepEqual(calls.created.map(c => c.issue_number), [200]);
+});
+
+test('parseMigration reads the forms used in the migrations folder', () => {
+  assert.deepEqual(parseMigration(script('abc', 'def')), {
+    revision: 'abc',
+    downRevisions: ['def'],
+  });
+  assert.deepEqual(
+    parseMigration('revision: str = "abc"\ndown_revision: str = "def"\n'),
+    { revision: 'abc', downRevisions: ['def'] },
+  );
+  assert.deepEqual(
+    parseMigration('revision = "abc"\ndown_revision = (\n    "d1",\n    \'d2\',\n)\n'),
+    { revision: 'abc', downRevisions: ['d1', 'd2'] },
+  );
+  assert.deepEqual(parseMigration('revision = "abc"\ndown_revision = None\n'), {
+    revision: 'abc',
+    downRevisions: [],
+  });
+  // The docstring's "Revision ID:" and "Revises:" lines are not assignments.
+  assert.equal(parseMigration('"""\nRevision ID: abc\nRevises: def\n"""\n'), null);
+});
+
+test('the workflow runs only on pushes and reads the script from its checkout', () => {
+  const workflow = fs.readFileSync(
+    path.join(__dirname, '..', 'workflows', 'check-db-migration-conflict.yml'),
+    'utf8',
+  );
+  assert.doesNotMatch(workflow, /^\s*pull_request/m);
+  assert.match(workflow, /require\(`\$\{process\.env\.GITHUB_WORKSPACE\}\/\.github\/scripts\/migration-conflict\.js`\)/);
+});
