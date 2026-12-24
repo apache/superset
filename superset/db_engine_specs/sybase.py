@@ -49,6 +49,20 @@ class SybaseEngineSpec(MssqlEngineSpec):
         """
         return None
 
+    @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # ``MssqlEngineSpec``'s sub-second templates cast the epoch base
+        # to DATETIME2, a type neither SAP ASE (which has ``bigdatetime``)
+        # nor SQL Anywhere provides, so keep the generic template until
+        # an ASE equivalent is confirmed on a live server.
+        return cls.epoch_to_dttm().replace("{col}", "(({col})/1000)")
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        # See ``epoch_ms_to_dttm``: pinned explicitly so this does not
+        # silently pick up the SQL Server template through inheritance.
+        return cls.epoch_ms_to_dttm().replace("{col}", "(({col})/1000)")
+
     metadata = {
         "description": (
             "SAP ASE (formerly Sybase) is an enterprise relational database."

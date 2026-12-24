@@ -22,7 +22,7 @@ import logging
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from threading import Barrier, Event, Thread
@@ -247,13 +247,43 @@ def test_get_db_engine_spec(mocker: MockerFixture) -> None:
             datetime(2023, 1, 1, 1, 23, 45, 600000),
             TableColumn(python_date_format="epoch_ms"),
             Database(),
-            "1672536225000",
+            "1672536225600",
         ),
         (
             datetime(2023, 1, 1, 1, 23, 45, 600000),
             TableColumn(python_date_format="epoch_us"),
             Database(),
-            "1672536225000000",
+            "1672536225600000",
+        ),
+        # Pre-1970 bounds floor at the column's resolution instead of
+        # truncating toward zero: 1969-12-31 23:59:59.5 is -500 epoch_ms,
+        # not 0, and -1 epoch_s.
+        (
+            datetime(1969, 12, 31, 23, 59, 59, 500000),
+            TableColumn(python_date_format="epoch_s"),
+            Database(),
+            "-1",
+        ),
+        (
+            datetime(1969, 12, 31, 23, 59, 59, 500000),
+            TableColumn(python_date_format="epoch_ms"),
+            Database(),
+            "-500",
+        ),
+        (
+            datetime(1969, 12, 31, 23, 59, 59, 500000),
+            TableColumn(python_date_format="epoch_us"),
+            Database(),
+            "-500000",
+        ),
+        # A timezone-aware bound is converted, not read as wall clock.
+        (
+            datetime(
+                2023, 1, 1, 2, 23, 45, 600000, tzinfo=timezone(timedelta(hours=1))
+            ),
+            TableColumn(python_date_format="epoch_ms"),
+            Database(),
+            "1672536225600",
         ),
         (
             datetime(2023, 1, 1, 1, 23, 45, 600000),

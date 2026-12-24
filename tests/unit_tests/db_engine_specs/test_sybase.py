@@ -27,3 +27,19 @@ def test_identifier_quote_uses_square_brackets() -> None:
         "end": "]",
         "escape_by_doubling": True,
     }
+
+
+def test_epoch_subsecond_templates_keep_the_generic_form() -> None:
+    """SAP ASE and SQL Anywhere have no DATETIME2 type, so the SQL Server
+    sub-second epoch templates cannot run there; Sybase keeps the generic
+    division template it had before those overrides existed."""
+    from superset.db_engine_specs.sybase import SybaseEngineSpec
+
+    assert (
+        SybaseEngineSpec.epoch_ms_to_dttm()
+        == "dateadd(S, (({col})/1000), '1970-01-01')"
+    )
+    assert (
+        SybaseEngineSpec.epoch_us_to_dttm()
+        == "dateadd(S, (((({col})/1000))/1000), '1970-01-01')"
+    )

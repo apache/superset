@@ -4646,3 +4646,29 @@ def test_a_string_column_the_engine_parses_for_the_filter_is_not_mirrored(
     probe.assert_not_called()
     assert "dt_epoch" not in sql
     assert "PARSE(event_day) >= CAST('2026-01-01 00:00:00.000000' AS TIMESTAMP)" in sql
+
+
+@pytest.mark.parametrize(
+    "dttm,python_date_format,expected",
+    [
+        (datetime(2023, 11, 14, 22, 13, 20, 123456), "epoch_ms", 1700000000123),
+        (datetime(2023, 11, 14, 22, 13, 20, 123456), "epoch_us", 1700000000123456),
+        (datetime(1969, 12, 31, 23, 59, 59, 500000), "epoch_ms", -500),
+        (datetime(1969, 12, 31, 23, 59, 59, 500000), "epoch_s", -1),
+    ],
+)
+def test_mirror_probe_value_keeps_subsecond_epoch_bounds(
+    dttm: datetime, python_date_format: str, expected: int
+) -> None:
+    """
+    The probe has to be handed the same value the real predicate compares,
+    so a fractional epoch bound keeps its sub-second part here too rather
+    than truncating to whole seconds (or toward zero before 1970).
+    """
+    table = SqlaTable(database=Database(sqlalchemy_uri="sqlite://"))
+    col = TableColumn(
+        column_name="event_time", type="BIGINT", python_date_format=python_date_format
+    )
+
+    assert table._mirror_probe_value(dttm, col) == expected
+    assert table.dttm_sql_literal(dttm, col) == str(expected)

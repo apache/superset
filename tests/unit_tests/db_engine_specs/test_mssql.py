@@ -1322,3 +1322,47 @@ def test_azure_synapse_metadata() -> None:
     assert "Azure Synapse Analytics" in metadata["description"]
     assert metadata["logo"] == "azure.svg"
     assert "pymssql" in metadata["pypi_packages"]
+
+
+def test_epoch_subsecond_templates_keep_remainder() -> None:
+    """DB Eng Specs (mssql): epoch_ms/epoch_us keep sub-second resolution.
+
+    The generic template divides by 1000 before converting, and T-SQL
+    integer division truncates toward zero, dropping the millisecond /
+    microsecond part of every row and rounding pre-1970 values up into
+    the next second. Whole seconds plus the signed remainder (``%``
+    keeps the dividend's sign) reconstruct the value exactly, and the
+    DATETIME2 base keeps milliseconds off the ``datetime`` 1/300-second
+    grid. Azure Synapse speaks the same T-SQL and inherits both.
+    """
+    from superset.db_engine_specs.mssql import AzureSynapseSpec, MssqlEngineSpec
+
+    for spec in (MssqlEngineSpec, AzureSynapseSpec):
+        assert spec.epoch_ms_to_dttm() == (
+            "DATEADD(MILLISECOND, ({col}) % 1000, "
+            "DATEADD(SECOND, ({col}) / 1000, CAST('1970-01-01' AS DATETIME2(3))))"
+        )
+        assert spec.epoch_us_to_dttm() == (
+            "DATEADD(MICROSECOND, ({col}) % 1000000, "
+            "DATEADD(SECOND, ({col}) / 1000000, "
+            "CAST('1970-01-01' AS DATETIME2(6))))"
+        )
+
+
+@pytest.mark.parametrize("pdf", ["epoch_ms", "epoch_us"])
+def test_epoch_templates_keep_calculated_column_precedence(pdf: str) -> None:
+    """DB Eng Specs (mssql): a calculated epoch column stays one operand.
+
+    The column is referenced twice (quotient and remainder), so each
+    reference has to be parenthesised or ``start_ms + offset_ms`` would
+    bind only its last term to the division and modulo.
+    """
+    from sqlalchemy import literal_column
+
+    from superset.db_engine_specs.mssql import MssqlEngineSpec
+
+    expr = MssqlEngineSpec.get_timestamp_expr(
+        literal_column("start_ms + offset_ms"), pdf, None
+    )
+    compiled = str(expr.compile(None, dialect=mssql.dialect()))
+    assert compiled.count("(start_ms + offset_ms)") == 2
