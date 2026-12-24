@@ -653,10 +653,8 @@ const Chart = (props: ChartProps) => {
     [boundActionCreators.addInfoToast, boundActionCreators.removeToast],
   );
 
-  const pdfRowLimit = Math.min(
-    Number((formData as JsonObject).row_limit) || pdfMaxRows,
-    pdfMaxRows,
-  );
+  const pdfRowLimit =
+    Number((formData as JsonObject).row_limit) || pdfMaxRows;
 
   const saveTablePDF = useCallback(
     async (blob: Blob, filename?: string) => {
@@ -691,9 +689,12 @@ const Chart = (props: ChartProps) => {
         result.data.length;
       const { doc, shownRows, shownColumns } = buildTablePdfWithin(
         table,
-        pdfMaxPages,
+        {
+          maxRows: pdfMaxRows,
+          maxPages: pdfMaxPages,
+          maxBytes: pdfMaxMb * 1024 * 1024,
+        },
         totalRows,
-        pdfMaxMb * 1024 * 1024,
       );
       doc.save(
         filename || `${kebabCase(title)}-${new Date().toISOString()}.pdf`,
@@ -710,10 +711,10 @@ const Chart = (props: ChartProps) => {
       if (totalRows > shownRows) {
         boundActionCreators.addWarningToast(
           t(
-            'PDF limit reached: it has the first %s of %s rows (limit: %s rows, %s pages or %s MB). Narrow the filters, or use CSV export for more.',
+            'PDF limit reached: it has the first %s of %s rows (limit: %s rows, %s pages or %s MB, whichever holds most). Narrow the filters, or use CSV export for more.',
             shownRows.toLocaleString(),
             totalRows.toLocaleString(),
-            pdfRowLimit.toLocaleString(),
+            pdfMaxRows.toLocaleString(),
             pdfMaxPages.toLocaleString(),
             pdfMaxMb.toLocaleString(),
           ),
@@ -728,7 +729,7 @@ const Chart = (props: ChartProps) => {
       datasource,
       boundActionCreators.addDangerToast,
       showPDFProgress,
-      pdfRowLimit,
+      pdfMaxRows,
       pdfMaxPages,
       pdfMaxMb,
       queriesResponse,

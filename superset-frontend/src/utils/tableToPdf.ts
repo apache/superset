@@ -308,19 +308,32 @@ export default function buildTablePdf(
   return { doc, shownRows, shownColumns };
 }
 
-/** buildTablePdf, cut to fewer pages when the file would be over maxBytes. */
+/**
+ * buildTablePdf within the export limits. The most generous of the three wins:
+ * the PDF keeps maxRows rows, maxPages pages or maxBytes, whichever holds more.
+ */
 export function buildTablePdfWithin(
   table: Parameters<typeof buildTablePdf>[0],
-  maxPages: number,
+  {
+    maxRows,
+    maxPages,
+    maxBytes,
+  }: { maxRows: number; maxPages: number; maxBytes: number },
   totalRows: number,
-  maxBytes: number,
 ) {
-  const built = buildTablePdf(table, maxPages, totalRows);
+  let built = buildTablePdf(table, maxPages, totalRows);
+  if (built.shownRows === table.rows.length) return built;
+  // pages are about the same size, so this is how many fit in maxBytes
   const { byteLength } = built.doc.output('arraybuffer');
-  if (byteLength <= maxBytes) return built;
-  // pages are about the same size, so one rebuild lands near the limit
-  const pages = Math.floor(
+  const sizePages = Math.floor(
     (built.doc.getNumberOfPages() * maxBytes) / byteLength,
   );
-  return buildTablePdf(table, Math.max(1, pages), totalRows);
+  if (sizePages > maxPages) {
+    built = buildTablePdf(table, sizePages, totalRows);
+  }
+  if (built.shownRows < Math.min(maxRows, table.rows.length)) {
+    const rows = table.rows.slice(0, maxRows);
+    built = buildTablePdf({ ...table, rows }, Infinity, totalRows);
+  }
+  return built;
 }

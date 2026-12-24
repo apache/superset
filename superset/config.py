@@ -1818,9 +1818,9 @@ CSV_EXPORT = {"encoding": "utf-8-sig"}
 # large datasets efficiently.
 CSV_STREAMING_ROW_THRESHOLD = 100000
 
-# Limits of "Export as PDF" on a server-paginated table chart: the PDF stops at
-# whichever is reached first and says so. The chart's own row limit still applies
-# when it is lower.
+# Limits of "Export as PDF" on a server-paginated table chart. The most generous
+# one wins: the PDF holds this many rows, pages or megabytes, whichever is most,
+# and says so when it cuts. The chart's own row limit always applies.
 TABLE_PDF_EXPORT_MAX_ROWS = 10000
 TABLE_PDF_EXPORT_MAX_PAGES = 500
 TABLE_PDF_EXPORT_MAX_MB = 25

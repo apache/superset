@@ -74,15 +74,17 @@ test('says on the page when the limit cut the rows', () => {
   expect(doc.output()).toContain(`Limit reached: first ${shownRows} of 100 rows`);
 });
 
-test('cuts pages to stay within the size limit', () => {
+test('cuts at the most generous of the three limits', () => {
   const rows = Array.from({ length: 2000 }, (_, i) => [`${i}`]);
   const table = { title: 'T', headers: ['n'], rows };
-  const size = (doc: ReturnType<typeof buildTablePdf>['doc']) =>
-    doc.output('arraybuffer').byteLength;
-  const full = buildTablePdf(table, 500, 2000);
-  const cut = buildTablePdfWithin(table, 500, 2000, size(full.doc) / 2);
-  expect(cut.shownRows).toBeLessThan(full.shownRows);
-  expect(size(cut.doc)).toBeLessThan(size(full.doc) * 0.6);
+  const onePage = buildTablePdf(table, 1, 2000);
+  const shown = (maxRows: number, maxPages: number, maxBytes: number) =>
+    buildTablePdfWithin(table, { maxRows, maxPages, maxBytes }, 2000)
+      .shownRows;
+  expect(shown(1, 1, 1)).toBe(onePage.shownRows);
+  expect(shown(1500, 1, 1)).toBe(1500);
+  expect(shown(1, 3, 1)).toBeGreaterThan(onePage.shownRows * 2);
+  expect(shown(1, 1, 50 * 1024 * 1024)).toBe(2000);
 });
 
 test('writes dates and unformatted metrics as the table does', () => {
