@@ -43,6 +43,7 @@ from superset.exceptions import (
     SupersetParseError,
     SupersetSecurityException,
     SupersetSyntaxErrorException,
+    SupersetTemplateEngineException,
     SupersetTemplateException,
 )
 from superset.extensions import event_logger
@@ -58,14 +59,14 @@ from superset.mcp_service.utils.oauth2_utils import (
     build_oauth2_redirect_message,
     OAUTH2_CONFIG_ERROR_MESSAGE,
 )
-from superset.mcp_service.utils.tool_errors import report_tool_error
+from superset.mcp_service.utils.tool_errors import report_tool_error, safe_error
 from superset.sql.parse import SQLScript
 
 logger = logging.getLogger(__name__)
 
 
 def _invalid_sql_response() -> ExecuteSqlResponse:
-    """Response for SQL that could not be rendered or parsed for validation."""
+    """Response for SQL that could not be parsed for validation."""
     return ExecuteSqlResponse(
         success=False,
         error=(
@@ -74,6 +75,67 @@ def _invalid_sql_response() -> ExecuteSqlResponse:
         ),
         error_type=SupersetErrorType.INVALID_SQL_ERROR.value,
     )
+
+
+def _malformed_template_response() -> ExecuteSqlResponse:
+    """Response for a template jinja2 could not render.
+
+    The same fixed text SQL Lab returns for it, rather than jinja2's own.
+    """
+    return ExecuteSqlResponse(
+        success=False,
+        error=(
+            "The query contains one or more malformed template parameters. "
+            "Please check your query and confirm that all template "
+            "parameters are surrounded by double braces, for example, "
+            '"{{ ds }}". Then, try running your query again.'
+        ),
+        error_type=SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR.value,
+    )
+
+
+def _render_failure_response(ex: Exception) -> ExecuteSqlResponse:
+    """Response for a query that could not be rendered or parsed.
+
+    Separates the cases the way SQL Lab does
+    (``superset/sqllab/query_render.py``). The query runs in none of them.
+    """
+    from superset.jinja_context import UndefinedTemplateFunctionException
+
+    if isinstance(ex, SupersetTemplateEngineException):
+        # The template engine itself failed: a server problem, so its details
+        # stay in the server log. Checked before its parent class below.
+        logger.error("Template engine failed while rendering query", exc_info=ex)
+        return ExecuteSqlResponse(
+            success=False,
+            error=(
+                "The query's template could not be rendered because of a server error."
+            ),
+            error_type=SupersetErrorType.GENERIC_BACKEND_ERROR.value,
+        )
+    if isinstance(ex, UndefinedTemplateFunctionException):
+        # SQL Lab runs the unrendered SQL in this case. That text was never
+        # checked here, so nothing runs.
+        return _malformed_template_response()
+    if isinstance(ex, SupersetTemplateException):
+        # A macro or template expression failed while rendering (a missing
+        # key, a value of the wrong type, a table name a macro can't use).
+        # That is the query's problem, so the response carries the template
+        # error's own message, as SQL Lab's does. The message can quote a value
+        # from the template or a custom macro, so ``safe_error`` bounds it and
+        # applies the guest rule.
+        if not (message := safe_error(ex).message):
+            return _malformed_template_response()
+        return ExecuteSqlResponse(
+            success=False,
+            error=message,
+            error_type=SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR.value,
+        )
+    # The template processor reports a template that does not compile as a
+    # SupersetSyntaxErrorException.
+    if isinstance(ex, (TemplateError, SupersetSyntaxErrorException)):
+        return _malformed_template_response()
+    return _invalid_sql_response()
 
 
 async def _validate_non_destructive_sql(
@@ -200,11 +262,11 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
                 SupersetSyntaxErrorException,
                 SupersetTemplateException,
                 TemplateError,
-            ):
+            ) as ex:
                 # Rendering and checking the query parses it, so malformed
                 # Jinja or SQL surfaces here.
-                await ctx.error("Query could not be parsed for access validation")
-                return _invalid_sql_response()
+                await ctx.error("Query could not be rendered or parsed for validation")
+                return _render_failure_response(ex)
 
         # 2. Block destructive DDL (DROP, TRUNCATE, ALTER)
         # Fail-closed: if parsing fails, block the query rather than
