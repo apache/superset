@@ -29,9 +29,13 @@ from pydantic import (
     ConfigDict,
     Field,
     model_serializer,
+    model_validator,
 )
 
 from superset.daos.base import ColumnOperator, ColumnOperatorEnum
+from superset.mcp_service.common.integer_filter_values import (
+    coerce_integer_id_filter_value,
+)
 from superset.mcp_service.common.pagination_schemas import (
     PaginatedListRequest,
     PaginatedResponse,
@@ -66,8 +70,19 @@ class SavedQueryFilter(ColumnOperator):
         description="Operator to use.",
     )
     value: str | int | float | bool | List[str | int | float | bool] = Field(
-        ..., description="Value to filter by (type depends on col and opr)"
+        ...,
+        description=(
+            "Value to filter by (type depends on col and opr). For db_id and "
+            "created_by_fk, use an integer ID."
+        ),
     )
+
+    @model_validator(mode="after")
+    def _validate_integer_id_values(self) -> SavedQueryFilter:
+        """db_id and created_by_fk are integer columns; reject other values
+        instead of letting the database raise a DataError."""
+        coerce_integer_id_filter_value(self, ("db_id", "created_by_fk"))
+        return self
 
 
 class SavedQueryInfo(BaseModel):
