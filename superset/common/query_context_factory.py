@@ -283,6 +283,16 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         chart_has_base_axis: bool | None = None,
     ) -> QueryObject:
         main_dttm_col: object = getattr(datasource, "main_dttm_col", None)
+        if chart_has_base_axis is None:
+            chart_has_base_axis = chart_scopes_x_axis([query_object])
+        if not drill_detail and not chart_has_base_axis:
+            # A form data ``x_axis`` the chart's queries don't carry scopes
+            # neither the granularity nor the filters.
+            form_data = {
+                key: value
+                for key, value in (form_data or {}).items()
+                if key not in ("x_axis", "x_axis_time_filter_declined")
+            }
         self._apply_granularity(
             query_object, form_data, datasource, main_dttm_col=main_dttm_col
         )

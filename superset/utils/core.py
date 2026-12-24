@@ -1672,6 +1672,29 @@ def chart_scopes_x_axis(
     )
 
 
+# Chart types whose query carries the form data ``x_axis`` as a base axis column.
+X_AXIS_VIZ_TYPES: tuple[str, ...] = (
+    "echarts_timeseries",
+    "mixed_timeseries",
+    "echarts_area",
+    "big_number",
+    "heatmap_v2",
+    "candlestick",
+    "waterfall",
+)
+
+
+def form_data_scopes_x_axis(viz_type: str | None, form_data: dict[str, Any]) -> bool:
+    """Return whether a chart's form data sends ``x_axis`` as a base axis column.
+
+    The counterpart of ``chart_scopes_x_axis`` for a chart with no saved query,
+    whose columns are inferred from the form data and chart type.
+    """
+    return bool(form_data.get("x_axis")) and str(viz_type or "").startswith(
+        X_AXIS_VIZ_TYPES
+    )
+
+
 def get_non_base_axis_columns(columns: list[Column] | None) -> list[Column]:
     return [column for column in columns or [] if not is_base_axis(column)]
 

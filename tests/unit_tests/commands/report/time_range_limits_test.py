@@ -3135,6 +3135,11 @@ def test_save_skips_a_stored_value_the_check_cant_read(
     [
         ("echarts_timeseries_line", "ds", True),
         ("mixed_timeseries", "ds", True),
+        ("echarts_area", "ds", True),
+        ("big_number", "ds", True),
+        ("heatmap_v2", "ds", True),
+        ("candlestick", "ds", True),
+        ("waterfall", "ds", True),
         ("echarts_timeseries_line", None, False),
         ("table", "ds", False),
     ],
@@ -3142,9 +3147,6 @@ def test_save_skips_a_stored_value_the_check_cant_read(
 def test_form_data_base_axis_for_chart_without_query_context(
     viz_type: str, x_axis: str | None, expected: bool
 ) -> None:
-    from superset.time_range_limits.enforcement import _form_data_has_base_axis
+    from superset.utils.core import form_data_scopes_x_axis
 
-    saved = chart(11)
-    saved.viz_type = viz_type
-
-    assert _form_data_has_base_axis(saved, {"x_axis": x_axis}) is expected
+    assert form_data_scopes_x_axis(viz_type, {"x_axis": x_axis}) is expected

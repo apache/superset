@@ -1822,6 +1822,23 @@ def test_a_stale_x_axis_without_a_base_axis_bounds_only_drill_to_detail(
     } == bounded
 
 
+def test_a_stale_custom_sql_x_axis_without_a_base_axis_takes_the_main_column() -> None:
+    """A table with a leftover Custom SQL ``x_axis`` takes the main column."""
+    query = _create(
+        {
+            "columns": ["country"],
+            "is_timeseries": True,
+            "time_range": "2024-01-01 : 2025-01-01",
+            "filters": [],
+        },
+        {
+            "x_axis": {"label": "c", "sqlExpression": "created_at"},
+            "viz_type": "table",
+        },
+    )
+    assert query.granularity == "ds"
+
+
 def test_time_range_ignores_a_temporal_groupby_without_an_x_axis() -> None:
     """A table's temporal groupby is not its time column, as in its totals query."""
     query = _create(
