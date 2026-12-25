@@ -121,6 +121,32 @@ def test_export_dataset_yaml():
     assert result["schema"] is None
 
 
+@pytest.mark.parametrize(
+    "engine, marker, expected_sql",
+    [
+        ("sybase", "sybase_ase", "SELECT CAST(x AS BYTEA) FROM t"),
+        ("sybase_sqlany", "sybase_sqlany", "SELECT CAST(x AS TIMESTAMP) FROM t"),
+    ],
+)
+def test_sybase_example_timestamp_round_trip(
+    mocker: MockerFixture, engine: str, marker: str, expected_sql: str
+) -> None:
+    """Preserved virtual SQL distinguishes ASE row versions from SQL Anywhere dates."""
+    from superset.commands.importers.v1.examples import transpile_virtual_dataset_sql
+
+    dataset = _make_definition_dataset(1, "t")
+    dataset.database.db_engine_spec.engine = engine
+    dataset.sql = "SELECT CAST(x AS TIMESTAMP) FROM t"
+    config = export_dataset_yaml(dataset, preserve_virtual=True)
+    assert config["source_db_engine"] == marker
+
+    mock_db = mocker.patch("superset.commands.importers.v1.examples.db")
+    mock_db.session.get.return_value.db_engine_spec.engine = "postgresql"
+    transpile_virtual_dataset_sql(config, 1)
+
+    assert config["sql"] == expected_sql
+
+
 def test_export_dataset_yaml_with_metrics():
     """Test dataset YAML export includes metrics."""
     mock_metric = MagicMock()

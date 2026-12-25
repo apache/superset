@@ -155,6 +155,13 @@ The destination's `DATETIME` range and precision apply; see the
 [SAP ASE date and time datatype reference](https://help.sap.com/docs/SAP_ASE/2df920cd5b1644e5a065d55b637d5e92/aabaebedbc2b1014a67f88963b21ce20.html).
 SQL Anywhere (`sybase_sqlany`) does not use this ASE mapping.
 
+Older example bundles used `source_db_engine: sybase` for both products.
+Imports treat this ambiguous marker as generic SQL, so SQL Anywhere
+`TIMESTAMP` casts remain date-times when imported into PostgreSQL. For an
+older **ASE** bundle, change the marker in the virtual dataset YAML to
+`source_db_engine: sybase_ase` to preserve binary row versions. New exports
+use `sybase_ase` for ASE and `sybase_sqlany` for SQL Anywhere.
+
 ## Renaming a Database During Import
 
 When an overwrite import changes an existing database's name, its dataset and chart

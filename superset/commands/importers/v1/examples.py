@@ -84,6 +84,12 @@ def transpile_virtual_dataset_sql(config: dict[str, Any], database_id: int) -> N
 
     target_engine = database.db_engine_spec.engine
     source_engine = config.get("source_db_engine")
+    # Legacy bundles used "sybase" for both SQL Anywhere and ASE. Preserve
+    # their generic SQL semantics unless the bundle explicitly identifies ASE.
+    if source_engine == "sybase":
+        source_engine = None
+    elif source_engine == "sybase_ase":
+        source_engine = "sybase"
     if target_engine == source_engine:
         logger.info("Source and target dialects are identical, skipping transpilation")
         return

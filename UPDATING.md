@@ -580,7 +580,10 @@ assists people when migrating to a new version.
   own engine key, `sybase_sqlany`. Operator-configured
   `DISALLOWED_SQL_TABLES["sybase"]` entries no longer apply to SQL Anywhere
   connections; add those entries under `DISALLOWED_SQL_TABLES["sybase_sqlany"]`
-  to retain the same restrictions.
+  to retain the same restrictions. Older example bundles used
+  `source_db_engine: sybase` for both products. This marker retains generic SQL
+  semantics. For ASE row versions, change it to `source_db_engine: sybase_ase`
+  before importing the bundle.
 
 - The default Superset Docker image now uses Python 3.12.
 - [47111](https://github.com/apache/superset/pull/47111): The `pip` bundled with the system Python is

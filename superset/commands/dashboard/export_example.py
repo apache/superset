@@ -177,6 +177,14 @@ def export_dataset_yaml(
     # Determine if this is a preserved virtual dataset
     is_preserved_virtual = preserve_virtual and dataset.sql
 
+    source_engine = (
+        dataset.database.db_engine_spec.engine if is_preserved_virtual else None
+    )
+    # Reserve the ambiguous "sybase" marker for bundles predating the split
+    # between ASE and SQL Anywhere.
+    if source_engine == "sybase":
+        source_engine = "sybase_ase"
+
     dataset_config: dict[str, Any] = {
         "table_name": dataset.table_name,
         # Virtual datasets don't have data files - they query other tables
@@ -191,9 +199,7 @@ def export_dataset_yaml(
         # Preserve SQL for virtual datasets, None for physical (data is in parquet)
         "sql": dataset.sql if is_preserved_virtual else None,
         # Track source database engine for SQL transpilation during import
-        "source_db_engine": (
-            dataset.database.db_engine_spec.engine if is_preserved_virtual else None
-        ),
+        "source_db_engine": source_engine,
         "params": None,  # Don't export - contains stale import metadata
         "template_params": dataset.template_params,
         "filter_select_enabled": dataset.filter_select_enabled,

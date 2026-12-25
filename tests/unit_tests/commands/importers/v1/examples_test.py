@@ -46,6 +46,21 @@ def test_transpile_virtual_dataset_sql_timestamp_to_ase(
     assert config["sql"] == "SELECT CAST(x AS DATETIME) FROM t"
 
 
+def test_legacy_sql_anywhere_timestamp_to_postgres(mocker: MockerFixture) -> None:
+    """The shared legacy Sybase marker must not turn date-times into BYTEA."""
+    mock_db = mocker.patch("superset.commands.importers.v1.examples.db")
+    mock_db.session.get.return_value.db_engine_spec.engine = "postgresql"
+    config = {
+        "table_name": "t",
+        "sql": "SELECT CAST(x AS TIMESTAMP) FROM t",
+        "source_db_engine": "sybase",
+    }
+
+    transpile_virtual_dataset_sql(config, 1)
+
+    assert config["sql"] == "SELECT CAST(x AS TIMESTAMP) FROM t"
+
+
 def test_transpile_virtual_dataset_sql_no_sql():
     """Test that configs without SQL are unchanged."""
     config = {"table_name": "my_table", "sql": None}
