@@ -1263,7 +1263,7 @@ msgid "104 weeks ago"
 msgstr "Il y a 104 semaines"
 
 msgid "12 hours"
-msgstr "12 heures"
+msgstr "12 heures"
 
 msgid "15 minute"
 msgstr "15 minutes"
@@ -1302,7 +1302,7 @@ msgid "2/98 percentiles"
 msgstr "2/98 percentiles"
 
 msgid "24 hours"
-msgstr "24 heures"
+msgstr "24 heures"
 
 msgid "28 days"
 msgstr "28 jours"
@@ -1374,7 +1374,7 @@ msgid "6 hour"
 msgstr "6 heures"
 
 msgid "6 hours"
-msgstr "6 heures"
+msgstr "6 heures"
 
 msgid "60 days"
 msgstr "60 jours"
@@ -3050,7 +3050,7 @@ msgstr "Une erreur s'est produite lors de la récupération des informations: %s
 
 #, python-format
 msgid "An error occurred while fetching %s info: %s"
-msgstr "Une erreur s'est produite lors de la récupération des informations %s : %s"
+msgstr "Une erreur s'est produite lors de la récupération des informations %s : %s"
 
 #, python-format
 msgid "An error occurred while fetching %s related data"
@@ -3098,7 +3098,7 @@ msgstr "Une erreur s'est produite lors de la récupération des connections."
 
 #, python-format
 msgid "An error occurred while fetching created by values: %s"
-msgstr "Une erreur s'est produite lors de la récupération des créateurs : %s"
+msgstr "Une erreur s'est produite lors de la récupération des créateurs : %s"
 
 #, python-format
 msgid "An error occurred while fetching dashboard editor values: %s"
@@ -3246,7 +3246,7 @@ msgstr ""
 
 #, python-format
 msgid "An error occurred while importing %s: %s"
-msgstr "Une erreur s'est produite lors de l'importation de %s : %s"
+msgstr "Une erreur s'est produite lors de l'importation de %s : %s"
 
 #, python-format
 msgid "An error occurred while importing CSS templates: %s"
@@ -3714,7 +3714,7 @@ msgstr "Voulez-vous vraiment supprimer"
 
 #, python-format
 msgid "Are you sure you want to delete %s?"
-msgstr "Voulez-vous vraiment supprimer %s ?"
+msgstr "Voulez-vous vraiment supprimer %s ?"
 
 #, python-format
 msgid "Are you sure you want to delete the selected %s?"
@@ -3745,7 +3745,7 @@ msgid "Are you sure you want to delete the selected roles?"
 msgstr "Voulez-vous vraiment supprimer les rôles sélectionnés ?"
 
 msgid "Are you sure you want to delete the selected rules?"
-msgstr "Voulez-vous vraiment supprimer les règles sélectionnées ?"
+msgstr "Voulez-vous vraiment supprimer les règles sélectionnées ?"
 
 msgid "Are you sure you want to delete the selected tags?"
 msgstr "Voulez-vous vraiment supprimer les balises sélectionnées ?"
@@ -4552,7 +4552,7 @@ msgstr "Annuler la requête lors de l'événement de déchargement de la fenêtr
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, es, sr,
 # sr_Latn]
 msgid "Cancellation not available due to missing abort handler"
-msgstr "Annulation impossible : gestionnaire d'interruption manquant"
+msgstr "Annulation impossible : gestionnaire d'interruption manquant"
 
 msgid "Candlestick"
 msgstr "Chandeliers"
@@ -4762,7 +4762,7 @@ msgid "Center value should be smaller than max bound"
 msgstr "La valeur centrale doit être inférieure à la borne maximale"
 
 msgid "Centroid (Longitude and Latitude): "
-msgstr "Centroïde (longitude et latitude) : "
+msgstr "Centroïde (longitude et latitude) : "
 
 msgid "Certification"
 msgstr "Certification"
@@ -4990,7 +4990,7 @@ msgstr "Graphique %(id)s non trouvé"
 
 #, python-format
 msgid "Chart Data: %s"
-msgstr "Données du graphique : %s"
+msgstr "Données du graphique : %s"
 
 #, python-format
 msgid "Chart Editor: %s"
@@ -6503,7 +6503,7 @@ msgstr ""
 
 #, python-format
 msgid "Could not connect to database: \"%(database)s\""
-msgstr "Impossible de se connecter à la base de données : « %(database)s »"
+msgstr "Impossible de se connecter à la base de données : « %(database)s »"
 
 msgid ""
 "Could not enrich the controls for this widget; showing the default form. "
@@ -6737,7 +6737,7 @@ msgstr "Créé par moi"
 
 #, python-format
 msgid "Created by: %s"
-msgstr "Créé par : %s"
+msgstr "Créé par : %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -9558,7 +9558,7 @@ msgstr "Erreur lors de la désactivation du plein écran : %s"
 
 #, python-format
 msgid "Error enabling fullscreen: %s"
-msgstr "Erreur lors de l'activation du plein écran : %s"
+msgstr "Erreur lors de l'activation du plein écran : %s"
 
 msgid "Error executing query. "
 msgstr "Erreur lors de l'exécution d'une requête."
@@ -9639,7 +9639,7 @@ msgid "Error reading Excel file"
 msgstr "Erreur lors de la lecture du fichier Excel"
 
 msgid "Error saving dataset"
-msgstr "Erreur lors de l'enregistrement de l'ensemble de données"
+msgstr "Erreur lors de l'enregistrement du jeu de données"
 
 msgid "Error unfaving chart"
 msgstr "Une erreur s'est produite lors du retrait du graphique des favoris"
@@ -11869,7 +11869,7 @@ msgid ""
 "Invalid Connection String: Expecting String of the form "
 "'ocient://user:pass@host:port/database'."
 msgstr ""
-"Chaîne de connexion non valide : une chaîne de la forme "
+"Chaîne de connexion non valide : une chaîne de la forme "
 "'ocient://user:pass@host:port/database' est attendue."
 
 msgid "Invalid JSON"
@@ -12202,7 +12202,7 @@ msgid "JSON metadata and advanced configuration"
 msgstr "Métadonnées JSON et configuration avancée"
 
 msgid "JSON metadata is invalid!"
-msgstr "Les métadonnées JSON ne sont pas valides !"
+msgstr "Les métadonnées JSON ne sont pas valides !"
 
 msgid ""
 "JSON string containing additional connection configuration. This is used "
@@ -12436,7 +12436,7 @@ msgstr "Dernière exécution"
 
 #, python-format
 msgid "Last updated %s ago"
-msgstr "Dernière mise à jour il y a %s"
+msgstr "Dernière mise à jour : %s"
 
 msgid "Last week"
 msgstr "Dernière semaine"
@@ -15103,7 +15103,7 @@ msgstr ""
 "liste."
 
 msgid "Oops! An error occurred!"
-msgstr "Oups ! Une erreur s'est produite !"
+msgstr "Oups ! Une erreur s'est produite !"
 
 msgid "Opacity"
 msgstr "Opacité"
@@ -15420,7 +15420,7 @@ msgid ""
 "weeks, 365 days). Free text is supported."
 msgstr ""
 "Superposer une ou plusieurs séries temporelles d'une période relative. "
-"Attend des écarts de temps relatifs en langage naturel (exemple : 24 "
+"Attend des écarts de temps relatifs en langage naturel (exemple : 24 "
 "hours, 7 days, 52 weeks, 365 days). Le texte libre est accepté."
 
 msgid ""
@@ -15648,7 +15648,7 @@ msgid "Password must be at least %(min_length)s characters long."
 msgstr "Le mot de passe doit comporter au moins %(min_length)s caractères."
 
 msgid "Password:"
-msgstr "Mot de passe :"
+msgstr "Mot de passe :"
 
 msgid "Passwords do not match!"
 msgstr "Les mots de passe ne correspondent pas !"
@@ -20737,7 +20737,7 @@ msgstr "Tâche"
 
 #, python-format
 msgid "Task cancelled: %s"
-msgstr "Tâche annulée : %s"
+msgstr "Tâche annulée : %s"
 
 msgid "Task could not be aborted."
 msgstr "La tâche n'a pas pu être arrêtée."
@@ -23042,7 +23042,7 @@ msgstr ""
 #, python-format
 msgid "There was an error saving the favorite status: %s"
 msgstr ""
-"Une erreur s’est produite lors de l’enregistrement du statut de favori : "
+"Une erreur s’est produite lors de l’enregistrement du statut de favori : "
 "%s"
 
 msgid "There was an error updating the group. Please, try again."
@@ -23103,7 +23103,7 @@ msgstr "Un problème est survenu lors de l'archivage : %s"
 
 #, python-format
 msgid "There was an issue cancelling the task: %s"
-msgstr "Un problème est survenu lors de l'annulation de la tâche : %s"
+msgstr "Un problème est survenu lors de l'annulation de la tâche : %s"
 
 #, python-format
 msgid "There was an issue changing access to %s: %s"
@@ -23172,7 +23172,7 @@ msgstr ""
 msgid "There was an issue deleting the selected queries: %s"
 msgstr ""
 "Un problème est survenu lors de la suppression des requêtes sélectionnées"
-" : %s"
+" : %s"
 
 #, python-format
 msgid "There was an issue deleting the selected templates: %s"
@@ -24479,8 +24479,8 @@ msgstr ""
 
 msgid "This was triggered by:"
 msgid_plural "This may be triggered by:"
-msgstr[0] "Cela a été déclenché par :"
-msgstr[1] "Cela peut être déclenché par :"
+msgstr[0] "Cela a été déclenché par :"
+msgstr[1] "Cela peut être déclenché par :"
 
 msgid "This widget is unavailable"
 msgstr ""
@@ -25529,7 +25529,7 @@ msgstr ""
 "pour plus de détails"
 
 msgid "Unexpected error: "
-msgstr "Erreur inattendue : "
+msgstr "Erreur inattendue : "
 
 msgid "Unexpected no file extension found"
 msgstr "Extension du fichier introuvable"
@@ -27299,7 +27299,7 @@ msgid ""
 msgstr ""
 
 msgid "You are editing a query from the virtual dataset "
-msgstr "Vous modifiez une requête issue de l'ensemble de données virtuel "
+msgstr "Vous modifiez une requête issue du jeu de données virtuel "
 
 msgid ""
 "You are importing one or more charts that already exist. Overwriting "
@@ -27618,7 +27618,7 @@ msgstr "Vous n'avez pas les droits de créer un tableau de bord"
 
 #, python-format
 msgid "You have been removed from task: %s"
-msgstr "Vous avez été retiré de la tâche : %s"
+msgstr "Vous avez été retiré de la tâche : %s"
 
 msgid "You have removed this filter."
 msgstr "Vous avez supprimé ce filtre."
