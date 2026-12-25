@@ -81,12 +81,12 @@ assists people when migrating to a new version.
 - The MCP `get_table` tool, given a time range but no `time_column` on a
   semantic view, applies the range to the one temporal dimension in
   `dimensions`, else the view's default time dimension, else the only temporal
-  dimension the selected metrics can reach, and names the column in
-  `warnings`. It used to take the first temporal dimension in the view's
-  catalog, which could be one the metrics aren't measured by. A view with
+  dimension the selected metrics and dimensions can reach, and names the
+  column in `warnings`. It used to take the first temporal dimension in the
+  view's catalog, which could be one the metrics aren't measured by. A view with
   several such dimensions and no default now gets a `ValidationError` with
   `error_code="INVALID_QUERY"` that lists them; set `time_column`. When the
-  metrics can reach no temporal dimension, the refusal reports
+  selection can reach no temporal dimension, the refusal reports
   `error_code="UNRELATED_FIELDS"`. `time_range="No filter"` filters nothing and
   is not applied to any dimension.
 - [47805](https://github.com/apache/superset/pull/47805): **Breaking:** an
@@ -1654,6 +1654,11 @@ assists people when migrating to a new version.
   the default for independently supplied time-range bounds. No chart migration
   or compatibility shim is applied. The provider conformance kit validates the
   optional declaration and its stability across equivalent catalog reloads.
+- [47963](https://github.com/apache/superset/pull/47963): Webhook reports in the
+  Text format now include the chart's table in the payload, as `embedded_data`,
+  so request bodies grow with the chart's row limit. If the table can't be
+  converted to JSON, the webhook isn't sent and the failure is recorded in the
+  report's execution log.
 
 ### Dashboard layout chart access
 
