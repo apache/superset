@@ -1034,11 +1034,56 @@ test('clearing the title keeps the saved one', async () => {
   ).toHaveLength(0);
 });
 
-test('the title is not editable outside a draft', async () => {
-  fetchMock.get(definitionEndpoint, definition([], 1, true));
+test("a viewer's title is plain text", async () => {
+  fetchMock.get(definitionEndpoint, definition([], 1, false));
 
   renderPage();
 
   expect(await screen.findByText(TITLE)).toBeInTheDocument();
   expect(screen.queryByLabelText('Canvas title')).not.toBeInTheDocument();
+});
+
+test("clicking an editor's title opens a draft, as Edit does", async () => {
+  fetchMock.get(definitionEndpoint, definition([], 1, true));
+  fetchMock.post('glob:*/api/v1/canvas/7/draft', {
+    result: { token: 'tok-title', revision: 0 },
+  });
+  serveDrafts({ 'tok-title': [draftDefinition(0)] });
+
+  renderPage();
+
+  const input = await screen.findByLabelText('Canvas title');
+  expect(screen.queryByTestId('canvas-editing-tag')).not.toBeInTheDocument();
+  fireEvent.click(input);
+
+  expect(await screen.findByTestId('canvas-editing-tag')).toBeInTheDocument();
+  await waitFor(() => expect(window.location.hash).toBe('#draft=tok-title'));
+  expect(screen.getByLabelText('Canvas title')).toBeInTheDocument();
+});
+
+test('tabbing past the title does not open a draft', async () => {
+  fetchMock.get(definitionEndpoint, definition([], 1, true));
+  fetchMock.post('glob:*/api/v1/canvas/7/draft', {
+    result: { token: 'tok-title', revision: 0 },
+  });
+
+  renderPage();
+
+  const input = await screen.findByLabelText('Canvas title');
+  fireEvent.keyDown(input, { key: 'Tab' });
+  await settle();
+
+  expect(
+    fetchMock.callHistory.calls('glob:*/api/v1/canvas/7/draft'),
+  ).toHaveLength(0);
+});
+
+test('the browser tab shows the canvas title, and the app name after leaving', async () => {
+  fetchMock.get(definitionEndpoint, definition([], 1, false));
+
+  const { unmount } = renderPage();
+
+  await waitFor(() => expect(document.title).toBe(TITLE));
+  unmount();
+  expect(document.title).not.toBe(TITLE);
 });

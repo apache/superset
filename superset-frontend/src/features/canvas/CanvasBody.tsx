@@ -124,7 +124,7 @@ export default function CanvasBody({
   const layout = useCanvasLayout(canvasId, result, reload, draftToken);
   const { chat: registeredChat } = useChat();
   const log = useCanvasLogger(canvasId, { isDraft: Boolean(draftToken) });
-  const { addDangerToast } = useToasts();
+  const { addDangerToast, addWarningToast } = useToasts();
   // A write that doesn't land is said once, where the user is looking. A
   // notice above the canvas is off-screen on anything taller than the window,
   // which is most of them, so a drag would snap back saying nothing.
@@ -134,6 +134,12 @@ export default function CanvasBody({
     addDangerToast(error);
     dismissError();
   }, [error, addDangerToast, dismissError]);
+  const { notice, dismissNotice } = layout;
+  useEffect(() => {
+    if (!notice) return;
+    addWarningToast(notice);
+    dismissNotice();
+  }, [notice, addWarningToast, dismissNotice]);
   // A step moves the draft on before the refetch shows it, so a gesture made
   // meanwhile is based on the step's revision rather than conflicting.
   const history = useDraftHistory(

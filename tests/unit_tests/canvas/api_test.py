@@ -1188,3 +1188,22 @@ def test_list_columns_carry_viewers_as_well_as_editors(app: Any) -> None:
         assert column in CanvasRestApi.list_columns
     for column in CanvasRestApi._subject_columns:  # noqa: SLF001
         assert column in CanvasRestApi.list_columns
+
+
+def test_list_marks_canvases_with_the_callers_unsaved_changes(
+    app: Any, mocker: MockerFixture
+) -> None:
+    from superset.canvas.api import CanvasRestApi
+
+    open_ids = mocker.patch(
+        "superset.canvas.api.open_draft_canvas_ids", return_value={7}
+    )
+    api = next(
+        view for view in app.appbuilder.baseviews if isinstance(view, CanvasRestApi)
+    )
+    data: dict[str, Any] = {"result": [{"id": 7}, {"id": 8}]}
+
+    api.pre_get_list(data)
+
+    assert [row["openDraft"] for row in data["result"]] == [True, False]
+    assert list(open_ids.call_args.args[0]) == [7, 8]

@@ -37,7 +37,7 @@ canvas on commit; a widget created in a draft that is discarded never exists.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -326,6 +326,25 @@ def _open_draft(canvas: Canvas) -> CanvasDraft | None:
 def has_open_draft(canvas: Canvas) -> bool:
     """Whether the caller has a draft of ``canvas`` open, for the viewer."""
     return _open_draft(canvas) is not None
+
+
+def open_draft_canvas_ids(canvas_ids: Iterable[int]) -> set[int]:
+    """Which of ``canvas_ids`` the caller has a draft of open, for a list."""
+    if (user_id := get_user_id()) is None:
+        return set()
+    cache = cache_manager.explore_form_data_cache
+    found = set()
+    for canvas_id in canvas_ids:
+        token = cache.get(_open_key(user_id, canvas_id))
+        if not isinstance(token, str):
+            continue
+        try:
+            draft = load_draft(token)
+        except (CanvasDraftNotFoundError, CanvasForbiddenError, CanvasNotFoundError):
+            continue
+        if draft.canvas_id == canvas_id:
+            found.add(canvas_id)
+    return found
 
 
 @contextmanager

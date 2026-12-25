@@ -119,6 +119,7 @@ const layout: CanvasLayout = {
   tidy: jest.fn(),
   removed: new Set<string>(),
   dismissError: jest.fn(),
+  dismissNotice: jest.fn(),
   adopt: jest.fn(),
 };
 
