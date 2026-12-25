@@ -58,12 +58,14 @@ def canvas(
     from superset.models.canvas import Canvas
 
     definition = empty_definition()
-    definition["root"]["children"] = ["chart", "text"]
+    definition["root"]["children"] = ["chart", "text", "region"]
     # The chart's binding is saved with its widget, not on the canvas.
     widget_types.props["chart-1"] = {"dataBinding": BINDING}
+    widget_types.props["filter.select-1"] = {"datasetId": 13, "column": "region"}
     definition["nodes"] = {
         "chart": {"widgetId": "chart-1"},
         "text": {"widgetType": "markdown", "props": {}},
+        "region": {"widgetId": "filter.select-1"},
     }
     Canvas.metadata.create_all(session.get_bind())  # pylint: disable=no-member
     canvas = Canvas(
@@ -166,6 +168,30 @@ def test_unknown_and_unbound_placements(
     assert client.post(URL.format("missing"), json={}).status_code == 404
     assert client.post(URL.format("text"), json={}).status_code == 422
     run_binding.assert_not_called()
+
+
+def test_a_select_filters_options_are_its_columns_distinct_values(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    run_binding: MagicMock,
+    widget_types: FakeResolver,
+) -> None:
+    response = client.post(URL.format("region"), json={})
+
+    assert response.status_code == 200
+    # Through the chart data pipeline, as a dashboard select filter's options
+    # are, so the dataset's access is all a viewer needs.
+    assert run_binding.call_args.args[0] == {
+        "datasetId": 13,
+        "dimensions": ["region"],
+        "orderBy": [{"field": "region"}],
+        "rowLimit": 1000,
+    }
+
+    # A semantic view keeps its own values route.
+    widget_types.props["filter.select-1"] = {"semanticViewId": 4, "column": "r"}
+    assert client.post(URL.format("region"), json={}).status_code == 422
 
 
 @pytest.mark.parametrize(
@@ -766,6 +792,17 @@ def test_runtime_filters_narrow_only_the_bindings_dataset() -> None:
     ]
 
 
+def test_an_excluding_filter_keeps_the_other_values() -> None:
+    payload = query_context_payload(
+        BINDING,
+        [RuntimeFilter(datasetId=13, column="country", values=["FR"], exclude=True)],
+    )
+
+    assert payload["queries"][0]["filters"] == [
+        {"col": "country", "op": "NOT IN", "val": ["FR"]}
+    ]
+
+
 def test_a_time_range_filter_becomes_a_temporal_range_filter() -> None:
     payload = query_context_payload(
         BINDING,
@@ -1116,6 +1153,53 @@ def test_preview_and_page_execute_the_same_aggregate_query(
         with engine.connect() as connection:
             rows = connection.execute(text("SELECT category, amount FROM amounts"))
             assert list(rows) == AGGREGATE_ROWS
+
+
+def test_select_filter_options_and_exclusion_run_real_sql(
+    client: Any,
+    full_api_access: None,
+    aggregate_canvas: Canvas,
+    aggregate_table: SqlaTable,
+    session: Session,
+) -> None:
+    """Options are the column's distinct values; an exclusion drops its values."""
+    widget = Widget(
+        widget_type="filter.select",
+        name="Category",
+        props={"datasetId": aggregate_table.id, "column": "category"},
+    )
+    session.add(widget)
+    session.flush()
+    definition = json.loads(aggregate_canvas.definition)
+    definition["root"]["children"].append("category")
+    definition["nodes"]["category"] = {"widgetId": str(widget.uuid), "layout": {}}
+    aggregate_canvas.definition = json.dumps(definition)
+    session.commit()
+    base = f"/api/v1/canvas/{aggregate_canvas.id}/placement/{{}}/data"
+
+    options = client.post(base.format("category"), json={})
+    assert options.status_code == 200
+    assert options.json["result"]["datasets"][0]["inline_data"] == [
+        {"category": category} for category in "ABCDEFG"
+    ]
+
+    excluded = client.post(
+        base.format("amounts"),
+        json={
+            "runtime_filters": [
+                {
+                    "datasetId": aggregate_table.id,
+                    "column": "category",
+                    "values": ["B", "F", "D", "G", "A", "C"],
+                    "exclude": True,
+                }
+            ]
+        },
+    )
+    assert excluded.status_code == 200
+    assert [
+        row["category"] for row in excluded.json["result"]["datasets"][0]["inline_data"]
+    ] == ["E"]
 
 
 def test_replaced_draft_dimension_queries_effective_widget_props(

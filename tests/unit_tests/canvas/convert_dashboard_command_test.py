@@ -56,6 +56,7 @@ def dashboard(mocker: MockerFixture) -> MagicMock:
     dash.json_metadata = json.dumps({"color_scheme": "supersetColors"})
     dash.slices = [chart(1, "Revenue"), chart(2, "Secret")]
     mocker.patch(f"{MODULE}.DashboardDAO.get_by_id_or_slug", return_value=dash)
+    mocker.patch(f"{MODULE}.CanvasDAO.filter_by", return_value=[])
     mocker.patch(
         f"{MODULE}.security_manager.can_access_chart",
         side_effect=lambda c: c.id == 1,
@@ -160,6 +161,18 @@ def test_a_given_title_wins_and_an_empty_conversion_applies_nothing(
     assert converted.report == []
     assert create.call_args.args[0]["title"] == "Sales v2"
     apply.assert_not_called()
+
+
+def test_converting_again_reports_the_name_already_in_use(
+    app_context: None, mocker: MockerFixture, dashboard: MagicMock, canvas: MagicMock
+) -> None:
+    mocker.patch(f"{MODULE}.convert_dashboard", return_value=Conversion())
+    mocker.patch(f"{MODULE}.CanvasDAO.filter_by", return_value=[MagicMock()])
+
+    converted = ConvertDashboardToCanvasCommand(7).run()
+
+    assert [issue.code for issue in converted.report] == ["duplicate_title"]
+    assert "'Sales'" in converted.report[0].message
 
 
 @pytest.mark.parametrize("error", [DashboardNotFoundError, DashboardAccessDeniedError])

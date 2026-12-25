@@ -132,10 +132,16 @@ def test_headers_and_dividers_become_markdown() -> None:
     placed = adds(convert_dashboard(position, {}, CHARTS).ops)
 
     assert placed["heading-overview"]["props"] == {"content": "# Overview"}
-    assert placed["heading-overview"]["layout"]["colSpan"] == 24
+    # Two rows: a one-row card is all padding and shows nothing.
+    assert placed["heading-overview"]["layout"] == {
+        "col": 1,
+        "row": 1,
+        "colSpan": 24,
+        "rowSpan": 2,
+    }
     assert placed["divider"]["props"] == {"content": "---"}
-    assert placed["divider"]["layout"]["row"] == 2
-    assert placed["revenue-trend"]["layout"]["row"] == 3
+    assert placed["divider"]["layout"]["row"] == 3
+    assert placed["revenue-trend"]["layout"]["row"] == 5
 
 
 def test_a_column_stacks_its_children_in_its_columns() -> None:
@@ -331,6 +337,97 @@ def test_a_horizontal_dashboard_bar_stays_a_band_above_the_content() -> None:
     }
 
 
+def test_select_filter_settings_carry_over_or_are_reported() -> None:
+    position = dashboard(
+        component("ROW", "ROW-1", ["CHART-1"]),
+        **{"CHART-1": component("CHART", "CHART-1", chartId=1)},
+    )
+    target = [{"datasetId": 7, "column": {"name": "state"}}]
+    metadata = {
+        "native_filter_configuration": [
+            {
+                "id": "not-other",
+                "name": "State",
+                "filterType": "filter_select",
+                "targets": target,
+                "controlValues": {"inverseSelection": True, "multiSelect": False},
+                # An inverse selection's default, kept only as its query filter.
+                "defaultDataMask": {
+                    "extraFormData": {
+                        "filters": [{"col": "state", "op": "NOT IN", "val": ["other"]}]
+                    }
+                },
+            },
+            {
+                "id": "picky",
+                "name": "Year",
+                "filterType": "filter_select",
+                "targets": target,
+                "cascadeParentIds": ["not-other"],
+                "sortMetric": "count",
+                "controlValues": {
+                    "enableEmptyFilter": True,
+                    "defaultToFirstItem": True,
+                    "sortAscending": False,
+                },
+                "defaultDataMask": {"filterState": {"value": [2008, 2009.0]}},
+            },
+        ]
+    }
+    result = convert_dashboard(position, metadata, CHARTS)
+    placed = adds(result.ops)
+
+    # Excluding "other" stays an exclusion, never a filter on "other" alone.
+    assert placed["filter-state"]["props"] == {
+        "datasetId": 7,
+        "column": "state",
+        "defaultSelection": ["other"],
+        "multiple": False,
+        "exclude": True,
+    }
+    assert placed["filter-year"]["props"]["defaultSelection"] == ["2008", "2009"]
+    assert [
+        (i.code, i.source, i.message)
+        for i in result.report
+        if i.code == "unsupported_filter_setting"
+    ] == [
+        (
+            "unsupported_filter_setting",
+            "picky",
+            f"Filter 'Year' {what}; the canvas filter does not.",
+        )
+        for what in (
+            "a value is required",
+            "selects the first value by default",
+            "sorts its values descending",
+            "sorts its values by a metric",
+            "depends on another filter's selection",
+        )
+    ]
+
+
+def test_a_time_range_filter_on_a_column_sets_each_charts_time_range() -> None:
+    position = dashboard(
+        component("ROW", "ROW-1", ["CHART-1"]),
+        **{"CHART-1": component("CHART", "CHART-1", chartId=1)},
+    )
+    metadata = {
+        "native_filter_configuration": [
+            {
+                "id": "t",
+                "name": "Years",
+                "filterType": "filter_time",
+                "targets": [{"datasetId": 7, "column": {"name": "year"}}],
+                "defaultDataMask": {"filterState": {"value": "1990 : 2005"}},
+            }
+        ]
+    }
+    placed = adds(convert_dashboard(position, metadata, CHARTS).ops)
+
+    # As on the dashboard, where the filter sets each chart's ``time_range``.
+    assert placed["filter-years"]["props"] == {"defaultTimeRange": "1990 : 2005"}
+
+
 def test_filters_without_a_usable_target_leave_no_bar() -> None:
     position = dashboard(
         component("ROW", "ROW-1", ["CHART-1"]),
@@ -355,6 +452,11 @@ def test_filters_without_a_usable_target_leave_no_bar() -> None:
         "unsupported_filter",
         "unsupported_setting",
     ]
+    # Named as the dashboard's filter config names the type.
+    assert result.report[0].message == (
+        "Filter 'Range' is a numerical range filter, which a canvas has no "
+        "widget for; left out."
+    )
 
 
 def test_cross_filter_scopes_and_settings_carry_over() -> None:
@@ -405,9 +507,22 @@ def test_cross_filter_scopes_and_settings_carry_over() -> None:
         {"op": "set_settings", "key": "display", "value": {"showTimestamps": True}},
         {"op": "set_settings", "key": "crossFilters", "value": {"enabled": False}},
     ]
+    # An empty ``default_filters`` (``"{}"``, as dashboards save it) is not set.
     assert [(issue.code, issue.source) for issue in result.report] == [
         ("unsupported_setting", "expanded_slices"),
-        ("unsupported_setting", "default_filters"),
+    ]
+    assert result.report[0].message == (
+        "The dashboard's expanded charts have no canvas equivalent."
+    )
+
+
+def test_legacy_default_filters_are_reported_when_set() -> None:
+    result = convert_dashboard(
+        dashboard(), {"default_filters": '{"1": {"region": ["EU"]}}'}, CHARTS
+    )
+
+    assert [(i.code, i.source) for i in result.report] == [
+        ("unsupported_setting", "default_filters")
     ]
 
 
@@ -426,6 +541,9 @@ def test_missing_and_unknown_components_are_reported() -> None:
         ("missing_chart", "CHART-9"),
         ("unsupported_component", "DYNAMIC-1"),
     ]
+    assert result.report[-1].message == (
+        "A dynamic component has no canvas equivalent and was left out."
+    )
 
 
 def test_an_empty_dashboard_converts_to_no_operations() -> None:

@@ -109,6 +109,53 @@ test("a global time range becomes the chart's own time_range", () => {
   ).toEqual([]);
 });
 
+test('an excluding filter keeps the values it does not name', () => {
+  expect(
+    chartFilters(
+      [
+        filter('state', {
+          datasetId: 3,
+          column: 'state',
+          values: ['other'],
+          exclude: true,
+        }),
+      ],
+      chart,
+    ),
+  ).toEqual([{ col: 'state', op: 'NOT IN', val: ['other'] }]);
+});
+
+test("a time range on the chart's own time column becomes its time_range", () => {
+  // The server replaces a TEMPORAL_RANGE filter on the time column with the
+  // chart's own range, so as a filter it would be dropped.
+  const timed = {
+    ...chart,
+    params: { ...chart.params, granularity_sqla: 'ds' },
+  };
+  expect(
+    chartFormData(
+      timed,
+      [
+        { col: 'ds', op: 'TEMPORAL_RANGE', val: '1990 : 2005' },
+        { col: 'region', op: 'IN', val: ['EU'] },
+      ],
+      { timeRange: 'Last year' },
+    ).extra_form_data,
+  ).toEqual({
+    filters: [{ col: 'region', op: 'IN', val: ['EU'] }],
+    time_range: '1990 : 2005',
+  });
+  // On another temporal column it stays a filter.
+  expect(
+    chartFormData(
+      { ...chart, params: { ...chart.params, x_axis: 'created' } },
+      [{ col: 'ds', op: 'TEMPORAL_RANGE', val: 'Last week' }],
+    ).extra_form_data,
+  ).toEqual({
+    filters: [{ col: 'ds', op: 'TEMPORAL_RANGE', val: 'Last week' }],
+  });
+});
+
 test('the form data keeps the saved params, fills control defaults and names the chart and dataset', () => {
   const formData = chartFormData(chart, [
     { col: 'region', op: 'IN', val: ['EU'] },

@@ -143,13 +143,13 @@ def test_converted_operations_build_a_valid_canvas(
     # The dashboard column's children stack on the root grid, no group around them.
     assert nodes["markdown"]["layout"] == {
         "col": 15,
-        "row": 2,
+        "row": 3,
         "colSpan": 10,
         "rowSpan": 2,
     }
     assert nodes["orders"]["layout"] == {
         "col": 15,
-        "row": 4,
+        "row": 5,
         "colSpan": 10,
         "rowSpan": 5,
     }
@@ -170,7 +170,7 @@ def test_converted_operations_build_a_valid_canvas(
     assert nodes["heading-sales"]["layout"]["row"] == 1
     assert nodes["revenue"]["layout"] == {
         "col": 5,
-        "row": 2,
+        "row": 3,
         "colSpan": 10,
         "rowSpan": 7,
     }

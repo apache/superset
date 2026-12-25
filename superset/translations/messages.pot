@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-25 13:15+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -121,30 +121,6 @@ msgid " to see details."
 msgstr ""
 
 msgid "!= (Is not equal)"
-msgstr ""
-
-msgid "A new canvas is created with the same charts, filters and layout. This dashboard is not changed."
-msgstr ""
-
-msgid "Canvas title"
-msgstr ""
-
-msgid "Create canvas"
-msgstr ""
-
-msgid "Create canvas from dashboard"
-msgstr ""
-
-msgid "Open canvas"
-msgstr ""
-
-msgid "The canvas could not be created."
-msgstr ""
-
-msgid "The canvas is ready. Everything on the dashboard was carried over."
-msgstr ""
-
-msgid "The canvas is ready. These parts of the dashboard have no canvas equivalent and were left out:"
 msgstr ""
 
 #, python-format
@@ -521,6 +497,10 @@ msgstr ""
 
 #, python-format
 msgid "%s (copy from %s)"
+msgstr ""
+
+#, python-format
+msgid "%s (excluded)"
 msgstr ""
 
 #, python-format
@@ -1368,6 +1348,9 @@ msgid "A metric to use for color"
 msgstr ""
 
 msgid "A multiplier applied to the point radius. Use this to uniformly scale all points."
+msgstr ""
+
+msgid "A new canvas is created with the same charts, filters and layout. This dashboard is not changed."
 msgstr ""
 
 msgid "A new chart and dashboard will be created."
@@ -3646,6 +3629,9 @@ msgstr ""
 msgid "Canvas parameters are invalid."
 msgstr ""
 
+msgid "Canvas title"
+msgstr ""
+
 msgid "Canvases"
 msgstr ""
 
@@ -5260,6 +5246,12 @@ msgid "Create a new tag and assign it to existing entities like charts or dashbo
 msgstr ""
 
 msgid "Create and explore dataset"
+msgstr ""
+
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
 msgstr ""
 
 msgid "Create chart"
@@ -11965,6 +11957,9 @@ msgstr ""
 msgid "Open as new dashboard"
 msgstr ""
 
+msgid "Open canvas"
+msgstr ""
+
 msgid "Open chart in new tab"
 msgstr ""
 
@@ -16577,6 +16572,15 @@ msgid "The canvas changed since this draft started; rebase the draft onto it to 
 msgstr ""
 
 msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+msgid "The canvas could not be created."
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid "The canvas is ready. These parts of the dashboard have no canvas equivalent and were left out:"
 msgstr ""
 
 msgid "The canvas was replaced since this draft started, so all your changes were reapplied to it without checking what they overwrite. Review them, then save."

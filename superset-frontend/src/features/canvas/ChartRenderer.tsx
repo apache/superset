@@ -89,9 +89,23 @@ export function chartFilters(
     .map((filter): QueryObjectFilterClause =>
       'timeRange' in filter
         ? { col: filter.column, op: 'TEMPORAL_RANGE', val: filter.timeRange }
-        : { col: filter.column, op: 'IN', val: filter.values },
+        : {
+            col: filter.column,
+            op: filter.exclude ? 'NOT IN' : 'IN',
+            val: filter.values,
+          },
     );
 }
+
+/** The column a saved chart's `time_range` applies to, if it names one. */
+const timeColumnOf = (params: SavedChart['params']): string | undefined => {
+  const { granularity_sqla: granularity, x_axis: xAxis } = params as {
+    granularity_sqla?: unknown;
+    x_axis?: unknown;
+  };
+  if (typeof granularity === 'string' && granularity) return granularity;
+  return typeof xAxis === 'string' && xAxis ? xAxis : undefined;
+};
 
 /**
  * The form data the chart is drawn from: its saved params with the control
@@ -104,6 +118,9 @@ export function chartFilters(
  * column, as a dashboard's time range filter does, unless a time range
  * filter on the chart's dataset already applies: the server rewrites every
  * TEMPORAL_RANGE filter to `time_range`, so the global one would override it.
+ * A time range filter on the chart's own time column becomes its `time_range`
+ * too: the server replaces a TEMPORAL_RANGE filter on that column with the
+ * chart's own range, which would drop the canvas's.
  */
 export function chartFormData(
   chart: SavedChart,
@@ -128,6 +145,18 @@ export function chartFormData(
       ? (saved.label_colors as Record<string, string>)
       : {};
   const labelColors = colors?.labelColors ?? {};
+  const timeColumn = timeColumnOf(chart.params);
+  const ownRange = filters
+    .filter(({ op, col }) => op === 'TEMPORAL_RANGE' && col === timeColumn)
+    .map(({ val }) => val)
+    .pop();
+  const queryFilters =
+    ownRange === undefined
+      ? filters
+      : filters.filter(
+          ({ op, col }) => !(op === 'TEMPORAL_RANGE' && col === timeColumn),
+        );
+  const range = typeof ownRange === 'string' ? ownRange : timeRange;
   return {
     ...saved,
     ...(chartId ? { slice_id: chartId } : {}),
@@ -137,9 +166,9 @@ export function chartFormData(
       : {}),
     extra_form_data: {
       ...extra,
-      ...(filters.length ? { filters } : {}),
-      ...(timeRange && !filters.some(({ op }) => op === 'TEMPORAL_RANGE')
-        ? { time_range: timeRange }
+      ...(queryFilters.length ? { filters: queryFilters } : {}),
+      ...(range && !queryFilters.some(({ op }) => op === 'TEMPORAL_RANGE')
+        ? { time_range: range }
         : {}),
     },
   } as QueryFormData;
