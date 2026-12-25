@@ -970,7 +970,7 @@ export function transformEventAnnotation(
         padding: [3, 6],
         borderRadius: theme.borderRadiusSM,
         fontSize: theme.fontSizeSM,
-        position: 'insideEndTop',
+        position: 'insideEndBottom',
         fontWeight: 'bold',
         formatter: (params: CallbackDataParams) => params.name,
         // @ts-expect-error
@@ -987,7 +987,7 @@ export function transformEventAnnotation(
         padding: [3, 6],
         borderRadius: theme.borderRadiusSM,
         fontSize: theme.fontSizeSM,
-        position: 'insideEndTop',
+        position: 'insideEndBottom',
         emphasis: {
           formatter: (params: CallbackDataParams) => params.name,
           fontWeight: 'bold',

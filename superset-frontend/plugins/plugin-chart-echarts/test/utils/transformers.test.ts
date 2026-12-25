@@ -428,7 +428,7 @@ test('should configure event label styling when showLabel is true', () => {
     padding: [3, 6],
     borderRadius: supersetTheme.borderRadiusSM,
     fontSize: supersetTheme.fontSizeSM,
-    position: 'insideEndTop',
+    position: 'insideEndBottom',
     fontWeight: 'bold',
     emphasis: {
       backgroundColor: supersetTheme.colorPrimaryBgHover,
@@ -456,7 +456,7 @@ test('should configure event label styling when showLabel is false', () => {
     padding: [3, 6],
     borderRadius: supersetTheme.borderRadiusSM,
     fontSize: supersetTheme.fontSizeSM,
-    position: 'insideEndTop',
+    position: 'insideEndBottom',
     emphasis: {
       fontWeight: 'bold',
       show: true,
