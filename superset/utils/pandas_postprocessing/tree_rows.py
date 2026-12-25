@@ -17,10 +17,12 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import date, datetime
 from typing import Any
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 from flask_babel import gettext as _
 from pandas import DataFrame
 
@@ -32,8 +34,26 @@ def _present(series: pd.Series) -> pd.Series:
     return series.notna() & (series.astype(str) != "")
 
 
+def _is_date_series(series: pd.Series) -> bool:
+    """Return whether a child column carries native calendar-date values."""
+    if isinstance(series.dtype, pd.ArrowDtype):
+        return pa.types.is_date(series.dtype.pyarrow_dtype)
+    if not pd.api.types.is_object_dtype(series):
+        return False
+    saw_date = False
+    for value in series:
+        if isinstance(value, date) and not isinstance(value, datetime):
+            saw_date = True
+            continue
+        is_null = pd.isna(value)
+        if isinstance(is_null, (bool, np.bool_)) and bool(is_null):
+            continue
+        return False
+    return saw_date
+
+
 def _times(series: pd.Series) -> pd.Series:
-    """Normalize child timestamps for comparison with UTC bounds."""
+    """Normalize child timestamps for comparison with normalized bounds."""
     if pd.api.types.is_datetime64_any_dtype(series):
         times = pd.to_datetime(series, utc=True)
     else:
@@ -41,23 +61,43 @@ def _times(series: pd.Series) -> pd.Series:
     return times.dt.tz_localize(None)
 
 
-def _utc_bound(value: str) -> pd.Timestamp:
-    """Normalize an ISO bound to tz-naive UTC to match ``_times``."""
+def _bound(value: str, *, is_date: bool = False) -> pd.Timestamp:
+    """Normalize an ISO bound for comparison with ``_times``.
+
+    Timezone-aware timestamp bounds are converted to UTC instants before
+    stripping tzinfo, whereas plain calendar-date bounds keep their local
+    calendar date and wall-clock time without UTC shifting. Naive bounds stay
+    tz-naive so mixed aware/naive ranges compare without ``TypeError``.
+    """
     timestamp = pd.Timestamp(value)
     if timestamp.tzinfo is not None:
+        if is_date:
+            return timestamp.tz_localize(None)
         return timestamp.tz_convert("UTC").tz_localize(None)
     return timestamp
 
 
-def _in_bounds(times: pd.Series, bounds: Sequence[Sequence[str | None]]) -> pd.Series:
+def _in_bounds(
+    times: pd.Series,
+    bounds: Sequence[Sequence[str | None]],
+    *,
+    is_date: bool = False,
+) -> pd.Series:
     """Identify timestamps within every active range."""
     inside = times.notna()
     for since, until in bounds:
         if since is not None:
-            inside &= times >= _utc_bound(since)
+            inside &= times >= _bound(since, is_date=is_date)
         if until is not None:
-            inside &= times < _utc_bound(until)
+            inside &= times < _bound(until, is_date=is_date)
     return inside
+
+
+def _is_date_level(level: dict[str, Any], series: pd.Series) -> bool:
+    """Resolve whether a child level filters with calendar-date semantics."""
+    if (is_date := level.get("is_date")) is not None:
+        return bool(is_date)
+    return _is_date_series(series)
 
 
 def _integer_children(df: DataFrame, columns: Sequence[str]) -> DataFrame:
@@ -144,7 +184,10 @@ def tree_rows(
             member &= _present(df[column])
         time_column = levels[j].get("time_column")
         if time_column and bounds:
-            member &= _in_bounds(_times(df[time_column]), bounds)
+            series = df[time_column]
+            member &= _in_bounds(
+                _times(series), bounds, is_date=_is_date_level(levels[j], series)
+            )
 
         group_keys = df.groupby(path, sort=False, dropna=False).ngroup()
         has_member = member.groupby(group_keys).transform("any")
