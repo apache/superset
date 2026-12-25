@@ -152,12 +152,6 @@ export type FrameComponentProps = {
   isOverflowingFilterBar?: boolean;
   limits?: FrameLimits;
   customTimePresets?: string[];
-  /**
-   * Show a custom or advanced range in plain words (`Jan 1, 2005 – Mar 31,
-   * 2005`) instead of `2005-01-01 ≤ col < 2005-03-31`, which moves to the
-   * tooltip.
-   */
-  plainRange?: boolean;
 };
 
 export interface DateFilterControlProps {
@@ -188,4 +182,10 @@ export interface DateFilterControlProps {
    */
   onDraftInvalidChange?: (invalid: boolean) => void;
   customTimePresets?: string[];
+  /**
+   * Show a custom or advanced range in plain words (`Jan 1, 2005 – Mar 31,
+   * 2005`) instead of `2005-01-01 ≤ col < 2005-03-31`, which moves to the
+   * tooltip.
+   */
+  plainRange?: boolean;
 }
