@@ -15,13 +15,28 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import socket
+import subprocess  # noqa: S404
+import sys
+import time
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, TYPE_CHECKING
 
 import pytest
+from flask import Response as FlaskResponse
+from flask.testing import FlaskClient
 from pytest_mock import MockerFixture
+from sqlalchemy.orm.session import Session
 
+from superset.db_engine_specs.duckdb import (
+    QUACK_AUTHORIZATION_MESSAGE,
+    QUACK_CERTIFICATE_MESSAGE,
+    QUACK_INVALID_TOKEN_MESSAGE,
+    QUACK_PLAIN_HTTP_MESSAGE,
+    QUACK_SSL_CONNECT_MESSAGE,
+)
 from superset.utils import json
 from superset.utils.core import GenericDataType
 from tests.conftest import with_config
@@ -29,6 +44,8 @@ from tests.unit_tests.db_engine_specs.utils import assert_convert_dttm
 from tests.unit_tests.fixtures.common import dttm  # noqa: F401
 
 if TYPE_CHECKING:
+    from flask_appbuilder.security.sqla.models import User
+
     from superset.models.core import Database
 
 
@@ -341,8 +358,8 @@ def test_duckdb_local_impersonation_is_a_noop(mocker: MockerFixture) -> None:
     """
     Test ``impersonate_user`` leaves local DuckDB URLs alone.
 
-    The base implementation puts the username in the URL, which duckdb-engine
-    forwards as a ``connect()`` kwarg that duckdb rejects.
+    The base implementation puts the username in the URL, which the DuckDB
+    dialect rejects.
     """
     from sqlalchemy.engine.url import URL
 
@@ -367,7 +384,7 @@ def test_duckdb_impersonation_drops_configured_username(
     """
     Test ``impersonate_user`` drops a username configured in the URI.
 
-    duckdb-engine forwards it as a ``connect()`` kwarg that duckdb rejects.
+    The DuckDB dialect rejects a username in the URL.
     """
     from sqlalchemy.engine.url import URL
 
@@ -458,10 +475,13 @@ def test_motherduck_impersonation_without_username(mocker: MockerFixture) -> Non
 def test_fetch_data_preserves_cursor_description(mocker: MockerFixture) -> None:
     """
     DuckDBEngineSpec previously overrode fetch_data to capture and restore
-    cursor.description around fetchall(), working around a duckdb-engine bug
-    that no longer reproduces at current pinned versions (duckdb-engine
-    0.17.0, duckdb 1.5.5 and 2.0.0). Confirm the inherited base fetch_data still works
-    correctly against a real cursor now that the override is gone.
+    cursor.description around fetchall(), working around a bug in older
+    versions of duckdb-engine, a driver Superset no longer uses. The bug no
+    longer reproduced at the last duckdb-engine versions Superset pinned
+    (duckdb-engine 0.17.0, duckdb 1.5.5 and 2.0.0). Confirm the inherited
+    base fetch_data still works correctly against a real cursor with the
+    current driver (duckdb-sqlalchemy 2.0.1.4 or later, duckdb 2.0.1 or
+    later) now that the override is gone.
     """
     from sqlalchemy import create_engine
 
@@ -603,7 +623,7 @@ def test_where_in_jinja_backslash_preserved_on_fresh_dialect() -> None:
     ``_backslash_escapes`` is back to ``True`` — so the shared normalizer in
     ``jinja_context`` has to cover DuckDB too, not just PostgreSQL (#38453).
     """
-    from duckdb_engine import Dialect as DuckDBDialect
+    from duckdb_sqlalchemy import Dialect as DuckDBDialect
 
     from superset.jinja_context import WhereInMacro
 
@@ -617,7 +637,7 @@ def test_extra_cache_escape_value_backslash_preserved_on_fresh_dialect() -> None
     compilation (``current_username`` / ``url_param`` / guest attributes), so
     a backslash in a viewer-controlled macro must also round-trip verbatim.
     """
-    from duckdb_engine import Dialect as DuckDBDialect
+    from duckdb_sqlalchemy import Dialect as DuckDBDialect
 
     from superset.jinja_context import ExtraCache
 
@@ -704,7 +724,7 @@ def test_motherduck_metadata() -> None:
         "MotherDuck is a serverless cloud analytics platform" in metadata["description"]
     )
     assert metadata["logo"] == "motherduck.png"
-    assert "duckdb-engine" in metadata["pypi_packages"]
+    assert "duckdb-sqlalchemy" in metadata["pypi_packages"]
     assert metadata["homepage_url"] == "https://motherduck.com/"
 
 
@@ -755,7 +775,8 @@ def test_get_table_metadata_primary_key(tmp_path: Path) -> None:
 def test_get_table_metadata_without_primary_key(tmp_path: Path) -> None:
     """
     ``DuckDBEngineSpec.get_table_metadata`` returns an empty ``primaryKey``,
-    with no name, no columns and no ``type``, for a DuckDB table without one.
+    with no name, no constrained columns and no ``type``, for a DuckDB table
+    without one.
     """
     from superset.db_engine_specs.duckdb import DuckDBEngineSpec
     from superset.sql.parse import Table
@@ -764,7 +785,7 @@ def test_get_table_metadata_without_primary_key(tmp_path: Path) -> None:
 
     metadata = DuckDBEngineSpec.get_table_metadata(database, Table("events"))
 
-    assert metadata["primaryKey"] == {"name": None, "column_names": []}
+    assert metadata["primaryKey"] == {"constrained_columns": [], "name": None}
 
 
 def test_get_table_metadata_foreign_keys(tmp_path: Path) -> None:
@@ -785,63 +806,598 @@ def test_get_table_metadata_foreign_keys(tmp_path: Path) -> None:
     ] == [(["customer_id"], "customers", ["id"], "fk")]
 
 
-@pytest.mark.parametrize("filename", ["keys.duckdb", "Keys.duckdb"])
-def test_pk_with_listed_schema(tmp_path: Path, filename: str) -> None:
+def _listed_schema(database: "Database", prefix: str) -> str:
     """
-    ``get_pk_constraint`` returns the primary key when given a schema from
-    ``get_schema_names()``, which duckdb-engine names ``catalog.schema``,
-    quoting either part when it needs it (``"Keys".main``).
+    The schema ``get_schema_names()`` lists for the catalog starting with
+    ``prefix``. The DuckDB dialect names it ``catalog.schema``, quoting either
+    part when it needs it (``"Keys".main``).
     """
-    from superset.db_engine_specs.duckdb import DuckDBEngineSpec, get_pk_constraint
-    from superset.sql.parse import Table
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
 
-    database = _keyed_duckdb_database(tmp_path / filename)
     with database.get_inspector() as inspector:
         schemas = DuckDBEngineSpec.get_schema_names(inspector)
-    schema = next(s for s in schemas if s.strip('"').lower().startswith("keys"))
-
-    primary_key = get_pk_constraint(database, Table("orders", schema))
-
-    assert primary_key["column_names"] == ["id"]
+    return next(
+        s
+        for s in schemas
+        if s.lower().startswith(prefix) or s.strip('"').lower().startswith(prefix)
+    )
 
 
 @pytest.mark.parametrize("filename", ["keys.duckdb", "Keys.duckdb"])
-def test_fk_with_listed_schema(tmp_path: Path, filename: str) -> None:
+def test_get_table_metadata_primary_key_with_listed_schema(
+    tmp_path: Path, filename: str
+) -> None:
     """
-    ``get_fk_constraint`` returns the foreign keys when given a schema from
-    ``get_schema_names()``, which duckdb-engine names ``catalog.schema``,
-    quoting either part when it needs it (``"Keys".main``).
+    ``get_table_metadata`` returns the primary key when given a schema from
+    ``get_schema_names()``, which is named ``catalog.schema`` and quoted when
+    it needs it (``"Keys".main``).
     """
-    from superset.db_engine_specs.duckdb import DuckDBEngineSpec, get_fk_constraint
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
     from superset.sql.parse import Table
 
     database = _keyed_duckdb_database(tmp_path / filename)
-    with database.get_inspector() as inspector:
-        schemas = DuckDBEngineSpec.get_schema_names(inspector)
-    schema = next(s for s in schemas if s.strip('"').lower().startswith("keys"))
+    schema = _listed_schema(database, "keys")
 
-    foreign_keys = get_fk_constraint(database, Table("orders", schema))
+    metadata = DuckDBEngineSpec.get_table_metadata(database, Table("orders", schema))
+
+    assert metadata["primaryKey"]["column_names"] == ["id"]
+
+
+@pytest.mark.parametrize("filename", ["keys.duckdb", "Keys.duckdb"])
+def test_get_table_metadata_foreign_keys_with_listed_schema(
+    tmp_path: Path, filename: str
+) -> None:
+    """
+    ``get_table_metadata`` returns the foreign keys when given a schema from
+    ``get_schema_names()``, which is named ``catalog.schema`` and quoted when
+    it needs it (``"Keys".main``).
+    """
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+    from superset.sql.parse import Table
+
+    database = _keyed_duckdb_database(tmp_path / filename)
+    schema = _listed_schema(database, "keys")
+
+    metadata = DuckDBEngineSpec.get_table_metadata(database, Table("orders", schema))
 
     assert [
         (fk["column_names"], fk["referred_table"], fk["referred_columns"], fk["type"])
-        for fk in foreign_keys
+        for fk in metadata["foreignKeys"]
     ] == [(["customer_id"], "customers", ["id"], "fk")]
 
 
-def test_fk_referred_schema_with_quoted_listed_schema(tmp_path: Path) -> None:
+def test_get_table_metadata_referred_schema_with_quoted_listed_schema(
+    tmp_path: Path,
+) -> None:
     """
-    ``get_fk_constraint`` returns just the schema, unquoted, as
-    ``referred_schema`` when given a schema that ``get_schema_names()`` lists
-    as ``catalog.schema`` with quotes (``"Keys".main``).
+    ``get_table_metadata`` returns the referred table's schema in the same
+    ``catalog.schema`` form as the table's own schema, quotes included
+    (``"Keys".main``). DuckDB does not allow a foreign key to reference a table
+    in another catalog, so the two are always the same.
     """
-    from superset.db_engine_specs.duckdb import DuckDBEngineSpec, get_fk_constraint
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
     from superset.sql.parse import Table
 
     database = _keyed_duckdb_database(tmp_path / "Keys.duckdb")
-    with database.get_inspector() as inspector:
-        schemas = DuckDBEngineSpec.get_schema_names(inspector)
-    schema = next(s for s in schemas if s.startswith('"Keys".'))
+    schema = _listed_schema(database, '"keys".')
 
-    foreign_keys = get_fk_constraint(database, Table("orders", schema))
+    metadata = DuckDBEngineSpec.get_table_metadata(database, Table("orders", schema))
 
-    assert [fk["referred_schema"] for fk in foreign_keys] == ["main"]
+    assert [fk["referred_schema"] for fk in metadata["foreignKeys"]] == [schema]
+
+
+@pytest.fixture
+def quack_user(session: Session) -> Iterator["User"]:
+    """
+    A logged-in user for requests that record who saved an object (a chart does).
+    The user is created through ``security_manager.add_user`` and deleted
+    afterwards.
+    """
+    from flask import g
+    from flask_appbuilder.security.sqla.models import User
+
+    from superset import security_manager
+
+    User.metadata.create_all(session.get_bind())
+    user = security_manager.add_user(
+        "quack_user", "quack", "user", "quack_user@example.com", [], "general"
+    )
+    g._login_user = user
+    g.user = user
+
+    yield user
+
+    g.pop("_login_user", None)
+    g.pop("user", None)
+    session.delete(user)
+    session.commit()
+
+
+# Statements that make the Quack server refuse UPDATE and DELETE.
+QUACK_READ_ONLY_AUTHORIZATION = (
+    "CREATE MACRO quack_read_only(conn_id, query) AS "
+    "CASE WHEN regexp_matches(query, '\\b(update|delete)\\b', 'i') "
+    "THEN error('UPDATE and DELETE statements are not allowed') "
+    "ELSE query END",
+    "SET quack_authorization_function = 'quack_read_only'",
+)
+
+
+@pytest.fixture
+def quack_server(
+    request: pytest.FixtureRequest, tmp_path: Path
+) -> Iterator[tuple[int, str]]:
+    """
+    Serve a throwaway DuckDB file over Quack in a subprocess.
+
+    Parametrize the fixture indirectly with a dict to change the server:
+    ``disable_ssl`` (default ``True``) and ``extra_statements`` (default empty),
+    a sequence of SQL statements to run on the server before it starts serving.
+    """
+    options = {
+        "disable_ssl": True,
+        "extra_statements": (),
+        **getattr(request, "param", {}),
+    }
+    # Fixed token the tests put in the connection URL's password slot.
+    token = "test-quack-token"  # noqa: S105
+    disable_ssl = str(options["disable_ssl"]).lower()
+    # Binding to port 0 makes the OS pick a free port. The socket is closed
+    # before the server starts so quack_serve can listen on that port.
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+
+    # Runs in a separate Python process. It creates table `t` (one row, id=1) and
+    # attaches an in-memory database named `other`, loads the quack extension,
+    # runs extra_statements, then starts serving over Quack.
+    #
+    # quack_serve returns immediately instead of blocking, and the server stops
+    # when the process that started it exits. The final sleep keeps that process
+    # alive so the server keeps serving; the fixture kills the process on teardown.
+    script = f"""
+import duckdb, time
+con = duckdb.connect({str(tmp_path / "t.duckdb")!r})
+con.execute("CREATE TABLE t AS SELECT 1 AS id")
+con.execute("ATTACH ':memory:' AS other")
+con.execute("LOAD quack")
+for statement in {tuple(options["extra_statements"])!r}:
+    con.execute(statement)
+con.execute(
+    "CALL quack_serve('quack:localhost:{port}', "
+    "disable_ssl={disable_ssl}, token='{token}')"
+)
+time.sleep(3600)
+"""
+    process = subprocess.Popen([sys.executable, "-c", script])  # noqa: S603
+    try:
+        # Fixed wait for the server to start; there is no readiness check.
+        time.sleep(2)
+        yield port, token
+    finally:
+        # The script sleeps for an hour, so the server is killed on teardown.
+        process.kill()
+        process.wait()
+
+
+def test_quack_token_is_masked_and_still_connects(
+    quack_server: tuple[int, str],
+) -> None:
+    """
+    The Quack token sits in the URI password slot. Saving the URI stores only
+    the mask in ``sqlalchemy_uri`` and the real token in ``password``, and that
+    stored token still authenticates against a live Quack server.
+    """
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.engine.url import make_url
+
+    from superset.models.core import Database
+
+    port, token = quack_server
+    uri = f"duckdb+quack://:{token}@localhost:{port}/t?disable_ssl=true"
+
+    database = Database(database_name="quack", sqlalchemy_uri=uri)
+    database.set_sqlalchemy_uri(database.sqlalchemy_uri)
+
+    assert token not in database.sqlalchemy_uri
+    assert make_url(database.sqlalchemy_uri).password == "XXXXXXXXXX"  # noqa: S105
+    assert database.password == token
+
+    stored_uri = make_url(database.sqlalchemy_uri).set(password=database.password)
+    engine = create_engine(stored_uri)
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT id FROM t")).scalar() == 1
+
+
+def test_create_quack_database(
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+    quack_server: tuple[int, str],
+) -> None:
+    """
+    A Quack connection can be created through the API. The connection test that
+    runs on create reaches the live Quack server.
+    """
+    from superset.models.core import Database
+
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+
+    port, token = quack_server
+    response = client.post(
+        "/api/v1/database/",
+        json={
+            "database_name": "quack",
+            "sqlalchemy_uri": (
+                f"duckdb+quack://:{token}@localhost:{port}/t?disable_ssl=true"
+            ),
+        },
+    )
+
+    assert response.status_code == 201
+    assert session.query(Database).one().database_name == "quack"
+
+
+def _create_quack_database(
+    session: Session,
+    port: int,
+    token: str,
+    query: str = "disable_ssl=true",
+    allow_dml: bool = False,
+) -> "Database":
+    """Create and persist a ``Database`` pointing at the Quack test server."""
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+
+    database = Database(
+        database_name="quack",
+        sqlalchemy_uri=f"duckdb+quack://:{token}@localhost:{port}/t?{query}",
+        allow_dml=allow_dml,
+    )
+    database.set_sqlalchemy_uri(database.sqlalchemy_uri)
+    session.add(database)
+    session.flush()
+    return database
+
+
+def test_widget_creation(
+    mocker: MockerFixture,
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+    quack_user: "User",
+    quack_server: tuple[int, str],
+) -> None:
+    """
+    A dataset can be created on a table served over Quack, and a chart on that
+    dataset can be added to a dashboard. Creating the dataset makes Superset
+    read the table's columns through the Quack connection.
+    """
+    from superset import security_manager
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.dashboard import Dashboard
+    from superset.models.slice import Slice
+
+    # Treat the logged-in user as an admin.
+    mocker.patch.object(security_manager, "is_admin", return_value=True)
+
+    # Create a database that points at the Quack test server.
+    port, token = quack_server
+    database = _create_quack_database(session, port, token)
+
+    # Create a dataset on table `t`; Superset reads its columns over Quack.
+    dataset_response = client.post(
+        "/api/v1/dataset/",
+        json={"database": database.id, "schema": "main", "table_name": "t"},
+    )
+
+    assert dataset_response.status_code == 201
+    dataset = session.query(SqlaTable).filter_by(table_name="t").one()
+    # The columns match the server's table.
+    assert [column.column_name for column in dataset.columns] == ["id"]
+
+    # Create a dashboard.
+    dashboard_response = client.post(
+        "/api/v1/dashboard/",
+        json={"dashboard_title": "quack dashboard"},
+    )
+
+    assert dashboard_response.status_code == 201
+    dashboard = session.query(Dashboard).one()
+
+    # Create a chart on the dataset and add it to the dashboard.
+    chart_response = client.post(
+        "/api/v1/chart/",
+        json={
+            "slice_name": "quack chart",
+            "viz_type": "table",
+            "datasource_id": dataset.id,
+            "datasource_type": "table",
+            "dashboards": [dashboard.id],
+        },
+    )
+
+    assert chart_response.status_code == 201
+    chart = session.query(Slice).one()
+    # The chart is linked to the dataset and the dashboard.
+    assert chart.slice_name == "quack chart"
+    assert chart.datasource_id == dataset.id
+    assert chart.dashboards == [dashboard]
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        pytest.param("SELECT * FROM t", [{"id": 1}], id="single_select"),
+        pytest.param(
+            "SELECT * FROM t; SELECT id + 1 AS id FROM t",
+            [{"id": 2}],
+            id="two_selects",
+        ),
+    ],
+)
+def test_sqllab_select_quack(
+    mocker: MockerFixture,
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+    quack_server: tuple[int, str],
+    sql: str,
+    expected: list[dict[str, int]],
+) -> None:
+    """SELECTs run from SQL Lab reach the Quack server and return its rows."""
+    # The test session is a plain ``Session``, not the ``scoped_session`` the
+    # real ``db.session`` is, so the ``db.session()`` call inside this helper
+    # would fail.
+    mocker.patch("superset.sql_lab.warm_and_release_connection")
+    port, token = quack_server
+    database = _create_quack_database(session, port, token)
+
+    response = client.post(
+        "/api/v1/sqllab/execute/",
+        json={"database_id": database.id, "sql": sql},
+    )
+
+    assert response.status_code == 200
+    assert response.json["data"] == expected
+
+
+def test_disconnect(
+    mocker: MockerFixture,
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+    quack_server: tuple[int, str],
+) -> None:
+    """
+    DISCONNECT cannot be run from SQL Lab: the Quack dialect owns the
+    connection to the server and rejects the statement.
+    """
+    mocker.patch("superset.sql_lab.warm_and_release_connection")
+    port, token = quack_server
+    database = _create_quack_database(session, port, token)
+
+    response = client.post(
+        "/api/v1/sqllab/execute/",
+        json={"database_id": database.id, "sql": "DISCONNECT"},
+    )
+
+    from superset.errors import SupersetErrorType
+
+    assert response.status_code != 200
+    error = response.json["errors"][0]
+    assert error["error_type"] == SupersetErrorType.GENERIC_DB_ENGINE_ERROR
+    assert error["message"] == "Can not disconnect from a proxied quack session."
+
+
+def test_dml(
+    mocker: MockerFixture,
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+    quack_server: tuple[int, str],
+) -> None:
+    """DETACH is rejected as DML when the database has allow_dml off."""
+    from superset.errors import SupersetErrorType
+
+    mocker.patch("superset.sql_lab.warm_and_release_connection")
+    port, token = quack_server
+    database = _create_quack_database(session, port, token)
+    assert not database.allow_dml
+
+    response = client.post(
+        "/api/v1/sqllab/execute/",
+        json={"database_id": database.id, "sql": "DETACH t"},
+    )
+
+    assert response.status_code != 200
+    assert (
+        response.json["errors"][0]["error_type"]
+        == SupersetErrorType.DML_NOT_ALLOWED_ERROR
+    )
+
+
+def test_allow_dml(
+    mocker: MockerFixture,
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+    quack_server: tuple[int, str],
+) -> None:
+    """
+    With allow_dml on, DETACH, UPDATE and DELETE run on the Quack server, but
+    DISCONNECT is still rejected because the Quack dialect owns the connection.
+    """
+    from superset.errors import SupersetErrorType
+
+    mocker.patch("superset.sql_lab.warm_and_release_connection")
+    port, token = quack_server
+    database = _create_quack_database(session, port, token, allow_dml=True)
+
+    def run(sql: str) -> FlaskResponse:
+        return client.post(
+            "/api/v1/sqllab/execute/",
+            json={"database_id": database.id, "sql": sql},
+        )
+
+    assert run("DETACH other").status_code == 200
+    assert run("UPDATE t SET id = 2").status_code == 200
+    assert run("DELETE FROM t").status_code == 200
+
+    response = run("DISCONNECT")
+
+    assert response.status_code != 200
+    error = response.json["errors"][0]
+    assert error["error_type"] == SupersetErrorType.GENERIC_DB_ENGINE_ERROR
+    assert error["message"] == "Can not disconnect from a proxied quack session."
+
+
+@pytest.mark.parametrize(
+    "quack_server",
+    [{"extra_statements": QUACK_READ_ONLY_AUTHORIZATION}],
+    indirect=True,
+)
+@pytest.mark.parametrize("sql", ["UPDATE t SET id = 2", "DELETE FROM t"])
+def test_dml_blocked_by_authorization(
+    mocker: MockerFixture,
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+    quack_server: tuple[int, str],
+    sql: str,
+) -> None:
+    """
+    With allow_dml on, Superset lets UPDATE and DELETE through, and the Quack
+    server's authorization function refuses them.
+    """
+    from superset.errors import SupersetErrorType
+
+    mocker.patch("superset.sql_lab.warm_and_release_connection")
+    port, token = quack_server
+    database = _create_quack_database(session, port, token, allow_dml=True)
+
+    response = client.post(
+        "/api/v1/sqllab/execute/",
+        json={"database_id": database.id, "sql": sql},
+    )
+
+    assert response.status_code != 200
+    error = response.json["errors"][0]
+    assert (
+        error["error_type"] == SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR
+    )
+    assert error["message"] == QUACK_AUTHORIZATION_MESSAGE % {
+        "reason": "UPDATE and DELETE statements are not allowed"
+    }
+
+
+@pytest.mark.parametrize(
+    "backend, driver, expected",
+    [
+        ("duckdb", None, "DuckDBEngineSpec"),
+        ("duckdb", "duckdb_sqlalchemy", "DuckDBEngineSpec"),
+        ("duckdb", "duckdb_engine", "DuckDBEngineSpec"),
+        ("duckdb", "quack", "QuackEngineSpec"),
+        ("duckdb", "unlisted_driver", "DuckDBEngineSpec"),
+        ("motherduck", None, "MotherDuckEngineSpec"),
+        ("motherduck", "unlisted_driver", "MotherDuckEngineSpec"),
+    ],
+)
+def test_get_engine_spec_selects_by_driver(
+    backend: str, driver: str | None, expected: str
+) -> None:
+    """The Quack driver selects QuackEngineSpec; other lookups are unchanged."""
+    from superset.db_engine_specs import get_engine_spec
+
+    assert get_engine_spec(backend, driver).__name__ == expected
+
+
+@pytest.mark.parametrize(
+    "quack_server, query, message",
+    [
+        pytest.param(
+            {"disable_ssl": False},
+            "disable_ssl=false",
+            QUACK_CERTIFICATE_MESSAGE,
+            id="certificate_not_trusted",
+        ),
+        pytest.param(
+            {"disable_ssl": False},
+            "disable_ssl=true",
+            QUACK_PLAIN_HTTP_MESSAGE,
+            id="plain_http_to_ssl_server",
+        ),
+        pytest.param(
+            {"disable_ssl": True},
+            "disable_ssl=false",
+            QUACK_SSL_CONNECT_MESSAGE,
+            id="ssl_to_plain_server",
+        ),
+    ],
+    indirect=["quack_server"],
+)
+def test_ssl_errors_on_test_connection(
+    mocker: MockerFixture,
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+    quack_server: tuple[int, str],
+    query: str,
+    message: str,
+) -> None:
+    """The connection test surfaces SSL mismatches with a Quack server."""
+    from superset.databases.api import DatabaseRestApi
+    from superset.models.core import Database
+
+    mocker.patch.object(DatabaseRestApi.datamodel, "_session", session)
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+
+    port, token = quack_server
+    response = client.post(
+        "/api/v1/database/test_connection/",
+        json={
+            "database_name": "quack",
+            "sqlalchemy_uri": f"duckdb+quack://:{token}@localhost:{port}/t?{query}",
+        },
+    )
+
+    from superset.errors import SupersetErrorType
+
+    error = response.json["errors"][0]
+    assert error["error_type"] == SupersetErrorType.GENERIC_DB_ENGINE_ERROR
+    assert error["message"] == message
+
+
+def test_invalid_token_on_test_connection(
+    mocker: MockerFixture,
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+    quack_server: tuple[int, str],
+) -> None:
+    """A wrong Quack token is reported as an invalid password."""
+    from superset.databases.api import DatabaseRestApi
+    from superset.errors import SupersetErrorType
+    from superset.models.core import Database
+
+    mocker.patch.object(DatabaseRestApi.datamodel, "_session", session)
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+
+    port, token = quack_server
+    response = client.post(
+        "/api/v1/database/test_connection/",
+        json={
+            "database_name": "quack",
+            "sqlalchemy_uri": (
+                f"duckdb+quack://:wrong-{token}@localhost:{port}/t?disable_ssl=true"
+            ),
+        },
+    )
+
+    error = response.json["errors"][0]
+    assert error["error_type"] == SupersetErrorType.CONNECTION_INVALID_PASSWORD_ERROR
+    assert error["message"] == QUACK_INVALID_TOKEN_MESSAGE
