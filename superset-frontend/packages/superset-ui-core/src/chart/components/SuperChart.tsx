@@ -210,6 +210,10 @@ function SuperChart({
         theme,
       });
 
+      const renderFallback = (props: FallbackProps) => (
+        <FallbackComponent width={chartWidth} height={chartHeight} {...props} />
+      );
+
       // Check if Matrixify is enabled - use rawFormData (snake_case)
       const matrixifyEnabled = isMatrixifyEnabled(chartProps.rawFormData);
 
@@ -240,13 +244,7 @@ function SuperChart({
           wrappedChart
         ) : (
           <ErrorBoundary
-            FallbackComponent={props => (
-              <FallbackComponent
-                width={chartWidth}
-                height={chartHeight}
-                {...props}
-              />
-            )}
+            fallbackRender={renderFallback}
             onError={onErrorBoundary}
           >
             {wrappedChart}
@@ -304,13 +302,7 @@ function SuperChart({
         chart
       ) : (
         <ErrorBoundary
-          FallbackComponent={props => (
-            <FallbackComponent
-              width={chartWidth}
-              height={chartHeight}
-              {...props}
-            />
-          )}
+          fallbackRender={renderFallback}
           onError={onErrorBoundary}
         >
           {chart}

@@ -18,13 +18,17 @@
  */
 
 import '@testing-library/jest-dom';
-import { render, screen } from '@superset-ui/core/spec';
+import { useState } from 'react';
+import { fireEvent, render, screen } from '@superset-ui/core/spec';
 import { triggerResizeObserver } from 'resize-observer-polyfill';
 import { ErrorBoundary } from 'react-error-boundary';
 
 import { promiseTimeout, SuperChart } from '@superset-ui/core';
 import { supersetTheme } from '@apache-superset/core/theme';
-import { WrapperProps } from '../../../src/chart/components/SuperChart';
+import {
+  FallbackPropsWithDimension,
+  WrapperProps,
+} from '../../../src/chart/components/SuperChart';
 
 import {
   ChartKeys,
@@ -151,6 +155,53 @@ test('SuperChart includes ErrorBoundary renders custom FallbackComponent', async
     stopListeningForErrors();
   }
 });
+
+test.each([{ matrixify: false }, { matrixify: true }])(
+  'SuperChart includes ErrorBoundary keeps the FallbackComponent mounted across re-renders (matrixify: $matrixify)',
+  async ({ matrixify }) => {
+    const mockIsMatrixifyEnabled = jest.mocked(isMatrixifyEnabled);
+    const mockMatrixifyGridRenderer = jest.mocked(MatrixifyGridRenderer);
+    listenForErrors();
+    try {
+      expectedErrors = 1;
+      mockIsMatrixifyEnabled.mockReturnValue(matrixify);
+      mockMatrixifyGridRenderer.mockImplementation(() => {
+        throw new Error('Matrixify error');
+      });
+
+      const StatefulFallback = ({ height }: FallbackPropsWithDimension) => {
+        const [expanded, setExpanded] = useState(false);
+        return (
+          <button type="button" onClick={() => setExpanded(true)}>
+            {`${expanded ? 'Expanded' : 'Collapsed'} at ${height}`}
+          </button>
+        );
+      };
+      const renderSuperChart = (height: number) => (
+        <SuperChart
+          chartType={ChartKeys.BUGGY}
+          queriesData={[DEFAULT_QUERY_DATA]}
+          width={200}
+          height={height}
+          theme={supersetTheme}
+          FallbackComponent={StatefulFallback}
+        />
+      );
+      const { rerender } = render(renderSuperChart(200));
+
+      fireEvent.click(await screen.findByText('Collapsed at 200'));
+      expect(screen.getByText('Expanded at 200')).toBeInTheDocument();
+
+      rerender(renderSuperChart(300));
+      expect(screen.getByText('Expanded at 300')).toBeInTheDocument();
+    } finally {
+      mockIsMatrixifyEnabled.mockReturnValue(false);
+      mockMatrixifyGridRenderer.mockImplementation(() => null as never);
+      stopListeningForErrors();
+    }
+  },
+);
+
 test('SuperChart includes ErrorBoundary call onErrorBoundary', async () => {
   listenForErrors();
   try {

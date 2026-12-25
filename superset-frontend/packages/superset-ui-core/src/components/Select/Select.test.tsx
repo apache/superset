@@ -647,6 +647,19 @@ test('cleans up temporary new option when clearAll is called in allowNewOptions 
   expect(values.length).toBe(0);
 });
 
+test('marks only the option typed by the user as new', async () => {
+  render(<Select {...defaultProps} allowNewOptions />);
+  await type('Her');
+  await findSelectOption('Her');
+  expect(screen.queryByTestId('new-option-badge')).not.toBeInTheDocument();
+
+  await type(NEW_OPTION);
+  const newOption = await findSelectOption(NEW_OPTION);
+  expect(within(newOption).getByTestId('new-option-badge')).toHaveTextContent(
+    'New',
+  );
+});
+
 test('does not add a new option if allowNewOptions is false', async () => {
   render(<Select {...defaultProps} options={OPTIONS} />);
   await open();

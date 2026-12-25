@@ -64,6 +64,7 @@ import {
   handleFilterOptionHelper,
   makeQuoteAwareTokenizer,
   mapOptions,
+  renderOption,
   getOption,
   isObject,
   splitWithQuoteEscaping,
@@ -85,7 +86,6 @@ import {
   StyledError,
   StyledErrorMessage,
   StyledHeader,
-  StyledNewOptionBadge,
   StyledSelect,
   StyledStopOutlined,
 } from './styles';
@@ -1101,18 +1101,7 @@ const AsyncSelect = forwardRef(
           // paste path, that lets an option with a React label match on the
           // plain text its caller put in `title`.
           optionFilterProp="title"
-          optionRender={option =>
-            isNewOption(option.data) || isNewOption(option) ? (
-              <>
-                {option.label || option.value}
-                <StyledNewOptionBadge data-test="new-option-badge">
-                  {t('New')}
-                </StyledNewOptionBadge>
-              </>
-            ) : (
-              option.label || option.value
-            )
-          }
+          optionRender={renderOption}
           placeholder={placeholder}
           showSearch={shouldShowSearch}
           tokenSeparators={quoteAwareTokenSeparators}

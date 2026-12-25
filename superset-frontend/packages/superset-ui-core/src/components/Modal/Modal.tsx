@@ -25,6 +25,7 @@ import {
   useState,
   type ComponentType,
   FC,
+  type ReactNode,
 } from 'react';
 import { isNil } from 'lodash-es';
 import { t } from '@apache-superset/core/translation';
@@ -387,8 +388,90 @@ const CustomModal = ({
     [hideFooter, resizableConfig],
   );
 
-  const ModalTitle = () =>
-    draggable ? <div className="draggable-trigger">{title}</div> : <>{title}</>;
+  // Always an element, so the header renders even when the title is empty.
+  const modalTitle = draggable ? (
+    <div className="draggable-trigger">{title}</div>
+  ) : (
+    <>{title}</>
+  );
+
+  const renderModal = (modal: ReactNode) =>
+    resizable || draggable ? (
+      <Draggable
+        bounds={bounds ?? false}
+        onStart={(event, uiData) => onDragStart(event, uiData)}
+        {...draggableConfig}
+        // `disabled` and `handle` are applied after the spread so callers
+        // can't use `draggableConfig` to re-enable dragging on a
+        // non-draggable modal or move the drag handle off the title bar.
+        // A caller opting a draggable modal out via
+        // `draggableConfig.disabled` is still honored.
+        disabled={!draggable || !!draggableConfig?.disabled}
+        handle={draggable ? '.draggable-trigger' : undefined}
+        // Controlled position and its drag sync are applied after the
+        // spread too: the resize anchoring below depends on owning both.
+        position={position}
+        onDrag={(_, data) => setPosition({ x: data.x, y: data.y })}
+        // Pass nodeRef so react-draggable does not fall back to
+        // ReactDOM.findDOMNode (deprecated in React 18+ Strict Mode).
+        nodeRef={draggableRef}
+      >
+        {resizable ? (
+          <Resizable
+            className="resizable"
+            {...getResizableConfig}
+            onResizeStart={() => {
+              resizeBasePositionRef.current = position;
+              // Capture bounds here: react-draggable only clamps during
+              // drag gestures, so onResize must clamp its own setPosition
+              // calls or a large resize from the top/left could push the
+              // modal off-screen with no way to drag it back (e.g. on a
+              // resizable modal with draggable disabled).
+              resizeBoundsRef.current = getViewportBounds(
+                position.x,
+                position.y,
+              );
+            }}
+            onResize={(_e, direction, _ref, delta) => {
+              // When resizing from the top or left, the opposite corner
+              // should stay anchored. re-resizable adjusts size but
+              // cannot move the Draggable wrapper, so we sync position.
+              // delta is cumulative from gesture start, so the target
+              // position must be derived from the position captured at
+              // resize start, not accumulated per event. Direction
+              // strings are camelCase ("topLeft"), so match
+              // case-insensitively.
+              const base = resizeBasePositionRef.current ?? position;
+              const dir = direction.toLowerCase();
+              const {
+                left = -Infinity,
+                right = Infinity,
+                top = -Infinity,
+                bottom = Infinity,
+              } = resizeBoundsRef.current;
+              setPosition(prev => ({
+                // Only the axis matching the resized edge moves; clamp it
+                // so the modal cannot be pushed outside the viewport.
+                x: dir.includes('left')
+                  ? Math.min(Math.max(base.x - delta.width, left), right)
+                  : prev.x,
+                y: dir.includes('top')
+                  ? Math.min(Math.max(base.y - delta.height, top), bottom)
+                  : prev.y,
+              }));
+            }}
+          >
+            <div className="resizable-wrapper" ref={draggableRef}>
+              {modal}
+            </div>
+          </Resizable>
+        ) : (
+          <div ref={draggableRef}>{modal}</div>
+        )}
+      </Draggable>
+    ) : (
+      modal
+    );
 
   return (
     <StyledModal
@@ -399,7 +482,7 @@ const CustomModal = ({
       maxWidth={maxWidth}
       responsive={responsive}
       open={show}
-      title={<ModalTitle />}
+      title={modalTitle}
       closeIcon={
         <Icons.CloseOutlined
           iconColor={theme.colorText}
@@ -412,84 +495,7 @@ const CustomModal = ({
       footer={!hideFooter ? modalFooter : null}
       hideFooter={hideFooter}
       wrapProps={{ 'data-test': `${name || 'antd'}-modal`, ...wrapProps }}
-      modalRender={modal =>
-        resizable || draggable ? (
-          <Draggable
-            bounds={bounds ?? false}
-            onStart={(event, uiData) => onDragStart(event, uiData)}
-            {...draggableConfig}
-            // `disabled` and `handle` are applied after the spread so callers
-            // can't use `draggableConfig` to re-enable dragging on a
-            // non-draggable modal or move the drag handle off the title bar.
-            // A caller opting a draggable modal out via
-            // `draggableConfig.disabled` is still honored.
-            disabled={!draggable || !!draggableConfig?.disabled}
-            handle={draggable ? '.draggable-trigger' : undefined}
-            // Controlled position and its drag sync are applied after the
-            // spread too: the resize anchoring below depends on owning both.
-            position={position}
-            onDrag={(_, data) => setPosition({ x: data.x, y: data.y })}
-            // Pass nodeRef so react-draggable does not fall back to
-            // ReactDOM.findDOMNode (deprecated in React 18+ Strict Mode).
-            nodeRef={draggableRef}
-          >
-            {resizable ? (
-              <Resizable
-                className="resizable"
-                {...getResizableConfig}
-                onResizeStart={() => {
-                  resizeBasePositionRef.current = position;
-                  // Capture bounds here: react-draggable only clamps during
-                  // drag gestures, so onResize must clamp its own setPosition
-                  // calls or a large resize from the top/left could push the
-                  // modal off-screen with no way to drag it back (e.g. on a
-                  // resizable modal with draggable disabled).
-                  resizeBoundsRef.current = getViewportBounds(
-                    position.x,
-                    position.y,
-                  );
-                }}
-                onResize={(_e, direction, _ref, delta) => {
-                  // When resizing from the top or left, the opposite corner
-                  // should stay anchored. re-resizable adjusts size but
-                  // cannot move the Draggable wrapper, so we sync position.
-                  // delta is cumulative from gesture start, so the target
-                  // position must be derived from the position captured at
-                  // resize start, not accumulated per event. Direction
-                  // strings are camelCase ("topLeft"), so match
-                  // case-insensitively.
-                  const base = resizeBasePositionRef.current ?? position;
-                  const dir = direction.toLowerCase();
-                  const {
-                    left = -Infinity,
-                    right = Infinity,
-                    top = -Infinity,
-                    bottom = Infinity,
-                  } = resizeBoundsRef.current;
-                  setPosition(prev => ({
-                    // Only the axis matching the resized edge moves; clamp it
-                    // so the modal cannot be pushed outside the viewport.
-                    x: dir.includes('left')
-                      ? Math.min(Math.max(base.x - delta.width, left), right)
-                      : prev.x,
-                    y: dir.includes('top')
-                      ? Math.min(Math.max(base.y - delta.height, top), bottom)
-                      : prev.y,
-                  }));
-                }}
-              >
-                <div className="resizable-wrapper" ref={draggableRef}>
-                  {modal}
-                </div>
-              </Resizable>
-            ) : (
-              <div ref={draggableRef}>{modal}</div>
-            )}
-          </Draggable>
-        ) : (
-          modal
-        )
-      }
+      modalRender={renderModal}
       mask={shouldShowMask}
       draggable={draggable}
       resizable={resizable}
