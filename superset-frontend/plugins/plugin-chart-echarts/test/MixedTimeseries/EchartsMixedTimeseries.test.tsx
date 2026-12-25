@@ -21,6 +21,7 @@ import {
   ChartDataResponseResult,
   DTTM_ALIAS,
   DataRecord,
+  FilterState,
   VizType,
   TimeGranularity,
 } from '@superset-ui/core';
@@ -99,6 +100,7 @@ function setup(
   formDataOverrides: Partial<EchartsMixedTimeseriesFormData> = {},
   queriesData = [createQueryData(), createQueryData()],
   verboseMap: Record<string, string> = {},
+  filterState: FilterState = {},
 ) {
   const chartProps = createEchartsTimeseriesTestChartProps<
     EchartsMixedTimeseriesFormData,
@@ -120,7 +122,7 @@ function setup(
     queriesData,
     datasource: { verboseMap },
   });
-  const transformed = transformProps(chartProps);
+  const transformed = transformProps({ ...chartProps, filterState });
   const setDataMask = jest.fn();
   const onContextMenu = jest.fn();
   const onFocusedSeries = jest.fn();
@@ -278,6 +280,7 @@ test.each(
     );
     await eventHandlers.contextmenu({
       data: ['CORP', 42],
+      componentType: 'series',
       seriesName,
       seriesIndex,
       name: 'CORP',
@@ -298,7 +301,11 @@ test.each(
     expect(payload.drillBy.adhocFilterFieldName).toBe(
       seriesIndex === 0 ? 'adhoc_filters' : 'adhoc_filters_b',
     );
-    expect(Boolean(payload.crossFilter)).toBe(grouped);
+    expect(payload.crossFilter.dataMask.extraFormData.filters).toEqual([
+      grouped
+        ? { col: 'gender', op: 'IN', val: ['boy'] }
+        : { col: 'ds', op: 'IN', val: ['CORP'] },
+    ]);
   },
 );
 
@@ -610,5 +617,199 @@ test.each([0, 1, 2])(
             },
           ],
     );
+  },
+);
+
+const seriesClick = {
+  componentType: 'series',
+  seriesName: 'sum__num',
+  seriesIndex: 0,
+};
+
+function createCategoryQueryData(): ChartDataResponseResult {
+  return {
+    ...createQueryData(),
+    data: [
+      { ds: 'CORP', sum__num: 42 },
+      { ds: 'RETAIL', sum__num: 7 },
+    ],
+    colnames: ['ds', 'sum__num'],
+    coltypes: [GenericDataType.String, GenericDataType.Numeric],
+    label_map: { ds: ['ds'], sum__num: ['sum__num'] },
+  } as ChartDataResponseResult;
+}
+
+test.each([0, 1])(
+  'click cross-filters by the category x-axis when query %s has no dimensions',
+  seriesIndex => {
+    const { eventHandlers, setDataMask } = setup(
+      { groupby: [], groupbyB: [] },
+      [createCategoryQueryData(), createCategoryQueryData()],
+      // The filter must use the column, not its display name.
+      { ds: 'Segment' },
+    );
+
+    eventHandlers.click({
+      ...seriesClick,
+      seriesIndex,
+      data: ['CORP', 42],
+      name: 'CORP',
+    });
+
+    expect(setDataMask).toHaveBeenCalledTimes(1);
+    const [[dataMask]] = setDataMask.mock.calls;
+    expect(dataMask.extraFormData.filters).toEqual([
+      { col: 'ds', op: 'IN', val: ['CORP'] },
+    ]);
+    expect(dataMask.filterState).toEqual({
+      label: ['CORP'],
+      value: ['CORP'],
+      selectedValues: ['CORP'],
+      crossFilterSource: 'xAxis',
+    });
+  },
+);
+
+test('clicking the selected category again clears the cross-filter', () => {
+  const { eventHandlers, setDataMask } = setup(
+    { groupby: [], groupbyB: [] },
+    [createCategoryQueryData(), createCategoryQueryData()],
+    {},
+    { selectedValues: ['CORP'] },
+  );
+
+  eventHandlers.click({ ...seriesClick, data: ['CORP', 42], name: 'CORP' });
+
+  const [[dataMask]] = setDataMask.mock.calls;
+  expect(dataMask.extraFormData.filters).toEqual([]);
+  expect(dataMask.filterState.value).toBeNull();
+});
+
+test.each([false, true])(
+  'click cross-filters by the time bucket (xAxisForceCategorical=%s)',
+  xAxisForceCategorical => {
+    const { eventHandlers, setDataMask } = setup({
+      groupby: [],
+      groupbyB: [],
+      timeGrainSqla: TimeGranularity.MONTH,
+      xAxisForceCategorical,
+    });
+
+    eventHandlers.click({ ...seriesClick, data: [ts1, 1], name: '' });
+
+    const timeRange = '2024-01-01T00:00:00 : 2024-02-01T00:00:00';
+    expect(setDataMask).toHaveBeenCalledTimes(1);
+    const [[dataMask]] = setDataMask.mock.calls;
+    expect(dataMask.extraFormData).toEqual({
+      filters: [{ col: 'ds', op: 'TEMPORAL_RANGE', val: timeRange }],
+      time_range: timeRange,
+    });
+    expect(dataMask.filterState.selectedValues).toEqual([timeRange]);
+  },
+);
+
+test('each query filters by its dimensions, or by the x-axis when it has none', () => {
+  const { eventHandlers, setDataMask } = setup({
+    groupbyB: [],
+    timeGrainSqla: TimeGranularity.DAY,
+  });
+
+  eventHandlers.click({
+    ...seriesClick,
+    seriesName: 'sum__num, boy',
+    data: [ts1, 1],
+  });
+  eventHandlers.click({ ...seriesClick, seriesIndex: 2, data: [ts1, 1] });
+
+  const [[byDimension], [byXAxis]] = setDataMask.mock.calls;
+  expect(byDimension.extraFormData.filters).toEqual([
+    { col: 'gender', op: 'IN', val: ['boy'] },
+  ]);
+  expect(byXAxis.extraFormData.filters).toEqual([
+    {
+      col: 'ds',
+      op: 'TEMPORAL_RANGE',
+      val: '2024-01-01T00:00:00 : 2024-01-02T00:00:00',
+    },
+  ]);
+});
+
+test('click does not cross-filter a time axis without a grain', () => {
+  const { eventHandlers, setDataMask } = setup({
+    groupby: [],
+    groupbyB: [],
+    timeGrainSqla: undefined,
+  });
+
+  eventHandlers.click({ ...seriesClick, data: [ts1, 1] });
+
+  expect(setDataMask).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['the x-axis value is null', { data: [null, 1], name: 'null' }],
+  ['the event has no point and no position', { name: '' }],
+  ['the click is on an annotation', { componentType: 'markLine', name: 'x' }],
+])('click does not cross-filter a category axis when %s', (_, event) => {
+  const { eventHandlers, setDataMask } = setup({ groupby: [], groupbyB: [] }, [
+    createCategoryQueryData(),
+    createCategoryQueryData(),
+  ]);
+
+  eventHandlers.click({ ...seriesClick, ...event });
+
+  expect(setDataMask).not.toHaveBeenCalled();
+});
+
+test('a selection does not highlight the first data point', () => {
+  setup(
+    { groupby: [], groupbyB: [] },
+    [createCategoryQueryData(), createCategoryQueryData()],
+    {},
+    { selectedValues: ['RETAIL'], crossFilterSource: 'xAxis' },
+  );
+
+  // Echart highlights the data points at the keys of this prop.
+  const [{ selectedValues }] = mockedEchart.mock.lastCall!;
+  expect(Object.keys(selectedValues ?? {})).toEqual([]);
+});
+
+test.each([
+  ['a time axis', undefined, undefined, ts2 - 1000, 'TEMPORAL_RANGE'],
+  ['a category axis', 'RETAIL', ['CORP', 'RETAIL'], 1.2, 'IN'],
+])(
+  'click on the line itself uses the nearest point of %s',
+  (_, category, categories, coordinate, op) => {
+    const queryData = categories
+      ? createCategoryQueryData()
+      : createQueryData();
+    const { eventHandlers, setDataMask } = setup(
+      { groupby: [], groupbyB: [], timeGrainSqla: TimeGranularity.DAY },
+      [queryData, queryData],
+    );
+    if (categories) {
+      mockMixedChart.getModel.mockReturnValue({
+        getComponent: () => ({ getCategories: () => categories }),
+      });
+    }
+    mockMixedChart.convertFromPixel.mockReturnValue([coordinate, 1]);
+
+    // ECharts only names the series when the line, not a marker, is clicked.
+    eventHandlers.click({
+      ...seriesClick,
+      event: { offsetX: 100, offsetY: 50 },
+    });
+
+    expect(setDataMask).toHaveBeenCalledTimes(1);
+    const [[dataMask]] = setDataMask.mock.calls;
+    expect(dataMask.extraFormData.filters).toEqual([
+      {
+        col: 'ds',
+        op,
+        val: categories
+          ? [category]
+          : '2024-01-02T00:00:00 : 2024-01-03T00:00:00',
+      },
+    ]);
   },
 );

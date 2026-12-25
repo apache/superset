@@ -22,6 +22,7 @@ import {
   BinaryQueryObjectFilterClause,
   DTTM_ALIAS,
   DataRecordValue,
+  ensureIsArray,
   getColumnLabel,
   getNumberFormatter,
   getTimeFormatter,
@@ -37,6 +38,11 @@ import {
   getTimeAxisDrillByValue,
   parseTemporalValue,
 } from '../utils/xAxisDrillByFilter';
+import {
+  getTimeAxisCrossFilter,
+  getTimestampFromTimeAxisValue,
+  getXAxisCrossFilter,
+} from '../utils/xAxisCrossFilter';
 import { useLegendEventHandlers } from '../utils/legendEventHandlers';
 
 export default function EchartsMixedTimeseries({
@@ -125,26 +131,79 @@ export default function EchartsMixedTimeseries({
     [groupby, groupbyB, isFirstQuery, labelMap, labelMapB, selectedValues],
   );
 
-  const handleChange = useCallback(
-    (seriesName: string, seriesIndex: number) => {
-      const isFirst = isFirstQuery(seriesIndex);
+  // Each query filters by its dimensions, or by the x-axis when it has none.
+  const getClickCrossFilter = useCallback(
+    ({
+      componentType,
+      data,
+      event,
+      name,
+      seriesName,
+      seriesIndex,
+    }: Parameters<EventHandlers[string]>[0]) => {
+      const currentGroupBy = isFirstQuery(seriesIndex) ? groupby : groupbyB;
+      if (currentGroupBy.length > 0) {
+        return getCrossFilterDataMask(seriesName, seriesIndex);
+      }
+      if (componentType !== 'series') {
+        return undefined;
+      }
+      // A click on the line itself only names the series, so resolve its
+      // position to the nearest point.
+      const chart = echartRef.current?.getEchartInstance();
+      const isCategory = xAxis.type === AxisType.Category;
+      const pointValue = getTimeAxisDrillByValue(
+        data,
+        ensureIsArray(echartOptions.series)[seriesIndex],
+        data === undefined && event
+          ? chart?.convertFromPixel({ seriesIndex }, [
+              event.offsetX,
+              event.offsetY,
+            ])
+          : undefined,
+        0,
+        isCategory,
+        data === undefined && isCategory
+          ? getCategoryAxisValues(chart, 0)
+          : undefined,
+      );
+      const xValue = pointValue === undefined ? name : pointValue;
       if (
-        !emitCrossFilters ||
-        (isFirst && groupby.length === 0) ||
-        (!isFirst && groupbyB.length === 0)
+        (typeof xValue !== 'string' && typeof xValue !== 'number') ||
+        (xValue === '' && data === undefined)
       ) {
-        return;
+        return undefined;
       }
 
-      setDataMask(getCrossFilterDataMask(seriesName, seriesIndex).dataMask);
+      const selected: string[] = Object.values(selectedValues || {});
+      const isTemporal =
+        xAxis.type === AxisType.Time ||
+        coltypeMapping?.[getColumnLabel(filterColumn)] ===
+          GenericDataType.Temporal;
+      if (isTemporal) {
+        const col =
+          filterColumn === DTTM_ALIAS ? formData.granularitySqla : filterColumn;
+        const timestamp = getTimestampFromTimeAxisValue(xValue);
+        return col && resolvedTimeGrain && timestamp !== undefined
+          ? getTimeAxisCrossFilter(timestamp, col, resolvedTimeGrain, selected)
+          : undefined;
+      }
+      return isCategory
+        ? getXAxisCrossFilter(xValue, filterColumn, selected)
+        : undefined;
     },
     [
-      isFirstQuery,
-      emitCrossFilters,
-      groupby.length,
-      groupbyB.length,
-      setDataMask,
+      coltypeMapping,
+      echartOptions.series,
+      filterColumn,
+      formData.granularitySqla,
       getCrossFilterDataMask,
+      groupby,
+      groupbyB,
+      isFirstQuery,
+      resolvedTimeGrain,
+      selectedValues,
+      xAxis.type,
     ],
   );
 
@@ -156,8 +215,12 @@ export default function EchartsMixedTimeseries({
   const eventHandlers: EventHandlers = {
     ...legendEventHandlers,
     click: props => {
-      const { seriesName, seriesIndex } = props;
-      handleChange(seriesName, seriesIndex);
+      const crossFilter = emitCrossFilters
+        ? getClickCrossFilter(props)
+        : undefined;
+      if (crossFilter) {
+        setDataMask(crossFilter.dataMask);
+      }
     },
     mouseout: () => {
       onFocusedSeries(null);
@@ -308,14 +371,9 @@ export default function EchartsMixedTimeseries({
             });
           }
         }
-        const hasCrossFilter =
-          (isFirst && groupby.length > 0) || (!isFirst && groupbyB.length > 0);
-
         onContextMenu(pointerEvent.clientX, pointerEvent.clientY, {
           drillToDetail: drillToDetailFilters,
-          crossFilter: hasCrossFilter
-            ? getCrossFilterDataMask(seriesName, seriesIndex)
-            : undefined,
+          crossFilter: getClickCrossFilter(eventParams),
           drillBy: {
             filters: drillByFilters,
             groupbyFieldName: isFirst ? 'groupby' : 'groupby_b',
@@ -335,7 +393,6 @@ export default function EchartsMixedTimeseries({
       width={width}
       echartOptions={echartOptions}
       eventHandlers={eventHandlers}
-      selectedValues={selectedValues}
       vizType={formData.vizType}
     />
   );
