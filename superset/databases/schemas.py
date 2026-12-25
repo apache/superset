@@ -501,40 +501,9 @@ class DatabaseParametersSchemaMixin:  # pylint: disable=too-few-public-methods
             # validate parameters
             parameters = engine_spec.parameters_schema.load(parameters)
 
-            serialized_encrypted_extra = data.get("masked_encrypted_extra") or "{}"
-            try:
-                encrypted_extra = json.loads(serialized_encrypted_extra)
-                well_formed = isinstance(encrypted_extra, dict)
-            except json.JSONDecodeError:
-                encrypted_extra = {}
-                well_formed = False
-
-            # An update that names an authentication method but carries no
-            # ``masked_encrypted_extra`` is applied to the stored settings by the
-            # update command, which can see them.
-            carry_parameters = self.carry_auth_parameters and bool(
-                parameters.get("auth_method")
+            encrypted_extra, carry_parameters = self._encrypted_extra_from_form(
+                data, engine_spec, parameters
             )
-            defer_to_stored = (
-                carry_parameters
-                and self.database_id is not None
-                and "masked_encrypted_extra" not in data
-            )
-
-            if well_formed and hasattr(
-                engine_spec, "get_encrypted_extra_from_parameters"
-            ):
-                stored = self._stored_encrypted_extra(data)
-                form_encrypted_extra = engine_spec.get_encrypted_extra_from_parameters(
-                    parameters, encrypted_extra, stored
-                )
-                # When deferred, the call above only validates, so errors look the
-                # same as for other requests.
-                if not defer_to_stored and form_encrypted_extra != encrypted_extra:
-                    self._check_form_secrets(engine_spec, form_encrypted_extra, stored)
-                    encrypted_extra = form_encrypted_extra
-                    data["masked_encrypted_extra"] = json.dumps(encrypted_extra)
-
             if carry_parameters:
                 data["parameters"] = parameters
 
@@ -550,6 +519,51 @@ class DatabaseParametersSchemaMixin:  # pylint: disable=too-few-public-methods
             )
 
         return data
+
+    def _encrypted_extra_from_form(
+        self,
+        data: dict[str, Any],
+        engine_spec: Any,
+        parameters: dict[str, Any],
+    ) -> tuple[dict[str, Any], bool]:
+        """
+        Fold form parameters into the Secure Extra on ``data``.
+
+        Returns the resulting Secure Extra and whether the validated parameters
+        should be carried on ``data`` for the update command.
+        """
+        serialized_encrypted_extra = data.get("masked_encrypted_extra") or "{}"
+        try:
+            encrypted_extra = json.loads(serialized_encrypted_extra)
+            well_formed = isinstance(encrypted_extra, dict)
+        except json.JSONDecodeError:
+            encrypted_extra = {}
+            well_formed = False
+
+        # An update that names an authentication method but carries no
+        # ``masked_encrypted_extra`` is applied to the stored settings by the
+        # update command, which can see them.
+        carry_parameters = self.carry_auth_parameters and bool(
+            parameters.get("auth_method")
+        )
+        defer_to_stored = (
+            carry_parameters
+            and self.database_id is not None
+            and "masked_encrypted_extra" not in data
+        )
+
+        if well_formed and hasattr(engine_spec, "get_encrypted_extra_from_parameters"):
+            stored = self._stored_encrypted_extra(data)
+            form_encrypted_extra = engine_spec.get_encrypted_extra_from_parameters(
+                parameters, encrypted_extra, stored
+            )
+            # When deferred, the call above only validates, so errors look the
+            # same as for other requests.
+            if not defer_to_stored and form_encrypted_extra != encrypted_extra:
+                self._check_form_secrets(engine_spec, form_encrypted_extra, stored)
+                encrypted_extra = form_encrypted_extra
+                data["masked_encrypted_extra"] = json.dumps(encrypted_extra)
+        return encrypted_extra, carry_parameters
 
     @validates_schema
     def validate_embedded_credentials(

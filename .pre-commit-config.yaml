@@ -104,13 +104,17 @@ repos:
             tests/unit_tests/databases/api_test\.py|
             tests/unit_tests/databases/commands/importers/v1/import_test\.py|
             tests/unit_tests/databases/schema_tests\.py|
+            tests/unit_tests/databases/snowflake_api_test\.py|
             tests/unit_tests/datasets/commands/bundle_secrets_test\.py|
             tests/unit_tests/db_engine_specs/test_base\.py|
             tests/unit_tests/db_engine_specs/test_snowflake\.py|
+            tests/unit_tests/db_engine_specs/test_snowflake_auth_methods\.py|
             tests/unit_tests/importexport/api_test\.py|
             tests/unit_tests/models/core_test\.py|
             tests/unit_tests/utils/json_tests\.py|
             superset/translations/.*|
+            superset/db_engine_specs/snowflake\.py|
+            docs/src/data/databases\.json|
             docs/user_docs_versioned_docs/version-6\.0\.0/configuration/databases\.mdx|
             superset-frontend/src/features/databases/DatabaseModal/DatabaseConnectionForm/EmbeddedCredentialsField\.tsx
           )$|\.test\.tsx$
