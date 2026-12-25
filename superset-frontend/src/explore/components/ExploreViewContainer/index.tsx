@@ -757,8 +757,14 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
           return;
         }
         if (limitsOn) {
-          // marks the controls as queried when the held run goes out
-          props.actions.setTimeRangeRunOnValid('mount');
+          // A user run already waiting for the time range check re-runs the
+          // chart when it goes out; replacing it with 'mount' would drop the
+          // history entry and the other steps `onQuery` takes.
+          if (props.timeRangeRunOnValid !== 'query') {
+            // `useExploreRunOnValid` records the queried controls when the
+            // held run goes out
+            props.actions.setTimeRangeRunOnValid('mount');
+          }
           return;
         }
         props.actions.triggerQuery(true, props.chart.id);
