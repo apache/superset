@@ -3578,25 +3578,29 @@ def test_execute_sql_statements_rejects_search_path_set_by_template_param(
 
 @pytest.mark.parametrize("ctas_method", ["TABLE", "VIEW"])
 @pytest.mark.parametrize(
-    ("sqllab_ctas_no_limit", "query_limit", "sql_max_row", "expected_limit"),
+    ("sql", "sqllab_ctas_no_limit", "query_limit", "sql_max_row", "expected_limit"),
     [
-        (False, 100, 1000, "LIMIT 101"),
-        (False, None, 500, "LIMIT 501"),
-        (True, 100, 1000, None),
+        ("SELECT id, name FROM users", False, 100, 1000, "LIMIT 100"),
+        ("SELECT id, name FROM users", False, None, 500, "LIMIT 500"),
+        ("SELECT id, name FROM users", False, 800, 500, "LIMIT 500"),
+        ("SELECT id, name FROM users LIMIT 25", False, 100, 1000, "LIMIT 25"),
+        ("SELECT id, name FROM users LIMIT 100", False, 100, 1000, "LIMIT 100"),
+        ("SELECT id, name FROM users", True, 100, 1000, None),
     ],
 )
 def test_execute_sql_statements_ctas_respects_sqllab_ctas_no_limit(
     mocker: MockerFixture,
     app: SupersetApp,
     ctas_method: str,
+    sql: str,
     sqllab_ctas_no_limit: bool,
     query_limit: int | None,
     sql_max_row: int,
     expected_limit: str | None,
 ) -> None:
     """
-    CTAS/CVAS queries must apply row limits to the underlying SELECT when
-    SQLLAB_CTAS_NO_LIMIT is False, and omit them when it is True.
+    CTAS/CVAS queries must apply the exact effective row limit to the underlying
+    SELECT when SQLLAB_CTAS_NO_LIMIT is False, and omit it when it is True.
     """
     from contextlib import contextmanager
     from datetime import datetime, timezone
@@ -3636,7 +3640,7 @@ def test_execute_sql_statements_ctas_respects_sqllab_ctas_no_limit(
     )
 
     query = Query(
-        sql="SELECT id, name FROM users",
+        sql=sql,
         schema="public",
         limit=query_limit,
         select_as_cta=True,
@@ -3686,3 +3690,212 @@ def test_execute_sql_statements_ctas_respects_sqllab_ctas_no_limit(
         assert expected_limit in executed_upper
     else:
         assert "LIMIT" not in executed_upper
+
+
+def test_execute_sql_statements_multi_statement_ctas_probe_vs_exact_limit(
+    mocker: MockerFixture,
+    app: SupersetApp,
+) -> None:
+    """
+    In a multi-statement CTAS script, earlier SELECT statements keep the +1
+    probe row (LIMIT 101) while only the final CTAS target uses the exact
+    effective limit (LIMIT 100).
+    """
+    from contextlib import contextmanager
+    from datetime import datetime, timezone
+
+    from superset import sql_lab
+    from superset.models.sql_lab import Query
+    from superset.sql.parse import LimitMethod
+
+    database = Database(
+        database_name="pg_multi_ctas",
+        sqlalchemy_uri="postgresql://user:pass@host/db",
+    )
+    mocker.patch.object(
+        database.db_engine_spec,
+        "get_limit_method",
+        return_value=LimitMethod.FORCE_LIMIT,
+    )
+    mocker.patch.object(
+        database.db_engine_spec,
+        "get_cancel_query_id",
+        return_value=None,
+    )
+
+    cursor = MagicMock()
+
+    @contextmanager
+    def _raw_conn(**_kwargs: Any) -> Any:
+        conn = MagicMock()
+        conn.cursor.return_value = cursor
+        yield conn
+
+    mocker.patch.object(database, "get_raw_connection", side_effect=_raw_conn)
+    mocker.patch.object(
+        database,
+        "select_star",
+        return_value="SELECT * FROM tmp_multi_table",
+    )
+
+    query = Query(
+        sql="SELECT id FROM users; SELECT id, name FROM users",
+        schema="public",
+        limit=100,
+        select_as_cta=True,
+        ctas_method="TABLE",
+        tmp_table_name="tmp_multi_table",
+        status=QueryStatus.RUNNING,
+        start_time=1700000000000,
+        changed_on=datetime.now(timezone.utc),
+    )
+    query.database = database
+
+    executed_sqls: list[str] = []
+
+    def _capture_execute(q: Query, _cursor: Any, _log_params: Any = None) -> Any:
+        executed_sqls.append(q.executed_sql)
+        return MagicMock(size=0, columns=[])
+
+    mocker.patch.object(sql_lab, "get_query", return_value=query)
+    mocker.patch.object(sql_lab, "commit_query_unless_stopped", return_value=True)
+    mocker.patch.object(sql_lab, "execute_query", side_effect=_capture_execute)
+    mocker.patch.object(sql_lab, "refresh_query_recovering_session")
+    mocker.patch.object(sql_lab.db, "session")
+    mocker.patch.dict(
+        app.config,
+        {
+            "SQLLAB_CTAS_NO_LIMIT": False,
+            "SQL_MAX_ROW": 1000,
+            "MUTATE_AFTER_SPLIT": False,
+            "SQL_QUERY_MUTATOR": None,
+        },
+    )
+
+    execute_sql_statements(
+        query_id=1,
+        rendered_query=query.sql,
+        return_results=False,
+        store_results=False,
+        start_time=1700000000.0,
+        expand_data=False,
+        log_params={},
+    )
+
+    assert len(executed_sqls) == 2
+    assert "LIMIT 101" in executed_sqls[0].upper()
+    assert "CREATE TABLE" in executed_sqls[1].upper()
+    assert "LIMIT 100" in executed_sqls[1].upper()
+    assert "LIMIT 101" not in executed_sqls[1].upper()
+
+
+@pytest.mark.parametrize(
+    ("mode", "sqllab_ctas_no_limit", "expected_rows"),
+    [
+        ("TABLE", False, 100),
+        ("VIEW", False, 100),
+        ("TABLE", True, 600),
+        ("SELECT", False, 100),
+    ],
+)
+def test_execute_sql_statements_sqlite_actual_row_counts(
+    mocker: MockerFixture,
+    app: SupersetApp,
+    tmp_path: Any,
+    mode: str,
+    sqllab_ctas_no_limit: bool,
+    expected_rows: int,
+) -> None:
+    """
+    Execute production-generated SQL against 600 real SQLite rows and verify:
+    - CTAS TABLE and CVAS VIEW materialize/expose exactly 100 rows when limited.
+    - CTAS TABLE with SQLLAB_CTAS_NO_LIMIT=True materializes all 600 rows.
+    - Regular SELECT fetches 101 probe rows (LIMIT 101) and trims results to 100.
+    """
+    import sqlite3
+    from contextlib import contextmanager
+    from datetime import datetime, timezone
+
+    from superset import sql_lab
+    from superset.models.sql_lab import Query
+
+    db_file = tmp_path / "ctas_rows.db"
+    setup_conn = sqlite3.connect(db_file)
+    setup_conn.execute("CREATE TABLE source_items (id INTEGER PRIMARY KEY, val TEXT)")
+    setup_conn.executemany(
+        "INSERT INTO source_items (id, val) VALUES (?, ?)",
+        [(i, f"row-{i}") for i in range(1, 601)],
+    )
+    setup_conn.commit()
+    setup_conn.close()
+
+    database = Database(
+        database_name="sqlite_ctas_rows",
+        sqlalchemy_uri=f"sqlite:///{db_file.as_posix()}",
+    )
+
+    @contextmanager
+    def _raw_conn(**_kwargs: Any) -> Any:
+        conn = sqlite3.connect(db_file)
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    mocker.patch.object(database, "get_raw_connection", side_effect=_raw_conn)
+
+    is_cta = mode in ("TABLE", "VIEW")
+    target_name = f"target_{mode.lower()}"
+    query = Query(
+        sql="SELECT id, val FROM source_items ORDER BY id",
+        limit=100,
+        select_as_cta=is_cta,
+        ctas_method=mode if is_cta else "TABLE",
+        tmp_table_name=target_name if is_cta else None,
+        status=QueryStatus.RUNNING,
+        start_time=1700000000000,
+        changed_on=datetime.now(timezone.utc),
+    )
+    query.database = database
+
+    mocker.patch.object(sql_lab, "get_query", return_value=query)
+    mocker.patch.object(sql_lab, "commit_query_unless_stopped", return_value=True)
+    mocker.patch.object(sql_lab, "refresh_query_recovering_session")
+    mocker.patch.object(sql_lab.db, "session")
+    mocker.patch.object(sql_lab.db.session, "refresh", create=True)
+    mocker.patch.dict(
+        app.config,
+        {
+            "SQLLAB_CTAS_NO_LIMIT": sqllab_ctas_no_limit,
+            "SQL_MAX_ROW": 1000,
+            "MUTATE_AFTER_SPLIT": False,
+            "SQL_QUERY_MUTATOR": None,
+        },
+    )
+
+    payload = execute_sql_statements(
+        query_id=1,
+        rendered_query=query.sql,
+        return_results=not is_cta,
+        store_results=False,
+        start_time=1700000000.0,
+        expand_data=False,
+        log_params={},
+    )
+
+    if is_cta:
+        executed_upper = query.executed_sql.upper()
+        if sqllab_ctas_no_limit:
+            assert "LIMIT" not in executed_upper
+        else:
+            assert "LIMIT 100" in executed_upper
+        verify_conn = sqlite3.connect(db_file)
+        actual_count = verify_conn.execute(
+            f"SELECT COUNT(*) FROM {target_name}"  # noqa: S608
+        ).fetchone()[0]
+        verify_conn.close()
+        assert actual_count == expected_rows
+    else:
+        assert "LIMIT 101" in query.executed_sql.upper()
+        assert len(payload["data"]) == expected_rows
+        assert query.rows == expected_rows
