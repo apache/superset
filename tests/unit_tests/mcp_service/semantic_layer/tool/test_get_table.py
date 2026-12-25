@@ -4325,6 +4325,8 @@ async def test_get_table_ambiguous_time_range_is_refused_before_execution(
     [
         ("metrics", "bokkings", "metric", "bookings"),
         ("dimensions", "country_nam", "dimension", "country_name"),
+        ("filters", "country_nam", "filter column", "country_name"),
+        ("order_by", "bokings", "order_by", "bookings"),
     ],
 )
 async def test_get_table_unknown_name_precedes_time_column_inference(
@@ -4341,7 +4343,9 @@ async def test_get_table_unknown_name_precedes_time_column_inference(
         "view_id": 5,
         "metrics": ["bookings"],
         "time_range": "2025-04-01 : 2025-07-01",
-        field: [name],
+        field: [
+            {"col": name, "op": "==", "val": "Canada"} if field == "filters" else name
+        ],
     }
     execute: MagicMock
     with patch.object(get_table_module, "execute_tabular_query") as execute:
@@ -4370,3 +4374,109 @@ def test_dataset_time_range_without_time_column_still_uses_main_dttm_col() -> No
         )
     assert not isinstance(resolved, SemanticLayerError)
     assert resolved.time_col == "created_at"
+
+
+def _narrowed_by_country(view: MagicMock) -> None:
+    """Make ``first_order_date`` unreachable once ``country_name`` is grouped.
+
+    With the metrics alone both dates are reachable; adding the grouped
+    dimension leaves only ``metric_time``, as the query mapper sees it.
+    """
+    _add_temporal_dimension(view, "first_order_date")
+    catalog: list[Dimension] = view.implementation.get_dimensions.return_value
+
+    def compatible_dimension_metadata(
+        metrics: list[str],
+        dimensions: list[str],
+        grains: dict[str, str | None] | None = None,
+    ) -> set[Dimension]:
+        if "country_name" in dimensions:
+            return {d for d in catalog if d.name != "first_order_date"}
+        return set(catalog)
+
+    view.get_compatible_dimension_metadata.side_effect = compatible_dimension_metadata
+    view.get_compatible_dimensions.return_value = ["country_name", "metric_time"]
+
+
+def test_time_range_without_time_column_narrows_by_the_grouped_dimensions(
+    temporal_view: MagicMock,
+) -> None:
+    """A date the grouped dimensions rule out is not a candidate, so the one
+    date left takes the range instead of the request being refused."""
+    _narrowed_by_country(temporal_view)
+    resolved: Any = get_table_module._resolve_external_view(
+        GetTableRequest(
+            view_id=5,
+            metrics=["bookings"],
+            dimensions=["country_name"],
+            time_range="Last year",
+        )
+    )
+    assert not isinstance(resolved, SemanticLayerError), resolved
+    assert resolved.time_col == "metric_time"
+    temporal_view.get_compatible_dimension_metadata.assert_any_call(
+        ["bookings"], ["country_name"], {}
+    )
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+async def test_get_table_time_range_narrows_by_the_grouped_dimensions(
+    temporal_view: MagicMock,
+    mcp_server: FastMCP,
+) -> None:
+    """Through the tool: the grouped dimension narrows the candidate dates, and
+    the query filters on the date that is left."""
+    _narrowed_by_country(temporal_view)
+    query_result: dict[str, Any] = chart_data_command_result(
+        [{"country_name": "GB", "bookings": 3}],
+        coltypes=[GenericDataType.STRING, GenericDataType.NUMERIC],
+    )
+    execute: MagicMock
+    with patch.object(
+        get_table_module, "execute_tabular_query", return_value=query_result
+    ) as execute:
+        async with Client(mcp_server) as client:
+            response: Any = await client.call_tool(
+                "get_table",
+                {
+                    "request": {
+                        "view_id": 5,
+                        "metrics": ["bookings"],
+                        "dimensions": ["country_name"],
+                        "time_range": "Last year",
+                    }
+                },
+            )
+        result: dict[str, Any] = json.loads(response.content[0].text)
+    assert result.get("success", True) is not False, result
+    execute.assert_called_once()
+    query: dict[str, Any] = execute.call_args.args[2]
+    assert query["granularity"] == "metric_time"
+
+
+def test_time_range_refusal_names_the_grouped_dimensions(
+    temporal_view: MagicMock,
+) -> None:
+    """When the grouped dimensions are what rule every date out, the refusal
+    names them alongside the metrics."""
+    temporal_view.get_compatible_dimension_metadata.side_effect = (
+        lambda metrics, dimensions, grains=None: (
+            {Dimension("country_name", "country_name", pa.string())}
+            if dimensions
+            else set(temporal_view.implementation.get_dimensions())
+        )
+    )
+    resolved: Any = get_table_module._resolve_external_view(
+        GetTableRequest(
+            view_id=5,
+            metrics=["bookings"],
+            dimensions=["country_name"],
+            time_range="Last year",
+        )
+    )
+    assert isinstance(resolved, SemanticLayerError)
+    assert resolved.error_code == "UNRELATED_FIELDS"
+    assert "metric(s) ['bookings'] and dimension(s) ['country_name']" in (
+        resolved.error
+    )

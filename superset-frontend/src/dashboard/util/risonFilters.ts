@@ -58,77 +58,72 @@ export interface IntelligentRisonInjectionResult {
   matchedNativeFilter: boolean;
 }
 
+/** Rison operator keys, mapped to the operator of the filter they produce. */
+const RISON_OPERATORS: Record<string, string> = {
+  gt: '>',
+  gte: '>=',
+  lt: '<',
+  lte: '<=',
+  between: 'BETWEEN',
+  like: 'LIKE',
+};
+
 /**
- * Parse individual filter condition
+ * Parse one column's condition into filters. An operator object gives one
+ * filter per key, so `(gte:2020,lte:2024)` keeps both bounds. Returns null
+ * when the condition can't be applied: an empty operator object, a key that
+ * isn't an operator, or a between that isn't a two-value list.
  */
-function parseFilterCondition(key: string, value: unknown): RisonFilter {
+function parseFilterCondition(
+  key: string,
+  value: unknown,
+): RisonFilter[] | null {
   // Handle comparison operators: (gt:100), (between:!(1,10))
   if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
-    const [[operator, operatorValue]] = Object.entries(
-      value as Record<string, unknown>,
-    );
-
-    switch (operator) {
-      case 'gt':
-        return {
-          subject: key,
-          operator: '>',
-          comparator: operatorValue as string | number,
-        };
-      case 'gte':
-        return {
-          subject: key,
-          operator: '>=',
-          comparator: operatorValue as string | number,
-        };
-      case 'lt':
-        return {
-          subject: key,
-          operator: '<',
-          comparator: operatorValue as string | number,
-        };
-      case 'lte':
-        return {
-          subject: key,
-          operator: '<=',
-          comparator: operatorValue as string | number,
-        };
-      case 'between':
-        return {
-          subject: key,
-          operator: 'BETWEEN',
-          comparator: operatorValue as (string | number)[],
-        };
-      case 'like':
-        return {
-          subject: key,
-          operator: 'LIKE',
-          comparator: operatorValue as string,
-        };
-      default:
-        return {
-          subject: key,
-          operator: '==',
-          comparator: value as unknown as string | number,
-        };
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (entries.length === 0) {
+      return null;
     }
+    const filters: RisonFilter[] = [];
+    for (const [risonOperator, operatorValue] of entries) {
+      const operator = Object.hasOwn(RISON_OPERATORS, risonOperator)
+        ? RISON_OPERATORS[risonOperator]
+        : undefined;
+      if (
+        !operator ||
+        (operator === 'BETWEEN' &&
+          !(Array.isArray(operatorValue) && operatorValue.length === 2))
+      ) {
+        return null;
+      }
+      filters.push({
+        subject: key,
+        operator,
+        comparator: operatorValue as RisonFilter['comparator'],
+      });
+    }
+    return filters;
   }
 
   // Handle IN operator: !(value1,value2)
   if (Array.isArray(value)) {
-    return {
-      subject: key,
-      operator: 'IN',
-      comparator: value as (string | number)[],
-    };
+    return [
+      {
+        subject: key,
+        operator: 'IN',
+        comparator: value as (string | number)[],
+      },
+    ];
   }
 
   // Handle simple equality
-  return {
-    subject: key,
-    operator: '==',
-    comparator: value as string | number | boolean,
-  };
+  return [
+    {
+      subject: key,
+      operator: '==',
+      comparator: value as string | number | boolean,
+    },
+  ];
 }
 
 /**
@@ -147,9 +142,9 @@ const NEGATED_OPERATORS: Record<string, string> = {
 };
 
 /**
- * Whether a parsed comparator is a plain value or a list of plain values. An
- * unknown operator such as `(ilike:x)` parses as equality with the whole
- * object, which no filter can apply.
+ * Whether a parsed comparator is a plain value or a list of plain values. A
+ * nested object such as `!((ilike:x))` or `(gt:(a:1))` is neither, and no
+ * filter can apply it.
  */
 function hasPlainComparator(filter: RisonFilter): boolean {
   const values: unknown[] = Array.isArray(filter.comparator)
@@ -164,9 +159,12 @@ function hasPlainComparator(filter: RisonFilter): boolean {
 function parseNotConditions(notValue: Record<string, unknown>): RisonFilter[] {
   const filters: RisonFilter[] = [];
   Object.entries(notValue).forEach(([key, value]) => {
-    const filter = RISON_KEYWORDS.has(key)
+    // Negating two conditions on a column gives their disjunction, which the
+    // AND-ed filter list cannot express, so only a single condition is kept.
+    const parsed = RISON_KEYWORDS.has(key)
       ? null
       : parseFilterCondition(key, value);
+    const filter = parsed?.length === 1 ? parsed[0] : null;
     const negated =
       filter &&
       hasPlainComparator(filter) &&
@@ -200,8 +198,10 @@ function parseOrConditions(branches: unknown[]): RisonFilter | null {
     if (entries.length !== 1 || RISON_KEYWORDS.has(entries[0][0])) {
       return null;
     }
-    const filter = parseFilterCondition(entries[0][0], entries[0][1]);
-    return (filter.operator === '==' || filter.operator === 'IN') &&
+    const filters = parseFilterCondition(entries[0][0], entries[0][1]);
+    const filter = filters?.length === 1 ? filters[0] : null;
+    return filter &&
+      (filter.operator === '==' || filter.operator === 'IN') &&
       hasPlainComparator(filter)
       ? filter
       : null;
@@ -252,14 +252,14 @@ function parseRisonObject(parsedObj: Record<string, unknown>): RisonFilter[] {
     );
   }
 
-  // Handle regular filters, dropping an unknown operator such as
-  // `(name:(ilike:x))` like NOT and OR do, instead of sending the object as
-  // a value.
+  // Handle regular filters, dropping a condition that can't be applied, such
+  // as `(name:(ilike:x))` or `(name:())`, like NOT and OR do, so the other
+  // filters still apply.
   Object.entries(parsedObj).forEach(([key, value]) => {
     if (!RISON_KEYWORDS.has(key)) {
-      const filter = parseFilterCondition(key, value);
-      if (hasPlainComparator(filter)) {
-        filters.push(filter);
+      const parsed = parseFilterCondition(key, value);
+      if (parsed && parsed.every(hasPlainComparator)) {
+        filters.push(...parsed);
       } else {
         console.warn('Ignoring unsupported Rison condition:', key);
       }
@@ -858,10 +858,12 @@ export function injectRisonFiltersIntelligently(
         // AND-ed with the clause (a `country` default of USA plus
         // `NOT:(country:USA)` would return nothing). A required filter keeps
         // its default: it must hold a value, and hydration restores the
-        // default whenever the loaded value is empty. A value restored from
-        // link state also stays when the clause is on a later target: it is on
+        // default whenever the loaded value is empty. A value already in the
+        // data mask also stays when the clause is on a later target: it is on
         // another column, and clearing it would drop the viewer's selection on
-        // every reload.
+        // every reload. That value is restored from link state, which can
+        // also hold the filter's default when it was saved under a
+        // `native_filters_key`.
         const keepsRestoredValue =
           !isFirstTarget &&
           !isEmptyFilterValue(

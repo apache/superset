@@ -1251,11 +1251,28 @@ class DashboardDAO(BaseDAO[Dashboard]):
                 default_filters_data = json.loads(data.get("default_filters", "{}"))
             except (json.JSONDecodeError, TypeError):
                 default_filters_data = {}
-            applicable_filters = {
-                key: v
-                for key, v in default_filters_data.items()
-                if int(key) in slice_ids
-            }
+            if not isinstance(default_filters_data, dict):
+                default_filters_data = {}
+            # ``default_filters`` is keyed by chart id. On a copy that
+            # duplicates charts the incoming keys still name the source
+            # charts while ``slice_ids`` holds the clones, so remap each
+            # key before pruning -- filtering source ids against clone
+            # ids empties the mapping (or, when a source id happens to
+            # equal a clone id, attaches a filter to the wrong chart).
+            # A key with no clone was left out of the copy and is dropped,
+            # as is a malformed key, rather than failing the save.
+            applicable_filters: dict[str, Any] = {}
+            for key, value in default_filters_data.items():
+                try:
+                    chart_id = int(key)
+                except (TypeError, ValueError):
+                    continue
+                if old_to_new_slice_ids:
+                    if chart_id not in old_to_new_slice_ids:
+                        continue
+                    chart_id = old_to_new_slice_ids[chart_id]
+                if chart_id in slice_ids:
+                    applicable_filters[str(chart_id)] = value
             md["default_filters"] = json.dumps(applicable_filters)
 
             # positions have its own column, no need to store it in metadata
