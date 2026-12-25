@@ -103,12 +103,13 @@ export function useSavedViews(): SavedViewsContext {
   );
   const isDirty = useMemo(
     () =>
+      available &&
       hasChangesFromView(
         filters,
         dataMask,
         activeView ? (state.activeSelections ?? activeView.data_mask) : null,
       ),
-    [filters, dataMask, activeView, state.activeSelections],
+    [available, filters, dataMask, activeView, state.activeSelections],
   );
 
   return {

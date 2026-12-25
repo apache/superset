@@ -145,9 +145,12 @@ afterEach(() => {
   fetchMock.clearHistory().removeRoutes();
 });
 
-test('is hidden when the feature flag is off', () => {
+test('is hidden with a BigInt filter when the feature flag is off', () => {
   window.featureFlags = {};
-  renderControl();
+  renderControl(
+    FilterBarOrientation.Vertical,
+    stateWith({ dataMask: { [REGION]: mask(REGION, [9007199254740993n]) } }),
+  );
   expect(screen.queryByTestId('saved-views-trigger')).not.toBeInTheDocument();
 });
 

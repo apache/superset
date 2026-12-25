@@ -146,7 +146,9 @@ class _ColumnValueChecker:  # pylint: disable=too-few-public-methods
         """Read the options, refreshing cached absence once when allowed."""
         # pylint: disable=import-outside-toplevel
         from superset.datasource.api import as_json_values, get_cached_column_values
+        from superset.time_range_limits.enforcement import column_values_window
 
+        time_window = column_values_window(dataset)
         for force in (False, True):
             values, cache_hit = get_cached_column_values(
                 dataset,
@@ -155,9 +157,10 @@ class _ColumnValueChecker:  # pylint: disable=too-few-public-methods
                 denormalize_column=not dataset.normalize_columns,
                 search=search,
                 force=force,
+                time_window=time_window,
             )
             found = as_json_values(values)
-            complete = len(found) < limit
+            complete = time_window is None and len(found) < limit
             if not (
                 self._refresh_missing
                 and cache_hit

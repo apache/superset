@@ -1245,6 +1245,7 @@ def _apply_config_guards(flask_app: Any) -> set[str]:
       the GLOBAL_TASK_FRAMEWORK feature flag via feature_flag_manager so that
       all Superset enablement paths (DEFAULT_FEATURE_FLAGS, GET_FEATURE_FLAGS_FUNC,
       IS_FEATURE_ENABLED_FUNC, etc.) are respected.
+    - Saved view tools: removed while DASHBOARD_SAVED_VIEWS is off.
     - Canvas and widget tools: removed while the CANVAS feature flag is off,
       as the canvas and widget APIs answer 404 then.
     - ``commit_canvas_draft`` and ``convert_dashboard_to_canvas``: removed
@@ -1258,6 +1259,16 @@ def _apply_config_guards(flask_app: Any) -> set[str]:
     if not feature_flag_manager.is_feature_enabled("GLOBAL_TASK_FRAMEWORK"):
         for tool_name in ("list_tasks", "get_task_info"):
             _remove_tool_quietly(tool_name, "GLOBAL_TASK_FRAMEWORK not enabled")
+            removed.add(tool_name)
+
+    if not feature_flag_manager.is_feature_enabled("DASHBOARD_SAVED_VIEWS"):
+        for tool_name in (
+            "list_saved_views",
+            "create_saved_view",
+            "apply_saved_view",
+            "set_my_default_saved_view",
+        ):
+            _remove_tool_quietly(tool_name, "DASHBOARD_SAVED_VIEWS not enabled")
             removed.add(tool_name)
 
     if not feature_flag_manager.is_feature_enabled("CANVAS"):

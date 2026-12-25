@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import fetchMock from 'fetch-mock';
 import { SupersetClient, type Filters } from '@superset-ui/core';
 import dataMaskReducer from 'src/dataMask/reducer';
 import { updateDataMask } from 'src/dataMask/actions';
@@ -27,6 +28,8 @@ import savedViewsReducer, {
 import type { RootState } from '../types';
 import {
   applySavedView,
+  fetchSavedViews,
+  fetchResolvedSavedView,
   checkDefaultSavedView,
   savedViewActivated,
   applyDashboardDefault,
@@ -470,4 +473,46 @@ test('a default listed after hydration never replaces a view picked meanwhile', 
   pick.complete({ json: { result: resolved('picked') } });
   await picking;
   expect(getState().dashboardSavedViews?.activeViewId).toBe('picked');
+});
+
+test('saving, updating and reopening a BigInt selection preserves its digits and type', async () => {
+  const value = BigInt('9007199254740993');
+  const mask = `{"region":{"filterState":{"value":[${value}]}}}`;
+  const view = `{"id":"first","name":"Large","data_mask":${mask}}`;
+  const url = 'http://localhost/api/v1/dashboard/7/saved_views/';
+  fetchMock.mockGlobal();
+  SupersetClient.reset();
+  SupersetClient.configure({ protocol: 'http:', host: 'localhost' }).init();
+  fetchMock.post(url, `{"result":${view}}`);
+  fetchMock.put(`${url}first`, `{"result":${view}}`);
+  fetchMock.get(url, `{"result":[${view}],"max_count":25}`);
+  fetchMock.get(
+    `${url}first/resolved`,
+    `{"result":{"view":${view},"data_mask":${mask},"skipped":[]}}`,
+  );
+  try {
+    const { dispatch, getState } = harness(regionFilters);
+    dispatch(updateDataMask('region', { filterState: { value: [value] } }));
+    const saved = await dispatch(createSavedView(7, 'Large', false));
+    await dispatch(updateSavedViewFilters(7, 'first'));
+    const { views } = await fetchSavedViews(7);
+    const applied = await fetchResolvedSavedView(7, 'first');
+    for (const item of [
+      saved,
+      getState().dashboardSavedViews?.views[0],
+      views[0],
+      applied,
+    ]) {
+      expect(item?.data_mask.region.filterState?.value).toEqual([value]);
+    }
+    for (const method of ['POST', 'PUT']) {
+      const [call] = fetchMock.callHistory.calls(
+        method === 'POST' ? url : `${url}first`,
+        { method },
+      );
+      expect(call.options.body).toContain(`"value":[${value}]`);
+    }
+  } finally {
+    fetchMock.hardReset();
+  }
 });

@@ -1023,3 +1023,29 @@ async def test_create_saved_view_replaces_preview_save_name() -> None:
     names = {tool.name for tool in await mcp.list_tools(run_middleware=False)}
     assert "create_saved_view" in names
     assert "save_saved_view" not in names
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_saved_view_tools_follow_feature_flag(
+    gtf_ffm: MagicMock, enabled: bool
+) -> None:
+    """Disabled saved views are absent from discovery and instructions."""
+    gtf_ffm.is_feature_enabled.side_effect = (
+        lambda flag: enabled or flag != "DASHBOARD_SAVED_VIEWS"
+    )
+    names = {
+        "list_saved_views",
+        "create_saved_view",
+        "apply_saved_view",
+        "set_my_default_saved_view",
+    }
+    with (
+        patch("superset.mcp_service.flask_singleton.app", _make_flask_app_mock(set())),
+        patch.object(mcp.local_provider, "remove_tool") as remove,
+    ):
+        server = init_fastmcp_server()
+
+    removed = {call.args[0] for call in remove.call_args_list}
+    assert removed & names == (set() if enabled else names)
+    for name in names:
+        assert (name in (server.instructions or "")) is enabled

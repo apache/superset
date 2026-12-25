@@ -17,6 +17,7 @@
  * under the License.
  */
 import { SupersetClient, type DataMask } from '@superset-ui/core';
+import JSONbig from 'json-bigint';
 import type { AnyAction } from 'redux';
 import type { ThunkAction, ThunkDispatch } from 'redux-thunk';
 import { removeDataMask, updateDataMask } from 'src/dataMask/actions';
@@ -69,6 +70,7 @@ export async function fetchSavedViews(
   signal?: AbortSignal,
 ): Promise<{ views: SavedView[]; maxCount: number }> {
   const { json } = await SupersetClient.get({
+    parseMethod: 'json-bigint',
     endpoint: endpoint(dashboardId),
     signal,
   });
@@ -87,6 +89,7 @@ export async function fetchResolvedSavedView(
   { signal, refresh = false }: { signal?: AbortSignal; refresh?: boolean } = {},
 ): Promise<ResolvedSavedView> {
   const { json } = await SupersetClient.get({
+    parseMethod: 'json-bigint',
     endpoint: endpoint(
       dashboardId,
       `${viewId}/resolved${refresh ? '?refresh=true' : ''}`,
@@ -377,6 +380,14 @@ export const openDefaultSavedViewWhenListed =
     );
   };
 
+// Write exact JSON numbers: quoting BigInts would turn numeric selections
+// into strings that cannot match the column values during resolution.
+const viewRequest = (payload: Record<string, unknown>) => ({
+  body: JSONbig.stringify(payload),
+  headers: { 'Content-Type': 'application/json' },
+  parseMethod: 'json-bigint' as const,
+});
+
 const putView = async (
   dashboardId: number,
   viewId: string,
@@ -384,7 +395,7 @@ const putView = async (
 ): Promise<SavedView> => {
   const { json } = await SupersetClient.put({
     endpoint: endpoint(dashboardId, viewId),
-    jsonPayload: payload,
+    ...viewRequest(payload),
   });
   return json.result;
 };
@@ -404,11 +415,11 @@ export const createSavedView =
     } = getState();
     const { json } = await SupersetClient.post({
       endpoint: endpoint(dashboardId),
-      jsonPayload: {
+      ...viewRequest({
         name,
         is_default: isDefault,
         data_mask: getNativeFilterSelections(nativeFilters.filters, dataMask),
-      },
+      }),
     });
     const view: SavedView = json.result;
     if (getState().dashboardInfo.id !== dashboardId) return view;

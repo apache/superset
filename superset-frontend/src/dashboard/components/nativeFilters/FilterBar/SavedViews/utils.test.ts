@@ -287,3 +287,18 @@ test('hasChangesFromView detects changed query semantics with unchanged values',
   };
   expect(hasChangesFromView(filters, applied, baseline)).toBe(true);
 });
+
+test('hasChangesFromView distinguishes adjacent BigInt selections', () => {
+  const id = 'NATIVE_FILTER-region';
+  const mask = (digits: string) =>
+    ({
+      [id]: { id, filterState: { value: [BigInt(digits)] } },
+    }) as unknown as DataMaskStateWithId;
+  const current = mask('9007199254740993');
+  expect(hasChangesFromView(filters, current, mask('9007199254740993'))).toBe(
+    false,
+  );
+  expect(hasChangesFromView(filters, current, mask('9007199254740992'))).toBe(
+    true,
+  );
+});

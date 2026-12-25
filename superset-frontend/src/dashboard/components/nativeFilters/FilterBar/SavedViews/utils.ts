@@ -20,6 +20,7 @@ import { t } from '@apache-superset/core/translation';
 import {
   ensureIsArray,
   isNativeFilter,
+  stringifyWithBigInt,
   type DataMask,
   type DataMaskStateWithId,
   type DataMaskWithId,
@@ -79,11 +80,10 @@ const normalizeValue = (value: unknown): string | null => {
   if (value === undefined || value === null || value === NO_TIME_RANGE) {
     return null;
   }
-  if (Array.isArray(value)) {
-    if (value.every(item => item === null || item === undefined)) return null;
-    return JSON.stringify(value);
+  if (Array.isArray(value) && value.every(item => item == null)) {
+    return null;
   }
-  return JSON.stringify(value);
+  return stringifyWithBigInt(value);
 };
 
 /**

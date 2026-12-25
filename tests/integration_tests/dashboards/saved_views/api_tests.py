@@ -352,3 +352,26 @@ def test_default_pointer_migration_constraints(app_context) -> None:
         ("saved_view_id",),
     }
     assert all(fk["options"]["ondelete"] == "CASCADE" for fk in fks)
+
+
+@with_feature_flags(DASHBOARD_SAVED_VIEWS=True)
+def test_saved_views_require_continued_dashboard_access(
+    dashboard: Dashboard, test_client: Any, login_as: Any
+) -> None:
+    """Owning a saved view grants no access to an unpublished dashboard."""
+    login_as("alpha")
+    url = _url(dashboard)
+    created = test_client.post(url, json={"name": "Personal", "data_mask": {}})
+    assert created.status_code == 201
+    view_url = url + created.json["result"]["id"]
+    dashboard.published = False
+    db.session.commit()
+
+    assert test_client.get(url).status_code == 403
+    assert (
+        test_client.post(url, json={"name": "Other", "data_mask": {}}).status_code
+        == 403
+    )
+    assert test_client.get(f"{view_url}/resolved").status_code == 403
+    assert test_client.put(view_url, json={"name": "Renamed"}).status_code == 403
+    assert test_client.delete(view_url).status_code == 403

@@ -328,7 +328,8 @@ them.
 
 With the `DASHBOARD_SAVED_VIEWS` feature flag on, agents can also work with
 the calling user's saved dashboard views, the named personal filter selections
-users keep in the dashboard filter bar. The cap is
+users keep in the dashboard filter bar. When the flag is off, the server omits
+the four saved view tools from discovery and instructions. The cap is
 `DASHBOARD_SAVED_VIEWS_MAX_PER_USER` (25 by default), per user per dashboard. `list_saved_views` lists them,
 `create_saved_view` creates a new view with the selections of an `apply_dashboard_filters`
 `permalink_key` (or the dashboard defaults) under a name, and

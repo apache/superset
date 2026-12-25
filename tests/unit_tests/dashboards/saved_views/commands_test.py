@@ -501,6 +501,8 @@ def test_resolve_keeps_values_it_cannot_check(
 
     resolved = ResolveDashboardSavedViewCommand(100, view.uuid).run()
 
+    dataset.raise_for_access.assert_called_once_with()
+    dataset.get_column.assert_not_called()
     assert resolved is not None
     assert resolved.skipped == []
     assert resolved.data_mask[FILTER_REGION]["filterState"]["value"] == ["EMEA"]
@@ -1062,3 +1064,21 @@ def test_dashboard_purge_removes_default_pointers_before_saved_views(
     assert session.query(DashboardSavedViewDefault).count() == 0
     assert session.query(DashboardSavedView).count() == 0
     assert session.get(User, as_user.id) is not None
+
+
+def test_resolve_preserves_values_outside_column_window(
+    dashboard: Any, as_user: Any, mocker: MockerFixture
+) -> None:
+    """A short time-limited list cannot prove an older selection is gone."""
+    from superset.commands.dashboard.saved_view.resolve import resolve_view
+
+    view = _create("Prior", {FILTER_REGION: _select_mask("", "region", ["EMEA"])})
+    reader = _mock_column_values(mocker, {"region": ["APAC"]})
+    window = mocker.patch("superset.time_range_limits.enforcement.column_values_window")
+    result = resolve_view(dashboard, view)
+
+    assert result.skipped == []
+    assert result.data_mask[FILTER_REGION]["filterState"]["value"] == ["EMEA"]
+    assert reader.called
+    for call in reader.call_args_list:
+        assert call.kwargs["time_window"] == window.return_value
