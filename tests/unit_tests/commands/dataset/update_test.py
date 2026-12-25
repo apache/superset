@@ -3787,3 +3787,313 @@ def test_an_unusable_extra_is_not_logged_when_the_column_is_set(
 
     assert command._properties["extra"] == "{oops"
     assert not caplog.records
+
+
+_TEST_FOLDER_UUIDS = {
+    "col1_uuid": "11111111-1111-1111-1111-111111111111",
+    "col2_uuid": "22222222-2222-2222-2222-222222222222",
+    "metric1_uuid": "33333333-3333-3333-3333-333333333333",
+    "folder_uuid": "44444444-4444-4444-4444-444444444444",
+}
+
+
+def _folders_command(
+    mocker: MockerFixture,
+    data: dict[str, Any],
+    *,
+    override_columns: bool = False,
+    preserve_existing_columns: bool = False,
+    preserve_existing_metrics: bool = False,
+    delete_metric_ids: set[int] | None = None,
+) -> UpdateDatasetCommand:
+    from uuid import UUID
+
+    col1_uuid = UUID(_TEST_FOLDER_UUIDS["col1_uuid"])
+    col2_uuid = UUID(_TEST_FOLDER_UUIDS["col2_uuid"])
+    metric1_uuid = UUID(_TEST_FOLDER_UUIDS["metric1_uuid"])
+
+    mock_database = mocker.MagicMock(id=1, backend="sqlite", allow_multi_catalog=False)
+    mock_database.get_default_catalog.return_value = None
+
+    col1 = mocker.MagicMock(
+        id=1,
+        column_name="ds",
+        uuid=col1_uuid,
+        expression=None,
+        python_date_format=None,
+        partition_value_transform=None,
+    )
+    col2 = mocker.MagicMock(
+        id=2,
+        column_name="amount",
+        uuid=col2_uuid,
+        expression=None,
+        python_date_format=None,
+        partition_value_transform=None,
+    )
+    metric1 = mocker.MagicMock(
+        id=10,
+        metric_name="count",
+        uuid=metric1_uuid,
+        expression="COUNT(*)",
+    )
+    mock_model = mocker.MagicMock(
+        id=1,
+        is_managed_externally=False,
+        database=mock_database,
+        catalog=None,
+        schema=None,
+        table_name="events",
+        sql=None,
+        template_params=None,
+        editors=[],
+        partition_column=None,
+        main_dttm_col=None,
+        columns=[col1, col2],
+        metrics=[metric1],
+    )
+
+    mock_dao = mocker.patch("superset.commands.dataset.update.DatasetDAO")
+    mock_dao.find_by_id.return_value = mock_model
+    mock_dao.get_database_by_id.return_value = mock_database
+    mock_dao.validate_update_uniqueness.return_value = True
+    mock_dao.validate_metrics_exist.return_value = True
+    mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_editorship"
+    )
+    mocker.patch("superset.commands.utils.security_manager.is_admin", return_value=True)
+
+    return UpdateDatasetCommand(
+        1,
+        data,
+        override_columns=override_columns,
+        preserve_existing_columns=preserve_existing_columns,
+        preserve_existing_metrics=preserve_existing_metrics,
+        delete_metric_ids=delete_metric_ids,
+    )
+
+
+@with_feature_flags(DATASET_FOLDERS=True)
+def test_validate_folders_preserve_existing_columns_keeps_stored_uuids(
+    mocker: MockerFixture,
+) -> None:
+    """Preserved columns omitted from payload retain their UUIDs in folders."""
+    from uuid import UUID
+
+    command = _folders_command(
+        mocker,
+        {
+            "columns": [
+                {
+                    "id": 1,
+                    "column_name": "ds",
+                    "uuid": UUID(_TEST_FOLDER_UUIDS["col1_uuid"]),
+                },
+            ],
+            "folders": [
+                {
+                    "uuid": _TEST_FOLDER_UUIDS["folder_uuid"],
+                    "type": "folder",
+                    "name": "Metrics & Columns",
+                    "children": [
+                        {"type": "column", "uuid": _TEST_FOLDER_UUIDS["col2_uuid"]},
+                    ],
+                }
+            ],
+        },
+        preserve_existing_columns=True,
+    )
+    command.validate()
+
+
+@with_feature_flags(DATASET_FOLDERS=True)
+@pytest.mark.parametrize("uuid_payload", [{}, {"uuid": None}])
+def test_validate_folders_existing_items_without_uuid_resolve_from_model(
+    mocker: MockerFixture,
+    uuid_payload: dict[str, Any],
+) -> None:
+    """Columns/metrics updated by id without uuid keep stored UUIDs in folders."""
+    command = _folders_command(
+        mocker,
+        {
+            "columns": [
+                {"id": 1, "column_name": "ds", **uuid_payload},
+                {"id": 2, "column_name": "amount", "verbose_name": "Amount"},
+            ],
+            "metrics": [
+                {
+                    "id": 10,
+                    "metric_name": "count",
+                    "expression": "COUNT(*)",
+                    **uuid_payload,
+                }
+            ],
+            "folders": [
+                {
+                    "uuid": _TEST_FOLDER_UUIDS["folder_uuid"],
+                    "type": "folder",
+                    "name": "F",
+                    "children": [
+                        {"type": "column", "uuid": _TEST_FOLDER_UUIDS["col2_uuid"]},
+                        {"type": "metric", "uuid": _TEST_FOLDER_UUIDS["metric1_uuid"]},
+                    ],
+                }
+            ],
+        },
+    )
+    command.validate()
+
+
+@with_feature_flags(DATASET_FOLDERS=True)
+def test_validate_folders_preserve_existing_metrics_keeps_stored_uuids(
+    mocker: MockerFixture,
+) -> None:
+    """Additive metric updates retain existing metric UUIDs during folder validation."""
+    from uuid import UUID
+
+    new_metric_uuid = UUID("55555555-5555-5555-5555-555555555555")
+    command = _folders_command(
+        mocker,
+        {
+            "metrics": [
+                {
+                    "metric_name": "total_amount",
+                    "expression": "SUM(amount)",
+                    "uuid": new_metric_uuid,
+                }
+            ],
+            "folders": [
+                {
+                    "uuid": _TEST_FOLDER_UUIDS["folder_uuid"],
+                    "type": "folder",
+                    "name": "F",
+                    "children": [
+                        {"type": "metric", "uuid": _TEST_FOLDER_UUIDS["metric1_uuid"]},
+                        {"type": "metric", "uuid": str(new_metric_uuid)},
+                    ],
+                }
+            ],
+        },
+        preserve_existing_metrics=True,
+    )
+    command.validate()
+
+
+@with_feature_flags(DATASET_FOLDERS=True)
+def test_validate_folders_override_columns_resolves_by_column_name(
+    mocker: MockerFixture,
+) -> None:
+    """override_columns=True resolves column_name matches and rejects deletions."""
+    command = _folders_command(
+        mocker,
+        {
+            "columns": [{"column_name": "ds"}],
+            "folders": [
+                {
+                    "uuid": _TEST_FOLDER_UUIDS["folder_uuid"],
+                    "type": "folder",
+                    "name": "F",
+                    "children": [
+                        {"type": "column", "uuid": _TEST_FOLDER_UUIDS["col1_uuid"]},
+                    ],
+                }
+            ],
+        },
+        override_columns=True,
+    )
+    command.validate()
+
+    bad_command = _folders_command(
+        mocker,
+        {
+            "columns": [{"column_name": "ds"}],
+            "folders": [
+                {
+                    "uuid": _TEST_FOLDER_UUIDS["folder_uuid"],
+                    "type": "folder",
+                    "name": "F",
+                    "children": [
+                        {"type": "column", "uuid": _TEST_FOLDER_UUIDS["col2_uuid"]},
+                    ],
+                }
+            ],
+        },
+        override_columns=True,
+    )
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        bad_command.validate()
+    assert f"Invalid UUID: {_TEST_FOLDER_UUIDS['col2_uuid']}" in str(
+        excinfo.value._exceptions[0]
+    )
+
+
+@with_feature_flags(DATASET_FOLDERS=True)
+def test_validate_folders_rejects_omitted_deleted_column_or_metric_uuid(
+    mocker: MockerFixture,
+) -> None:
+    """Replacing columns/metrics without preserve_existing rejects deleted UUIDs."""
+    from uuid import UUID
+
+    command = _folders_command(
+        mocker,
+        {
+            "columns": [
+                {
+                    "id": 1,
+                    "column_name": "ds",
+                    "uuid": UUID(_TEST_FOLDER_UUIDS["col1_uuid"]),
+                }
+            ],
+            "metrics": [
+                {
+                    "id": 10,
+                    "metric_name": "count",
+                    "expression": "COUNT(*)",
+                    "uuid": UUID(_TEST_FOLDER_UUIDS["metric1_uuid"]),
+                }
+            ],
+            "folders": [
+                {
+                    "uuid": _TEST_FOLDER_UUIDS["folder_uuid"],
+                    "type": "folder",
+                    "name": "F",
+                    "children": [
+                        {"type": "column", "uuid": _TEST_FOLDER_UUIDS["col2_uuid"]},
+                    ],
+                }
+            ],
+        },
+    )
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        command.validate()
+    assert f"Invalid UUID: {_TEST_FOLDER_UUIDS['col2_uuid']}" in str(
+        excinfo.value._exceptions[0]
+    )
+
+
+@with_feature_flags(DATASET_FOLDERS=True)
+def test_validate_folders_rejects_deleted_metric_ids(
+    mocker: MockerFixture,
+) -> None:
+    """Explicitly deleted metrics cannot remain referenced by folders."""
+    command = _folders_command(
+        mocker,
+        {
+            "folders": [
+                {
+                    "uuid": _TEST_FOLDER_UUIDS["folder_uuid"],
+                    "type": "folder",
+                    "name": "F",
+                    "children": [
+                        {"type": "metric", "uuid": _TEST_FOLDER_UUIDS["metric1_uuid"]},
+                    ],
+                }
+            ],
+        },
+        delete_metric_ids={10},
+    )
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        command.validate()
+    assert f"Invalid UUID: {_TEST_FOLDER_UUIDS['metric1_uuid']}" in str(
+        excinfo.value._exceptions[0]
+    )
