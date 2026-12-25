@@ -6721,6 +6721,65 @@ def test_temporal_non_numeric_string_filter_is_not_coerced() -> None:
     assert value == "2025-12-20"
 
 
+@pytest.mark.parametrize(
+    "operator,values",
+    [
+        (FilterOperator.EQUALS, "abc"),
+        (FilterOperator.NOT_EQUALS, "abc"),
+        (FilterOperator.GREATER_THAN, "abc"),
+        (FilterOperator.IN, ["1", "abc"]),
+        (FilterOperator.NOT_IN, ["abc"]),
+        (FilterOperator.EQUALS, ""),
+    ],
+)
+def test_non_numeric_string_on_numeric_filter_is_rejected(
+    operator: FilterOperator,
+    values: Any,
+) -> None:
+    """
+    A value that cannot be read as a number must not silently become
+    ``None``: downstream that renders as ``IS NULL`` (or ``IS NOT NULL``
+    for ``!=``), so the chart returns rows for a filter the user never
+    asked for instead of reporting the bad value.
+    """
+    from superset.exceptions import QueryObjectValidationError
+    from superset.models.helpers import ExploreMixin
+
+    with pytest.raises(QueryObjectValidationError, match="not a valid numeric value"):
+        ExploreMixin.filter_values_handler(
+            values=values,
+            operator=operator,
+            target_generic_type=GenericDataType.NUMERIC,
+            is_list_target=isinstance(values, list),
+        )
+
+
+@pytest.mark.parametrize(
+    "values,expected",
+    [
+        ("<NULL>", None),
+        (["1", "<NULL>"], [1, None]),
+        ("5", 5),
+        ("5.2", 5.2),
+        ("-3", -3),
+    ],
+)
+def test_numeric_filter_values_still_coerced(values: Any, expected: Any) -> None:
+    """The ``<NULL>`` sentinel and numeric strings keep working."""
+    from superset.models.helpers import ExploreMixin
+
+    result = ExploreMixin.filter_values_handler(
+        values=values,
+        operator=FilterOperator.IN
+        if isinstance(values, list)
+        else FilterOperator.EQUALS,
+        target_generic_type=GenericDataType.NUMERIC,
+        is_list_target=isinstance(values, list),
+    )
+
+    assert result == expected
+
+
 def test_simple_metric_quotes_column_requiring_quoting(database: Database) -> None:
     """
     Regression for #30637: a SIMPLE adhoc metric that aggregates a column whose

@@ -5955,6 +5955,26 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 shifted if isinstance(value, datetime) else shifted.isoformat(sep=" ")
             )
 
+        def cast_numeric_value(value: str) -> Optional[FilterValue]:
+            # For backwards compatibility and edge cases where a column
+            # data type might have changed, numeric strings are cast.
+            if value == NULL_STRING:
+                return None
+            cast_value = utils.cast_to_num(value)
+            if cast_value is None:
+                # ``cast_to_num`` also returns ``None`` for values it
+                # cannot parse, which downstream renders as ``IS NULL``
+                # -- silently filtering on nulls the user never asked
+                # for. Report the bad value instead, as the
+                # length-filter branch does.
+                raise QueryObjectValidationError(
+                    _(
+                        "Filter value %(value)s is not a valid numeric value",
+                        value=value,
+                    )
+                )
+            return cast_value
+
         def handle_single_value(value: Optional[FilterValue]) -> Optional[FilterValue]:
             if operator == utils.FilterOperator.TEMPORAL_RANGE:
                 return value
@@ -5972,9 +5992,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         utils.FilterOperator.NOT_LIKE,
                     }
                 ):
-                    # For backwards compatibility and edge cases
-                    # where a column data type might have changed
-                    return utils.cast_to_num(value)
+                    return cast_numeric_value(value)
                 if value == NULL_STRING:
                     return None
                 if value == EMPTY_STRING:
