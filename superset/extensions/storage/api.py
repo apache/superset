@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from functools import wraps
 from typing import Any
 
-from flask import g, request
+from flask import g, make_response, request
 from flask.wrappers import Response
 from flask_appbuilder.api import expose, protect, safe
 from superset_core.extensions.storage.access import FRONTEND_ACCESS_LEVELS
@@ -131,16 +131,24 @@ def _is_shared_request() -> bool:
     return request.args.get("shared", "false").lower() == "true"
 
 
+#: Seconds a client is asked to wait after a 503 from `_busy_as_503`.
+BUSY_RETRY_AFTER_SECONDS = 2
+
+
 def _busy_as_503(func: Callable[..., Response]) -> Callable[..., Response]:
     """Answer a write whose storage lock stayed held through every retry
-    with a 503."""
+    with a 503 that carries `Retry-After`."""
 
     @wraps(func)
     def wrapper(self: BaseSupersetApi, *args: Any, **kwargs: Any) -> Response:
         try:
             return func(self, *args, **kwargs)
         except AcquireDistributedLockFailedException:
-            return self.response(503, message="Storage is busy; try again shortly.")
+            response = make_response(
+                self.response(503, message="Storage is busy; try again shortly.")
+            )
+            response.headers["Retry-After"] = str(BUSY_RETRY_AFTER_SECONDS)
+            return response
 
     return wrapper
 
@@ -417,6 +425,11 @@ class ExtensionStorageRestApi(BaseSupersetApi):
             503:
               description: Another write held the storage lock until the
                 request gave up
+              headers:
+                Retry-After:
+                  description: Seconds to wait before trying again
+                  schema:
+                    type: integer
         """
         extension_id = storage.extension_id
         shared = storage.shared
@@ -528,6 +541,11 @@ class ExtensionStorageRestApi(BaseSupersetApi):
             503:
               description: Another write held the storage lock until the
                 request gave up
+              headers:
+                Retry-After:
+                  description: Seconds to wait before trying again
+                  schema:
+                    type: integer
         """
         extension_id = storage.extension_id
         shared = storage.shared
