@@ -17,7 +17,8 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, TYPE_CHECKING
+import re
+from typing import Any, Collection, TYPE_CHECKING
 
 from flask import current_app as app, g, has_app_context
 from flask_babel import gettext as __
@@ -33,6 +34,65 @@ if TYPE_CHECKING:
 
 logging.getLogger("MARKDOWN").setLevel(logging.INFO)
 logger = logging.getLogger(__name__)
+
+
+def is_unique_constraint_violation(
+    error: Exception,
+    constraint_names: Collection[str],
+    sqlite_message: str | None = None,
+    sqlite_columns: Collection[str] | None = None,
+) -> bool:
+    """Return whether a SQLAlchemy error names one of the expected unique keys.
+
+    MySQL and PostgreSQL expose index or constraint names in their driver
+    diagnostics. SQLite exposes either a stable message or the affected
+    columns, so callers pass the matching diagnostic for that dialect.
+    """
+    original: Exception | None = getattr(error, "orig", None)
+    if original is None:
+        return False
+
+    expected_names = {name.lower() for name in constraint_names}
+    args: tuple[Any, ...] = getattr(original, "args", ())
+
+    # MySQL reports the violated index name in its duplicate-key diagnostic.
+    if args and isinstance(args[0], int):
+        if args[0] != 1062 or len(args) < 2 or not isinstance(args[1], str):
+            return False
+        key_match = re.search(
+            r"""for key (['\"`])([^'\"`]+)\1$""", args[1], re.IGNORECASE
+        )
+        return (
+            key_match is not None
+            and key_match[2].rsplit(".", 1)[-1].lower() in expected_names
+        )
+
+    # PostgreSQL exposes the constraint name and SQLSTATE separately.
+    sqlstate: str | None = getattr(original, "pgcode", None) or getattr(
+        original, "sqlstate", None
+    )
+    if sqlstate is not None:
+        violated_constraint: str | None = getattr(
+            getattr(original, "diag", None), "constraint_name", None
+        )
+        return (
+            sqlstate == "23505"
+            and violated_constraint is not None
+            and violated_constraint.lower() in expected_names
+        )
+
+    # SQLite reports the columns in the failed unique key instead of its name.
+    message = str(original).lower()
+    if sqlite_message is not None:
+        return message == sqlite_message.lower()
+    if sqlite_columns is None:
+        return False
+    prefix = "unique constraint failed:"
+    if not message.startswith(prefix):
+        return False
+    violated_columns = {column.strip() for column in message[len(prefix) :].split(",")}
+    expected_columns = {column.lower() for column in sqlite_columns}
+    return violated_columns == expected_columns
 
 
 # TODO: duplicate code with DatabaseDao, below function should be moved or use dao

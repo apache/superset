@@ -25,9 +25,11 @@ from pytest_mock import MockerFixture
 
 from superset.commands.dataset.exceptions import (
     DatabaseNotFoundValidationError,
+    DatasetColumnsExistsValidationError,
     DatasetExistsValidationError,
     DatasetForbiddenError,
     DatasetInvalidError,
+    DatasetMetricsExistsValidationError,
     DatasetNotFoundError,
     DatasetSqlRenderValidationError,
     MultiCatalogDisabledValidationError,
@@ -40,6 +42,10 @@ from superset.commands.dataset.update import (
     validate_folders,
 )
 from superset.connectors.sqla.models import MAIN_DTTM_COL_CLEARED_KEY, SqlaTable
+from superset.daos.exceptions import (
+    DatasetColumnUniqueConstraintError,
+    DatasetMetricUniqueConstraintError,
+)
 from superset.datasets.schemas import DatasetPutSchema, FolderSchema
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
@@ -84,6 +90,36 @@ def test_update_dataset_forbidden(mocker: MockerFixture) -> None:
 
     with pytest.raises(DatasetForbiddenError):
         UpdateDatasetCommand(1, {"name": "test"}).run()
+
+
+@pytest.mark.parametrize(
+    ("dao_error", "validation_error"),
+    [
+        (DatasetColumnUniqueConstraintError, DatasetColumnsExistsValidationError),
+        (DatasetMetricUniqueConstraintError, DatasetMetricsExistsValidationError),
+    ],
+)
+def test_update_dataset_translates_child_name_conflicts(
+    mocker: MockerFixture,
+    dao_error: type[Exception],
+    validation_error: type[ValidationError],
+) -> None:
+    """Database child-name collisions are reported as field validation errors."""
+    cause = dao_error()
+    command = UpdateDatasetCommand(1, {})
+    mocker.patch.object(command, "validate")
+    command._model = MagicMock()
+    update = mocker.patch(
+        "superset.commands.dataset.update.DatasetDAO.update", side_effect=cause
+    )
+
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        command.run()
+
+    assert len(excinfo.value._exceptions) == 1
+    assert isinstance(excinfo.value._exceptions[0], validation_error)
+    assert excinfo.value.__cause__ is cause
+    update.assert_called_once()
 
 
 def test_update_dataset_sql_authorized_schema(mocker: MockerFixture) -> None:
