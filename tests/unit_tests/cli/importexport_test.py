@@ -498,6 +498,52 @@ def test_import_dashboards_overwrite_all_no_prompt_without_a_terminal(
     command.return_value.run.assert_called_once_with()
 
 
+def test_import_dashboards_overwrite_all_no_prompt_with_stdin_closed(
+    monkeypatch: pytest.MonkeyPatch,
+    app_context: None,
+    import_command: tuple[MagicMock, Path],
+) -> None:
+    """
+    Python sets ``sys.stdin`` to ``None`` when the process starts with stdin
+    closed (``<&-``); the import runs without asking. CliRunner always supplies
+    a stdin, so the command is called directly.
+    """
+    command, bundle = import_command
+    monkeypatch.setattr("sys.stdin", None)
+
+    import_dashboards.main(
+        ["-p", str(bundle), "-u", "admin", "--overwrite-all"], standalone_mode=False
+    )
+
+    assert command.call_args.kwargs["overwrite_all"] is True
+    command.return_value.run.assert_called_once_with()
+
+
+def test_import_dashboards_overwrite_all_prompts_when_stdin_is_a_terminal(
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    app_context: None,
+    import_command: tuple[MagicMock, Path],
+) -> None:
+    """The real terminal check asks when ``sys.stdin`` reports a terminal."""
+    command, bundle = import_command
+    stdin = mocker.MagicMock()
+    stdin.isatty.return_value = True
+    monkeypatch.setattr("sys.stdin", stdin)
+    confirm = mocker.patch(
+        "superset.cli.importexport.click.confirm", side_effect=click.Abort
+    )
+
+    with pytest.raises(click.Abort):
+        import_dashboards.main(
+            ["-p", str(bundle), "-u", "admin", "--overwrite-all"],
+            standalone_mode=False,
+        )
+
+    confirm.assert_called_once()
+    command.assert_not_called()
+
+
 def _mock_legacy_export(mocker: MockerFixture, skipped: list[str]) -> MagicMock:
     """Stub the legacy export so it reports ``skipped`` and needs no metadata DB."""
 

@@ -41,7 +41,8 @@ OVERWRITE_ALL_PROMPT = (
 
 def _stdin_is_interactive() -> bool:
     """Whether a person can answer a prompt: stdin is a terminal."""
-    return click.get_text_stream("stdin").isatty()
+    # sys.stdin is None when the process starts with stdin closed.
+    return sys.stdin is not None and sys.stdin.isatty()
 
 
 def _plural(count: int, noun: str) -> str:

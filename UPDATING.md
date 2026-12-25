@@ -94,7 +94,9 @@ assists people when migrating to a new version.
   imports, since it also deletes dataset columns, metrics and annotations
   missing from the file and overwrites every annotation layer in the file.
   Pass `--yes` (`-y`) to skip the question. When stdin isn't a terminal, as in
-  scripts and CI jobs, nothing changes: the command doesn't ask.
+  most scripts and CI jobs, nothing changes: the command doesn't ask. A job that
+  runs with a pseudo-terminal (`docker exec -it`, `kubectl exec -it`, some CI
+  runners) does get the question and waits: pass `--yes` there.
 - [48373](https://github.com/apache/superset/pull/48373): On a dataset with a
   timezone (`"timezone"` in its extra settings), relative time ranges such as
   `Current day`, `Last week` or `now` are now resolved on that timezone's clock

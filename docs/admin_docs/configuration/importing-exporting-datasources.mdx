@@ -292,11 +292,14 @@ definition:
 - **Every annotation layer in the file is replaced**, even one no imported chart uses, and its
   annotations that aren't in the file are deleted. Replacing a layer needs write access to
   annotations; without it, an existing layer is left as it is.
-- Charts, dashboards and datasets keep a version history, but databases and annotation layers
+- Charts, dashboards and datasets keep a version history (while `ENABLE_VERSIONING_CAPTURE` is on,
+  and within the `VERSION_HISTORY_RETENTION_DAYS` window), but databases and annotation layers
   don't, so export those first if you may need to roll back.
 
 In a terminal, `--overwrite-all` asks you to confirm first. Pass `--yes` (`-y`) to skip the
-question. When stdin isn't a terminal, as in scripts and CI jobs, the command doesn't ask.
+question. When stdin isn't a terminal, as in most scripts and CI jobs, the command doesn't ask. A
+job that runs with a pseudo-terminal (`docker exec -it`, `kubectl exec -it`, some CI runners) does
+get the question and waits for an answer, so pass `--yes` there.
 
 Dashboard exports omit role and viewer assignments. After importing into another instance, use dashboard properties to assign viewers there. With `ENABLE_VIEWERS` enabled, you can also set `viewers` on `PUT /api/v1/dashboard/<id>` using subjects from the destination instance. On Superset 6.0 and 6.1 with `DASHBOARD_RBAC`, the same endpoint accepts `roles` with a list of destination role IDs. Later versions replace `roles` with `viewers` and no longer accept it.
 
