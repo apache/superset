@@ -96,8 +96,7 @@ COLUMN_DOES_NOT_EXIST_REGEX = re.compile(
 # support it, such as a Postgres enum. The DBAPI exception class this arrives
 # as varies by driver, so this is matched by message like the other
 # ``custom_errors`` entries, rather than relying on ``ProgrammingError``/
-# ``DataError`` being in the exception's MRO. See Sentry issue
-# SUPERSET-PYTHON-1F0D / -1F0E.
+# ``DataError`` being in the exception's MRO.
 FUNCTION_DOES_NOT_EXIST_REGEX = re.compile(
     r"function (?P<function_name>.+?) does not exist"
 )

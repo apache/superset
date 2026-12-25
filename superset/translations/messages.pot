@@ -20068,6 +20068,10 @@ msgstr ""
 msgid "We can't seem to resolve the column \"%(column_name)s\"."
 msgstr ""
 
+#, python-format
+msgid "We can't seem to resolve the function \"%(function_name)s\". Please check that it's spelled correctly and that it's supported for the argument types you're passing it."
+msgstr ""
+
 msgid "We couldn’t load the filters from this link, so you’re seeing the default view."
 msgstr ""
 

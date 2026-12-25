@@ -1517,8 +1517,7 @@ def test_extract_errors_function_does_not_exist() -> None:
     ``"SalesOrderStatus"`` in this case) raises SQLSTATE 42883
     (``UndefinedFunction``). Some drivers don't surface this as a
     ``ProgrammingError``/``DataError`` subclass, so ``RefreshDatasetCommand``
-    relies on ``extract_errors`` matching the driver's message instead. See
-    Sentry issue SUPERSET-PYTHON-1F0D (REST API) / SUPERSET-PYTHON-1F0E (MCP).
+    relies on ``extract_errors`` matching the driver's message instead.
     """
     msg = 'function upper("SalesOrderStatus") does not exist'
     result = spec.extract_errors(Exception(msg))
