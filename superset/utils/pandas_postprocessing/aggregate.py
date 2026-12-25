@@ -16,12 +16,18 @@
 # under the License.
 from typing import Any
 
+import numpy as np
 from pandas import DataFrame
 
 from superset.utils.pandas_postprocessing.utils import (
     _get_aggregate_funcs,
     validate_column_args,
 )
+
+# Operators whose pandas form collapses an all-NaN group to the identity
+# element (0.0 for sum, 1.0 for prod) instead of null. SQL SUM/PRODUCT over
+# only NULLs is NULL, so aggregate() blanks those groups back out below.
+_IDENTITY_OPERATORS: tuple[Any, ...] = ("sum", "prod", "product", np.sum, np.prod)
 
 
 @validate_column_args("groupby")
@@ -43,4 +49,21 @@ def aggregate(
         df_groupby = df.groupby(by=groupby, dropna=False)
     else:
         df_groupby = df.groupby(lambda _: True)
-    return df_groupby.agg(**aggregate_funcs).reset_index(drop=not groupby)
+    result = df_groupby.agg(**aggregate_funcs)
+
+    # Blank identity-operator results for groups with no non-null values:
+    # pandas reports 0.0/1.0 there, but the group measured nothing, so the
+    # result should stay null. Doing this after the aggregation keeps the
+    # vectorised pandas path (and covers the options= form, which goes
+    # through a numpy partial) instead of wrapping each group in Python.
+    identity_columns = {
+        name: aggregates[name].get("column", name)
+        for name in aggregates
+        if aggregates[name].get("operator") in _IDENTITY_OPERATORS
+    }
+    if identity_columns:
+        counts = df_groupby[list(dict.fromkeys(identity_columns.values()))].count()
+        for name, column in identity_columns.items():
+            result[name] = result[name].where(counts[column] > 0)
+
+    return result.reset_index(drop=not groupby)
