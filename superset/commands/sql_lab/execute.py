@@ -218,22 +218,24 @@ class ExecuteSqlCommand(BaseCommand):
                 "check_warning": True,
             }
         )
-        context.set_database(estimator.load_database())
-        enabled = estimator.get_enabled_check()
+        database = estimator.load_database()
+        context.set_database(database)
+        enabled = estimator.get_enabled_check(database)
         if enabled is None:
             return {"result": {"action": "proceed"}}
         if self._try_get_existing_query() is not None:
             raise preparation_error()
         query = context.create_query()
-        assert context.database is not None
-        query.database = context.database
+        query.database = database
         query.status = QueryStatus.PREPARING
         context.set_query(query)
         self._save_new_query(query)
         try:
             rendered = self._render_query(query)
-            prepared_sql, reason = estimator._prepare_warning_sql(query, rendered)
-            assessment = estimator.assess_prepared_sql(prepared_sql, reason, enabled)
+            prepared_sql, reason = estimator.prepare_warning_sql(query, rendered)
+            assessment = estimator.assess_prepared_sql(
+                query, prepared_sql, reason, enabled
+            )
             identifier = str(uuid4())
             query.set_extra_json_key(
                 PREPARATION_KEY,
@@ -242,7 +244,7 @@ class ExecuteSqlCommand(BaseCommand):
                     "inputs": execution_inputs(context),
                     "rendered_sql": rendered,
                     "assessed_sql": prepared_sql,
-                    "connection_revision": connection_revision(context.database),
+                    "connection_revision": connection_revision(database),
                 },
             )
             extra_json = query.extra_json

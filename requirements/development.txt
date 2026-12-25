@@ -256,7 +256,7 @@ docker==7.2.0
     #   testcontainers
 docstring-parser==0.17.0
     # via cyclopts
-docutils==0.22.2
+docutils==0.23.2
     # via rich-rst
 duckdb==2.0.1
     # via
@@ -993,7 +993,7 @@ pyyaml==6.0.3
     #   apispec
     #   fastmcp-slim
     #   jsonschema-path
-redis==8.1.0
+redis==8.2.1
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
@@ -1301,7 +1301,7 @@ wrapt==1.17.2
     #   -c requirements/base-constraint.txt
     #   deprecated
     #   testcontainers
-wtforms==3.3.1
+wtforms==3.3.2
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset

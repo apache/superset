@@ -64,6 +64,7 @@ from superset.mcp_service.auth import (
     MCPPermissionDeniedError,
 )
 from superset.mcp_service.canvas.telemetry import (
+    as_int,
     canvas_id_from_params,
     canvas_id_from_result,
     is_canvas_tool,
@@ -636,8 +637,11 @@ class LoggingMiddleware(Middleware):
         except (RuntimeError, AttributeError):
             user_id = None
         if isinstance(params, dict):
-            dashboard_id = params.get("dashboard_id")
-            slice_id = params.get("chart_id") or params.get("slice_id")
+            # The logs table's dashboard_id and slice_id are integer columns: a
+            # slug or uuid there fails the insert, and the rollback loses the
+            # call's audit row. The slug stays in the logged params.
+            dashboard_id = as_int(params.get("dashboard_id"))
+            slice_id = as_int(params.get("chart_id") or params.get("slice_id"))
             dataset_id = params.get("dataset_id")
         return agent_id, user_id, dashboard_id, slice_id, dataset_id, params
 
@@ -1666,10 +1670,16 @@ class ResponseSizeGuardMiddleware(Middleware):
 
         from superset.utils.json import dumps as json_dumps
 
-        text = json_dumps(payload)
+        source = original if isinstance(original, ToolResult) else None
         return ToolResult(
-            content=[TextContent(type="text", text=text)],
-            meta=original.meta if isinstance(original, ToolResult) else None,
+            content=[TextContent(type="text", text=json_dumps(payload))],
+            structured_content=(
+                payload
+                if source is not None and source.structured_content is not None
+                else None
+            ),
+            meta=source.meta if source is not None else None,
+            is_error=source.is_error if source is not None else False,
         )
 
     def _try_truncate_info_response(

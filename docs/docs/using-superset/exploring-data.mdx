@@ -114,6 +114,11 @@ Then, tick the checkbox for **Allow file uploads to database**. End by clicking 
 
 <img src={useBaseUrl('/img/tutorial/allow-file-uploads.png')} />
 
+Uploading also needs the `can upload on Database` permission. An uploaded file becomes a table in
+the schema you pick, and everyone with `schema access` on that schema can read it, whoever owns
+its dataset. To keep each user's uploads private, an admin can give each user a schema of their
+own; see [Per-user upload schemas](/admin-docs/configuration/configuring-superset#per-user-upload-schemas).
+
 ### Loading CSV Data
 
 Download the CSV dataset to your computer from
@@ -345,6 +350,11 @@ legacy nvd3 Time-series Percent Change chart provided. Once it's on, a vertical 
 the chart; drag it to any other point to re-index all series against that new baseline without
 re-running the query.
 
+Where a series has no value for a point in time, the line has a gap. Check **Connect null
+values** in the same Chart Options section to draw the line through missing values instead. The
+checkbox is on Line, Smooth Line, Step and Area charts. It's hidden while series are stacked,
+since stacking fills the points next to a gap with zero, unless forecasting is turned on.
+
 Once you’re done, publish the chart in your Tutorial Dashboard.
 
 Graph charts display SQL `NULL` categories as `<NULL>` and the literal string `<NULL>` as
@@ -374,6 +384,27 @@ top of the box.
 
 To exit, select any other part of the dashboard. Finally, don’t forget to keep your changes using
 **Save changes**.
+
+#### Markdown links that set filters
+
+A link in a Markdown box can set the dashboard's native filters. Point it at the same dashboard
+with a `native_filters` parameter, and clicking it changes those filters in place, without
+reloading the page. Filters the link doesn't name keep their values, and filters that depend on a
+filter the link changes are reset.
+
+The `native_filters` value is a [Rison](https://github.com/Nanonid/rison) object that maps each
+filter's ID to its new state: the query filter it applies (`extraFormData`) and what the filter
+shows (`filterState`). Filter IDs, such as `NATIVE_FILTER-abc123`, are in the
+`native_filter_configuration` list of the dashboard's **JSON Metadata** (**Edit properties** >
+**Advanced settings**). For a Value filter on the `country` column of a dashboard with the slug `sales`:
+
+```md
+[Show USA](/superset/dashboard/sales/?native_filters=(NATIVE_FILTER-abc123:(extraFormData:(filters:!((col:country,op:IN,val:!(USA)))),filterState:(value:!(USA)))))
+```
+
+The link reloads the page in the usual way instead when it has a `#` anchor or any URL parameter
+other than `native_filters`, when it opens in a new tab or window, when an entry lacks
+`extraFormData` or `filterState`, and while the dashboard is being edited.
 
 ### Publishing Your Dashboard
 
@@ -507,6 +538,8 @@ Note that now we have a single data point every 7 days. In our case, the value s
 the median value within the seven daily data points. For more information on the meaning of the
 various options in this section, refer to the
 [Pandas documentation](https://pandas.pydata.org/pandas-docs/stable/reference/api/pandas.DataFrame.resample.html).
+
+To show empty seven-day buckets, set **Advanced analytics → Resample → Rule** to `7D`. Choose **Zero imputation** under **Fill method** to display missing values as zero, or **Null imputation** to leave gaps.
 
 By default, resampling only fills the periods between the first and the last data point returned by
 the query. If your data starts after the beginning of the selected time range, or stops before its
@@ -769,6 +802,15 @@ does not block a later independent assistive-technology activation.
 
 **Dialect-aware Format SQL**: The **Format SQL** button applies the SQL dialect of the currently selected database — Trino, Presto, MySQL, PostgreSQL, etc. — rather than a generic formatter. Switch to a different database in the toolbar and re-format to get dialect-specific output. Jinja template syntax (`{{ }}`, `{% %}`) is preserved during formatting and will not cause format errors.
 
+**Estimating a query's cost**: On databases where an admin has turned on
+[query cost estimation](/admin-docs/configuration/configuring-superset#sql-lab-query-cost-estimation),
+the SQL Lab toolbar has an **Estimate cost** button, a monitor icon next to the row limit (its
+tooltip reads "Estimate the cost before running a query"). With text selected, it estimates only
+the selection. It asks the database for its plan estimate, through an `EXPLAIN` or a dry run,
+without running the query, and shows the result in a **Cost estimate** dialog. What the estimate contains depends on the database. On ClickHouse, for example, it shows
+the rows, parts and marks the query would read; only MergeTree-family tables report them, and a
+blank value means the estimate is unknown, not zero.
+
 ### Time Range Natural Language Expressions
 
 The **Custom** time range picker accepts natural language expressions alongside specific dates:
@@ -813,6 +855,9 @@ With a dataset timezone set:
 - Time range boundaries without an explicit UTC offset, such as `Last week` or
   `2024-03-01 : 2024-04-01`, are read as local times in that zone and converted
   to UTC before they are compared with the stored values.
+- Relative ranges such as `Current day`, `Last week` or `now` are resolved on
+  that zone's clock, so "today" is the local date even when the server's date
+  differs.
 - Timestamps in the results are shown in that zone. Values stored without a
   timezone are treated as UTC.
 - Charts with a time grain still group in UTC, and only the bucket labels move
@@ -869,6 +914,17 @@ cross-filters on the underlying x-axis column, even when that column has a displ
 label. Drill by and Drill to detail also retain the column identity. Display labels
 in axes and tooltips stay unchanged. This applies to both SQL datasets and semantic
 views; Mixed Time-series retains the column identity in Drill to detail as well.
+
+To put categories in a custom order on an ECharts bar chart, choose a numeric sort metric such as `MAX(day_number)` under **Query → Sort query by**. Select that metric in **X-Axis Sort By** and enable **X-Axis Sort Ascending**. The sort metric can order weekdays without adding another plotted series. Metrics already plotted are also available there, including when a dimension splits the series.
+
+On Bar and Mixed charts, bars on a numeric x-axis (such as a `year` column) sit on a
+categorical axis by default, so the bars line up with their tick labels, but a missing year
+leaves no gap. Check **Continuous numeric axis** to use a numeric axis that keeps the spacing.
+The checkbox only shows when the x-axis is a numeric dataset column, the chart has a bar series,
+**Force categorical** is off and series aren't stacked (on a Mixed chart, Query A's stacking
+decides).
+
+On a time axis, the **Time format** control accepts custom d3-time-format strings. Type `%d/%m %H:%M` and select it from the dropdown to show day/month and 24-hour time.
 
 ### Highlight Chart Series
 

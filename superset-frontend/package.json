@@ -86,7 +86,7 @@
     "test": "cross-env NODE_ENV=test NODE_OPTIONS=\"--max-old-space-size=8192\" jest --silent",
     "test-loud": "cross-env NODE_ENV=test NODE_OPTIONS=\"--max-old-space-size=8192\" jest",
     "type": "cross-env NODE_OPTIONS=\"--max-old-space-size=8192\" tsc --noEmit",
-    "update-maps": "cd plugins/plugin-chart-country-map/scripts && jupyter nbconvert --to notebook --execute --inplace --allow-errors --ExecutePreprocessor.timeout=1200 'Country Map GeoJSON Generator.ipynb'",
+    "update-maps": "cd plugins/plugin-chart-country-map/scripts && python3 build_maps.py",
     "validate-release": "../RELEASING/validate_this_release.sh"
   },
   "dependencies": {
@@ -152,9 +152,9 @@
     "@visx/scale": "^4.0.0",
     "@visx/tooltip": "^4.0.0",
     "@visx/xychart": "^4.0.0",
-    "ag-grid-community": "36.3.0",
-    "ag-grid-react": "36.3.0",
-    "antd": "^6.7.3",
+    "ag-grid-community": "37.0.0",
+    "ag-grid-react": "37.0.0",
+    "antd": "^6.7.4",
     "chrono-node": "^2.10.3",
     "classnames": "^2.5.1",
     "colord": "^2.14.0",
@@ -226,20 +226,20 @@
     "yargs": "^18.2.0"
   },
   "devDependencies": {
-    "@babel/cli": "^7.29.17",
+    "@babel/cli": "^7.29.20",
     "@babel/compat-data": "^7.29.17",
-    "@babel/core": "^7.29.17",
+    "@babel/core": "^7.29.20",
     "@babel/node": "^7.29.17",
     "@babel/plugin-syntax-dynamic-import": "^7.8.3",
     "@babel/plugin-transform-export-namespace-from": "^7.29.17",
     "@babel/plugin-transform-modules-commonjs": "^7.29.17",
-    "@babel/plugin-transform-runtime": "^7.29.17",
-    "@babel/preset-env": "^7.29.17",
+    "@babel/plugin-transform-runtime": "^7.29.20",
+    "@babel/preset-env": "^7.29.20",
     "@babel/preset-react": "^7.29.17",
     "@babel/preset-typescript": "^7.29.17",
     "@babel/register": "^7.29.17",
-    "@babel/runtime": "^7.29.17",
-    "@babel/runtime-corejs3": "^7.29.17",
+    "@babel/runtime": "^7.29.20",
+    "@babel/runtime-corejs3": "^7.29.20",
     "@babel/types": "^7.29.17",
     "@emotion/babel-plugin": "^11.13.5",
     "@emotion/jest": "^11.14.2",
@@ -251,9 +251,9 @@
     "@storybook/addon-links": "10.6.9",
     "@storybook/react-webpack5": "10.6.9",
     "@svgr/webpack": "^8.1.0",
-    "@swc/core": "^1.16.30",
-    "@swc/plugin-emotion": "^20.0.4",
-    "@swc/plugin-transform-imports": "^18.0.4",
+    "@swc/core": "^1.16.31",
+    "@swc/plugin-emotion": "^20.0.5",
+    "@swc/plugin-transform-imports": "^18.0.5",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
@@ -278,7 +278,6 @@
     "babel-plugin-dynamic-import-node": "^2.3.3",
     "babel-plugin-jsx-remove-data-test-id": "^3.0.0",
     "baseline-browser-mapping": "^2.11.42",
-    "cheerio": "1.2.0",
     "cross-env": "^10.1.0",
     "css-loader": "^7.1.5",
     "fetch-mock": "^12.6.0",
@@ -352,9 +351,6 @@
     "@storybook/react-webpack5": {
       "webpack-dev-middleware": "^7.4.6"
     },
-    "cheerio": {
-      "undici": "^7.30.2"
-    },
     "core-js": "^3.38.1",
     "css-what": "^8.1.0",
     "fast-xml-parser": "^5.8.0",
@@ -380,6 +376,17 @@
   "engines": {
     "node": "^26.14.0",
     "npm": "^11.21.3"
+  },
+  "allowScripts": {
+    "@scarf/scarf": true,
+    "@parcel/watcher": false,
+    "@swc/core": false,
+    "core-js": false,
+    "core-js-pure": false,
+    "esbuild": false,
+    "fsevents": false,
+    "nx": false,
+    "unrs-resolver": false
   },
   "readme": "ERROR: No README data found!",
   "scarfSettings": {

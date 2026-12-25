@@ -69,11 +69,11 @@ def test_manual_estimate_passes_native_rows_to_custom_formatter(
     database.db_engine_spec.engine = engine
     estimate = [{"KB Processed": 1.0} if engine == "bigquery" else {"Total cost": 12.5}]
     database.db_engine_spec.estimate_query_cost.return_value = estimate
-    command._database = database
-    command._rendered_sql = "SELECT 1"
     with (
-        patch.object(command, "validate"),
-        patch.object(command, "_apply_sql_security", side_effect=lambda value: value),
+        patch.object(
+            command, "_load_database_and_render", return_value=(database, "SELECT 1")
+        ),
+        patch.object(command, "_apply_sql_security", return_value="SELECT 1"),
     ):
         result = command.run()
     assert result is formatted
@@ -245,7 +245,6 @@ def _make_command_with_db(
     engine_spec: type[BaseEngineSpec] = PostgresEngineSpec,
 ) -> QueryEstimationCommand:
     command = QueryEstimationCommand(_make_params(sql=sql))
-    command._rendered_sql = sql
     command._database = MagicMock()
     command._database.db_engine_spec = engine_spec
     command._database.allow_dml = allow_dml
@@ -418,13 +417,17 @@ def test_run_blocks_inherited_function_before_cost_estimation(
     database = MagicMock()
     database.db_engine_spec = spec
     command._database = database
+    rendered = {"sql": "SELECT 1"}
 
-    with patch.object(command, "validate"):
+    def _validated() -> tuple[MagicMock, str]:
+        return database, rendered["sql"]
+
+    with patch.object(command, "_load_database_and_render", side_effect=_validated):
         assert command.run() == [{"value": 100}]
         spec.estimate_query_cost.assert_called_once()
         spec.estimate_query_cost.reset_mock()
 
-        command._rendered_sql = "SELECT * FROM url('http://example.com/data', 'CSV')"
+        rendered["sql"] = "SELECT * FROM url('http://example.com/data', 'CSV')"
         with pytest.raises(SupersetDisallowedSQLFunctionException):
             command.run()
 

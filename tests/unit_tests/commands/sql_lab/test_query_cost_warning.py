@@ -175,7 +175,7 @@ def test_warning_api_audience_and_permissions(
         "estimate_query_cost_for_warning",
         return_value=QueryCostEstimate.from_value(20),
     )
-    manual = mocker.patch.object(QueryEstimationCommand, "_run_manual_estimate")
+    manual = mocker.patch.object(database.db_engine_spec, "estimate_query_cost")
     with app.app_context(), app.test_client() as anonymous_client:
         anonymous = anonymous_client.post(
             "/api/v1/sqllab/warning/",
@@ -337,14 +337,14 @@ def _make_command(
 
 def _set_extra(command: QueryEstimationCommand, extra: dict[str, Any]) -> None:
     """Replace raw saved settings so invalid data cannot use the display fallback."""
-    command.validate()
-    command._database.extra = json.dumps(extra)
+    command.load_database().extra = json.dumps(extra)
 
 
 def _estimator(command: QueryEstimationCommand) -> MagicMock:
     """Type the engine hook replaced by the test setup's synchronous mock."""
     return cast(
-        MagicMock, command._database.db_engine_spec.estimate_query_cost_for_warning
+        MagicMock,
+        command.load_database().db_engine_spec.estimate_query_cost_for_warning,
     )
 
 
@@ -365,7 +365,6 @@ def test_warning_comparison(
 ) -> None:
     """Compare raw native values with strict greater-than, including valid zero."""
     command = _make_command(mocker, engine)
-    command.validate()
     _estimator(command).return_value = QueryCostEstimate.from_value(value)
     result = _run_warning(command)
     if status == "within_threshold":
@@ -465,7 +464,9 @@ def test_warning_command_delegates_to_engine_check(
         "superset.db_engine_specs.query_warning.is_feature_enabled", return_value=False
     )
     mocker.patch.object(
-        command._database.db_engine_spec, "get_query_warning_check", return_value=check
+        command.load_database().db_engine_spec,
+        "get_query_warning_check",
+        return_value=check,
     )
     response = client.post(
         "/api/v1/sqllab/warning/",
@@ -486,11 +487,11 @@ def test_warning_command_delegates_to_engine_check(
         )
     }
     validate.assert_called_once_with(rule)
-    assert command._database.allows_cost_estimate is False
+    assert command.load_database().allows_cost_estimate is False
     if enabled:
         assess.assert_called_once()
         database, catalog, schema, sql, assessed_rule = assess.call_args.args
-        assert database is command._database
+        assert database is command.load_database()
         assert catalog == "selected_catalog"
         assert schema == "selected_schema"
         assert (
@@ -520,7 +521,6 @@ def test_warning_preserves_bigquery_bounds(
 ) -> None:
     """Unknown bounds never imply safety; usable bounds keep their meaning."""
     command = _make_command(mocker, "bigquery")
-    command.validate()
     _estimator(command).return_value = QueryCostEstimate.from_value(value, accuracy)
     result = _run_warning(command)
     if status == "within_threshold":
@@ -572,7 +572,6 @@ def test_warning_unusable_estimate(
 ) -> None:
     """An unusable engine estimate is unavailable, not within threshold."""
     command = _make_command(mocker)
-    command.validate()
     _estimator(command).return_value = QueryCostEstimate(
         value=value, accuracy="PRECISE", unavailable_reason=unavailable_reason
     )
@@ -590,8 +589,7 @@ def test_warning_unusable_estimate(
 def test_estimation_flag_off_still_checks_access(mocker: MockerFixture) -> None:
     """Even disabled checks first run the existing database/table authorization."""
     command = _make_command(mocker)
-    command.validate()
-    extra = json.loads(command._database.extra)
+    extra = json.loads(command.load_database().extra)
     extra["query_cost_warning"]["all_users"] = True
     _set_extra(command, extra)
     flags = mocker.patch(
@@ -713,8 +711,7 @@ def test_warning_unestimatable_sql(
 ) -> None:
     """Only a single read-only SELECT is eligible for the initial warning check."""
     command = _make_command(mocker, sql=sql, template_params=params)
-    command.validate()
-    command._database.allow_dml = True
+    command.load_database().allow_dml = True
     result = _run_warning(command)
     assert result["action"] == "confirm"
     assert result["reason"] == "unavailable"
@@ -823,7 +820,7 @@ def test_warning_rejects_configured_sql_mutator(tmp_path: Path) -> None:
         (None, 100, 20, 21),
         (None, None, 20, 21),
         (None, 0, 20, 21),
-        (0, 100, 50000, 50001),
+        (0, 100, 50000, 0),
         (None, -1, 20, 21),
     ],
 )
@@ -846,7 +843,7 @@ def test_warning_matches_execution_sql_limits(
         {"SQL_MAX_ROW": maximum, "SQL_QUERY_MUTATOR": config.SQL_QUERY_MUTATOR},
     )
     _run_warning(command)
-    database = command._database
+    database = command.load_database()
     estimator = _estimator(command)
     prepared = estimator.call_args.args[3]
 
@@ -904,9 +901,8 @@ def test_warning_estimates_rls_constrained_sql(mocker: MockerFixture) -> None:
     mocker.patch(
         "superset.commands.sql_lab.estimate.is_feature_enabled", return_value=True
     )
-    command.validate()
     mocker.patch.object(
-        command._database,
+        command.load_database(),
         "get_default_schema_for_query",
         return_value="selected_schema",
     )
@@ -933,7 +929,6 @@ def test_warning_estimates_rls_constrained_sql(mocker: MockerFixture) -> None:
 def test_warning_real_errors_propagate(mocker: MockerFixture, error: Exception) -> None:
     """Native limits, network, OAuth and unexpected errors never become unavailable."""
     command = _make_command(mocker)
-    command.validate()
     _estimator(command).side_effect = error
     with pytest.raises(type(error)):
         _run_warning(command)
@@ -945,7 +940,6 @@ def test_warning_uses_configured_timeout(
 ) -> None:
     """Enter the configured timeout and turn its expiration into confirmation."""
     command = _make_command(mocker)
-    command.validate()
     mocker.patch.dict(app.config, {"SQLLAB_QUERY_COST_ESTIMATE_TIMEOUT": 13})
     timeout = mocker.patch("superset.commands.sql_lab.estimate.utils.timeout")
     context = timeout.return_value
@@ -998,9 +992,8 @@ def test_warning_sql_errors_are_not_unavailable(
 ) -> None:
     """Keep SQL parse errors and the existing execution controls as actual errors."""
     command = _make_command(mocker, sql=sql)
-    command.validate()
     mocker.patch.object(
-        command._database,
+        command.load_database(),
         "resolve_query_default_schema",
         return_value="selected_schema",
     )
@@ -1021,7 +1014,6 @@ def test_warning_endpoint(
 ) -> None:
     """Both assessment endpoints serialize the same decisions and display details."""
     command = _make_command(mocker)
-    command.validate()
     _estimator(command).return_value = QueryCostEstimate.from_value(value)
     response = client.post(
         f"/api/v1/sqllab/{endpoint}/",
@@ -1122,10 +1114,10 @@ def test_warning_endpoint_validates_only_applicable_rules(
     )
     bypass = excluded and not can_estimate
     assert response.status_code == (200 if bypass else 400)
-    assert command._database.query_warning_state == (
+    assert command.load_database().query_warning_state == (
         "disabled" if bypass else "invalid"
     )
-    assert command._database.query_cost_warning is None
+    assert command.load_database().query_cost_warning is None
     if bypass:
         assert response.json == {"result": {"action": "proceed"}}
     else:
@@ -1138,8 +1130,7 @@ def test_warning_endpoint_keeps_manual_response(
 ) -> None:
     """Requests without check_warning retain the manual list and formatter inputs."""
     command = _make_command(mocker)
-    command.validate()
-    spec = command._database.db_engine_spec
+    spec = command.load_database().db_engine_spec
     estimate = mocker.patch.object(
         spec, "estimate_query_cost", return_value=[{"Total cost": 5.125}]
     )

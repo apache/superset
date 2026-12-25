@@ -952,6 +952,26 @@
         },
         "type": "object"
       },
+      "CanvasFromDashboardSchema": {
+        "properties": {
+          "slug": {
+            "description": "Readable key for the canvas URL, e.g. /canvas/sales-overview/. Unique, not all digits, and not 'list'.",
+            "maxLength": 255,
+            "minLength": 1,
+            "nullable": true,
+            "pattern": "^(?!\\d+$)(?!list$)[\\w-]+$",
+            "type": "string"
+          },
+          "title": {
+            "description": "Title of the new canvas; the dashboard's by default.",
+            "maxLength": 500,
+            "minLength": 1,
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "CanvasRestApi.get": {
         "properties": {
           "certification_details": {
@@ -1182,6 +1202,12 @@
             "format": "uuid",
             "nullable": true,
             "type": "string"
+          },
+          "viewers": {
+            "items": {
+              "$ref": "#/components/schemas/CanvasRestApi.get_list.Subject1"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -1190,6 +1216,25 @@
         "type": "object"
       },
       "CanvasRestApi.get_list.Subject": {
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "label": {
+            "maxLength": 255,
+            "type": "string"
+          },
+          "type": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "label",
+          "type"
+        ],
+        "type": "object"
+      },
+      "CanvasRestApi.get_list.Subject1": {
         "properties": {
           "id": {
             "type": "integer"
@@ -3196,6 +3241,12 @@
             "nullable": true,
             "type": "string"
           },
+          "query_context_basis_changed_on": {
+            "description": "The chart's `changed_on` that the supplied query context was built from, as returned by `/api/v1/explore/` (no UTC offset). When given, the update is refused if the chart has changed since, so a query context prepared from older settings is not stored.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "query_context_generation": {
             "description": "The query context generation represents whether the query_contextis user generated or not so that it does not update user modifiedstate.",
             "nullable": true,
@@ -3900,7 +3951,7 @@
             "type": "array"
           },
           "now": {
-            "description": "The server clock, naive ISO.",
+            "description": "The server clock, naive ISO. A chart on a dataset with a timezone is judged on that zone's clock instead.",
             "type": "string"
           },
           "timezone": {
@@ -4510,6 +4561,12 @@
           },
           "query_context": {
             "description": "The query context represents the queries that need to run in order to generate the data the visualization, and in what format the data should be returned.",
+            "nullable": true,
+            "type": "string"
+          },
+          "query_context_basis_changed_on": {
+            "description": "The chart's `changed_on` that the supplied query context was built from, as returned by `/api/v1/explore/` (no UTC offset). When given, the update is refused if the chart has changed since, so a query context prepared from older settings is not stored.",
+            "format": "date-time",
             "nullable": true,
             "type": "string"
           },
@@ -19918,6 +19975,55 @@
         ]
       }
     },
+    "/api/v1/canvas/draft/rebase": {
+      "post": {
+        "description": "Replays the draft's operations on the canvas as it is published now, so a draft whose canvas changed since it started can be committed. Operations that no longer apply are left out and listed in `dropped`; the rest are kept. Does nothing if the canvas has not changed. `revision` must be the draft's current revision.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "revision": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "revision"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The draft after the rebase, as the definition response"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "description": "The draft changed since `revision`"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Rebase a canvas draft onto the latest canvas",
+        "tags": [
+          "Canvases"
+        ]
+      }
+    },
     "/api/v1/canvas/draft/redo": {
       "post": {
         "description": "Reapplies the request undo last removed. Any new change to the draft discards what was undone, so this does nothing once the draft has moved on in another direction.",
@@ -20011,6 +20117,96 @@
           }
         ],
         "summary": "Undo the last change to a canvas draft",
+        "tags": [
+          "Canvases"
+        ]
+      }
+    },
+    "/api/v1/canvas/from_dashboard/{id_or_slug}": {
+      "post": {
+        "description": "Copies the dashboard's layout, charts, native filters and settings into a new canvas and leaves the dashboard as it is. The charts stay the same saved charts. Anything the canvas does not model, such as cross-filtering, is listed in `report` rather than blocking the conversion.",
+        "parameters": [
+          {
+            "description": "The dashboard id or slug",
+            "in": "path",
+            "name": "id_or_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CanvasFromDashboardSchema"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "report": {
+                      "items": {
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "message": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "uuid": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The new canvas and the conversion report"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Create a canvas showing what a dashboard shows",
         "tags": [
           "Canvases"
         ]
@@ -20169,6 +20365,10 @@
                           "description": "The stored layout of every node on a grid, which placement is resolved from, for a client that previews a drag before writing it",
                           "type": "object"
                         },
+                        "openDraft": {
+                          "description": "Whether the current user has a draft of this canvas open, which Edit resumes",
+                          "type": "boolean"
+                        },
                         "placements": {
                           "description": "Resolved grid position of every node on a grid, auto-placed nodes included",
                           "type": "object"
@@ -20278,7 +20478,7 @@
     },
     "/api/v1/canvas/{id_or_uuid}/draft": {
       "post": {
-        "description": "Copies the canvas's current definition into a draft only the caller can see. Send the returned token in the `X-Canvas-Draft` header to read, change, commit or delete the draft; it never goes in a URL.",
+        "description": "Copies the canvas's current definition into a draft only the caller can see. Send the returned token in the `X-Canvas-Draft` header to read, change, commit or delete the draft; it never goes in a URL. If the caller already has a draft of this canvas open, that draft is returned instead with `resumed` set, rebased onto the canvas if it changed since; `dropped` lists operations that no longer apply.",
         "parameters": [
           {
             "in": "path",
@@ -20290,6 +20490,9 @@
           }
         ],
         "responses": {
+          "200": {
+            "description": "The caller's open draft, resumed"
+          },
           "201": {
             "description": "The draft's token and revisions"
           },
@@ -20380,6 +20583,10 @@
                         "datasetId": {
                           "type": "integer"
                         },
+                        "semanticSelectionVersion": {
+                          "description": "For a semantic view, the selection version the filter's column was picked under; a versioned view refuses a filter without its current one.",
+                          "type": "string"
+                        },
                         "semanticViewId": {
                           "type": "integer"
                         },
@@ -20415,6 +20622,52 @@
                         "datasets": {
                           "items": {
                             "properties": {
+                              "coltypes": {
+                                "additionalProperties": {
+                                  "type": "integer"
+                                },
+                                "type": "object"
+                              },
+                              "fields": {
+                                "additionalProperties": {
+                                  "properties": {
+                                    "currency": {
+                                      "properties": {
+                                        "symbol": {
+                                          "description": "ISO code, AUTO, or custom text; never inferred.",
+                                          "type": "string"
+                                        },
+                                        "symbolPosition": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "symbol"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "d3format": {
+                                      "type": "string"
+                                    },
+                                    "role": {
+                                      "enum": [
+                                        "metric",
+                                        "dimension"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "verbose_name": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "role"
+                                  ],
+                                  "type": "object"
+                                },
+                                "description": "Display metadata for selected, unambiguous datasource fields.",
+                                "type": "object"
+                              },
                               "inline_data": {
                                 "items": {
                                   "type": "object"
@@ -20844,6 +21097,15 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "description": "Optional optimistic-concurrency guard. Pass the ``ETag`` returned by a prior read of this canvas' version list; the restore is refused with 412 if the canvas was saved since. Without the header the restore runs unconditionally.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -20884,6 +21146,21 @@
           },
           "404": {
             "$ref": "#/components/responses/404"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The canvas was saved since the version identified by the request's ``If-Match`` header; nothing was restored. The response's ``ETag`` carries the live version: refetch the history before retrying, since the same request will fail again."
           },
           "422": {
             "$ref": "#/components/responses/422"
@@ -24513,6 +24790,9 @@
           },
           "404": {
             "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
           }
         },
         "security": [
@@ -31709,6 +31989,27 @@
                 "schema": {
                   "properties": {
                     "result": {
+                      "properties": {
+                        "capabilities": {
+                          "properties": {
+                            "operations": {
+                              "description": "Optional declared host operations, not access grants. Absent preserves legacy behavior; an empty array declares no operations. Clients must ignore unrecognized values.",
+                              "items": {
+                                "enum": [
+                                  "RAW_ROWS",
+                                  "ADHOC_METRICS",
+                                  "ROW_SAMPLE",
+                                  "FILTERED_ROWS",
+                                  "SQL_HANDOFF"
+                                ],
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
                       "type": "object"
                     }
                   },

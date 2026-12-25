@@ -1317,7 +1317,7 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
         # internally, so any exception escaping here is an unexpected programming
         # error that should propagate rather than be silently swallowed.
         is_partitioned_table, partition_fields = DatabaseDAO.is_odps_partitioned_table(
-            database, table_name
+            database, table_name, table.schema
         )
         partition = Partition(is_partitioned_table, tuple(partition_fields))
         # Partition info is engine-agnostic at this layer: the generic dispatch

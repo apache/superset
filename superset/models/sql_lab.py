@@ -62,6 +62,7 @@ from superset.exceptions import (
     SupersetSecurityException,
 )
 from superset.explorables.base import TimeGrainDict
+from superset.explorables.capabilities import ExplorableCapabilities, sql_capabilities
 from superset.jinja_context import BaseTemplateProcessor, get_template_processor
 from superset.models.helpers import (
     AuditMixinNullable,
@@ -189,6 +190,15 @@ class Query(
         DateTime, default=naive_utcnow, onupdate=naive_utcnow, nullable=True
     )
 
+    @property
+    def explorable_capabilities(self) -> ExplorableCapabilities:
+        """Describe SQL operations, not saved metrics or compatibility discovery."""
+        return sql_capabilities(
+            samples=self.supports_samples,
+            # Query omits the attribute; subclasses that set it keep their value.
+            drill_to_detail=getattr(self, "supports_drill_to_detail", True),
+        )
+
     @hybrid_property
     def duration(self) -> Optional[float]:
         start = self.start_running_time or self.start_time
@@ -219,8 +229,8 @@ class Query(
 
     __table_args__ = (sqla.Index("ti_user_id_changed_on", user_id, changed_on),)
 
-    def get_template_processor(self, **kwargs: Any) -> BaseTemplateProcessor:
-        return get_template_processor(query=self, database=self.database, **kwargs)
+    def get_template_processor(self, /, **kwargs: Any) -> BaseTemplateProcessor:
+        return get_template_processor(self.database, None, self, **kwargs)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -678,6 +688,7 @@ class SavedQuery(
         "label",
         "description",
         "sql",
+        "template_parameters",
     ]
 
     def __repr__(self) -> str:

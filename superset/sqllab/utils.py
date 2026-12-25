@@ -275,7 +275,7 @@ def render_and_authorize_sql(
 
     # Unqualified tables in partition macros resolve where the access check
     # resolved them, and partition macros only read the tables it covered.
-    processor = get_template_processor(database=database)
+    processor = get_template_processor(database)
     processor.set_default_location(catalog, schema)
     processor.set_allowed_partition_tables(allowed_partition_tables)
     rendered_sql = processor.process_template(sql, **template_params)
