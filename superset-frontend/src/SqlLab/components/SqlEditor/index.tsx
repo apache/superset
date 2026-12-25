@@ -129,6 +129,7 @@ import SqlEditorLeftBar from '../SqlEditorLeftBar';
 import { resolveView } from 'src/core/views';
 import { useExtensionsReady } from 'src/extensions/useExtensionsReady';
 import useNorthPaneView from './useNorthPaneView';
+import getCurrentStatement from './getCurrentStatement';
 import useQueryCostWarning from './useQueryCostWarning';
 import QueryCostWarningDialog from './QueryCostWarningDialog';
 
@@ -490,42 +491,6 @@ const SqlEditor: FC<Props> = ({
 
     type EditorHandle = editors.EditorHandle;
 
-    /**
-     * Return the position after the previous or next semicolon.
-     * A semicolon at the cursor ends the current statement.
-     */
-    const findSemicolon = (
-      lines: string[],
-      fromLine: number,
-      fromColumn: number,
-      backwards: boolean,
-    ): { line: number; column: number } | null => {
-      if (backwards) {
-        // Search backwards: start from current position going up
-        for (let line = fromLine; line >= 0; line -= 1) {
-          const lineText = lines[line];
-          const searchEnd = line === fromLine ? fromColumn : lineText.length;
-          // Search from right to left within the line
-          const idx = lineText.slice(0, searchEnd).lastIndexOf(';');
-          if (idx !== -1) {
-            // Return position after the semicolon
-            return { line, column: idx + 1 };
-          }
-        }
-      } else {
-        // Search forwards: start from current position going down
-        for (let line = fromLine; line < lines.length; line += 1) {
-          const lineText = lines[line];
-          const searchStart = line === fromLine ? fromColumn : 0;
-          const idx = lineText.indexOf(';', searchStart);
-          if (idx !== -1) {
-            return { line, column: idx + 1 };
-          }
-        }
-      }
-      return null;
-    };
-
     const base = [
       ...getHotkeyConfig(),
       {
@@ -533,84 +498,13 @@ const SqlEditor: FC<Props> = ({
         key: KeyboardShortcut.CtrlShiftEnter,
         descr: KEY_MAP[KeyboardShortcut.CtrlShiftEnter],
         func: (editor: EditorHandle) => {
-          const value = editor.getValue();
-          if (!value.trim()) {
-            return;
-          }
-
-          const lines = value.split('\n');
-          const cursorPosition = editor.getCursorPosition();
-          const totalLines = lines.length;
-
-          // Find the end of the statement (next semicolon or end of file)
-          const semicolonEnd = findSemicolon(
-            lines,
-            cursorPosition.line,
-            cursorPosition.column,
-            false,
+          const statement = getCurrentStatement(
+            editor.getValue(),
+            editor.getCursorPosition(),
+            database?.backend,
           );
-          let end: { line: number; column: number };
-          if (semicolonEnd && semicolonEnd.line >= cursorPosition.line) {
-            end = semicolonEnd;
-          } else {
-            // No semicolon found forward, use end of file
-            const lastLineIndex = totalLines - 1;
-            end = {
-              line: lastLineIndex,
-              column: lines[lastLineIndex]?.length ?? 0,
-            };
-          }
-
-          // Find the start of the statement (previous semicolon or start of file)
-          const semicolonStart = findSemicolon(
-            lines,
-            cursorPosition.line,
-            cursorPosition.column,
-            true,
-          );
-          let start: { line: number; column: number } | undefined;
-          if (semicolonStart) {
-            start = semicolonStart;
-          }
-
-          // Determine the starting line
-          let currentLine = start?.line;
-          if (
-            currentLine === undefined ||
-            currentLine > cursorPosition.line ||
-            (currentLine === cursorPosition.line &&
-              (start?.column || 0) > cursorPosition.column)
-          ) {
-            currentLine = 0;
-          }
-
-          // Skip empty lines to find actual content
-          let content =
-            currentLine === start?.line && start
-              ? lines[currentLine].slice(start.column).trim()
-              : (lines[currentLine]?.trim() ?? '');
-          while (!content && currentLine < totalLines - 1) {
-            currentLine += 1;
-            content = lines[currentLine]?.trim() ?? '';
-          }
-
-          // Adjust start if we skipped lines
-          if (start === undefined || currentLine !== start.line) {
-            start = { line: currentLine, column: 0 };
-          }
-
-          // Capture the existing statement range without changing the user's selection.
-          const statementStart = start ?? { line: 0, column: 0 };
-          const statementLines = lines.slice(statementStart.line, end.line + 1);
-          const lastIndex = statementLines.length - 1;
-          statementLines[lastIndex] = statementLines[lastIndex].slice(
-            0,
-            end.column,
-          );
-          statementLines[0] = statementLines[0].slice(statementStart.column);
-          const statement = statementLines.join('\n');
           // An empty selection would make Run fall back to the entire editor.
-          if (/^[\s;]*$/.test(statement)) return;
+          if (!statement) return;
           startQuery(false, CtasEnum.Table, false, statement);
         },
       },
@@ -633,7 +527,7 @@ const SqlEditor: FC<Props> = ({
     }
 
     return base;
-  }, [getHotkeyConfig, startQuery]);
+  }, [database?.backend, getHotkeyConfig, startQuery]);
 
   const onBeforeUnload = useEffectEvent(event => {
     if (

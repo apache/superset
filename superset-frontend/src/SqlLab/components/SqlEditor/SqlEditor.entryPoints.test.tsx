@@ -265,6 +265,16 @@ afterEach(async () => {
 
 test.each([
   {
+    sql: "SELECT ';' AS delimiter; SELECT 2;",
+    cursor: { line: 0, column: 3 },
+    expected: "SELECT ';' AS delimiter;",
+  },
+  {
+    sql: 'SELECT 1 /* ;\n */ + 2; SELECT 3;',
+    cursor: { line: 1, column: 5 },
+    expected: 'SELECT 1 /* ;\n */ + 2;',
+  },
+  {
     sql: 'SELECT 1; SELECT 2;',
     cursor: { line: 0, column: 8 },
     expected: 'SELECT 1;',
@@ -437,6 +447,16 @@ function setupWithoutWarnings(sql: string) {
 }
 
 test.each([
+  {
+    sql: 'SELECT 1; -- ; nothing to run',
+    cursor: { line: 0, column: 17 },
+    warnings: true,
+  },
+  {
+    sql: 'SELECT 1; /* ; */',
+    cursor: { line: 0, column: 13 },
+    warnings: false,
+  },
   { sql: 'SELECT 1;\n', cursor: { line: 1, column: 0 }, warnings: true },
   { sql: 'SELECT 1;\n', cursor: { line: 1, column: 0 }, warnings: false },
   { sql: 'SELECT 1;', cursor: { line: 0, column: 9 }, warnings: false },
@@ -468,7 +488,7 @@ test.each([
 );
 
 test('current-statement Run still executes directly when warnings are off without changing selection', async () => {
-  setupWithoutWarnings('SELECT 1; SELECT 2;');
+  setupWithoutWarnings("SELECT 1; SELECT ';' AS value; SELECT 3;");
   mockCursor = { line: 0, column: 14 };
   fireEvent.keyDown(screen.getByRole('textbox', { name: 'SQL editor' }), {
     key: 'Enter',
@@ -477,7 +497,7 @@ test('current-statement Run still executes directly when warnings are off withou
   });
   await waitFor(() => expect(executions()).toHaveLength(1));
   expect(JSON.parse(String(executions()[0].options.body)).sql).toBe(
-    ' SELECT 2;',
+    " SELECT ';' AS value;",
   );
   expect(estimates()).toHaveLength(0);
   expect(mockSetSelection).not.toHaveBeenCalled();
