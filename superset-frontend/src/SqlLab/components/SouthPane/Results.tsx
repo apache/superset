@@ -25,12 +25,13 @@ import { FeatureFlag, isFeatureEnabled } from '@superset-ui/core';
 import { Alert } from '@apache-superset/core/components';
 import { styled } from '@apache-superset/core/theme';
 
-import { SqlLabRootState } from 'src/SqlLab/types';
-import ResultSet from '../ResultSet';
+import { QueryErrorDetails, SqlLabRootState } from 'src/SqlLab/types';
+import ResultSet, { QueryErrors } from '../ResultSet';
 import { LOCALSTORAGE_MAX_QUERY_AGE_MS } from '../../constants';
 import QueryStatusBar from '../QueryStatusBar';
 
 type Props = {
+  warningError?: QueryErrorDetails;
   latestQueryId?: string;
   displayLimit: number;
   defaultQueryLimit: number;
@@ -48,6 +49,7 @@ const StyledEmptyStateWrapper = styled.div`
 `;
 
 const Results: FC<Props> = ({
+  warningError,
   latestQueryId,
   displayLimit,
   defaultQueryLimit,
@@ -64,6 +66,8 @@ const Results: FC<Props> = ({
     () => queries[latestQueryId ?? ''],
     [queries, latestQueryId],
   );
+
+  if (warningError) return <QueryErrors {...warningError} />;
 
   if (
     !latestQuery ||

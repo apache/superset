@@ -61,7 +61,6 @@ jest.mock('react-virtualized-auto-sizer', () => ({
     renderProp: (size: { height: number }) => React.ReactNode;
   }) => renderProp({ height: 500 }),
 }));
-jest.mock('src/SqlLab/components/ResultSet', () => () => <div />);
 jest.mock('src/components/DatabaseSelector', () => ({
   DatabaseSelector: () => <div />,
 }));
@@ -911,3 +910,32 @@ test.each(['disabled', 'proceed', 'confirm', 'close'])(
     ]);
   },
 );
+
+test('an estimate timeout is displayed without triggering the execution retry', async () => {
+  const message = 'Your session timed out';
+  fetchMock.modifyRoute('check', {
+    response: {
+      status: 400,
+      body: {
+        errors: [
+          {
+            message,
+            error_type: 'GENERIC_DB_ENGINE_ERROR',
+            level: 'error',
+            extra: { engine_name: 'PostgreSQL' },
+          },
+        ],
+      },
+    },
+  });
+  setup('SELECT 1');
+  fireEvent.keyDown(screen.getByRole('textbox', { name: 'SQL editor' }), {
+    key: 'Enter',
+    ctrlKey: true,
+  });
+  expect(await screen.findByText(message)).toBeInTheDocument();
+  await act(async () => {
+    await fetchMock.callHistory.flush(true);
+  });
+  expect(executions()).toHaveLength(0);
+});

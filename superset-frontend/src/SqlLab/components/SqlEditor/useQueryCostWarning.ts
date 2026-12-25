@@ -28,13 +28,15 @@ import {
   getQueryExecutionPayload,
   getUpToDateQuery,
   Query,
-  queryFailed,
   runQuery,
   setActiveSouthPaneTab,
-  startQuery,
 } from 'src/SqlLab/actions/sqlLab';
 import { useAppDispatch } from 'src/SqlLab/hooks/useAppDispatch';
-import type { QueryEditor, SqlLabRootState } from 'src/SqlLab/types';
+import type {
+  QueryEditor,
+  QueryErrorDetails,
+  SqlLabRootState,
+} from 'src/SqlLab/types';
 
 export type QueryWarningConfirmation = {
   action: 'confirm';
@@ -87,6 +89,7 @@ export default function useQueryCostWarning(
     result?: QueryWarningConfirmation;
   };
   const activeAttemptRef = useRef<Attempt>();
+  const [warningError, setWarningError] = useState<QueryErrorDetails>();
   const [pendingAttempt, setPendingAttempt] = useState<Attempt>();
 
   const discard = useCallback((query: Query) => {
@@ -143,6 +146,7 @@ export default function useQueryCostWarning(
         return;
       }
       dispatch(runQuery(current));
+      setWarningError(undefined);
       dispatch(setActiveSouthPaneTab('Results'));
     },
     [discard, dispatch, resolveEditorQuery],
@@ -244,11 +248,9 @@ export default function useQueryCostWarning(
           errors[0]?.extra?.engine_name &&
           errors.every(item => typeof item?.message === 'string')
         ) {
-          const current = resolveEditorQuery(query);
-          if (!current) return;
-          // Register the failed attempt for Results without submitting execution.
-          dispatch(startQuery(current));
-          dispatch(queryFailed(current, errors[0].message, link, errors));
+          if (!resolveEditorQuery(query)) return;
+          // Only executed queries belong in tab history and automatic retries.
+          setWarningError({ errors, link });
           dispatch(setActiveSouthPaneTab('Results'));
           return;
         }
@@ -278,6 +280,7 @@ export default function useQueryCostWarning(
     start,
     cancel,
     continueRun,
+    warningError,
     checking: !!pendingAttempt && !pendingAttempt.result,
     confirmation: pendingAttempt?.result,
   };

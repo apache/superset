@@ -26,7 +26,11 @@ import {
 } from '@superset-ui/core';
 import fetchMock from 'fetch-mock';
 import { createWrapper, waitFor } from 'spec/helpers/testing-library';
-import { initialState, defaultQueryEditor } from 'src/SqlLab/fixtures';
+import {
+  initialState,
+  defaultQueryEditor,
+  successfulQuery,
+} from 'src/SqlLab/fixtures';
 import { DEFAULT_BOOTSTRAP_DATA } from 'src/constants';
 import { ADD_TOAST } from 'src/components/MessageToasts/actions';
 import { ToastType } from 'src/components/MessageToasts/types';
@@ -736,8 +740,24 @@ test('an inactive server check can proceed without a preparation', async () => {
   expect(executed).not.toHaveProperty('prepared_query_id');
 });
 
-test('a rejected estimate shows the engine error in Results without running', async () => {
+test('an estimate error preserves the saved tab result until the next execution', async () => {
   const h = setup();
+  h.replace(state => ({
+    ...state,
+    sqlLab: {
+      ...state.sqlLab,
+      queries: { [successfulQuery.id]: successfulQuery },
+      queryEditors: [
+        {
+          ...h.editor,
+          inLocalStorage: false,
+          tabViewId: '42',
+          latestQueryId: successfulQuery.id,
+        },
+      ],
+    },
+  }));
+  const before = h.store.getState().sqlLab;
   const errors = [
     {
       error_type: 'GENERIC_DB_ENGINE_ERROR',
@@ -754,18 +774,22 @@ test('a rejected estimate shows the engine error in Results without running', as
   const { queries, activeSouthPaneTab, unsavedQueryEditor } =
     h.store.getState().sqlLab;
   expect(activeSouthPaneTab).toBe('Results');
-  expect(queries[unsavedQueryEditor.latestQueryId!]).toMatchObject({
-    sql: h.editor.sql,
-    state: 'failed',
-    errorMessage: errors[0].message,
-    errors,
-  });
+  expect(h.result.current.warningError?.errors).toEqual(errors);
+  expect(queries).toEqual(before.queries);
+  expect(unsavedQueryEditor).toEqual(before.unsavedQueryEditor);
+  expect(h.store.getState().sqlLab.queryEditors).toEqual(before.queryEditors);
   expect(h.executions()).toHaveLength(0);
   expect(h.result.current.confirmation).toBeUndefined();
   expect(h.reducer).not.toHaveBeenCalledWith(
     expect.anything(),
     expect.objectContaining({ type: ADD_TOAST }),
   );
+  fetchMock.modifyRoute('warning-check', {
+    response: { result: { action: 'proceed' } },
+  });
+  h.start();
+  await waitFor(() => expect(h.executions()).toHaveLength(1));
+  expect(h.result.current.warningError).toBeUndefined();
 });
 
 test.each([403, 400, 500])(

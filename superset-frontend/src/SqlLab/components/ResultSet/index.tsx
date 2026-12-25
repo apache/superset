@@ -21,6 +21,7 @@ import {
   useEffect,
   useState,
   memo,
+  PropsWithChildren,
   ChangeEvent,
   MouseEvent,
   useMemo,
@@ -63,7 +64,11 @@ import {
   ISimpleColumn,
   SaveDatasetModal,
 } from 'src/SqlLab/components/SaveDatasetModal';
-import { EXPLORE_CHART_DEFAULT, SqlLabRootState } from 'src/SqlLab/types';
+import {
+  EXPLORE_CHART_DEFAULT,
+  QueryErrorDetails,
+  SqlLabRootState,
+} from 'src/SqlLab/types';
 import { mountExploreUrl } from 'src/explore/exploreUtils';
 import { postFormData } from 'src/explore/exploreUtils/formData';
 import { addDangerToast } from 'src/components/MessageToasts/actions';
@@ -148,6 +153,29 @@ const MonospaceDiv = styled.div`
   overflow-x: auto;
   white-space: pre-wrap;
 `;
+
+export function QueryErrors({
+  errors,
+  link,
+  children,
+}: PropsWithChildren<QueryErrorDetails>) {
+  return (
+    <ResultlessStyles>
+      {errors.map((error, index) => (
+        <ErrorMessageWithStackTrace
+          key={index}
+          title={t('Database error')}
+          error={error}
+          subtitle={<MonospaceDiv>{error.message}</MonospaceDiv>}
+          copyText={error.message || undefined}
+          link={link}
+          source="sqllab"
+        />
+      ))}
+      {children}
+    </ResultlessStyles>
+  );
+}
 
 const ReturnedRows = styled.div`
   font-size: ${({ theme }) => theme.fontSizeSM}px;
@@ -700,18 +728,7 @@ const ResultSet = ({
     });
 
     return (
-      <ResultlessStyles>
-        {errors.map((error, index) => (
-          <ErrorMessageWithStackTrace
-            key={index}
-            title={t('Database error')}
-            error={error}
-            subtitle={<MonospaceDiv>{error.message}</MonospaceDiv>}
-            copyText={error.message || undefined}
-            link={query.link}
-            source="sqllab"
-          />
-        ))}
+      <QueryErrors errors={errors} link={query.link}>
         {errors.some(
           error => error?.error_type === ErrorTypeEnum.FRONTEND_TIMEOUT_ERROR,
         ) ? (
@@ -725,7 +742,7 @@ const ResultSet = ({
         ) : (
           trackingUrl
         )}
-      </ResultlessStyles>
+      </QueryErrors>
     );
   }
 

@@ -291,6 +291,42 @@ def test_put_leaves_the_active_flag_to_the_activate_endpoint(
     assert refreshed.label == "renamed"
 
 
+@pytest.mark.parametrize("status", [QueryStatus.PREPARED, QueryStatus.DISCARDED])
+def test_autosave_does_not_restore_warning_attempts(
+    session: Session, mocker: MockerFixture, status: QueryStatus
+) -> None:
+    """Only a prepared attempt that actually starts can become a tab result."""
+    tab, _ = _create_tab_state_and_query(
+        session, owner_id=2, latest_query_client_id="previous"
+    )
+    attempt = _add_query(
+        session, client_id="attempt", user_id=2, sql_editor_id=str(tab.id)
+    )
+    attempt.status = status
+    session.commit()
+    mocker.patch("superset.views.sql_lab.views.get_user_id", return_value=2)
+    view = TabStateView()
+    with current_app.test_request_context(
+        method="PUT", data={"latest_query_id": '"attempt"', "label": '"renamed"'}
+    ):
+        response = TabStateView.put.__wrapped__(view, tab.id)
+    assert response.status_code == 200
+    session.expire_all()
+    assert tab.label == "renamed"
+    if status == QueryStatus.DISCARDED:
+        assert tab.latest_query_id == "previous"
+        # Older clients may already have saved the discarded attempt.
+        tab.latest_query_id = attempt.client_id
+        session.commit()
+        session.expire_all()
+    assert tab.to_dict()["latest_query"] is None
+    if status == QueryStatus.PREPARED:
+        attempt.status = QueryStatus.RUNNING
+        session.commit()
+        session.expire_all()
+        assert tab.to_dict()["latest_query"]["id"] == "attempt"
+
+
 def test_put_only_accepts_latest_query_id_owned_by_caller(
     session: Session, mocker
 ) -> None:

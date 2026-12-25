@@ -28,7 +28,7 @@ import { removeTables, setActiveSouthPaneTab } from 'src/SqlLab/actions/sqlLab';
 
 import { Flex, Label } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
-import { SqlLabRootState } from 'src/SqlLab/types';
+import { QueryErrorDetails, SqlLabRootState } from 'src/SqlLab/types';
 import { ViewLocations } from 'src/core/viewLocations';
 import PanelToolbar from 'src/components/PanelToolbar';
 import { useViews } from 'src/core';
@@ -51,6 +51,7 @@ import TablePreview from '../TablePreview';
 */
 export interface SouthPaneProps {
   queryEditorId: string;
+  warningError?: QueryErrorDetails;
   latestQueryId?: string;
   displayLimit: number;
   defaultQueryLimit: number;
@@ -99,6 +100,7 @@ const StyledPane = styled.div`
 
 const SouthPane = ({
   queryEditorId,
+  warningError,
   latestQueryId,
   displayLimit,
   defaultQueryLimit,
@@ -170,6 +172,7 @@ const SouthPane = ({
       label: t('Results'),
       children: (
         <Results
+          warningError={warningError}
           latestQueryId={latestQueryId}
           displayLimit={displayLimit}
           defaultQueryLimit={defaultQueryLimit}

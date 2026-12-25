@@ -328,10 +328,11 @@ const SqlEditor: FC<Props> = ({
 
   const SqlFormExtension = extensionsRegistry.get('sqleditor.extension.form');
 
-  const successful = latestQuery?.state === QueryState.Success;
-  const resultColumns = latestQuery?.results?.columns || [];
-
   const queryRun = useQueryCostWarning(queryEditor, defaultQueryLimit);
+  const resultQuery = queryRun.warningError ? undefined : latestQuery;
+  const successful = resultQuery?.state === QueryState.Success;
+  const resultColumns = resultQuery?.results?.columns || [];
+
   const isHistoryRerun = queryEditor.autorunSource === 'history';
   const startQuery = useCallback(
     (
@@ -1072,6 +1073,7 @@ const SqlEditor: FC<Props> = ({
       </Splitter.Panel>
       <Splitter.Panel className="queryPane">
         <SouthPane
+          warningError={queryRun.warningError}
           queryEditorId={queryEditor.id}
           latestQueryId={latestQuery?.id}
           displayLimit={displayLimit}
