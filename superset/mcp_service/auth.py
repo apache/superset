@@ -389,6 +389,14 @@ def manual_class_permissions(*class_names: str) -> Callable[[F], F]:
     return decorate
 
 
+def user_can_read(class_permission_name: str) -> bool:
+    """Whether RBAC and the token scopes let the caller read an asset class."""
+    rbac_allows = not current_app.config.get(
+        "MCP_RBAC_ENABLED", True
+    ) or security_manager.can_access("can_read", class_permission_name)
+    return rbac_allows and _token_scope_allows("read", class_permission_name)
+
+
 def _tool_scope_allows(
     func: Callable[..., Any], method_name: str, class_name: str | None = None
 ) -> bool:

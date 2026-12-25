@@ -39,6 +39,7 @@ from superset.exceptions import (
 from superset.explore.permalink.types import ExplorePermalinkValue
 from superset.extensions import event_logger
 from superset.mcp_service.chart.chart_helpers import (
+    attach_accessible_dashboards,
     build_applied_dashboard_filters,
     ChartNotOnDashboardError,
     get_cached_form_data,
@@ -537,6 +538,12 @@ async def get_chart_info(  # noqa: C901
     lists native filters (with column, operator, and value) that are in scope
     for this chart on that dashboard.
 
+    The dashboards field lists the dashboards that contain the saved chart and
+    that the current user can access. Check it before editing a chart: the
+    change shows on all of them, and possibly on others the user cannot access.
+    A missing field may mean the user cannot read dashboards, not that there are
+    none.
+
     Returns chart details including name, type, and URL.
     """
     from superset.daos.chart import ChartDAO
@@ -642,6 +649,10 @@ async def get_chart_info(  # noqa: C901
             error = await _attach_dashboard_filters(result, request.dashboard_id, ctx)
             if error is not None:
                 return error
+
+        if "dashboards" in request.select_columns:
+            with event_logger.log_context(action="mcp.get_chart_info.dashboards"):
+                attach_accessible_dashboards([result])
 
         if request.extra_form_data:
             _attach_active_filters(result, request.extra_form_data)

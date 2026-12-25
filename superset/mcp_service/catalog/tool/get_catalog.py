@@ -52,9 +52,9 @@ from superset_core.mcp.decorators import tool, ToolAnnotations
 
 from superset.extensions import event_logger
 from superset.mcp_service.auth import (
-    _token_scope_allows,
     manual_class_permissions,
     MCPPermissionDeniedError,
+    user_can_read,
 )
 from superset.mcp_service.catalog.schemas import (
     CATALOG_MAX_DESCRIPTION_LENGTH,
@@ -248,14 +248,9 @@ def decode_cursor(
 
 def _check_class_permission(spec: _AssetSpec, asset_type: str) -> None:
     """Apply the same class-level RBAC as the matching list tool."""
-    from flask import current_app, g
+    from flask import g
 
-    from superset import security_manager
-
-    rbac_allows = not current_app.config.get(
-        "MCP_RBAC_ENABLED", True
-    ) or security_manager.can_access("can_read", spec.class_permission)
-    if rbac_allows and _token_scope_allows("read", spec.class_permission):
+    if user_can_read(spec.class_permission):
         return
     user_str = getattr(getattr(g, "user", None), "username", None)
     logger.warning(

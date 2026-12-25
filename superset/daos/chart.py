@@ -22,6 +22,7 @@ from typing import Dict, List
 
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from sqlalchemy import or_, select
+from sqlalchemy.engine import Row
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Query
 
@@ -129,6 +130,38 @@ class ChartDAO(BaseDAO[Slice]):
         if not chart:
             raise ChartNotFoundError()
         return chart
+
+    @staticmethod
+    def get_accessible_dashboards(chart_ids: list[int]) -> dict[int, list[Row]]:
+        """
+        Return the dashboards that contain each chart and that the current user
+        can access, ordered by dashboard id.
+
+        One query covers all charts, and only the columns needed to link to a
+        dashboard are read. Charts without an accessible dashboard have no entry.
+        """
+        from superset.dashboards.filters import DashboardAccessFilter
+        from superset.models.dashboard import Dashboard, dashboard_slices
+
+        if not chart_ids:
+            return {}
+        query = (
+            db.session.query(
+                dashboard_slices.c.slice_id,
+                Dashboard.id,
+                Dashboard.dashboard_title,
+                Dashboard.slug,
+            )
+            .join(Dashboard, Dashboard.id == dashboard_slices.c.dashboard_id)
+            .filter(dashboard_slices.c.slice_id.in_(chart_ids))
+        )
+        query = DashboardAccessFilter("id", SQLAInterface(Dashboard, db.session)).apply(
+            query, None
+        )
+        dashboards: dict[int, list[Row]] = {}
+        for row in query.order_by(Dashboard.id):
+            dashboards.setdefault(row.slice_id, []).append(row)
+        return dashboards
 
     @staticmethod
     def favorited_ids(charts: list[Slice]) -> list[FavStar]:
