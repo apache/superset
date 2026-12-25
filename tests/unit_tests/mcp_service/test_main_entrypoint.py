@@ -26,14 +26,16 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 
-def test_main_installs_auth_provider_for_network_transport(
+@pytest.mark.parametrize("transport", ["streamable-http", "http", "sse"])
+def test_main_installs_auth_and_trailing_slash_middleware(
+    transport: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The non-stdio branch must call _create_auth_provider and pass its
-    result into init_fastmcp_server, mirroring run_server()."""
-    monkeypatch.setenv("FASTMCP_TRANSPORT", "sse")
+    """Every network transport must install auth and normalize paths before routing."""
+    monkeypatch.setenv("FASTMCP_TRANSPORT", transport)
 
     from superset.mcp_service import __main__ as main_module
+    from superset.mcp_service.jwt_verifier import TrailingSlashMiddleware
 
     flask_app = MagicMock()
     auth_provider = object()
@@ -58,7 +60,10 @@ def test_main_installs_auth_provider_for_network_transport(
 
     mock_create_auth_provider.assert_called_once_with(flask_app)
     mock_init.assert_called_once_with(auth=auth_provider)
-    mock_run.assert_called_once_with(transport="sse")
+    mock_run.assert_called_once()
+    kwargs = mock_run.call_args.kwargs
+    assert kwargs["transport"] == transport
+    assert kwargs["middleware"][0].cls is TrailingSlashMiddleware
 
 
 def test_main_propagates_auth_config_error_for_network_transport(
