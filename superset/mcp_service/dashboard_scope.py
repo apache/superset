@@ -792,13 +792,16 @@ def intersect_time_ranges(
     scope_range: str,
     model_range: str | None,
     normalize_bound: Callable[[datetime], datetime] = normalize_time_bound,
+    now: datetime | None = None,
 ) -> str:
     """The window both ranges allow, as a time range string.
 
     The scope's own string is kept when the model adds nothing, so relative
     ranges keep their exact dataset semantics (grain alignment, timezone).
     normalize_bound must match the destination dataset's SQL interpretation;
-    without dataset settings, naive timestamps are treated as UTC.
+    without dataset settings, naive timestamps are treated as UTC. Relative
+    ranges resolve on ``now``, the destination dataset's clock when it has a
+    timezone, as its own queries do.
     """
     from superset.common.utils.time_range_utils import (
         get_since_until_from_time_range,
@@ -808,10 +811,10 @@ def intersect_time_ranges(
         return scope_range
     try:
         scope_since, scope_until = get_since_until_from_time_range(
-            time_range=scope_range
+            time_range=scope_range, now=now
         )
         model_since, model_until = get_since_until_from_time_range(
-            time_range=model_range
+            time_range=model_range, now=now
         )
     except ValueError as ex:
         raise MCPDashboardScopeError(
@@ -1037,6 +1040,7 @@ def scoped_dataset_query(
     time_range: str | None,
     time_column: str | None,
     normalize_bound: Callable[[datetime], datetime] = normalize_time_bound,
+    now: datetime | None = None,
 ) -> tuple[list[dict[str, Any]], str | None, str | None]:
     """AND the dashboard constraints into a name-based dataset query.
 
@@ -1080,7 +1084,7 @@ def scoped_dataset_query(
                 "the dashboard time range.",
             )
         time_range = intersect_time_ranges(
-            constraints.time_range, time_range, normalize_bound
+            constraints.time_range, time_range, normalize_bound, now
         )
         time_column = scope_column
 
@@ -1160,6 +1164,8 @@ def _rewrite_dataset_request(
     dataset: Any,
     make_filter: Callable[[dict[str, Any]], Any],
 ) -> Any:
+    from superset.common.utils.time_range_utils import get_dataset_now
+
     time_col = next(
         (col for col in dataset.columns if col.column_name == constraints.time_column),
         None,
@@ -1185,6 +1191,7 @@ def _rewrite_dataset_request(
         time_range=_field(request, "time_range"),
         time_column=original_time_column,
         normalize_bound=normalize_bound,
+        now=get_dataset_now(dataset),
     )
     if (
         _field(request, "time_grain")
@@ -1361,6 +1368,7 @@ SCOPE_NEUTRAL_TOOLS = frozenset(
         # query as the viewer when rendered; these tools return no rows.
         "apply_canvas_draft_ops",
         "commit_canvas_draft",
+        "convert_dashboard_to_canvas",
         "create_canvas",
         "create_canvas_draft",
         "delete_canvas_draft",

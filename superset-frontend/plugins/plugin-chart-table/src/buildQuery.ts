@@ -27,6 +27,7 @@ import {
   QueryObject,
   buildQueryContext,
   ensureIsArray,
+  getColumnLabel,
   getMetricLabel,
   isPhysicalColumn,
   removeDuplicates,
@@ -267,8 +268,21 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
     // getting sort by in case of server pagination from own state
     let sortByFromOwnState: QueryFormOrderBy[] | undefined;
     if (Array.isArray(ownState?.sortBy) && ownState?.sortBy.length > 0) {
-      const sortByItem = ownState?.sortBy[0];
-      sortByFromOwnState = [[sortByItem?.key, !sortByItem?.desc]];
+      const [{ key, desc }] = ownState.sortBy;
+      const metricLabels = ensureIsArray(metrics).map(getMetricLabel);
+      const label =
+        [
+          ...columns,
+          ...ensureIsArray(formData.extra_form_data?.interactive_groupby),
+        ]
+          .map(getColumnLabel)
+          .find(column => column === key) ??
+        metricLabels.find(metric => metric === key) ??
+        metricLabels.find(metric => `%${metric}` === key);
+      // the chart may no longer have the column
+      if (label) {
+        sortByFromOwnState = [[label, !desc]];
+      }
     }
 
     const requestedOrderby =

@@ -30,7 +30,10 @@ from typing import Any, Callable, cast, TYPE_CHECKING
 
 from marshmallow import ValidationError
 
-from superset.common.utils.time_range_utils import get_since_until_from_time_range
+from superset.common.utils.time_range_utils import (
+    get_dataset_now,
+    get_since_until_from_time_range,
+)
 from superset.constants import NO_TIME_RANGE
 from superset.extensions import feature_flag_manager
 from superset.time_range_limits.adjustments import (
@@ -207,9 +210,11 @@ def _failure_fields(failure: DateRangeFailure) -> dict[str, Any]:
     }
 
 
-def _resolve(value: str) -> tuple[datetime | None, datetime | None] | None:
+def _resolve(
+    value: str, now: datetime | None = None
+) -> tuple[datetime | None, datetime | None] | None:
     try:
-        since, until = get_since_until_from_time_range(time_range=value)
+        since, until = get_since_until_from_time_range(time_range=value, now=now)
         return naive_bound(since), naive_bound(until)
     except (ValueError, OverflowError, ValidationError):
         return None
@@ -262,7 +267,11 @@ def _check_chart(
     time_filter = (
         dashboard_time_filter(dashboard, chart) if dashboard is not None else None
     )
-    covered = _resolve(time_filter.value) if time_filter is not None else None
+    covered = (
+        _resolve(time_filter.value, get_dataset_now(chart.resolved_datasource))
+        if time_filter is not None
+        else None
+    )
     try:
         found = _first_failure(
             ranges,
@@ -279,7 +288,11 @@ def _check_chart(
     result["charts"].append(
         {
             **_chart_entry(chart),
-            "range": chart_range_label(chart, (since, until)),
+            "range": chart_range_label(
+                chart,
+                (since, until),
+                get_dataset_now(chart.resolved_datasource),
+            ),
             "time_offset": offset,
             **_failure_fields(failure),
         }
@@ -621,7 +634,8 @@ def dashboard_save_check(
     The charts of ``dashboard`` (or only ``charts``, when given) and its Time
     Range filter defaults that the ``proposed`` dashboard policy would refuse,
     with the stored global and dataset ``levels``, judged as the query check
-    judges them at ``now``.
+    judges them at ``now``, or on the clock of a chart's dataset when it has a
+    timezone.
 
     A chart in scope of a time range filter with a default isn't listed for the
     range that default gives it: the filter's own line covers it. A chart whose
@@ -666,7 +680,7 @@ def dashboard_save_check(
                 ("dataset", dataset_limits),
                 ("dashboard", proposed),
             ],
-            now,
+            get_dataset_now(datasource) or now,
         )
         if limits is not None:
             _check_chart(chart, limits, result, dashboard)
@@ -704,7 +718,8 @@ def dataset_save_check(
     """
     The charts on ``dataset`` the user may list that the ``proposed`` dataset
     policy would refuse, with the stored global level, judged as the query check
-    judges them at ``now`` outside any dashboard. Only the first
+    judges them at ``now``, or on the dataset's clock when it has a timezone,
+    outside any dashboard. Only the first
     ``DATASET_SAVE_CHECK_MAX_CHARTS`` charts are checked; ``truncated`` says the dataset
     has more. A dataset with no temporal column has nothing to check.
     """
@@ -712,7 +727,8 @@ def dataset_save_check(
     if not has_temporal_column(dataset):
         return {**result, "truncated": False}
     limits = resolve_time_range_limits(
-        [("global", levels.global_limits), ("dataset", proposed)], now
+        [("global", levels.global_limits), ("dataset", proposed)],
+        get_dataset_now(dataset) or now,
     )
     if limits is None:
         return {**result, "truncated": False}

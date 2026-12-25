@@ -621,38 +621,43 @@ class ExportExampleCommand(BaseCommand):
         self._dashboard_id = dashboard_id
         self._export_data = export_data
         self._sample_rows = sample_rows
-        self._dashboard: Dashboard | None = None
 
-    def validate(self) -> None:
-        self._dashboard = DashboardDAO.find_by_id(self._dashboard_id)
-        if not self._dashboard:
+    def validate(self) -> Dashboard:  # type: ignore[override]
+        return self._validated_dashboard()
+
+    def _validated_dashboard(self) -> Dashboard:
+        """Load the dashboard and refuse an example export it cannot represent."""
+        dashboard = DashboardDAO.find_by_id(self._dashboard_id)
+        if not dashboard:
             raise DashboardNotFoundError()
 
         chart: Slice
-        for chart in self._dashboard.slices:
+        for chart in dashboard.slices:
             if chart.datasource_type == "semantic_view":
                 raise ExportExampleSemanticViewError()
 
         metadata: dict[str, Any]
         try:
-            metadata = json.loads(self._dashboard.json_metadata or "{}")
+            metadata = json.loads(dashboard.json_metadata or "{}")
         except ValueError:
             # Match export_dashboard_yaml's handling of invalid JSON metadata.
-            return
+            return dashboard
         native_filter: dict[str, Any]
         target: dict[str, Any]
         for native_filter in metadata.get("native_filter_configuration") or []:
             for target in native_filter.get("targets") or []:
                 if target.get("datasourceType") == "semantic_view":
                     raise ExportExampleSemanticViewError()
+        return dashboard
 
     def run(self) -> Iterator[tuple[str, Callable[[], bytes]]]:  # noqa: C901
         """Yield (filename, content_generator) tuples for ZIP packaging.
 
         Content generators return bytes (either YAML encoded or raw Parquet).
         """
-        self.validate()
-        assert self._dashboard is not None
+        dashboard = self.validate()
+        if dashboard is None:
+            dashboard = self._validated_dashboard()
 
         # Determine which member datasets the requester is entitled to, using
         # the same per-dataset access check (``raise_for_access``) that #40976
@@ -663,7 +668,7 @@ class ExportExampleCommand(BaseCommand):
         dataset_access: dict[int, bool] = {}
         charts: list[Slice] = []
         excluded_chart_ids: set[int] = set()
-        for chart in self._dashboard.slices:
+        for chart in dashboard.slices:
             datasource = chart.datasource
             if datasource is not None and datasource.id not in dataset_access:
                 try:
@@ -786,9 +791,7 @@ class ExportExampleCommand(BaseCommand):
 
                 # Export data only for datasets that need it
                 if self._export_data and needs_data:
-                    data = export_dataset_data(
-                        dataset, self._sample_rows, self._dashboard
-                    )
+                    data = export_dataset_data(dataset, self._sample_rows, dashboard)
                     if data:
                         yield (
                             f"data/{data_file}",
@@ -811,7 +814,7 @@ class ExportExampleCommand(BaseCommand):
             yield ("dataset.yaml", _make_yaml_generator(dataset_config))
 
             if self._export_data and needs_data:
-                data = export_dataset_data(dataset, self._sample_rows, self._dashboard)
+                data = export_dataset_data(dataset, self._sample_rows, dashboard)
                 if data:
                     yield ("data.parquet", _make_bytes_generator(data))
 
@@ -824,7 +827,7 @@ class ExportExampleCommand(BaseCommand):
 
         # Export dashboard
         dashboard_config = export_dashboard_yaml(
-            self._dashboard,
+            dashboard,
             chart_id_to_uuid,
             dataset_id_to_uuid,
             excluded_chart_ids=excluded_chart_ids,

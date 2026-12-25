@@ -890,6 +890,26 @@ def test_column_values_refuse_an_empty_window(
     values.assert_not_called()
 
 
+@with_flag_on
+def test_column_values_window_is_on_the_dataset_clock(
+    mocker: MockerFixture, client: Any, full_api_access: None
+) -> None:
+    """At 00:30 UTC on July 2 a Chicago dataset's day is still July 1."""
+    set_global(mocker, policy(1))
+    dataset = make_dataset()
+    dataset.extra = json.dumps({"timezone": "America/Chicago"})
+
+    with freeze_time("2026-07-02 00:30:00"):
+        response, values = column_values(mocker, client, dataset)
+
+    assert response.status_code == 200
+    assert values.call_args.kwargs["time_window"] == (
+        "ds",
+        datetime(2026, 7, 1),
+        datetime(2026, 7, 2),
+    )
+
+
 @freeze_time(NOW)
 @with_flag_on
 def test_column_values_window_moves_in_steps(

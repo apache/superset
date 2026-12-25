@@ -17,7 +17,9 @@
  * under the License.
  */
 
-import { commands } from './index';
+// eslint-disable-next-line no-restricted-imports
+import { act, renderHook } from '@testing-library/react';
+import { commands, useCommands } from './index';
 
 const held: { dispose: () => void }[] = [];
 
@@ -53,4 +55,21 @@ test('disposing removes the command', () => {
   d.dispose();
 
   expect(commands.getCommand('acme.two')).toBeUndefined();
+});
+
+test('useCommands re-renders as commands are registered and disposed', () => {
+  const { result } = renderHook(() => useCommands());
+  expect(result.current.map(c => c.id)).not.toContain('acme.late');
+
+  let late: { dispose: () => void } | undefined;
+  act(() => {
+    late = commands.registerCommand(
+      { id: 'acme.late', title: 'Late', description: '' },
+      () => undefined,
+    );
+  });
+  expect(result.current.map(c => c.id)).toContain('acme.late');
+
+  act(() => late?.dispose());
+  expect(result.current.map(c => c.id)).not.toContain('acme.late');
 });

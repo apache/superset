@@ -235,6 +235,8 @@ class OcientEngineSpec(BaseEngineSpec):
     # They are then removed, either upon cancellation or query completion
     query_id_mapping: dict[str, str] = {}
     query_id_mapping_lock = threading.Lock()
+    # The mapping above is keyed by the ``Query`` row's id.
+    cancel_requires_query_row = True
 
     metadata = {
         "description": "Ocient is a hyperscale data analytics database.",

@@ -45,7 +45,7 @@ from typing import (
     TypedDict,
     Union,
 )
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 import dateutil.parser
 import humanize
@@ -99,6 +99,7 @@ from superset.common.grouping_sets import (
 )
 from superset.common.utils import dataframe_utils
 from superset.common.utils.time_range_utils import (
+    get_dataset_now,
     get_offset_custom_or_inherit,
     get_since_until_from_query_object,
     get_since_until_from_temporal_filter,
@@ -211,6 +212,7 @@ from superset.utils.date_parser import (
 )
 from superset.utils.dates import (
     datetime_to_epoch,
+    get_zone,
     is_date_only_format,
     is_iso_python_date_format,
     normalize_time_bound,
@@ -2513,13 +2515,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         Whether the dataset timezone resolves. ``normalize_dttm_col`` applies the
         Hours offset instead when it does not, so filters must invert it too.
         """
-        if not (dataset_timezone := self.get_dataset_timezone()):
-            return False
-        try:
-            ZoneInfo(dataset_timezone)
-        except (ZoneInfoNotFoundError, ValueError):
-            return False
-        return True
+        return get_zone(self.get_dataset_timezone()) is not None
 
     def get_fetch_values_predicate(
         self,
@@ -3794,6 +3790,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                                 time_range=time_range,
                                 column=str(flt.get("col")),
                                 time_shift=offset,
+                                now=get_dataset_now(self),
                             )
                             flt["val"] = f"{new_outer_from_dttm} : {new_outer_to_dttm}"
                 else:
@@ -7159,9 +7156,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         """
         tz = None
         if dataset_timezone := self.get_dataset_timezone():
-            try:
-                tz = ZoneInfo(dataset_timezone)
-            except (ZoneInfoNotFoundError, TypeError):
+            if (tz := get_zone(dataset_timezone)) is None:
                 logger.warning(
                     "Invalid timezone %r in dataset extra; falling back to Hour "
                     "Offset if configured",
@@ -8903,6 +8898,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             time_range_normalizer=get_time_range_normalizer(
                                 self, col_obj.column_name
                             ),
+                            now=get_dataset_now(self),
                         )
                         _temporal_filter = self.get_time_filter(
                             time_col=col_obj,
