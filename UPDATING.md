@@ -96,7 +96,9 @@ assists people when migrating to a new version.
   `None` to turn it off. A deployment that replaces
   `EXTENSIONS_EPHEMERAL_STORAGE` without that entry gets the default of 1000. A
   backend remove of a key, or an overwrite while it is still stored, frees its
-  slot. To reset an extension's count, delete the cache entry
+  slot unless the cache reports failure. If the index lock stays busy, a
+  backend overwrite still succeeds but its slot stays counted until its TTL.
+  To reset an extension's count, delete the cache entry
   `superset-ext:<extension id>:rest-shared-index` from the ephemeral cache, or
   set the limit to `None` (the next REST write to a new or REST-created shared
   key drops it). Hitting the limit logs a warning naming the extension, at most
