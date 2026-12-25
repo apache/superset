@@ -2163,7 +2163,8 @@ On a cache hit, these bounds reflect the current request, not necessarily the
 original cached execution. A cached result can outlive a relative-range rollover;
 check `cache_status.cache_hit` before describing the bounds as execution dates.
 
-Relative expressions use Superset's server clock and configured
+Relative expressions use the dataset's timezone clock when the dataset has a
+timezone, and Superset's server clock otherwise, with the configured
 `DEFAULT_RELATIVE_START_TIME` / `DEFAULT_RELATIVE_END_TIME` (both default to
 `today`, meaning midnight). Valid explicit dates are used as supplied; the server
 cannot determine whether a model intended a different year.

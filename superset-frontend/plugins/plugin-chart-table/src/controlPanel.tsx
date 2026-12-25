@@ -48,7 +48,7 @@ import {
   ConditionalFormattingConfig,
   ObjectFormattingEnum,
   ColorSchemeEnum,
-  semanticViewOrderByChoices,
+  semanticViewOrderByProps,
 } from '@superset-ui/chart-controls';
 import { t } from '@apache-superset/core/translation';
 import {
@@ -432,22 +432,7 @@ const config: ControlPanelConfig = {
               default: [],
               mapStateToProps: ({ datasource, controls }) => {
                 if (datasource?.type === DatasourceType.SemanticView) {
-                  // A viz switch first builds these controls against the
-                  // previous chart's controls, whose Columns are missing or
-                  // differ. Leave the choices unset there so the saved
-                  // Ordering is checked only against this chart's Columns.
-                  if (
-                    !controls?.all_columns ||
-                    (controls.viz_type &&
-                      controls.viz_type.value !== VizType.Table)
-                  ) {
-                    return {};
-                  }
-                  return {
-                    choices: semanticViewOrderByChoices(
-                      controls?.all_columns?.value,
-                    ),
-                  };
+                  return semanticViewOrderByProps(controls, VizType.Table);
                 }
                 return {
                   choices: datasource?.hasOwnProperty('order_by_choices')
