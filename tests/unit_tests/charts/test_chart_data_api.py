@@ -1988,7 +1988,7 @@ def test_returns_503_on_metadata_db_timeout_taking_the_task_lock(
 
     submit = _submit_task_taking_the_lock(coordination_backend=False)
     with patch(
-        "superset.commands.distributed_lock.acquire.KeyValueDAO.delete_expired_entries",
+        "superset.commands.distributed_lock.acquire.KeyValueDAO.create_entry",
         side_effect=_metadata_db_timeout(),
     ):
         with pytest.raises(AcquireDistributedLockFailedException):
