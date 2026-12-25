@@ -1435,6 +1435,17 @@ class BaseTemplateProcessor:
             # template's doing; any other ``SyntaxError`` in generated code is
             # the engine's.
             if isinstance(ex, SyntaxError) and not str(ex.msg).startswith("too many"):
+                logger.error(
+                    "Jinja2 template server error",
+                    extra={
+                        "error_message": str(ex),
+                        "template_snippet": sql[:200] if sql else None,
+                        "template_length": len(sql) if sql else 0,
+                        "error_type": "SERVER_TEMPLATE_ERROR",
+                        "exception_type": type(ex).__name__,
+                    },
+                    exc_info=True,
+                )
                 raise SupersetTemplateEngineException(
                     f"Internal Jinja2 template error ({type(ex).__name__}): {ex}"
                 ) from ex

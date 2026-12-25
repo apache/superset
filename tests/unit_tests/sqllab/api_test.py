@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import codecs
+import logging
 import re
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -774,6 +775,34 @@ def test_execute_answers_a_missing_dataset_with_400(
     sql_json_executor.execute.assert_not_called()
 
 
+def test_execute_answers_an_ambiguous_dataset_name_with_400(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    ``get_dataset_id()`` given a name that more than one dataset has is a 400
+    that carries the macro's message, like a name no dataset has. Nothing runs.
+    """
+    from sqlalchemy.orm.exc import MultipleResultsFound
+
+    mocker.patch(
+        "superset.daos.dataset.DatasetDAO.get_table_by_catalog_schema_and_name",
+        side_effect=MultipleResultsFound(),
+    )
+
+    response, sql_json_executor = _post_execute_with_template(
+        mocker, client, "SELECT {{ get_dataset_id('orders') }}"
+    )
+
+    assert response.status_code == 400
+    error = response.json["errors"][0]
+    assert error["error_type"] == SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR
+    assert "Multiple datasets named 'orders' match the criteria" in error["message"]
+    assert "double braces" not in error["message"]
+    sql_json_executor.execute.assert_not_called()
+
+
 DEEPLY_NESTED_TEMPLATES = {
     # Too deep for the template parser (``RecursionError``), first in the scan
     # for partition macros and then in the compile step.
@@ -812,25 +841,39 @@ def test_execute_keeps_another_syntax_error_in_generated_code_at_500(
     mocker: MockerFixture,
     client: Any,
     full_api_access: None,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """
     Only Python's nesting limits are the template's doing. Any other
-    ``SyntaxError`` in the code generated from a template is the engine's.
+    ``SyntaxError`` in the code generated from a template is the engine's, and
+    it is logged as a server error with its traceback.
     """
     mocker.patch(
         "jinja2.Environment.from_string",
         side_effect=SyntaxError("invalid syntax"),
     )
 
-    response, sql_json_executor = _post_execute_with_template(
-        mocker, client, "SELECT 1"
-    )
+    with caplog.at_level(logging.WARNING, logger="superset.jinja_context"):
+        response, sql_json_executor = _post_execute_with_template(
+            mocker, client, "SELECT 1"
+        )
 
     assert response.status_code == 500
     assert response.json["errors"][0]["message"].startswith(
         "Internal Jinja2 template error (SyntaxError)"
     )
     sql_json_executor.execute.assert_not_called()
+    records = [
+        record for record in caplog.records if record.name == "superset.jinja_context"
+    ]
+    assert len(records) == 1
+    record = records[0]
+    assert record.levelno == logging.ERROR
+    assert record.getMessage() == "Jinja2 template server error"
+    assert record.error_type == "SERVER_TEMPLATE_ERROR"
+    assert record.exception_type == "SyntaxError"
+    assert record.exc_info is not None
+    assert record.exc_info[0] is SyntaxError
 
 
 def _post_execute_checked_by_the_real_validator(

@@ -25,7 +25,10 @@ from jinja2 import TemplateError
 from jinja2.meta import find_undeclared_variables
 
 from superset import is_feature_enabled
-from superset.commands.dataset.exceptions import DatasetNotFoundError
+from superset.commands.dataset.exceptions import (
+    DatasetInvalidError,
+    DatasetNotFoundError,
+)
 from superset.commands.sql_lab.execute import SqlQueryRender
 from superset.errors import SupersetErrorType
 from superset.exceptions import (
@@ -81,10 +84,11 @@ class SqlQueryRenderImpl(SqlQueryRender):
             return rendered_query
         except TemplateError as ex:
             self._raise_template_exception(ex, execution_context)
-        except DatasetNotFoundError as ex:
+        except (DatasetNotFoundError, DatasetInvalidError) as ex:
             # A ``dataset`` or ``metric`` macro given the id of a dataset that
-            # does not exist: the query's problem, like the template errors
-            # below, and answered the same way.
+            # does not exist, or ``get_dataset_id`` given a name that no
+            # dataset or more than one dataset has: the query's problem, like
+            # the template errors below, and answered the same way.
             self._raise_template_exception(
                 ex, execution_context, reason_message=ex.message
             )
