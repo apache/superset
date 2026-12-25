@@ -22,21 +22,13 @@ import path from 'path';
 import { collectVizTypeImages } from './vizTypeImages';
 
 const FRONTEND_ROOT = path.resolve(__dirname, '..', '..', '..');
-const ROSE = 'plugins/plugin-chart-echarts/src/Rose/images';
 
 const images = collectVizTypeImages(FRONTEND_ROOT);
 
-test('reads a plugin thumbnail and gallery from its metadata', () => {
-  expect(images.get('rose')).toEqual({
-    vizType: 'rose',
-    pluginFile: 'plugins/plugin-chart-echarts/src/Rose/index.ts',
-    thumbnail: `${ROSE}/thumbnail.png`,
-    thumbnailDark: `${ROSE}/thumbnail-dark.png`,
-    gallery: [
-      { url: `${ROSE}/example1.jpg`, urlDark: `${ROSE}/example1-dark.jpg` },
-      { url: `${ROSE}/example2.jpg`, urlDark: `${ROSE}/example2-dark.jpg` },
-    ],
-  });
+test('finds a plugin registered directly in the main preset', () => {
+  expect(images.get('rose')?.thumbnail).toBe(
+    'plugins/plugin-chart-echarts/src/Rose/images/thumbnail.png',
+  );
 });
 
 test('follows nested presets and relative plugin imports', () => {
@@ -68,7 +60,7 @@ test('every image it finds exists on disk', () => {
   expect(images.size).toBeGreaterThan(50);
 });
 
-test('resolves images imported through a tsconfig alias', () => {
+test('reads the thumbnails and gallery, resolving relative and aliased imports', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'viz-type-images-'));
   const write = (file: string, content: string) => {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
@@ -91,25 +83,43 @@ test('resolves images imported through a tsconfig alias', () => {
       'src/visualizations/Foo/index.ts',
       [
         "import thumbnail from 'src/visualizations/Foo/images/thumbnail.png';",
-        "import example from './images/example.png';",
+        "import thumbnailDark from './images/thumbnail-dark.png';",
+        "import example1 from './images/example1.jpg';",
+        "import example1Dark from './images/example1-dark.jpg';",
+        "import example2 from './images/example2.jpg';",
         "import notAnImage from 'some-package';",
         'export default class FooPlugin {',
         '  metadata = {',
         '    thumbnail,',
-        '    thumbnailDark: notAnImage,',
-        '    exampleGallery: [{ url: example }],',
+        '    thumbnailDark,',
+        '    exampleGallery: [',
+        '      { url: example1, urlDark: example1Dark },',
+        '      { url: example2, urlDark: notAnImage },',
+        '    ],',
         '  };',
         '}',
       ].join('\n'),
     );
-    write('src/visualizations/Foo/images/thumbnail.png', '');
-    write('src/visualizations/Foo/images/example.png', '');
+    [
+      'thumbnail.png',
+      'thumbnail-dark.png',
+      'example1.jpg',
+      'example1-dark.jpg',
+      'example2.jpg',
+    ].forEach(file => write(`src/visualizations/Foo/images/${file}`, ''));
 
     expect(collectVizTypeImages(root).get('foo')).toEqual({
       vizType: 'foo',
       pluginFile: 'src/visualizations/Foo/index.ts',
       thumbnail: 'src/visualizations/Foo/images/thumbnail.png',
-      gallery: [{ url: 'src/visualizations/Foo/images/example.png' }],
+      thumbnailDark: 'src/visualizations/Foo/images/thumbnail-dark.png',
+      gallery: [
+        {
+          url: 'src/visualizations/Foo/images/example1.jpg',
+          urlDark: 'src/visualizations/Foo/images/example1-dark.jpg',
+        },
+        { url: 'src/visualizations/Foo/images/example2.jpg' },
+      ],
     });
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

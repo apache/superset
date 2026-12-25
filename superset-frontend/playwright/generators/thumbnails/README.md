@@ -27,7 +27,8 @@ generator, not a test. CI never runs it, and it skips itself unless
 
 ## What it does
 
-1. Lists every chart on every dashboard through the API, grouped by viz type.
+1. Lists the charts on every dashboard through the API, grouped by viz type.
+   Only charts whose dataset is in the examples database count.
 2. Reads where each viz type's images live from the plugin source
    (`vizTypeImages.ts`): it follows `MainPreset` to each plugin class and reads
    the `thumbnail`, `thumbnailDark` and `exampleGallery` entries of its
@@ -38,13 +39,14 @@ generator, not a test. CI never runs it, and it skips itself unless
    800×460 gallery slot. Images keep their file type: `.png` paths get a PNG,
    `.jpg` paths a JPEG.
 4. Dark images are rendered with `prefers-color-scheme: dark` and written only
-   where the plugin declares a dark variant. If the dark render comes out
-   identical to the light one (the theme isn't following the system scheme),
-   the dark file is left alone.
+   where the plugin declares a dark variant. If the theme doesn't go dark with
+   the system scheme, the run says so once and writes no dark files. A chart
+   whose dark render is identical to its light one keeps its dark file.
 
-At the end it lists viz types with no example chart on any dashboard and
-gallery slots it left alone for lack of another distinct chart. Add example
-charts (`superset/examples/`) to fill those.
+At the end it lists viz types with no example chart on any dashboard, gallery
+slots it left alone for lack of another distinct chart, and images that show the
+"No results" state. Add example charts (`superset/examples/`) to fill the first
+two. The run fails if a chart or a dashboard's chart list couldn't be loaded.
 
 ## Running it
 
@@ -67,13 +69,16 @@ PREFERRED_SLICES="pie=Product Line Donut;rose=Population Nightingale Rose" \
 Log in details come from `PLAYWRIGHT_ADMIN_USERNAME` / `PLAYWRIGHT_ADMIN_PASSWORD`
 (default `admin` / `general`), as for the other Playwright suites.
 
-Dark captures need the instance to follow the system color scheme, for example
-with `THEME_DARK` set in `superset_config.py`.
+Dark captures need the instance to follow the system color scheme: `THEME_DARK`
+is not `None` and `THEME_DEFAULT_MODE` is `"system"` (both are the defaults).
+
+A chart you made yourself over an example dataset is still picked up if it's on
+a dashboard, so an instance with only the examples gives the cleanest result.
 
 ## Before committing images
 
 - It overwrites files in place. Review the diff and keep only the images that
-  got better; a chart that errored or rendered empty makes a bad thumbnail.
+  got better. Drop the ones the run listed as showing "No results".
 - Compress what you keep. Screenshots come out larger than they need to be:
   `oxipng -o 4 --strip safe <png files>` and `jpegoptim --strip-all -m85 <jpg
   files>` (or any equivalent) usually halve them.
