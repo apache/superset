@@ -601,10 +601,8 @@ surrounding spaces):
   filter's value and is removed from the URL, since the dashboard's usual filter state carries it
   from there. A select filter shows a value or a list (one value on a single-select filter),
   unless it uses inverse selection or a contains/starts-with match. A numeric range filter shows
-  `between`, `gte`, `lte` or a single number; a range filter limited to a minimum, maximum or
-  exact value shows only that operator. To set both ends of a range filter, use `between`: with
-  `(year:(gte:2020,lte:2024))` the filter takes only the first bound and the other stays in the
-  URL, so the first one is lost when that URL is reloaded or shared.
+  `between`, `gte`, `lte`, `gte` and `lte` together, or a single number; a range filter limited
+  to a minimum, maximum or exact value shows only that operator.
 - **Otherwise**, the condition is sent to every chart on the dashboard, even charts the column's
   native filter isn't scoped to. This covers a column with no native filter, and entries the
   native filter can't show, such as `NOT`, `like`, `gt`/`lt`, or a list on a range filter
