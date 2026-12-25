@@ -266,7 +266,7 @@ export const fetchGroupOptions = async (
   pageSize: number,
   addDangerToast: (msg: string) => void,
 ) => {
-  const query = rison.encode({
+  const query = rison.encode_uri({
     page,
     page_size: pageSize,
     order_column: 'name',

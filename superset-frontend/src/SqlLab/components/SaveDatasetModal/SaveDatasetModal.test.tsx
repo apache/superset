@@ -456,6 +456,42 @@ test('requests the page the overwrite select asks for', async () => {
   getSpy.mockRestore();
 });
 
+test('keeps special characters in the overwrite search', async () => {
+  // More datasets than one page holds, so the search has to reach the API.
+  const getSpy = jest
+    .spyOn(SupersetClient, 'get')
+    .mockResolvedValue({ json: { result: [], count: 1000 } } as any);
+
+  renderModal();
+
+  await userEvent.click(
+    screen.getByRole('radio', { name: /overwrite existing/i }),
+  );
+  await userEvent.type(
+    screen.getByRole('combobox', { name: /existing dataset/i }),
+    'R&D #1 C++',
+  );
+  await act(async () => {
+    jest.runAllTimers();
+  });
+
+  await waitFor(() => {
+    const searches = getSpy.mock.calls
+      .map(([req]) => new URL(req.endpoint ?? '', 'http://localhost'))
+      .filter(({ pathname }) => pathname === '/api/v1/dataset/')
+      .map(({ searchParams }) => rison.decode(searchParams.get('q')!));
+    expect(searches).toContainEqual(
+      expect.objectContaining({
+        filters: expect.arrayContaining([
+          { col: 'table_name', opr: 'ct', value: 'R&D #1 C++' },
+        ]),
+      }),
+    );
+  });
+
+  getSpy.mockRestore();
+});
+
 test('sends the schema when creating the dataset', async () => {
   renderModal();
 

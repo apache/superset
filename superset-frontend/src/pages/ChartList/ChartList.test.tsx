@@ -419,6 +419,35 @@ test('Dataset filter keeps the dataset-only endpoint when semantic layers are of
   ).toBe(false);
 });
 
+test.each([
+  ['Dataset', '/api/v1/dataset/', 'table_name'],
+  ['Dashboard', '/api/v1/dashboard/', 'dashboard_title'],
+])(
+  '%s filter keeps special characters in the search',
+  async (label, pathname, col) => {
+    (
+      isFeatureEnabled as jest.MockedFunction<typeof isFeatureEnabled>
+    ).mockReturnValue(false);
+    renderChartList(mockUser);
+    await screen.findByTestId('listview-table');
+    await userEvent.click(findFilterByLabel(label)!);
+    await userEvent.type(screen.getByPlaceholderText('Search'), 'R&D #1 C++');
+
+    await waitFor(() => {
+      const searches = fetchMock.callHistory
+        .calls()
+        .map(({ url }) => new URL(url))
+        .filter(url => url.pathname === pathname)
+        .map(({ searchParams }) => rison.decode(searchParams.get('q')!));
+      expect(searches).toContainEqual(
+        expect.objectContaining({
+          filters: [expect.objectContaining({ col, value: 'R&D #1 C++' })],
+        }),
+      );
+    });
+  },
+);
+
 test('renders Tags filter when TAGGING_SYSTEM is enabled', async () => {
   // Mock feature flag to enable tags
   (

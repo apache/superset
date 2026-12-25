@@ -237,7 +237,7 @@ export function DatabaseSelector({
         data: DatabaseValue[];
         totalCount: number;
       }> => {
-        const queryParams = rison.encode({
+        const queryParams = rison.encode_uri({
           order_column: 'database_name',
           order_direction: 'asc',
           page,

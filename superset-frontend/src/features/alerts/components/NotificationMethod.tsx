@@ -340,7 +340,7 @@ export const NotificationMethod: FunctionComponent<NotificationMethodProps> = ({
     page?: number;
     pageSize?: number;
   } = {}): Promise<JsonResponse> => {
-    const queryString = rison.encode({
+    const queryString = rison.encode_uri({
       search_string: searchString,
       types,
       exact_match: exactMatch,
