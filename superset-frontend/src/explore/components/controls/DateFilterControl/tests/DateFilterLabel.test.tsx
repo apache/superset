@@ -4052,3 +4052,45 @@ test('limits that stay the same while the picker is open move nothing', async ()
 
   expect(other).toHaveFocus();
 });
+
+test('with plainRange, a custom range reads as plain dates and keeps the exact range in its tooltip', async () => {
+  mockedFetchTimeRange.mockResolvedValue({
+    value: '2005-01-01 ≤ col < 2005-03-31',
+    isEmpty: false,
+  });
+  render(
+    setup({
+      ...defaultProps,
+      value: '2005-01-01T00:00:00 : 2005-03-31T00:00:00',
+      plainRange: true,
+    }),
+  );
+
+  expect(
+    await screen.findByText('Jan 1, 2005 – Mar 31, 2005'),
+  ).toBeInTheDocument();
+  await userEvent.hover(screen.getByText('Jan 1, 2005 – Mar 31, 2005'));
+  expect(
+    await screen.findByText('2005-01-01 ≤ col < 2005-03-31'),
+  ).toBeInTheDocument();
+});
+
+test('a custom preset reads by its name', async () => {
+  mockedFetchTimeRange.mockResolvedValue({
+    value: '2025-12-22 ≤ col < 2026-12-22',
+    isEmpty: false,
+  });
+  render(
+    setup({
+      ...defaultProps,
+      value: 'Last 12 months',
+      customTimePresets: ['Last 12 months'],
+      plainRange: true,
+    }),
+  );
+
+  expect(await screen.findByText('Last 12 months')).toBeInTheDocument();
+  expect(
+    screen.queryByText('2025-12-22 ≤ col < 2026-12-22'),
+  ).not.toBeInTheDocument();
+});
