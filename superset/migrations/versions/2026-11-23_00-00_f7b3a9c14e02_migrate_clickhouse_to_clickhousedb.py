@@ -234,6 +234,21 @@ def _rewrite_query(query: str, native: bool) -> tuple[list[str], bool]:
     return pairs, secure
 
 
+def _resolve_port(port: str | None, native: bool, secure: bool) -> str | None:
+    """Return the HTTP port the migrated URI should carry, or raise."""
+    if native:
+        if port not in (None, NATIVE_DEFAULT_PORT):
+            raise UnconvertibleError(f"non-default native port {port}")
+        return HTTP_DEFAULT_PORT
+    if port is None and secure:
+        # clickhouse-connect would default a TLS connection to 8443, but the
+        # legacy driver always defaulted to 8123.
+        return HTTP_DEFAULT_PORT
+    if not secure and port in TLS_INFERRED_PORTS:
+        raise UnconvertibleError(f"plaintext port {port} would become a TLS connection")
+    return port
+
+
 def _rewrite(uri: str) -> str | None:
     """Return the migrated URI, ``None`` for a non-legacy row, or raise."""
     scheme, separator, remainder = uri.partition("://")
@@ -249,17 +264,7 @@ def _rewrite(uri: str) -> str | None:
     host, port = _split_hostport(hostport)
     pairs, secure = _rewrite_query(query, native)
 
-    if native:
-        if port not in (None, NATIVE_DEFAULT_PORT):
-            raise UnconvertibleError(f"non-default native port {port}")
-        port = HTTP_DEFAULT_PORT
-    elif port is None and secure:
-        # clickhouse-connect would default a TLS connection to 8443, but the
-        # legacy driver always defaulted to 8123.
-        port = HTTP_DEFAULT_PORT
-
-    elif not secure and port in TLS_INFERRED_PORTS:
-        raise UnconvertibleError(f"plaintext port {port} would become a TLS connection")
+    port = _resolve_port(port, native, secure)
 
     if path in ("", "/"):
         path = DEFAULT_DATABASE_PATH
