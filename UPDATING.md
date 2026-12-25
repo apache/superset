@@ -1821,10 +1821,13 @@ This change applies with the `DATASET_TIMEZONE_SQL_BUCKETING` feature flag off t
 With the feature flag on:
 
 - No database can group in a time zone yet. Charts with a time grain fail for a dataset
-  that has its own time zone, unless it is UTC. A dataset that has only
-  `DATASET_TIMEZONE_DEFAULT` keeps UTC buckets, and its time ranges use the zone.
-- Charts cannot use a time grain of an hour or less in a zone whose clocks go back,
-  because the repeated hour would be counted as one.
+  that has its own time zone, unless it is UTC. `DATASET_TIMEZONE_DEFAULT` has no
+  effect, unless it is UTC.
+- Charts cannot use a time grain of an hour or less when the time range includes a day
+  on which clocks go back in the time zone, because the repeated hour would be counted
+  as one. Clock changes before 2000 do not count.
+- A filter with a time grain on a time column, such as a drill or a cross-filter on a
+  time axis, is refused for a dataset grouped in its own time zone.
 
 ### Table and AG Grid server pagination for semantic views
 

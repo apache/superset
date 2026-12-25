@@ -137,7 +137,7 @@ def to_instant(bound: datetime, zone: ZoneInfo) -> datetime:
     return resolve_wall_time(bound, zone).astimezone(timezone.utc)
 
 
-def _name_instants(
+def name_instants(
     bounds: tuple[datetime | None, datetime | None], zone: ZoneInfo
 ) -> tuple[datetime | None, datetime | None]:
     """
@@ -986,7 +986,7 @@ def get_since_until(  # pylint: disable=too-many-arguments
             instant_time_comparison_range,
             time_range_normalizer,
         )
-    return _name_instants(bounds, zone)
+    return name_instants(bounds, zone)
 
 
 def _get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-many-branches,too-many-statements  # noqa: C901

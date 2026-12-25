@@ -49,6 +49,7 @@ def test_effective_timezone(
     app: Flask,
     mocker: MockerFixture,
     dataset_timezone_flag: Any,
+    sqlite_supports_timezone_bucketing: None,
     zone: str | None,
     flag_on: bool,
     expected: str | None,

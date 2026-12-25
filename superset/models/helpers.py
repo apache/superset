@@ -208,6 +208,7 @@ from superset.utils.date_parser import (
     is_constant_human_timedelta,
     normalize_time_delta,
     TimeDeltaAmbiguousError,
+    to_instant,
 )
 from superset.utils.dates import (
     datetime_to_epoch,
@@ -231,7 +232,9 @@ from superset.utils.rls import (
 from superset.utils.temporal_semantics import (
     CONFIG_DEFAULT_KEY,
     FEATURE_FLAG,
+    is_hour_or_less,
     parse_zone,
+    repeats_an_hour,
     resolve_temporal_semantics,
     TemporalSemantics,
 )
@@ -7327,6 +7330,47 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 )
             )
 
+    def _refuse_merged_hours(
+        self,
+        buckets: Iterable[tuple[Any, Any]],
+        ranges: Iterable[tuple[Any, Any]],
+        columns_by_name: dict[str, "TableColumn"],
+    ) -> None:
+        """
+        Raise when a bucket would count two different hours as one: it is an hour
+        or less, and clocks go back within the time range.
+
+        :param buckets: the column and the time grain of each bucket
+        :param ranges: the column and the ``(since, until)`` of each time range
+        """
+        semantics = self.temporal_semantics
+        zone = semantics.zone
+        if zone is None or not semantics.sql_bucketing or not repeats_an_hour(zone):
+            return
+        for column, grain in buckets:
+            time_col = columns_by_name.get(column)
+            if not is_hour_or_less(grain) or (
+                time_col is not None
+                and self._holds_dates(time_col.type, time_col.python_date_format)
+            ):
+                continue
+            bounds = [bound for name, bound in ranges if name == column]
+            sinces = [to_instant(since, zone) for since, _until in bounds if since]
+            untils = [to_instant(until, zone) for _since, until in bounds if until]
+            if repeats_an_hour(
+                zone, max(sinces, default=None), min(untils, default=None)
+            ):
+                # A local bucket has no UTC offset that could tell the hours apart.
+                raise QueryObjectValidationError(
+                    _(
+                        "Cannot group by an hour or less in the time zone %(zone)s "
+                        "when the time range includes a day on which its clocks go "
+                        "back: two different hours would be counted as one. Choose "
+                        "a time range without such a day or a longer time grain.",
+                        zone=semantics.zone_name,
+                    )
+                )
+
     def get_time_filter(  # pylint: disable=too-many-arguments
         self,
         time_col: "TableColumn",
@@ -7350,16 +7394,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
         if time_grain:
             self._refuse_local_bucket_filter(time_col)
-        if time_grain and self.temporal_semantics.keeps_utc_buckets:
-            # The range selects buckets by their label, which is in UTC.
-            start_dttm, end_dttm = (
-                normalize_time_bound(bound) if bound is not None else None
-                for bound in (start_dttm, end_dttm)
-            )
-        else:
-            start_dttm, end_dttm = self.adjust_time_bounds(
-                start_dttm, end_dttm, time_col
-            )
+        start_dttm, end_dttm = self.adjust_time_bounds(start_dttm, end_dttm, time_col)
 
         literal = self.dttm_sql_literal
         if string_to_timestamp := self.string_time_filter_template(time_col):
@@ -8150,6 +8185,39 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         # Process FROM clause early to populate removed_filters from virtual dataset
         # templates before we decide whether to add time filters
         tbl, cte = self.get_from_clause(template_processor)
+
+        if self.temporal_semantics.sql_bucketing:
+            buckets = [
+                (col.get("sqlExpression"), col.get("timeGrain"))
+                for col in columns
+                if utils.is_adhoc_column(col)
+                # Not a category that kept the time grain of an earlier axis.
+                and get_column_name(col) in sql_shifted_temporal_labels
+            ]
+            if is_timeseries or granularity in columns:
+                buckets.append((granularity, time_grain))
+            self._refuse_merged_hours(
+                buckets,
+                [
+                    (granularity, (from_dttm, to_dttm)),
+                    *(
+                        (
+                            get_column_name(flt["col"]),
+                            get_since_until_from_temporal_filter(
+                                time_range=cast(str, flt["val"]),
+                                column=get_column_name(flt["col"]),
+                                time_shift=time_shift,
+                                extras=extras,
+                                datasource=self,
+                            ),
+                        )
+                        for flt in filter or []
+                        if flt.get("op") == utils.FilterOperator.TEMPORAL_RANGE
+                        and isinstance(flt.get("val"), str)
+                    ),
+                ],
+                columns_by_name,
+            )
 
         if granularity:
             if granularity not in columns_by_name or not dttm_col:

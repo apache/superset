@@ -16,7 +16,7 @@
 # under the License.
 """Every surface that reads a time range or labels a bucket passes on the dataset."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock
@@ -43,12 +43,16 @@ from superset.models.sql_lab import Query
 from superset.sql.parse import Table
 from superset.superset_typing import QueryObjectDict
 from superset.time_range_limits import api as limits_api, enforcement, save_check
+from superset.time_range_limits.api import _parse, _range
 from superset.time_range_limits.policy import (
     date_range_failures,
     parse_time_range_limits,
     resolve_time_range_limits,
+    ResolvedTimeRangeLimits,
+    value_list_window,
 )
 from superset.utils import json
+from superset.utils.date_parser import to_instant
 from superset.utils.pandas_postprocessing import tree_rows
 from tests.fixtures.time_range_policy import policy
 
@@ -194,8 +198,71 @@ def test_an_annotation_keeps_the_second_pass_of_a_repeated_hour(
     )
     _apply_interval_overlap(query, "ts", "end")
     until, since = (flt["val"].strip(" :") for flt in query.filter)
-    # 01:15 twice: 05:15Z, and 06:15Z with its offset.
-    assert (since, until) == ("2026-11-01 01:15:00", "2026-11-01T01:15:00-05:00")
+    # 01:15 twice: 05:15Z and 06:15Z.
+    assert (since, until) == ("2026-11-01 01:15:00-04:00", "2026-11-01 01:15:00-05:00")
+    # The limits recognise the pair, instead of two ranges with an open end.
+    filters = [(flt["col"], flt) for flt in query.filter]
+    assert enforcement._interval_overlap_pair(query, filters)
+
+
+def _limits(now: datetime, *levels: tuple[Any, Any]) -> ResolvedTimeRangeLimits:
+    limits = resolve_time_range_limits(
+        [
+            (source, parse_time_range_limits(policy(span, look_back, None)))
+            for source, (span, look_back) in zip(
+                ("global", "dataset"), levels, strict=False
+            )
+        ],
+        now,
+        NEW_YORK,
+    )
+    assert limits
+    return limits
+
+
+def test_the_strictest_limit_is_found_in_a_repeated_hour() -> None:
+    # 06:10Z. Half an hour before is 01:40, and ten minutes before is 01:00.
+    now = datetime(2026, 11, 1, 1, 10, fold=1)
+    half_hour, ten_minutes = (30, "PT1M"), (10, "PT1M")
+    limits = _limits(now, (half_hour, half_hour), (ten_minutes, ten_minutes))
+    assert limits.earliest_start
+    assert limits.earliest_start.limit.quantity == 10
+    failures = date_range_failures(datetime(2026, 11, 1, 1, 50), now, limits)
+    assert [failure.bound for failure in failures] == [datetime(2026, 11, 1, 1)] * 2
+
+
+@pytest.mark.parametrize("minute", range(0, 180, 7))
+def test_a_value_list_reads_its_whole_span_around_a_clock_change(minute: int) -> None:
+    instant = datetime(2026, 11, 1, 5, tzinfo=timezone.utc) + timedelta(minutes=minute)
+    now = instant.astimezone(NEW_YORK).replace(tzinfo=None)
+    limits = _limits(now, ((30, "PT1M"), None))
+    window = value_list_window(limits, now)
+    assert window
+    assert not date_range_failures(*window, limits)
+    since, until = (to_instant(bound, NEW_YORK) for bound in window)
+    assert until - since == timedelta(minutes=30)
+    assert timedelta(0) <= until - instant < timedelta(minutes=5)
+
+
+def test_filters_on_one_column_overlap_in_a_repeated_hour() -> None:
+    first, second = (datetime(2026, 11, 1, 1, 30, fold=fold) for fold in (0, 1))
+    late = datetime(2026, 11, 1, 1, 45)
+    ranges: Any = [("ts", first, second, None, ()), ("ts", late, None, None, ())]
+    ((since, until, *_),) = enforcement._combine(ranges, _table())
+    assert (since, until) == (late, second)
+    assert until
+    assert until.fold == 1
+
+
+def test_chart_ranges_are_judged_on_the_text_that_is_sent() -> None:
+    bounds = [datetime(2026, 11, 1, 1, 15, fold=fold) for fold in (0, 1)]
+    sent = _range(0, (bounds[0], bounds[1], None, ()), NEW_YORK)
+    assert sent["until"] == "2026-11-01T01:15:00-05:00"
+    limits = _limits(bounds[1], ((59, "PT1M"), None))
+    (failure,) = date_range_failures(
+        _parse(sent["since"]), _parse(sent["until"]), limits
+    )
+    assert failure.rule == "max_span"
 
 
 @pytest.mark.parametrize(

@@ -3616,7 +3616,7 @@ msgid "Cannot group by %(grain)s in the time zone %(zone)s on %(engine)s: %(mess
 msgstr ""
 
 #, python-format
-msgid "Cannot group by an hour or less in the time zone %(zone)s: when its clocks go back, two different hours would be counted as one. Choose a longer time grain, or set the time zone of this dataset to UTC."
+msgid "Cannot group by an hour or less in the time zone %(zone)s when the time range includes a day on which its clocks go back: two different hours would be counted as one. Choose a time range without such a day or a longer time grain."
 msgstr ""
 
 msgid "Cannot have multiple credentials for the SSH Tunnel"

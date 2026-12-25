@@ -124,48 +124,97 @@ def test_an_unsupported_engine_is_refused(mocker: MockerFixture) -> None:
         assert "Remove the time zone of this dataset" in message
 
 
-def test_an_inherited_zone_keeps_utc_buckets_on_an_unsupported_engine(
+def test_an_inherited_zone_has_no_effect_on_an_unsupported_engine(
     app: Flask, mocker: MockerFixture
 ) -> None:
-    """Nobody chose that zone for the dataset, so its charts must not fail."""
-    plain = _physical(_table(UNSUPPORTED, zone=None))[0]
-    mocker.patch.dict(app.config, {"DATASET_TIMEZONE_DEFAULT": "Europe/Berlin"})
-    table = _table(UNSUPPORTED, zone=None)
-    # In the set of final labels, so pandas does not move a UTC day into the zone.
-    assert _physical(table) == (plain, {"x"})
-    assert _adhoc(table, mocker)[1] == {"x"}
+    """Local days selected in UTC buckets would leave partial ones at both ends."""
 
-    midnight = datetime(2026, 3, 8)
-    (column,) = table.columns
-    # A range on rows uses the zone. One on buckets selects their UTC labels.
-    assert "2026-03-07 23:00:00" in _compile(
-        table.get_time_filter(column, midnight, None)
+    def everything() -> tuple[Any, ...]:
+        table = _table(UNSUPPORTED, zone=None, offset=2)
+        (column,) = table.columns
+        week = (datetime(2026, 3, 2), datetime(2026, 3, 9))
+        ranges = [
+            _compile(table.get_time_filter(column, *week, grain))
+            for grain in (None, "P1D")
+        ]
+        return _physical(table), ranges, table.temporal_semantics
+
+    plain = everything()
+    mocker.patch.dict(app.config, {"DATASET_TIMEZONE_DEFAULT": "America/New_York"})
+    assert everything() == plain
+
+
+def _hourly_sql(zone: str, time_range: str, grain: str = "PT1H", **column: Any) -> str:
+    table = _table(zone=zone)
+    for name, value in column.items():
+        setattr(table.columns[0], name, value)
+    axis: Any = {
+        "label": "x",
+        "sqlExpression": "ts",
+        "isColumnReference": True,
+        "columnType": "BASE_AXIS",
+        "timeGrain": grain,
+    }
+    query = QueryObject(
+        datasource=table,
+        columns=[axis],
+        filters=[{"col": "ts", "op": "TEMPORAL_RANGE", "val": time_range}],
+        is_timeseries=False,
     )
-    assert "2026-03-08 00:00:00" in _compile(
-        table.get_time_filter(column, midnight, None, "P1D")
-    )
+    return table.get_query_str(query.to_dict())
 
 
 @pytest.mark.parametrize("grain", ["PT1S", "PT0.5H", "PT30M", "PT1H"])
-def test_hours_that_would_be_merged_are_refused(grain: str) -> None:
+@pytest.mark.parametrize(
+    "time_range",
+    ["2026-10-31 : 2026-11-02", "2026-11-01T01:30:00 : ", " : 2026-11-02", "No filter"],
+)
+def test_hours_that_would_be_merged_are_refused(grain: str, time_range: str) -> None:
     """05:30Z and 06:30Z on 2026-11-01 are both 01:30 in New York."""
     with pytest.raises(QueryObjectValidationError, match="counted as one"):
-        _physical(_table(zone="America/New_York"), grain)
+        _hourly_sql("America/New_York", time_range, grain)
 
 
 @pytest.mark.parametrize(
-    ("zone", "grain"),
+    ("zone", "time_range", "grain"),
     [
-        ("America/New_York", "PT6H"),
-        ("America/New_York", "P1D"),
-        ("America/New_York", "1969-12-28T00:00:00Z/P1W"),
-        ("Asia/Kathmandu", "PT1H"),
-        ("Asia/Shanghai", "PT1H"),  # changed its clocks until 1991
-        ("UTC", "PT1H"),
+        ("America/New_York", "2026-03-01 : 2026-11-01", "PT1H"),
+        ("America/New_York", "2026-11-02 : 2027-11-07", "PT1H"),
+        # Ends in the first pass, or starts in the second.
+        ("America/New_York", "2026-10-31 : 2026-11-01T01:59:00", "PT1H"),
+        ("America/New_York", "2026-11-01T01:00:00-05:00 : 2026-11-02", "PT1H"),
+        ("America/New_York", "No filter", "PT6H"),
+        ("America/New_York", "No filter", "1969-12-28T00:00:00Z/P1W"),
+        ("America/Sao_Paulo", "2020-01-01 : ", "PT1H"),  # stopped in 2019
+        ("Asia/Shanghai", "No filter", "PT1H"),  # changed its clocks until 1991
+        ("UTC", "No filter", "PT1H"),
     ],
 )
-def test_other_grains_and_zones_are_bucketed(zone: str, grain: str) -> None:
-    assert _physical(_table(zone=zone), grain)[0].startswith("LOCAL_BUCKET")
+def test_other_ranges_grains_and_zones_are_bucketed(
+    zone: str, time_range: str, grain: str
+) -> None:
+    assert f"LOCAL_BUCKET('{grain}'" in _hourly_sql(zone, time_range, grain)
+
+
+def test_an_axis_that_is_not_bucketed_is_not_refused() -> None:
+    assert _hourly_sql("America/New_York", "No filter", type="DATE")
+    assert _hourly_sql("America/New_York", "No filter", type="TEXT", is_dttm=False)
+
+
+def test_a_legacy_time_series_is_refused_by_its_own_range() -> None:
+    table = _table(zone="America/New_York")
+    query: Any = {
+        "granularity": "ts",
+        "is_timeseries": True,
+        "columns": [],
+        "metrics": [{"expressionType": "SQL", "sqlExpression": "1", "label": "m"}],
+        "extras": {"time_grain_sqla": "PT1H"},
+        "from_dttm": datetime(2026, 10, 1),
+        "to_dttm": datetime(2026, 10, 2),
+    }
+    assert "LOCAL_BUCKET" in str(table.get_sqla_query(**query).sqla_query)
+    with pytest.raises(QueryObjectValidationError, match="counted as one"):
+        table.get_sqla_query(**{**query, "to_dttm": datetime(2026, 11, 2)})
 
 
 def test_a_filter_on_local_buckets_is_refused() -> None:

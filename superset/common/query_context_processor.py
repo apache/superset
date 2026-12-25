@@ -21,7 +21,7 @@ import logging
 import re
 import time
 from contextlib import nullcontext
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any, cast, ClassVar, Sequence, TYPE_CHECKING
 
 import pandas as pd
@@ -45,7 +45,6 @@ from superset.common.utils.query_cache_manager import QueryCacheManager
 from superset.common.utils.time_range_utils import (
     get_since_until_from_time_range,
     get_time_range_from_filters,
-    get_zone_from_datasource,
 )
 from superset.connectors.sqla.models import SqlaTable
 from superset.constants import (
@@ -122,7 +121,6 @@ from superset.utils.core import (
     is_adhoc_column,
     is_adhoc_metric,
 )
-from superset.utils.date_parser import resolve_wall_time
 from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
 from superset.utils.pandas_postprocessing.utils import unescape_separator
 from superset.utils.temporal_semantics import (
@@ -507,17 +505,6 @@ def _apply_time_range(
         )
 
 
-def _serialized_bound(bound: datetime | None, datasource: Any) -> str:
-    """
-    ``bound`` as text that reads back as the same instant. The second pass of a
-    repeated hour needs its UTC offset, because text has no ``fold``.
-    """
-    zone = get_zone_from_datasource(datasource)
-    if bound and bound.fold and zone:
-        return resolve_wall_time(bound, zone).isoformat()
-    return str(bound)
-
-
 def _apply_interval_overlap(
     query_object: QueryObject, start_column: str, end_column: str
 ) -> None:
@@ -536,9 +523,6 @@ def _apply_interval_overlap(
         extras=query_object.extras,
         datasource=query_object.datasource,
     )
-    since_text, until_text = (
-        _serialized_bound(bound, query_object.datasource) for bound in (since, until)
-    )
     query_object.filter = [
         flt
         for flt in query_object.filter
@@ -550,7 +534,7 @@ def _apply_interval_overlap(
             {
                 "col": start_column,
                 "op": FilterOperator.TEMPORAL_RANGE,
-                "val": f" : {until_text}",
+                "val": f" : {until}",
             }
         )
     if since:
@@ -558,7 +542,7 @@ def _apply_interval_overlap(
             {
                 "col": end_column,
                 "op": FilterOperator.TEMPORAL_RANGE,
-                "val": f"{since_text} : ",
+                "val": f"{since} : ",
             }
         )
     query_object.from_dttm = query_object.to_dttm = None

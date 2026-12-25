@@ -33,6 +33,7 @@ from superset.common.utils.time_range_utils import (
     get_since_until_from_query_object,
     get_since_until_from_time_range,
     get_time_offset_range,
+    get_zone_from_datasource,
     is_valid_date,
     is_valid_date_range,
 )
@@ -54,6 +55,7 @@ from superset.time_range_limits.policy import (
     load_global,
     load_level,
     naive_bound,
+    ResolvedTimeRangeLimits,
     TimeRangeLimits,
     TimeRangeLimitsInvalidError,
     TimeRangeLimitsUnavailableError,
@@ -760,6 +762,7 @@ def _combine(
     bound with a UTC offset is combined as ``naive_bound`` reads it for
     ``datasource``.
     """
+    instant = ResolvedTimeRangeLimits(zone=get_zone_from_datasource(datasource)).instant
     groups: dict[Any, list[SourcedRange]] = {}
     for index, (column, since, until, offset, origins) in enumerate(ranges):
         key = index if column is None else (column, offset)
@@ -777,8 +780,8 @@ def _combine(
         sinces = [since for since, _until, _offset, _o in group if since is not None]
         untils = [until for _since, until, _offset, _o in group if until is not None]
         combined[key] = (
-            max(sinces) if sinces else None,
-            min(untils) if untils else None,
+            max(sinces, key=instant) if sinces else None,
+            min(untils, key=instant) if untils else None,
             group[0][2],
             tuple(
                 dict.fromkeys(origin for *_r, origins in group for origin in origins)
@@ -792,7 +795,7 @@ def _combine(
 
     result: list[SourcedRange] = []
     for key, (since, until, offset, origins) in combined.items():
-        if since is not None and until is not None and since > until:
+        if since is not None and until is not None and instant(since) > instant(until):
             result.extend(groups[key])
         elif not (
             isinstance(key, tuple)

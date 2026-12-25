@@ -79,7 +79,7 @@ from superset.time_range_limits.schemas import (
     TimeRangeLimitsResponseSchema,
 )
 from superset.utils.core import DatasourceType, error_msg_from_exception, get_user_id
-from superset.utils.date_parser import get_since_until
+from superset.utils.date_parser import get_since_until, name_instants
 from superset.utils.error_sanitization import sanitize_superset_errors
 from superset.views.base_api import (
     BaseSupersetApi,
@@ -202,8 +202,13 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 
 
-def _range(query_index: int, sourced: SourcedRange) -> dict[str, Any]:
+def _range(
+    query_index: int, sourced: SourcedRange, zone: ZoneInfo | None
+) -> dict[str, Any]:
     since, until, offset, origins = sourced
+    if zone and any(bound is not None and bound.fold for bound in (since, until)):
+        # Text has no ``fold``, so times in a repeated hour need their UTC offset.
+        since, until = name_instants((since, until), zone)
     return {
         "since": _iso(since),
         "until": _iso(until),
@@ -232,7 +237,10 @@ def _answer(
     return {
         "key": key,
         "status": "ok",
-        "ranges": [_range(index, sourced) for index, sourced in found.ranges],
+        "ranges": [
+            _range(index, sourced, get_zone_from_datasource(datasource))
+            for index, sourced in found.ranges
+        ],
         "dataset_id": datasource.id
         if datasource.type == DatasourceType.TABLE
         else None,

@@ -170,7 +170,6 @@ from superset.utils.sqlalchemy_events import (
     register_delete_listener,
 )
 from superset.utils.temporal_semantics import (
-    merges_repeated_hour,
     TemporalSemantics,
 )
 
@@ -406,15 +405,12 @@ def _timezone_bucketed_timestamp_expr(
     The time-grain expression for a dataset whose time zone resolved, and whether
     its values are final: local wall clock, or dates, that pandas must not convert.
 
-    On an engine without a verified SQL path, ``semantics`` says whether the dataset
-    is refused or keeps UTC buckets with UTC labels.
+    A dataset with its own zone is refused on an engine without a verified SQL path.
+    The query refuses buckets that would count a repeated hour as one.
     """
     col_type = getattr(col, "type", None)
     if db_engine_spec.has_no_time_of_day(col, pdf):
         # A zone does not move a date.
-        return db_engine_spec.get_timestamp_expr(col, pdf, time_grain), True
-    if time_grain and semantics.keeps_utc_buckets:
-        # Final, because a UTC day relabelled in the zone starts at an odd hour.
         return db_engine_spec.get_timestamp_expr(col, pdf, time_grain), True
     if (
         not time_grain
@@ -440,16 +436,6 @@ def _timezone_bucketed_timestamp_expr(
                 "dataset, or set it to UTC.",
                 zone=semantics.zone_name,
                 engine=engine,
-            )
-        )
-    if merges_repeated_hour(time_grain, semantics.zone):
-        # A local bucket carries no UTC offset that could tell the two hours apart.
-        raise QueryObjectValidationError(
-            _(
-                "Cannot group by an hour or less in the time zone %(zone)s: when its "
-                "clocks go back, two different hours would be counted as one. Choose "
-                "a longer time grain, or set the time zone of this dataset to UTC.",
-                zone=semantics.zone_name,
             )
         )
 

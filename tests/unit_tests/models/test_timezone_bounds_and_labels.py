@@ -180,14 +180,13 @@ def test_a_date_whose_midnight_is_skipped_is_not_dropped() -> None:
 
 
 @pytest.mark.parametrize(
-    ("default", "column_type"), [("UTC", "DATETIME"), ("America/New_York", "DATE")]
+    ("zone", "column_type"), [("UTC", "DATETIME"), ("America/New_York", "DATE")]
 )
 def test_a_clicked_bucket_does_not_undo_an_offset_that_a_zone_replaced(
-    app: Flask, mocker: MockerFixture, default: str, column_type: str
+    zone: str, column_type: str
 ) -> None:
     """These two work on every engine, also without support for time zones."""
-    mocker.patch.dict(app.config, {"DATASET_TIMEZONE_DEFAULT": default})
-    table = _table(None, offset=3)
+    table = _table(zone, offset=3)
     table.columns[0].type = column_type
     table.database = Database(database_name="db", sqlalchemy_uri="mysql://h/db")
     label = pd.Timestamp("2026-01-15")

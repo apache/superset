@@ -124,38 +124,53 @@ def zone_needs_no_conversion(name: str | None) -> bool:
 
 
 @lru_cache(maxsize=1024)
-def _repeats_an_hour(zone: ZoneInfo) -> bool:
+def _clocks_go_back(zone: ZoneInfo) -> tuple[datetime, ...]:
     """
-    Whether clocks go back in ``zone`` at some point from 2000 to 2037.
+    When clocks go back in ``zone``, from 2000 to 2037.
 
     Older changes do not count, or a zone such as Asia/Shanghai, which last changed
     its clocks in 1991, would lose hourly charts. A weekly step finds every change:
     the shortest time between two, Ramadan in Morocco, is about a month.
     """
+
+    def offset(value: datetime) -> timedelta:
+        return value.astimezone(zone).utcoffset() or timedelta(0)
+
     start = datetime(2000, 1, 1, tzinfo=timezone.utc)
-    offsets = [
-        (start + timedelta(weeks=week)).astimezone(zone).utcoffset() or timedelta(0)
-        for week in range(38 * 52)
-    ]
-    return any(after < before for before, after in pairwise(offsets))
+    changes = []
+    for before, after in pairwise(start + timedelta(weeks=n) for n in range(38 * 52)):
+        if (old := offset(before)) <= offset(after):
+            continue
+        while (seconds := int((after - before).total_seconds())) > 1:
+            middle = before + timedelta(seconds=seconds // 2)
+            before, after = (
+                (middle, after) if offset(middle) == old else (before, middle)
+            )
+        changes.append(after)
+    return tuple(changes)
 
 
-def merges_repeated_hour(time_grain: str | None, zone: ZoneInfo) -> bool:
-    """
-    Whether local buckets of ``time_grain`` count two different hours as one.
-
-    When clocks go back an hour repeats, and both passes have the same wall time. A
-    longer bucket, such as a 25 hour day, holds both on purpose.
-    """
+def is_hour_or_less(time_grain: Any) -> bool:
+    """Whether buckets of ``time_grain`` can count a repeated hour as one."""
     try:
         width = isodate.parse_duration(time_grain or "")
-    except ValueError:
+    except (TypeError, ValueError):
         # A week with an anchor date, or a grain that a deployment has named.
         return False
-    return (
-        isinstance(width, timedelta)
-        and width <= timedelta(hours=1)
-        and _repeats_an_hour(zone)
+    return isinstance(width, timedelta) and width <= timedelta(hours=1)
+
+
+def repeats_an_hour(
+    zone: ZoneInfo, since: datetime | None = None, until: datetime | None = None
+) -> bool:
+    """
+    Whether clocks go back in ``zone`` between two instants. ``None`` is no limit.
+
+    Both passes of the repeated hour then have the same wall time.
+    """
+    return any(
+        (since is None or since < change) and (until is None or change < until)
+        for change in _clocks_go_back(zone)
     )
 
 
