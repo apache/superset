@@ -1809,7 +1809,8 @@ This change applies with the `DATASET_TIMEZONE_SQL_BUCKETING` feature flag off t
 - An unusable timezone name, such as `America`, no longer breaks the charts of a
   dataset. It is ignored, like any other unknown name.
 - Timezone names must match the IANA name exactly. `europe/berlin` and names under
-  `posix/` or `right/`, which work on some systems, are ignored, and so is `Factory`.
+  `posix/` or `right/`, which work on some systems, are ignored, and so are `Factory`
+  and `posixrules`.
   The Hours offset of the dataset applies instead.
 - A date with no local time in the timezone of the dataset, such as `9999-12-31` used
   for "no end", is shown as it is stored.

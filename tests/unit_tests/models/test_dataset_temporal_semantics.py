@@ -49,10 +49,14 @@ def test_the_engine_decides_whether_sql_can_bucket(
 
 
 def test_the_default_applies_only_with_the_flag_on(
-    app: Flask, mocker: MockerFixture, dataset_timezone_flag: Callable[[bool], None]
+    app: Flask,
+    mocker: MockerFixture,
+    dataset_timezone_flag: Callable[[bool], None],
+    sqlite_supports_timezone_bucketing: None,
 ) -> None:
     mocker.patch.dict(app.config, {"DATASET_TIMEZONE_DEFAULT": "Europe/Berlin"})
     assert _table(None).temporal_semantics.zone_name == "Europe/Berlin"
+    assert _table(None, "mysql://u:p@h/db").temporal_semantics.is_unchanged
     dataset_timezone_flag(False)
     assert _table(None).temporal_semantics.is_unchanged
 

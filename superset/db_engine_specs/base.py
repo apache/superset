@@ -1803,8 +1803,8 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
 
         When clocks go back an hour repeats, and a naive wall clock gives both
         passes one value. Callers must therefore refuse a grain of an hour or less
-        in such a zone. To support one, this contract must first carry the instant
-        or the UTC offset of each bucket.
+        when the time range includes such an hour. To support one, this contract
+        must first carry the instant or the UTC offset of each bucket.
 
         :param col: the temporal column
         :param pdf: Python date format of the stored value, or ``None``

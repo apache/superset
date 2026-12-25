@@ -49,7 +49,7 @@
         "name": "DATASET_TIMEZONE_SQL_BUCKETING",
         "default": false,
         "lifecycle": "development",
-        "description": "Build time buckets (for example \"day\") in the time zone of the dataset, or in DATASET_TIMEZONE_DEFAULT, instead of in UTC. On databases without support for it, charts with a time grain fail for a dataset that has its own time zone, and keep UTC buckets for one that has only the default."
+        "description": "Build time buckets (for example \"day\") in the time zone of the dataset, or in DATASET_TIMEZONE_DEFAULT, instead of in UTC. On databases without support for it, charts with a time grain fail for a dataset that has its own time zone, and DATASET_TIMEZONE_DEFAULT has no effect."
       },
       {
         "name": "DATE_RANGE_TIMESHIFTS_ENABLED",
