@@ -197,11 +197,12 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
     (
         "chart/tool/get_chart_sql.py",
         "_sql_from_form_data",
-        "MarshmallowValidationError",
+        "(MarshmallowValidationError, DateArithmeticOutOfRangeError)",
         1,
     ): (
-        "query-context schema validation of the caller's form_data; "
-        "normalized messages follow the guest redaction rule"
+        "query-context schema validation of the caller's form_data, such as "
+        "the date parser's text about an unparsable or out-of-range time "
+        "range; it follows the guest redaction rule and the message budget"
     ),
     (
         "chart/tool/get_chart_data.py",
@@ -265,6 +266,18 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         "ValidationError",
         1,
     ): "pydantic locations and messages for the caller's draft operations",
+    (
+        "canvas/tool/convert_dashboard_to_canvas.py",
+        "_convert_dashboard_to_canvas_impl",
+        "ValidationError",
+        1,
+    ): "CanvasFromDashboardSchema validation messages about the caller's input",
+    (
+        "canvas/tool/convert_dashboard_to_canvas.py",
+        "_convert_dashboard_to_canvas_impl",
+        "CanvasInvalidError",
+        3,
+    ): "CreateCanvasCommand validation messages about the caller's canvas",
     (
         "canvas/tool/create_canvas.py",
         "_create_canvas_impl",

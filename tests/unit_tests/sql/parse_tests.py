@@ -1033,6 +1033,74 @@ def test_format_odps_folds_adjacent_string_literals() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "sql, tables, has_mutation",
+    [
+        ("SELECT * FROM t", {Table("t")}, False),
+        ("SELECT * FROM `default`.`my_table`", {Table("my_table", "default")}, False),
+        (
+            "SELECT * FROM p.s.t1 JOIN `p2`.`s2`.`t2` ON t1.a = t2.a",
+            {Table("t1", "s", "p"), Table("t2", "s2", "p2")},
+            False,
+        ),
+        # names are reported as written, quoted or not
+        ("SELECT * FROM MyTable", {Table("MyTable")}, False),
+        ("SELECT * FROM `MyTable`", {Table("MyTable")}, False),
+        ("WITH c AS (SELECT * FROM s) SELECT * FROM c", {Table("s")}, False),
+        (
+            "SELECT * FROM t LATERAL VIEW EXPLODE(arr) x AS y",
+            {Table("t")},
+            False,
+        ),
+        # the functions this dialect keeps as written don't hide the table
+        (
+            "SELECT TO_CHAR(dt, 'yyyymmdd'), DATEDIFF(a, b, 'mm') FROM t "
+            "WHERE a RLIKE 'x'",
+            {Table("t")},
+            False,
+        ),
+        ("SELECT 'DROP TABLE t' FROM t", {Table("t")}, False),
+        (
+            "INSERT OVERWRITE TABLE t PARTITION (pt='1') SELECT * FROM s",
+            {Table("s")},
+            True,
+        ),
+        ("INSERT INTO t VALUES (1)", set(), True),
+        ("CREATE TABLE a AS SELECT * FROM b", {Table("b")}, True),
+        ("TRUNCATE TABLE t", set(), True),
+        ("DROP TABLE IF EXISTS t", set(), True),
+        ("ALTER TABLE t DROP PARTITION (pt='1')", set(), True),
+        ("DELETE FROM t WHERE a = 1", set(), True),
+        ("UPDATE t SET a = 1", set(), True),
+        (
+            "MERGE INTO t USING s ON t.a = s.a WHEN MATCHED THEN UPDATE SET t.b = s.b",
+            {Table("s")},
+            True,
+        ),
+        ("SELECT 1; DROP TABLE t", set(), True),
+        ("SELECT * FROM a; SELECT * FROM `b`", {Table("a"), Table("b")}, False),
+    ],
+)
+def test_odps_tables_and_has_mutation(
+    sql: str,
+    tables: set[Table],
+    has_mutation: bool,
+) -> None:
+    """
+    Test table extraction and mutation detection for ODPS (MaxCompute) SQL.
+
+    Both read the tree this dialect parses, and they decide which datasets a
+    query is checked against and whether it may run on a read-only connection.
+    Table names come back as written; matching them to datasets without regard
+    to case is ``folds_unquoted_object_names``'s part.
+    """
+    script = SQLScript(sql, "odps")
+    assert {
+        table for statement in script.statements for table in statement.tables
+    } == tables
+    assert script.has_mutation() is has_mutation
+
+
 def _odps_trees(script: SQLScript) -> list[exp.Expr]:
     """
     The parsed expression of each statement in an ODPS script.
@@ -1046,8 +1114,8 @@ def _odps_round_trip_problem(sql: str) -> str | None:
     """
     Regenerate ODPS SQL and compare it with what was parsed.
 
-    Returns ``None`` when the round trip is clean (or the input doesn't parse),
-    otherwise a description of what changed.
+    Returns ``None`` when the round trip is clean, otherwise a description of
+    what changed. Input that doesn't parse raises ``SupersetParseError``.
     """
 
     def string_values(script: SQLScript) -> list[str]:
@@ -1058,11 +1126,7 @@ def _odps_round_trip_problem(sql: str) -> str | None:
             if literal.is_string
         ]
 
-    try:
-        parsed = SQLScript(sql, "odps")
-    except SupersetParseError:
-        return None
-
+    parsed = SQLScript(sql, "odps")
     regenerated = parsed.format()
     try:
         reparsed = SQLScript(regenerated, "odps")
@@ -1113,22 +1177,52 @@ def test_format_odps_string_literals_round_trip() -> None:
     bodies = _odps_literal_bodies(ODPS_QUOTE_ATOMS, 4) | _odps_literal_bodies(
         ODPS_QUOTE_ATOMS + ODPS_EXTRA_ATOMS, 3
     )
-    checked = 0
+    checked = {"'": 0, '"': 0}
     problems = []
     for body in sorted(bodies):
-        for quote in ("'", '"'):
+        for quote in checked:
             sql = f"SELECT {quote}{body}{quote} AS c FROM t"  # noqa: S608
             try:
-                SQLScript(sql, "odps")
+                problem = _odps_round_trip_problem(sql)
             except SupersetParseError:
                 continue
-            checked += 1
-            if problem := _odps_round_trip_problem(sql):
+            checked[quote] += 1
+            if problem:
                 problems.append(problem)
 
-    # most bodies with an unbalanced quote don't parse; make sure plenty do
-    assert checked > 2000
+    # most bodies with an unbalanced quote don't parse; make sure plenty do,
+    # in each quote style
+    assert checked["'"] > 2000
+    assert checked['"'] > 2000
     assert problems == []
+
+
+def test_odps_round_trip_problem_raises_for_unparseable_sql() -> None:
+    """
+    Test that the round-trip helper doesn't pass input it couldn't parse.
+    """
+    with pytest.raises(SupersetParseError):
+        _odps_round_trip_problem("SELECT 'a FROM t")
+
+
+def test_format_odps_json_path_with_quote_in_key() -> None:
+    """
+    Test an ODPS (MaxCompute) JSON path whose key holds a double quote.
+
+    The path is regenerated with the key in double quotes and the quote
+    escaped. That text isn't a path sqlglot can read back, so the second pass
+    keeps it as a plain string: still one literal in one statement, and stable.
+    """
+    sql = r"""SELECT JSON_EXTRACT(j, "$['a\"b']") FROM t"""
+    regenerated = " ".join(SQLScript(sql, "odps").format().split())
+    assert regenerated == r"""SELECT JSON_EXTRACT(j, '$["a\\"b"]') FROM t"""
+
+    reparsed = SQLScript(regenerated, "odps")
+    assert len(reparsed.statements) == 1
+    assert [
+        literal.this for literal in _odps_trees(reparsed)[0].find_all(exp.Literal)
+    ] == [r"""$["a\\"b"]"""]
+    assert " ".join(reparsed.format().split()) == regenerated
 
 
 @pytest.mark.parametrize(
@@ -1272,6 +1366,14 @@ def test_format_odps_literal_built_from_identifier(template: str) -> None:
             "SELECT * FROM t WHERE a || b RLIKE 'x' OR c",
             "SELECT * FROM t WHERE a || b RLIKE 'x' OR c",
         ),
+        (
+            "SELECT * FROM t WHERE REGEXP_LIKE(a, b LIKE c ESCAPE '!')",
+            "SELECT * FROM t WHERE a RLIKE (b LIKE c ESCAPE '!')",
+        ),
+        (
+            "SELECT * FROM t WHERE REGEXP_LIKE(a LIKE b ESCAPE '!', 'x')",
+            "SELECT * FROM t WHERE (a LIKE b ESCAPE '!') RLIKE 'x'",
+        ),
     ],
 )
 def test_format_odps_rlike_keeps_its_operands(sql: str, expected: str) -> None:
@@ -1293,6 +1395,93 @@ def test_format_odps_rlike_keeps_its_operands(sql: str, expected: str) -> None:
     assert regenerated == expected
     assert operands(SQLScript(regenerated, "odps")) == operands(script)
     assert operands(SQLScript(script.format(), "odps")) == operands(script)
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            "SELECT REGEXP_LIKE(a, 'x') || 'y' FROM t",
+            "SELECT (a RLIKE 'x') || 'y' FROM t",
+        ),
+        (
+            "SELECT 'y' || REGEXP_LIKE(a, 'x') FROM t",
+            "SELECT 'y' || (a RLIKE 'x') FROM t",
+        ),
+        (
+            "SELECT REGEXP_LIKE(a, 'x') + 1 FROM t",
+            "SELECT (a RLIKE 'x') + 1 FROM t",
+        ),
+        (
+            "SELECT -REGEXP_LIKE(a, 'x') FROM t",
+            "SELECT -(a RLIKE 'x') FROM t",
+        ),
+        (
+            "SELECT REGEXP_LIKE(a, 'x')[0] FROM t",
+            "SELECT (a RLIKE 'x')[0] FROM t",
+        ),
+        (
+            "SELECT * FROM t WHERE b LIKE REGEXP_LIKE(a, 'x')",
+            "SELECT * FROM t WHERE b LIKE (a RLIKE 'x')",
+        ),
+        (
+            "SELECT * FROM t WHERE b = REGEXP_LIKE(a, 'x')",
+            "SELECT * FROM t WHERE b = (a RLIKE 'x')",
+        ),
+        (
+            "SELECT * FROM t WHERE b BETWEEN REGEXP_LIKE(a, 'x') AND c",
+            "SELECT * FROM t WHERE b BETWEEN (a RLIKE 'x') AND c",
+        ),
+        (
+            "SELECT * FROM t WHERE REGEXP_LIKE(a, 'x') IN (b, c)",
+            "SELECT * FROM t WHERE (a RLIKE 'x') IN (b, c)",
+        ),
+        # parentheses that were written aren't doubled
+        (
+            "SELECT (a RLIKE 'x') || 'y' FROM t",
+            "SELECT (a RLIKE 'x') || 'y' FROM t",
+        ),
+        # nothing to add under AND, OR, NOT, or outside an operator
+        (
+            "SELECT * FROM t WHERE NOT REGEXP_LIKE(a, 'x') AND REGEXP_LIKE(b, 'y')",
+            "SELECT * FROM t WHERE NOT a RLIKE 'x' AND b RLIKE 'y'",
+        ),
+        (
+            "SELECT REGEXP_LIKE(a, 'x') AS c, COALESCE(REGEXP_LIKE(a, 'x'), b) FROM t",
+            "SELECT a RLIKE 'x' AS c, COALESCE(a RLIKE 'x', b) FROM t",
+        ),
+        # an ESCAPE clause follows the predicate as it is
+        (
+            "SELECT * FROM t WHERE a LIKE b RLIKE c ESCAPE '!'",
+            "SELECT * FROM t WHERE (a LIKE b) RLIKE c ESCAPE '!'",
+        ),
+        # a call with flags stays a call, which needs no parentheses
+        (
+            "SELECT REGEXP_LIKE(a, 'x', 'i') || 'y' FROM t",
+            "SELECT REGEXP_LIKE(a, 'x', 'i') || 'y' FROM t",
+        ),
+    ],
+)
+def test_format_odps_rlike_as_an_operand(sql: str, expected: str) -> None:
+    """
+    Test that ``RLIKE`` stays one operand of the operator around it.
+
+    ``REGEXP_LIKE(a, 'x') || 'y'`` concatenates the result of the match;
+    written as ``a RLIKE 'x' || 'y'`` it would match ``a`` against ``'x' || 'y'``.
+    """
+
+    def without_parentheses(script: SQLScript) -> exp.Expr:
+        tree = _odps_trees(script)[0].copy()
+        for paren in list(tree.find_all(exp.Paren)):
+            paren.replace(paren.this)
+        return tree
+
+    script = SQLScript(sql, "odps")
+    regenerated = _odps_trees(script)[0].sql(Odps)
+    assert regenerated == expected
+    reparsed = SQLScript(regenerated, "odps")
+    assert without_parentheses(reparsed) == without_parentheses(script)
+    assert _odps_trees(reparsed)[0].sql(Odps) == regenerated
 
 
 def test_format_oracle_group_by_keeps_explicit_expressions() -> None:
@@ -11458,6 +11647,8 @@ def test_is_call_or_parenthesized(expression: str, engine: str, expected: bool) 
         ("postgresql", True),
         ("sqlite", True),
         ("snowflake", True),
+        # MaxCompute table names aren't case-sensitive
+        ("odps", True),
         ("mysql", False),
         ("base", False),
         ("no_such_engine", False),

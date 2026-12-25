@@ -1450,6 +1450,25 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         return None
 
     @classmethod
+    def normalize_catalog(
+        cls,
+        database: Database,  # pylint: disable=unused-argument
+        catalog: str,
+    ) -> str:
+        """
+        Return the stored name of a catalog that a user or an import refers to.
+
+        Engines that fold unquoted identifiers may know one catalog under several
+        spellings (``sales`` and ``SALES`` in Snowflake). Returning the default
+        catalog's stored name for each of its spellings keeps datasets from
+        splitting over them, and lets a bundle exported from one deployment be
+        imported into another whose connection spells the catalog differently.
+        Callers apply it only to connections limited to their default catalog,
+        where no other catalog can be meant.
+        """
+        return catalog
+
+    @classmethod
     def get_default_schema(cls, database: Database, catalog: str | None) -> str | None:
         """
         Return the default schema for a catalog in a given database.

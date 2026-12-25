@@ -24,7 +24,11 @@ from typing import Any
 from flask import current_app
 from marshmallow import ValidationError
 
-from superset.canvas.definition.ops import newly_unreadable
+from superset.canvas.definition.ops import (
+    newly_unreadable,
+    unsupported_bindings,
+    with_selection_versions,
+)
 from superset.canvas.definition.registry import get_widget_resolver
 from superset.canvas.definition.schemas import canonical_widget_id, empty_definition
 from superset.canvas.definition.validation import (
@@ -114,7 +118,7 @@ class CreateCanvasCommand(CreateMixin, BaseCommand):
                 )
             )
             return
-        if denied := self._unreadable_bindings(definition):
+        if denied := self._checked_bindings(definition):
             exceptions.append(ValidationError(denied, field_name="definition"))
             return
         properties["definition"] = json.dumps(definition)
@@ -122,8 +126,12 @@ class CreateCanvasCommand(CreateMixin, BaseCommand):
         properties["revision"] = 1
 
     @staticmethod
-    def _unreadable_bindings(definition: dict[str, Any]) -> dict[str, list[str]]:
-        """Inline props binding a source the caller can't read, by props path."""
+    def _checked_bindings(definition: dict[str, Any]) -> dict[str, list[str]]:
+        """
+        Inline props binding a source the caller can't read, or a semantic
+        view whose provider isn't installed, by props path. Stamps the
+        selection versions of the props it accepts, as ``add`` does.
+        """
         denied: dict[str, list[str]] = {}
         for node_id, node in definition["nodes"].items():
             props = node.get("props")
@@ -137,6 +145,14 @@ class CreateCanvasCommand(CreateMixin, BaseCommand):
             for source, path in unreadable.items():
                 pointer = "/".join(("", "nodes", node_id, "props", *path))
                 denied[pointer] = [f"unknown {source.label}, or no access to it"]
+            if unreadable:
+                continue
+            if unsupported := unsupported_bindings(props):
+                for path, message in unsupported.items():
+                    pointer = "/".join(("", "nodes", node_id, "props", *path))
+                    denied[pointer] = [message]
+                continue
+            node["props"] = with_selection_versions(props)
         return denied
 
     @staticmethod
