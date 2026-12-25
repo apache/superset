@@ -102,8 +102,9 @@ assists people when migrating to a new version.
   500, with or without overwrite, from those three routes and from chart,
   dataset and saved query import (`/api/v1/chart/import/`,
   `/api/v1/dataset/import/`, `/api/v1/saved_query/import/`). Code that calls
-  the import commands directly gets `ImportRefusedError`, a subclass of
-  `ImportFailedError`, for all five refusals. What gets refused is unchanged.
+  the lower-level `import_database` helper directly gets `ImportRefusedError`,
+  a subclass of `ImportFailedError`, for all five refusals. What gets refused
+  is unchanged.
 - [48373](https://github.com/apache/superset/pull/48373): On a dataset with a
   timezone (`"timezone"` in its extra settings), relative time ranges such as
   `Current day`, `Last week` or `now` are now resolved on that timezone's clock
