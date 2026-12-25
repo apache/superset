@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-25 14:40+0300\n"
+"POT-Creation-Date: 2026-12-25 14:43+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3200,6 +3200,10 @@ msgid "Be careful."
 msgstr ""
 
 msgid "Before"
+msgstr ""
+
+#, python-format
+msgid "Before %s"
 msgstr ""
 
 #, python-format
@@ -8652,6 +8656,10 @@ msgid "Friction between nodes"
 msgstr ""
 
 msgid "Friday"
+msgstr ""
+
+#, python-format
+msgid "From %s"
 msgstr ""
 
 msgid "From date cannot be larger than to date"

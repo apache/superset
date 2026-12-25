@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import { NO_TIME_RANGE, getExtensionsRegistry } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
@@ -31,6 +31,25 @@ import { useFilterPublisher } from './filterBar';
 
 const initialRange = (value: unknown): string =>
   typeof value === 'string' && value ? value : NO_TIME_RANGE;
+
+// Offered under "Last" beside the picker's day/week/month/quarter/year.
+export const QUICK_RANGES = [
+  'Last 7 days',
+  'Last 30 days',
+  'Last 90 days',
+  'Last 12 months',
+];
+
+const NAMED_RANGE = /^Last [0-9]+ (day|week|month|quarter|year)s?$/;
+
+/**
+ * The quick ranges, plus the current range when it is a named one like `Last
+ * 6 months`, so the filter shows its name rather than the dates it covers.
+ */
+export const rangePresets = (timeRange: string): string[] =>
+  NAMED_RANGE.test(timeRange) && !QUICK_RANGES.includes(timeRange)
+    ? [...QUICK_RANGES, timeRange]
+    : QUICK_RANGES;
 
 function FilterTimeRange({
   source,
@@ -48,6 +67,7 @@ function FilterTimeRange({
   const [timeRange, setTimeRange] = useState(() =>
     initialRange(props?.defaultTimeRange),
   );
+  const presets = useMemo(() => rangePresets(timeRange), [timeRange]);
   const publish = useFilterPublisher(nodeId, setFilterValue, () =>
     setTimeRange(NO_TIME_RANGE),
   );
@@ -72,6 +92,8 @@ function FilterTimeRange({
         name={nodeId}
         value={timeRange}
         onChange={(next?: string) => setTimeRange(initialRange(next))}
+        customTimePresets={presets}
+        plainRange
       />
     </FilterField>
   );
