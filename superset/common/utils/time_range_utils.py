@@ -197,7 +197,13 @@ def get_offset_custom_or_inherit(
         from_comparison, date_comparison = get_comparable_bounds(
             outer_from_dttm, offset_date
         )
-        return f"{(from_comparison - date_comparison).days} days ago"
+        days = (from_comparison - date_comparison).days
+        # A custom start after the range start shifts forwards. Spelling
+        # that as a negative "days ago" would flip it back into the past:
+        # the parser resolves "-59 days ago" to 59 days before the source,
+        # so the comparison silently covered the mirrored past period
+        # instead of the period starting on the chosen date.
+        return f"{days} days ago" if days >= 0 else f"{-days} days later"
     return ""
 
 

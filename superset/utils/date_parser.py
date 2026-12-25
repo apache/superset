@@ -476,7 +476,15 @@ def parse_past_timedelta(
     parse_human_timedelta('1 year') find the timedelta 1 year in the future.
     parse_past_timedelta('1 year') returns -datetime.timedelta(-365)
     or datetime.timedelta(365).
+
+    A phrase carrying its own direction ("59 days ago", "59 days later")
+    already says which way it shifts, so it is taken as written: "later"
+    yields a negative past delta, and subtracting it moves bounds
+    forwards. Prefixing "-" unconditionally flipped "later" phrases into
+    the past, which mirrored future custom time comparisons.
     """
+    if re.search(r"\b(?:ago|later|from\s+now)\s*$", delta_str, re.IGNORECASE):
+        return -parse_human_timedelta(delta_str, source_time)
     return -parse_human_timedelta(
         delta_str if delta_str.startswith("-") else f"-{delta_str}",
         source_time,

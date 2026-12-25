@@ -232,6 +232,20 @@ def test__since_until_from_adhoc_filters(dummy_query_object):
             datetime(2026, 10, 16),
             (datetime(2026, 1, 1), datetime(2026, 4, 1)),
         ),
+        # A custom start after the range start compares against the future
+        # period starting on that date, not the mirrored past period.
+        (
+            "2026-03-01",
+            datetime(2026, 1, 1),
+            datetime(2026, 2, 1),
+            (datetime(2026, 3, 1), datetime(2026, 4, 1)),
+        ),
+        (
+            "2026-01-01",
+            datetime(2026, 1, 1),
+            datetime(2026, 2, 1),
+            (datetime(2026, 1, 1), datetime(2026, 2, 1)),
+        ),
         (
             "2025-01-01 : 2025-03-31",
             datetime(2026, 7, 18),

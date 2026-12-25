@@ -927,6 +927,19 @@ def test_parse_past_timedelta(mock_datetime: Mock) -> None:
     assert parse_past_timedelta("-1 year") == timedelta(365)
     assert parse_past_timedelta("52 weeks") == timedelta(364)
     assert parse_past_timedelta("1 month") == timedelta(31)
+    # An explicit direction is honoured: "later" is a negative past delta,
+    # so subtracting it (as get_since_until does for time_shift) moves the
+    # bounds forwards instead of backwards.
+    assert parse_past_timedelta("59 days later") == timedelta(days=-59)
+    assert parse_past_timedelta("59 days ago") == timedelta(days=59)
+    assert get_since_until("2026-01-01 : 2026-02-01", time_shift="59 days later") == (
+        datetime(2026, 3, 1),
+        datetime(2026, 4, 1),
+    )
+    assert get_since_until("2026-01-01 : 2026-02-01", time_shift="59 days ago") == (
+        datetime(2025, 11, 3),
+        datetime(2025, 12, 4),
+    )
 
 
 def test_get_past_or_future() -> None:
