@@ -20,7 +20,6 @@ from typing import Any, Optional
 from marshmallow import Schema
 from sqlalchemy.orm import Session  # noqa: F401
 
-from superset.commands.database.importers.v1.utils import import_database
 from superset.commands.dataset.exceptions import (
     DatasetImportError,
     MultiCatalogDisabledValidationError,
@@ -28,7 +27,10 @@ from superset.commands.dataset.exceptions import (
 from superset.commands.dataset.importers.v1.utils import import_dataset
 from superset.commands.exceptions import CommandInvalidError
 from superset.commands.importers.v1 import ImportModelsCommand
-from superset.commands.importers.v1.errors import import_error_context
+from superset.commands.importers.v1.errors import (
+    import_databases,
+    import_error_context,
+)
 from superset.daos.dataset import DatasetDAO
 from superset.databases.schemas import ImportV1DatabaseSchema
 from superset.datasets.schemas import ImportV1DatasetSchema
@@ -66,16 +68,7 @@ class ImportDatasetsCommand(ImportModelsCommand):
                 database_uuids.add(config["database_uuid"])
 
         # import related databases
-        database_ids: dict[str, int] = {}
-        database_configs: dict[str, dict[str, Any]] = {}
-        for file_name, config in configs.items():
-            if file_name.startswith("databases/") and config["uuid"] in database_uuids:
-                # Keep engine metadata after import_database consumes the config.
-                database_config = config.copy()
-                with import_error_context(file_name, database_config):
-                    database = import_database(config, overwrite=False)
-                database_ids[str(database.uuid)] = database.id
-                database_configs[str(database.uuid)] = database_config
+        database_ids, database_configs = import_databases(configs, database_uuids)
 
         # import datasets with the correct parent ref
         for file_name, config in configs.items():

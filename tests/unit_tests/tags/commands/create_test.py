@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import copy
 from datetime import datetime
 from unittest.mock import MagicMock
 
@@ -647,3 +648,30 @@ def test_create_with_relationships_database_error_is_logged(
         CreateCustomTagWithRelationshipsCommand(data={"name": "owned_tag"}).run()
 
     assert "boom" in caplog.text
+
+
+def test_create_with_relationships_validate_does_not_mutate_command_state(
+    session_with_data: Session, mocker: MockerFixture
+) -> None:
+    """Filtering out a dashboard must leave the original request intact."""
+    from superset.commands.tag.create import CreateCustomTagWithRelationshipsCommand
+    from superset.tags.models import ObjectType
+
+    mocker.patch(
+        "superset.commands.tag.create.current_user_can_modify_object",
+        return_value=False,
+    )
+    objects_to_tag: list[tuple[str, int]] = [(ObjectType.dashboard.name, 100)]
+    command = CreateCustomTagWithRelationshipsCommand(
+        data={"name": "test_tag", "objects_to_tag": objects_to_tag},
+    )
+    state_before = copy.deepcopy(vars(command))
+
+    command.validate()
+
+    assert vars(command) == state_before
+    assert command._properties["objects_to_tag"] == [(ObjectType.dashboard.name, 100)]
+
+    tagged, skipped = command.run()
+    assert tagged == set()
+    assert skipped == {(ObjectType.dashboard.name, 100)}

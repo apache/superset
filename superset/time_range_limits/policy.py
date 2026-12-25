@@ -45,6 +45,8 @@ from superset.utils import json
 from superset.utils.dates import normalize_time_bound
 
 if TYPE_CHECKING:
+    from zoneinfo import ZoneInfo
+
     from superset.connectors.sqla.models import SqlaTable
     from superset.explorables.base import Explorable
     from superset.models.dashboard import Dashboard
@@ -1469,10 +1471,18 @@ def _describe_end(bound: Bound) -> str:
     return f"{_format_bound(value, limit)} ({from_now})"
 
 
-def _iso(value: datetime | None) -> str | None:
-    """A naive server-local datetime as ISO 8601 with the server's UTC offset."""
+def _iso(value: datetime | None, zone: ZoneInfo | None = None) -> str | None:
+    """
+    A naive local datetime as ISO 8601 with its UTC offset: in ``zone`` when
+    given, else in the server's.
+    """
     if value is None:
         return None
+    if zone is not None:
+        try:
+            return value.replace(tzinfo=zone).isoformat()
+        except (ValueError, OverflowError):
+            return value.isoformat()
     try:
         aware = value.astimezone()
         if aware.replace(tzinfo=None) != value:
@@ -1690,6 +1700,7 @@ def validate_date_range(
     dashboard_id: int | None = None,
     filter_preview: bool = False,
     timezone: str | None,
+    zone: ZoneInfo | None = None,
 ) -> None:
     """
     Check one time range against resolved limits. Never reads the clock.
@@ -1703,7 +1714,9 @@ def validate_date_range(
     Sub-day bounds allow one more second either way.
     ``time_offset`` names a time comparison range, for the message and ``extra``
     only. ``dashboard_id`` is the request's verified dashboard, for the message
-    and ``extra``; ``timezone`` is the server's, for ``extra`` only.
+    and ``extra``; ``timezone`` is the time zone the range is in, for ``extra``
+    only, and ``zone`` the dataset's zone when it has one, for the offsets of
+    ``extra``'s bounds (the server's otherwise).
     ``filter_preview`` is as in ``date_range_failure``, for the message only.
     """
     failure = date_range_failure(
@@ -1723,7 +1736,7 @@ def validate_date_range(
             "rule": failure.rule,
             "source": failure.source,
             "limit": failure.limit.as_dict() if failure.limit is not None else None,
-            "actual": {"start": _iso(since), "end": _iso(until)},
+            "actual": {"start": _iso(since, zone), "end": _iso(until, zone)},
             "timezone": timezone,
             "dashboard_id": dashboard_id,
             "filter_id": None,

@@ -69,12 +69,16 @@ export function useCanvasVersionHistory(
   // version clicked before another, or before a draft opened and turned the
   // history off -- is dropped rather than shown in place of the canvas.
   const request = useRef(0);
+  // The live version the list was read against, sent as If-Match on restore.
+  // Kept when a reload fails, so a retry is refused rather than let through.
+  const etag = useRef<string>();
 
   const reload = useCallback(async () => {
     if (!enabled || !canvasUuid) return;
     try {
       const list = await fetchCanvasVersions(canvasUuid);
-      setVersions([...list].reverse());
+      etag.current = list.etag;
+      setVersions([...list.versions].reverse());
       setError(undefined);
     } catch (response) {
       setError(await errorMessage(response));
@@ -94,6 +98,7 @@ export function useCanvasVersionHistory(
 
   useEffect(() => {
     request.current += 1;
+    etag.current = undefined;
     setVersions(undefined);
     setPreview(undefined);
     setLoading(undefined);
@@ -140,7 +145,20 @@ export function useCanvasVersionHistory(
   const restore = useCallback(
     async (versionUuid: string) => {
       if (!canvasUuid) throw new Error('No canvas to restore');
-      const result = await restoreCanvasVersion(canvasUuid, versionUuid);
+      let result: RestoreResult;
+      try {
+        result = await restoreCanvasVersion(
+          canvasUuid,
+          versionUuid,
+          etag.current,
+        );
+      } catch (response) {
+        // Saved since the list was read: reload it, so the user sees that
+        // save and a retry sends the current ETag. The 412's own ETag isn't
+        // adopted, or a blind retry would overwrite the save just reported.
+        if ((response as Response)?.status === 412) await reload();
+        throw response;
+      }
       // Back on the current canvas, as with showCurrent: a preview still
       // loading was asked for before the restore and is dropped.
       request.current += 1;

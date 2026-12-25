@@ -34,6 +34,7 @@ from superset.commands.chart.exceptions import (
     TimeRangeParseFailError,
 )
 from superset.commands.exceptions import CommandException, CommandInvalidError
+from superset.common.utils.time_range_utils import get_dataset_now
 from superset.daos.exceptions import DatasourceNotFound
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
@@ -242,11 +243,12 @@ def _error_answer(key: Any, status: int, body: dict[str, Any]) -> dict[str, Any]
     return {"key": key, "status": "error", "error": {"status": status, "body": body}}
 
 
-def _modern_ranges(key: Any, body: Any) -> dict[str, Any]:
+def _modern_ranges(key: Any, body: Any) -> tuple[dict[str, Any], Explorable | None]:
     """
     One modern chart's answer: its query context built and its access checked
     as ``POST /api/v1/chart/data`` does (``QueryContextProcessor.raise_for_access``
-    up to the time range limits check), then its ranges.
+    up to the time range limits check), then its ranges. With the answer, the
+    datasource the ranges were read on, ``None`` when it couldn't be read.
     """
     try:
         try:
@@ -268,8 +270,8 @@ def _modern_ranges(key: Any, body: Any) -> dict[str, Any]:
         )
     except Exception as ex:  # pylint: disable=broad-except
         logger.info("Chart ranges of %s not read", key, exc_info=True)
-        return _error_answer(key, *_chart_data_error(ex))
-    return _answer(key, found, datasource, non_temporal=non_temporal)
+        return _error_answer(key, *_chart_data_error(ex)), None
+    return _answer(key, found, datasource, non_temporal=non_temporal), datasource
 
 
 _OPEN_TIME_FILTER_RANGE: dict[str, Any] = {
@@ -438,21 +440,24 @@ class ChartRangesRestApi(BaseSupersetApi):
         except ValidationError as error:
             return self.response_400(message=error.messages)
         entries = [entry if isinstance(entry, dict) else {} for entry in data["charts"]]
-        answers = [
+        read = [
             _modern_ranges(entry.get("key"), entry.get("query_context"))
             for entry in entries
         ]
+        answers = [answer for answer, _datasource in read]
         # Read after every range is built, as the query check reads it after its
         # ranges, so the call's own run time never breaks a look-forward bound.
         now = datetime.now()
         if (levels := data.get("levels")) is not None:
-            for entry, answer in zip(entries, answers, strict=True):
+            for entry, (answer, datasource) in zip(entries, read, strict=True):
                 if answer["status"] == "ok":
                     answer.update(
                         _judge(
                             answer,
                             levels,
-                            now,
+                            # The query check measures a dataset with a timezone
+                            # from that zone's clock, as its ranges are on it.
+                            get_dataset_now(datasource) or now,
                             open_time_filter=entry.get("open_time_filter") is True,
                             explore=entry.get("wording") == "explore",
                         )

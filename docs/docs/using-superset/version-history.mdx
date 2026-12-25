@@ -352,7 +352,7 @@ and would overwrite the restore on the next sync.
 
 API clients can guard a restore against edits they haven't seen: send the
 `ETag` from an earlier read of the entity (or of its version list) as an
-`If-Match` header on `POST /api/v1/{chart,dashboard,dataset}/<uuid>/versions/<version_uuid>/restore`.
+`If-Match` header on `POST /api/v1/{chart,dashboard,dataset,canvas}/<uuid>/versions/<version_uuid>/restore`.
 If someone saved the entity in the meantime, the restore is refused with
 `412 Precondition Failed`, nothing changes, and the response's `ETag` names the
 current version. Without the header, the restore runs unconditionally.
