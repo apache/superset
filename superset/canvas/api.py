@@ -113,8 +113,14 @@ from superset.versioning.api_helpers import (
     list_versions_endpoint,
     PathEntityResponseError,
     resolve_endpoint_path_entity,
+    stale_restore_message,
 )
-from superset.versioning.etag import set_version_etag_by_uuid
+from superset.versioning.etag import (
+    is_conditional_write,
+    set_version_etag,
+    set_version_etag_by_uuid,
+    StaleEntityError,
+)
 from superset.versioning.schemas import VersionListItemSchema
 from superset.views.base_api import (
     BaseSupersetModelRestApi,
@@ -1396,6 +1402,12 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                             items: {}
                           timeRange:
                             type: string
+                          semanticSelectionVersion:
+                            type: string
+                            description: >-
+                              For a semantic view, the selection version the
+                              filter's column was picked under; a versioned
+                              view refuses a filter without its current one.
           responses:
             200:
               description: The placement's datasets
@@ -1490,7 +1502,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             error = ex.error
             if error.reason == "missing_datasource":
                 _report_canvas_error(self, ex, 404, scope="placement_data")
-                return self.response_404()
+                return self.response(404, message=error.message)
             if error.status >= 500:
                 logger.warning("Canvas placement query failed", exc_info=True)
             _report_canvas_error(self, ex, error.status, scope="placement_data")
@@ -1688,6 +1700,16 @@ class CanvasRestApi(BaseSupersetModelRestApi):
               format: uuid
             name: version_uuid_str
             description: Version UUID as returned by the list endpoint
+          - in: header
+            schema:
+              type: string
+            name: If-Match
+            required: false
+            description: >-
+              Optional optimistic-concurrency guard. Pass the ``ETag``
+              returned by a prior read of this canvas' version list; the
+              restore is refused with 412 if the canvas was saved since.
+              Without the header the restore runs unconditionally.
           responses:
             200:
               description: The canvas' revision after the restore
@@ -1713,6 +1735,20 @@ class CanvasRestApi(BaseSupersetModelRestApi):
               $ref: '#/components/responses/403'
             404:
               $ref: '#/components/responses/404'
+            412:
+              description: >-
+                The canvas was saved since the version identified by the
+                request's ``If-Match`` header; nothing was restored. The
+                response's ``ETag`` carries the live version: refetch the
+                history before retrying, since the same request will fail
+                again.
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      message:
+                        type: string
             422:
               $ref: '#/components/responses/422'
         """
@@ -1721,13 +1757,27 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             version_uuid = UUID(version_uuid_str)
         except ValueError:
             return self.response_400(message="Invalid UUID")
-        result = RestoreCanvasVersionCommand(canvas_uuid, version_uuid).run()
-        return self.response(
-            200,
-            result={
-                "revision": result.revision,
-                "skippedPlacements": result.skipped_placements,
-            },
+        try:
+            result = RestoreCanvasVersionCommand(
+                canvas_uuid,
+                version_uuid,
+                enforce_if_match=is_conditional_write(),
+            ).run()
+        except StaleEntityError as ex:
+            return set_version_etag(
+                self.response(412, message=stale_restore_message(Canvas)),
+                ex.current_version_uuid,
+            )
+        return set_version_etag_by_uuid(
+            self.response(
+                200,
+                result={
+                    "revision": result.revision,
+                    "skippedPlacements": result.skipped_placements,
+                },
+            ),
+            Canvas,
+            canvas_uuid,
         )
 
     @expose("/schema", methods=("GET",))

@@ -29,6 +29,7 @@ from superset.cli.importexport import (
     export_dashboards,
     export_datasources,
     import_dashboards,
+    legacy_export_dashboards,
 )
 from superset.utils import json
 
@@ -495,3 +496,65 @@ def test_import_dashboards_overwrite_all_no_prompt_without_a_terminal(
     assert "Continue?" not in result.output
     assert command.call_args.kwargs["overwrite_all"] is True
     command.return_value.run.assert_called_once_with()
+
+
+def _mock_legacy_export(mocker: MockerFixture, skipped: list[str]) -> MagicMock:
+    """Stub the legacy export so it reports ``skipped`` and needs no metadata DB."""
+
+    def export(collected: list[str]) -> str:
+        collected.extend(skipped)
+        return '{"dashboards": [], "datasources": []}'
+
+    return mocker.patch(
+        "superset.utils.dashboard_import_export.export_dashboards",
+        side_effect=export,
+    )
+
+
+def test_legacy_export_dashboards_reports_skipped_parts(
+    mocker: MockerFixture, app_context: None, tmp_path: Path
+) -> None:
+    """An export that left parts out says so on stderr, and still writes the file."""
+    _mock_legacy_export(mocker, ["Skipping chart 1", "Skipping dataset 999"])
+    target = tmp_path / "dashboards.json"
+
+    result = CliRunner().invoke(legacy_export_dashboards, ["-f", str(target)])
+
+    assert result.exit_code == 0, result.exception
+    assert "The export is incomplete: 2 parts were left out" in result.stderr
+    assert "Skipping chart 1" in result.stderr
+    assert "Skipping dataset 999" in result.stderr
+    assert result.stdout == ""
+    assert json.loads(target.read_text()) == {"dashboards": [], "datasources": []}
+
+
+def test_legacy_export_dashboards_strict_fails_on_skipped_parts(
+    mocker: MockerFixture, app_context: None, tmp_path: Path
+) -> None:
+    """With ``--strict`` an incomplete export exits non-zero and writes nothing."""
+    _mock_legacy_export(mocker, ["Skipping chart 1"])
+    target = tmp_path / "dashboards.json"
+
+    result = CliRunner().invoke(
+        legacy_export_dashboards, ["-f", str(target), "--strict"]
+    )
+
+    assert result.exit_code == 1
+    assert "The export is incomplete: 1 part was left out" in result.stderr
+    assert result.stdout == ""
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("args", [[], ["--strict"]])
+def test_legacy_export_dashboards_complete_export_is_quiet(
+    mocker: MockerFixture, app_context: None, tmp_path: Path, args: list[str]
+) -> None:
+    """A complete export prints nothing to stderr, with or without ``--strict``."""
+    _mock_legacy_export(mocker, [])
+    target = tmp_path / "dashboards.json"
+
+    result = CliRunner().invoke(legacy_export_dashboards, ["-f", str(target), *args])
+
+    assert result.exit_code == 0, result.exception
+    assert result.stderr == ""
+    assert target.exists()
