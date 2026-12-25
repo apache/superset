@@ -857,7 +857,7 @@ def test_an_unreadable_zone_name_is_logged(
 
     ``ZoneInfo`` is patched because the exception a directory name raises
     depends on the Python version: ``IsADirectoryError`` from the ``tzdata``
-    package before 3.13, ``ZoneInfoNotFoundError`` from 3.13 on.
+    package up to early 3.13 releases, ``ZoneInfoNotFoundError`` after that.
     """
     from superset.utils.dates import get_zone
 
