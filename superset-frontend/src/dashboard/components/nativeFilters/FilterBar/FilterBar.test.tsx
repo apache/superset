@@ -50,6 +50,7 @@ import { ChartCustomizationPlugins } from 'src/constants';
 import { FILTER_BAR_TEST_ID } from './utils';
 import FilterBar from '.';
 import { FILTERS_CONFIG_MODAL_TEST_ID } from '../FiltersConfigModal/FiltersConfigModal';
+import { onFiltersRefresh } from 'src/dashboard/actions/dashboardState';
 import * as dataMaskActions from 'src/dataMask/actions';
 import { requestCascadeReinit } from '../utils';
 import * as loggerActions from 'src/logger/actions';
@@ -5457,13 +5458,18 @@ async function renderRequiredFirstFilter({
     });
   };
 
-  return { appliedValue, resetAppliedValue };
+  return { appliedValue, resetAppliedValue, store };
 }
 
-test.each([false, true])(
-  'picks the first value of a requiredFirst filter after a successful Retry (required: %s)',
-  async required => {
-    const { appliedValue } = await renderRequiredFirstFilter({
+test.each([
+  ['Retry', false],
+  ['Retry', true],
+  ['dashboard refresh', false],
+  ['dashboard refresh', true],
+])(
+  'picks the first value of a requiredFirst filter after a successful %s (required: %s)',
+  async (reload, required) => {
+    const { appliedValue, store } = await renderRequiredFirstFilter({
       failWithStatus: 403,
       enableEmptyFilter: required,
     });
@@ -5484,7 +5490,13 @@ test.each([false, true])(
       },
       { name: 'required-first-reset-chart-data' },
     );
-    await userEvent.click(retry, { delay: null });
+    if (reload === 'Retry') {
+      await userEvent.click(retry, { delay: null });
+    } else {
+      act(() => {
+        store.dispatch(onFiltersRefresh(false));
+      });
+    }
     await act(async () => {
       jest.advanceTimersByTime(1000);
     });

@@ -1694,12 +1694,57 @@ test('Retry unsets the null that a failed requiredFirst fetch set', async () => 
   mockRequestChartData.mockResolvedValue([{ data: [{ country: 'US' }] }]);
   await userEvent.click(retry);
 
-  expect(onFilterSelectionChange.mock.calls[1][1]).toEqual(
-    expect.objectContaining({
-      extraFormData: {},
-      filterState: { value: undefined },
+  await waitFor(() =>
+    expect(onFilterSelectionChange.mock.calls[1]?.[1]).toEqual(
+      expect.objectContaining({
+        extraFormData: {},
+        filterState: { value: undefined },
+      }),
+    ),
+  );
+});
+
+test('a refresh that loads the options unsets the null a failed requiredFirst fetch set', async () => {
+  mockUseTransitiveParentIds.mockReturnValue([]);
+  mockUseFilterDependencies.mockReturnValue({});
+  mockRequestChartData
+    .mockRejectedValueOnce({ status: 500, statusText: 'Server Error' })
+    .mockResolvedValue([{ data: [{ country: 'US' }] }]);
+  const filter = createMockFilter({
+    requiredFirst: true,
+    controlValues: { defaultToFirstItem: true },
+  });
+  const onFilterSelectionChange = jest.fn((_filter, dataMask) => {
+    filter.dataMask = dataMask;
+  });
+  const initialState = getDefaultStoreState();
+  const store = createStore(
+    (state: typeof initialState = initialState, action: { type: string }) => ({
+      ...state,
+      dashboardState: {
+        ...state.dashboardState,
+        ...dashboardStateReducer(state.dashboardState, action),
+      },
     }),
   );
+  render(
+    <Provider store={store}>
+      <FilterValue
+        {...defaultProps}
+        filter={filter}
+        onFilterSelectionChange={onFilterSelectionChange}
+      />
+    </Provider>,
+  );
+  await screen.findByRole('button', { name: 'Retry filter' });
+  expect(filter.dataMask?.filterState?.value).toBeNull();
+
+  act(() => {
+    store.dispatch(onFiltersRefresh(false));
+  });
+
+  expect(await screen.findByTestId('mock-super-chart')).toBeInTheDocument();
+  expect(filter.dataMask?.filterState?.value).toBeUndefined();
 });
 
 test('guard: waits on the initial evaluation of an auto-select parent', async () => {

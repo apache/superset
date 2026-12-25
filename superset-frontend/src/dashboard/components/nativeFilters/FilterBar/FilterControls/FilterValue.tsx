@@ -573,15 +573,6 @@ const FilterValue: FC<FilterValueProps> = ({
   const settledOnErrorRef = useRef(false);
 
   const retryFilter = useCallback(() => {
-    // Unset that null, so the filter picks its first value once options load.
-    const { filterState, setDataMask } = selectionRef.current;
-    if (settledOnErrorRef.current && filterState?.value === null) {
-      setDataMask({
-        extraFormData: {},
-        filterState: { ...filterState, value: undefined },
-      });
-    }
-    settledOnErrorRef.current = false;
     setError(undefined);
     setIsLoading(true);
     setRetryRequested(true);
@@ -683,8 +674,18 @@ const FilterValue: FC<FilterValueProps> = ({
           // may mistake those for the current ones.
           setLoadedFor({ formData: newFormData, ownState: filterOwnState });
           setError(undefined);
-          // The options loaded, so a later Retry must not unset a null the user
-          // may have chosen.
+          // The options loaded: unset the null a failed request settled on, so
+          // the first value is picked however the reload came about.
+          const selection = selectionRef.current;
+          if (
+            settledOnErrorRef.current &&
+            selection.filterState?.value === null
+          ) {
+            selection.setDataMask({
+              extraFormData: {},
+              filterState: { ...selection.filterState, value: undefined },
+            });
+          }
           settledOnErrorRef.current = false;
           handleFilterLoadFinish();
         })
