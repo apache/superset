@@ -17,12 +17,13 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from copy import deepcopy
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, PropertyMock
 
 import pytest
 from pytest_mock import MockerFixture
@@ -30,6 +31,7 @@ from sqlalchemy import text
 from sqlalchemy.orm.session import Session
 
 from superset.canvas.data import PlacementData, query_context_payload, RuntimeFilter
+from superset.canvas.field_metadata import FieldMetadata
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import QueryObjectValidationError, SupersetSecurityException
@@ -115,6 +117,7 @@ def test_returns_rows_and_the_query_that_ran(
             "row_count": 1,
             "inline_data": [{"country": "FR", "count": 3}],
             "coltypes": {},
+            "fields": {},
             "query": "SELECT country ...",
             "language": "sql",
         }
@@ -446,6 +449,16 @@ def semantic_view_run(mocker: MockerFixture) -> tuple[MagicMock, MagicMock]:
     command.return_value.run.return_value = {
         "queries": [{"data": [], "query": "-- sql\nSELECT 1"}]
     }
+    # The view as loaded before the query context, for its provider check.
+    mocker.patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource",
+        side_effect=lambda *args: load.return_value.datasource,
+    )
+    mocker.patch(
+        "superset.common.query_context_factory.authorize_semantic_view_before_metadata",
+        return_value=True,
+    )
+    mocker.patch("superset.security_manager.raise_for_access")
     return load, command
 
 
@@ -497,6 +510,231 @@ def test_a_time_range_on_a_non_temporal_semantic_view_dimension_is_an_error(
     )
 
     command.return_value.run.assert_called_once()
+
+
+def test_a_view_selected_under_an_older_version_is_refused_in_plain_words(
+    semantic_view_run: tuple[MagicMock, MagicMock], mocker: MockerFixture
+) -> None:
+    from superset.canvas.data import run_binding, VIEW_VERSION_CHANGED
+
+    load, command = semantic_view_run
+    load.return_value.datasource.implementation = SimpleNamespace(
+        selection_identity_version="v2"
+    )
+
+    with pytest.raises(QueryObjectValidationError, match=VIEW_VERSION_CHANGED):
+        run_binding({"semanticViewId": 4, "metrics": ["revenue"]})
+    with pytest.raises(QueryObjectValidationError, match=VIEW_VERSION_CHANGED):
+        run_binding(
+            {
+                "semanticViewId": 4,
+                "metrics": ["revenue"],
+                "semanticSelectionVersion": "v1",
+            }
+        )
+    command.return_value.run.assert_not_called()
+
+    run_binding(
+        {"semanticViewId": 4, "metrics": ["revenue"], "semanticSelectionVersion": "v2"}
+    )
+    command.return_value.run.assert_called_once()
+
+
+def test_an_older_version_is_refused_in_plain_words_before_the_pipeline_checks_it(
+    mocker: MockerFixture,
+) -> None:
+    """The pipeline's own validation refuses an older version too, with
+    instructions for Explore and the API. Only the provider and the query's
+    execution are faked here, so that validation runs."""
+    import pyarrow as pa
+    from superset_core.semantic_layers.types import Metric
+    from superset_core.semantic_layers.view import SemanticView as ProviderView
+
+    from superset.canvas.data import run_binding, VIEW_VERSION_CHANGED
+    from superset.commands.chart.data.get_data_command import ChartDataCommand
+    from superset.common.query_object import QueryObject
+    from superset.semantic_layers.models import SemanticView
+
+    provider = MagicMock(spec=ProviderView)
+    provider.features = frozenset()
+    provider.selection_identity_version = "v2"
+    provider.validate_selection_version.side_effect = partial(
+        ProviderView.validate_selection_version, provider
+    )
+    provider.uid.return_value = "canvas-placement-data-test"
+    provider.get_dimensions.return_value = set()
+    provider.get_metrics.return_value = {
+        Metric(id="revenue", name="revenue", type=pa.int64(), definition="SUM(x)")
+    }
+    mocker.patch.object(
+        SemanticView, "implementation", new_callable=PropertyMock, return_value=provider
+    )
+    mocker.patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource",
+        return_value=SemanticView(id=4, name="Orders", configuration="{}"),
+    )
+    # Not the stock check, so the early one before load is skipped, as it is
+    # for a guest or a custom security manager.
+    access = mocker.patch("superset.security_manager.raise_for_access")
+    validate = mocker.spy(QueryObject, "validate")
+    mocker.patch.object(
+        ChartDataCommand, "run", return_value={"queries": [{"data": []}]}
+    )
+    binding = {
+        "semanticViewId": 4,
+        "metrics": ["revenue"],
+        "semanticSelectionVersion": "v1",
+    }
+
+    with pytest.raises(QueryObjectValidationError, match=VIEW_VERSION_CHANGED):
+        run_binding(binding)
+    access.assert_called_once()
+    validate.assert_not_called()
+
+    # The caller's access is checked before the version is read.
+    access.side_effect = SupersetSecurityException(
+        SupersetError(
+            "denied",
+            SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+            ErrorLevel.ERROR,
+        )
+    )
+    with pytest.raises(SupersetSecurityException):
+        run_binding(binding)
+
+    access.side_effect = None
+    run_binding({**binding, "semanticSelectionVersion": "v2"})
+    validate.assert_called_once()
+
+
+def test_a_filter_picked_under_an_older_view_version_is_refused(
+    semantic_view_run: tuple[MagicMock, MagicMock],
+) -> None:
+    """The binding was rebound to the view's current version, but a filter
+    picked under the older one would apply its column to whatever member
+    now carries that name. One that gives no version is told so, rather than
+    that its view changed: an agent passing filters may have left it out."""
+    from superset.canvas.data import (
+        FILTER_VERSION_CHANGED,
+        FILTER_VERSION_MISSING,
+        run_binding,
+    )
+
+    load, command = semantic_view_run
+    load.return_value.datasource.implementation = SimpleNamespace(
+        selection_identity_version="v2"
+    )
+    binding = {
+        "semanticViewId": 4,
+        "metrics": ["revenue"],
+        "semanticSelectionVersion": "v2",
+    }
+
+    for version, refusal in (
+        ("v1", FILTER_VERSION_CHANGED),
+        (None, FILTER_VERSION_MISSING),
+    ):
+        with pytest.raises(QueryObjectValidationError, match=refusal):
+            run_binding(
+                binding,
+                [
+                    RuntimeFilter(
+                        semanticViewId=4,
+                        column="order_date",
+                        timeRange="Last month",
+                        semanticSelectionVersion=version,
+                    )
+                ],
+            )
+    command.return_value.run.assert_not_called()
+
+    # A filter on another source doesn't reach this binding.
+    run_binding(
+        binding,
+        [
+            RuntimeFilter(
+                semanticViewId=5, column="order_date", timeRange="Last month"
+            ),
+            RuntimeFilter(
+                semanticViewId=4,
+                column="country",
+                values=["FR"],
+                semanticSelectionVersion="v2",
+            ),
+        ],
+    )
+    command.return_value.run.assert_called_once()
+
+
+def test_a_view_whose_provider_is_not_installed_is_refused_in_plain_words(
+    semantic_view_run: tuple[MagicMock, MagicMock], mocker: MockerFixture
+) -> None:
+    from superset.canvas.data import run_binding, VIEW_PROVIDER_MISSING
+
+    load, command = semantic_view_run
+    mocker.patch.dict("superset.semantic_layers.registry.registry", {"pg": object()})
+    load.return_value.datasource.semantic_layer = SimpleNamespace(type="gone")
+
+    with pytest.raises(QueryObjectValidationError, match=VIEW_PROVIDER_MISSING):
+        run_binding({"semanticViewId": 4, "metrics": ["revenue"]})
+    command.return_value.run.assert_not_called()
+
+    load.return_value.datasource.semantic_layer = SimpleNamespace(type="pg")
+    run_binding({"semanticViewId": 4, "metrics": ["revenue"]})
+    command.return_value.run.assert_called_once()
+
+
+def test_a_missing_provider_is_refused_before_the_query_context_is_built(
+    mocker: MockerFixture,
+) -> None:
+    """Building the query context reads the view's columns from its provider,
+    which fails on a missing one with an error a viewer can't act on."""
+    from superset.canvas.data import run_binding, VIEW_PROVIDER_MISSING
+    from superset.charts.schemas import ChartDataQueryContextSchema
+
+    mocker.patch.dict(
+        "superset.semantic_layers.registry.registry", {"pg": object()}, clear=True
+    )
+    view = mocker.MagicMock(spec=["type", "semantic_layer", "columns"])
+    view.type = "semantic_view"
+    view.semantic_layer = SimpleNamespace(type="gone")
+    type(view).columns = mocker.PropertyMock(side_effect=KeyError("gone"))
+    get = mocker.patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=view
+    )
+    authorize = mocker.patch(
+        "superset.common.query_context_factory.authorize_semantic_view_before_metadata",
+        return_value=True,
+    )
+    load = mocker.spy(ChartDataQueryContextSchema, "load")
+
+    with pytest.raises(QueryObjectValidationError, match=VIEW_PROVIDER_MISSING):
+        run_binding({"semanticViewId": 4, "metrics": ["revenue"]})
+    assert get.call_args.args[1] == 4
+    authorize.assert_called_once_with(view)
+    load.assert_not_called()
+
+    # The caller's access is checked first: a view they can't read is not
+    # described.
+    authorize.side_effect = SupersetSecurityException(
+        SupersetError(
+            "denied",
+            SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+            ErrorLevel.ERROR,
+        )
+    )
+    with pytest.raises(SupersetSecurityException):
+        run_binding({"semanticViewId": 4, "metrics": ["revenue"]})
+
+
+def test_a_missing_source_says_what_is_missing() -> None:
+    from superset.canvas.query_errors import canvas_query_error
+    from superset.daos.exceptions import DatasourceNotFound
+
+    error = canvas_query_error(DatasourceNotFound())
+
+    assert (error.status, error.reason) == (404, "missing_datasource")
+    assert "no longer exists" in error.message
 
 
 def test_a_semantic_view_is_authorized_before_its_provider_is_asked(
@@ -691,11 +929,24 @@ def aggregate_table(session: Session, tmp_path: Path) -> SqlaTable:
             database_name="canvas_aggregates", sqlalchemy_uri=f"sqlite:///{path}"
         ),
         columns=[
-            TableColumn(column_name="category", type="TEXT", groupby=True),
+            TableColumn(
+                column_name="category",
+                type="TEXT",
+                groupby=True,
+                verbose_name="Category",
+            ),
             TableColumn(column_name="alternate_category", type="TEXT", groupby=True),
             TableColumn(column_name="amount", type="INTEGER"),
         ],
-        metrics=[SqlMetric(metric_name="total_amount", expression="SUM(amount)")],
+        metrics=[
+            SqlMetric(
+                metric_name="total_amount",
+                expression="SUM(amount)",
+                verbose_name="Total amount",
+                d3format=",.2f",
+                currency={"symbol": "EUR", "symbolPosition": "suffix"},
+            )
+        ],
         cache_timeout=-1,
     )
     session.add(table)
@@ -827,6 +1078,18 @@ def test_preview_and_page_execute_the_same_aggregate_query(
     assert "error" not in preview
     assert image is None
     assert run.call_count == 2
+    expected_fields: dict[str, FieldMetadata] = {
+        "category": {"role": "dimension", "verbose_name": "Category"}
+    }
+    if isinstance(metric, str):
+        expected_fields["total_amount"] = {
+            "role": "metric",
+            "verbose_name": "Total amount",
+            "d3format": ",.2f",
+            "currency": {"symbol": "EUR", "symbolPosition": "suffix"},
+        }
+    assert preview["fields"] == page["fields"] == expected_fields
+    assert preview["coltypes"] == page["coltypes"]
     assert preview["sample_rows"] == page["inline_data"]
     assert preview["row_count"] == page["row_count"] <= 5
     assert preview["columns"] == ["category", "total_amount"]
@@ -911,6 +1174,9 @@ def test_replaced_draft_dimension_queries_effective_widget_props(
         {"alternate_category": f"group_{category}", "total_amount": amount}
         for category, amount in [("B", 100), ("F", 90), ("D", 70), ("G", 60), ("A", 40)]
     ]
+    assert page["fields"] == preview["fields"]
+    assert "category" not in page["fields"]
+    assert page["fields"]["alternate_category"] == {"role": "dimension"}
     assert page["inline_data"] == preview["sample_rows"] == expected
     assert page["query"] == preview["query"]
     assert published_state(session) == before
@@ -1114,7 +1380,12 @@ def sales_table(session: Session, tmp_path: Path) -> SqlaTable:
             database_name="canvas_sales", sqlalchemy_uri=f"sqlite:///{path}"
         ),
         columns=[
-            TableColumn(column_name="sold_on", type="DATETIME", is_dttm=True),
+            TableColumn(
+                column_name="sold_on",
+                type="DATETIME",
+                is_dttm=True,
+                verbose_name="Sold on",
+            ),
             TableColumn(column_name="region", type="TEXT", groupby=True),
             TableColumn(column_name="amount", type="INTEGER"),
         ],
@@ -1142,6 +1413,8 @@ def test_a_monthly_grain_returns_one_row_per_month(
 
     assert [row["total"] for row in data.rows] == [3, 4]
     assert len({row["sold_on"] for row in data.rows}) == 2
+    assert data.fields["sold_on"] == {"role": "dimension", "verbose_name": "Sold on"}
+    assert data.coltypes == {"sold_on": 2, "total": 0}
 
 
 def test_a_time_grain_on_a_column_that_is_not_temporal_is_an_error(
@@ -1177,3 +1450,118 @@ def test_a_time_grain_the_database_lacks_is_an_error(
                 "timeGrain": "P3M",
             }
         )
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_real_query_metadata_tracks_dataset_edits_without_changing_values(
+    client: Any,
+    full_api_access: None,
+    aggregate_canvas: Canvas,
+    aggregate_table: SqlaTable,
+    session: Session,
+    can_view_query: MagicMock,
+    empty: bool,
+) -> None:
+    """Use real SQL, including no rows, without persisting display hints in props."""
+    widget = session.query(Widget).one()
+    if empty:
+        props = deepcopy(widget.props)
+        props["dataBinding"]["filters"] = [
+            {"column": "category", "op": "=", "value": "absent"}
+        ]
+        widget.props = props
+        session.commit()
+    stored_props = deepcopy(widget.props)
+    endpoint = f"/api/v1/canvas/{aggregate_canvas.id}/placement/amounts/data"
+    before = client.post(endpoint, json={}).json["result"]["datasets"][0]
+    metric = aggregate_table.metrics[0]
+    metric.verbose_name = "Updated amount"
+    metric.d3format = ".1f"
+    metric.currency = None
+    session.commit()
+    after = client.post(endpoint, json={}).json["result"]["datasets"][0]
+
+    assert before["fields"]["total_amount"]["currency"]["symbol"] == "EUR"
+    assert after["fields"]["total_amount"] == {
+        "role": "metric",
+        "verbose_name": "Updated amount",
+        "d3format": ".1f",
+    }
+    assert before["inline_data"] == after["inline_data"]
+    assert before["query"] == after["query"]
+    assert bool(after["inline_data"]) is not empty
+    assert widget.props == stored_props
+
+
+def test_cached_placement_keeps_metadata_without_extraction_sql(
+    client: Any,
+    full_api_access: None,
+    aggregate_canvas: Canvas,
+    aggregate_table: SqlaTable,
+    session: Session,
+    get_session: Callable[[], Session],
+    mocker: MockerFixture,
+) -> None:
+    """A fresh-session cache hit keeps display hints without SQL during extraction."""
+    from flask import current_app
+    from flask_caching import Cache
+    from sqlalchemy import event
+    from sqlalchemy.engine import Engine
+
+    from superset.canvas.field_metadata import bound_field_metadata
+    from superset.commands.chart.data.get_data_command import ChartDataCommand
+    from superset.common.utils.query_cache_manager import _cache, CacheRegion
+
+    cache = Cache(config={"CACHE_TYPE": "SimpleCache"})
+    cache.init_app(current_app)
+    mocker.patch.dict(_cache, {CacheRegion.DATA: cache})
+    aggregate_table.cache_timeout = 300
+    session.commit()
+    endpoint = f"/api/v1/canvas/{aggregate_canvas.id}/placement/amounts/data"
+    queries = mocker.spy(ChartDataCommand, "run")
+    warehouse_queries = mocker.spy(SqlaTable, "query")
+    extraction_statements: list[list[str]] = []
+
+    def counted_metadata(
+        datasource: object, binding: dict[str, Any], colnames: list[str]
+    ) -> dict[str, FieldMetadata]:
+        """Observe warehouse and metastore SQL only within metadata extraction."""
+        statements: list[str] = []
+
+        def record_sql(
+            _connection: Any,
+            _cursor: Any,
+            statement: str,
+            _parameters: Any,
+            _context: Any,
+            _executemany: bool,
+        ) -> None:
+            statements.append(statement)
+
+        event.listen(Engine, "before_cursor_execute", record_sql)
+        try:
+            return bound_field_metadata(datasource, binding, colnames)
+        finally:
+            event.remove(Engine, "before_cursor_execute", record_sql)
+            extraction_statements.append(statements)
+
+    mocker.patch(
+        "superset.canvas.data.bound_field_metadata", side_effect=counted_metadata
+    )
+    first = client.post(endpoint, json={})
+    assert first.status_code == 200
+    assert not queries.spy_return["queries"][0]["is_cached"]
+    session.close()
+    fresh = get_session()
+    assert fresh is not session
+    second = client.post(endpoint, json={})
+    assert second.status_code == 200
+    assert queries.spy_return["queries"][0]["is_cached"] is True
+    before = first.json["result"]["datasets"][0]
+    after = second.json["result"]["datasets"][0]
+    assert before["inline_data"] == after["inline_data"]
+    assert before["coltypes"] == after["coltypes"]
+    assert after["fields"] == before["fields"]
+    assert after["fields"]["total_amount"]["currency"]["symbol"] == "EUR"
+    assert warehouse_queries.call_count == 1
+    assert extraction_statements == [[], []]
