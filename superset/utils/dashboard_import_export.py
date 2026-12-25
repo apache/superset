@@ -22,12 +22,16 @@ from superset.models.dashboard import Dashboard
 logger = logging.getLogger(__name__)
 
 
-def export_dashboards() -> str:
-    """Returns all dashboards metadata as a json dump"""
+def export_dashboards(skipped: list[str] | None = None) -> str:
+    """
+    Returns all dashboards metadata as a json dump.
+
+    A line for each part the export leaves out is added to ``skipped``.
+    """
     logger.info("Starting export")
     dashboards = db.session.query(Dashboard)
     dashboard_ids = set()
     for dashboard in dashboards:
         dashboard_ids.add(dashboard.id)
-    data = Dashboard.export_dashboards(dashboard_ids)
+    data = Dashboard.export_dashboards(dashboard_ids, skipped)
     return data

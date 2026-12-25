@@ -390,6 +390,26 @@ def _time_range_error(
     )
 
 
+def _time_range_candidates(
+    request: GetTableRequest,
+    view: "SemanticView",
+    catalog: dict[str, Dimension],
+) -> set[str]:
+    """Names of the dimensions the time range could be placed on.
+
+    The query mapper narrows support by the grouped dimensions as well as the
+    metrics, so a date they rule out is not a candidate either.
+    """
+    if not request.dimensions:
+        return set(catalog)
+    return {
+        dimension.name
+        for dimension in view.get_compatible_dimension_metadata(
+            request.metrics, request.dimensions, request.dimension_grains
+        )
+    }
+
+
 def _default_time_column(
     view: "SemanticView",
     temporal: set[str],
@@ -402,8 +422,9 @@ def _default_time_column(
 
     A single selected temporal dimension comes first, as it does for
     time_grain. Then the view's declared default, then the only temporal
-    dimension the selected metrics can reach. Anything else is refused, so a
-    range is never placed on a dimension the metrics are not measured by.
+    dimension the selected metrics and dimensions can reach (``supported``).
+    Anything else is refused, so a range is never placed on a dimension the
+    metrics are not measured by.
     """
     if not temporal:
         return _time_range_error(
@@ -416,6 +437,9 @@ def _default_time_column(
         return grouped[0]
     if len(grouped) == 1:
         return _incompatible_dimensions_error(grouped, metrics, display_name)
+    selection: str = f"metric(s) {sorted(metrics)}" + (
+        f" and dimension(s) {sorted(selected)}" if selected else ""
+    )
     declared: str | None = view.main_dttm_col
     if declared is not None and declared in reachable:
         return declared
@@ -424,7 +448,7 @@ def _default_time_column(
     if not reachable:
         return _time_range_error(
             f"provided, but no temporal dimension on view '{display_name}' "
-            f"can be reached from the selected metric(s) {sorted(metrics)}. "
+            f"can be reached from the selected {selection}. "
             "Remove the time range, or call get_compatible_dimensions for "
             "the valid combinations.",
             # The code the query path reports for the same refusal.
@@ -433,8 +457,8 @@ def _default_time_column(
     choices: str = ", ".join(f"'{name}'" for name in reachable)
     return _time_range_error(
         f"provided, but view '{display_name}' has more than one temporal "
-        f"dimension for the selected metrics: {choices}. Set time_column to "
-        "the one the range applies to."
+        f"dimension for the selected {selection}: {choices}. Set time_column "
+        "to the one the range applies to."
     )
 
 
@@ -500,15 +524,15 @@ def _resolve_external_view_metadata(
         request.time_column is None
         and request.time_range
         and not is_no_time_range(request.time_range)
-        # Unknown names are reported by _validate_request_names.
-        and valid_metrics.issuperset(request.metrics)
-        and valid_columns.issuperset(request.dimensions)
+        # Unknown names (metrics, dimensions, filters, order_by) are reported
+        # by _run_get_table_query, with their "Did you mean" hints.
+        and not _validate_request_names(request, valid_columns, valid_metrics)
     ):
         default_or_error: str | SemanticLayerError = time_col or (
             _default_time_column(
                 view,
                 valid_dttm_columns,
-                set(catalog),
+                _time_range_candidates(request, view, catalog),
                 set(request.dimensions),
                 request.metrics,
                 display_name,

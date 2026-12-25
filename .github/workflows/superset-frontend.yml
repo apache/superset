@@ -169,7 +169,11 @@ jobs:
         # 6 shards at the config's default worker count (80% of 4 vCPUs, so
         # 3). 4 shards with 4 workers each ran out of memory on the 16 GB
         # runners: workers grow as they take more test files, and the
-        # container was OOM-killed partway through.
+        # container was OOM-killed partway through. The step below runs
+        # `npm run cover` (the same Jest flags as `npm run test -- --coverage`)
+        # for its 4 GB per-process heap cap: with `test`'s 8 GB cap, the parent
+        # and 3 workers could together claim twice the runner's memory, and V8
+        # put off garbage collection until the container was killed.
         shard: [1, 2, 3, 4, 5, 6]
       fail-fast: false
     runs-on: ubuntu-26.04
@@ -192,7 +196,7 @@ jobs:
           -e CI=true \
           --rm "$TAG" \
           bash -c \
-          "npm run test -- --coverage --shard=${{ matrix.shard }}/6 --coverageReporters=json"
+          "npm run cover -- --silent --shard=${{ matrix.shard }}/6 --coverageReporters=json"
 
       - name: Upload Coverage Artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
