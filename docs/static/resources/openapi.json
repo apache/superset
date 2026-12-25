@@ -3951,7 +3951,7 @@
             "type": "array"
           },
           "now": {
-            "description": "The server clock, naive ISO.",
+            "description": "The server clock, naive ISO. A chart on a dataset with a timezone is judged on that zone's clock instead.",
             "type": "string"
           },
           "timezone": {
