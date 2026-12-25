@@ -1962,7 +1962,7 @@ Parent and child snapshots are rebuilt in the save transaction after a captured
 edit. If that rebuild fails, the save fails and must be rolled back, so an
 incomplete snapshot is not exposed as restorable history.
 
-### `DATA_CACHE_MAX_VALUE_SIZE` now defaults to 10 MB
+### `DATA_CACHE_MAX_VALUE_SIZE` now defaults to 10 MB (breaking)
 
 `DATA_CACHE_MAX_VALUE_SIZE` limits the serialized size of a single value written
 to the data cache. It defaults to `10 * 1024 * 1024` (10 MB) instead of `None`.
