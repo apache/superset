@@ -44,7 +44,12 @@ and defaults a TLS connection to 8443. So:
   produce a duplicate whose last value wins).
 * when the rewrite introduces ``secure=true`` and the URI has no port, 8123 is
   pinned so the connection keeps addressing the same interface.
-* ``verify=true|false`` has the same meaning in both drivers and is kept.
+* ``verify=true|false`` has the same meaning in both drivers and is kept,
+  written as the canonical ``true``/``false`` because ``clickhouse-connect``
+  only reads ``true``, ``1``, ``y`` and ``yes`` as true.
+* an empty database path becomes ``/default``, the database the legacy driver
+  selects, so unqualified table names keep resolving to the same tables rather
+  than to the connecting user's configured default database.
 
 Native driver (``clickhouse+native://``, ``clickhouse+asynch://``)
 ------------------------------------------------------------------
@@ -62,6 +67,11 @@ Rows left on the legacy driver
   unrecognised ones), so carrying them over verbatim would silently change or
   break the connection;
 * ``verify`` with a non-boolean value (a CA bundle path);
+* a plaintext HTTP row on port 443 or 8443: ``clickhouse-connect`` turns TLS on
+  for those ports whatever ``secure`` says, so the row would silently become a
+  TLS connection;
+* a non-empty ``encrypted_extra``, which can replace the driver's
+  ``connect_args`` wholesale and is not inspected here;
 * a non-default native port, or native TLS (``secure=true``), neither of which
   maps to a known HTTP port without the server's configuration;
 * a rewritten URI that would overflow the ``dbs.sqlalchemy_uri`` column;
@@ -80,7 +90,7 @@ would keep opening the URI editor instead of the new form.
 
 Credentials live in the separately encrypted ``password`` column (the URI only
 carries the masked placeholder), which this migration never reads or writes;
-``extra`` is only read, and ``encrypted_extra`` is untouched.
+``extra`` is only read, and ``encrypted_extra`` is only checked for presence.
 
 Rollback
 --------
@@ -126,6 +136,9 @@ NATIVE_DRIVERS = {"native", "asynch"}
 HTTP_DRIVERS = {"", "http"}
 NATIVE_DEFAULT_PORT = "9000"
 HTTP_DEFAULT_PORT = "8123"
+# clickhouse-connect enables TLS on these ports regardless of ``secure``.
+TLS_INFERRED_PORTS = {"443", "8443"}
+DEFAULT_DATABASE_PATH = "/default"
 
 # Matches the String(1024) length of dbs.sqlalchemy_uri; the rewrite lengthens
 # the scheme (and may add a port), so a row near the limit could overflow.
@@ -142,6 +155,7 @@ databases = sa.table(
     sa.column("id", sa.Integer),
     sa.column("sqlalchemy_uri", sa.String(1024)),
     sa.column("extra", sa.Text),
+    sa.column("encrypted_extra", sa.Text),
     sa.column("configuration_method", sa.String(255)),
     sa.column("changed_on", sa.DateTime),
 )
@@ -212,7 +226,7 @@ def _rewrite_query(query: str, native: bool) -> tuple[list[str], bool]:
                 raise UnconvertibleError("native TLS has no known HTTP port")
             # The legacy HTTP driver ignores ``secure``; TLS comes from protocol.
         elif key == "verify" and not native and lowered in _TRUE | _FALSE:
-            pairs.append(pair)
+            pairs.append(f"verify={'true' if lowered in _TRUE else 'false'}")
         else:
             raise UnconvertibleError(
                 f"parameter {key!r} has no clickhouse-connect equivalent"
@@ -244,6 +258,12 @@ def _rewrite(uri: str) -> str | None:
         # legacy driver always defaulted to 8123.
         port = HTTP_DEFAULT_PORT
 
+    elif not secure and port in TLS_INFERRED_PORTS:
+        raise UnconvertibleError(f"plaintext port {port} would become a TLS connection")
+
+    if path in ("", "/"):
+        path = DEFAULT_DATABASE_PATH
+
     migrated = f"{TARGET_SCHEME}://{userinfo}{host}"
     if port is not None:
         migrated = f"{migrated}:{port}"
@@ -266,8 +286,12 @@ def _migrate_uri(uri: str) -> str | None:
         return None
 
 
-def _check_extra(extra: str | None) -> None:
+def _check_extra(extra: str | None, encrypted_extra: str | None) -> None:
     """Raise when ``extra`` passes driver arguments that may not carry over."""
+    if encrypted_extra:
+        raise UnconvertibleError(
+            "encrypted_extra can override the driver arguments and is not inspected"
+        )
     if not extra:
         return
     try:
@@ -324,7 +348,7 @@ def upgrade() -> None:
             try:
                 migrated = _rewrite(row.sqlalchemy_uri)
                 if migrated is not None:
-                    _check_extra(row.extra)
+                    _check_extra(row.extra, row.encrypted_extra)
             except UnconvertibleError as ex:
                 logger.warning(
                     "Leaving ClickHouse database id=%s on the legacy clickhouse "
@@ -340,6 +364,9 @@ def upgrade() -> None:
                 .where(
                     databases.c.id == row.id,
                     databases.c.sqlalchemy_uri == row.sqlalchemy_uri,
+                    databases.c.extra == row.extra,
+                    databases.c.encrypted_extra == row.encrypted_extra,
+                    databases.c.changed_on == row.changed_on,
                 )
                 .values(sqlalchemy_uri=migrated, configuration_method=DYNAMIC_FORM)
             )

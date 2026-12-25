@@ -1382,6 +1382,7 @@ def test_connect_spec_resolves_grain_addons_configured_for_clickhouse(
                 "clickhouse": {
                     "PT2S": "legacy-2s({col})",
                     "P1D": "legacy-day({col})",
+                    "P1W": "legacy-week({col})",
                 },
                 "clickhousedb": {"P1D": "connect-day({col})"},
             },
@@ -1398,7 +1399,10 @@ def test_connect_spec_resolves_grain_addons_configured_for_clickhouse(
     # an operator-redefined grain has no known width on either spec
     assert grain_bucket_width("P1D", "clickhousedb") is None
     assert grain_bucket_width("PT2S", "clickhousedb") is None
-    assert grain_bucket_width("P1W", "clickhousedb") is not None
+    # a built-in grain redefined only under the legacy key is still redefined
+    # for clickhousedb, so its width is unknown there too
+    assert grain_bucket_width("P1W", "clickhousedb") is None
+    assert grain_bucket_width("P1M", "clickhousedb") is not None
 
 
 def test_clickhouse_connect_resolves_clickhouse_disallowed_defaults() -> None:

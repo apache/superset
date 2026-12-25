@@ -50,6 +50,7 @@ def engine() -> Iterator[Engine]:
         sa.Column("id", sa.Integer, primary_key=True),
         sa.Column("sqlalchemy_uri", sa.String(1024)),
         sa.Column("extra", sa.Text),
+        sa.Column("encrypted_extra", sa.Text),
         sa.Column("configuration_method", sa.String(255)),
         sa.Column("changed_on", sa.DateTime),
     )
@@ -62,6 +63,7 @@ def _seed(
     engine: Engine,
     uris: dict[int, str],
     extras: dict[int, str | None] | None = None,
+    encrypted_extras: dict[int, str | None] | None = None,
 ) -> None:
     with engine.begin() as conn:
         conn.execute(
@@ -71,6 +73,7 @@ def _seed(
                     "id": id_,
                     "sqlalchemy_uri": uri,
                     "extra": (extras or {}).get(id_),
+                    "encrypted_extra": (encrypted_extras or {}).get(id_),
                     "configuration_method": "sqlalchemy_form",
                     "changed_on": CHANGED_ON,
                 }
@@ -133,6 +136,16 @@ def _run(engine: Engine, upgrading: bool) -> None:
             "clickhouse+native://user:p@ss@host:9000/db",
             "clickhousedb+connect://user:p@ss@host:8123/db",
         ),
+        # an empty database path is the legacy driver's "default" database
+        ("clickhouse://localhost", "clickhousedb+connect://localhost/default"),
+        (
+            "clickhouse://localhost:8123/",
+            "clickhousedb+connect://localhost:8123/default",
+        ),
+        (
+            "clickhouse+native://localhost",
+            "clickhousedb+connect://localhost:8123/default",
+        ),
         # IPv6 literal hosts keep their brackets
         ("clickhouse://[::1]:8123/db", "clickhousedb+connect://[::1]:8123/db"),
         ("clickhouse+native://[::1]/db", "clickhousedb+connect://[::1]:8123/db"),
@@ -170,6 +183,20 @@ def test_migrate_uri_http(uri: str, expected: str) -> None:
         (
             f"clickhouse://user:{MASK}@host:8443/db?secure=false&protocol=https",
             f"clickhousedb+connect://user:{MASK}@host:8443/db?secure=true",
+        ),
+        # clickhouse-connect only reads true/1/y/yes as true, so other truthy
+        # spellings are written out canonically
+        (
+            "clickhouse://host:8443/db?protocol=https&verify=on",
+            "clickhousedb+connect://host:8443/db?secure=true&verify=true",
+        ),
+        (
+            "clickhouse://host:8443/db?protocol=https&verify=t",
+            "clickhousedb+connect://host:8443/db?secure=true&verify=true",
+        ),
+        (
+            "clickhouse://host:8443/db?protocol=https&verify=off",
+            "clickhousedb+connect://host:8443/db?secure=true&verify=false",
         ),
         # the translated flag keeps the position of the one it replaces
         (
@@ -229,6 +256,10 @@ def test_migrate_uri_native(uri: str, expected: str) -> None:
         "clickhouse://host:8443/db?protocol=https&verify=/etc/ca.pem",
         "clickhouse+native://host:9000/db?compression=lz4",
         "clickhouse://host:8123/db?protocol=ftp",
+        # clickhouse-connect infers TLS from these ports whatever secure says
+        "clickhouse://host:8443/db",
+        "clickhouse://host:443/db?protocol=http",
+        "clickhouse://host:443/db?secure=true",
         # an unknown driver
         "clickhouse+mystery://host:8123/db",
     ],
@@ -435,3 +466,68 @@ def test_upgrade_converts_rows_without_connect_args(
     _run(engine, upgrading=True)
 
     assert _uris(engine) == {1: f"clickhousedb+connect://user:{MASK}@host:8123/db"}
+
+
+def test_upgrade_converts_https_rows_on_tls_inferred_ports() -> None:
+    assert (
+        _migrate_uri("clickhouse://host:443/db?protocol=https")
+        == "clickhousedb+connect://host:443/db?secure=true"
+    )
+    assert (
+        _migrate_uri("clickhouse://host:8443/db?protocol=https")
+        == "clickhousedb+connect://host:8443/db?secure=true"
+    )
+
+
+def test_upgrade_logs_plaintext_tls_port_rows(engine: Engine, caplog) -> None:
+    uri = "clickhouse://host:8443/db"
+    _seed(engine, {1: uri})
+
+    _run(engine, upgrading=True)
+
+    assert _uris(engine) == {1: uri}
+    assert "id=1" in caplog.text
+
+
+def test_upgrade_skips_rows_with_encrypted_extra(engine: Engine, caplog) -> None:
+    """encrypted_extra can replace connect_args wholesale, so it is not guessed at."""
+    uri = f"clickhouse://user:{MASK}@host:8123/db"
+    _seed(engine, {1: uri}, encrypted_extras={1: "ciphertext"})
+
+    _run(engine, upgrading=True)
+
+    assert _uris(engine) == {1: uri}
+    assert _methods(engine) == {1: "sqlalchemy_form"}
+    assert "id=1" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        {"extra": '{"engine_params": {"connect_args": {"verify": "/ca.pem"}}}'},
+        {"encrypted_extra": "ciphertext"},
+        {"changed_on": datetime(2026, 2, 1)},
+    ],
+)
+def test_upgrade_skips_a_row_edited_after_it_was_read(
+    engine: Engine, edit: dict[str, object]
+) -> None:
+    """An edit landing between the read and the write is not overwritten."""
+    uri = f"clickhouse://user:{MASK}@host:8123/db"
+    _seed(engine, {1: uri})
+    rewrite = migration._rewrite
+
+    def edit_after_read(value: str) -> str | None:
+        result = rewrite(value)
+        migration.op.get_bind().execute(
+            migration.databases.update()
+            .where(migration.databases.c.id == 1)
+            .values(**edit)
+        )
+        return result
+
+    with patch.object(migration, "_rewrite", side_effect=edit_after_read):
+        _run(engine, upgrading=True)
+
+    assert _uris(engine) == {1: uri}
+    assert _methods(engine) == {1: "sqlalchemy_form"}
