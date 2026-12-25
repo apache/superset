@@ -74,6 +74,7 @@ from superset.daos.report import (
     REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
     ReportScheduleDAO,
 )
+from superset.daos.user import UserDAO
 from superset.exceptions import SupersetException
 from superset.key_value.models import KeyValueEntry
 from superset.models.core import Database
@@ -93,6 +94,11 @@ from superset.reports.notifications.base import NotificationContent
 from superset.reports.notifications.exceptions import (
     NotificationError,
     NotificationParamException,
+)
+from superset.subjects.utils import (
+    get_or_create_group_subject,
+    get_or_create_role_subject,
+    get_or_create_user_subject,
 )
 from superset.tasks.types import ExecutorType
 from superset.tasks.utils import get_executor
@@ -4072,3 +4078,121 @@ def test_scheduler_tabular_transport_timeout_records_failure(
         == 1
     )
     email.assert_called_once()
+
+
+@pytest.fixture(params=["group", "role"])
+def report_edited_by_a_team(
+    request: pytest.FixtureRequest,
+    load_birth_names_dashboard_with_slices: None,  # noqa: F811
+) -> Iterator[tuple[ReportSchedule, dict[str, User]]]:
+    """A report whose only editor is a group or a role with three members."""
+    people: dict[str, User] = {}
+    for name in ("creator", "modifier", "bystander"):
+        person = security_manager.add_user(
+            f"team_{name}",
+            name,
+            "Test",
+            f"{name}@team.org",
+            security_manager.find_role("Gamma"),
+            password="general",  # noqa: S106
+        )
+        assert person
+        people[name] = person
+    if request.param == "group":
+        team = security_manager.add_group(
+            "report_team", "Report team", "", users=list(people.values())
+        )
+        subject = get_or_create_group_subject(team.id)
+    else:
+        team = security_manager.add_role("report_team")
+        for person in people.values():
+            person.roles.append(team)
+        subject = get_or_create_role_subject(team.id)
+    assert subject
+    db.session.commit()
+    report_schedule = create_report_notification(
+        email_target="target@email.com",
+        chart=db.session.query(Slice).first(),
+        editors=[subject],
+    )
+    report_schedule.created_by_fk = people["creator"].id
+    report_schedule.changed_by_fk = people["modifier"].id
+    db.session.commit()
+
+    yield report_schedule, people
+
+    db.session.rollback()
+    cleanup_report_schedule(report_schedule)
+    db.session.delete(subject)
+    for person in people.values():
+        person.roles = []
+        person.groups = []
+    db.session.flush()
+    db.session.delete(team)
+    UserDAO.delete(list(people.values()))
+    db.session.commit()
+
+
+def _failure_notice_targets(email_mock: Mock) -> list[str]:
+    return sorted(sent.args[0] for sent in email_mock.call_args_list)
+
+
+@patch("superset.reports.notifications.email.send_email_smtp")
+@patch("superset.utils.screenshots.ChartScreenshot.get_screenshot")
+def test_failed_report_notifies_authors_in_editor_team(
+    screenshot_mock: Mock,
+    email_mock: Mock,
+    report_edited_by_a_team: tuple[ReportSchedule, dict[str, User]],
+) -> None:
+    """The authors hear about a failure, the other members of the team don't."""
+    report_schedule, _ = report_edited_by_a_team
+    screenshot_mock.side_effect = Exception("screenshot failed")
+
+    with pytest.raises(ReportScheduleScreenshotFailedError):
+        AsyncExecuteReportScheduleCommand(
+            TEST_ID, report_schedule.id, datetime.utcnow()
+        ).run()
+
+    assert _failure_notice_targets(email_mock) == [
+        "creator@team.org",
+        "modifier@team.org",
+    ]
+
+
+@patch("superset.reports.notifications.email.send_email_smtp")
+def test_failure_notice_skips_authors_who_left_editor_team(
+    email_mock: Mock,
+    report_edited_by_a_team: tuple[ReportSchedule, dict[str, User]],
+) -> None:
+    """Failure details are for editors, so a former member no longer gets them."""
+    report_schedule, people = report_edited_by_a_team
+    people["creator"].groups = []
+    people["creator"].roles = [security_manager.find_role("Gamma")]
+    people["modifier"].active = False
+    db.session.commit()
+
+    BaseReportState(report_schedule, datetime.utcnow(), uuid4()).send_error(
+        "report", "boom"
+    )
+
+    email_mock.assert_not_called()
+
+
+@patch("superset.reports.notifications.email.send_email_smtp")
+def test_retry_notice_reaches_authors_in_editor_team(
+    email_mock: Mock,
+    report_edited_by_a_team: tuple[ReportSchedule, dict[str, User]],
+) -> None:
+    """Someone who is an editor both directly and through the team gets one email."""
+    report_schedule, people = report_edited_by_a_team
+    report_schedule.editors.append(get_or_create_user_subject(people["creator"].id))
+    db.session.commit()
+
+    BaseReportState(
+        report_schedule, datetime.utcnow(), uuid4()
+    ).send_retry_notification(1, 3, "boom")
+
+    assert _failure_notice_targets(email_mock) == [
+        "creator@team.org",
+        "modifier@team.org",
+    ]

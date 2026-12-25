@@ -7336,7 +7336,7 @@ def _make_missing_executor_schedule(mocker: MockerFixture, target: str) -> Any:
     schedule.retry_scheduled_dttm = None
     schedule.execution_owner = None
     schedule.get_native_filters_params.return_value = (None, [])
-    editor = mocker.Mock()
+    editor = mocker.Mock(type=SubjectType.USER)
     editor.user.email = "owner@example.com"
     schedule.editors = [editor]
     if target == "tab":
