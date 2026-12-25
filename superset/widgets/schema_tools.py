@@ -46,10 +46,31 @@ def _defs(root: dict[str, Any]) -> dict[str, Any]:
     return root.get("$defs", {}) or {}
 
 
+def _nullable_variant(node: dict[str, Any]) -> dict[str, Any] | None:
+    """The one non-null shape of an ``Optional`` field's ``anyOf``, if any.
+
+    Pydantic serves ``Model | None`` as ``anyOf: [<Model>, {"type": "null"}]``.
+    Unions of several non-null shapes are left alone.
+    """
+    variants = node.get("anyOf")
+    if not isinstance(variants, list) or len(variants) != 2:
+        return None
+    shapes = [variant for variant in variants if variant != {"type": "null"}]
+    if len(shapes) == 1 and isinstance(shapes[0], dict):
+        return shapes[0]
+    return None
+
+
 def _deref(root: dict[str, Any], node: dict[str, Any]) -> dict[str, Any]:
     """Resolve a node's single ``$ref`` (optionally wrapped in a one-element
-    ``allOf``) against ``root['$defs']``, merging any sibling keys. Non-ref
-    nodes are returned unchanged. Not recursive — resolves one level."""
+    ``allOf``, or in a nullable ``anyOf``) against ``root['$defs']``, merging
+    any sibling keys. Non-ref nodes are returned unchanged. Not recursive —
+    resolves one level."""
+    if (variant := _nullable_variant(node)) is not None:
+        node = {
+            **variant,
+            **{key: value for key, value in node.items() if key != "anyOf"},
+        }
     ref: str | None = None
     extras: dict[str, Any] = {}
     if "$ref" in node:
@@ -196,7 +217,9 @@ def _prune_object(
                 out_properties[name] = _inline(root, prop)
 
     result: dict[str, Any] = {"type": "object", "properties": out_properties}
-    for key in ("title", "description", "required"):
+    # `oneOf` keeps "exactly one of these" constraints, such as a binding's
+    # one source, which `required` can't say.
+    for key in ("title", "description", "required", "oneOf"):
         if key in node:
             result[key] = node[key]
     # Signal that some optional children were withheld (collapsed) from this

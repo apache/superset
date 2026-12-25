@@ -52,7 +52,6 @@ from superset.commands.report.exceptions import (
 )
 from superset.commands.report.execute import (
     _should_build_execution_context,
-    _without_window_row_limit,
     AsyncExecuteReportScheduleCommand,
     BaseReportState,
     log_report_delivery_phase,
@@ -64,6 +63,7 @@ from superset.commands.report.execute import (
 )
 from superset.commands.report.execution_claim import normalize_window
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
+from superset.common.unpaged_queries import _without_window_row_limit
 from superset.daos.report import (
     REPORT_SCHEDULE_ERROR_NOTIFICATION_MARKER,
     REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
@@ -368,8 +368,7 @@ def test_old_retry_is_discarded_before_state_machine(
     model.retry_on_failure = True
     model.last_state = last_state
     model.retry_scheduled_dttm = datetime(2026, 9, 16 if enabled else 15)
-    command._model = model
-    mocker.patch.object(command, "validate")
+    mocker.patch.object(command, "_load_model", return_value=model)
     mocker.patch(
         "superset.commands.report.execute.feature_flag_manager.is_feature_enabled",
         return_value=enabled,
@@ -389,7 +388,7 @@ def test_attachment_free_alert_skips_permalink_precommit(
     from superset.commands.report.execution_claim import ExecutionClaim
 
     command = AsyncExecuteReportScheduleCommand(str(uuid4()), 11, datetime.utcnow())
-    command._model = ReportSchedule(
+    schedule = ReportSchedule(
         id=11,
         name="query-only alert",
         type=ReportScheduleType.ALERT,
@@ -397,7 +396,7 @@ def test_attachment_free_alert_skips_permalink_precommit(
         dashboard_id=7,
         last_state=ReportState.NOOP,
     )
-    mocker.patch.object(command, "validate")
+    mocker.patch.object(command, "_load_model", return_value=schedule)
     mocker.patch(
         "superset.commands.report.execute._should_build_execution_context",
         return_value=False,
@@ -430,14 +429,14 @@ def test_report_execution_runs_with_its_report_id(
     from superset.commands.report.execution_claim import ExecutionClaim
 
     command = AsyncExecuteReportScheduleCommand(str(uuid4()), 11, datetime.utcnow())
-    command._model = ReportSchedule(
+    schedule = ReportSchedule(
         id=11,
         name="alert",
         type=ReportScheduleType.ALERT,
         report_format=ReportDataFormat.NONE,
         last_state=ReportState.NOOP,
     )
-    mocker.patch.object(command, "validate")
+    mocker.patch.object(command, "_load_model", return_value=schedule)
     mocker.patch(
         "superset.commands.report.execute._should_build_execution_context",
         return_value=False,
@@ -624,7 +623,7 @@ def test_command_terminalizes_claimed_alert_and_report_on_escape(
     from superset.commands.report.execution_claim import ExecutionClaim
 
     command = AsyncExecuteReportScheduleCommand(str(uuid4()), 11, datetime.utcnow())
-    command._model = ReportSchedule(
+    schedule = ReportSchedule(
         id=11,
         name="fallback",
         type=schedule_type,
@@ -632,7 +631,7 @@ def test_command_terminalizes_claimed_alert_and_report_on_escape(
         last_state=ReportState.NOOP,
         working_timeout=600,
     )
-    mocker.patch.object(command, "validate")
+    mocker.patch.object(command, "_load_model", return_value=schedule)
     mocker.patch(
         "superset.commands.report.execute.get_executor", return_value=(None, "admin")
     )
@@ -5700,13 +5699,13 @@ def test_disabled_retry_command_calls_fenced_cancellation(
     command = AsyncExecuteReportScheduleCommand(
         str(uuid4()), 11, window, is_retry=True, expected_owner="owner"
     )
-    command._model = ReportSchedule(
+    schedule = ReportSchedule(
         id=11,
         retry_on_failure=opt_in,
         last_state=ReportState.RETRYING,
         retry_scheduled_dttm=window,
     )
-    mocker.patch.object(command, "validate")
+    mocker.patch.object(command, "_load_model", return_value=schedule)
     mocker.patch(
         "superset.commands.report.execute.feature_flag_manager.is_feature_enabled",
         return_value=global_enabled,

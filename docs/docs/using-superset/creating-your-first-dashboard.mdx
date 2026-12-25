@@ -36,7 +36,8 @@ to query and visualize data from it. If you're using Superset locally via
 skip this step because a Postgres database, named **examples**, is included and
 pre-configured in Superset for you.
 
-Under the **+** menu in the top right, select Data, and then the _Connect Database_ option:
+Under the **+** menu in the top right, select Data, and then the _Connect database_ option
+(_Connect data_ when [semantic layers](./semantic-layer-connections.mdx#opening-a-connection-form) are enabled):
 
 <img
   src={useBaseUrl('/img/tutorial/tutorial_01_add_database_connection.png')}
@@ -109,13 +110,18 @@ Navigate to **Data ‣ Datasets** and select the **+ Dataset** button in the top
 
 <img src={useBaseUrl('/img/tutorial/tutorial_08_sources_tables.png')} />
 
-A modal window should pop up in front of you. Select your **Database**,
-**Schema**, and **Table** using the drop downs that appear. In the following example,
-we register the **cleaned_sales_data** table from the **examples** database.
+This opens the dataset creation page. Pick the database at the top of the left panel, then
+browse its schemas and tables in the same tree SQL Lab uses. Click a table to preview its
+columns on the right. A warning icon marks tables that already have a dataset. In the following
+example, we register the **cleaned_sales_data** table from the **examples** database.
 
-<img src={useBaseUrl('/img/tutorial/tutorial_09_add_new_table.png')} />
+To finish, click **Create and explore dataset** to save the dataset and go on to pick a chart
+type for it, or choose **Create dataset** from that button's drop-down to save it and return to
+the list of datasets.
 
-To finish, click the **Add** button in the bottom right corner. You should now see your dataset in the list of datasets.
+To register several tables from the same connection, check **Select multiple tables**, select up
+to 100 tables, and click **Create datasets**. Superset creates one physical dataset per new table
+and reports **Created**, **Skipped**, or **Failed** for each selection.
 
 When Semantic Layers is enabled, the chart creation page calls datasets and semantic views
 **datasources**. Its **Add a datasource** link opens the Datasources list, where **New**
@@ -147,7 +153,19 @@ for how the column should be treated in the Explore workflow:
 - Should the column be filterable?
 - Is the column dimensional?
 - If it's a datetime column, how should Superset parse
-  the datetime format? (using the [ISO-8601 string pattern](https://en.wikipedia.org/wiki/ISO_8601))
+  the datetime format? (a Python `strftime` pattern with a year, such as
+  `%Y-%m-%d` for [ISO 8601](https://en.wikipedia.org/wiki/ISO_8601), or an
+  epoch marker such as `epoch_s`)
+
+:::note
+On PostgreSQL, a string column can also use a non-ISO **Datetime format** such
+as `%d/%m/%Y` or `%m/%d/%Y %H:%M`. Superset parses the column with
+`TO_TIMESTAMP` both when it groups by a time grain and when it applies a time
+range filter, so the filter compares dates rather than text. Other databases
+accept the formats they did before (ISO 8601 and epoch formats); for a string
+column in another layout, convert it to a date or timestamp in a calculated
+column or in the dataset's SQL.
+:::
 
 <img src={useBaseUrl('/img/tutorial/tutorial_column_properties.png')} />
 
@@ -277,6 +295,46 @@ to clear the default. Unrelated updates preserve the setting.
 Filter-value discovery reports `parent_unresolved` until an enabled automatic
 parent without an explicit value has settled.
 
+### Matching text in a Value filter
+
+A **Value** filter on a text column can match part of a value instead of picking
+exact values. In the filter's settings, choose a **Match type**:
+
+- **Exact match (IN)** (default): viewers pick values from a list.
+- **Contains text (ILIKE %x%)**, **Starts with (ILIKE x%)** or
+  **Ends with (ILIKE %x)**: the list becomes a text box, and charts are filtered
+  by a case-insensitive pattern match on what the viewer types.
+
+The text options only appear for string columns, and switching to a non-text
+column resets the setting to **Exact match**. `ILIKE` queries cannot use indexes
+effectively, so they may be slow on large datasets. Support for `ILIKE` and its
+case-insensitivity depends on the database engine.
+
+### Limiting the grains in a Time Grain filter
+
+A **Time grain** filter (or chart customization) offers every time grain the
+dataset's database supports. To show viewers fewer, turn on **Pre-filter
+available values** in its settings and pick the grains to keep. This is a UI
+allow-list only: it narrows the choices in the control and adds no conditions to
+the underlying queries. The option appears only when the dataset has time grains.
+
+### Restoring default filter values
+
+The filter bar's settings menu (the gear icon) has a **Restore default values** item, for
+viewers as well as editors. It sets every filter in scope back to its saved default value, and a
+filter set to **Select first filter value by default** goes back to its first value. Like other
+filter changes, nothing happens to the charts until you click **Apply filters** (**Apply** in a
+horizontal filter bar).
+
+### Filters on charts from different datasets
+
+A native filter is defined on one dataset's column, but it applies to every chart in its scope
+whose dataset has a column with the same name, including charts built on other datasets. Charts
+whose dataset has no column of that name run without the filter, and their filter indicator lists
+it as incompatible. Cross-filters work the same way: clicking a chart filters other charts on the
+column name. To filter several datasets together, give the shared column the same name in each
+of them, renaming it in a virtual dataset if needed.
+
 ### Native filters on semantic views
 
 When the `SEMANTIC_LAYERS` feature flag is enabled, Superset can connect to external semantic layers
@@ -346,13 +404,18 @@ that produced a semantic-view chart's data:
 
 1. Run the chart and wait for its data to load.
 2. In Explore, open the chart's more options menu and select **View query**. On a dashboard, select
-   **View query** from the chart's header menu.
+   **Query inspector** from the chart's header menu and open the **Query** tab.
 3. Select **Copy** below a displayed block to copy its complete text, including the request-kind
    headers. Long requests are scrollable and are not truncated when copied.
 
-View query shows the requests from the chart's latest completed run in the current session. After
+Both views show the requests from the chart's latest completed run in the current session. After
 changing filters or other chart settings, let the chart run again to inspect the updated requests.
-Opening View query does not execute a query or provide a preview before the chart runs.
+Opening either view does not execute a new provider query.
+
+On a dashboard, users with **can view query** on Dashboard can also open **Stats** to see the
+query count, returned rows, cache hits, response size, and chart load time (including rendering).
+Users who can also explore the chart or use **View as table** can open **Response** to view and
+copy the latest chart response as JSON. Both tabs use data already loaded by the chart.
 
 Requests are displayed verbatim, in the order reported, with headers identifying their kind, such as
 SQL, JSON, or GraphQL. Recognized kinds receive syntax highlighting; other kinds appear as plain
@@ -363,10 +426,10 @@ runs.** Run the chart to make its reported requests available. If a run report i
 request text or an error for an entry, the message is **No provider query is available for this run.** This can
 occur when a provider does not report request text; it does not mean the chart returned no data.
 
-If the run fails, View query displays the chart's error message. For responses containing both
+If the run fails, each view displays the chart's error message. For responses containing both
 requests and errors, each error appears alongside the reported requests.
 
-View query for regular dataset charts is unchanged.
+For regular dataset charts, the **Query** tab shows the generated SQL.
 
 ### Creating charts in Explore view
 
@@ -443,6 +506,26 @@ Congrats! You’ve successfully linked, analyzed, and visualized data in Superse
 of other table configuration and visualization options, so please start exploring and creating
 slices and dashboards of your own.
 
+### Dynamic chart titles
+
+Chart titles can include values from native dashboard filters. In **Edit dashboard**
+mode, hover over a chart and click **Configure chart title**. Set a **Base title**,
+enable **Use a dynamic title**, and use **Insert token** to add the base chart title
+or a filter that affects this chart. For example, `{{chart_title}} in {{country}}`
+can display "Revenue in Brazil". The preview uses the currently applied filters.
+
+Click **Apply**, then save the dashboard. Canceling the editor discards its draft;
+applied changes support the dashboard's undo and redo controls. Each occurrence of
+a chart has its own title configuration, and the saved chart's name is unchanged.
+In dashboard edit mode, the chart header shows the base title for editing.
+
+Titles update when filter changes are applied. Multiple selections use the filter's
+display labels. If a referenced filter is cleared, deleted, or no longer affects
+the chart, the complete base title is shown. Filters rejected as incompatible by
+the chart's query also use this fallback. The editor identifies invalid tokens
+so they can be removed or replaced. Disable **Use a dynamic title** to restore a
+static title.
+
 ### Manage access to Dashboards
 
 Access to dashboards is managed via editors and permissions. Non-editor access can be controlled
@@ -497,6 +580,7 @@ Add an `f` parameter to a dashboard URL to open it with filters applied. The val
 | SQL `LIKE` pattern (write `%` as `%25`) | `(name:(like:'Acme%25'))` |
 | Not equal, not one of | `(NOT:(status:archived))`, `(NOT:(status:!(archived,deleted)))` |
 | Either of two values for one column | `(OR:!((country:USA),(country:Canada)))` |
+| More than one condition on one column | `(year:(gte:2020,lt:2024))`, `(year:(gte:2020),AND:!((year:(lt:2024))))` |
 
 For example:
 
@@ -513,25 +597,50 @@ passed this way.
 Each entry is matched to a native filter on the dashboard by column name (ignoring case and
 surrounding spaces):
 
-- **When a native filter targets that column**, the entry becomes that filter's value. The
-  entry is then removed from the URL, since the dashboard's usual filter state carries it
-  from there. Use only a value or list, on a column with a select filter. Other operators
-  show in the filter bar as a plain selection, and the next **Apply** filters the charts by
-  that selection, so a `NOT` can turn into its opposite. Avoid columns with a range filter:
-  `between` stops the range control from loading, and a two-value list is applied as `IN`, not as a range.
-- **When no native filter targets that column**, the condition is sent to every chart on the
-  dashboard. Charts whose dataset has no such column ignore it, so on a dashboard that mixes
+- **When a native filter targets that column and can show the entry**, the entry becomes that
+  filter's value and is removed from the URL, since the dashboard's usual filter state carries it
+  from there. A select filter shows a value or a list (one value on a single-select filter),
+  unless it uses inverse selection or a contains/starts-with match. A numeric range filter shows
+  `between`, `gte`, `lte` or a single number; a range filter limited to a minimum, maximum or
+  exact value shows only that operator. To set both ends of a range filter, use `between`: with
+  `(year:(gte:2020,lte:2024))` the filter takes only the first bound and the other stays in the
+  URL, so the first one is lost when that URL is reloaded or shared.
+- **Otherwise**, the condition is sent to every chart on the dashboard, even charts the column's
+  native filter isn't scoped to. This covers a column with no native filter, and entries the
+  native filter can't show, such as `NOT`, `like`, `gt`/`lt`, or a list on a range filter
+  (applied as `IN`). A matched native filter is cleared so its default doesn't also apply. A
+  required filter keeps its default, and both apply, so a condition that excludes the default
+  returns no rows.
+
+  Charts whose dataset has no such column ignore the condition, so on a dashboard that mixes
   datasets some charts may still show unfiltered totals. The filter bar lists the condition in a
   **URL Filters** section; remove an entry there to drop it from the charts and from the URL. On a
   dashboard with no native filters, viewers who can't edit it don't get a filter bar, so they
   remove the condition by editing `f` out of the address bar and reloading.
 
 `OR` is only kept when every branch is an equality or list on the same column, which turns
-it into one list. `NOT` covers equality, lists, comparisons and `like`, but not `between`.
-Other `OR` and `NOT` forms are ignored; use only the operators in the table above.
+it into one list. `NOT` covers equality, lists, comparisons and `like`, but not `between` or
+more than one operator on a column, such as `(NOT:(year:(gte:2020,lt:2024)))`.
+Other `OR` and `NOT` forms are ignored; use only the operators in the table above. An entry
+that can't be applied, such as an empty `()`, an operator not in the table, or a `between`
+without exactly two values, is skipped and the other entries still apply.
+Each `AND` branch is an object in the same format as the top level, and its conditions must
+match along with the rest.
 
 As with other shared links, filters applied from the URL are not saved as the viewer's own
 filter selections unless the viewer then changes a filter.
+
+### Remembered filter selections
+
+When you're signed in, the native filter selections you last applied on a dashboard are saved
+in your browser and restored the next time you open it, from the dashboard list, a menu or a
+bookmark. A link that carries its own filters (a permalink, a `native_filters_key`, or URL
+filters) wins over the saved selections.
+
+A saved selection is dropped when the filter's settings change, such as its column, type or
+query settings, but not when only its name, scope or default value changes. Saved selections are
+cleared when you log out and don't follow you to another browser. Nothing is saved for guests
+viewing an embedded dashboard.
 
 ### Mark a Dashboard as Favorite
 
@@ -747,9 +856,11 @@ When Auto-detect is active, each row uses the currency code from the designated 
 
 ### ECharts Option Editor
 
-For ECharts-based chart types (line, bar, area, scatter, pie, and others), Explore includes an advanced **ECharts Option Editor** that accepts raw JSON overrides for the underlying ECharts configuration.
-
-Access it via the **Customize** tab → **ECharts Options** section at the bottom of the panel. The JSON you enter is deep-merged on top of Superset's generated ECharts config, so you can override specific options without rewriting the entire config.
+Line, Smooth Line, Area, Bar, Mixed and Candlestick charts have an **ECharts Options (JS object
+literals)** editor at the bottom of the **Customize** tab. It takes a JavaScript object literal
+(JSON works too) of [ECharts options](https://echarts.apache.org/en/option.html), which is
+deep-merged on top of the configuration Superset generates, so you can override specific options
+without rewriting the whole configuration.
 
 **Example:** override the legend position and add a custom title:
 
@@ -770,8 +881,31 @@ A `series` object is merged into every series of the chart, including forecast s
 }
 ```
 
+The same way, a `markLine` in `series` draws reference lines on every series. Each entry in its
+`data` is either a statistic of the series (`"type"` of `average`, `min`, `max` or `median`) or a
+fixed value on one axis (`xAxis` or `yAxis`):
+
+```json
+{
+  "series": {
+    "markLine": {
+      "data": [{ "type": "average", "name": "Average" }, { "yAxis": 100, "name": "Target" }]
+    }
+  }
+}
+```
+
+Series that already draw a reference line of their own, such as event annotations, keep it and
+don't get yours.
+
+Only static values are accepted: no functions, variables or expressions. Each option is checked
+against the options Superset knows about. Options it doesn't know are ignored, and an invalid
+value for a known option is listed as an error under the editor; while there is an error, the
+chart is drawn without any of your overrides.
+
 :::caution
-ECharts option overrides bypass Superset's validation layer. Invalid option keys are silently ignored by ECharts. Overrides that conflict with Superset-generated options (e.g., a `series` array, which replaces the generated series) may produce unexpected results.
+Overrides that conflict with Superset-generated options may produce unexpected results. For
+example, a `series` array replaces the generated series instead of being merged into them.
 :::
 
 ### Table Chart: Exporting Filtered Data
@@ -799,6 +933,18 @@ When a dashboard has tabs, each tab gets its own shareable URL. Navigate to the 
 When you return to a dashboard with selected native filters, those values apply to charts
 in each filter's configured scope. A filter scoped to one tab does not apply to charts
 outside that scope.
+
+### Styling dashboards for light and dark mode
+
+Superset sets a `data-theme-mode` attribute on the page's `<html>` element,
+with the value `light` or `dark` (the mode currently in effect), and updates it
+when the theme changes. Dashboard CSS can use it to style each mode separately:
+
+```css
+[data-theme-mode="dark"] .my-class {
+  background-color: #1f1f1f;
+}
+```
 
 ### Retrying a Filter
 
@@ -861,7 +1007,9 @@ previous names are reserved so older links keep working. Renaming a tab's title
 does not change its stored URL name. A new tab derives its URL name from its title
 when the dashboard is saved, unless you set the name explicitly in Tab settings.
 When moving tabs into another tab's scope, existing tabs keep their URL names and
-incoming tabs receive a numeric suffix if needed. A colliding name stays reserved
+incoming tabs receive a numeric suffix if needed. When a new, unsaved incoming
+tab lands ahead of another unsaved tab whose name it would otherwise take, it
+keeps its suffixed name even if you rename it before saving. A colliding name stays reserved
 for its existing owner rather than becoming an alias of the incoming tab. Incoming
 historical names that conflict with destination names or history are discarded.
 Save the dashboard to persist these changes.
@@ -878,6 +1026,9 @@ selected tab in the same tab group.
 
 Dashboard slugs remain optional. Dashboard properties offers a suggestion derived
 from the title; use it to make the dashboard portion of the link readable too.
+No suggestion is offered when the title would give an all-digit or UUID-like
+slug (a title such as `2026`), since the dashboard URL reads those as a
+dashboard ID; type a readable slug such as `2026-plan` instead.
 
 For MCP clients, `get_dashboard_layout` returns each tab's `url_name` path and
 `url`. Use `tabs_only=true` for a compact tab tree containing URL names. Both

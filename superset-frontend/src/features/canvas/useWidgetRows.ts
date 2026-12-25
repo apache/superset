@@ -30,6 +30,7 @@ import { getClientErrorObject } from '@superset-ui/core';
 import { LOG_ACTIONS_CANVAS_ERROR } from 'src/logger/LogUtils';
 import {
   DataBinding,
+  datasourceOf,
   fetchPlacementData,
   PlacementData,
   runtimeFilters,
@@ -43,6 +44,7 @@ export const CanvasVersionContext = createContext<string | undefined>(
   undefined,
 );
 
+/** Rows, types and field metadata share one request lifetime. */
 export interface WidgetRows extends PlacementData {
   loading: boolean;
   error?: string;
@@ -111,7 +113,8 @@ export function useWidgetRows(
     versionUuid,
   });
   const binding = props?.dataBinding as DataBinding | undefined;
-  const bound = Boolean(binding?.datasetId);
+  const datasource = datasourceOf(binding);
+  const bound = Boolean(datasource);
   const selected = runtimeFilters(filters);
   // The binding is in the key so an edit refetches; the server reads it from
   // the stored definition.
@@ -199,7 +202,6 @@ export function useWidgetRows(
   }, [canvasId, log, nodeId, key, refreshKey, attempt]);
   const retry = useCallback(() => setAttempt(count => count + 1), []);
 
-  const datasource = bound ? `${binding?.datasetId}__table` : undefined;
   // Stable between renders, so callers can depend on it in effects.
   return useMemo(
     () => ({

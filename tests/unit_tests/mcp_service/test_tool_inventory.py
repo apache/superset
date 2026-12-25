@@ -59,6 +59,7 @@ TOOL_BUDGETS = {
     # Grew by the `swap` operation, which exchanges two siblings' places.
     "apply_canvas_draft_ops": 6_800,
     "commit_canvas_draft": 800,
+    "convert_dashboard_to_canvas": 1_600,
     "create_canvas_draft": 800,
     "delete_canvas_draft": 600,
     "get_canvas_draft": 700,
@@ -66,11 +67,14 @@ TOOL_BUDGETS = {
     # 6,336 bytes, rounded up plus the standard 100-byte headroom.
     "create_canvas": 6_800,
     "get_canvas": 700,
-    "get_canvas_data": 1_600,
+    # Runtime filters carry the semantic view selection version their column
+    # was picked under: 1,817 bytes, rounded up plus the standard headroom.
+    "get_canvas_data": 2_000,
     "get_widget_control_schema": 1_100,
     "list_canvases": 800,
     "list_widget_types": 700,
-    "preview_widget": 1_600,
+    # Same runtime filter shape as get_canvas_data: 1,776 bytes.
+    "preview_widget": 1_900,
     "update_canvas": 900,
     "apply_dashboard_filters": 4_100,
     "create_dataset": 1_800,
@@ -166,7 +170,7 @@ TOOL_BUDGETS = {
     # 100-byte headroom.
     "manage_native_filters": 12_500,
     "open_sql_lab_with_context": 1_800,
-    "query_dataset": 3_700,
+    "query_dataset": 4_100,
     "remove_chart_from_dashboard": 1_300,
     "restore_chart": 1_100,
     "restore_chart_version": 1_300,

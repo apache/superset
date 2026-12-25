@@ -39,6 +39,7 @@ const listeners: Record<string, Listener[]> = {};
 const mockChart = {
   dispatchAction: jest.fn(),
   dispose: jest.fn(),
+  isDisposed: jest.fn(() => false),
   getOption: jest.fn(() => ({})),
   getZr: jest.fn(() => ({
     off: jest.fn(),
@@ -100,6 +101,7 @@ jest.mock('echarts/components', () => ({
   LegendComponent: 'LegendComponent',
   MarkAreaComponent: 'MarkAreaComponent',
   MarkLineComponent: 'MarkLineComponent',
+  MarkPointComponent: 'MarkPointComponent',
   TitleComponent: 'TitleComponent',
   ToolboxComponent: 'ToolboxComponent',
   TooltipComponent: 'TooltipComponent',
@@ -178,6 +180,66 @@ test('reports distinct legend names even when the native legend is hidden', () =
   );
 
   expect(reportLegendNames).toHaveBeenLastCalledWith(['West', 'East']);
+});
+
+test('restores chart graphics after each options update and cleans up on unmount', async () => {
+  const cleanup = jest.fn();
+  const onOptionsApplied = jest.fn(() => cleanup);
+  const { rerender, unmount } = render(renderEchart({ onOptionsApplied }), {
+    initialState,
+    useRedux: true,
+  });
+  await waitFor(() => expect(onOptionsApplied).toHaveBeenCalledTimes(1));
+  expect(mockChart.setOption.mock.invocationCallOrder[0]).toBeLessThan(
+    onOptionsApplied.mock.invocationCallOrder[0],
+  );
+  rerender(renderEchart({ onOptionsApplied, echartOptions: { xAxis: {} } }));
+  expect(cleanup).toHaveBeenCalledTimes(1);
+  expect(onOptionsApplied).toHaveBeenCalledTimes(2);
+  unmount();
+  expect(cleanup).toHaveBeenCalledTimes(2);
+});
+
+test('removes the Plain legend rendered handler when switching to Scroll and back', async () => {
+  const rendered = jest.fn();
+  const plain = () => renderEchart({ eventHandlers: { rendered } });
+  const { rerender, unmount } = render(plain(), {
+    initialState,
+    useRedux: true,
+  });
+  await waitFor(() =>
+    expect(mockChart.on).toHaveBeenCalledWith('rendered', rendered),
+  );
+
+  rerender(renderEchart({ eventHandlers: {} }));
+  trigger('rendered');
+  expect(rendered).not.toHaveBeenCalled();
+
+  rerender(plain());
+  trigger('rendered');
+  expect(rendered).toHaveBeenCalledTimes(1);
+  expect(mockChart.dispose).not.toHaveBeenCalled();
+
+  mockChart.off.mockClear();
+  unmount();
+  expect(mockChart.off).toHaveBeenCalledWith('rendered', rendered);
+  expect(mockChart.off.mock.invocationCallOrder[0]).toBeLessThan(
+    mockChart.dispose.mock.invocationCallOrder[0],
+  );
+});
+
+test('skips listener cleanup if the chart was already disposed', async () => {
+  const rendered = jest.fn();
+  const { unmount } = render(renderEchart({ eventHandlers: { rendered } }), {
+    initialState,
+    useRedux: true,
+  });
+  await waitFor(() =>
+    expect(mockChart.on).toHaveBeenCalledWith('rendered', rendered),
+  );
+  mockChart.isDisposed.mockReturnValueOnce(true);
+  unmount();
+  expect(mockChart.off).not.toHaveBeenCalled();
 });
 
 test('replaces stale query event handlers without clearing regular event handlers', async () => {
