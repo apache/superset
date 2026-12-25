@@ -120,6 +120,17 @@ test('should render the engine name', () => {
   expect(screen.getByText(/Engine name/)).toBeInTheDocument();
 });
 
+test('should render a fallback title when the engine name is missing', () => {
+  const { error } = mockedProps;
+  render(
+    <DatabaseErrorMessage
+      {...mockedProps}
+      error={{ ...error, extra: { ...error.extra, engine_name: null } }}
+    />,
+  );
+  expect(screen.getByText('DB engine Error')).toBeInTheDocument();
+});
+
 test('should render the editors', async () => {
   render(<DatabaseErrorMessage {...mockedProps} />, { useRedux: true });
   const button = screen.getByText('See more');

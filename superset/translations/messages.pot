@@ -5516,6 +5516,9 @@ msgstr ""
 msgid "DB column %(col_name)s has unknown type: %(value_type)s"
 msgstr ""
 
+msgid "DB engine"
+msgstr ""
+
 msgid "DD/MM format dates, international and European format"
 msgstr ""
 
@@ -21109,6 +21112,9 @@ msgstr ""
 msgid "[optional] this secondary metric is used to define the color as a ratio against the primary metric. When omitted, the color is categorical and based on labels"
 msgstr ""
 
+msgid "[unknown error]"
+msgstr ""
+
 msgid "[untitled customization]"
 msgstr ""
 
@@ -21361,6 +21367,9 @@ msgid "css"
 msgstr ""
 
 msgid "css_template"
+msgstr ""
+
+msgid "ctrl + click"
 msgstr ""
 
 msgid "cumsum"
@@ -21878,6 +21887,9 @@ msgstr ""
 msgid "nativeFilters[%(idx)s].nativeFilterId must be a non-empty string"
 msgstr ""
 
+msgid "new label"
+msgstr ""
+
 msgid "no SQL validator is configured"
 msgstr ""
 
@@ -22308,4 +22320,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 msgid "№"
+msgstr ""
+
+msgid "⌘ + click"
 msgstr ""

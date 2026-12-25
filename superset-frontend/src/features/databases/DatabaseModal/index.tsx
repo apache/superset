@@ -2209,6 +2209,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
   const confirmOverwriteField = () => {
     if (!alreadyExists.length) return null;
 
+    const confirmationWord = t('OVERWRITE');
+
     return (
       <>
         <StyledAlertMargin>
@@ -2229,7 +2231,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
           required
           validationMethods={{ onBlur: () => {} }}
           errorMessage={validationErrors?.confirm_overwrite}
-          label={t('Type "%s" to confirm', t('OVERWRITE'))}
+          label={t('Type "%s" to confirm', confirmationWord)}
           onChange={confirmOverwrite}
           css={formScrollableStyles}
         />

@@ -447,12 +447,14 @@ export const ImportModal: FunctionComponent<ImportModelsModalProps> = ({
       return null;
     }
 
+    const confirmationWord = t('OVERWRITE');
+
     return (
       <>
         <StyledContainer>
           <div className="confirm-overwrite">{confirmOverwriteMessage}</div>
           <div className="control-label">
-            {t('Type "%s" to confirm', t('OVERWRITE'))}
+            {t('Type "%s" to confirm', confirmationWord)}
           </div>
           <Input
             data-test="overwrite-modal-input"

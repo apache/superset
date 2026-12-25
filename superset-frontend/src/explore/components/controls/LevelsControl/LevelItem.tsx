@@ -299,6 +299,10 @@ export default function LevelItem({
       ]
     : [sortField];
 
+  const nameLabel = t('Name');
+  const removeTarget =
+    level.name || t('Level %(number)s', { number: index + 1 });
+
   return (
     <div data-test={`level-${index + 1}`}>
       <Flex align="center" justify="space-between">
@@ -311,10 +315,7 @@ export default function LevelItem({
             buttonStyle="tertiary"
             buttonSize="small"
             icon={<Icons.CloseOutlined iconSize="s" />}
-            aria-label={t(
-              'Remove level %s',
-              level.name || t('Level %(number)s', { number: index + 1 }),
-            )}
+            aria-label={t('Remove level %s', removeTarget)}
             onClick={onRemove}
           />
         </Tooltip>
@@ -324,10 +325,10 @@ export default function LevelItem({
           'name',
           <TextControl
             name={fieldName('name')}
-            label={t('Name')}
+            label={nameLabel}
             description={t('Name one item at this level.')}
             validationErrors={
-              !level.name?.trim() ? [t('%s is required', t('Name'))] : []
+              !level.name?.trim() ? [t('%s is required', nameLabel)] : []
             }
             value={level.name}
             onChange={value => onChange({ ...level, name: String(value) })}

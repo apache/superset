@@ -370,6 +370,24 @@ Check its limits before you use it:
 - Its links open in the same tab. A markdown link has no `target` attribute,
   and the sanitizer removes one written in HTML.
 
+### Nesting one `t()` call in another
+
+Do not put a `t()` or `tn()` call inside the arguments of another one. The
+extraction reads only the outer call, so the inner string never reaches
+`messages.pot` and cannot be translated. Assign the inner string first:
+
+```tsx
+// The extraction misses 'DB engine'
+t('%s Error', name || t('DB engine'));
+
+// The extraction finds both strings
+const engineName = name || t('DB engine');
+t('%s Error', engineName);
+```
+
+The custom rules check in pre-commit reports nested calls. The template drift
+check cannot, because its own extraction misses the inner string too.
+
 ### Adding context for translators
 
 A translatable string arrives in a catalog with no surrounding code, so a term
