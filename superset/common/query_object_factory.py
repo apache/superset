@@ -23,6 +23,7 @@ from superset.common.chart_data import ChartDataResultType
 from superset.common.query_object import DEPRECATED_FIELDS, QueryObject
 from superset.common.utils.time_range_utils import (
     get_column_types,
+    get_dataset_now,
     get_since_until_from_time_range,
     get_time_range_filter,
     get_time_range_from_filters,
@@ -136,6 +137,7 @@ class QueryObjectFactory:  # pylint: disable=too-few-public-methods
                 if time_filter is not None
                 else None,
             ),
+            now=get_dataset_now(datasource_model_instance),
         )
         kwargs["from_dttm"] = from_dttm
         kwargs["to_dttm"] = to_dttm

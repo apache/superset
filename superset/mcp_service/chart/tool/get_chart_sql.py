@@ -65,6 +65,7 @@ from superset.mcp_service.chart.schemas import (
 )
 from superset.mcp_service.utils.tool_errors import (
     internal_error_response,
+    invalid_input_detail,
     report_tool_error,
 )
 from superset.time_range_limits.policy import (
@@ -72,7 +73,7 @@ from superset.time_range_limits.policy import (
     TimeRangeLimitsUnavailableError,
 )
 from superset.time_range_limits.telemetry import limit_path
-from superset.utils.error_sanitization import sanitize_error_message
+from superset.utils.date_parser import DateArithmeticOutOfRangeError
 
 logger = logging.getLogger(__name__)
 
@@ -399,11 +400,12 @@ def _sql_from_form_data(
         query_context = _build_query_context_from_form_data(
             form_data, chart, extra_form_data=extra_form_data
         )
-    except MarshmallowValidationError as ex:
+    except (MarshmallowValidationError, DateArithmeticOutOfRangeError) as ex:
+        # The date parser raises these for a time range it cannot read, or
+        # one past the dates Python can represent.
         logger.warning("Invalid chart query data: %s", _safe_exception_message(ex))
-        detail = sanitize_error_message(str(ex.normalized_messages()))
         return ChartError(
-            error=f"Invalid chart query data: {detail}",
+            error=f"Invalid chart query data: {invalid_input_detail(ex)}",
             error_type="ValidationError",
         )
     except (AttributeError, KeyError, TypeError) as ex:

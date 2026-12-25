@@ -123,6 +123,30 @@ msgstr ""
 msgid "!= (Is not equal)"
 msgstr ""
 
+msgid "A new canvas is created with the same charts, filters and layout. This dashboard is not changed."
+msgstr ""
+
+msgid "Canvas title"
+msgstr ""
+
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
+
+msgid "Open canvas"
+msgstr ""
+
+msgid "The canvas could not be created."
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid "The canvas is ready. These parts of the dashboard have no canvas equivalent and were left out:"
+msgstr ""
+
 #, python-format
 msgid "\"%s\" is now the system dark theme"
 msgstr ""
@@ -3581,6 +3605,10 @@ msgstr ""
 
 #, python-format
 msgid "Cannot find the table (%s) metadata."
+msgstr ""
+
+#, python-format
+msgid "Cannot flatten the result: the column(s) %(names)s are present both as an index level and as a column. Rename or remove the duplicate column or dimension."
 msgstr ""
 
 msgid "Cannot have multiple credentials for the SSH Tunnel"
@@ -12042,9 +12070,6 @@ msgstr ""
 msgid "Options outside the time range limit are disabled."
 msgstr ""
 
-msgid "Options unavailable: the semantic view has changed"
-msgstr ""
-
 msgid "Or choose from all databases"
 msgstr ""
 
@@ -16557,6 +16582,9 @@ msgstr ""
 msgid "The canvas was replaced since this draft started, so all your changes were reapplied to it without checking what they overwrite. Review them, then save."
 msgstr ""
 
+msgid "The canvas was saved after its history loaded, so the restore was cancelled to keep that save. Reload the history and choose the version to restore again."
+msgstr ""
+
 #, python-format
 msgid "The canvas will be restored to %s."
 msgstr ""
@@ -17520,6 +17548,9 @@ msgstr ""
 msgid "The values overlap other breakpoint values"
 msgstr ""
 
+msgid "The version list could not be reloaded, so Restore is unavailable."
+msgstr ""
+
 msgid "The version of the service"
 msgstr ""
 
@@ -18240,6 +18271,9 @@ msgid "This filter needs a value before the changes can be applied: %s"
 msgid_plural "These filters need a value before the changes can be applied: %s"
 msgstr[0] ""
 msgstr[1] ""
+
+msgid "This filter's semantic view changed; an editor has to update the filter."
+msgstr ""
 
 msgid "This folder is currently empty"
 msgstr ""
@@ -20896,6 +20930,9 @@ msgid "You're editing. Only you can see changes until you save. You can also use
 msgstr ""
 
 msgid "You've changed datasets. Any controls with data (columns, metrics) that match this new dataset have been retained."
+msgstr ""
+
+msgid "Your Snowflake trial has expired and your warehouses are suspended. The Snowflake account owner needs to add billing information in the Snowflake web UI to re-enable access."
 msgstr ""
 
 msgid "Your account is activated. You can sign in with your credentials."
