@@ -1345,6 +1345,80 @@ def test_waterfall_sort_by_adhoc_axis_matches_by_label() -> None:
     assert [entry[0] for entry in query["orderby"][1:]] == ["region"]
 
 
+def test_funnel_orders_by_its_metric_only_when_sort_by_metric() -> None:
+    """Mirror Funnel buildQuery, which ignores stale sort-direction controls."""
+    form_data = {
+        "groupby": ["status"],
+        "metric": "count",
+        "row_limit": 10,
+        "series_limit_metric": "revenue",
+        "order_desc": False,
+    }
+    query = build_query_objects_from_form_data(
+        {**form_data, "sort_by_metric": True}, viz_type="funnel"
+    )[0]
+    assert query["columns"] == ["status"]
+    assert query["metrics"] == ["count"]
+    assert query["orderby"] == [["count", False]]
+
+    query = build_query_objects_from_form_data(
+        {**form_data, "sort_by_metric": False}, viz_type="funnel"
+    )[0]
+    assert "orderby" not in query
+
+
+@pytest.mark.parametrize(
+    "sort_controls,sort_metric",
+    [
+        ({"series_limit_metric": "revenue"}, "revenue"),
+        ({"series_limit_metric": ["revenue"]}, "revenue"),
+        ({"timeseries_limit_metric": "revenue"}, "count"),
+    ],
+)
+def test_radar_always_orders_descending(
+    sort_controls: dict[str, Any], sort_metric: str
+) -> None:
+    """Mirror Radar buildQuery: ``series_limit_metric`` or the first metric, DESC."""
+    form_data = {
+        "groupby": ["product_line"],
+        "metrics": ["count", "avg_sales"],
+        "row_limit": 10,
+        "order_desc": False,
+        **sort_controls,
+    }
+    query = build_query_objects_from_form_data(form_data, viz_type="radar")[0]
+    assert query["columns"] == ["product_line"]
+    assert query["metrics"] == ["count", "avg_sales"]
+    assert query["orderby"] == [[sort_metric, False]]
+
+
+@pytest.mark.parametrize(
+    "controls,orderby",
+    [
+        ({}, [["name", True]]),
+        ({"sort_by_metric": True}, [["sum__num", False], ["name", True]]),
+        (
+            {"sort_by_metric": True, "sort_by_series": False, "order_desc": False},
+            [["sum__num", False]],
+        ),
+        ({"sort_by_series": False}, None),
+        ({"row_limit": 0}, None),
+        ({"row_limit": None}, None),
+    ],
+)
+def test_word_cloud_groups_by_series_and_orders_like_frontend(
+    controls: dict[str, Any], orderby: list[list[Any]] | None
+) -> None:
+    """Mirror Word Cloud buildQuery, which orders only under a row limit."""
+    form_data = {"series": "name", "metric": "sum__num", "row_limit": 50000}
+    query = build_query_objects_from_form_data(
+        {**form_data, **controls}, viz_type="word_cloud"
+    )[0]
+    assert query["columns"] == ["name"]
+    assert query["metrics"] == ["sum__num"]
+    assert query.get("orderby") == orderby
+
+
 RAW_TABLE_FORM_DATA = {
     "query_mode": "raw",
     "all_columns": ["name"],
