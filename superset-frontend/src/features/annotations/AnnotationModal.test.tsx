@@ -83,6 +83,8 @@ test.each([
   ['  ', null],
   ['{"country": ["USA", "Canada"]}', { country: ['USA', 'Canada'] }],
   ['{"year": [2004], "active": [true]}', { year: [2004], active: [true] }],
+  ['{"rate": [1.5, -9007199254740991]}', { rate: [1.5, -9007199254740991] }],
+  ['{"id": ["12345678901234567890"]}', { id: ['12345678901234567890'] }],
   ['{}', {}],
 ])('parseDimensions accepts %s', (text, value) => {
   expect(parseDimensions(text)).toEqual({ value });
@@ -97,11 +99,19 @@ test.each([
   '{"country": []}',
   '{"country": [null]}',
   '{"country": [["USA"]]}',
-  '{"year": [1e400]}',
   '{"": ["USA"]}',
 ])('parseDimensions rejects %s', text => {
   expect(parseDimensions(text)).toEqual({ error: expect.any(String) });
 });
+
+test.each(['{"id": [12345678901234567890]}', '{"year": [1e400]}'])(
+  'parseDimensions rejects %s, which JSON cannot hold exactly',
+  text => {
+    expect(parseDimensions(text)).toEqual({
+      error: expect.stringContaining('Put larger numbers in quotes'),
+    });
+  },
+);
 
 test('loads the saved dimensions and saves the edited ones', async () => {
   renderEditModal();

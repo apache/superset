@@ -77,16 +77,28 @@ export const parseDimensions = (
           column.length > 0 &&
           Array.isArray(values) &&
           values.length > 0 &&
-          // A number too large to represent parses as Infinity, which would
-          // be saved as null.
-          values.every(
-            value =>
-              typeof value === 'string' ||
-              typeof value === 'boolean' ||
-              Number.isFinite(value),
+          values.every(value =>
+            ['string', 'number', 'boolean'].includes(typeof value),
           ),
       )
     ) {
+      // JSON.parse rounds integers beyond 2^53 and turns larger numbers into
+      // Infinity, so they would not be saved as typed.
+      const exact = Object.values(parsed)
+        .flat()
+        .every(
+          value =>
+            typeof value !== 'number' ||
+            Number.isSafeInteger(value) ||
+            (Number.isFinite(value) && !Number.isInteger(value)),
+        );
+      if (!exact) {
+        return {
+          error: t(
+            'Numbers in dimensions must be between -9007199254740991 and 9007199254740991. Put larger numbers in quotes, for example ["12345678901234567890"]',
+          ),
+        };
+      }
       return { value: parsed as AnnotationDimensions };
     }
   } catch {

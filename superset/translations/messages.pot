@@ -11758,6 +11758,9 @@ msgstr ""
 msgid "Number of top values"
 msgstr ""
 
+msgid "Numbers in dimensions must be between -9007199254740991 and 9007199254740991. Put larger numbers in quotes, for example [\"12345678901234567890\"]"
+msgstr ""
+
 #, python-format
 msgid "Numbers must be within %(min)s and %(max)s"
 msgstr ""
