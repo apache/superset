@@ -91,7 +91,8 @@ def get_cache_status_from_result(
         cache_hit=cache_hit,
         cache_type="query" if cache_hit else "none",
         cache_age_seconds=cache_age_seconds,
-        cache_key=get_cache_key_info(cache_key) if isinstance(cache_key, str) else None,
+        # A shortened debug label can match more than one query.
+        cache_key=cache_key if isinstance(cache_key, str) and cache_key else None,
         queried_at=queried_at,
         refreshed=force_refresh,
     )

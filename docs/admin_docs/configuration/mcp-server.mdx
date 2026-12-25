@@ -2270,8 +2270,10 @@ unless every error is `NoData` (the chart's query ran and matched no rows).
 - `query_dataset` and `get_table` return `metric_definitions` (each requested
   metric's expression when available: SQL for datasets, or a provider-specific
   expression that may not be SQL for semantic views). `cache_status.cache_key`
-  binds the query, the datasource version and the caller's security context:
-  compare two results only when their keys match. `cache_status.queried_at` is
+  is the full query cache key when available. It reflects the query, the
+  datasource version and the caller's security context. Compare keys only
+  when both are non-null. A match does not establish that the underlying
+  data stayed the same. `cache_status.queried_at` is
   when the rows were fetched, which is query freshness, not source-data
   freshness. Multi-query charts report `cache_status` per query.
 - When the response size guard cuts a list in an info tool,
