@@ -156,6 +156,18 @@ CASES: list[dict[str, Any]] = [
             {"colSpan": 6},
         ],
     },
+    {
+        "name": (
+            "a child that something above reaches down into goes down, "
+            "not across, even with room beside it"
+        ),
+        "columns": 24,
+        "layouts": [
+            {"col": 1, "row": 1, "colSpan": 16, "rowSpan": 3},
+            {"col": 1, "row": 3, "colSpan": 8, "rowSpan": 2},
+            {"col": 9, "row": 3, "colSpan": 8, "rowSpan": 2},
+        ],
+    },
     {"name": "an empty grid resolves to nothing", "columns": 24, "layouts": []},
 ]
 

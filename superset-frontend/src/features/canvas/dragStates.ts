@@ -64,7 +64,7 @@ export interface GridState {
   constraints?: Record<string, SpanConstraints>;
 }
 
-export type DropKind = 'place' | 'swap';
+export type DropKind = 'place' | 'clear' | 'swap';
 
 /** One reading of where a gesture is trying to put a widget. */
 export interface Drop {
@@ -123,8 +123,12 @@ export interface Aim {
  * gesture that asked to move one of them. The trade moves exactly the two
  * widgets it is about. Scoring only where the dragged widget lands is blind to
  * that, which is how it was got wrong.
+ *
+ * A drop cleared of what it only grazes (`clearOf`) beats a literal one for
+ * the same reason: the literal drop is nearer the hand by a column at most,
+ * and pays for it by pushing the neighbour and everything below it.
  */
-const RANK: Record<DropKind, number> = { swap: 0, place: 1 };
+const RANK: Record<DropKind, number> = { swap: 0, clear: 1, place: 2 };
 
 /** Rounding noise, well below the pixel a difference would show up as. */
 const EPSILON = 1e-6;
@@ -169,6 +173,74 @@ const shared = (a: GridPlacement, b: GridPlacement): number => {
 const landsOn = (drop: GridPlacement, on: GridPlacement): boolean =>
   shared(drop, on) * 2 >=
   Math.min(drop.colSpan * drop.rowSpan, on.colSpan * on.rowSpan);
+
+/**
+ * `target` moved the least it takes to overlap nothing in `others`, when all
+ * it does is graze them.
+ *
+ * A drop that only clips a neighbour -- a tile dragged a column too far, a
+ * filter nudged a quarter of its width -- is not aimed at that neighbour, but
+ * taken literally it pushes it, and the push cascades: the neighbour wraps to
+ * a row of its own and takes everything below it down with it. So a drop that
+ * overlaps without landing on anything (`landsOn`) is offered settled beside
+ * what it grazed instead.
+ *
+ * `undefined` when there is nothing to clear: no overlap, a real landing, or
+ * no free spot within half the dropped widget's own size, which would no
+ * longer be a correction of aim.
+ */
+export function clearOf(
+  target: GridPlacement,
+  others: GridPlacement[],
+  columns: number,
+): GridPlacement | undefined {
+  const hit = others.filter(other => shared(target, other) > 0);
+  if (hit.length === 0 || hit.some(other => landsOn(target, other))) {
+    return undefined;
+  }
+  const maxCols = Math.ceil(target.colSpan / 2);
+  const maxRows = Math.ceil(target.rowSpan / 2);
+  const shifts = (
+    axis: (other: GridPlacement) => [number, number],
+    max: number,
+  ): number[] => [
+    0,
+    ...hit.flatMap(axis).filter(shift => Math.abs(shift) <= max),
+  ];
+  const cols = shifts(
+    other => [
+      other.col - (target.col + target.colSpan),
+      other.col + other.colSpan - target.col,
+    ],
+    maxCols,
+  );
+  const rows = shifts(
+    other => [
+      other.row - (target.row + target.rowSpan),
+      other.row + other.rowSpan - target.row,
+    ],
+    maxRows,
+  );
+  let best: { rect: GridPlacement; cost: number } | undefined;
+  cols.forEach(dc => {
+    rows.forEach(dr => {
+      const rect = { ...target, col: target.col + dc, row: target.row + dr };
+      if (
+        rect.col < 1 ||
+        rect.row < 1 ||
+        rect.col + rect.colSpan - 1 > columns ||
+        others.some(other => shared(rect, other) > 0)
+      ) {
+        return;
+      }
+      // Fewest cells moved, and sideways before up or down when tied: the
+      // hand travels across a row far more often than between rows.
+      const cost = Math.abs(dc) + Math.abs(dr) + (dr === 0 ? 0 : 0.5);
+      if (!best || cost < best.cost) best = { rect, cost };
+    });
+  });
+  return best?.rect;
+}
 
 /** A reading's identity: what it is, who with, and where. */
 const identify = (
@@ -265,6 +337,22 @@ export function enumerate(
       landsOn(snap, grid.placements[id]),
   );
   const partner = touched.length === 1 ? touched[0] : undefined;
+  // Only grazing its neighbours: offer the spot just clear of them, which
+  // outranks a literal drop (see `RANK`) so a slight overlap moves nothing.
+  const cleared = clearOf(
+    snap,
+    grid.childIds
+      .filter(id => id !== nodeId && grid.placements[id])
+      .map(id => grid.placements[id]),
+    grid.columns,
+  );
+  if (cleared) {
+    drops.push({
+      id: identify('clear', cleared),
+      kind: 'clear',
+      target: cleared,
+    });
+  }
   if (partner) {
     // The slot it is trading for, which is where this widget will sit --
     // `swapPlacements` applies the same column clamp when it settles it.
