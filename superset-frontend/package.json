@@ -311,7 +311,7 @@
     "tiny-open": "^1.3.0",
     "tscw-config": "^1.1.2",
     "tsx": "^4.23.15",
-    "typescript": "7.0.2",
+    "typescript": "7.1.2",
     "unzipper": "^0.12.5",
     "webpack": "^5.113.0",
     "webpack-bundle-analyzer": "^5.4.3",
@@ -364,8 +364,7 @@
     "tar": "^8.0.2",
     "texture-compressor": {
       "image-size": "^2.0.3"
-    },
-    "undici": "^8.12.4"
+    }
   },
   "browserslist": [
     "last 3 chrome versions",
