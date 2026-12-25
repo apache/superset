@@ -37,6 +37,7 @@ from superset.mcp_service.constants import (
 )
 from superset.mcp_service.guest_token_verifier import GuestTokenVerifier
 from superset.mcp_service.jwt_verifier import DetailedJWTVerifier, MCPJWTVerifier
+from superset.mcp_service.utils.tool_errors import MCPValidationError
 
 if TYPE_CHECKING:
     from superset.mcp_service.dataset_scope import DatasetScopeResolver
@@ -44,7 +45,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class MCPAuthConfigError(ValueError):
+class MCPAuthConfigError(MCPValidationError):
     """Raised when MCP auth is enabled but configured in an unusable state.
 
     Distinct from the generic build errors (e.g. malformed key material) that
@@ -98,6 +99,33 @@ MCP_BUG_REPORT_CONTACT: str | None = None
 #     or returns a value that cannot be parsed as dataset UUIDs -- only the
 #     explicit UNSCOPED sentinel lifts the constraints.
 MCP_DATASET_ROLE_ALLOWLIST: "dict[str, list[str]] | DatasetScopeResolver | None" = None
+
+# Rendered PNG chart previews (get_chart_preview with format="png") drive a
+# headless Chromium per request. They are off unless explicitly enabled, which
+# also makes this the kill switch: set it to False and restart the MCP process
+# to stop all capture work. Only boolean True enables PNG, not strings.
+MCP_PNG_PREVIEW_ENABLED: bool = False
+
+# Positive, finite wall-clock budget for one capture, in seconds, cut to end
+# before the tool call's own deadline. On expiry (or when the client cancels,
+# or the tool call is abandoned) the capture's browser processes are killed,
+# freeing the worker instead of waiting for Playwright's own timeouts.
+# The tool deadline defaults to SQLLAB_TIMEOUT (30 seconds), leaving about 29
+# seconds for capture; raise that deadline too to allow the full 60-second budget.
+MCP_PNG_PREVIEW_TIMEOUT_SECONDS: float = 60
+
+# Maximum simultaneous captures per MCP process; also the capture pool size,
+# read once when the first capture runs. There is no queue: a request over the
+# cap fails at once with a ServerBusy error. Each capture is a full Chromium, so
+# size this to the host's memory, not to the number of callers. Each user may
+# hold only one capture slot. Concurrency must be a positive integer.
+MCP_PNG_PREVIEW_MAX_CONCURRENT: int = 2
+
+# Per-user rate limit: at most this many admitted captures per window, counted
+# per MCP process. A nonnegative integer; 0 disables the limit. The window
+# must be positive and finite. Malformed limits return ConfigurationError.
+MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER: int = 10
+MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS: float = 60
 
 # Maximum admitted warehouse-capable tool calls per application/process. There
 # is no waiting queue: a saturated pool returns a server-busy error. Timed-out
@@ -162,6 +190,12 @@ MCP_RBAC_ENABLED = True
 #   MCP_DISABLED_TOOLS = {"extensions.myorg.myext.some_tool"}
 MCP_DISABLED_TOOLS: set[str] = set()
 
+# Whether agents may publish canvases: commit_canvas_draft, and
+# convert_dashboard_to_canvas, whose canvas is published as it is created.
+# With False both tools are removed and agents hand drafts to people to
+# publish from the canvas page.
+MCP_CANVAS_AGENT_PUBLISH = True
+
 # Structured MCP tool output is opt-in because some clients and transport
 # bridges cannot handle outputSchema and structuredContent consistently. False
 # preserves the legacy text-only wire contract by removing both fields at the
@@ -196,6 +230,14 @@ MCP_STRUCTURED_OUTPUT_ENABLED = False
 # by the hook itself are caught and logged as a warning; they never affect
 # the MCP response.
 MCP_ERROR_HOOK: Callable[[Exception, dict[str, Any]], None] | None = None
+
+# MCP ignored scopes - a set of scopes ignored from the user token.  This allows
+# to enable RBAC-only behaviour for security providers which force to provide
+# a scope when requesting a token
+#
+# Example:
+#   MCP_IGNORED_SCOPES = {"openid", "profile", "email", "offline_access"}
+MCP_IGNORED_SCOPES: set[str] = set()
 
 # =============================================================================
 # MCP Chart Plugin Filtering
@@ -302,19 +344,6 @@ MCP_CSRF_CONFIG = {
     "WTF_CSRF_TIME_LIMIT": None,
 }
 
-# FastMCP Factory Configuration
-MCP_FACTORY_CONFIG = {
-    "name": None,  # Will derive from APP_NAME in app.py
-    "branding": None,  # Will derive from APP_NAME in app.py
-    "instructions": None,  # Will use default from app.py (parameterized with branding)
-    "auth": None,  # No authentication by default
-    "lifespan": None,  # No custom lifespan
-    "tools": None,  # Auto-discover tools
-    "include_tags": None,  # Include all tags
-    "exclude_tags": None,  # Exclude no tags
-    "config": None,  # No additional config
-}
-
 # =============================================================================
 # MCP Storage and Caching Configuration
 # =============================================================================
@@ -383,6 +412,23 @@ MCP_FACTORY_CONFIG = {
 MCP_STORE_CONFIG: dict[str, Any] = {
     "enabled": False,  # Disabled by default - caching uses in-memory store
     "CACHE_REDIS_URL": None,  # Redis URL, e.g., "redis://localhost:6379/0"
+    # TLS settings, applied to rediss:// URLs only. The server certificate and
+    # hostname are verified by default. Point CACHE_REDIS_SSL_CA_CERTS at a CA
+    # bundle (PEM) when Redis uses a certificate from a private CA.
+    # CACHE_REDIS_SSL_CERT_REQS accepts ssl.CERT_* constants (integers) or
+    # "required" (default), "optional" or "none". "none" / ssl.CERT_NONE
+    # disables certificate verification and is an explicit opt-out.
+    "CACHE_REDIS_SSL_CERT_REQS": "required",
+    "CACHE_REDIS_SSL_CA_CERTS": None,
+    # Set False to verify the certificate chain but not the hostname, e.g.
+    # when connecting by IP address or through a name the certificate does
+    # not cover. Ignored when CACHE_REDIS_SSL_CERT_REQS is "none".
+    "CACHE_REDIS_SSL_CHECK_HOSTNAME": True,
+    # Seconds per attempt before a Redis read/write or connection attempt is
+    # abandoned. redis-py retries timeouts, so with redis-py 8 defaults a
+    # stalled Redis fails an operation after roughly a minute.
+    "CACHE_REDIS_SOCKET_TIMEOUT": 5.0,
+    "CACHE_REDIS_SOCKET_CONNECT_TIMEOUT": 5.0,
     # Wrapper class that prefixes all keys. Each consumer provides their own prefix.
     "WRAPPER_TYPE": "key_value.aio.wrappers.prefix_keys.PrefixKeysWrapper",
     # EventStore settings (for multi-pod session management)
@@ -411,7 +457,14 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
     "read_resource_ttl": 60 * 60,  # 1 hour
     "get_prompt_ttl": 60 * 60,  # 1 hour
     "call_tool_ttl": 60 * 60,  # 1 hour
+    # Responses larger than this many bytes are not cached.
     "max_item_size": 1024 * 1024,  # 1MB
+    # Optional keys, unset by default:
+    # - "<operation>_enabled" (list_tools, list_resources, list_prompts,
+    #   read_resource, get_prompt, call_tool): False skips caching for that
+    #   operation.
+    # - "included_tools": cache only these tools. An empty list turns
+    #   tool-call caching off. "excluded_tools" still takes precedence.
     # Every tool whose ToolAnnotations set readOnlyHint=False, i.e. every tool
     # with a side effect. A cache hit is served ahead of per-request
     # auth/RBAC, so caching a mutating tool can replay a stale create/update/
@@ -422,34 +475,54 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
     # non-read-only tool is added without also being added here.
     "excluded_tools": [
         "add_chart_to_existing_dashboard",
+        "apply_canvas_draft_ops",
+        "commit_canvas_draft",
+        "convert_dashboard_to_canvas",
+        "create_canvas",
+        "create_canvas_draft",
+        "delete_canvas_draft",
+        # Changes with every draft write; a cached read would be stale.
+        "get_canvas_draft",
+        "update_canvas",
         "apply_dashboard_filters",
         "create_dataset",
+        "create_dataset_column",
         "create_dataset_metric",
         "create_theme",
         "create_virtual_dataset",
         "delete_chart",
         "delete_dashboard",
         "delete_dataset",
+        "delete_dataset_column",
         "delete_dataset_metric",
         "duplicate_dashboard",
         "execute_sql",
         "generate_chart",
+        "duplicate_chart",
         "generate_dashboard",
         "generate_explore_link",
         "manage_dashboard_certification",
         "manage_dashboard_markdown",
+        "move_dashboard_component",
         "manage_dashboard_owners",
         "manage_dashboard_roles",
         "manage_native_filters",
         "remove_chart_from_dashboard",
         "restore_chart",
+        "restore_chart_version",
         "restore_dashboard",
+        "restore_dashboard_version",
         "restore_dataset",
+        # Version history is edit-gated per object and changes on every save,
+        # so a principal-blind cache must never serve it.
+        "list_chart_versions",
+        "list_dashboard_versions",
         "save_sql_query",
         "update_chart",
         "update_chart_preview",
         "update_dashboard",
         "update_dataset",
+        "update_dataset_column",
         "update_dataset_metric",
     ],
 }
@@ -994,7 +1067,16 @@ def get_mcp_config(app_config: dict[str, Any] | None = None) -> dict[str, Any]:
         "MCP_STATELESS_HTTP": MCP_STATELESS_HTTP,
         "MCP_RBAC_ENABLED": MCP_RBAC_ENABLED,
         "MCP_DISABLED_TOOLS": set(MCP_DISABLED_TOOLS),
+        "MCP_PNG_PREVIEW_ENABLED": MCP_PNG_PREVIEW_ENABLED,
+        "MCP_PNG_PREVIEW_TIMEOUT_SECONDS": MCP_PNG_PREVIEW_TIMEOUT_SECONDS,
+        "MCP_PNG_PREVIEW_MAX_CONCURRENT": MCP_PNG_PREVIEW_MAX_CONCURRENT,
+        "MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER": MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER,
+        "MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS": (
+            MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS
+        ),
+        "MCP_CANVAS_AGENT_PUBLISH": MCP_CANVAS_AGENT_PUBLISH,
         "MCP_STRUCTURED_OUTPUT_ENABLED": MCP_STRUCTURED_OUTPUT_ENABLED,
+        "MCP_IGNORED_SCOPES": set(MCP_IGNORED_SCOPES),
         "MCP_DISABLED_CHART_PLUGINS": MCP_DISABLED_CHART_PLUGINS,
         "MCP_CHART_PLUGIN_ENABLED_FUNC": MCP_CHART_PLUGIN_ENABLED_FUNC,
         "MCP_EMBEDDED_GUEST_AUTH_ENABLED": MCP_EMBEDDED_GUEST_AUTH_ENABLED,
@@ -1023,16 +1105,3 @@ def get_mcp_config_with_overrides(
 
     # Start with defaults, then overlay any app_config values
     return {**defaults, **app_config}
-
-
-def get_mcp_factory_config() -> dict[str, Any]:
-    """
-    Get FastMCP factory configuration.
-
-    This can be customized by users to provide their own auth providers,
-    middleware, lifespan handlers, and other FastMCP configuration.
-
-    Returns:
-        Dictionary of FastMCP factory configuration options
-    """
-    return MCP_FACTORY_CONFIG.copy()

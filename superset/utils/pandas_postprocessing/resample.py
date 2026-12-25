@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import re
 from datetime import datetime, tzinfo
 from typing import Any, Optional, Union
 
@@ -31,6 +32,112 @@ from superset.utils.pandas_postprocessing.utils import RESAMPLE_METHOD
 MAX_RESAMPLE_ROWS = 1_000_000
 
 TimeBound = Union[datetime, str]
+
+# Frequency aliases that pandas deprecated in 2.2 and removed in 3.0, mapped to
+# their replacements. Saved charts and the Resample control carry the legacy
+# forms (``1T``, ``1H``, ``1M``, ``1AS``, ``1A``), so they are translated before
+# reaching pandas. Keys are case-sensitive, so valid aliases such as ``MS``,
+# ``ME`` or ``min`` are never mistaken for a legacy one.
+LEGACY_FREQ_ALIASES = {
+    "T": "min",
+    "H": "h",
+    "S": "s",
+    "L": "ms",
+    "U": "us",
+    "N": "ns",
+    "BH": "bh",
+    "CBH": "cbh",
+    "M": "ME",
+    "BM": "BME",
+    "CBM": "CBME",
+    "SM": "SME",
+    "Q": "QE",
+    "BQ": "BQE",
+    "A": "YE",
+    "Y": "YE",
+    "BA": "BYE",
+    "BY": "BYE",
+    "AS": "YS",
+    "BAS": "BYS",
+}
+
+# one term of a rule: optional sign and (possibly decimal) multiplier, the unit,
+# then an optional ``-ANCHOR`` suffix (``2A-DEC``, ``Q-JAN``, ``SM-15``). A
+# compound rule such as ``1H30T`` is a sequence of terms.
+_FREQ_TERM_PATTERN = re.compile(
+    r"(?P<multiplier>\s*[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)\s*)?)"
+    r"(?P<unit>[A-Za-z]+)"
+    r"(?P<anchor>-[A-Za-z0-9]+)?"
+)
+
+
+def _is_valid_rule(rule: str) -> bool:
+    try:
+        to_offset(rule)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def _normalize_unit(unit: str) -> str:
+    """
+    Return the pandas 3 name of a single frequency unit.
+
+    pandas 2 matched units case-insensitively as a fallback (``15t``, ``1m``,
+    ``1Ms``), so the candidates mirror its lookup order: the unit itself, its
+    legacy replacement, the lowercase form (``Ms`` is milliseconds), then the
+    legacy replacement or uppercase form of the uppercased unit (``m`` is month
+    end, ``qs`` is quarter start).
+    """
+    candidates = (
+        unit,
+        LEGACY_FREQ_ALIASES.get(unit),
+        unit.lower(),
+        LEGACY_FREQ_ALIASES.get(unit.upper()),
+        unit.upper(),
+    )
+    for candidate in candidates:
+        if candidate and _is_valid_rule(candidate):
+            return candidate
+    return unit
+
+
+def normalize_resample_rule(rule: str) -> str:
+    """
+    Translate legacy pandas frequency aliases into their pandas 3 names.
+
+    Each unit of the rule is translated on its own, keeping its multiplier
+    (including decimal ones) and any anchor suffix: ``2A-DEC`` becomes
+    ``2YE-DEC``, ``1H30T`` becomes ``1h30min``, ``1.5H`` becomes ``1.5h`` and
+    ``15t`` becomes ``15min``; anchors are uppercased (``Q-jan`` becomes
+    ``QE-JAN``). A rule pandas already accepts is returned unchanged, and so is
+    one the translation cannot make valid, so pandas reports the rule as it was
+    written.
+
+    :param rule: A pandas offset alias, e.g. ``1T`` or ``1MS``.
+    :return: The equivalent rule pandas 3 accepts.
+    """
+    if not isinstance(rule, str) or _is_valid_rule(rule):
+        return rule
+    # match the terms back to back and stop at the first gap, so the parse
+    # stays linear in the length of the rule
+    end = len(rule.rstrip())
+    pos = 0
+    parts: list[str] = []
+    while pos < end:
+        term = _FREQ_TERM_PATTERN.match(rule, pos, end)
+        if term is None:
+            # not a plain sequence of terms
+            return rule
+        parts.append(
+            f"{term.group('multiplier')}"
+            f"{_normalize_unit(term.group('unit'))}"
+            # pandas 2 also read anchors case-insensitively (``Q-jan``)
+            f"{(term.group('anchor') or '').upper()}"
+        )
+        pos = term.end()
+    normalized = "".join(parts) + rule[end:]
+    return normalized if _is_valid_rule(normalized) else rule
 
 
 def _coerce_bound(
@@ -57,13 +164,50 @@ def _coerce_bound(
         return timestamp if tz is None else timestamp.tz_localize(tz)
     # an index and a boundary in different timezones would append into an
     # object-dtype index that ``resample`` cannot bin
-    return timestamp.tz_localize(None) if tz is None else timestamp.tz_convert(tz)
+    return timestamp.tz_convert(None) if tz is None else timestamp.tz_convert(tz)
+
+
+# Pandas's ``TimeGrouper`` defaults to ``closed="right", label="right"`` for
+# these rule codes and places bin edges at midnight of the period-ending day.
+# Subtracting 1 ns from an exclusive ``time_range_end`` leaves the anchor at
+# ``23:59:59.999999999``, which spills past that midnight edge into the next
+# period.
+_RIGHT_CLOSED_END_RULES = frozenset({"ME", "QE", "YE", "W", "BME", "BQE", "BYE"})
+_BUSINESS_END_RULES = frozenset({"BME", "BQE", "BYE"})
+
+
+def _end_anchor(time_range_end: pd.Timestamp, rule: str) -> pd.Timestamp:
+    """
+    Compute the last timestamp belonging to an exclusive ``time_range_end``.
+
+    For left-closed rules (``D``, ``h``, ``MS``, …) subtracting 1 ns stays inside
+    the final bucket. For right-closed end-anchored rules, normalize to midnight
+    so the anchor sits on the final period edge instead of spilling past it, and
+    roll business period-end rules back past trailing weekend days.
+    """
+    last_instant = time_range_end - pd.Timedelta(1, unit="ns")
+    try:
+        offset = to_offset(rule)
+    except (TypeError, ValueError) as ex:
+        raise InvalidPostProcessingError(
+            _("Invalid resample rule: %(rule)s", rule=rule)
+        ) from ex
+    if (base_rule := offset.rule_code.partition("-")[0]) in _RIGHT_CLOSED_END_RULES:
+        last_instant = last_instant.normalize()
+        if base_rule in _BUSINESS_END_RULES:
+            # pylint: disable=consider-using-transaction
+            business_day = pd.offsets.BusinessDay().rollback(last_instant)
+            # A weekend that opens a new month still belongs to that month
+            if business_day.month == last_instant.month:
+                last_instant = business_day
+    return last_instant
 
 
 def _pad_to_time_range(
     df: pd.DataFrame,
     time_range_start: Optional[pd.Timestamp],
     time_range_end: Optional[pd.Timestamp],
+    rule: str,
 ) -> pd.DataFrame:
     """
     Add empty rows at the edges of the target period.
@@ -76,6 +220,7 @@ def _pad_to_time_range(
     :param df: DataFrame with a DatetimeIndex.
     :param time_range_start: Inclusive lower boundary of the period.
     :param time_range_end: Exclusive upper boundary of the period.
+    :param rule: Normalized pandas resample rule.
     :return: DataFrame whose index spans the target period.
     """
     index = df.index
@@ -87,8 +232,10 @@ def _pad_to_time_range(
     if time_range_end is not None:
         # the upper boundary of a Superset time range is exclusive, so anchor on
         # the last instant that still belongs to the period
-        last_instant = time_range_end - pd.Timedelta(1, unit="ns")
-        if index.empty or last_instant > index.max():
+        last_instant = _end_anchor(time_range_end, rule)
+        if (index.empty or last_instant > index.max()) and (
+            time_range_start is None or last_instant > time_range_start
+        ):
             anchors.append(last_instant)
 
     if not anchors:
@@ -225,11 +372,14 @@ def resample(  # pylint: disable=too-many-arguments
             _("Resample method should be in ") + ", ".join(RESAMPLE_METHOD) + "."
         )
 
+    rule = normalize_resample_rule(rule)
     tz = df.index.tz
+    raw_df = df
     df = _pad_to_time_range(
         df,
         _coerce_bound(time_range_start, tz),
         _coerce_bound(time_range_end, tz),
+        rule,
     )
     # An empty frame with no time-range anchors has nothing to bin. Returning
     # early keeps the DatetimeIndex intact; ``resample`` on a zero-length index
@@ -253,7 +403,20 @@ def resample(  # pylint: disable=too-many-arguments
         resampled = df.resample(rule).asfreq()
         _df = resampled.copy()
         numeric_cols = resampled.select_dtypes(include="number").columns
-        _df[numeric_cols] = resampled[numeric_cols].interpolate()
+        # limit_area="inside" keeps interpolation between known points only;
+        # the pandas default also flat-fills after the last valid value,
+        # which is the separate "ffill" method's job.
+        _df[numeric_cols] = resampled[numeric_cols].interpolate(limit_area="inside")
+    elif method == "ffill" and not raw_df.empty:
+        # Forward-fill real observations onto the padded bin edges so a
+        # synthetic NaN end anchor sitting on a period edge (e.g. ``2024-01-31``
+        # for ``1ME``) cannot shadow the last real value in that period.
+        target_index = df.resample(rule).asfreq().index
+        _df = (
+            raw_df.sort_index(kind="stable")
+            .reindex(target_index, method="ffill")
+            .ffill()
+        )
     else:
         _df = getattr(df.resample(rule), method)()
         if method in ("ffill", "bfill"):

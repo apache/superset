@@ -22,6 +22,7 @@ import { getInstanceByDom } from 'echarts/core';
 import { isSafari } from 'src/utils/common';
 import { forceLoadAllCharts } from './downloadUtils';
 import downloadAsImageOptimized, {
+  filterCssVariables,
   waitForStableScrollHeight,
 } from './downloadAsImage';
 
@@ -999,6 +1000,38 @@ test('clone path falls back to white background when theme is absent', async () 
   document.body.removeChild(container);
 });
 
+test.each([
+  ['jpeg', 'MyChart.jpg'],
+  ['png', 'MyChart.png'],
+] as const)(
+  'downloads a %s under the given filename',
+  async (format, expected) => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    let downloadName = '';
+    const clickSpy = jest
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        downloadName = this.download;
+      });
+
+    const handler = downloadAsImageOptimized(
+      'div',
+      'Bar Chart',
+      undefined,
+      undefined,
+      { format, filename: 'MyChart' },
+      mockAddWarningToast,
+    );
+    await handler(syntheticEventFor(container));
+
+    expect(downloadName).toBe(expected);
+
+    clickSpy.mockRestore();
+    document.body.removeChild(container);
+  },
+);
+
 // jsdom does not implement HTMLCanvasElement.getContext, so stub a minimal 2d context.
 function stubCanvasContext() {
   const drawImage = jest.fn();
@@ -1515,4 +1548,76 @@ test('forwards both bound toast callbacks to forceLoadAllCharts', async () => {
     addInfoToast,
   );
   document.body.removeChild(el);
+});
+
+test('filterCssVariables filters out custom CSS properties starting with -- (#45885)', () => {
+  const dummyElement = document.createElement('div');
+  // Called with (element, propName) by dom-to-image-more
+  expect(filterCssVariables(dummyElement, '--ant-color-primary')).toBe(false);
+  expect(filterCssVariables(dummyElement, '--custom-var')).toBe(false);
+  expect(filterCssVariables(dummyElement, 'color')).toBe(true);
+  expect(filterCssVariables(dummyElement, 'background-color')).toBe(true);
+  expect(filterCssVariables(dummyElement, 'font-size')).toBe(true);
+
+  // Called directly with (propName)
+  expect(filterCssVariables('--ant-color-primary')).toBe(false);
+  expect(filterCssVariables('--custom-var')).toBe(false);
+  expect(filterCssVariables('color')).toBe(true);
+  expect(filterCssVariables('background-color')).toBe(true);
+  expect(filterCssVariables('font-size')).toBe(true);
+});
+
+test('passes a style filter excluding CSS custom properties to dom-to-image (clone path)', async () => {
+  const { container, cleanup } = buildScrollableChartElement();
+
+  const handler = downloadAsImageOptimized(
+    'div',
+    'Bar Chart',
+    undefined,
+    undefined,
+    undefined,
+    mockAddWarningToast,
+  );
+  await handler(syntheticEventFor(container));
+
+  const [jpegCall] = mockToJpeg.mock.calls;
+  const [, options] = jpegCall;
+  // Ant Design theming puts ~440 `--*` custom properties on every element, and
+  // dom-to-image-more copies all of them onto every cloned node.
+  expect(typeof options.filterStyles).toBe('function');
+  expect(options.filterStyles(container, '--ant-color-primary')).toBe(false);
+  expect(options.filterStyles(container, '--colorBgContainer')).toBe(false);
+  // Real properties are copied as their resolved values and must pass through.
+  expect(options.filterStyles(container, 'color')).toBe(true);
+  expect(options.filterStyles(container, 'font-size')).toBe(true);
+  expect(options.filterStyles(container, 'background-color')).toBe(true);
+
+  cleanup();
+});
+
+test('passes a style filter excluding CSS custom properties to dom-to-image (ag-grid path)', async () => {
+  jest.useFakeTimers();
+  const { container, agContainer, cleanup } = buildAgGridElement();
+  attachMockApi(agContainer);
+
+  const handler = downloadAsImageOptimized(
+    'div',
+    'My Chart',
+    undefined,
+    undefined,
+    undefined,
+    mockAddWarningToast,
+  );
+  const exportPromise = handler(syntheticEventFor(container));
+  await jest.runAllTimersAsync();
+  await exportPromise;
+
+  const [jpegCall] = mockToJpeg.mock.calls;
+  const [, options] = jpegCall;
+  expect(typeof options.filterStyles).toBe('function');
+  expect(options.filterStyles(container, '--ant-color-primary')).toBe(false);
+  expect(options.filterStyles(container, 'color')).toBe(true);
+
+  cleanup();
+  jest.useRealTimers();
 });

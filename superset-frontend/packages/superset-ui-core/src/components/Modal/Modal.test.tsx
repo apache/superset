@@ -34,211 +34,197 @@ const drag = (
 
 const isDragged = () => !!document.querySelector('.react-draggable-dragged');
 
-describe('mergeResizableConfig', () => {
-  test('keeps default resize handles when callers pass only min/defaultSize', () => {
-    const config = mergeResizableConfig(false, {
-      minHeight: 512,
-      minWidth: 512,
-      defaultSize: { width: 'auto', height: '75vh' },
-    });
-
-    expect(config.minHeight).toBe(512);
-    expect(config.defaultSize).toEqual({ width: 'auto', height: '75vh' });
-    expect(config.enable).toEqual({
-      bottom: true,
-      bottomLeft: false,
-      bottomRight: true,
-      left: false,
-      top: false,
-      topLeft: false,
-      topRight: false,
-      right: true,
-    });
+test('mergeResizableConfig keeps default resize handles when callers pass only min/defaultSize', () => {
+  const config = mergeResizableConfig(false, {
+    minHeight: 512,
+    minWidth: 512,
+    defaultSize: { width: 'auto', height: '75vh' },
   });
 
-  test('allows explicit enable overrides', () => {
-    const config = mergeResizableConfig(undefined, {
-      enable: { top: true },
-    });
-
-    expect(config.enable).toEqual({
-      bottom: true,
-      bottomLeft: false,
-      bottomRight: true,
-      left: false,
-      top: true,
-      topLeft: false,
-      topRight: false,
-      right: true,
-    });
-  });
-
-  test('preserves explicit enable: false opt-out', () => {
-    const config = mergeResizableConfig(false, { enable: false });
-
-    expect(config.enable).toBe(false);
+  expect(config.minHeight).toBe(512);
+  expect(config.defaultSize).toEqual({ width: 'auto', height: '75vh' });
+  expect(config.enable).toEqual({
+    bottom: true,
+    bottomLeft: false,
+    bottomRight: true,
+    left: false,
+    top: false,
+    topLeft: false,
+    topRight: false,
+    right: true,
   });
 });
 
-describe('Modal resizable', () => {
-  test('renders only the default handles when caller config is partial', () => {
-    const handleComponent = {
-      top: <span data-test="resize-handle-top" />,
-      right: <span data-test="resize-handle-right" />,
-      bottom: <span data-test="resize-handle-bottom" />,
-      left: <span data-test="resize-handle-left" />,
-      topRight: <span data-test="resize-handle-top-right" />,
-      bottomRight: <span data-test="resize-handle-bottom-right" />,
-      bottomLeft: <span data-test="resize-handle-bottom-left" />,
-      topLeft: <span data-test="resize-handle-top-left" />,
-    };
+test('mergeResizableConfig allows explicit enable overrides', () => {
+  const config = mergeResizableConfig(undefined, {
+    enable: { top: true },
+  });
 
-    render(
-      <Modal
-        show
-        onHide={() => {}}
-        title="Edit Dataset"
-        name="test"
-        resizable
-        resizableConfig={{ minWidth: 512, handleComponent }}
-      >
-        content
-      </Modal>,
-    );
-
-    expect(screen.getByTestId('resize-handle-right')).toBeInTheDocument();
-    expect(screen.getByTestId('resize-handle-bottom')).toBeInTheDocument();
-    expect(
-      screen.getByTestId('resize-handle-bottom-right'),
-    ).toBeInTheDocument();
-    expect(screen.queryByTestId('resize-handle-top')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('resize-handle-left')).not.toBeInTheDocument();
-    expect(
-      screen.queryByTestId('resize-handle-top-right'),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByTestId('resize-handle-bottom-left'),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByTestId('resize-handle-top-left'),
-    ).not.toBeInTheDocument();
+  expect(config.enable).toEqual({
+    bottom: true,
+    bottomLeft: false,
+    bottomRight: true,
+    left: false,
+    top: true,
+    topLeft: false,
+    topRight: false,
+    right: true,
   });
 });
 
-describe('Modal draggable', () => {
-  test('dragging from the title bar moves the modal', () => {
-    render(
+test('mergeResizableConfig preserves explicit enable: false opt-out', () => {
+  const config = mergeResizableConfig(false, { enable: false });
+
+  expect(config.enable).toBe(false);
+});
+
+test('Modal resizable renders only the default handles when caller config is partial', () => {
+  const handleComponent = {
+    top: <span data-test="resize-handle-top" />,
+    right: <span data-test="resize-handle-right" />,
+    bottom: <span data-test="resize-handle-bottom" />,
+    left: <span data-test="resize-handle-left" />,
+    topRight: <span data-test="resize-handle-top-right" />,
+    bottomRight: <span data-test="resize-handle-bottom-right" />,
+    bottomLeft: <span data-test="resize-handle-bottom-left" />,
+    topLeft: <span data-test="resize-handle-top-left" />,
+  };
+
+  render(
+    <Modal
+      show
+      onHide={() => {}}
+      title="Edit Dataset"
+      name="test"
+      resizable
+      resizableConfig={{ minWidth: 512, handleComponent }}
+    >
+      content
+    </Modal>,
+  );
+
+  expect(screen.getByTestId('resize-handle-right')).toBeInTheDocument();
+  expect(screen.getByTestId('resize-handle-bottom')).toBeInTheDocument();
+  expect(screen.getByTestId('resize-handle-bottom-right')).toBeInTheDocument();
+  expect(screen.queryByTestId('resize-handle-top')).not.toBeInTheDocument();
+  expect(screen.queryByTestId('resize-handle-left')).not.toBeInTheDocument();
+  expect(
+    screen.queryByTestId('resize-handle-top-right'),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByTestId('resize-handle-bottom-left'),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByTestId('resize-handle-top-left'),
+  ).not.toBeInTheDocument();
+});
+
+test('Modal draggable dragging from the title bar moves the modal', () => {
+  render(
+    <Modal show onHide={() => {}} title="Edit Dataset" draggable name="test">
+      <Input data-test="field" defaultValue="value" />
+    </Modal>,
+  );
+
+  const trigger = document.querySelector('.draggable-trigger') as HTMLElement;
+  drag(trigger, [100, 50], [150, 90]);
+
+  expect(isDragged()).toBe(true);
+});
+
+test('Modal draggable dragging inside modal content does not move the modal', () => {
+  render(
+    <Modal show onHide={() => {}} title="Edit Dataset" draggable name="test">
+      <Input data-test="field" defaultValue="first_view_event" />
+    </Modal>,
+  );
+
+  const input = screen.getByTestId('field');
+  drag(input, [200, 400], [260, 430]);
+
+  expect(isDragged()).toBe(false);
+});
+
+test('Modal draggable dragging inside modal content does not move the modal, even after an unrelated re-render while the title was hovered', () => {
+  // Regression test: the title bar used to gate dragging with a
+  // hover-tracked boolean (mouseover/mouseout on `.draggable-trigger`)
+  // instead of react-draggable's own `handle` prop. Because the title
+  // element was defined as an inline component recreated on every
+  // render, any unrelated state change while the cursor was over the
+  // title (e.g. typing in any field) force-remounted it without a real
+  // mouseout ever firing, leaving dragging permanently enabled -- so
+  // selecting text anywhere in the modal dragged the whole modal
+  // instead.
+  function Harness() {
+    const [tick, setTick] = useState(0);
+    return (
       <Modal show onHide={() => {}} title="Edit Dataset" draggable name="test">
-        <Input data-test="field" defaultValue="value" />
-      </Modal>,
-    );
-
-    const trigger = document.querySelector('.draggable-trigger') as HTMLElement;
-    drag(trigger, [100, 50], [150, 90]);
-
-    expect(isDragged()).toBe(true);
-  });
-
-  test('dragging inside modal content does not move the modal', () => {
-    render(
-      <Modal show onHide={() => {}} title="Edit Dataset" draggable name="test">
-        <Input data-test="field" defaultValue="first_view_event" />
-      </Modal>,
-    );
-
-    const input = screen.getByTestId('field');
-    drag(input, [200, 400], [260, 430]);
-
-    expect(isDragged()).toBe(false);
-  });
-
-  test('dragging inside modal content does not move the modal, even after an unrelated re-render while the title was hovered', () => {
-    // Regression test: the title bar used to gate dragging with a
-    // hover-tracked boolean (mouseover/mouseout on `.draggable-trigger`)
-    // instead of react-draggable's own `handle` prop. Because the title
-    // element was defined as an inline component recreated on every
-    // render, any unrelated state change while the cursor was over the
-    // title (e.g. typing in any field) force-remounted it without a real
-    // mouseout ever firing, leaving dragging permanently enabled -- so
-    // selecting text anywhere in the modal dragged the whole modal
-    // instead.
-    function Harness() {
-      const [tick, setTick] = useState(0);
-      return (
-        <Modal
-          show
-          onHide={() => {}}
-          title="Edit Dataset"
-          draggable
-          name="test"
+        <button
+          type="button"
+          data-test="rerender"
+          onClick={() => setTick(tick + 1)}
         >
-          <button
-            type="button"
-            data-test="rerender"
-            onClick={() => setTick(tick + 1)}
-          >
-            rerender
-          </button>
-          <Input data-test="field" defaultValue="first_view_event" />
-        </Modal>
-      );
-    }
-
-    render(<Harness />);
-
-    const trigger = document.querySelector('.draggable-trigger') as HTMLElement;
-    fireEvent.mouseOver(trigger);
-    fireEvent.click(screen.getByTestId('rerender'));
-
-    const input = screen.getByTestId('field');
-    drag(input, [200, 400], [260, 430]);
-
-    expect(isDragged()).toBe(false);
-  });
-
-  test('dragging is disabled entirely when draggable is not set', () => {
-    render(
-      <Modal show onHide={() => {}} title="Edit Dataset" name="test">
-        <Input data-test="field" defaultValue="value" />
-      </Modal>,
+          rerender
+        </button>
+        <Input data-test="field" defaultValue="first_view_event" />
+      </Modal>
     );
+  }
 
-    expect(document.querySelector('.draggable-trigger')).toBeNull();
-  });
+  render(<Harness />);
 
-  test('draggableConfig cannot re-enable dragging on a non-draggable modal', () => {
-    render(
-      <Modal
-        show
-        onHide={() => {}}
-        title="Edit Dataset"
-        name="test"
-        draggableConfig={{ disabled: false }}
-      >
-        <Input data-test="field" defaultValue="value" />
-      </Modal>,
-    );
+  const trigger = document.querySelector('.draggable-trigger') as HTMLElement;
+  fireEvent.mouseOver(trigger);
+  fireEvent.click(screen.getByTestId('rerender'));
 
-    expect(document.querySelector('.draggable-trigger')).toBeNull();
-  });
+  const input = screen.getByTestId('field');
+  drag(input, [200, 400], [260, 430]);
 
-  test('draggableConfig can still opt a draggable modal out of dragging', () => {
-    render(
-      <Modal
-        show
-        onHide={() => {}}
-        title="Edit Dataset"
-        draggable
-        name="test"
-        draggableConfig={{ disabled: true }}
-      >
-        <Input data-test="field" defaultValue="value" />
-      </Modal>,
-    );
+  expect(isDragged()).toBe(false);
+});
 
-    const trigger = document.querySelector('.draggable-trigger') as HTMLElement;
-    drag(trigger, [100, 50], [150, 90]);
+test('Modal draggable dragging is disabled entirely when draggable is not set', () => {
+  render(
+    <Modal show onHide={() => {}} title="Edit Dataset" name="test">
+      <Input data-test="field" defaultValue="value" />
+    </Modal>,
+  );
 
-    expect(isDragged()).toBe(false);
-  });
+  expect(document.querySelector('.draggable-trigger')).toBeNull();
+});
+
+test('Modal draggable draggableConfig cannot re-enable dragging on a non-draggable modal', () => {
+  render(
+    <Modal
+      show
+      onHide={() => {}}
+      title="Edit Dataset"
+      name="test"
+      draggableConfig={{ disabled: false }}
+    >
+      <Input data-test="field" defaultValue="value" />
+    </Modal>,
+  );
+
+  expect(document.querySelector('.draggable-trigger')).toBeNull();
+});
+
+test('Modal draggable draggableConfig can still opt a draggable modal out of dragging', () => {
+  render(
+    <Modal
+      show
+      onHide={() => {}}
+      title="Edit Dataset"
+      draggable
+      name="test"
+      draggableConfig={{ disabled: true }}
+    >
+      <Input data-test="field" defaultValue="value" />
+    </Modal>,
+  );
+
+  const trigger = document.querySelector('.draggable-trigger') as HTMLElement;
+  drag(trigger, [100, 50], [150, 90]);
+
+  expect(isDragged()).toBe(false);
 });

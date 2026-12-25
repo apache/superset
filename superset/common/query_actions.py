@@ -34,6 +34,7 @@ from superset.explorables.base import Explorable
 from superset.utils.core import (
     extract_column_dtype,
     extract_dataframe_dtypes,
+    extract_display_labels,
     ExtraFiltersReasonType,
     get_column_name,
     get_time_filter_status,
@@ -43,6 +44,7 @@ from superset.utils.currency import (
     detect_currency_from_df,
     has_auto_currency_in_column_config,
 )
+from superset.utils.timing_metrics import timed
 
 if TYPE_CHECKING:
     from superset.common.query_context import QueryContext
@@ -214,7 +216,8 @@ def _get_full_with_timing(
 ) -> tuple[dict[str, Any], QueryAcquisitionTiming, int]:
     acquired = query_context.get_df_payload_result(query_obj, force_cached=force_cached)
     payload_assembly_start_ns = time.perf_counter_ns()
-    payload = _materialize_full_payload(query_context, query_obj, acquired.payload)
+    with timed("chart_data.query.materialize"):
+        payload = _materialize_full_payload(query_context, query_obj, acquired.payload)
     payload_assembly_ns = max(0, time.perf_counter_ns() - payload_assembly_start_ns)
     return payload, acquired.timing, payload_assembly_ns
 
@@ -232,6 +235,9 @@ def _materialize_full_payload(
         payload["colnames"] = list(df.columns)
         payload["indexnames"] = list(df.index)
         payload["coltypes"] = extract_dataframe_dtypes(df, datasource)
+        payload["collabels"] = extract_display_labels(
+            payload.get("label_map") or {}, payload["colnames"], datasource
+        )
         payload["data"] = query_context.get_data(df, payload["coltypes"])
         payload["result_format"] = query_context.result_format
         payload["detected_currency"] = _detect_currency(
@@ -256,6 +262,7 @@ def _materialize_full_payload(
         return {
             "data": payload.get("data"),
             "colnames": payload.get("colnames"),
+            "collabels": payload.get("collabels"),
             "coltypes": payload.get("coltypes"),
             "rowcount": payload.get("rowcount"),
             "sql_rowcount": payload.get("sql_rowcount"),
@@ -274,6 +281,7 @@ def _prepare_samples_query(
     query_obj.is_timeseries = False
     query_obj.orderby = []
     query_obj.metrics = None
+    query_obj.is_window_totals = False
     query_obj.post_processing = []
     # Mark the query as system-authored sampling so query generation may apply
     # the engine's bounded-read override (physical datasets only). The shallow
@@ -312,6 +320,7 @@ def _prepare_drill_detail_query(
     query_obj = copy.copy(query_obj)
     query_obj.is_timeseries = False
     query_obj.metrics = None
+    query_obj.is_window_totals = False
     query_obj.post_processing = []
     qry_obj_cols = []
     for o in datasource.columns:

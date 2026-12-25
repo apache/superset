@@ -34,7 +34,9 @@ from sqlalchemy.types import (
 from urllib3.connection import HTTPConnection
 from urllib3.exceptions import NewConnectionError
 
+from superset.utils import json
 from superset.utils.core import GenericDataType
+from tests.conftest import with_config
 from tests.unit_tests.db_engine_specs.utils import (
     assert_column_spec,
     assert_convert_dttm,
@@ -68,6 +70,9 @@ def test_convert_dttm(
         (None, "{col}"),
         ("PT1S", "toStartOfSecond(toDateTime64({col}, 3))"),
         ("PT1M", "toStartOfMinute(toDateTime({col}))"),
+        ("PT5S", "toDateTime(intDiv(toUInt32(toDateTime({col})), 5)*5)"),
+        ("PT30S", "toDateTime(intDiv(toUInt32(toDateTime({col})), 30)*30)"),
+        ("PT6H", "toStartOfInterval(toDateTime({col}), INTERVAL 6 HOUR)"),
     ],
 )
 def test_time_grain_expressions(time_grain: Optional[str], expected: str) -> None:
@@ -301,8 +306,6 @@ def test_adjust_engine_params_fully_qualified(
 
 def test_get_column_description_retry_sql_preserves_comments_and_zero_rows() -> None:
     """
-    Regression test for SC-114843.
-
     clickhouse-connect's cursor only backfills cursor.description for a
     zero-row result when the operation string starts with SELECT/WITH after
     stripping whitespace. SQL_QUERY_MUTATOR-inserted leading comments (e.g.
@@ -913,6 +916,83 @@ def test_execute_with_cursor_dispatches_normally_when_not_stopped() -> None:
     cursor_mock.execute.assert_called_once_with("SELECT 1", settings=None)
 
 
+@with_config({"QUERY_LOG_COMMENT_FUNC": lambda database, context: "chart 12"})
+@pytest.mark.parametrize("server_settings", [{"log_comment": Mock(readonly=0)}, {}])
+def test_execute_sends_log_comment(server_settings: dict[str, Any]) -> None:
+    from superset.db_engine_specs.clickhouse import (  # noqa: N813
+        ClickHouseConnectEngineSpec as spec,
+    )
+
+    cursor_mock = Mock()
+    cursor_mock.client.server_settings = server_settings
+
+    spec.execute(cursor_mock, "SELECT 1", Mock(), settings={"query_id": "abc"})
+
+    cursor_mock.execute.assert_called_once_with(
+        "SELECT 1",
+        settings={"log_comment": "chart 12", "query_id": "abc"},
+    )
+
+
+@with_config({"QUERY_LOG_COMMENT_FUNC": lambda database, context: "chart 12"})
+def test_execute_keeps_explicit_log_comment() -> None:
+    from superset.db_engine_specs.clickhouse import (  # noqa: N813
+        ClickHouseConnectEngineSpec as spec,
+    )
+
+    cursor_mock = Mock()
+    cursor_mock.client.server_settings = {"log_comment": Mock(readonly=0)}
+
+    spec.execute(cursor_mock, "SELECT 1", Mock(), settings={"log_comment": "mine"})
+
+    cursor_mock.execute.assert_called_once_with(
+        "SELECT 1", settings={"log_comment": "mine"}
+    )
+
+
+@with_config({"QUERY_LOG_COMMENT_FUNC": lambda database, context: "chart 12"})
+def test_execute_skips_log_comment_when_readonly(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from superset.db_engine_specs.clickhouse import (  # noqa: N813
+        ClickHouseConnectEngineSpec as spec,
+    )
+
+    cursor_mock = Mock()
+    cursor_mock.client.server_settings = {"log_comment": Mock(readonly=1)}
+    database = Mock()
+    database.database_name = "analytics"
+
+    spec.execute(cursor_mock, "SELECT 1", database)
+
+    cursor_mock.execute.assert_called_once_with("SELECT 1", settings=None)
+    assert "read-only for the user of database analytics" in caplog.text
+
+
+@with_config({"QUERY_LOG_COMMENT_FUNC": lambda database, context: json.dumps(context)})
+def test_execute_with_cursor_sends_sqllab_query_id_in_log_comment() -> None:
+    from superset.db_engine_specs.clickhouse import (  # noqa: N813
+        ClickHouseConnectEngineSpec as spec,
+    )
+    from superset.models.sql_lab import Query
+
+    query = Query()
+    query.id = 7
+    query.set_extra_json_key("cancel_query", "d14b9e5b-47ec-478e-bc7c-f8b56be98576")
+    cursor_mock = Mock()
+    cursor_mock.client.server_settings = {"log_comment": Mock(readonly=0)}
+
+    spec.execute_with_cursor(cursor_mock, "SELECT 1", query)
+
+    cursor_mock.execute.assert_called_once_with(
+        "SELECT 1",
+        settings={
+            "log_comment": '{"sqllab_query_id": 7}',
+            "query_id": "d14b9e5b-47ec-478e-bc7c-f8b56be98576",
+        },
+    )
+
+
 def test_cancel_query_issues_kill_query_sync_for_the_recorded_id() -> None:
     """
     SYNC is required: the default ASYNC mode returns immediately with
@@ -1257,3 +1337,127 @@ def test_dataset_query_finalizes_aggregate_function_columns(
 
     assert sqlaq.labels_expected == query["columns"] + (query["metrics"] or [])
     assert table.database.compile_sqla_query(sqlaq.sqla_query) == expected_sql
+
+
+def test_connect_get_table_names_excludes_views() -> None:
+    """
+    clickhouse-connect lists views in both `get_table_names` (`SHOW TABLES`) and
+    `get_view_names`; each view must be listed once, as a view.
+    """
+    from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+
+    inspector = Mock()
+    inspector.get_table_names.return_value = ["t1", "v1", "mv1"]
+    inspector.get_view_names.return_value = ["v1"]
+    database = Mock()
+
+    assert ClickHouseConnectEngineSpec.get_table_names(
+        database, inspector, "default"
+    ) == {"t1", "mv1"}
+    assert ClickHouseConnectEngineSpec.get_view_names(
+        database, inspector, "default"
+    ) == {"v1"}
+
+
+def test_clickhouse_connect_resolves_clickhouse_disallowed_defaults() -> None:
+    """
+    The denylist lookups key by ``db_engine_spec.engine``, which is
+    ``"clickhousedb"`` for clickhouse-connect, so the ClickHouse defaults must be
+    mirrored onto it.
+    """
+    from superset.config import DISALLOWED_SQL_FUNCTIONS
+    from superset.db_engine_specs.clickhouse import (
+        ClickHouseConnectEngineSpec,
+        ClickHouseEngineSpec,
+    )
+
+    connect = DISALLOWED_SQL_FUNCTIONS[ClickHouseConnectEngineSpec.engine]
+    native = DISALLOWED_SQL_FUNCTIONS[ClickHouseEngineSpec.engine]
+    assert connect == native
+    assert connect is not native
+    assert "remote" in connect
+
+
+# Columns of EXPLAIN ESTIMATE, from
+# https://clickhouse.com/docs/sql-reference/statements/explain
+@pytest.mark.parametrize(
+    "spec_name", ["ClickHouseEngineSpec", "ClickHouseConnectEngineSpec"]
+)
+def test_estimate_statement_cost(spec_name: str) -> None:
+    from superset.db_engine_specs import clickhouse
+
+    spec = getattr(clickhouse, spec_name)
+    cursor = Mock()
+    # The docs' single-table example, plus a second table joined to it.
+    cursor.fetchall.return_value = [
+        ("default", "ttt", 1, 128, 8),
+        ("default", "events", 12, 1048576, 128),
+    ]
+
+    result = spec.estimate_statement_cost(Mock(), "SELECT * FROM ttt", cursor)
+
+    cursor.execute.assert_called_once_with("EXPLAIN ESTIMATE SELECT * FROM ttt")
+    assert result == {
+        "parts_scanned": 13,
+        "rows_scanned": 1048704,
+        "marks_scanned": 136,
+    }
+
+
+def test_estimate_statement_cost_without_merge_tree_tables() -> None:
+    from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+
+    cursor = Mock()
+    cursor.fetchall.return_value = []
+
+    assert ClickHouseConnectEngineSpec.estimate_statement_cost(
+        Mock(), "SELECT 1", cursor
+    ) == {"parts_scanned": None, "rows_scanned": None, "marks_scanned": None}
+
+
+def test_query_cost_formatter() -> None:
+    from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+
+    assert ClickHouseConnectEngineSpec.query_cost_formatter(
+        [
+            {"parts_scanned": 13, "rows_scanned": 1048704, "marks_scanned": 136},
+            {"parts_scanned": None, "rows_scanned": None, "marks_scanned": None},
+        ]
+    ) == [
+        {
+            "Rows scanned": "1,048,704",
+            "Parts scanned": "13",
+            "Marks scanned": "136",
+        },
+        {
+            "Rows scanned": "",
+            "Parts scanned": "",
+            "Marks scanned": "",
+        },
+    ]
+
+
+def test_get_allow_cost_estimate() -> None:
+    from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+
+    assert ClickHouseConnectEngineSpec.get_allow_cost_estimate({}) is True
+
+
+def test_get_function_names_unreachable_database_logs_warning() -> None:
+    """
+    An unreachable database yields no function names and a warning, not an error.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    from superset.db_engine_specs.clickhouse import ClickHouseEngineSpec
+
+    database = Mock()
+    database.get_df.side_effect = OperationalError(
+        "SELECT name FROM system.functions", {}, Exception("HTTP status 503")
+    )
+
+    with patch("superset.db_engine_specs.clickhouse.logger") as logger:
+        assert ClickHouseEngineSpec.get_function_names(database) == []
+
+    assert logger.warning.called
+    assert not logger.error.called

@@ -28,11 +28,14 @@ from dataclasses import dataclass, field
 from typing import Any, TYPE_CHECKING
 
 from fastmcp import Context
+from flask_babel import gettext as _
 from sqlalchemy.exc import SQLAlchemyError
 from superset_core.mcp.decorators import tool, ToolAnnotations
+from superset_core.semantic_layers.errors import SemanticQueryErrorCode
 from superset_core.semantic_layers.types import Dimension
 from superset_core.semantic_layers.view import SemanticView as SemanticViewABC
 
+from superset.commands.chart.exceptions import ChartDataQueryFailedError
 from superset.commands.exceptions import CommandException
 from superset.common.tabular_query import (
     build_query_dict,
@@ -58,18 +61,47 @@ from superset.mcp_service.semantic_layer.schemas import (
     SemanticLayerError,
 )
 from superset.mcp_service.utils.cache_utils import get_cache_status_from_result
+from superset.mcp_service.utils.error_sanitization import sanitize_for_log
 from superset.mcp_service.utils.oauth2_utils import build_oauth2_redirect_message
 from superset.mcp_service.utils.response_utils import format_data_columns
+from superset.mcp_service.utils.tool_errors import (
+    contains_provider_fault,
+    public_query_error,
+)
 from superset.semantic_layers.access import (
     is_semantic_layers_enabled,
     SemanticLayersDisabledError,
 )
+from superset.semantic_layers.dimension_resolution import (
+    grain_remedy,
+    UnrelatedFieldsError,
+)
+from superset.semantic_layers.exceptions import (
+    configuration_recovery_message,
+    normalize_provider_request_errors,
+    provider_code,
+    SemanticLayerConfigurationError,
+)
 from superset.utils import json
+from superset.utils.date_parser import is_no_time_range
 
 if TYPE_CHECKING:
     from superset.semantic_layers.models import SemanticView
+from superset.time_range_limits.policy import (
+    TimeRangeLimitError,
+    TimeRangeLimitsUnavailableError,
+)
+from superset.time_range_limits.telemetry import limit_path
 
 logger = logging.getLogger(__name__)
+
+# A refusal echoes the caller's grain; keep an oversized value out of the reply.
+_MAX_GRAIN_ECHO: int = 32
+
+# Range filters compare raw values whatever grain they carry, so a grain on
+# them is ambiguous (whole bucket or raw instant?) and is refused up front.
+# TEMPORAL_RANGE becomes >= and < leaves, so it is a range too.
+_RANGE_OPERATORS: frozenset[str] = frozenset({">", ">=", "<", "<=", "TEMPORAL_RANGE"})
 
 
 @dataclass
@@ -109,9 +141,19 @@ def _resolve_builtin_dataset(
 
     dataset_id = request.dataset_id
     assert dataset_id is not None
+    unsupported: list[str] = []
     if request.time_grain:
+        unsupported.append("time_grain")
+    if request.dimension_grains:
+        unsupported.append("dimension_grains")
+    if any("grain" in item.model_fields_set for item in request.filters):
+        unsupported.append("filters.grain")
+    if unsupported:
         return SemanticLayerError.create(
-            error="time_grain applies to semantic views only, not built-in datasets.",
+            error=(
+                f"{', '.join(unsupported)} applies to semantic views only, "
+                "not built-in datasets."
+            ),
             error_type="ValidationError",
         )
 
@@ -140,8 +182,9 @@ def _resolve_builtin_dataset(
         if not time_col:
             return SemanticLayerError.create(
                 error=(
-                    "time_range was provided but no temporal column is "
-                    "configured. Set time_column explicitly."
+                    "A time range (time_range or start_date/end_date) was "
+                    "provided but no temporal column is configured. Set "
+                    "time_column explicitly."
                 ),
                 error_type="ValidationError",
             )
@@ -161,17 +204,14 @@ def _resolve_builtin_dataset(
 
 
 def _grains_by_column(dimensions: Iterable[Dimension]) -> dict[str, dict[str, str]]:
-    """Index queryable grains by the column whose variants declare them."""
-    grains: dict[str, dict[str, str]] = {}
-    dimension: Dimension
-    for dimension in dimensions:
-        if dimension.grain is not None:
-            grains.setdefault(dimension.name, {})[dimension.grain.representation] = (
-                dimension.grain.name
-            )
-    return grains
+    """Index explicit grain support on each stable catalog member."""
+    return {
+        dimension.name: {grain.representation: grain.name for grain in dimension.grains}
+        for dimension in dimensions
+    }
 
 
+@normalize_provider_request_errors()
 def _resolve_external_view(
     request: GetTableRequest,
 ) -> _ResolvedDatasource | SemanticLayerError:
@@ -205,14 +245,221 @@ def _resolve_external_view(
             error_type="ConfigurationError",
         )
     try:
-        implementation.validate_selection_version(request.semantic_selection_version)
-    except ValueError as ex:
+        with provider_code():
+            implementation.validate_selection_version(
+                request.semantic_selection_version
+            )
+    except ValueError:
         return SemanticLayerError.create(
-            error=str(ex),
+            error=_(
+                "Saved semantic selections use a different identity format. "
+                "Reset the chart selections, explicitly reselect its metrics "
+                "and dimensions, and save the chart. Display titles cannot be "
+                "automatically mapped to member IDs."
+            ),
             error_type="ValidationError",
+            error_code=SemanticQueryErrorCode.INVALID_QUERY.value,
         )
 
     return _resolve_external_view_metadata(request, view)
+
+
+def _incompatible_dimensions_error(
+    incompatible: list[str], metrics: list[str], display_name: str
+) -> SemanticLayerError:
+    """Name the dimensions the selected metrics can't reach, and the remedy."""
+    return SemanticLayerError.create(
+        error=(
+            f"Dimension(s) {incompatible} are not compatible with the selected "
+            f"metric(s) {sorted(metrics)} "
+            f"for view '{display_name}'. "
+            "Call get_compatible_dimensions for the valid combinations."
+        ),
+        error_type="ValidationError",
+        # The code the query path reports for the same refusal.
+        error_code=UnrelatedFieldsError.code,
+    )
+
+
+def _validate_time_grain(
+    request: GetTableRequest,
+    grain_column: str,
+    column_grains: dict[str, str],
+    *,
+    reachable: bool,
+    display_name: str,
+) -> SemanticLayerError | None:
+    """Check ``time_grain`` against the selected metrics' support for its column.
+
+    Explicit buckets use the same selected-metric support as the mapper.
+    """
+    if not reachable and request.metrics:
+        # The selected metrics exclude the column: the grain is not the problem.
+        return _incompatible_dimensions_error(
+            [grain_column], request.metrics, display_name
+        )
+    if request.time_grain in column_grains:
+        return None
+    choices: str = ", ".join(
+        f"{duration} ({name})" for duration, name in sorted(column_grains.items())
+    )
+    return SemanticLayerError.create(
+        error="Unsupported time_grain "
+        f"'{(request.time_grain or '')[:_MAX_GRAIN_ECHO]}' on view "
+        f"'{display_name}', column '{grain_column}'. "
+        f"Queryable grains: {choices or 'none'}.",
+        error_type="ValidationError",
+        error_code=SemanticQueryErrorCode.INVALID_QUERY.value,
+    )
+
+
+def _validate_explicit_grains(
+    request: GetTableRequest,
+    catalog: dict[str, Dimension],
+    valid_columns: set[str],
+    display_name: str,
+) -> SemanticLayerError | None:
+    """Validate explicit grouping and filter operands against metric support."""
+    explicit: list[tuple[str, str | None]] = list(request.dimension_grains.items())
+    if set(request.dimension_grains) - set(request.dimensions):
+        return SemanticLayerError.create(
+            error="dimension_grains requires selected dimensions.",
+            error_type="ValidationError",
+        )
+    for item in request.filters:
+        if item.grain is not None and item.op.strip().upper() in _RANGE_OPERATORS:
+            return SemanticLayerError.create(
+                error=(
+                    f"A grain can't be combined with the '{item.op.strip()}' "
+                    f"filter on '{item.col}': range filters compare raw values. "
+                    "Remove the grain, or select whole buckets with bucket-aligned "
+                    "bounds (for example >= 2024-03-01 and < 2024-04-01 for March) "
+                    "or with == / IN and the grain."
+                ),
+                error_type="QueryValidationError",
+                error_code=SemanticQueryErrorCode.INVALID_QUERY.value,
+            )
+    explicit.extend(
+        (item.col, item.grain)
+        for item in request.filters
+        if "grain" in item.model_fields_set
+    )
+    name: str
+    grain: str | None
+    for name, grain in explicit:
+        dimension: Dimension | None = catalog.get(name)
+        if dimension is None or (
+            not dimension.allows_default_grain
+            if grain is None
+            else grain not in {value.representation for value in dimension.grains}
+        ):
+            if dimension is None and name in valid_columns:
+                # The view has the field; the selected metrics exclude it. The
+                # grain is not the problem, so report the field.
+                return _incompatible_dimensions_error(
+                    [name], request.metrics, display_name
+                )
+            if dimension is None:
+                return SemanticLayerError.create(
+                    error=f"Unsupported grain selection for '{name}'.",
+                    error_type="ValidationError",
+                    error_code=SemanticQueryErrorCode.INVALID_QUERY.value,
+                )
+            # Say what to ask for instead, in the values the request accepts.
+            problem: str = (
+                f"'{name}' needs a grain with the selected metrics."
+                if grain is None
+                else f"Unsupported grain '{grain[:_MAX_GRAIN_ECHO]}' for '{name}'."
+            )
+            remedy: str = grain_remedy(dimension, grain_requested=grain is not None)
+            return SemanticLayerError.create(
+                error=f"{problem} {remedy}",
+                error_type="ValidationError",
+                error_code=SemanticQueryErrorCode.INVALID_QUERY.value,
+            )
+    return None
+
+
+def _time_range_error(
+    problem: str, error_code: str = SemanticQueryErrorCode.INVALID_QUERY.value
+) -> SemanticLayerError:
+    return SemanticLayerError.create(
+        error=f"A time range (time_range or start_date/end_date) was {problem}",
+        error_type="ValidationError",
+        error_code=error_code,
+    )
+
+
+def _time_range_candidates(
+    request: GetTableRequest,
+    view: "SemanticView",
+    catalog: dict[str, Dimension],
+) -> set[str]:
+    """Names of the dimensions the time range could be placed on.
+
+    The query mapper narrows support by the grouped dimensions as well as the
+    metrics, so a date they rule out is not a candidate either.
+    """
+    if not request.dimensions:
+        return set(catalog)
+    return {
+        dimension.name
+        for dimension in view.get_compatible_dimension_metadata(
+            request.metrics, request.dimensions, request.dimension_grains
+        )
+    }
+
+
+def _default_time_column(
+    view: "SemanticView",
+    temporal: set[str],
+    supported: set[str],
+    selected: set[str],
+    metrics: list[str],
+    display_name: str,
+) -> str | SemanticLayerError:
+    """Choose the dimension a time range applies to when none was named.
+
+    A single selected temporal dimension comes first, as it does for
+    time_grain. Then the view's declared default, then the only temporal
+    dimension the selected metrics and dimensions can reach (``supported``).
+    Anything else is refused, so a range is never placed on a dimension the
+    metrics are not measured by.
+    """
+    if not temporal:
+        return _time_range_error(
+            f"provided but view '{display_name}' has no temporal dimension. "
+            "Omit the time range."
+        )
+    reachable: list[str] = sorted(temporal & supported)
+    grouped: list[str] = sorted(temporal & selected)
+    if len(grouped) == 1 and grouped[0] in reachable:
+        return grouped[0]
+    if len(grouped) == 1:
+        return _incompatible_dimensions_error(grouped, metrics, display_name)
+    selection: str = f"metric(s) {sorted(metrics)}" + (
+        f" and dimension(s) {sorted(selected)}" if selected else ""
+    )
+    declared: str | None = view.main_dttm_col
+    if declared is not None and declared in reachable:
+        return declared
+    if len(reachable) == 1:
+        return reachable[0]
+    if not reachable:
+        return _time_range_error(
+            f"provided, but no temporal dimension on view '{display_name}' "
+            f"can be reached from the selected {selection}. "
+            "Remove the time range, or call get_compatible_dimensions for "
+            "the valid combinations.",
+            # The code the query path reports for the same refusal.
+            error_code=UnrelatedFieldsError.code,
+        )
+    choices: str = ", ".join(f"'{name}'" for name in reachable)
+    return _time_range_error(
+        f"provided, but view '{display_name}' has more than one temporal "
+        f"dimension for the selected {selection}: {choices}. Set time_column "
+        "to the one the range applies to."
+    )
 
 
 def _resolve_external_view_metadata(
@@ -226,28 +473,22 @@ def _resolve_external_view_metadata(
 
     warnings: list[str] = []
     time_col: str | None = request.time_column
-    if time_col is None and request.time_range:
-        dttm_cols: list[str] = [c.column_name for c in view.columns if c.is_dttm]
-        if dttm_cols:
-            time_col = dttm_cols[0]
-        else:
-            return SemanticLayerError.create(
-                error=(
-                    f"time_range was provided but view '{display_name}' has "
-                    "no temporal dimension. Set time_column explicitly or "
-                    "omit time_range."
-                ),
-                error_type="ValidationError",
-            )
     if time_col is not None and time_col not in valid_dttm_columns:
         return SemanticLayerError.create(
             error=_time_column_error(time_col, valid_columns, display_name, "view"),
             error_type="ValidationError",
         )
 
-    valid_grains: dict[str, dict[str, str]] = _grains_by_column(
-        view.implementation.get_dimensions()
+    support: set[Dimension] = view.get_compatible_dimension_metadata(
+        request.metrics, []
     )
+    valid_grains: dict[str, dict[str, str]] = _grains_by_column(support)
+    catalog: dict[str, Dimension] = {dimension.name: dimension for dimension in support}
+    error: SemanticLayerError | None = _validate_explicit_grains(
+        request, catalog, valid_columns, display_name
+    )
+    if error is not None:
+        return error
     grain_column: str | None = request.time_column
     if request.time_grain:
         selected: list[str] = sorted(set(request.dimensions) & valid_dttm_columns)
@@ -259,21 +500,51 @@ def _resolve_external_view_metadata(
                     error_type="ValidationError",
                 )
             grain_column = selected[0]
-        # The mapper chooses variants by dimension name, not the view-wide union.
-        column_grains: dict[str, str] = valid_grains.get(grain_column, {})
-        if request.time_grain not in column_grains:
-            choices: str = ", ".join(
-                f"{duration} ({name})"
-                for duration, name in sorted(column_grains.items())
-            )
+        if (
+            grain_column in request.dimension_grains
+            and request.dimension_grains[grain_column] != request.time_grain
+        ):
             return SemanticLayerError.create(
-                error=f"Unsupported time_grain '{request.time_grain}' on view "
-                f"'{display_name}', column '{grain_column}'. "
-                f"Queryable grains: {choices or 'none'}.",
+                error="time_grain conflicts with dimension_grains.",
                 error_type="ValidationError",
             )
+        error = _validate_time_grain(
+            request,
+            grain_column,
+            valid_grains.get(grain_column, {}),
+            reachable=grain_column in catalog,
+            display_name=display_name,
+        )
+        if error is not None:
+            return error
         # time_column controls both filtering and the grain axis in the mapper.
         time_col = grain_column
+    # "No filter" restricts nothing, so it needs no time dimension.
+    if (
+        request.time_column is None
+        and request.time_range
+        and not is_no_time_range(request.time_range)
+        # Unknown names (metrics, dimensions, filters, order_by) are reported
+        # by _run_get_table_query, with their "Did you mean" hints.
+        and not _validate_request_names(request, valid_columns, valid_metrics)
+    ):
+        default_or_error: str | SemanticLayerError = time_col or (
+            _default_time_column(
+                view,
+                valid_dttm_columns,
+                _time_range_candidates(request, view, catalog),
+                set(request.dimensions),
+                request.metrics,
+                display_name,
+            )
+        )
+        if isinstance(default_or_error, SemanticLayerError):
+            return default_or_error
+        time_col = default_or_error
+        warnings.append(
+            f"time_range was applied to '{time_col}'. Set time_column to "
+            "filter on a different temporal dimension."
+        )
 
     return _ResolvedDatasource(
         display_name,
@@ -334,13 +605,21 @@ def _build_query_dict(
     grain_column: str | None = None,
 ) -> dict[str, Any]:
     """Assemble the query dict for QueryContextFactory."""
-    return build_query_dict(
+    query: dict[str, Any] = build_query_dict(
         time_column=time_col,
         time_grain=request.time_grain,
         grain_column=grain_column,
         metrics=request.metrics,
         dimensions=request.dimensions,
-        filters=[{"col": f.col, "op": f.op, "val": f.val} for f in request.filters],
+        filters=[
+            {
+                "col": item.col,
+                "op": item.op,
+                "val": item.val,
+                **({"grain": item.grain} if "grain" in item.model_fields_set else {}),
+            }
+            for item in request.filters
+        ],
         time_range=request.time_range,
         semantic_selection_version=request.semantic_selection_version,
         limit=request.row_limit,
@@ -348,6 +627,11 @@ def _build_query_dict(
         order_desc=request.order_desc,
         rewrite_one_sided_time_range=request.view_id is not None,
     )
+
+    # Preserve explicit null separately from Explore's cleared BASE_AXIS grain.
+    if request.dimension_grains:
+        query.setdefault("extras", {})["dimension_grains"] = request.dimension_grains
+    return query
 
 
 def _is_temporal_result_column(
@@ -489,19 +773,14 @@ async def _run_get_table_query(
         and request.metrics
         and required_dimensions
     ):
-        compatible: set[str] = set(
-            resolved.view.get_compatible_dimensions(request.metrics, [])
-        )
+        with normalize_provider_request_errors():
+            compatible: set[str] = set(
+                resolved.view.get_compatible_dimensions(request.metrics, [])
+            )
         incompatible: list[str] = sorted(required_dimensions - compatible)
         if incompatible:
-            return SemanticLayerError.create(
-                error=(
-                    f"Dimension(s) {incompatible} are not compatible with the selected "
-                    f"metric(s) {sorted(request.metrics)} "
-                    f"for view '{resolved.display_name}'. "
-                    "Call get_compatible_dimensions for the valid combinations."
-                ),
-                error_type="ValidationError",
+            return _incompatible_dimensions_error(
+                incompatible, request.metrics, resolved.display_name
             )
 
     await ctx.report_progress(3, 5, "Building query")
@@ -518,13 +797,41 @@ async def _run_get_table_query(
             query_dict,
             use_cache=request.use_cache,
             force=request.force_refresh,
+            time_range=request.time_range,
         )
     query_duration_ms = int((time.time() - start_time) * 1000)
 
     if result_error := validate_query_result_envelope(result):
+        if result_error.error_type == "InvalidQueryResult":
+            logger.warning(
+                "get_table query failed error_code=%s exc=%s",
+                "INVALID_QUERY_RESULT",
+                "InvalidQueryResult",
+            )
+            return SemanticLayerError.create(
+                error=result_error.error,
+                error_type="InvalidQueryResult",
+                error_code="INVALID_QUERY_RESULT",
+            )
+        error: ChartDataQueryFailedError = ChartDataQueryFailedError(result_error.error)
+        error_code, public_message, error_type = public_query_error(
+            error, semantic=not is_builtin
+        )
+        logger.warning(
+            "get_table query failed error_code=%s exc=%s",
+            error_code,
+            type(error).__name__,
+        )
+        if is_builtin:
+            logger.debug(
+                "get_table query detail: %s", sanitize_for_log(result_error.error)
+            )
+        else:
+            logger.debug("get_table semantic query detail: %s", type(error).__name__)
         return SemanticLayerError.create(
-            error=result_error.error,
-            error_type=result_error.error_type,
+            error=public_message,
+            error_type=error_type,
+            error_code=error_code,
         )
 
     await ctx.report_progress(5, 5, "Formatting results")
@@ -570,7 +877,7 @@ def _validate_datasource_selection(
     return None
 
 
-async def _get_table(
+async def _get_table(  # noqa: C901
     request: GetTableRequest,
     ctx: Context,
 ) -> GetTableResponse | SemanticLayerError:
@@ -579,10 +886,15 @@ async def _get_table(
     Works with both built-in datasets and external semantic views. The
     ``dataset_id`` or ``view_id`` comes from the ``list_metrics`` response.
 
-    Semantic views accept time_grain as an ISO duration or grain name, applied
+    Semantic views accept dimension_grains for per-field buckets (null = native),
+    and filters accept a grain with the same explicit-null/omitted distinction.
+    The time_grain shortcut accepts an ISO duration or grain name, applied
     to time_column or the single selected temporal dimension. For example:
     {"view_id": 1, "metrics": ["revenue"], "dimensions": ["metric_time"],
      "time_grain": "P1M"}.
+
+    For calendar dates pass start_date/end_date (both inclusive), not a
+    time_range, whose end is excluded.
 
     When reporting results, state the returned from_dttm (inclusive) and
     to_dttm (exclusive) primary bounds rather than guessing dates from the
@@ -662,34 +974,70 @@ async def _get_table(
 
     except OAuth2RedirectError as exc:
         redirect_msg = build_oauth2_redirect_message(exc)
-        await ctx.error("OAuth2 redirect required: %s" % redirect_msg)
+        error_code: str = exc.error.error_type.value
+        logger.warning(
+            "get_table query failed error_code=%s exc=%s",
+            error_code,
+            type(exc).__name__,
+        )
+        await ctx.error("OAuth2 redirect required")
         return SemanticLayerError.create(
             error=redirect_msg,
             error_type="OAuth2Redirect",
+            error_code=error_code,
         )
 
     except OAuth2Error as exc:
-        error_text = bounded_exception_message(exc)
-        await ctx.error("OAuth2 error: %s" % error_text)
+        error_code, error_text, _error_type = public_query_error(
+            exc, semantic=not is_builtin
+        )
+        logger.warning(
+            "get_table query failed error_code=%s exc=%s",
+            error_code,
+            type(exc).__name__,
+        )
+        logger.debug("get_table query detail: %s", sanitize_for_log(error_text))
+        await ctx.error("OAuth2 error: %s" % error_code)
         return SemanticLayerError.create(
             error=f"OAuth2 authentication error: {error_text}",
             error_type="OAuth2Error",
+            error_code=error_code,
         )
 
-    except (CommandException, SupersetException) as exc:
-        error_text = bounded_exception_message(exc)
-        await ctx.error("Query failed: %s" % error_text)
+    except (TimeRangeLimitError, TimeRangeLimitsUnavailableError) as exc:
+        await ctx.error("Time range limits rejected the query")
         return SemanticLayerError.create(
-            error=f"Query execution failed: {error_text}",
-            error_type="QueryError",
+            error=exc.error.message,
+            error_type=exc.error.error_type.value,
         )
 
-    except SQLAlchemyError as exc:
-        error_text = bounded_exception_message(exc)
-        await ctx.error("Database error: %s" % error_text)
+    except SemanticLayerConfigurationError:
         return SemanticLayerError.create(
-            error=f"Database error: {error_text}",
-            error_type="DatabaseError",
+            error=configuration_recovery_message(),
+            error_type="SemanticViewConfigurationError",
+            error_code=SemanticQueryErrorCode.INVALID_QUERY.value,
+        )
+    except (CommandException, SupersetException, SQLAlchemyError) as exc:
+        error_code, public_message, error_type = public_query_error(
+            exc, semantic=not is_builtin
+        )
+        logger.warning(
+            "get_table query failed error_code=%s exc=%s",
+            error_code,
+            type(exc).__name__,
+        )
+        if contains_provider_fault(exc):
+            logger.debug("get_table provider failure: %s", type(exc).__name__)
+        else:
+            logger.debug(
+                "get_table query detail: %s",
+                sanitize_for_log(bounded_exception_message(exc)),
+            )
+        await ctx.error("Query failed: %s" % error_code)
+        return SemanticLayerError.create(
+            error=public_message,
+            error_type=error_type,
+            error_code=error_code,
         )
 
 
@@ -698,6 +1046,7 @@ def _semantic_table_internal_error() -> SemanticLayerError:
     return SemanticLayerError.create(
         error="An internal error occurred while querying the semantic table.",
         error_type="InternalError",
+        error_code="GENERIC_BACKEND_ERROR",
     )
 
 
@@ -715,7 +1064,8 @@ async def _finalized_get_table(
 ) -> GetTableResponse | SemanticLayerError:
     """Contain and preflight one semantic-table producer invocation."""
     try:
-        response = await _get_table(request, ctx)
+        with limit_path("mcp"):
+            response = await _get_table(request, ctx)
     except Exception:
         _log_semantic_table_failure(
             "Unhandled exception while querying a semantic table"

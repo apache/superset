@@ -327,6 +327,75 @@ test('should correctly match offsets that share a numeric prefix', () => {
   });
 });
 
+test('should not collide a sort-only metric labeled like a time offset with the renamed metric column', () => {
+  // A single displayed metric ("count(*)") with an "actual values" time
+  // comparison and a sort-only metric (queried via `timeseries_limit_metric`
+  // for `x_axis_sort`, see extractExtraMetrics) labeled exactly like the
+  // time offset, "1 year ago". Without accounting for that extra metric,
+  // `count(*)__1 year ago` would rename to the bare offset label "1 year
+  // ago", colliding with the sort metric's own unrenamed base column of the
+  // same name.
+  expect(
+    renameOperator(
+      {
+        ...formData,
+        comparison_type: ComparisonType.Values,
+        time_compare: ['1 year ago'],
+        x_axis_sort: '1 year ago',
+        timeseries_limit_metric: '1 year ago',
+      },
+      queryObject,
+    ),
+  ).toEqual({
+    operation: 'rename',
+    options: {
+      columns: { 'count(*)__1 year ago': 'count(*), 1 year ago' },
+      inplace: true,
+      level: 0,
+    },
+  });
+});
+
+test('should keep the unrenamed comparison column when its target collides with a sort-only metric label', () => {
+  // With a sort-only metric labeled `count(*), 1 year ago`, renaming
+  // `count(*)__1 year ago` to that same label would make the backend `rename`
+  // fail with "Label already exists", so the column keeps its own label.
+  expect(
+    renameOperator(
+      {
+        ...formData,
+        comparison_type: ComparisonType.Values,
+        time_compare: ['1 year ago'],
+        x_axis_sort: 'count(*), 1 year ago',
+        timeseries_limit_metric: 'count(*), 1 year ago',
+      },
+      queryObject,
+    ),
+  ).toEqual(undefined);
+});
+
+test('should still truncate the metric prefix when a sort-only metric is added', () => {
+  // The sort-only metric is hidden from rendering, so a single displayed
+  // metric with dimensions and `truncate_metric` keeps dropping its prefix.
+  expect(
+    renameOperator(
+      {
+        ...formData,
+        x_axis_sort: 'sales',
+        timeseries_limit_metric: 'sales',
+      },
+      queryObject,
+    ),
+  ).toEqual({
+    operation: 'rename',
+    options: {
+      columns: { 'count(*)': null },
+      inplace: true,
+      level: 0,
+    },
+  });
+});
+
 test('should remove renameOperator', () => {
   expect(
     renameOperator(
@@ -346,4 +415,62 @@ test('should remove renameOperator', () => {
       queryObject,
     ),
   ).toEqual(undefined);
+});
+
+test('should not collide a tooltip-only metric labeled like a time offset with the renamed metric column', () => {
+  // The tooltip-only metric "1 year ago" keeps its own column of that name,
+  // so renaming `count(*)__1 year ago` to the bare offset label would make
+  // the backend `rename` fail with "Label already exists".
+  expect(
+    renameOperator(
+      {
+        ...formData,
+        comparison_type: ComparisonType.Values,
+        time_compare: ['1 year ago'],
+        tooltip_metrics: ['1 year ago'],
+      },
+      queryObject,
+    ),
+  ).toEqual(undefined);
+});
+
+test('should not collide a tooltip-only metric labeled like a time offset with a derived comparison column', () => {
+  [
+    ComparisonType.Difference,
+    ComparisonType.Percentage,
+    ComparisonType.Ratio,
+  ].forEach(type => {
+    expect(
+      renameOperator(
+        {
+          ...formData,
+          comparison_type: type,
+          time_compare: ['1 year ago'],
+          tooltip_metrics: ['1 year ago'],
+        },
+        queryObject,
+      ),
+    ).toEqual(undefined);
+  });
+});
+
+test('should keep the displayed series names when a tooltip-only metric is added', () => {
+  expect(
+    renameOperator(
+      {
+        ...formData,
+        comparison_type: ComparisonType.Values,
+        time_compare: ['1 year ago'],
+        tooltip_metrics: ['sum(sales)'],
+      },
+      queryObject,
+    ),
+  ).toEqual({
+    operation: 'rename',
+    options: {
+      columns: { 'count(*)__1 year ago': '1 year ago' },
+      inplace: true,
+      level: 0,
+    },
+  });
 });

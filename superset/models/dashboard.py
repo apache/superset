@@ -50,6 +50,13 @@ from superset.connectors.sqla.models import (
     SqlaTable,
 )
 from superset.daos.datasource import Datasource, DatasourceDAO
+from superset.daos.exceptions import DatasourceNotFound, DatasourceValueIsIncorrect
+from superset.dashboards.filter_scope import CHART_KEY_RE
+from superset.explorables.capabilities import (
+    declared_capabilities,
+    ExplorableCapabilities,
+    project_operation_flags,
+)
 from superset.models.helpers import (
     AuditMixinNullable,
     ImportExportMixin,
@@ -71,6 +78,7 @@ from superset.tasks.thumbnails import cache_dashboard_thumbnail
 from superset.tasks.utils import get_current_user
 from superset.thumbnails.digest import get_dashboard_digest
 from superset.utils import core as utils, json
+from superset.utils.i18n import translate
 
 if TYPE_CHECKING:
     from superset.explorables.base import Explorable
@@ -216,6 +224,81 @@ def _dataset_display_labels(
     )
 
 
+def _saved_semantic_member_references(chart: Slice) -> tuple[set[str], set[str]]:
+    """Return the dimension and metric names a semantic chart's display names.
+
+    Uses the same editor-controlled display controls as dataset labels, so the
+    viewer-writable query context cannot add members. Only plain names and
+    exact column references count; adhoc expressions name no member.
+
+    :returns: Names in dimension controls, then names in metric controls
+    """
+    # pylint: disable=protected-access
+    columns, metrics = SqlaTable._slice_display_references(chart)
+    dimension_names: set[str] = {
+        reference for reference in columns if isinstance(reference, str)
+    }
+    dimension_names.update(
+        name
+        for reference in columns
+        if isinstance(reference, dict) and (name := _physical_display_column(reference))
+    )
+    metric_names: set[str] = {
+        reference for reference in metrics if isinstance(reference, str)
+    }
+    return dimension_names, metric_names
+
+
+def _semantic_view_display_labels(
+    view: SemanticView,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Index a semantic view's configured dimension and metric labels.
+
+    Mirrors the view's full-access ``verbose_map``, where a dimension shadows a
+    same-named metric: such a metric gets no entry, even when only it has a
+    configured label. Members without a configured label are omitted so the
+    client keeps its raw-name fallback.
+
+    :returns: Dimension labels, then metric labels, each keyed by member name
+    """
+    dimension_names: set[str] = set()
+    dimension_labels: dict[str, str] = {}
+    for column in view.columns:
+        dimension_names.add(column.column_name)
+        if label := _configured_display_label(column.verbose_name):
+            dimension_labels[column.column_name] = label
+    metric_labels: dict[str, str] = {
+        metric.metric_name: label
+        for metric in view.metrics
+        if metric.metric_name not in dimension_names
+        and (label := _configured_display_label(metric.verbose_name))
+    }
+    return dimension_labels, metric_labels
+
+
+def _semantic_chart_labels(
+    references: dict[str, tuple[set[str], set[str]]],
+    member_labels: tuple[dict[str, str], dict[str, str]],
+) -> dict[str, dict[str, str]]:
+    """Label each chart's dimension and metric names from their own kind only.
+
+    :param references: Chart ID to its labelled dimension and metric names
+    :param member_labels: The view's dimension labels, then metric labels
+    :returns: Chart ID to raw member name to label, omitting empty charts
+    """
+    labels: dict[str, dict[str, str]] = {}
+    for chart_id, kinds in references.items():
+        chart_labels: dict[str, str] = {
+            name: kind_labels[name]
+            for kind_names, kind_labels in zip(kinds, member_labels, strict=True)
+            for name in sorted(kind_names)
+            if name in kind_labels
+        }
+        if chart_labels:
+            labels[chart_id] = chart_labels
+    return labels
+
+
 def saved_chart_display_labels(
     datasource: SqlaTable,
     chart: Slice,
@@ -266,12 +349,155 @@ def saved_chart_display_labels(
     return labels
 
 
+def _without_ids(values: Any, ids: set[str]) -> Any:
+    """``values`` without the list items, or the dict keys, that are in ``ids``."""
+    if isinstance(values, list):
+        return [value for value in values if str(value) not in ids]
+    if isinstance(values, dict):
+        return {key: value for key, value in values.items() if str(key) not in ids}
+    return values
+
+
+def _is_bound_to_chart(item: Any, chart_ids: set[str]) -> bool:
+    """Whether a legacy-format display control is bound to one of ``chart_ids``."""
+    chart_id = item.get("chartId") if isinstance(item, dict) else None
+    if not isinstance(chart_id, (int, str)) or isinstance(chart_id, bool):
+        return False
+    try:
+        return str(int(chart_id)) in chart_ids
+    except ValueError:
+        return False
+
+
+def _drop_charts_from_scope(container: Any, chart_ids: set[str]) -> None:
+    """Remove ``chart_ids`` from a filter's or a cross-filter's scope."""
+    if not isinstance(container, dict):
+        return
+    if "chartsInScope" in container:
+        container["chartsInScope"] = _without_ids(container["chartsInScope"], chart_ids)
+    scope = container.get("scope")
+    if not isinstance(scope, dict):
+        return
+    if "excluded" in scope:
+        scope["excluded"] = _without_ids(scope["excluded"], chart_ids)
+    # deck.gl layers are selected by ``chart-<id>-layer-<n>`` keys
+    selected_layers = scope.get("selectedLayers")
+    if isinstance(selected_layers, (list, dict)):
+        layer_keys = {
+            str(key)
+            for key in selected_layers
+            if (match := CHART_KEY_RE.match(str(key)))
+            # the id of a layer key may be zero-padded
+            and str(int(match.group(1))) in chart_ids
+        }
+        scope["selectedLayers"] = _without_ids(selected_layers, layer_keys)
+
+
+def _drop_charts_from_position(position_json: str, chart_ids: set[str]) -> str:
+    """``position_json`` without the layout nodes of ``chart_ids``."""
+    position = json.loads(position_json)
+    if not isinstance(position, dict):
+        return position_json
+    removed = {
+        key
+        for key, node in position.items()
+        if isinstance(node, dict)
+        and isinstance(node.get("meta"), dict)
+        and str(node["meta"].get("chartId")) in chart_ids
+    }
+    if not removed:
+        return position_json
+    for key in removed:
+        del position[key]
+    for node in position.values():
+        if isinstance(node, dict) and isinstance(node.get("children"), list):
+            node["children"] = [
+                child for child in node["children"] if child not in removed
+            ]
+    return json.dumps(position)
+
+
+def _drop_charts_from_legacy_filters(
+    metadata: dict[str, Any], chart_ids: set[str]
+) -> None:
+    """Remove ``chart_ids`` from the filter-box scopes and default values."""
+    for columns in (metadata.get("filter_scopes") or {}).values():
+        for scope in columns.values() if isinstance(columns, dict) else []:
+            if isinstance(scope, dict) and "immune" in scope:
+                scope["immune"] = _without_ids(scope["immune"], chart_ids)
+    if not isinstance(default_filters := metadata.get("default_filters"), str):
+        return
+    try:
+        filters = json.loads(default_filters)
+    except json.JSONDecodeError:
+        return
+    if isinstance(filters, dict):
+        metadata["default_filters"] = json.dumps(_without_ids(filters, chart_ids))
+
+
+def _drop_charts_from_metadata(metadata: dict[str, Any], chart_ids: set[str]) -> None:
+    """Remove the entries ``metadata`` keeps per chart for ``chart_ids``."""
+    for key in (
+        "timed_refresh_immune_slices",
+        "filter_immune_slices",
+        "filter_immune_slice_fields",
+        "expanded_slices",
+        "filter_scopes",
+        "chart_configuration",
+    ):
+        if key in metadata:
+            metadata[key] = _without_ids(metadata[key], chart_ids)
+    _drop_charts_from_legacy_filters(metadata, chart_ids)
+    for chart_configuration in (metadata.get("chart_configuration") or {}).values():
+        if isinstance(chart_configuration, dict):
+            _drop_charts_from_scope(chart_configuration.get("crossFilters"), chart_ids)
+    _drop_charts_from_scope(metadata.get("global_chart_configuration"), chart_ids)
+    for key in ("native_filter_configuration", "chart_customization_config"):
+        if isinstance(items := metadata.get(key), list):
+            # A legacy-format display control has no scope, only the ``chartId``
+            # it is bound to: without that chart it would apply to every chart.
+            items[:] = [
+                item for item in items if not _is_bound_to_chart(item, chart_ids)
+            ]
+            for item in items:
+                _drop_charts_from_scope(item, chart_ids)
+
+
+def _drop_skipped_references(
+    copied_dashboard: Dashboard, chart_ids: set[int], dataset_ids: list[Any]
+) -> None:
+    """
+    Remove what an export copy says about the charts and the native filter
+    datasets its file leaves out.
+
+    The legacy importer keeps an id it has no mapping for, so a reference left
+    in the file would point at whichever chart or dataset has that id on the
+    instance importing it. Only ``copied_dashboard`` is changed, never the
+    dashboard it was copied from.
+    """
+    str_chart_ids = {str(chart_id) for chart_id in chart_ids}
+    if str_chart_ids and copied_dashboard.position_json:
+        copied_dashboard.position_json = _drop_charts_from_position(
+            copied_dashboard.position_json, str_chart_ids
+        )
+    metadata = json.loads(copied_dashboard.json_metadata or "{}")
+    if str_chart_ids:
+        _drop_charts_from_metadata(metadata, str_chart_ids)
+    for native_filter in metadata.get("native_filter_configuration") or []:
+        for target in native_filter.get("targets") or []:
+            if "datasetId" in target and target["datasetId"] in dataset_ids:
+                del target["datasetId"]
+    copied_dashboard.json_metadata = json.dumps(metadata)
+
+
 class _ChartLabelAccess:  # pylint: disable=too-few-public-methods
     """Decide which member charts of one dashboard may contribute labels.
 
     Lives for a single ``datasets_trimmed_for_slices`` call, so nothing is
-    cached across requests. Chart authorization runs only when a chart has a
-    configured dataset label or an authored adhoc label to contribute.
+    cached across requests. For a dataset, chart authorization runs only when a
+    chart has a configured label or an authored adhoc label to contribute. For
+    a semantic view it runs before any label is known, when the chart names a
+    member, so that no provider starts for an unauthorized chart.
     """
 
     def __init__(self, dashboard: Dashboard) -> None:
@@ -280,10 +506,10 @@ class _ChartLabelAccess:  # pylint: disable=too-few-public-methods
         self._guest_granted = False
 
     def allows(self, chart: Slice, *, datasource_access: bool) -> bool:
-        """Whether ``chart``, a member on its own SQLAlchemy dataset, may label.
+        """Whether ``chart``, a member on its own dataset or view, may label.
 
         :param chart: A member chart of the dashboard
-        :param datasource_access: This request's check for the chart's dataset
+        :param datasource_access: This request's check for the chart's datasource
         :returns: Whether the current user may see the chart's labels
         """
         if self._is_guest is None:
@@ -442,6 +668,21 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
         return f"/dashboard/{slug or id_}/"
 
     @property
+    def localized_title(self) -> str | None:
+        """``dashboard_title`` resolved for the viewer's locale.
+
+        Returns the canonical ``dashboard_title`` unchanged unless
+        asset-metadata translation is enabled and a translation exists; see
+        ``superset.utils.i18n``. This is a read-only display value -- editing
+        flows continue to use ``dashboard_title``.
+        """
+        return translate(
+            self.dashboard_title,
+            model_name="Dashboard",
+            field_name="dashboard_title",
+        )
+
+    @property
     def datasources(self) -> set[BaseDatasource]:
         return {slc.datasource for slc in self.slices if slc.datasource}
 
@@ -533,6 +774,11 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
             "certified_by": self.certified_by,
             "certification_details": self.certification_details,
             "css": self.css,
+            # Canonical only. Callers feed this dict back through the update
+            # path, which assigns every key onto the model, so a read-only
+            # derived value cannot live here. The REST response carries the
+            # localized title instead, dumped from the model by
+            # DashboardGetResponseSchema.
             "dashboard_title": self.dashboard_title,
             "published": self.published,
             "slug": self.slug,
@@ -579,27 +825,35 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
                     datasource
                 ):
                     # Keep the dashboard lookup identity without instantiating
-                    # a provider or discovering metadata with stored credentials.
+                    # a provider or discovering metadata with stored credentials,
+                    # except for labels an embedded guest's charts already query.
                     result.append(
                         (
                             datasource,
-                            {
-                                "id": datasource.id,
-                                "type": datasource.type,
-                                "name": datasource.name,
-                                "supports_samples": datasource.supports_samples,
-                                "supports_drill_to_detail": (
-                                    datasource.supports_drill_to_detail
-                                ),
-                            },
+                            self._with_semantic_chart_display_labels(
+                                datasource,
+                                slices,
+                                {
+                                    "id": datasource.id,
+                                    "type": datasource.type,
+                                    "name": datasource.name,
+                                    "supports_samples": datasource.supports_samples,
+                                    "supports_drill_to_detail": (
+                                        datasource.supports_drill_to_detail
+                                    ),
+                                },
+                                label_access,
+                            ),
                         )
                     )
                     continue
                 # Filter out unneeded fields from the datasource payload
+                declaration: ExplorableCapabilities | None = None
                 try:
                     payload: dict[str, Any] = dict(
                         datasource.data_for_slices(list(slices))
                     )
+                    declaration = declared_capabilities(datasource)
                 except AmbiguousDimensionError as ex:
                     if not isinstance(datasource, SemanticView):
                         raise
@@ -626,6 +880,7 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
                         type(ex).__name__,
                     )
                     continue
+                project_operation_flags(payload, declaration)
                 result.append(
                     (
                         datasource,
@@ -653,7 +908,8 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
     ) -> dict[str, Any]:
         """Add display labels of this dashboard's accessible member charts.
 
-        Only SQLAlchemy datasets get ``chart_display_labels``, and only this
+        This handles SQLAlchemy datasets; inaccessible semantic views use
+        ``_with_semantic_chart_display_labels``. Only this
         dashboard's own member charts on ``datasource`` that the caller may
         access contribute, each limited to its saved dimensions and metrics.
         Nothing is taken from the request. Callers with datasource access keep
@@ -702,6 +958,73 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
             if chart_labels and access.allows(chart, datasource_access=False):
                 labels[str(chart.id)] = chart_labels
         if labels:
+            payload["chart_display_labels"] = labels
+        return payload
+
+    def _with_semantic_chart_display_labels(
+        self,
+        view: SemanticView,
+        slices: set[Slice],
+        payload: dict[str, Any],
+        access: _ChartLabelAccess,
+    ) -> dict[str, Any]:
+        """Add member labels of an embedded guest's member charts on ``view``.
+
+        Runs only for callers without access to ``view``. Labels are given to
+        embedded guests only; every other caller keeps the existing behavior
+        (no labels, no provider start). A listed chart viewer under
+        ``VIEWER_PROMISCUOUS_MODE`` is out of scope here. The security
+        manager decides which member charts the guest may query. Each such
+        chart contributes the view's configured labels for the member names
+        that its saved display controls reference and that the guest may also
+        request for it. Definitions, other members and provider configuration
+        are never added. Provider discovery runs only when an authorized chart
+        has such a member, and a discovery fault omits the labels rather than
+        the chart's identity payload.
+
+        :param view: The semantic view shared by ``slices``
+        :param slices: Member charts of this dashboard on ``view``
+        :param payload: The identity-only payload, updated in place
+        :param access: This request's chart authorization for labels
+        :returns: ``payload``
+        """
+        if not security_manager.is_guest_user():
+            return payload
+
+        # Dimension and metric names stay apart: a guest may request a name
+        # only in the role the chart saves it in, so each is labelled only as
+        # that kind of member.
+        references: dict[str, tuple[set[str], set[str]]] = {}
+        for chart in sorted(slices, key=lambda slc: slc.id or 0):
+            if (
+                chart.id is None
+                or chart.datasource_type != utils.DatasourceType.SEMANTIC_VIEW
+                or chart.datasource_id != view.id
+            ):
+                continue
+            displayed = _saved_semantic_member_references(chart)
+            requestable = security_manager.guest_queryable_chart_members(chart)
+            names: tuple[set[str], set[str]] = (
+                displayed[0] & requestable[0],
+                displayed[1] & requestable[1],
+            )
+            if any(names) and access.allows(chart, datasource_access=False):
+                references[str(chart.id)] = names
+        if not references:
+            return payload
+
+        try:
+            member_labels = _semantic_view_display_labels(view)
+        except Exception as ex:  # noqa: BLE001
+            # Exception details may contain credentials or provider URLs.
+            logger.warning(
+                "Could not read semantic view labels id=%s error=%s",
+                view.id,
+                type(ex).__name__,
+            )
+            return payload
+
+        if labels := _semantic_chart_labels(references, member_labels):
             payload["chart_display_labels"] = labels
         return payload
 
@@ -860,17 +1183,70 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
         return {"all_tabs": all_tabs, "tab_tree": tab_tree}
 
     def update_thumbnail(self) -> None:
+        # The thumbnail task cannot load a dashboard in the trash.
+        if self.deleted_at is not None:
+            return
         cache_dashboard_thumbnail.delay(
             current_user=get_current_user(),
             dashboard_id=self.id,
             force=True,
         )
 
+    @staticmethod
+    def _native_filter_datasource_ids(
+        dashboard: Dashboard, skip: Callable[[str], None]
+    ) -> tuple[set[tuple[int, str]], list[Any]]:
+        """
+        The datasets the dashboard's native filters target, and the target
+        dataset ids that were skipped (and reported to ``skip``) because no
+        dataset can be loaded for them.
+        """
+        datasource_ids: set[tuple[int, str]] = set()
+        skipped_ids: list[Any] = []
+        json_metadata = json.loads(dashboard.json_metadata or "{}")
+        native_filter_configuration: list[dict[str, Any]] = (
+            json_metadata.get("native_filter_configuration") or []
+        )
+        for native_filter in native_filter_configuration:
+            for target in native_filter.get("targets") or []:
+                id_ = target.get("datasetId")
+                if id_ is None:
+                    continue
+                try:
+                    datasource = DatasourceDAO.get_datasource(
+                        utils.DatasourceType.TABLE, id_
+                    )
+                except (DatasourceNotFound, DatasourceValueIsIncorrect):
+                    skip(
+                        f"Skipping dataset {id_} of native filter "
+                        f"{native_filter.get('id')} in the export of dashboard "
+                        f"{dashboard.id}: there is no such dataset"
+                    )
+                    skipped_ids.append(id_)
+                    continue
+                datasource_ids.add((datasource.id, datasource.type))
+        return datasource_ids, skipped_ids
+
     @classmethod
     def export_dashboards(  # pylint: disable=too-many-locals
         cls,
         dashboard_ids: set[int],
+        skipped: list[str] | None = None,
     ) -> str:
+        """
+        The legacy JSON export of the dashboards, with their charts and datasets.
+
+        A chart with no dataset to export, and a native filter target whose
+        dataset can't be loaded, are left out with a warning rather than failing
+        the export, along with what the exported dashboard says about them. A
+        line for each is added to ``skipped`` when the caller passes a list.
+        """
+
+        def skip(message: str) -> None:
+            logger.warning("%s", message)
+            if skipped is not None:
+                skipped.append(message)
+
         copied_dashboards = []
         datasource_ids = set()
         for dashboard_id in dashboard_ids:
@@ -884,7 +1260,17 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
             )
             # remove ids and relations (like editors, created by, slices, ...)
             copied_dashboard = dashboard.copy()
+            skipped_chart_ids: set[int] = set()
             for slc in dashboard.slices:
+                if slc.datasource is None:
+                    skip(
+                        f"Skipping chart {slc.id} ({slc.slice_name}) in the export "
+                        f"of dashboard {dashboard_id}: it has no dataset this "
+                        f"export can carry ({slc.datasource_type} "
+                        f"{slc.datasource_id})"
+                    )
+                    skipped_chart_ids.add(slc.id)
+                    continue
                 datasource_ids.add((slc.datasource_id, slc.datasource_type))
                 copied_slc = slc.copy()
                 # save original id into json
@@ -901,19 +1287,14 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
                 slices = copied_dashboard.__dict__.setdefault("slices", [])
                 slices.append(copied_slc)
 
-            json_metadata = json.loads(dashboard.json_metadata)
-            native_filter_configuration: list[dict[str, Any]] = json_metadata.get(
-                "native_filter_configuration", []
+            filter_datasource_ids, skipped_dataset_ids = (
+                cls._native_filter_datasource_ids(dashboard, skip)
             )
-            for native_filter in native_filter_configuration:
-                for target in native_filter.get("targets", []):
-                    id_ = target.get("datasetId")
-                    if id_ is None:
-                        continue
-                    datasource = DatasourceDAO.get_datasource(
-                        utils.DatasourceType.TABLE, id_
-                    )
-                    datasource_ids.add((datasource.id, datasource.type))
+            datasource_ids |= filter_datasource_ids
+            if skipped_chart_ids or skipped_dataset_ids:
+                _drop_skipped_references(
+                    copied_dashboard, skipped_chart_ids, skipped_dataset_ids
+                )
 
             copied_dashboard.alter_params(remote_id=dashboard_id)
             copied_dashboards.append(copied_dashboard)
@@ -929,10 +1310,21 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
                 remote_id=eager_datasource.id,
                 database_name=eager_datasource.database.name,
             )
+            for field_name in SqlaTable.export_children:
+                children = [
+                    child.copy() for child in getattr(eager_datasource, field_name)
+                ]
+                for child in children:
+                    # not a mapped field, so the importer can't pass it to the model
+                    child.__dict__.pop("_database", None)
+                # set children without creating ORM relations
+                copied_datasource.__dict__[field_name] = children
             eager_datasources.append(copied_datasource)
 
         return json.dumps(
             {"dashboards": copied_dashboards, "datasources": eager_datasources},
+            # A ``default`` function takes precedence over the encoder's own method
+            default=None,
             cls=json.DashboardEncoder,
             indent=4,
         )

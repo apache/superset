@@ -72,6 +72,11 @@ def test_copy_normalizes_legacy_chart_ids(
     mock_g: MagicMock
     with (
         patch("superset.daos.dashboard.security_manager.is_editor", return_value=True),
+        patch(
+            "superset.daos.dashboard.security_manager.can_access_chart",
+            return_value=True,
+        ),
+        patch("superset.daos.dashboard.security_manager.is_admin", return_value=False),
         patch("superset.daos.dashboard.g") as mock_g,
     ):
         mock_g.user = None
@@ -83,6 +88,13 @@ def test_copy_normalizes_legacy_chart_ids(
                 "json_metadata": json.dumps(
                     {
                         "positions": positions,
+                        "default_filters": json.dumps(
+                            {
+                                str(chart.id): {"country": "US"},
+                                "999999": {"country": "CA"},
+                                "not-a-chart": {"country": "MX"},
+                            }
+                        ),
                         "expanded_slices": {str(chart.id): True, "999999": True},
                         "timed_refresh_immune_slices": [chart.id, 999999],
                         "chart_configuration": {
@@ -143,6 +155,9 @@ def test_copy_normalizes_legacy_chart_ids(
     }
     assert source.position_json == source_layout
     copied_metadata: dict[str, Any] = result.params_dict
+    assert json.loads(copied_metadata["default_filters"]) == {
+        str(clone.id): {"country": "US"}
+    }
     assert copied_metadata["expanded_slices"] == {str(clone.id): True}
     assert copied_metadata["timed_refresh_immune_slices"] == [clone.id]
     assert copied_metadata["chart_configuration"] == {
@@ -251,6 +266,11 @@ def test_copy_archived_slot_policy_and_restore(
     mock_g: MagicMock
     with (
         patch("superset.daos.dashboard.security_manager.is_editor", return_value=True),
+        patch(
+            "superset.daos.dashboard.security_manager.can_access_chart",
+            return_value=True,
+        ),
+        patch("superset.daos.dashboard.security_manager.is_admin", return_value=False),
         patch("superset.daos.dashboard.g") as mock_g,
     ):
         mock_g.user = None
@@ -346,6 +366,11 @@ def test_copy_without_charts_dropped_from_layout(
     mock_g: MagicMock
     with (
         patch("superset.daos.dashboard.security_manager.is_editor", return_value=True),
+        patch(
+            "superset.daos.dashboard.security_manager.can_access_chart",
+            return_value=True,
+        ),
+        patch("superset.daos.dashboard.security_manager.is_admin", return_value=False),
         patch("superset.daos.dashboard.g") as mock_g,
     ):
         mock_g.user = None
@@ -440,6 +465,11 @@ def test_copy_metadata_uses_snapshot_and_layout(
     mock_g: MagicMock
     with (
         patch("superset.daos.dashboard.security_manager.is_editor", return_value=True),
+        patch(
+            "superset.daos.dashboard.security_manager.can_access_chart",
+            return_value=True,
+        ),
+        patch("superset.daos.dashboard.security_manager.is_admin", return_value=False),
         patch("superset.daos.dashboard.g") as mock_g,
     ):
         mock_g.user = None

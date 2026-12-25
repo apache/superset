@@ -57,39 +57,37 @@ const mockFormulaAnnotationLayer: FormulaAnnotationLayer = {
   showLabel: true,
 };
 
-describe('transformFormulaAnnotation', () => {
-  test('should transform data correctly', () => {
-    expect(
-      transformFormulaAnnotation(
-        mockFormulaAnnotationLayer,
-        mockData,
-        '__timestamp',
-        AxisType.Value,
-        CategoricalColorNamespace.getScale(''),
-        undefined,
-      ).data,
-    ).toEqual([
-      [10, 50],
-      [20, 50],
-    ]);
-  });
+test('should transform formula annotation data correctly', () => {
+  expect(
+    transformFormulaAnnotation(
+      mockFormulaAnnotationLayer,
+      mockData,
+      '__timestamp',
+      AxisType.Value,
+      CategoricalColorNamespace.getScale(''),
+      undefined,
+    ).data,
+  ).toEqual([
+    [10, 50],
+    [20, 50],
+  ]);
+});
 
-  test('should swap x and y for horizontal chart', () => {
-    expect(
-      transformFormulaAnnotation(
-        mockFormulaAnnotationLayer,
-        mockData,
-        '__timestamp',
-        AxisType.Value,
-        CategoricalColorNamespace.getScale(''),
-        undefined,
-        OrientationType.Horizontal,
-      ).data,
-    ).toEqual([
-      [50, 10],
-      [50, 20],
-    ]);
-  });
+test('should swap formula annotation axes for horizontal chart', () => {
+  expect(
+    transformFormulaAnnotation(
+      mockFormulaAnnotationLayer,
+      mockData,
+      '__timestamp',
+      AxisType.Value,
+      CategoricalColorNamespace.getScale(''),
+      undefined,
+      OrientationType.Horizontal,
+    ).data,
+  ).toEqual([
+    [50, 10],
+    [50, 20],
+  ]);
 });
 
 const mockIntervalAnnotationLayer: IntervalAnnotationLayer = {
@@ -125,167 +123,165 @@ const mockIntervalAnnotationData: AnnotationData = {
   },
 };
 
-describe('transformIntervalAnnotation', () => {
-  test('should transform data correctly', () => {
-    const result = transformIntervalAnnotation(
-      mockIntervalAnnotationLayer,
-      mockData,
-      mockIntervalAnnotationData,
-      CategoricalColorNamespace.getScale(''),
-      supersetTheme,
-    );
+test('should transform interval annotation data correctly', () => {
+  const result = transformIntervalAnnotation(
+    mockIntervalAnnotationLayer,
+    mockData,
+    mockIntervalAnnotationData,
+    CategoricalColorNamespace.getScale(''),
+    supersetTheme,
+  );
 
-    // Should return a single series with all intervals
-    expect(result).toHaveLength(1);
-    expect(result[0].markArea.data).toEqual([
-      [
-        { name: 'Interval annotation layer - Timeseries 1', xAxis: 10 },
-        { xAxis: 12 },
+  // Should return a single series with all intervals
+  expect(result).toHaveLength(1);
+  expect(result[0].markArea.data).toEqual([
+    [
+      { name: 'Interval annotation layer - Timeseries 1', xAxis: 10 },
+      { xAxis: 12 },
+    ],
+    [
+      { name: 'Interval annotation layer - Timeseries 2', xAxis: 13 },
+      { xAxis: 15 },
+    ],
+  ]);
+});
+
+test('should combine labels for intervals with the same start date', () => {
+  const duplicateStartDateData: AnnotationData = {
+    'Interval annotation layer': {
+      records: [
+        {
+          start_dttm: 10,
+          end_dttm: 12,
+          short_descr: 'Same start event 1',
+          long_descr: '',
+          json_metadata: '',
+        },
+        {
+          start_dttm: 10,
+          end_dttm: 15,
+          short_descr: 'Same start event 2',
+          long_descr: '',
+          json_metadata: '',
+        },
+        {
+          start_dttm: 10,
+          end_dttm: 18,
+          short_descr: 'Same start event 3',
+          long_descr: '',
+          json_metadata: '',
+        },
       ],
-      [
-        { name: 'Interval annotation layer - Timeseries 2', xAxis: 13 },
-        { xAxis: 15 },
-      ],
-    ]);
-  });
+    },
+  };
 
-  test('should combine labels for intervals with the same start date', () => {
-    const duplicateStartDateData: AnnotationData = {
-      'Interval annotation layer': {
-        records: [
-          {
-            start_dttm: 10,
-            end_dttm: 12,
-            short_descr: 'Same start event 1',
-            long_descr: '',
-            json_metadata: '',
-          },
-          {
-            start_dttm: 10,
-            end_dttm: 15,
-            short_descr: 'Same start event 2',
-            long_descr: '',
-            json_metadata: '',
-          },
-          {
-            start_dttm: 10,
-            end_dttm: 18,
-            short_descr: 'Same start event 3',
-            long_descr: '',
-            json_metadata: '',
-          },
-        ],
-      },
-    };
+  const result = transformIntervalAnnotation(
+    mockIntervalAnnotationLayer,
+    mockData,
+    duplicateStartDateData,
+    CategoricalColorNamespace.getScale(''),
+    supersetTheme,
+  );
 
-    const result = transformIntervalAnnotation(
-      mockIntervalAnnotationLayer,
-      mockData,
-      duplicateStartDateData,
-      CategoricalColorNamespace.getScale(''),
-      supersetTheme,
-    );
+  // Should return a single series
+  expect(result).toHaveLength(1);
 
-    // Should return a single series
-    expect(result).toHaveLength(1);
+  // The markArea data should contain all 3 intervals
+  expect(result[0].markArea.data).toHaveLength(3);
 
-    // The markArea data should contain all 3 intervals
-    expect(result[0].markArea.data).toHaveLength(3);
+  // All intervals with the same start time should have the combined label
+  const combinedLabel =
+    'Interval annotation layer - Same start event 1\nInterval annotation layer - Same start event 2\nInterval annotation layer - Same start event 3';
+  expect(result[0].markArea.data).toEqual([
+    [{ name: combinedLabel, xAxis: 10 }, { xAxis: 12 }],
+    [{ name: combinedLabel, xAxis: 10 }, { xAxis: 15 }],
+    [{ name: combinedLabel, xAxis: 10 }, { xAxis: 18 }],
+  ]);
+});
 
-    // All intervals with the same start time should have the combined label
-    const combinedLabel =
-      'Interval annotation layer - Same start event 1\nInterval annotation layer - Same start event 2\nInterval annotation layer - Same start event 3';
-    expect(result[0].markArea.data).toEqual([
-      [{ name: combinedLabel, xAxis: 10 }, { xAxis: 12 }],
-      [{ name: combinedLabel, xAxis: 10 }, { xAxis: 15 }],
-      [{ name: combinedLabel, xAxis: 10 }, { xAxis: 18 }],
-    ]);
-  });
+test('should use yAxis for horizontal chart data', () => {
+  const result = transformIntervalAnnotation(
+    mockIntervalAnnotationLayer,
+    mockData,
+    mockIntervalAnnotationData,
+    CategoricalColorNamespace.getScale(''),
+    supersetTheme,
+    undefined,
+    OrientationType.Horizontal,
+  );
 
-  test('should use yAxis for horizontal chart data', () => {
-    const result = transformIntervalAnnotation(
-      mockIntervalAnnotationLayer,
-      mockData,
-      mockIntervalAnnotationData,
-      CategoricalColorNamespace.getScale(''),
-      supersetTheme,
-      undefined,
-      OrientationType.Horizontal,
-    );
+  // Should return a single series with all intervals
+  expect(result).toHaveLength(1);
+  expect(result[0].markArea.data).toEqual([
+    [
+      { name: 'Interval annotation layer - Timeseries 1', yAxis: 10 },
+      { yAxis: 12 },
+    ],
+    [
+      { name: 'Interval annotation layer - Timeseries 2', yAxis: 13 },
+      { yAxis: 15 },
+    ],
+  ]);
+});
 
-    // Should return a single series with all intervals
-    expect(result).toHaveLength(1);
-    expect(result[0].markArea.data).toEqual([
-      [
-        { name: 'Interval annotation layer - Timeseries 1', yAxis: 10 },
-        { yAxis: 12 },
-      ],
-      [
-        { name: 'Interval annotation layer - Timeseries 2', yAxis: 13 },
-        { yAxis: 15 },
-      ],
-    ]);
-  });
+test('should configure interval label styling when showLabel is true', () => {
+  const result = transformIntervalAnnotation(
+    { ...mockIntervalAnnotationLayer, showLabel: true },
+    mockData,
+    mockIntervalAnnotationData,
+    CategoricalColorNamespace.getScale(''),
+    supersetTheme,
+  );
 
-  test('should configure interval label styling when showLabel is true', () => {
-    const result = transformIntervalAnnotation(
-      { ...mockIntervalAnnotationLayer, showLabel: true },
-      mockData,
-      mockIntervalAnnotationData,
-      CategoricalColorNamespace.getScale(''),
-      supersetTheme,
-    );
-
-    expect(result[0].markArea.label).toEqual({
-      show: true,
-      color: supersetTheme.colorTextLabel,
-      backgroundColor: supersetTheme.colorBgContainer,
-      padding: [3, 6],
-      borderRadius: supersetTheme.borderRadiusSM,
-      fontSize: supersetTheme.fontSizeSM,
+  expect(result[0].markArea.label).toEqual({
+    show: true,
+    color: supersetTheme.colorTextLabel,
+    backgroundColor: supersetTheme.colorBgContainer,
+    padding: [3, 6],
+    borderRadius: supersetTheme.borderRadiusSM,
+    fontSize: supersetTheme.fontSizeSM,
+    position: 'insideTop',
+    verticalAlign: 'top',
+    fontWeight: 'bold',
+    rotate: 0,
+    emphasis: {
       position: 'insideTop',
       verticalAlign: 'top',
-      fontWeight: 'bold',
-      rotate: 0,
-      emphasis: {
-        position: 'insideTop',
-        verticalAlign: 'top',
-        backgroundColor: supersetTheme.colorPrimaryBgHover,
-        padding: [3, 6],
-        borderRadius: supersetTheme.borderRadiusSM,
-        fontSize: supersetTheme.fontSizeSM,
-      },
-    });
-  });
-
-  test('should configure interval label styling when showLabel is false', () => {
-    const result = transformIntervalAnnotation(
-      mockIntervalAnnotationLayer,
-      mockData,
-      mockIntervalAnnotationData,
-      CategoricalColorNamespace.getScale(''),
-      supersetTheme,
-    );
-
-    expect(result[0].markArea.label).toEqual({
-      show: false,
-      color: supersetTheme.colorTextLabel,
-      backgroundColor: supersetTheme.colorBgContainer,
+      backgroundColor: supersetTheme.colorPrimaryBgHover,
       padding: [3, 6],
       borderRadius: supersetTheme.borderRadiusSM,
       fontSize: supersetTheme.fontSizeSM,
-      rotate: 0,
-      emphasis: {
-        fontWeight: 'bold',
-        show: true,
-        position: 'insideTop',
-        verticalAlign: 'top',
-        backgroundColor: supersetTheme.colorPrimaryBgHover,
-        padding: [3, 6],
-        borderRadius: supersetTheme.borderRadiusSM,
-        fontSize: supersetTheme.fontSizeSM,
-      },
-    });
+    },
+  });
+});
+
+test('should configure interval label styling when showLabel is false', () => {
+  const result = transformIntervalAnnotation(
+    mockIntervalAnnotationLayer,
+    mockData,
+    mockIntervalAnnotationData,
+    CategoricalColorNamespace.getScale(''),
+    supersetTheme,
+  );
+
+  expect(result[0].markArea.label).toEqual({
+    show: false,
+    color: supersetTheme.colorTextLabel,
+    backgroundColor: supersetTheme.colorBgContainer,
+    padding: [3, 6],
+    borderRadius: supersetTheme.borderRadiusSM,
+    fontSize: supersetTheme.fontSizeSM,
+    rotate: 0,
+    emphasis: {
+      fontWeight: 'bold',
+      show: true,
+      position: 'insideTop',
+      verticalAlign: 'top',
+      backgroundColor: supersetTheme.colorPrimaryBgHover,
+      padding: [3, 6],
+      borderRadius: supersetTheme.borderRadiusSM,
+      fontSize: supersetTheme.fontSizeSM,
+    },
   });
 });
 
@@ -322,161 +318,155 @@ const mockEventAnnotationData: AnnotationData = {
   },
 };
 
-describe('transformEventAnnotation', () => {
-  test('should transform data correctly', () => {
-    const result = transformEventAnnotation(
-      mockEventAnnotationLayer,
-      mockData,
-      mockEventAnnotationData,
-      CategoricalColorNamespace.getScale(''),
-      supersetTheme,
-    );
+test('should transform event annotation data correctly', () => {
+  const result = transformEventAnnotation(
+    mockEventAnnotationLayer,
+    mockData,
+    mockEventAnnotationData,
+    CategoricalColorNamespace.getScale(''),
+    supersetTheme,
+  );
 
-    // Should return a single series with all events
-    expect(result).toHaveLength(1);
-    expect(result[0].markLine.data).toEqual([
-      {
-        name: 'Event annotation layer - Test annotation',
-        xAxis: 10,
-      },
-      { name: 'Event annotation layer - Test annotation 2', xAxis: 13 },
-    ]);
-  });
+  // Should return a single series with all events
+  expect(result).toHaveLength(1);
+  expect(result[0].markLine.data).toEqual([
+    {
+      name: 'Event annotation layer - Test annotation',
+      xAxis: 10,
+    },
+    { name: 'Event annotation layer - Test annotation 2', xAxis: 13 },
+  ]);
+});
 
-  test('should combine labels for events with the same start date', () => {
-    const duplicateStartDateData: AnnotationData = {
-      'Event annotation layer': {
-        records: [
-          {
-            start_dttm: 10,
-            end_dttm: 12,
-            short_descr: 'Same date event 1',
-            long_descr: '',
-            json_metadata: '',
-          },
-          {
-            start_dttm: 10,
-            end_dttm: 15,
-            short_descr: 'Same date event 2',
-            long_descr: '',
-            json_metadata: '',
-          },
-          {
-            start_dttm: 10,
-            end_dttm: 18,
-            short_descr: 'Same date event 3',
-            long_descr: '',
-            json_metadata: '',
-          },
-        ],
-      },
-    };
+test('should combine labels for events with the same start date', () => {
+  const duplicateStartDateData: AnnotationData = {
+    'Event annotation layer': {
+      records: [
+        {
+          start_dttm: 10,
+          end_dttm: 12,
+          short_descr: 'Same date event 1',
+          long_descr: '',
+          json_metadata: '',
+        },
+        {
+          start_dttm: 10,
+          end_dttm: 15,
+          short_descr: 'Same date event 2',
+          long_descr: '',
+          json_metadata: '',
+        },
+        {
+          start_dttm: 10,
+          end_dttm: 18,
+          short_descr: 'Same date event 3',
+          long_descr: '',
+          json_metadata: '',
+        },
+      ],
+    },
+  };
 
-    const result = transformEventAnnotation(
-      mockEventAnnotationLayer,
-      mockData,
-      duplicateStartDateData,
-      CategoricalColorNamespace.getScale(''),
-      supersetTheme,
-    );
+  const result = transformEventAnnotation(
+    mockEventAnnotationLayer,
+    mockData,
+    duplicateStartDateData,
+    CategoricalColorNamespace.getScale(''),
+    supersetTheme,
+  );
 
-    // Should return a single series
-    expect(result).toHaveLength(1);
+  // Should return a single series
+  expect(result).toHaveLength(1);
 
-    // Events on the same date are grouped into a single entry with combined label
-    expect(result[0].markLine.data).toHaveLength(1);
+  // Events on the same date are grouped into a single entry with combined label
+  expect(result[0].markLine.data).toHaveLength(1);
 
-    // The combined label should include all event names
-    expect(result[0].markLine.data).toEqual([
-      {
-        name: 'Event annotation layer - Same date event 1\nEvent annotation layer - Same date event 2\nEvent annotation layer - Same date event 3',
-        xAxis: 10,
-      },
-    ]);
-  });
+  // The combined label should include all event names
+  expect(result[0].markLine.data).toEqual([
+    {
+      name: 'Event annotation layer - Same date event 1\nEvent annotation layer - Same date event 2\nEvent annotation layer - Same date event 3',
+      xAxis: 10,
+    },
+  ]);
+});
 
-  test('should use yAxis for horizontal chart data', () => {
-    const result = transformEventAnnotation(
-      mockEventAnnotationLayer,
-      mockData,
-      mockEventAnnotationData,
-      CategoricalColorNamespace.getScale(''),
-      supersetTheme,
-      undefined,
-      OrientationType.Horizontal,
-    );
+test('should use yAxis for horizontal chart data', () => {
+  const result = transformEventAnnotation(
+    mockEventAnnotationLayer,
+    mockData,
+    mockEventAnnotationData,
+    CategoricalColorNamespace.getScale(''),
+    supersetTheme,
+    undefined,
+    OrientationType.Horizontal,
+  );
 
-    // Should return a single series with all events
-    expect(result).toHaveLength(1);
-    expect(result[0].markLine.data).toEqual([
-      {
-        name: 'Event annotation layer - Test annotation',
-        yAxis: 10,
-      },
-      { name: 'Event annotation layer - Test annotation 2', yAxis: 13 },
-    ]);
-  });
+  // Should return a single series with all events
+  expect(result).toHaveLength(1);
+  expect(result[0].markLine.data).toEqual([
+    {
+      name: 'Event annotation layer - Test annotation',
+      yAxis: 10,
+    },
+    { name: 'Event annotation layer - Test annotation 2', yAxis: 13 },
+  ]);
+});
 
-  test('should configure event label styling when showLabel is true', () => {
-    const result = transformEventAnnotation(
-      { ...mockEventAnnotationLayer, showLabel: true },
-      mockData,
-      mockEventAnnotationData,
-      CategoricalColorNamespace.getScale(''),
-      supersetTheme,
-    );
+test('should configure event label styling when showLabel is true', () => {
+  const result = transformEventAnnotation(
+    { ...mockEventAnnotationLayer, showLabel: true },
+    mockData,
+    mockEventAnnotationData,
+    CategoricalColorNamespace.getScale(''),
+    supersetTheme,
+  );
 
-    const { label } = result[0].markLine;
-    expect(label).toMatchObject({
-      show: true,
-      color: supersetTheme.colorTextLabel,
-      backgroundColor: supersetTheme.colorBgContainer,
+  const { label } = result[0].markLine;
+  expect(label).toMatchObject({
+    show: true,
+    color: supersetTheme.colorTextLabel,
+    padding: [3, 6],
+    borderRadius: supersetTheme.borderRadiusSM,
+    fontSize: supersetTheme.fontSizeSM,
+    position: 'insideEndTop',
+    fontWeight: 'bold',
+    emphasis: {
+      backgroundColor: supersetTheme.colorPrimaryBgHover,
       padding: [3, 6],
       borderRadius: supersetTheme.borderRadiusSM,
       fontSize: supersetTheme.fontSizeSM,
-      position: 'insideEndTop',
+    },
+  });
+  expect(label.formatter({ name: 'Incident 1' })).toBe('Incident 1');
+});
+
+test('should configure event label styling when showLabel is false', () => {
+  const result = transformEventAnnotation(
+    mockEventAnnotationLayer,
+    mockData,
+    mockEventAnnotationData,
+    CategoricalColorNamespace.getScale(''),
+    supersetTheme,
+  );
+
+  const { label } = result[0].markLine;
+  expect(label).toMatchObject({
+    show: false,
+    color: supersetTheme.colorTextLabel,
+    padding: [3, 6],
+    borderRadius: supersetTheme.borderRadiusSM,
+    fontSize: supersetTheme.fontSizeSM,
+    position: 'insideEndTop',
+    emphasis: {
       fontWeight: 'bold',
-      rotate: 0,
-      emphasis: {
-        backgroundColor: supersetTheme.colorPrimaryBgHover,
-        padding: [3, 6],
-        borderRadius: supersetTheme.borderRadiusSM,
-        fontSize: supersetTheme.fontSizeSM,
-      },
-    });
-    expect(label.formatter({ name: 'Incident 1' })).toBe('Incident 1');
-  });
-
-  test('should configure event label styling when showLabel is false', () => {
-    const result = transformEventAnnotation(
-      mockEventAnnotationLayer,
-      mockData,
-      mockEventAnnotationData,
-      CategoricalColorNamespace.getScale(''),
-      supersetTheme,
-    );
-
-    const { label } = result[0].markLine;
-    expect(label).toMatchObject({
-      show: false,
-      color: supersetTheme.colorTextLabel,
-      backgroundColor: supersetTheme.colorBgContainer,
+      show: true,
+      backgroundColor: supersetTheme.colorPrimaryBgHover,
       padding: [3, 6],
       borderRadius: supersetTheme.borderRadiusSM,
       fontSize: supersetTheme.fontSizeSM,
-      position: 'insideEndTop',
-      rotate: 0,
-      emphasis: {
-        fontWeight: 'bold',
-        show: true,
-        backgroundColor: supersetTheme.colorPrimaryBgHover,
-        padding: [3, 6],
-        borderRadius: supersetTheme.borderRadiusSM,
-        fontSize: supersetTheme.fontSizeSM,
-      },
-    });
-    expect(label.emphasis.formatter({ name: 'Incident 1' })).toBe('Incident 1');
+    },
   });
+  expect(label.emphasis.formatter({ name: 'Incident 1' })).toBe('Incident 1');
 });
 
 const mockTimeseriesAnnotationLayer: TimeseriesAnnotationLayer = {
@@ -506,42 +496,40 @@ const mockTimeseriesAnnotationData: AnnotationData = {
   },
 };
 
-describe('transformTimeseriesAnnotation', () => {
-  test('should transform data correctly', () => {
-    expect(
-      transformTimeseriesAnnotation(
-        mockTimeseriesAnnotationLayer,
-        1,
-        mockData,
-        mockTimeseriesAnnotationData,
-        CategoricalColorNamespace.getScale(''),
-      ).map(annotation => annotation.data),
-    ).toEqual([
-      [
-        [10, 12],
-        [12, 15],
-        [15, 20],
-      ],
-    ]);
-  });
+test('should transform timeseries annotation data correctly', () => {
+  expect(
+    transformTimeseriesAnnotation(
+      mockTimeseriesAnnotationLayer,
+      1,
+      mockData,
+      mockTimeseriesAnnotationData,
+      CategoricalColorNamespace.getScale(''),
+    ).map(annotation => annotation.data),
+  ).toEqual([
+    [
+      [10, 12],
+      [12, 15],
+      [15, 20],
+    ],
+  ]);
+});
 
-  test('should swap x and y for horizontal chart', () => {
-    expect(
-      transformTimeseriesAnnotation(
-        mockTimeseriesAnnotationLayer,
-        1,
-        mockData,
-        mockTimeseriesAnnotationData,
-        CategoricalColorNamespace.getScale(''),
-        undefined,
-        OrientationType.Horizontal,
-      ).map(annotation => annotation.data),
-    ).toEqual([
-      [
-        [12, 10],
-        [15, 12],
-        [20, 15],
-      ],
-    ]);
-  });
+test('should swap timeseries annotation axes for horizontal chart', () => {
+  expect(
+    transformTimeseriesAnnotation(
+      mockTimeseriesAnnotationLayer,
+      1,
+      mockData,
+      mockTimeseriesAnnotationData,
+      CategoricalColorNamespace.getScale(''),
+      undefined,
+      OrientationType.Horizontal,
+    ).map(annotation => annotation.data),
+  ).toEqual([
+    [
+      [12, 10],
+      [15, 12],
+      [20, 15],
+    ],
+  ]);
 });

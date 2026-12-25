@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 from unittest.mock import Mock, patch
 
@@ -28,6 +28,7 @@ from superset.commands.chart.exceptions import (
     TimeRangeParseFailError,
 )
 from superset.utils.date_parser import (
+    DateArithmeticOutOfRangeError,
     DateRangeMigration,
     datetime_eval,
     get_past_or_future,
@@ -38,6 +39,7 @@ from superset.utils.date_parser import (
     parse_human_datetime,
     parse_human_timedelta,
     parse_past_timedelta,
+    reference_now,
     TimeDeltaAmbiguousError,
 )
 from tests.unit_tests.conftest import with_feature_flags
@@ -135,6 +137,40 @@ def test_get_since_until() -> None:
 
     result = get_since_until("beginning of last year : ")
     expected = datetime(2015, 1, 1), None
+    assert result == expected
+
+    result = get_since_until("last day of this month : ")
+    expected = datetime(2016, 11, 30), None
+    assert result == expected
+
+    result = get_since_until("last day of next month : ")
+    expected = datetime(2016, 12, 31), None
+    assert result == expected
+
+    result = get_since_until("last day of this quarter : ")
+    expected = datetime(2016, 12, 31), None
+    assert result == expected
+
+    result = get_since_until("last day of last quarter : ")
+    expected = datetime(2016, 9, 30), None
+    assert result == expected
+
+    result = get_since_until("last of the month : ")
+    expected = datetime(2016, 11, 30), None
+    assert result == expected
+
+    result = get_since_until("last day of the quarter : ")
+    expected = datetime(2016, 12, 31), None
+    assert result == expected
+
+    # whitespace variants inside the phrase are tolerated like the
+    # "start of/end of" patterns
+    result = get_since_until("last  day  of	this month : ")
+    expected = datetime(2016, 11, 30), None
+    assert result == expected
+
+    result = get_since_until("last of	the month : ")
+    expected = datetime(2016, 11, 30), None
     assert result == expected
 
     result = get_since_until("2018-01-01T00:00:00 : 2018-12-31T23:59:59")
@@ -288,6 +324,18 @@ def test_get_since_until() -> None:
         get_since_until(time_range="tomorrow : yesterday")
 
 
+def test_get_since_until_malformed_time_range_raises_clean_error() -> None:
+    # A malformed custom/relative date expression (e.g. a hyphen where the
+    # grammar expects a comma) must surface as a clean validation error
+    # instead of letting the raw pyparsing ValueError escape to the caller.
+    with pytest.raises(TimeRangeParseFailError) as exc_info:
+        get_since_until(
+            time_range="DATEADD(DATETIME('today') - 5, DAYS) : now",
+        )
+    # Callers that catch the parser's ValueError must keep working.
+    assert isinstance(exc_info.value, ValueError)
+
+
 @with_feature_flags(CHART_PLUGINS_EXPERIMENTAL=True)
 @patch("superset.utils.date_parser.parse_human_datetime", mock_parse_human_datetime)
 def test_get_since_until_instant_time_comparison_enabled() -> None:
@@ -354,6 +402,66 @@ def test_previous_calendar_quarter():
     with freezegun.freeze_time("2024, 1, 1"):
         result = get_since_until("previous calendar quarter")
         expected = (datetime(2023, 10, 1), datetime(2024, 1, 1))
+        assert result == expected
+
+
+@patch("superset.utils.date_parser.parse_human_datetime", mock_parse_human_datetime)
+def test_get_since_until_to_date() -> None:
+    # The mock pins "today" to Monday 2016-11-07. A "<unit> to date" range
+    # runs from the start of the current unit through the end of today.
+    result = get_since_until("week to date")
+    expected = datetime(2016, 11, 7), datetime(2016, 11, 8)
+    assert result == expected
+
+    result = get_since_until("month to date")
+    expected = datetime(2016, 11, 1), datetime(2016, 11, 8)
+    assert result == expected
+
+    result = get_since_until("quarter to date")
+    expected = datetime(2016, 10, 1), datetime(2016, 11, 8)
+    assert result == expected
+
+    result = get_since_until("year to date")
+    expected = datetime(2016, 1, 1), datetime(2016, 11, 8)
+    assert result == expected
+
+    # The phrases are matched case-insensitively.
+    result = get_since_until("Month to date")
+    expected = datetime(2016, 11, 1), datetime(2016, 11, 8)
+    assert result == expected
+
+    result = get_since_until("Year to date")
+    expected = datetime(2016, 1, 1), datetime(2016, 11, 8)
+    assert result == expected
+
+
+def test_get_since_until_to_date_freezegun() -> None:
+    # Real (unmocked) parser, frozen at a Sunday: weeks start on Monday,
+    # matching the DATETRUNC week semantics used by "Current week".
+    with freezegun.freeze_time("2023-01-15"):
+        result = get_since_until("week to date")
+        expected = (datetime(2023, 1, 9), datetime(2023, 1, 16))
+        assert result == expected
+
+        result = get_since_until("month to date")
+        expected = (datetime(2023, 1, 1), datetime(2023, 1, 16))
+        assert result == expected
+
+        result = get_since_until("quarter to date")
+        expected = (datetime(2023, 1, 1), datetime(2023, 1, 16))
+        assert result == expected
+
+        result = get_since_until("year to date")
+        expected = (datetime(2023, 1, 1), datetime(2023, 1, 16))
+        assert result == expected
+
+    with freezegun.freeze_time("2023, 8, 15"):
+        result = get_since_until("quarter to date")
+        expected = (datetime(2023, 7, 1), datetime(2023, 8, 16))
+        assert result == expected
+
+        result = get_since_until("month to date")
+        expected = (datetime(2023, 8, 1), datetime(2023, 8, 16))
         assert result == expected
 
 
@@ -445,23 +553,141 @@ def test_get_since_until_sub_day_next_with_explicit_relative_bounds() -> None:
     `now`; pin that this still produces a correctly-ordered range.
     """
     with freezegun.freeze_time("2026-09-14 17:16:40"):
-        kwargs = {"relative_start": "today", "relative_end": "today"}
-
-        result = get_since_until("Next second", **kwargs)
+        result = get_since_until(
+            "Next second", relative_start="today", relative_end="today"
+        )
         expected = (datetime(2026, 9, 14, 0, 0), datetime(2026, 9, 14, 0, 0, 1))
         assert result == expected
 
-        result = get_since_until("Next minute", **kwargs)
+        result = get_since_until(
+            "Next minute", relative_start="today", relative_end="today"
+        )
         expected = (datetime(2026, 9, 14, 0, 0), datetime(2026, 9, 14, 0, 1))
         assert result == expected
 
-        result = get_since_until("Next hour", **kwargs)
+        result = get_since_until(
+            "Next hour", relative_start="today", relative_end="today"
+        )
         expected = (datetime(2026, 9, 14, 0, 0), datetime(2026, 9, 14, 1, 0))
         assert result == expected
 
-        result = get_since_until("Next 2 hours", **kwargs)
+        result = get_since_until(
+            "Next 2 hours", relative_start="today", relative_end="today"
+        )
         expected = (datetime(2026, 9, 14, 0, 0), datetime(2026, 9, 14, 2, 0))
         assert result == expected
+
+
+@pytest.mark.parametrize("month", range(1, 13))
+@pytest.mark.parametrize("offset", [None, 0, 480, -330])
+def test_datetrunc_quarter_preserves_timezone(
+    month: int, offset: Optional[int]
+) -> None:
+    """Quarter truncation retains the offset and resets all smaller fields."""
+    tz = timezone(timedelta(minutes=offset)) if offset is not None else None
+    value = datetime(2024, month, 28, 12, 34, 56, 123456, tzinfo=tz)
+    result = datetime_eval(f"DATETRUNC(DATETIME('{value.isoformat()}'), QUARTER)")
+    expected = datetime(2024, 3 * ((month - 1) // 3) + 1, 1, tzinfo=tz)
+    assert result == expected
+    assert result is not None
+    assert result.utcoffset() == expected.utcoffset()
+
+
+@pytest.mark.parametrize("offset", [0, 480, -330])
+def test_get_since_until_with_timezone_aware_quarter(offset: int) -> None:
+    """A quarter boundary can be compared with an offset-aware range end."""
+    tz = timezone(timedelta(minutes=offset))
+    start = datetime(2024, 5, 31, 12, 34, 56, tzinfo=tz)
+    end = datetime(2024, 7, 1, tzinfo=tz)
+    result = get_since_until(
+        f"DATETRUNC(DATETIME('{start.isoformat()}'), QUARTER) : "
+        f"DATETIME('{end.isoformat()}')"
+    )
+    assert result == (datetime(2024, 4, 1, tzinfo=tz), end)
+
+
+@pytest.mark.parametrize("offset", [0, 480, -330])
+@pytest.mark.parametrize("aware_start", [True, False])
+def test_get_since_until_with_mixed_quarter_bounds(
+    offset: int, aware_start: bool
+) -> None:
+    """Mixed bounds retain their offsets and legacy wall-clock ordering."""
+    tz = timezone(timedelta(minutes=offset))
+    with freezegun.freeze_time("2024-06-01 12:00:00"):
+        if aware_start:
+            start = datetime(2024, 5, 31, 12, tzinfo=tz).isoformat()
+            result = get_since_until(f"DATETRUNC(DATETIME('{start}'), QUARTER) : now")
+            expected = (datetime(2024, 4, 1, tzinfo=tz), datetime(2024, 6, 1, 12))
+        else:
+            result = get_since_until(
+                "DATETRUNC(DATETIME('2024-05-31T12:00:00'), QUARTER) : "
+                f"DATETIME('{datetime(2024, 6, 1, 12, tzinfo=tz).isoformat()}')"
+            )
+            expected = (datetime(2024, 4, 1), datetime(2024, 6, 1, 12, tzinfo=tz))
+    assert result == expected
+    assert result[0] is not None
+    assert result[1] is not None
+    assert result[0].utcoffset() == expected[0].utcoffset()
+    assert result[1].utcoffset() == expected[1].utcoffset()
+
+
+@pytest.mark.parametrize(
+    "start,end",
+    [
+        ("2024-07-01T00:00:00+08:00", "2024-06-30T23:00:00"),
+        ("2024-07-01T00:00:00", "2024-06-30T23:00:00-05:30"),
+    ],
+)
+def test_get_since_until_rejects_reversed_mixed_quarter_bounds(
+    start: str, end: str
+) -> None:
+    """Mixed ranges still reject reversed wall-clock boundaries."""
+    with pytest.raises(ValueError, match="From date cannot be larger than to date"):
+        get_since_until(f"DATETRUNC(DATETIME('{start}'), QUARTER) : DATETIME('{end}')")
+
+
+def test_get_since_until_compares_aware_quarter_bounds_as_instants() -> None:
+    """Two explicit offsets are ordered by instant rather than wall time."""
+    result = get_since_until(
+        "DATETRUNC(DATETIME('2024-05-31T12:00:00+08:00'), QUARTER) : "
+        "DATETIME('2024-03-31T23:00:00+00:00')"
+    )
+    assert result == (
+        datetime(2024, 4, 1, tzinfo=timezone(timedelta(hours=8))),
+        datetime(2024, 3, 31, 23, tzinfo=timezone.utc),
+    )
+    with pytest.raises(ValueError, match="From date cannot be larger than to date"):
+        get_since_until(
+            "DATETRUNC(DATETIME('2024-05-31T12:00:00-05:30'), QUARTER) : "
+            "DATETIME('2024-04-01T00:00:00+00:00')"
+        )
+
+
+@pytest.mark.parametrize("unit", ["", ", DAY"])
+def test_datediff_with_mixed_quarter_bounds(unit: str) -> None:
+    """DATEDIFF can still subtract a naive endpoint from an aware quarter."""
+    result = datetime_eval(
+        "DATEDIFF(DATETRUNC(DATETIME('2024-05-31T12:00:00+08:00'), QUARTER), "
+        f"DATETIME('2024-06-01'){unit})"
+    )
+    assert result == 61
+
+
+@with_feature_flags(CHART_PLUGINS_EXPERIMENTAL=True)
+def test_inherited_comparison_with_mixed_quarter_bounds() -> None:
+    """The inherited window can end at an aware quarter start."""
+    with freezegun.freeze_time("2024-04-03 00:00:00"):
+        start, end = get_since_until(
+            "DATETRUNC(DATETIME('2024-05-31T12:00:00+00:00'), QUARTER) : now",
+            instant_time_comparison_range="r",
+        )
+
+    assert start is not None
+    assert end is not None
+    start = start if start.tzinfo else start.replace(tzinfo=timezone.utc)
+    end = end if end.tzinfo else end.replace(tzinfo=timezone.utc)
+    assert start == datetime(2024, 3, 30, tzinfo=timezone.utc)
+    assert end == datetime(2024, 4, 1, tzinfo=timezone.utc)
 
 
 @patch("superset.utils.date_parser.parse_human_datetime", mock_parse_human_datetime)
@@ -575,8 +801,9 @@ def test_datetime_eval() -> None:
             result = datetime_eval(
                 f"holiday('{holiday_name}', datetime('2000-01-01T00:00:00'), 'SA')"
             )
-            expected = datetime(2000, 1, 8, 0, 0, 0)
-            assert result == expected
+            # Lunar-calendar dates are revised between holidays releases, so
+            # accept the adjacent days the package has reported for this year.
+            assert result in (datetime(2000, 1, 7), datetime(2000, 1, 8))
             sa_holiday_test_passed = True
             break
         except ValueError:
@@ -639,6 +866,45 @@ def test_datetime_eval() -> None:
     assert result == expected
 
 
+def test_holiday_reads_a_country_given_without_a_datetime() -> None:
+    """
+    Both arguments after the holiday name are optional, so the country can be
+    the second one. Boxing Day tells the calendars apart: the UK has it and the
+    default US calendar does not.
+    """
+    with freezegun.freeze_time("2026-06-15"):
+        assert datetime_eval("holiday('Boxing Day', 'UK')") == datetime(2026, 12, 26)
+
+        with pytest.raises(ValueError, match="Unable to find such a holiday"):
+            datetime_eval("holiday('Boxing Day')")
+
+
+def test_holiday_reads_a_country_past_an_empty_datetime_slot() -> None:
+    with freezegun.freeze_time("2026-06-15"):
+        assert datetime_eval("holiday('Boxing Day', , 'UK')") == datetime(2026, 12, 26)
+
+
+@pytest.mark.parametrize(
+    "country",
+    [
+        "ZZ",
+        "United Kingdom",  # written out in full rather than as the ISO code
+        "us",  # the right code in the wrong case
+    ],
+)
+def test_holiday_rejects_a_country_without_a_calendar(country: str) -> None:
+    """
+    A country the holidays package has no calendar for is the caller's to
+    correct, so it has to arrive as a ValueError rather than as whatever the
+    package raises.
+    """
+    expression = (
+        f"holiday('Christmas Day', datetime('2019-01-01T00:00:00'), '{country}')"
+    )
+    with pytest.raises(ValueError, match=f"Unable to find such a country: .{country}."):
+        datetime_eval(expression)
+
+
 @patch("superset.utils.date_parser.datetime")
 def test_parse_human_timedelta(mock_datetime: Mock) -> None:
     mock_datetime.now.return_value = datetime(2019, 4, 1)
@@ -688,6 +954,14 @@ def test_get_past_or_future_quarters() -> None:
     assert get_past_or_future("1 QUARTER ago", dttm) == datetime(
         2024, 2, 15, 10, 30, 45
     )
+    # leading zeros and any whitespace run between the count and the unit
+    # are part of the phrase, however long they are
+    assert get_past_or_future("00000000002\tquarters  ago", dttm) == datetime(
+        2023, 11, 15, 10, 30, 45
+    )
+    # a unit that merely starts with "quarter" is not a quarter phrase
+    assert get_past_or_future("1 quartersx ago", dttm) == dttm
+    assert get_past_or_future("1 quarter_ ago", dttm) == dttm
     # absurdly long digit runs are not rewritten (bounded to keep matching
     # linear and the month count small); they parse like any other
     # unintelligible phrase, i.e. the source time comes back unchanged
@@ -775,6 +1049,15 @@ def test_normalize_time_delta() -> None:
     # matching is case-insensitive and the result uses lowercase keys
     assert normalize_time_delta("1 QUARTER ago") == {"months": -3}
     assert normalize_time_delta("1 Year AGO") == {"years": -1}
+    # a bare phrase is ambiguous here: the comparison join reads the
+    # offset through this function while the fetch reads it as a past
+    # range, so "1 year" must fail instead of joining a year forward
+    # against data fetched from the previous year. Callers that know
+    # the direction (the dttm-column shift) accept the bare form
+    # themselves.
+    for bare in ("1 month", "1 year", "2 years", " 1 quarter "):
+        with pytest.raises(TimeDeltaAmbiguousError):
+            normalize_time_delta(bare)
 
     with pytest.raises(TimeDeltaAmbiguousError):
         normalize_time_delta("one year ago")
@@ -1090,3 +1373,199 @@ def test_legacy_bounds_without_time_range() -> None:
         datetime(2025, 3, 15),
         datetime(2025, 4, 1),
     )
+
+
+def test_datetime_eval_rejects_deeply_nested_expressions() -> None:
+    """
+    The expression grammar recurses once per nesting level, so a pathological
+    or pasted expression exhausts the interpreter stack before the parser can
+    report a parse failure. It must surface as a ValueError like every other
+    malformed expression, not as a RecursionError.
+    """
+    expression = "dateadd(" * 200 + "datetime('2024-01-01')" + ")" * 200
+    with pytest.raises(ValueError, match="nested too deeply"):
+        datetime_eval(expression)
+
+
+@with_feature_flags(CHART_PLUGINS_EXPERIMENTAL=True)
+def test_get_since_until_inherited_comparison_with_mixed_offset_bounds() -> None:
+    """Inherited duration accepts the same mixed bounds as range validation."""
+    with freezegun.freeze_time("2024-06-01 12:00:00"):
+        result = get_since_until(
+            "2024-04-01T00:00:00+08:00 : now",
+            instant_time_comparison_range="r",
+        )
+    assert result == (
+        datetime(2024, 1, 29, 20, tzinfo=timezone.utc),
+        datetime(2024, 3, 31, 16, tzinfo=timezone.utc),
+    )
+
+
+@with_feature_flags(CHART_PLUGINS_EXPERIMENTAL=True)
+@pytest.mark.parametrize(
+    "duration",
+    [timedelta(hours=4, minutes=30), timedelta(hours=12), timedelta(hours=36)],
+)
+def test_inherited_comparison_preserves_naive_duration(duration: timedelta) -> None:
+    """An inherited comparison ends at the start and has the same duration."""
+    start = datetime(2024, 4, 2, 12)
+    end = start + duration
+    assert get_since_until(
+        f"{start.isoformat()} : {end.isoformat()}", instant_time_comparison_range="r"
+    ) == (start - duration, start)
+
+
+@pytest.mark.parametrize(
+    "phrase,source",
+    [
+        ("3000 years ago", datetime(2026, 12, 13)),
+        ("1 day later", datetime(9999, 12, 31)),
+        ("1 year ago", datetime(1, 6, 1)),
+        ("2 months ago", datetime(1, 1, 15)),
+        ("-99999 years", datetime(2024, 1, 1)),
+        ("999999999 days ago", datetime(2024, 1, 15)),
+        # Leading zeros must not smuggle an out-of-range shift past the
+        # check, however many digits the phrase carries.
+        ("00000003000 years ago", datetime(2026, 12, 13)),
+        ("10000000000 years ago", datetime(2026, 12, 13)),
+        # parsedatetime recognizes "now" here and returns a non-zero flag
+        # with the source time unchanged, so the shift itself has to be
+        # range-checked rather than relying on the flag.
+        ("10000 years from now", datetime(2026, 12, 13)),
+        ("10000 years later", datetime(2026, 12, 13)),
+        # A leading "-" is honored even with "later"/"from now", so these
+        # shift backwards past the start of the supported range.
+        ("-1 day later", datetime(1, 1, 1)),
+        ("-10000 years from now", datetime(2026, 12, 13)),
+        # "ago" does not negate a second time: "-3000 years ago" still
+        # shifts backwards, matching parsedatetime ("-1 day ago" is one
+        # day before the source, not one day after).
+        ("-3000 years ago", datetime(2024, 1, 1)),
+        # Whitespace runs of any kind/length and a leading "+" do not
+        # take a shift out of the range check.
+        ("3000\tyears   ago", datetime(2026, 12, 13)),
+        ("  10000 years  from   now ", datetime(2026, 12, 13)),
+        ("+10000 years later", datetime(2026, 12, 13)),
+        # A quarter count too large to rewrite to months is still a
+        # numeric shift, and still out of range.
+        ("99999999999 quarters ago", datetime(2024, 1, 1)),
+    ],
+)
+def test_get_past_or_future_overflow_raises(phrase: str, source: datetime) -> None:
+    """
+    A numeric shift whose result falls outside datetime's supported range
+    must fail loudly. parsedatetime echoes the source time back with a zero
+    parse flag for such phrases, which used to turn the shift into a silent
+    no-op (e.g. "Last 3000 years" rendered an empty range).
+    """
+    with pytest.raises(ValueError, match="out of range"):
+        get_past_or_future(phrase, source)
+
+
+def test_get_past_or_future_in_range_boundaries_still_work() -> None:
+    """Shifts landing exactly on the range ends keep working."""
+    assert get_past_or_future("2023 years ago", datetime(2024, 1, 1)) == datetime(
+        1, 1, 1
+    )
+    assert get_past_or_future("7975 years later", datetime(2024, 1, 1)) == datetime(
+        9999, 1, 1
+    )
+    assert get_past_or_future("0 days ago", datetime(2024, 1, 15)) == datetime(
+        2024, 1, 15
+    )
+    # An 11-digit count is not out of range by itself: this many seconds
+    # lands well inside the supported range and must keep working.
+    assert get_past_or_future(
+        "10000000000 seconds later", datetime(2026, 12, 15)
+    ) == datetime(2343, 11, 4, 17, 46, 40)
+    # parsedatetime honors a leading "-" even when "later"/"from now"
+    # follows, so these shift backwards and stay in range at the top end
+    # instead of overflowing forwards.
+    assert get_past_or_future("-1 day from now", datetime(9999, 12, 31)) == datetime(
+        9999, 12, 30
+    )
+    assert get_past_or_future("-1 day later", datetime(9999, 12, 31)) == datetime(
+        9999, 12, 30
+    )
+    assert get_past_or_future("-1 year later", datetime(9999, 1, 1)) == datetime(
+        9998, 1, 1
+    )
+    # A leading "-" with "ago" shifts backwards once, not forwards:
+    # parsedatetime resolves "-1 day ago" to the day before the source.
+    assert get_past_or_future("-1 day ago", datetime(2024, 1, 15)) == datetime(
+        2024, 1, 14
+    )
+    # Irregular whitespace and casing keep parsing as the same shift.
+    assert get_past_or_future("  1  DAY   Later ", datetime(2024, 1, 1)) == datetime(
+        2024, 1, 2
+    )
+    assert get_past_or_future("-1 day from\tnow", datetime(9999, 12, 31)) == datetime(
+        9999, 12, 30
+    )
+
+
+def test_get_since_until_overflow_range_raises() -> None:
+    """ "Last 3000 years" must error instead of returning an empty range."""
+    with pytest.raises(DateArithmeticOutOfRangeError, match="out of range") as error:
+        get_since_until("Last 3000 years : today")
+    # Callers tell this apart from an unreadable range.
+    assert not isinstance(error.value, TimeRangeParseFailError)
+
+
+def test_get_since_until_open_start_time_shift_shifts_end() -> None:
+    """An open start must not break a time shift; the end bound still shifts."""
+    assert get_since_until(" : 5000-01-01", time_shift="3000 years") == (
+        None,
+        datetime(2000, 1, 1),
+    )
+
+
+def test_datetime_eval_overflow_raises_value_error() -> None:
+    """
+    DATEADD past the supported range and LASTDAY at datetime.max must
+    surface as ValueError, like every other unparseable expression, instead
+    of silently returning the input or leaking OverflowError.
+    """
+    with pytest.raises(ValueError, match="out of range"):
+        datetime_eval("DATEADD(DATETIME('2024-01-01'), -99999, year)")
+    with pytest.raises(ValueError, match="out of range"):
+        datetime_eval("DATEADD(DATETIME('2024-01-01'), -10000000000, year)")
+    with pytest.raises(ValueError, match="out of range"):
+        datetime_eval("LASTDAY(DATETIME('9999-12-31'), week)")
+
+
+@freezegun.freeze_time("2026-07-02T00:30:00")
+def test_reference_now_replaces_the_server_clock() -> None:
+    """Relative expressions resolve against the reference time while it is set."""
+    with reference_now(datetime(2026, 7, 1, 19, 30)):
+        assert get_since_until("Current day") == (
+            datetime(2026, 7, 1),
+            datetime(2026, 7, 2),
+        )
+        assert get_since_until("Last hour") == (
+            datetime(2026, 7, 1, 18, 30),
+            datetime(2026, 7, 1, 19, 30),
+        )
+        assert parse_human_datetime("now") == datetime(2026, 7, 1, 19, 30)
+
+    assert get_since_until("Current day") == (
+        datetime(2026, 7, 2),
+        datetime(2026, 7, 3),
+    )
+
+
+@freezegun.freeze_time("2026-07-02T00:30:00")
+def test_reference_now_none_restores_the_server_clock() -> None:
+    """An inner ``reference_now(None)`` reads the server clock, then gives back."""
+    with reference_now(datetime(2026, 7, 1, 19, 30)):
+        with reference_now(None):
+            assert parse_human_datetime("now") == datetime(2026, 7, 2, 0, 30)
+        assert parse_human_datetime("now") == datetime(2026, 7, 1, 19, 30)
+
+
+def test_datetime_eval_overflow_names_the_expression() -> None:
+    """The error says which expression could not be evaluated."""
+    expression: str = "LASTDAY(DATETIME('9999-12-31'), week)"
+    with pytest.raises(DateArithmeticOutOfRangeError) as error:
+        datetime_eval(expression)
+    assert str(error.value) == f"Date arithmetic out of range: {expression}"

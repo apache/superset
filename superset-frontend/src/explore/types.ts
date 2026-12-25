@@ -25,6 +25,7 @@ import {
   LatestQueryFormData,
 } from '@superset-ui/core';
 import {
+  SemanticDimensionSupport,
   ColumnMeta,
   ControlStateMapping,
   Dataset,
@@ -32,6 +33,13 @@ import {
 import { DatabaseObject } from 'src/views/CRUD/types';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
 import { Slice } from 'src/types/Chart';
+import type {
+  ExploreLimitsPayload,
+  ExploreTimeRangeCheck,
+  ExploreTimeRangeLimits,
+  TimeRangeFocusRequest,
+  TimeRangeRunOnValid,
+} from 'src/explore/actions/timeRangeLimitsActions';
 
 export type SaveActionType = 'overwrite' | 'saveas';
 
@@ -61,6 +69,8 @@ export interface ChartState {
   latestQueryFormData: LatestQueryFormData;
   sliceFormData: QueryFormData | null;
   queryController: AbortController | null;
+  /** Client-generated id of the in-flight query, used to cancel it server-side. */
+  latestQueryId?: string;
   queriesResponse: QueryData[] | null;
   triggerQuery: boolean;
 }
@@ -111,6 +121,7 @@ export interface ExplorePageInitialData {
     }[];
   };
   saveAction?: SaveActionType | null;
+  time_range_limits?: ExploreLimitsPayload;
 }
 
 export interface ExploreResponsePayload {
@@ -126,6 +137,17 @@ export interface ExploreResponsePayload {
  */
 export type ColumnPickerMode = 'saved' | 'simple' | 'sqlExpression';
 
+/** Host operation names exposed by the optional datasource declaration. */
+export const EXPLORABLE_OPERATIONS = [
+  'RAW_ROWS',
+  'ADHOC_METRICS',
+  'ROW_SAMPLE',
+  'FILTERED_ROWS',
+  'SQL_HANDOFF',
+] as const;
+
+export type ExplorableOperation = (typeof EXPLORABLE_OPERATIONS)[number];
+
 /**
  * Provider-neutral column-picker behavior derived from datasource metadata.
  *
@@ -135,6 +157,8 @@ export type ColumnPickerMode = 'saved' | 'simple' | 'sqlExpression';
  * directly.
  */
 export interface ColumnPickerCapabilities {
+  /** Optional host declaration; absent metadata retains legacy behavior. */
+  operations?: ExplorableOperation[];
   /**
    * How expression-less datasource columns are classified in the picker:
    * 'expression' keeps the existing split (truthy expression → Saved),
@@ -154,7 +178,17 @@ export interface ColumnPickerCapabilities {
 export type CompatibilityResult =
   | { status: 'idle' }
   | { status: 'loading' }
-  | { status: 'verified'; metrics: string[]; dimensions: string[] }
+  | {
+      status: 'unknown';
+      dimensionSupport?: Record<string, SemanticDimensionSupport>;
+    }
+  | {
+      status: 'verified';
+      expiresAt?: number;
+      metrics: string[];
+      dimensions: string[];
+      dimensionSupport?: Record<string, SemanticDimensionSupport>;
+    }
   | { status: 'failed' };
 
 export interface ExplorePageState {
@@ -188,6 +222,10 @@ export interface ExplorePageState {
     force: boolean;
     common: JsonObject;
     compatibility?: CompatibilityResult;
+    timeRangeLimits?: ExploreTimeRangeLimits;
+    timeRangeCheck?: ExploreTimeRangeCheck;
+    timeRangeRunOnValid?: TimeRangeRunOnValid | null;
+    timeRangeFocusRequest?: TimeRangeFocusRequest | null;
   };
   sliceEntities?: JsonObject; // propagated from Dashboard view
 }

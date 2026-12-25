@@ -76,6 +76,7 @@ This creates a complete project structure:
 
 ```
 hello-world/
+├── .gitignore               # Ignores build output and dependencies
 ├── extension.json           # Extension metadata and configuration
 ├── backend/                 # Backend Python code
 │   ├── src/
@@ -290,6 +291,13 @@ module.exports = (env, argv) => {
           '@apache-superset/core': {
             singleton: true,
             import: false, // Resolved to a per-extension instance by the loader
+          },
+          '@apache-superset/core/components': {
+            // A subpath needs a key of its own; the entry above does not
+            // cover it, and without this the components are bundled into
+            // the extension and lose the host's theme.
+            singleton: true,
+            import: false,
           },
         },
       }),

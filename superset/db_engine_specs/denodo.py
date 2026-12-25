@@ -99,7 +99,9 @@ class DenodoEngineSpec(BaseEngineSpec, BasicParametersMixin):
         "PT1M": "TRUNC({col},'MI')",
         "PT1H": "TRUNC({col},'HH')",
         "P1D": "TRUNC({col},'DDD')",
-        "P1W": "TRUNC({col},'W')",
+        # 'W' would align weeks to the weekday of the 1st of each month, so the
+        # last days of every month form a short week; 'IW' is always Monday
+        "P1W": "TRUNC({col},'IW')",
         "P1M": "TRUNC({col},'MONTH')",
         "P3M": "TRUNC({col},'Q')",
         "P1Y": "TRUNC({col},'YEAR')",
@@ -165,6 +167,11 @@ class DenodoEngineSpec(BaseEngineSpec, BasicParametersMixin):
 
     @classmethod
     def epoch_to_dttm(cls) -> str:
+        # GETTIMEFROMMILLIS expects milliseconds since the epoch
+        return "GETTIMEFROMMILLIS(({col}) * 1000)"
+
+    @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
         return "GETTIMEFROMMILLIS({col})"
 
     @classmethod

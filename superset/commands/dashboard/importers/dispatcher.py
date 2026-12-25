@@ -18,12 +18,14 @@
 import logging
 from typing import Any
 
+from flask_babel import gettext as _
 from marshmallow.exceptions import ValidationError
 
 from superset.commands.base import BaseCommand
 from superset.commands.dashboard.importers import v1
-from superset.commands.exceptions import CommandInvalidError
+from superset.commands.exceptions import CommandException, CommandInvalidError
 from superset.commands.importers.exceptions import IncorrectVersionError
+from superset.utils.log import get_logger_from_status
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +53,7 @@ class ImportDashboardsCommand(BaseCommand):
         self.contents = contents
         self.args = args
         self.kwargs = kwargs
+        self.warnings: list[str] = []
 
     def run(self) -> None:
         # iterate over all commands until we find a version that can
@@ -59,6 +62,7 @@ class ImportDashboardsCommand(BaseCommand):
             command = version(self.contents, *self.args, **self.kwargs)
             try:
                 command.run()
+                self.warnings = command.warnings
                 return
             except IncorrectVersionError:
                 logger.debug("File not handled by command, skipping")
@@ -66,12 +70,22 @@ class ImportDashboardsCommand(BaseCommand):
                 # found right version, but file is invalid
                 logger.info("Command failed validation")
                 raise
+            except CommandException as ex:
+                log_method, _level = get_logger_from_status(ex.status)
+                log_method("Import command failed: %s", ex.message)
+                raise
             except Exception:
                 # validation succeeded but something went wrong
                 logger.exception("Error running import command")
                 raise
 
-        raise CommandInvalidError("Could not find a valid command to import file")
+        raise CommandInvalidError(
+            _(
+                "This file is not a supported dashboard export. "
+                "Re-export the dashboard "
+                "from a compatible Superset version, then retry with the new ZIP file."
+            )
+        )
 
     def validate(self) -> None:
         pass

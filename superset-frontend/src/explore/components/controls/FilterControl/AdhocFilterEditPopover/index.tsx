@@ -118,7 +118,7 @@ function AdhocFilterEditPopover({
   const [height, setHeight] = useState(POPOVER_INITIAL_HEIGHT);
   const [isSimpleTabValid, setIsSimpleTabValid] = useState(true);
   const [selectedLayers, setSelectedLayers] = useState<LayerOption[]>([
-    { id: null, value: -1, label: 'All' },
+    { id: null, value: -1, label: t('All') },
   ]);
   const [layerOptions, setLayerOptions] = useState<LayerOption[]>([]);
   const [hasLayerFilterScopeChanged, setHasLayerFilterScopeChanged] =
@@ -144,7 +144,7 @@ function AdhocFilterEditPopover({
               {
                 id: null,
                 value: -1,
-                label: 'All',
+                label: t('All'),
               },
             ],
             totalCount: 1,
@@ -157,7 +157,7 @@ function AdhocFilterEditPopover({
           {
             id: null,
             value: -1,
-            label: 'All',
+            label: t('All'),
           },
           ...response.json.result
             .map((item: { id: number; slice_name: string }) => {
@@ -299,7 +299,7 @@ function AdhocFilterEditPopover({
         (selectedValue as LayerOption[]) || [];
 
       if (!selectedValue || selectedValue.length === 0) {
-        updatedSelectedLayers = [{ id: null, value: -1, label: 'All' }];
+        updatedSelectedLayers = [{ id: null, value: -1, label: t('All') }];
       } else if (
         selectedValue.length > 1 &&
         selectedValue.some(
@@ -312,7 +312,7 @@ function AdhocFilterEditPopover({
           (typeof lastItem === 'object' && lastItem.value === -1) ||
           lastItem === -1
         ) {
-          updatedSelectedLayers = [{ id: null, value: -1, label: 'All' }];
+          updatedSelectedLayers = [{ id: null, value: -1, label: t('All') }];
         } else {
           updatedSelectedLayers = (selectedValue as LayerOption[]).filter(
             (item: LayerOption) => item.value !== -1,
@@ -371,6 +371,7 @@ function AdhocFilterEditPopover({
             ),
           },
           ...(datasource?.type === 'semantic_view' ||
+          adhocFilter.timeGrain ||
           [
             Operators.ContainsAny,
             Operators.ContainsAll,
@@ -382,9 +383,8 @@ function AdhocFilterEditPopover({
             Operators.LengthGreaterThanOrEqual,
             Operators.LengthLessThanOrEqual,
           ].includes(adhocFilter.operatorId as Operators)
-            ? // Hide the Custom SQL tab for element-level array operators: they
-              // have no portable SQL representation, and converting one would
-              // silently turn the filter into invalid raw SQL.
+            ? // Time buckets and element-level array operators have no portable
+              // raw SQL representation; conversion would change their meaning.
               []
             : [
                 {

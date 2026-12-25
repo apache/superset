@@ -627,11 +627,7 @@ export function transformSeries(
     // @ts-ignore
     type: plotType,
     // Cap bar width so a single data point doesn't stretch across the
-    // entire chart area. Bars with many categories auto-size below this
-    // cap. For a sub-daily time grain, transformProps.ts overrides this
-    // with a grain-derived value once the chart's real grid padding is
-    // known (see getGrainBarMaxWidth in utils/series.ts) — 100 is the
-    // fallback for everything else (non-temporal axes, no resolved grain).
+    // entire chart area. Bars with many categories auto-size below this cap.
     ...(plotType === 'bar' ? { barMaxWidth: 100 } : {}),
     smooth: seriesType === 'smooth',
     triggerLineEvent: true,
@@ -699,8 +695,16 @@ export function transformSeries(
         ) {
           return '';
         }
-        const { value, dataIndex, seriesIndex, seriesName } = params;
-        const numericValue = isHorizontal ? value[0] : value[1];
+        const { value, data, dataIndex, seriesIndex, seriesName } = params;
+        // A point drawn at a Y-axis bound keeps its source number on
+        // `originalValue` so the label reports the data, not the bound.
+        const originalValue = data?.originalValue;
+        const numericValue =
+          typeof originalValue === 'number' && Number.isFinite(originalValue)
+            ? originalValue
+            : isHorizontal
+              ? value[0]
+              : value[1];
         const isSelectedLegend = !legendState || legendState[seriesName];
         const isAreaExpand = stack === StackControlsValue.Expand;
         if (!formatter) {
@@ -963,13 +967,11 @@ export function transformEventAnnotation(
     ? {
         show: true,
         color: theme.colorTextLabel,
-        backgroundColor: theme.colorBgContainer,
         padding: [3, 6],
         borderRadius: theme.borderRadiusSM,
         fontSize: theme.fontSizeSM,
         position: 'insideEndTop',
         fontWeight: 'bold',
-        rotate: 0,
         formatter: (params: CallbackDataParams) => params.name,
         // @ts-expect-error
         emphasis: {
@@ -982,12 +984,10 @@ export function transformEventAnnotation(
     : {
         show: false,
         color: theme.colorTextLabel,
-        backgroundColor: theme.colorBgContainer,
         padding: [3, 6],
         borderRadius: theme.borderRadiusSM,
         fontSize: theme.fontSizeSM,
         position: 'insideEndTop',
-        rotate: 0,
         emphasis: {
           formatter: (params: CallbackDataParams) => params.name,
           fontWeight: 'bold',
@@ -1006,6 +1006,7 @@ export function transformEventAnnotation(
     animation: false,
     z: 10,
     markLine: {
+      z: 3,
       silent: false,
       symbol: 'none',
       lineStyle,
@@ -1063,7 +1064,7 @@ export function transformTimeseriesAnnotation(
       type: 'line',
       id: name,
       name,
-      z: 10,
+      z: 2,
       data,
       symbolSize: showMarkers ? markerSize : 0,
       itemStyle: computedStyle,
@@ -1072,6 +1073,10 @@ export function transformTimeseriesAnnotation(
   }
   return series;
 }
+
+/** Keep at least 60% of the card for the axes and plot with either side legend. */
+export const getTimeseriesLegendMaxWidth = (chartWidth: number) =>
+  Math.floor(Math.max(chartWidth, 0) * 0.4);
 
 export function getPadding(
   showLegend: boolean,

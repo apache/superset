@@ -38,6 +38,7 @@ from superset.commands.database.test_connection import TestConnectionDatabaseCom
 from superset.commands.database.validate import ValidateDatabaseParametersCommand
 from superset.commands.exceptions import CommandInvalidError
 from superset.commands.importers.exceptions import IncorrectVersionError
+from superset.commands.importers.v1.errors import ImportAssetError
 from superset.connectors.sqla.models import SqlaTable
 from superset.databases.schemas import DatabaseTestConnectionSchema  # noqa: F401
 from superset.databases.ssh_tunnel.models import SSHTunnel
@@ -74,23 +75,23 @@ from tests.integration_tests.fixtures.importexport import (
 
 
 class TestCreateDatabaseCommand(SupersetTestCase):
-    @patch("superset.commands.database.test_connection.event_logger.log_with_context")
+    @patch("superset.commands.database.create.TestConnectionDatabaseCommand")
     @patch("superset.utils.core.g")
-    def test_create_duplicate_error(self, mock_g, mock_logger):
+    def test_create_duplicate_error(self, mock_g, mock_test_connection):
         example_db = get_example_database()
         mock_g.user = security_manager.find_user("admin")
         command = CreateDatabaseCommand(
-            {"database_name": example_db.database_name},
+            {
+                "database_name": example_db.database_name,
+                "sqlalchemy_uri": example_db.sqlalchemy_uri_decrypted,
+            },
         )
         with pytest.raises(DatabaseInvalidError) as excinfo:
             command.run()
         assert str(excinfo.value) == ("Database parameters are invalid.")
-        # logger should list classnames of all errors
-        mock_logger.assert_called_with(
-            action="db_connection_failed."
-            "DatabaseInvalidError."
-            "DatabaseExistsValidationError."
-            "DatabaseRequiredFieldValidationError"
+        messages = excinfo.value.normalized_messages()
+        assert str(messages["database_name"]) == (
+            "A database with the same name already exists."
         )
 
     @patch("superset.commands.database.test_connection.event_logger.log_with_context")
@@ -126,11 +127,14 @@ class TestExportDatabasesCommand(SupersetTestCase):
 
         # TODO: this list shouldn't depend on the order in which unit tests are run
         # or on the backend; for now use a stable subset
+        tables_by_name = {table.table_name: table for table in example_db.tables}
         core_files = {
             "metadata.yaml",
-            "databases/examples.yaml",
-            "datasets/examples/energy_usage.yaml",
-            "datasets/examples/birth_names.yaml",
+            f"databases/examples_{example_db.id}.yaml",
+            f"datasets/examples_{example_db.id}"
+            f"/energy_usage_{tables_by_name['energy_usage'].id}.yaml",
+            f"datasets/examples_{example_db.id}"
+            f"/birth_names_{tables_by_name['birth_names'].id}.yaml",
         }
         expected_extra = {
             "engine_params": {},
@@ -157,7 +161,9 @@ class TestExportDatabasesCommand(SupersetTestCase):
             big_int_type = "BIGINT(20)"
         else:
             big_int_type = "BIGINT"
-        metadata = yaml.safe_load(contents["databases/examples.yaml"]())
+        metadata = yaml.safe_load(
+            contents[f"databases/examples_{example_db.id}.yaml"]()
+        )
         assert metadata == (
             {
                 "allow_csv_upload": True,
@@ -175,7 +181,12 @@ class TestExportDatabasesCommand(SupersetTestCase):
             }
         )
 
-        metadata = yaml.safe_load(contents["datasets/examples/birth_names.yaml"]())
+        metadata = yaml.safe_load(
+            contents[
+                f"datasets/examples_{example_db.id}"
+                f"/birth_names_{tables_by_name['birth_names'].id}.yaml"
+            ]()
+        )
         metadata.pop("uuid")
 
         # Datasets in a database bundle are exported with ``export_uuids=True``,
@@ -382,7 +393,9 @@ class TestExportDatabasesCommand(SupersetTestCase):
         command = ExportDatabasesCommand([example_db.id])
         contents = dict(command.run())
 
-        metadata = yaml.safe_load(contents["databases/examples.yaml"]())
+        metadata = yaml.safe_load(
+            contents[f"databases/examples_{example_db.id}.yaml"]()
+        )
         assert list(metadata.keys()) == [
             "database_name",
             "sqlalchemy_uri",
@@ -919,10 +932,16 @@ class TestImportDatabasesCommand(SupersetTestCase):
             }
         }
 
+    @patch("superset.security.manager.g")
     @patch("superset.commands.database.importers.v1.import_dataset")
     @patch("superset.commands.database.importers.v1.utils.add_permissions")
-    def test_import_v1_rollback(self, mock_add_permissions, mock_import_dataset):
+    def test_import_v1_rollback(
+        self, mock_add_permissions, mock_import_dataset, mock_g
+    ):
         """Test than on an exception everything is rolled back"""
+        # The database import checks permissions, so it needs a user to reach
+        # the dataset import below.
+        mock_g.user = security_manager.find_user("admin")
         num_databases = db.session.query(Database).count()
 
         # raise an exception when importing the dataset, after the database has
@@ -935,9 +954,18 @@ class TestImportDatabasesCommand(SupersetTestCase):
             "metadata.yaml": yaml.safe_dump(database_metadata_config),
         }
         command = ImportDatabasesCommand(contents)
-        with pytest.raises(Exception) as excinfo:  # noqa: PT011
+        with pytest.raises(ImportAssetError) as excinfo:
             command.run()
-        assert str(excinfo.value) == "Import database failed for an unknown reason"
+        # The unexpected failure names the dataset file and gives a log reference.
+        assert excinfo.value.status == 500
+        message = str(excinfo.value)
+        assert message.startswith(
+            "Could not import datasets/imported_dataset.yaml "
+            '(database "imported_database"). An unexpected error occurred.'
+        )
+        assert "A wild exception appears!" not in message
+        assert "Reference: " in message
+        mock_import_dataset.assert_called_once()
 
         # verify that the database was not added
         new_num_databases = db.session.query(Database).count()
@@ -959,11 +987,8 @@ class TestTestConnectionDatabaseCommand(SupersetTestCase):
         json_payload = {"sqlalchemy_uri": db_uri}
         command_without_db_name = TestConnectionDatabaseCommand(json_payload)
 
-        with pytest.raises(DatabaseTestConnectionUnexpectedError) as excinfo:  # noqa: PT012
+        with pytest.raises(DatabaseTestConnectionUnexpectedError):
             command_without_db_name.run()
-            assert str(excinfo.value) == (
-                "Unexpected error occurred, please check your logs for details"
-            )
         mock_event_logger.assert_called()
 
     @patch("superset.models.core.Database._get_sqla_engine")
@@ -1032,9 +1057,8 @@ class TestTestConnectionDatabaseCommand(SupersetTestCase):
         json_payload = {"sqlalchemy_uri": db_uri}
         command_without_db_name = TestConnectionDatabaseCommand(json_payload)
 
-        with pytest.raises(DatabaseSecurityUnsafeError) as excinfo:  # noqa: PT012
+        with pytest.raises(DatabaseSecurityUnsafeError):
             command_without_db_name.run()
-            assert str(excinfo.value) == ("Stopped an unsafe database connection")
 
         mock_event_logger.assert_called()
 
@@ -1054,11 +1078,8 @@ class TestTestConnectionDatabaseCommand(SupersetTestCase):
         json_payload = {"sqlalchemy_uri": db_uri}
         command_without_db_name = TestConnectionDatabaseCommand(json_payload)
 
-        with pytest.raises(SupersetErrorsException) as excinfo:  # noqa: PT012
+        with pytest.raises(SupersetErrorsException):
             command_without_db_name.run()
-            assert str(excinfo.value) == (
-                "Connection failed, please check your connection settings"
-            )
 
         mock_event_logger.assert_called()
 
@@ -1197,9 +1218,9 @@ class TestTablesDatabaseCommand(SupersetTestCase):
         mock_find_by_id.return_value = None
         command = TablesDatabaseCommand(1, None, "test", False)
 
-        with pytest.raises(DatabaseNotFoundError) as excinfo:  # noqa: PT012
+        with pytest.raises(DatabaseNotFoundError) as excinfo:
             command.run()
-            assert str(excinfo.value) == ("Database not found.")
+        assert str(excinfo.value) == ("Database not found.")
 
     @patch("superset.daos.database.DatabaseDAO.find_by_id")
     @patch("superset.security.manager.SupersetSecurityManager.can_access_database")
@@ -1219,9 +1240,9 @@ class TestTablesDatabaseCommand(SupersetTestCase):
         if schema_name is None:
             self.skipTest(f"No default schema mapped for {database.backend}")
         command = TablesDatabaseCommand(database.id, None, schema_name, False)
-        with pytest.raises(SupersetException) as excinfo:  # noqa: PT012
+        with pytest.raises(SupersetException) as excinfo:
             command.run()
-            assert str(excinfo.value) == "Test Error"
+        assert str(excinfo.value) == "Test Error"
 
     @patch("superset.daos.database.DatabaseDAO.find_by_id")
     @patch("superset.security.manager.SupersetSecurityManager.can_access_database")
@@ -1238,12 +1259,8 @@ class TestTablesDatabaseCommand(SupersetTestCase):
         if schema_name is None:
             self.skipTest(f"No default schema mapped for {database.backend}")
         command = TablesDatabaseCommand(database.id, None, schema_name, False)
-        with pytest.raises(DatabaseTablesUnexpectedError) as excinfo:  # noqa: PT012
+        with pytest.raises(DatabaseTablesUnexpectedError):
             command.run()
-            assert (
-                str(excinfo.value)
-                == "Unexpected error occurred, please check your logs for details"
-            )
 
     @patch("superset.daos.database.DatabaseDAO.find_by_id")
     @patch("superset.security.manager.SupersetSecurityManager.can_access_database")

@@ -47,57 +47,49 @@ test('should not render an input if it is not editable', () => {
   ).not.toBeInTheDocument();
 });
 
-describe('should handle click', () => {
-  test('should enable editing mode on click', () => {
-    const { getByTestId, container } = render(<EditableTitle {...mockProps} />);
+test('should handle click should enable editing mode on click', () => {
+  const { getByTestId, container } = render(<EditableTitle {...mockProps} />);
 
-    fireEvent.click(getByTestId('textarea-editable-title-input'));
-    expect(container.querySelector('textarea')).toHaveClass(
-      'ant-input-outlined',
-    );
-  });
+  fireEvent.click(getByTestId('textarea-editable-title-input'));
+  expect(container.querySelector('textarea')).toHaveClass('ant-input-outlined');
 });
 
-describe('should handle change', () => {
-  test('should change title', () => {
-    const { getByTestId } = render(<EditableTitle {...mockProps} editing />);
-    const textarea = getByTestId('textarea-editable-title-input');
-    fireEvent.change(textarea, mockEvent);
-    expect(textarea).toHaveValue('new title');
-  });
+test('should handle change should change title', () => {
+  const { getByTestId } = render(<EditableTitle {...mockProps} editing />);
+  const textarea = getByTestId('textarea-editable-title-input');
+  fireEvent.change(textarea, mockEvent);
+  expect(textarea).toHaveValue('new title');
 });
 
-describe('should handle blur', () => {
-  const setup = (overrides: Partial<typeof mockProps> = {}) => {
-    const selectors = render(<EditableTitle {...mockProps} {...overrides} />);
-    fireEvent.click(selectors.getByTestId('textarea-editable-title-input'));
-    return selectors;
-  };
+const setup = (overrides: Partial<typeof mockProps> = {}) => {
+  const selectors = render(<EditableTitle {...mockProps} {...overrides} />);
+  fireEvent.click(selectors.getByTestId('textarea-editable-title-input'));
+  return selectors;
+};
 
-  test('should trigger callback', () => {
-    const callback = jest.fn();
-    const { getByTestId } = setup({ onSaveTitle: callback });
-    fireEvent.change(getByTestId('textarea-editable-title-input'), mockEvent);
-    fireEvent.blur(getByTestId('textarea-editable-title-input'));
-    expect(callback).toHaveBeenCalledTimes(1);
-    expect(callback).toHaveBeenCalledWith('new title');
-  });
+test('should handle blur should trigger callback', () => {
+  const callback = jest.fn();
+  const { getByTestId } = setup({ onSaveTitle: callback });
+  fireEvent.change(getByTestId('textarea-editable-title-input'), mockEvent);
+  fireEvent.blur(getByTestId('textarea-editable-title-input'));
+  expect(callback).toHaveBeenCalledTimes(1);
+  expect(callback).toHaveBeenCalledWith('new title');
+});
 
-  test('should not trigger callback', () => {
-    const callback = jest.fn();
-    const { getByTestId } = setup({ onSaveTitle: callback });
-    fireEvent.blur(getByTestId('textarea-editable-title-input'));
-    // no change
-    expect(callback).not.toHaveBeenCalled();
-  });
+test('should handle blur should not trigger callback', () => {
+  const callback = jest.fn();
+  const { getByTestId } = setup({ onSaveTitle: callback });
+  fireEvent.blur(getByTestId('textarea-editable-title-input'));
+  // no change
+  expect(callback).not.toHaveBeenCalled();
+});
 
-  test('should not save empty title', () => {
-    const callback = jest.fn();
-    const { getByTestId } = setup({ onSaveTitle: callback });
-    const textarea = getByTestId('textarea-editable-title-input');
-    fireEvent.blur(textarea);
+test('should handle blur should not save empty title', () => {
+  const callback = jest.fn();
+  const { getByTestId } = setup({ onSaveTitle: callback });
+  const textarea = getByTestId('textarea-editable-title-input');
+  fireEvent.blur(textarea);
 
-    expect(textarea).toHaveValue(mockProps.title);
-    expect(callback).not.toHaveBeenCalled();
-  });
+  expect(textarea).toHaveValue(mockProps.title);
+  expect(callback).not.toHaveBeenCalled();
 });

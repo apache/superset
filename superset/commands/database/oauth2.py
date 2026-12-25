@@ -23,6 +23,7 @@ from uuid import UUID
 
 import jwt
 from marshmallow import ValidationError
+from requests.exceptions import HTTPError
 
 from superset import db, security_manager
 from superset.commands.base import BaseCommand
@@ -90,13 +91,23 @@ class OAuth2StoreTokenCommand(BaseCommand):
                 self._parameters["code"],
                 code_verifier=code_verifier,
             )
+        except HTTPError as ex:
+            status = getattr(ex.response, "status_code", None)
+            if status is not None and 400 <= status < 500:
+                # the provider rejected the grant (expired/replayed code, bad
+                # client credentials, ...); nothing the server can retry
+                logger.warning(
+                    "OAuth2 token exchange rejected by provider: database_id=%s "
+                    "engine=%s status=%s",
+                    self._database.id,
+                    engine_spec.engine,
+                    status,
+                )
+                raise OAuth2RejectedError("Token exchange failed") from None
+            self._log_token_exchange_error(engine_spec.engine, ex)
+            raise OAuth2Error("Token exchange failed") from None
         except Exception as ex:
-            logger.error(
-                "OAuth2 token exchange failed: database_id=%s engine=%s error_type=%s",
-                self._database.id,
-                engine_spec.engine,
-                type(ex).__name__,
-            )
+            self._log_token_exchange_error(engine_spec.engine, ex)
             raise OAuth2Error("Token exchange failed") from None
 
         # delete old tokens
@@ -121,6 +132,15 @@ class OAuth2StoreTokenCommand(BaseCommand):
                 "access_token_expiration": expiration,
                 "refresh_token": token_response.get("refresh_token"),
             },
+        )
+
+    def _log_token_exchange_error(self, engine: str, ex: Exception) -> None:
+        database = cast(Database, self._database)
+        logger.error(
+            "OAuth2 token exchange failed: database_id=%s engine=%s error_type=%s",
+            database.id,
+            engine,
+            type(ex).__name__,
         )
 
     def validate(self) -> None:

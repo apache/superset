@@ -22,7 +22,8 @@ import { css, styled } from '@apache-superset/core/theme';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { Loading } from '@superset-ui/core/components';
 import type { SupersetError } from '@superset-ui/core';
-import Table, {
+import {
+  Table,
   ColumnsType,
   TableSize,
 } from '@superset-ui/core/components/Table';
@@ -30,7 +31,7 @@ import { DatasetObject } from 'src/features/datasets/AddDataset/types';
 import { ErrorMessageWithStackTrace } from 'src/components';
 import { openInNewTab, stripAppRoot } from 'src/utils/navigationUtils';
 import { ITableColumn } from './types';
-import MessageContent from './MessageContent';
+import { MessageContent } from './MessageContent';
 
 /**
  * Enum defining CSS position options
@@ -181,13 +182,13 @@ const DEFAULT_PAGE_SIZE = 25;
 // Define the columns for Table instance
 export const tableColumnDefinition: ColumnsType<ITableColumn> = [
   {
-    title: 'Column Name',
+    title: t('Column name'),
     dataIndex: 'name',
     key: 'name',
     sorter: (a: ITableColumn, b: ITableColumn) => a.name.localeCompare(b.name),
   },
   {
-    title: 'Datatype',
+    title: t('Data type'),
     dataIndex: 'type',
     key: 'type',
     width: '100px',
@@ -211,6 +212,8 @@ export interface IDatasetPanelProps {
    * Error returned while loading the table metadata
    */
   error?: SupersetError;
+  /** Stable table identity across loading/error remounts. */
+  oauth2RetryKey?: string;
   /**
    * Function used to retry loading the table metadata after error mitigation
    */
@@ -269,6 +272,7 @@ const DatasetPanel = ({
   loading,
   error,
   errorMitigationFunction,
+  oauth2RetryKey,
   datasets,
 }: IDatasetPanelProps) => {
   const hasColumns = columnList.length > 0;
@@ -295,6 +299,7 @@ const DatasetPanel = ({
           <ErrorMessageWithStackTrace
             error={error}
             errorMitigationFunction={errorMitigationFunction}
+            oauth2RetryKey={oauth2RetryKey}
             source="crud"
             subtitle={error.message}
             title={ERROR_TITLE}

@@ -52,7 +52,8 @@ Providers implement one factory, invoked before eager discovery:
 @classmethod
 def from_configuration(
     cls, configuration: dict[str, Any], *, cache_token: str,
-    context: SemanticExecutionContext, credentials: SemanticCredentials | None = None,
+    context: SemanticExecutionContext, transport: ProviderTransport,
+    credentials: SemanticCredentials | None = None,
 ) -> SemanticLayer:
     ...
 ```
@@ -102,6 +103,16 @@ alongside the provider token; the host ORM view also exposes it as
 `None`; that must not disable host invalidation. Provider tokens keep their
 existing `str | None` contract. The containment integration is tracked
 in [#42760](https://github.com/apache/superset/pull/42760).
+
+With the `CACHE_QUERY_BY_USER` feature flag enabled, host chart-data result keys
+also include the requesting user's server-authenticated principal ID, so logged-in
+users do not share cached results. Embedded guests share one fixed guest
+partition, because semantic views refuse guest row rules, and anonymous requests
+share another; both stay apart from entries cached while the flag was off. The
+key uses the principal, not the execution-context `identity_digest`, so
+`SECRET_KEY` rotation leaves result identity unchanged. Value-suggestion keys
+are partitioned the same way, and so is a semantic-layer containment cache whose
+provider declares `GLOBAL` scope; compatibility keys are not.
 
 Old entries expire normally. A page reload clears browser structure promises and
 rehydrates Explore state. Reload does not create/delete saved views, widen
