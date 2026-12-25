@@ -1343,6 +1343,8 @@ class QueryContextProcessor:
             sub_query.row_limit
             and not sub_query.series_limit
             and sub_query.columns
+            # The time pseudo-column is not a real column the join can rank by.
+            and DTTM_ALIAS not in sub_query.columns
             and engine_spec
             and engine_spec.allows_joins
             and engine_spec.allows_subqueries

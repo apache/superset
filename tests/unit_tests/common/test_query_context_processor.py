@@ -2961,6 +2961,36 @@ def test_grouping_sets_fallback_limits_every_level_by_leaf_groups(
     assert query_obj.series_limit == series_limit
 
 
+def test_grouping_sets_fallback_skips_row_limit_with_time_pseudo_column() -> None:
+    """
+    `__timestamp` is not a real column, so the series-limit join cannot rank by
+    it: the levels stay unlimited instead of failing.
+    """
+    from superset.common.query_object import QueryObject
+
+    mock_datasource = MagicMock()
+    query_obj = QueryObject(
+        datasource=mock_datasource,
+        columns=["__timestamp", "region"],
+        metrics=["avg_metric"],
+        row_limit=1000,
+        grouping_sets=[["__timestamp", "region"], ["region"], []],
+    )
+    processor = QueryContextProcessor(MagicMock())
+    processor._qc_datasource = mock_datasource
+    mock_datasource.get_query_result.side_effect = lambda _: _stub_result()
+
+    processor._grouping_sets_fallback(query_obj)
+
+    sub_queries = [
+        call.args[0] for call in mock_datasource.get_query_result.call_args_list
+    ]
+    assert len(sub_queries) == 3
+    for q in sub_queries:
+        assert not q.series_limit
+        assert "series_limit_all_levels" not in q.extras
+
+
 def test_grouping_sets_fallback_applies_row_offset_once_globally() -> None:
     """
     The native GROUPING SETS path applies `row_offset` exactly once, to the
