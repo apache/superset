@@ -339,8 +339,10 @@ deleting its selected view clears the preference. `apply_saved_view` returns a p
 and, unless `include_data` is false, the charts' data as `get_dashboard_data`
 returns it: filters the view does not cover keep their defaults, and charts run
 with the caller's own permissions and row level security. Selections of removed
-filters and select values that no longer exist are skipped and listed in
-`skipped`. These tools enforce the same permissions as the saved-view REST
+filters, and select values the server confirms no longer exist in the filter's
+column, are skipped and listed in `skipped`. A value whose absence cannot be
+confirmed, for example because the column's options cannot be read in full,
+is kept and applied. These tools enforce the same permissions as the saved-view REST
 API: `can_read` on `DashboardSavedView` for list/apply, and `can_write`
 for saving or changing the default. Scoped tokens need
 `superset:saved_view:read` or `superset:saved_view:write`, respectively,

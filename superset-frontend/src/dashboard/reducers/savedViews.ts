@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { isEqual } from 'lodash-es';
 import type { DataMask } from '@superset-ui/core';
 import type {
   PartialApply,
@@ -36,6 +37,8 @@ export type SavedViewsAction =
       type: typeof SAVED_VIEW_APPLY_STARTED;
       dashboardId: number;
       requestId: number;
+      /** The view being applied; absent for the dashboard default. */
+      viewId?: string;
     }
   | {
       type: typeof SAVED_VIEWS_LOADED;
@@ -90,6 +93,7 @@ export default function savedViewsReducer(
       return {
         ...forDashboard(state, action.dashboardId),
         applyRequestId: action.requestId,
+        applyViewId: action.viewId,
       };
     case SAVED_VIEWS_LOADED: {
       const current = forDashboard(state, action.dashboardId);
@@ -106,6 +110,7 @@ export default function savedViewsReducer(
     }
     case SAVED_VIEW_UPSERTED: {
       const current = forDashboard(state, action.dashboardId);
+      const previous = current.views.find(view => view.id === action.view.id);
       const others = current.views
         .filter(view => view.id !== action.view.id)
         .map(view =>
@@ -117,8 +122,11 @@ export default function savedViewsReducer(
         ...current,
         mutationVersion: (current.mutationVersion ?? 0) + 1,
         views: sortViews([...others, action.view]),
+        // A rename or default change keeps the selections as they were
+        // applied, which may omit values skipped on a partial apply.
         activeSelections:
-          current.activeViewId === action.view.id
+          current.activeViewId === action.view.id &&
+          !isEqual(previous?.data_mask, action.view.data_mask)
             ? action.view.data_mask
             : current.activeSelections,
       };
@@ -127,6 +135,10 @@ export default function savedViewsReducer(
       if (state.dashboardId !== action.dashboardId) return state;
       return {
         ...state,
+        // An apply still in flight for the removed view must not activate it.
+        ...(state.applyViewId === action.viewId
+          ? { applyRequestId: undefined, applyViewId: undefined }
+          : {}),
         mutationVersion: (state.mutationVersion ?? 0) + 1,
         views: state.views.filter(view => view.id !== action.viewId),
         activeViewId:
@@ -146,6 +158,7 @@ export default function savedViewsReducer(
       return {
         ...forDashboard(state, action.dashboardId),
         applyRequestId: undefined,
+        applyViewId: undefined,
         activeViewId: action.viewId,
         activeSelections: action.viewId ? (action.selections ?? null) : null,
         openedWithDefault: action.openedWithDefault ?? false,

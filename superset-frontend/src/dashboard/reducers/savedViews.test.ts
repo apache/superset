@@ -103,3 +103,38 @@ test('saving before a new dashboard list loads does not retain the previous dash
   expect(state.dashboardId).toBe(2);
   expect(state.views.map(item => item.id)).toEqual(['c']);
 });
+
+test('renaming the active view keeps the selections that were applied', () => {
+  const stored = {
+    ...view('a', 'Alpha'),
+    data_mask: {
+      region: { filterState: { value: ['East', 'Atlantis'] } },
+    },
+  };
+  const applied = { region: { filterState: { value: ['East'] } } };
+  const active = savedViewsReducer(
+    savedViewsReducer(loaded, {
+      type: SAVED_VIEW_UPSERTED,
+      dashboardId: 1,
+      view: stored,
+    }),
+    {
+      type: SAVED_VIEW_ACTIVATED,
+      dashboardId: 1,
+      viewId: 'a',
+      selections: applied,
+    },
+  );
+  const renamed = savedViewsReducer(active, {
+    type: SAVED_VIEW_UPSERTED,
+    dashboardId: 1,
+    view: { ...stored, name: 'Renamed', is_default: true },
+  });
+  expect(renamed.activeSelections).toBe(applied);
+  const updated = savedViewsReducer(renamed, {
+    type: SAVED_VIEW_UPSERTED,
+    dashboardId: 1,
+    view: { ...stored, data_mask: applied },
+  });
+  expect(updated.activeSelections).toEqual(applied);
+});

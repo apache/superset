@@ -55,7 +55,9 @@ working. If a filter in a view was removed, or a saved value no longer exists,
 the rest of the view is applied and a warning names what was skipped, with
 **Update view** to save the view as it is now. If none of a filter’s saved
 values remain, that filter is cleared; the dashboard’s default is not
-substituted for the missing values.
+substituted for the missing values. A value is only skipped when Superset can
+confirm it is gone; if the column's values cannot be checked in full, the saved
+value is kept.
 
 :::note
 

@@ -244,7 +244,12 @@ export const applySavedView =
   async (dispatch, getState) => {
     nextApplyRequestId += 1;
     const requestId = nextApplyRequestId;
-    dispatch({ type: SAVED_VIEW_APPLY_STARTED, dashboardId, requestId });
+    dispatch({
+      type: SAVED_VIEW_APPLY_STARTED,
+      dashboardId,
+      requestId,
+      viewId,
+    });
     const initialSelections = getNativeFilterSelections(
       getState().nativeFilters.filters,
       getState().dataMask,

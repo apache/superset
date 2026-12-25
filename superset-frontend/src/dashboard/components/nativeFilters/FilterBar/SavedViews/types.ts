@@ -59,6 +59,8 @@ export type SavedViewsState = {
   /** Counts writes, not concurrent reads by the picker and dashboard. */
   mutationVersion?: number;
   applyRequestId?: number;
+  /** The view the in-flight apply request is for. */
+  applyViewId?: string;
   views: SavedView[];
   maxCount: number;
   /** The view whose selections were last applied; null for the dashboard default. */

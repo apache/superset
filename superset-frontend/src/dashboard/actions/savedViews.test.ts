@@ -575,3 +575,32 @@ test('saving, updating and reopening a BigInt selection preserves its digits and
     fetchMock.hardReset();
   }
 });
+
+test('deleting a view while it is being applied does not activate it', async () => {
+  const pending = deferred();
+  jest.spyOn(SupersetClient, 'get').mockReturnValue(pending.promise);
+  jest
+    .spyOn(SupersetClient, 'delete')
+    .mockResolvedValue({} as Awaited<ReturnType<typeof SupersetClient.delete>>);
+  const { dispatch, getState } = harness();
+  dispatch(savedViewActivated(7, resolved('second')));
+  const applying = dispatch(applySavedView(7, 'first'));
+  await dispatch(deleteSavedView(7, 'first'));
+  pending.complete({ json: { result: resolved('first') } });
+  await applying;
+  expect(getState().dashboardSavedViews?.activeViewId).toBe('second');
+});
+
+test('deleting another view keeps a pending apply going', async () => {
+  const pending = deferred();
+  jest.spyOn(SupersetClient, 'get').mockReturnValue(pending.promise);
+  jest
+    .spyOn(SupersetClient, 'delete')
+    .mockResolvedValue({} as Awaited<ReturnType<typeof SupersetClient.delete>>);
+  const { dispatch, getState } = harness();
+  const applying = dispatch(applySavedView(7, 'first'));
+  await dispatch(deleteSavedView(7, 'other'));
+  pending.complete({ json: { result: resolved('first') } });
+  await applying;
+  expect(getState().dashboardSavedViews?.activeViewId).toBe('first');
+});
