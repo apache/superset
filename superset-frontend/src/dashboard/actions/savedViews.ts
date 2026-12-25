@@ -350,7 +350,7 @@ export const openDefaultSavedViewWhenListed =
       state.dashboardSavedViews?.dashboardId === dashboardId
         ? state.dashboardSavedViews
         : null;
-    const requestAtHydration = forDashboard(getState())?.applyRequestId;
+    const initial = forDashboard(getState());
     let viewerChangedFilters = false;
     const unsubscribe = subscribeViewerFilterChange(() => {
       viewerChangedFilters = true;
@@ -365,14 +365,16 @@ export const openDefaultSavedViewWhenListed =
     if (!list || signal.aborted || state.dashboardInfo.id !== dashboardId)
       return;
     const current = forDashboard(state);
-    // A list the picker loaded since may already hold a newer save.
+    // A write invalidates both the list and its default, even before the
+    // picker finishes loading. A concurrent picker read alone does not.
+    if (current?.mutationVersion !== initial?.mutationVersion) return;
     if (!current?.loaded) {
       dispatch(savedViewsLoaded(dashboardId, list.views, list.maxCount));
     }
     if (
       !list.defaultView ||
       viewerChangedFilters ||
-      current?.applyRequestId !== requestAtHydration
+      current?.applyRequestId !== initial?.applyRequestId
     )
       return;
     await dispatch(

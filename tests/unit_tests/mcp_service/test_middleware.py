@@ -1205,6 +1205,33 @@ class TestResponseSizeGuardMiddleware:
         assert minimal["dashboard"]["id"] == 7
         assert get_response_size_bytes(minimal) <= 2000
 
+    @pytest.mark.parametrize(
+        ("tool", "field"),
+        [
+            ("create_saved_view", "view"),
+            ("set_my_default_saved_view", "default_view"),
+            ("apply_saved_view", "view"),
+        ],
+    )
+    def test_saved_view_identity_survives_truncation(
+        self, tool: str, field: str
+    ) -> None:
+        """Keep the view ID even when the filter summary exceeds the budget."""
+        middleware = ResponseSizeGuardMiddleware(max_bytes=200)
+        view = {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "name": "Quarterly",
+            "is_default": True,
+            "filters": "Region: EMEA; " * 500,
+        }
+        response = {"dashboard_id": 7, field: view}
+        result = middleware._handle_oversized_response(
+            tool, response, get_response_size_bytes(response), {}
+        )
+
+        assert result["_response_truncated"] is True
+        assert result[field]["id"] == view["id"]
+
     @pytest.mark.asyncio
     async def test_update_dashboard_committed_write_is_not_hard_blocked(
         self,

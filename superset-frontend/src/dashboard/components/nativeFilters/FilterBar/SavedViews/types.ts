@@ -56,6 +56,8 @@ export type PartialApply = {
 export type SavedViewsState = {
   dashboardId: number | null;
   loaded: boolean;
+  /** Counts writes, not concurrent reads by the picker and dashboard. */
+  mutationVersion?: number;
   applyRequestId?: number;
   views: SavedView[];
   maxCount: number;

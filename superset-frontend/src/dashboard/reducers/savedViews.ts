@@ -115,6 +115,7 @@ export default function savedViewsReducer(
         );
       return {
         ...current,
+        mutationVersion: (current.mutationVersion ?? 0) + 1,
         views: sortViews([...others, action.view]),
         activeSelections:
           current.activeViewId === action.view.id
@@ -126,6 +127,7 @@ export default function savedViewsReducer(
       if (state.dashboardId !== action.dashboardId) return state;
       return {
         ...state,
+        mutationVersion: (state.mutationVersion ?? 0) + 1,
         views: state.views.filter(view => view.id !== action.viewId),
         activeViewId:
           state.activeViewId === action.viewId ? null : state.activeViewId,

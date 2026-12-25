@@ -31,6 +31,7 @@ import {
   fetchSavedViews,
   fetchResolvedSavedView,
   checkDefaultSavedView,
+  savedViewsLoaded,
   savedViewActivated,
   applyDashboardDefault,
   loadSavedViews,
@@ -40,6 +41,7 @@ import {
   setDefaultSavedView,
   deleteSavedView,
   openDefaultSavedViewWhenListed,
+  type SavedViewsList,
 } from './savedViews';
 
 const resolved = (id: string) => ({
@@ -455,20 +457,77 @@ test('a default listed after hydration replaces a view left active by an earlier
   );
 });
 
+function pendingDefaultList() {
+  const defaultView = { ...resolved('old').view, is_default: true };
+  const get = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    json: { result: resolved(defaultView.id) },
+  } as unknown as Awaited<ReturnType<typeof SupersetClient.get>>);
+  let complete!: (list: SavedViewsList) => void;
+  const list = new Promise<SavedViewsList>(resolve => {
+    complete = resolve;
+  });
+  return {
+    defaultView,
+    get,
+    open: openDefaultSavedViewWhenListed(7, list, new AbortController().signal),
+    finish: () => complete({ views: [defaultView], maxCount: 25, defaultView }),
+  };
+}
+
+test('a late hydration list cannot erase or deactivate a newly saved view', async () => {
+  const { dispatch, getState } = harness();
+  const saved = resolved('new').view;
+  jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+    json: { result: saved },
+  } as unknown as Awaited<ReturnType<typeof SupersetClient.post>>);
+  const pending = pendingDefaultList();
+  const opening = dispatch(pending.open);
+  await dispatch(createSavedView(7, 'new', false));
+  pending.finish();
+  await opening;
+  expect(pending.get).not.toHaveBeenCalled();
+  expect(getState().dashboardSavedViews).toMatchObject({
+    views: [saved],
+    activeViewId: saved.id,
+    openedWithDefault: false,
+  });
+});
+
+test('a late hydration list cannot reopen a default deleted from the picker', async () => {
+  const { dispatch, getState } = harness();
+  const pending = pendingDefaultList();
+  dispatch(savedViewsLoaded(7, [pending.defaultView], 25));
+  jest
+    .spyOn(SupersetClient, 'delete')
+    .mockResolvedValue({} as Awaited<ReturnType<typeof SupersetClient.delete>>);
+  const opening = dispatch(pending.open);
+  await dispatch(deleteSavedView(7, pending.defaultView.id));
+  pending.finish();
+  await opening;
+  expect(pending.get).not.toHaveBeenCalled();
+  expect(getState().dashboardSavedViews?.activeViewId).toBeNull();
+});
+
+test('a concurrent picker read still allows the opening default', async () => {
+  const { dispatch, getState } = harness();
+  const pending = pendingDefaultList();
+  const opening = dispatch(pending.open);
+  dispatch(savedViewsLoaded(7, [pending.defaultView], 25));
+  pending.finish();
+  await opening;
+  expect(getState().dashboardSavedViews?.activeViewId).toBe(
+    pending.defaultView.id,
+  );
+});
+
 test('a default listed after hydration never replaces a view picked meanwhile', async () => {
   const pick = deferred();
-  jest.spyOn(SupersetClient, 'get').mockReturnValue(pick.promise);
+  const pending = pendingDefaultList();
+  pending.get.mockReturnValueOnce(pick.promise);
   const { dispatch, getState } = harness();
-  let finishList: (value: unknown) => void = () => {};
-  const list = new Promise(resolve => {
-    finishList = resolve;
-  }) as Promise<null>;
-  const opening = dispatch(
-    openDefaultSavedViewWhenListed(7, list, new AbortController().signal),
-  );
+  const opening = dispatch(pending.open);
   const picking = dispatch(applySavedView(7, 'picked'));
-  const defaultView = { ...resolved('default').view, is_default: true };
-  finishList({ views: [defaultView], maxCount: 25, defaultView });
+  pending.finish();
   await opening;
   pick.complete({ json: { result: resolved('picked') } });
   await picking;
