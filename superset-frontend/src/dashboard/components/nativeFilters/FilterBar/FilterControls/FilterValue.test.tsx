@@ -1673,6 +1673,35 @@ test.each([
   },
 );
 
+test('Retry unsets the null that a failed requiredFirst fetch set', async () => {
+  mockUseTransitiveParentIds.mockReturnValue([]);
+  mockUseFilterDependencies.mockReturnValue({});
+  mockRequestChartData.mockRejectedValue({
+    status: 403,
+    statusText: 'Forbidden',
+  });
+  const filter = createMockFilter({
+    requiredFirst: true,
+    controlValues: { defaultToFirstItem: true },
+  });
+  const onFilterSelectionChange = jest.fn((_filter, dataMask) => {
+    filter.dataMask = dataMask;
+  });
+  renderFilterValue({ filter, onFilterSelectionChange });
+  const retry = await screen.findByRole('button', { name: 'Retry filter' });
+  expect(filter.dataMask?.filterState?.value).toBeNull();
+
+  mockRequestChartData.mockResolvedValue([{ data: [{ country: 'US' }] }]);
+  await userEvent.click(retry);
+
+  expect(onFilterSelectionChange.mock.calls[1][1]).toEqual(
+    expect.objectContaining({
+      extraFormData: {},
+      filterState: { value: undefined },
+    }),
+  );
+});
+
 test('guard: waits on the initial evaluation of an auto-select parent', async () => {
   mockRequestChartData.mockResolvedValue([{ data: [] }]);
   mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);

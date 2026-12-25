@@ -334,11 +334,6 @@ const FilterValue: FC<FilterValueProps> = ({
   const hasDataSource = !!datasetId;
   const [isLoading, setIsLoading] = useState<boolean>(hasDataSource);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const retryFilter = useCallback(() => {
-    setError(undefined);
-    setIsLoading(true);
-    setRetryRequested(true);
-  }, []);
   const dispatch = useDispatch<AppDispatch>();
 
   // When a Date Range parent filter is active and the filter has no
@@ -574,6 +569,24 @@ const FilterValue: FC<FilterValueProps> = ({
   const optionsScopeRef = useRef(optionsScope);
   optionsScopeRef.current = optionsScope;
 
+  // Set when a failed request settled the required-first filter on null.
+  const settledOnErrorRef = useRef(false);
+
+  const retryFilter = useCallback(() => {
+    // Unset that null, so the filter picks its first value once options load.
+    const { filterState, setDataMask } = selectionRef.current;
+    if (settledOnErrorRef.current && filterState?.value === null) {
+      setDataMask({
+        extraFormData: {},
+        filterState: { ...filterState, value: undefined },
+      });
+    }
+    settledOnErrorRef.current = false;
+    setError(undefined);
+    setIsLoading(true);
+    setRetryRequested(true);
+  }, []);
+
   useEffect(() => {
     if (!inViewFirstTime) {
       return;
@@ -715,6 +728,7 @@ const FilterValue: FC<FilterValueProps> = ({
               // The dashboard renders only once every required-first filter has
               // a value, and no first value can come from a failed query.
               // Settle on null, as when the query returns no rows.
+              settledOnErrorRef.current = true;
               selectionRef.current.setDataMask({
                 extraFormData: getSelectExtraFormData(
                   groupby ?? '',
