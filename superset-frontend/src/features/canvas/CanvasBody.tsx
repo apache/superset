@@ -284,6 +284,7 @@ export default function CanvasBody({
           // Widgets read their data from the draft while one is open.
           draftToken={draftToken}
           versionUuid={versionUuid}
+          reload={reload}
         />
       )}
     </CanvasSelectionContext.Provider>

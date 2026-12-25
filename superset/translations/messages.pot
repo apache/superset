@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-25 14:43+0300\n"
+"POT-Creation-Date: 2026-12-25 14:44+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -5496,6 +5496,9 @@ msgstr ""
 msgid "D3 format syntax: https://github.com/d3/d3-format"
 msgstr ""
 
+msgid "D3 format syntax: https://github.com/d3/d3-format. Empty follows the metric."
+msgstr ""
+
 msgid "D3 number format for numbers between -1.0 and 1.0, useful when you want to have different significant digits for small and large numbers"
 msgstr ""
 
@@ -7128,6 +7131,9 @@ msgid "Edit theme properties"
 msgstr ""
 
 msgid "Edit time range"
+msgstr ""
+
+msgid "Edit title and format"
 msgstr ""
 
 msgid "Edit user"
@@ -17589,6 +17595,9 @@ msgid "The visible title of the layer"
 msgstr ""
 
 msgid "The way the ticks are laid out on the X-axis"
+msgstr ""
+
+msgid "The widget could not be changed."
 msgstr ""
 
 #, python-format
