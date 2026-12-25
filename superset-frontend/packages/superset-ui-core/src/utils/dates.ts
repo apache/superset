@@ -85,11 +85,12 @@ export const fDuration = function (
   format = 'HH:mm:ss.SSS',
 ): string {
   const diffMs = t2 - t1;
-  const duration = dayjs(new Date(diffMs));
-  if (!Number.isFinite(diffMs) || diffMs < 0) {
-    return duration.utc().format(format);
+  if (!Number.isFinite(diffMs)) {
+    return dayjs(new Date(diffMs)).utc().format(format);
   }
-  const totalHours = Math.floor(diffMs / MS_PER_HOUR);
+  const absMs = Math.abs(diffMs);
+  const duration = dayjs(new Date(absMs));
+  const totalHours = Math.floor(absMs / MS_PER_HOUR);
   const resolvedFormat = format.replace(
     /(\[[^\]]*\])|HH|H/g,
     (match, escaped) => {
@@ -103,7 +104,8 @@ export const fDuration = function (
       return `[${formattedHours}]`;
     },
   );
-  return duration.utc().format(resolvedFormat);
+  const sign = diffMs < 0 ? '-' : '';
+  return `${sign}${duration.utc().format(resolvedFormat)}`;
 };
 
 export const now = function (): number {

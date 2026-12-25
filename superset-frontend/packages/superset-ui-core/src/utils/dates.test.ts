@@ -60,9 +60,7 @@ test('fDuration does not wrap elapsed hours after 24 hours', () => {
   const hourMs = 60 * 60 * 1000;
   expect(fDuration(0, 24 * hourMs)).toBe('24:00:00.000');
   expect(fDuration(0, 25 * hourMs)).toBe('25:00:00.000');
-  expect(fDuration(0, 49 * hourMs + 5 * 60 * 1000 + 6789)).toBe(
-    '49:05:06.789',
-  );
+  expect(fDuration(0, 49 * hourMs + 5 * 60 * 1000 + 6789)).toBe('49:05:06.789');
   expect(fDuration(0, 100 * hourMs + 30 * 1000)).toBe('100:00:30.000');
 });
 
@@ -70,12 +68,16 @@ test('fDuration preserves custom formats and escaped literals', () => {
   const hourMs = 60 * 60 * 1000;
   expect(fDuration(0, 5 * hourMs + 4000, 'H:mm:ss')).toBe('5:00:04');
   expect(fDuration(0, 25 * hourMs + 4000, 'HH:mm:ss')).toBe('25:00:04');
-  expect(fDuration(0, 25 * hourMs + 4000, '[H:] HH:mm:ss')).toBe(
-    'H: 25:00:04',
-  );
+  expect(fDuration(0, 25 * hourMs + 4000, '[H:] HH:mm:ss')).toBe('H: 25:00:04');
   expect(fDuration(0, 23 * hourMs + 59 * 60 * 1000 + 59999)).toBe(
     '23:59:59.999',
   );
+});
+
+test('fDuration handles fractional and negative durations', () => {
+  expect(fDuration(0, 1.5)).toBe('00:00:00.001');
+  expect(fDuration(5, 0)).toBe('-00:00:00.005');
+  expect(fDuration(25 * 60 * 60 * 1000, 0)).toBe('-25:00:00.000');
 });
 
 test('now is a function', () => {
