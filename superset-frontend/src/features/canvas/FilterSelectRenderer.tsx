@@ -19,6 +19,7 @@
 import { useContext, useEffect, useMemo, useState } from 'react';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import { t } from '@apache-superset/core/translation';
+import { css, styled } from '@apache-superset/core/theme';
 import { getClientErrorObject, SupersetClient } from '@superset-ui/core';
 import { Select, Typography } from '@superset-ui/core/components';
 import {
@@ -33,6 +34,20 @@ import { CanvasDraftContext, CanvasVersionContext } from './useWidgetRows';
 import { useCanvasLogger } from './useCanvasLogger';
 import FilterField, { filterLabel } from './FilterField';
 import { useFilterPublisher } from './filterBar';
+
+/**
+ * The shared Select gives a single-value control a 32px line height inside
+ * its padding, which makes it 10px taller than a multi-value one; the body
+ * text's line height keeps both at the control height, so a single-select
+ * filter fits the same slot.
+ */
+const SelectFrame = styled.div`
+  ${({ theme }) => css`
+    .ant-select-single {
+      line-height: ${theme.lineHeight};
+    }
+  `}
+`;
 
 const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.map(String) : [];
@@ -221,34 +236,36 @@ function FilterSelect({
   const label = exclude ? t('%s (excluded)', name) : name;
   return (
     <FilterField label={label}>
-      <Select
-        ariaLabel={label}
-        mode={multiple ? 'multiple' : undefined}
-        // Collapsed like the horizontal filter bar, so the control's height
-        // is independent of the selection and the title stays in view.
-        oneLine
-        allowClear
-        disabled={unavailable}
-        placeholder={t('All')}
-        options={options}
-        value={
-          unavailable
-            ? multiple
-              ? []
-              : undefined
-            : multiple
-              ? selected
-              : selected[0]
-        }
-        onChange={value => {
-          const values = Array.isArray(value)
-            ? strings(value)
-            : value === undefined || value === null
-              ? []
-              : [String(value)];
-          setSelected(values);
-        }}
-      />
+      <SelectFrame>
+        <Select
+          ariaLabel={label}
+          mode={multiple ? 'multiple' : undefined}
+          // Collapsed like the horizontal filter bar, so the control's height
+          // is independent of the selection and the title stays in view.
+          oneLine
+          allowClear
+          disabled={unavailable}
+          placeholder={t('All')}
+          options={options}
+          value={
+            unavailable
+              ? multiple
+                ? []
+                : undefined
+              : multiple
+                ? selected
+                : selected[0]
+          }
+          onChange={value => {
+            const values = Array.isArray(value)
+              ? strings(value)
+              : value === undefined || value === null
+                ? []
+                : [String(value)];
+            setSelected(values);
+          }}
+        />
+      </SelectFrame>
       {unavailable && (
         <Typography.Text type="warning">
           {t(
