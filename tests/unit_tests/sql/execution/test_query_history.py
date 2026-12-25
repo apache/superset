@@ -17,6 +17,7 @@
 
 """Persisted history outcomes for the shared synchronous SQL executor."""
 
+import itertools
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
@@ -369,6 +370,7 @@ def test_cache_history_write_failure(
     warning = mocker.patch("superset.sql.execution.executor.logger.warning")
     result = database.execute("SELECT 1 AS one")
     assert result.status == QueryStatus.SUCCESS
+    assert result.statements[0].data is not None
     assert result.statements[0].data.to_dict("records") == [{"one": 1}]
     assert result.query_id is None
     assert session.query(Query).count() == 0
@@ -535,10 +537,28 @@ def test_cached_history_matches_mutated_last_statement(
     mocker: MockerFixture, session: Session, database: Database
 ) -> None:
     """Cached runs record the last statement as mutated for the current user."""
-    mutate = mocker.patch.object(
+    from flask import current_app
+
+    # Undo the passthrough mock from the autouse fixture so the real
+    # config-gated mutator runs, under the default MUTATE_AFTER_SPLIT=False.
+    mocker.patch.object(
         database,
         "mutate_sql_based_on_config",
-        side_effect=["SELECT 2 AS two", "SELECT 4 AS four", "SELECT 6 AS six"],
+        side_effect=lambda sql, **kw: Database.mutate_sql_based_on_config(
+            database, sql, **kw
+        ),
+    )
+    # Vary the marker per mutator call so the cached run cannot pass by
+    # copying the first run's recorded executed_sql.
+    runs = itertools.count()
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "SQL_QUERY_MUTATOR": lambda sql, **kwargs: (
+                f"{sql} /* run {next(runs)} */"
+            ),
+            "MUTATE_AFTER_SPLIT": False,
+        },
     )
     first = database.execute("SELECT 1 AS one; SELECT 3 AS three")
     first_id = first.query_id
@@ -552,13 +572,9 @@ def test_cached_history_matches_mutated_last_statement(
     assert second.query_id != first_id
     executed = session.get(Query, first_id)
     cached = session.get(Query, second.query_id)
-    assert executed.executed_sql == "SELECT 4 AS four"
-    assert cached.executed_sql == "SELECT 6 AS six"
+    assert "/* run 0 */" in executed.executed_sql
+    assert "/* run 1 */" in cached.executed_sql
     assert cached.sql == executed.sql
-    assert mutate.call_count == 3
-    assert mutate.call_args == mocker.call(
-        mutate.call_args_list[1].args[0], is_split=True
-    )
 
 
 def test_empty_cached_history_retains_sql(
@@ -572,6 +588,18 @@ def test_empty_cached_history_retains_sql(
     query = session.get(Query, result.query_id)
     assert result.status == QueryStatus.SUCCESS
     assert " ".join(query.executed_sql.split()) == "SELECT 1 AS one"
+
+
+def test_comment_only_cached_history_retains_sql(
+    mocker: MockerFixture, session: Session, database: Database
+) -> None:
+    """A cache hit for comment-only SQL records the prepared SQL."""
+    mocker.patch.object(SQLExecutor, "_get_from_cache", return_value=cached_result())
+    result = database.execute("-- comment only")
+    query = session.get(Query, result.query_id)
+    assert result.status == QueryStatus.SUCCESS
+    assert result.is_cached is True
+    assert query.executed_sql == query.sql == ""
 
 
 @pytest.mark.asyncio
@@ -685,6 +713,7 @@ def test_cache_write_failure_preserves_success(
 
     assert result.status == QueryStatus.SUCCESS
     assert result.error_message is None
+    assert result.statements[0].data is not None
     assert result.statements[0].data.to_dict("records") == [{"one": 1}]
     query = session.get(Query, result.query_id)
     assert query.status == "success"
@@ -751,6 +780,55 @@ def test_failure_history_timestamps(
     assert query.start_time <= query.start_running_time <= query.end_time
 
 
+def test_failure_preserves_recorded_end_time(
+    mocker: MockerFixture, session: Session, database: Database
+) -> None:
+    """Recording a failure must keep the end time already stored for the run."""
+
+    def fail_after_recording_end_time(*_args: Any) -> None:
+        query = session.query(Query).one()
+        query.end_time = query.start_running_time
+        session.commit()
+        mocker.patch(
+            "superset.sql.execution.executor.now_as_float",
+            return_value=query.end_time + 1,
+        )
+        raise RuntimeError("warehouse failed")
+
+    mocker.patch.object(
+        SQLExecutor, "_execute_statements", fail_after_recording_end_time
+    )
+    result = database.execute("SELECT 1 AS one")
+
+    assert result.status == QueryStatus.FAILED
+    query = session.get(Query, result.query_id)
+    assert query.end_time == query.start_running_time
+
+
+@pytest.mark.parametrize("rollback_fails", [False, True])
+def test_history_commit_failure_preserves_execution_error(
+    mocker: MockerFixture, session: Session, database: Database, rollback_fails: bool
+) -> None:
+    """The caller receives the warehouse error even if history recovery also fails."""
+    error = RuntimeError("warehouse failed")
+    rollback = mocker.patch.object(session, "rollback", wraps=session.rollback)
+    if rollback_fails:
+        rollback.side_effect = RuntimeError("history rollback failed")
+
+    def fail_execution(*_args: Any) -> None:
+        mocker.patch.object(
+            session, "commit", side_effect=RuntimeError("history commit failed")
+        )
+        raise error
+
+    mocker.patch.object(SQLExecutor, "_execute_statements", fail_execution)
+    result = database.execute("SELECT 1 AS one")
+
+    assert result.status == QueryStatus.FAILED
+    assert result.error_message == database.db_engine_spec.extract_error_message(error)
+    rollback.assert_called_once_with()
+
+
 def test_async_submission_failure_history_timestamps(
     mocker: MockerFixture, session: Session, database: Database
 ) -> None:
@@ -790,6 +868,7 @@ def test_unacknowledged_success_commit_keeps_success(
 
     assert injected
     assert result.status == QueryStatus.FAILED
+    assert result.error_message is not None
     assert "commit acknowledgement lost" in result.error_message
     query = session.query(Query).one()
     assert result.query_id == query.id

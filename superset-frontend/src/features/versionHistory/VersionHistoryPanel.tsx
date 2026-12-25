@@ -16,10 +16,19 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useMemo } from 'react';
+import {
+  type KeyboardEvent,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { getExtensionsRegistry } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
 import { Alert } from '@apache-superset/core/components';
+import { ErrorBoundary } from 'src/components';
 import {
   Button,
   EmptyState,
@@ -46,8 +55,10 @@ import RelatedUpdateRow from './RelatedUpdateRow';
 import CurrentVersionSection, {
   hasCurrentVersionContent,
 } from './CurrentVersionSection';
-
-const VERSION_HISTORY_PANEL_WIDTH = 320;
+import {
+  VERSION_HISTORY_PANEL_WIDTH,
+  VERSION_HISTORY_TRIGGER_IDS,
+} from './constants';
 
 const Panel = styled.aside`
   ${({ theme }) => `
@@ -146,6 +157,7 @@ export interface VersionHistoryPanelProps {
    * than gain an unguarded one.
    */
   canRestore?: boolean;
+  focusCloseOnOpen?: boolean;
   onIncludeChange: (include: ActivityInclude) => void;
   /**
    * Free-text search is controlled by the container, which debounces it
@@ -171,6 +183,7 @@ export default function VersionHistoryPanel({
   activity,
   include,
   canRestore = false,
+  focusCloseOnOpen = false,
   onIncludeChange,
   searchTerm,
   onSearchChange,
@@ -183,15 +196,50 @@ export default function VersionHistoryPanel({
   onOpenRelated,
   sessionEntries = [],
 }: VersionHistoryPanelProps) {
+  const closeButtonRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (focusCloseOnOpen) {
+      closeButtonRef.current?.focus({ preventScroll: true });
+    }
+  }, [focusCloseOnOpen]);
+
+  const closePanel = () => {
+    onClose();
+    document
+      .getElementById(VERSION_HISTORY_TRIGGER_IDS[entityType])
+      ?.focus({ preventScroll: true });
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    // Portalled controls and open popups handle their own Escape first.
+    const { currentTarget, target } = event;
+    if (
+      event.key === 'Escape' &&
+      !event.defaultPrevented &&
+      target instanceof Element &&
+      currentTarget.contains(target) &&
+      !target.closest('[aria-haspopup][aria-expanded="true"]')
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      closePanel();
+    }
+  };
+
+  const FooterExtension = getExtensionsRegistry().get(
+    'versionHistory.panel.footer',
+  );
   const {
     timeline,
     newestGroup,
     currentVersionStatus,
+    isListCurrent,
     isLoading,
     error,
     hasMore,
     truncated,
     loadMore,
+    refresh,
   } = activity;
 
   const includeOptions = useMemo(
@@ -218,7 +266,8 @@ export default function VersionHistoryPanel({
   // newestGroup comes from the hook's last unfiltered fetch — the visible
   // timeline is search-filtered, so its first group may be an older save.
   const currentTransactionId = newestGroup?.transactionId ?? null;
-  const canRestoreKnownVersion = canRestore && currentVersionStatus === 'known';
+  const canRestoreKnownVersion =
+    canRestore && currentVersionStatus === 'known' && isListCurrent;
   const restoreNotice =
     newestGroup?.actionKind === 'restore'
       ? t('Restored version · %s', formatVersionDateTime(newestGroup.issuedAt))
@@ -235,15 +284,63 @@ export default function VersionHistoryPanel({
 
   const isInitialLoading = isLoading && timeline.length === 0;
 
+  // Retry stays mounted (busy) until the reload it started settles, so a
+  // keyboard user's focus doesn't fall to <body> when the reload begins.
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [isRetrying, setIsRetrying] = useState(false);
+  const retrySawBusyRef = useRef(false);
+  const isReloadBusy = isLoading || currentVersionStatus === 'loading';
+  useEffect(() => {
+    if (!isRetrying) {
+      return;
+    }
+    if (isReloadBusy) {
+      retrySawBusyRef.current = true;
+      return;
+    }
+    if (!retrySawBusyRef.current) {
+      return;
+    }
+    retrySawBusyRef.current = false;
+    setIsRetrying(false);
+  }, [isReloadBusy, isRetrying]);
+  const showListReloadWarning =
+    timeline.length > 0 &&
+    (isRetrying ||
+      (currentVersionStatus === 'known' && !isListCurrent && !isLoading));
+  // When the warning goes away (the retry worked), its Retry button takes
+  // focus with it: hand focus to the list, unless the user moved it.
+  const warningShownRef = useRef(showListReloadWarning);
+  const retryHadFocusRef = useRef(false);
+  useLayoutEffect(() => {
+    const wasShown = warningShownRef.current;
+    warningShownRef.current = showListReloadWarning;
+    if (wasShown && !showListReloadWarning && retryHadFocusRef.current) {
+      retryHadFocusRef.current = false;
+      const active = document.activeElement;
+      if (!active || active === document.body) {
+        bodyRef.current?.focus({ preventScroll: true });
+      }
+    }
+  }, [showListReloadWarning]);
+
+  const retryListReload = () => {
+    retryHadFocusRef.current = true;
+    retrySawBusyRef.current = false;
+    setIsRetrying(true);
+    refresh();
+  };
+
   return (
-    <Panel aria-label={t('Version history')}>
+    <Panel aria-label={t('Version history')} onKeyDown={handleKeyDown}>
       <PanelHeader>
         <PanelTitle>{t('Version history')}</PanelTitle>
         <CloseButton
+          ref={closeButtonRef}
           buttonSize="xsmall"
           buttonStyle="link"
           aria-label={t('Close version history')}
-          onClick={onClose}
+          onClick={closePanel}
         >
           <Icons.CloseOutlined iconSize="xl" />
         </CloseButton>
@@ -264,7 +361,7 @@ export default function VersionHistoryPanel({
           options={includeOptions}
         />
       </Controls>
-      <Body>
+      <Body ref={bodyRef} tabIndex={-1} data-test="version-history-list">
         <CurrentVersionSection
           entries={sessionEntries}
           restoreNotice={restoreNotice}
@@ -282,6 +379,29 @@ export default function VersionHistoryPanel({
                 'The current version could not be identified. Restore is temporarily unavailable.',
               )}
               closable={false}
+            />
+          </PaddedContent>
+        )}
+        {showListReloadWarning && (
+          <PaddedContent>
+            <Alert
+              type="warning"
+              message={t(
+                'The version list could not be reloaded, so Restore is unavailable.',
+              )}
+              closable={false}
+              action={
+                // A loading button ignores clicks but, unlike a disabled
+                // one, keeps focus.
+                <Button
+                  buttonSize="small"
+                  loading={isRetrying}
+                  aria-busy={isRetrying}
+                  onClick={retryListReload}
+                >
+                  {t('Retry')}
+                </Button>
+              }
             />
           </PaddedContent>
         )}
@@ -352,6 +472,13 @@ export default function VersionHistoryPanel({
           <TruncationNotice role="note">
             {t('Older history exists but is beyond what can be shown here.')}
           </TruncationNotice>
+        )}
+        {FooterExtension && (
+          <ErrorBoundary showMessage={false}>
+            <Footer>
+              <FooterExtension entityType={entityType} />
+            </Footer>
+          </ErrorBoundary>
         )}
       </Body>
     </Panel>

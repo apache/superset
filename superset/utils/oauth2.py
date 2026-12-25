@@ -24,10 +24,11 @@ import secrets
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Iterator, TYPE_CHECKING, TypeVar
+from typing import Any, Callable, Iterator, TYPE_CHECKING, TypeGuard, TypeVar
 
 import backoff
 import jwt
+import requests
 from flask import current_app as app, g, url_for
 from marshmallow import EXCLUDE, fields, post_load, Schema, validate
 from sqlalchemy.orm import Session
@@ -38,6 +39,7 @@ from superset.distributed_lock import DistributedLock
 from superset.exceptions import (
     AcquireDistributedLockFailedException,
     OAuth2Error,
+    OAuth2ProviderUnreachableError,
     OAuth2TokenRefreshError,
 )
 from superset.superset_typing import OAuth2ClientConfig, OAuth2State
@@ -236,6 +238,22 @@ def _refresh_oauth2_token_locked(  # noqa: C901
             if force:
                 token_session.commit()  # pylint: disable=consider-using-transaction
             raise OAuth2TokenRefreshError() from None
+        except (
+            requests.exceptions.ConnectionError,
+            requests.exceptions.Timeout,
+        ) as ex:
+            # Transport failures talking to the provider (connection reset, timeout)
+            # are expected infrastructure noise; the refresh token may still be
+            # valid, so keep it and surface a typed 4xx. HTTP error responses (e.g. a
+            # bad client secret) are deliberately not caught here.
+            logger.warning(
+                "OAuth2 token refresh could not reach provider: database_id=%s "
+                "engine=%s error_type=%s",
+                database_id,
+                db_engine_spec.engine,
+                type(ex).__name__,
+            )
+            raise OAuth2ProviderUnreachableError() from None
         # Engine specs can delegate to arbitrary provider clients that do not share an
         # exception base class. Sanitize every other provider-boundary failure while
         # preserving the refresh token for a later retry.
@@ -589,6 +607,24 @@ class OAuth2ClientConfigSchema(Schema):
         required=False,
         load_default=lambda: "json",
         validate=validate.OneOf(["json", "data"]),
+    )
+
+
+def oauth2_client_info_configured(client_info: Any) -> TypeGuard[dict[str, Any]]:
+    """
+    Does a stored ``oauth2_client_info`` actually configure a client?
+
+    A non-empty block is not enough: some forms save one with a blank client id
+    and secret (plus filled-in endpoints) when OAuth2 isn't used, and
+    ``OAuth2ClientConfigSchema`` accepts empty strings. Both the id and the
+    secret must be non-blank. A masked secret counts as set, since masking skips
+    empty values.
+    """
+    if not isinstance(client_info, dict):
+        return False
+    return all(
+        isinstance(client_info.get(key), str) and client_info[key].strip()
+        for key in ("id", "secret")
     )
 
 

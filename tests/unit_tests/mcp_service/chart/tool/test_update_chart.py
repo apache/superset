@@ -58,6 +58,7 @@ from superset.mcp_service.chart.tool.update_chart import (
 )
 from superset.utils import json
 from superset.utils.core import DatasourceType
+from tests.unit_tests.mcp_service.conftest import regular_user
 
 # The __init__.py re-exports the update_chart *function*, so a plain
 # `from ... import update_chart` gives the function, not the module.
@@ -360,6 +361,89 @@ async def test_semantic_reselection_refuses_before_publication(
     )
 
 
+@pytest.mark.asyncio
+async def test_semantic_update_refuses_off_chart_sort_metric(
+    mocker: MockerFixture,
+) -> None:
+    """An update whose series ranking metric is off the chart is not written."""
+    existing: dict[str, Any] = {
+        "viz_type": "echarts_timeseries_line",
+        "datasource": "7__semantic_view",
+        "x_axis": "metric_time",
+        "groupby": ["region"],
+        "metrics": ["revenue"],
+    }
+    chart: Mock = Mock(
+        id=12,
+        uuid=None,
+        slice_name="Revenue",
+        viz_type="echarts_timeseries_line",
+        datasource_id=7,
+        datasource_type="semantic_view",
+        params=json.dumps(existing),
+    )
+    target: ChartDatasource = ChartDatasource(
+        Mock(
+            columns=[
+                Mock(column_name="region", type="STRING", is_dttm=False),
+                Mock(column_name="metric_time", type="TIMESTAMP", is_dttm=True),
+            ],
+            metrics=[
+                Mock(metric_name=name, expression=name, description=None, **extra)
+                for name, extra in (
+                    ("revenue", {"verbose_name": None}),
+                    ("orders", {"verbose_name": "Order count"}),
+                )
+            ],
+            implementation=Mock(selection_identity_version=None),
+        ),
+        DatasourceType.SEMANTIC_VIEW,
+        7,
+        "Revenue",
+    )
+    mocker.patch.object(
+        update_chart_module, "find_chart_by_identifier", return_value=chart
+    )
+    mocker.patch.object(
+        update_chart_module, "resolve_semantic_view", return_value=target
+    )
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+    write: MagicMock = mocker.patch("superset.commands.chart.update.UpdateChartCommand")
+    compile_query: MagicMock = mocker.patch.object(
+        update_chart_module, "_compile_chart", return_value=CompileResult(success=True)
+    )
+    response: GenerateChartResponse = await update_chart_module.update_chart(
+        UpdateChartRequest(
+            identifier=12,
+            generate_preview=False,
+            config=XYChartConfig(
+                chart_type="xy",
+                kind="line",
+                x=ColumnRef(name="metric_time"),
+                y=[ColumnRef(name="revenue", saved_metric=True)],
+                group_by=[ColumnRef(name="region")],
+                series_limit=5,
+                series_limit_metric=ColumnRef(name="orders", saved_metric=True),
+            ),
+        ),
+        ctx=MagicMock(
+            info=AsyncMock(),
+            debug=AsyncMock(),
+            warning=AsyncMock(),
+            error=AsyncMock(),
+            report_progress=AsyncMock(),
+        ),
+    )
+    assert not response.success
+    assert response.error is not None
+    assert response.error.message == (
+        "Cannot sort by metric Order count because it is not among the chart's "
+        "metrics. Add it to the chart's metrics or change the sort."
+    )
+    compile_query.assert_not_called()
+    write.assert_not_called()
+
+
 @pytest.mark.parametrize("operation", ["rename", "add_columns", "config"])
 @pytest.mark.parametrize("saved_version", [None, "older-format"])
 def test_existing_semantic_updates_do_not_stamp_selection_version(
@@ -479,6 +563,78 @@ def test_partial_semantic_certification_dispatch(
         )
         is None
     )
+
+
+@pytest.mark.parametrize(
+    "saved_version", [None, "older-format", "snowflake-table-qualified-v1"]
+)
+@pytest.mark.parametrize("external_sources", [False, True])
+def test_cross_viz_update_preserves_saved_semantic_version(
+    saved_version: str | None,
+    external_sources: bool,
+) -> None:
+    """A visualization change transports provenance without certifying it."""
+    existing: dict[str, Any] = {
+        "viz_type": "echarts_timeseries_bar",
+        "datasource": "1__semantic_view",
+        "x_axis": "region",
+        "metrics": ["revenue"],
+    }
+    if saved_version is not None:
+        existing["semantic_selection_version"] = saved_version
+    if external_sources:
+        existing["filters"] = [{"col": "region", "op": "IN", "val": ["West"]}]
+        existing["semantic_selection_sources"] = [
+            {"datasource": "2__semantic_view", "version": saved_version}
+        ]
+    chart: Mock = Mock(
+        id=7,
+        datasource_id=1,
+        datasource_type="semantic_view",
+        viz_type="echarts_timeseries_bar",
+        slice_name="Existing",
+        params=json.dumps(existing),
+    )
+    config: XYChartConfig = XYChartConfig(
+        chart_type="xy",
+        kind="line",
+        x=ColumnRef(name="region"),
+        y=[ColumnRef(name="revenue", saved_metric=True)],
+    )
+    request: UpdateChartRequest = UpdateChartRequest(identifier=7, config=config)
+    payload: dict[str, Any] | GenerateChartResponse = _build_update_payload(
+        request, chart, parsed_config=config, temporal_columns=set()
+    )
+    preview: dict[str, Any] | GenerateChartResponse = _build_preview_form_data(
+        request, chart, parsed_config=config, temporal_columns=set()
+    )
+    assert isinstance(payload, dict)
+    assert isinstance(preview, dict)
+    persisted: dict[str, Any] = json.loads(payload["params"])
+    form_data: dict[str, Any]
+    for form_data in (persisted, preview):
+        assert form_data["viz_type"] == "echarts_timeseries_line"
+        assert form_data.get("semantic_selection_version") == saved_version
+        assert ("semantic_selection_version" in form_data) == (
+            saved_version is not None
+        )
+
+        if external_sources:
+            queries: list[dict[str, Any]] = build_query_dicts_from_form_data(
+                form_data, 1, "semantic_view"
+            )
+            assert queries
+            query: dict[str, Any]
+            for query in queries:
+                assert query.get("extras", {}).get("semantic_selection_version") == (
+                    "unverified-external-selections"
+                    if saved_version is not None
+                    else None
+                )
+            assert (
+                form_data["semantic_selection_sources"]
+                == existing["semantic_selection_sources"]
+            )
 
 
 class TestUpdateChart:
@@ -952,7 +1108,7 @@ def mcp_server():
 def mock_auth():
     """Mock authentication for all tests."""
     with patch("superset.mcp_service.auth.get_user_from_request") as mock_get_user:
-        mock_user = Mock()
+        mock_user = regular_user()
         mock_user.id = 1
         mock_user.username = "admin"
         mock_get_user.return_value = mock_user
@@ -1203,6 +1359,25 @@ class TestBuildUpdatePayload:
             assert form_data["y_axis_format"] == ",.2f"
             assert form_data["metrics"][0]["column"] == {"column_name": "revenue"}
             assert form_data["metrics_b"][0]["column"] == {"column_name": "profit"}
+
+    def test_add_columns_rejected_for_non_table_chart(self):
+        """add_columns on a non-table chart points the caller at config."""
+        request = UpdateChartRequest(
+            identifier=1, add_columns=[ColumnRef(name="region")]
+        )
+        chart = Mock()
+        chart.slice_name = "Existing"
+        chart.params = json.dumps({"viz_type": "pie", "metric": "count"})
+
+        result = _build_update_payload(request, chart)
+
+        assert isinstance(result, GenerateChartResponse)
+        assert result.success is False
+        assert result.error is not None
+        assert result.error.message == (
+            "'add_columns' is only supported for table charts."
+        )
+        assert "omitted settings keep their saved values" in result.error.details
 
     def test_add_columns_preserves_existing_columns_and_metrics(self):
         """An additive update does not require reconstructing the table."""
@@ -2113,6 +2288,7 @@ class TestUpdateChartErrorPaths:
     )
     @patch("superset.daos.chart.ChartDAO.find_by_id", new_callable=Mock)
     @patch("superset.db.session")
+    @pytest.mark.parametrize("guest", [False, True], ids=["signed-in", "guest"])
     @pytest.mark.asyncio
     async def test_update_command_exception_is_caught(
         self,
@@ -2121,9 +2297,11 @@ class TestUpdateChartErrorPaths:
         mock_check_access,
         mock_update_cmd_cls,
         mcp_server,
+        guest,
     ):
-        """CommandException from UpdateChartCommand.run() is captured and returned."""
+        """CommandException text reaches signed-in users; guests get a generic one."""
         from superset.commands.exceptions import CommandException
+        from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
 
         mock_chart = Mock()
         mock_chart.id = 5
@@ -2148,14 +2326,28 @@ class TestUpdateChartErrorPaths:
             "generate_preview": False,
             "chart_name": "Retry",
         }
+        notifications: list[str] = []
 
-        async with Client(mcp) as client:
-            result = await client.call_tool("update_chart", {"request": request})
+        async def log_handler(message: Any) -> None:
+            notifications.append(str(message.data))
+
+        with patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ):
+            async with Client(mcp, log_handler=log_handler) as client:
+                result = await client.call_tool("update_chart", {"request": request})
 
         assert result.structured_content["success"] is False
         error = result.structured_content["error"]
-        assert error["error_type"] == "CommandException"
-        assert "boom" in error["details"]
+        assert "Chart update failed" in error["message"]
+        if guest:
+            assert error["details"] == str(GENERIC_ERROR_MESSAGE)
+            for text in [str(result.structured_content), *notifications]:
+                assert "boom" not in text
+        else:
+            assert error["error_type"] == "GENERIC_COMMAND_ERROR"
+            assert "boom" in error["details"]
 
     @patch.object(
         update_chart_module, "_validate_update_against_dataset", return_value=None
@@ -2414,6 +2606,66 @@ class TestUpdateChartValidationGate:
         assert error["error_code"] == "CHART_COMPILE_FAILED"
         assert error["error_type"] == "compile_error"
         assert "boom" in error["details"]
+        update.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_persist_path_limit_rejection_skips_db_write(self, mcp_server):
+        """A compile check outside the time range limits blocks the update
+        with the limit error."""
+        from superset.time_range_limits.policy import TimeRangeLimitError
+
+        message = "Range can't be longer than 7 days. This one is 30 days."
+        chart = self._mock_chart_with_dataset(chart_id=42)
+        chart.datasource.id = 10
+        access = DatasetValidationResult(
+            is_valid=True, dataset_id=10, dataset_name="ds", warnings=[]
+        )
+
+        with (
+            patch("superset.db.session"),
+            patch("superset.daos.chart.ChartDAO.find_by_id", return_value=chart),
+            patch(
+                "superset.mcp_service.auth.check_chart_data_access",
+                return_value=access,
+            ),
+            patch(
+                "superset.mcp_service.chart.compile.build_dataset_context_from_orm",
+                return_value=None,
+            ),
+            patch(
+                "superset.mcp_service.chart.compile."
+                "DatasetValidator.validate_against_dataset",
+                return_value=(True, None),
+            ),
+            patch(
+                "superset.common.query_context_factory.QueryContextFactory"
+            ) as factory,
+            patch(
+                "superset.commands.chart.data.get_data_command.ChartDataCommand"
+            ) as chart_data_command,
+            patch("superset.commands.chart.update.UpdateChartCommand") as update,
+        ):
+            factory.return_value.create.return_value = Mock()
+            chart_data_command.return_value.validate.side_effect = TimeRangeLimitError(
+                "MAX_SPAN_EXCEEDED", message, {"rule": "max_span"}
+            )
+            request = {
+                "identifier": 42,
+                "generate_preview": False,
+                "config": {
+                    "chart_type": "table",
+                    "columns": [{"name": "region"}],
+                },
+            }
+
+            async with Client(mcp) as client:
+                result = await client.call_tool("update_chart", {"request": request})
+
+        assert result.structured_content["success"] is False
+        error = result.structured_content["error"]
+        assert error["error_type"] == "TIME_RANGE_LIMIT_ERROR"
+        assert error["message"] == message
+        chart_data_command.return_value.run.assert_not_called()
         update.assert_not_called()
 
 
@@ -3933,3 +4185,265 @@ async def test_update_chart_literal_less_than_storage_round_trip(title: str) -> 
     assert chart.slice_name == title
     assert result.structured_content["success"] is True
     assert result.structured_content["chart"]["slice_name"] == title
+
+
+def _case_collision_columns() -> list[Mock]:
+    """Physical columns whose names differ only by case."""
+    columns = []
+    for name in ("Sales", "SALES"):
+        column = Mock(column_name=name, type="VARCHAR", is_temporal=False)
+        column.is_numeric = False
+        columns.append(column)
+    return columns
+
+
+_AMBIGUOUS_COLUMN_GUIDANCE = (
+    "reference 'sales' is ambiguous because it matches multiple names that "
+    "differ only by case: 'SALES', 'Sales'."
+)
+
+
+@pytest.mark.parametrize("generate_preview", [False, True])
+@pytest.mark.parametrize("guest", [False, True], ids=["signed-in", "guest"])
+@pytest.mark.asyncio
+async def test_ambiguous_column_guidance_reaches_signed_in_caller(
+    guest: bool, generate_preview: bool
+) -> None:
+    """An ambiguous column in an update keeps its guidance for a signed-in user.
+
+    The dataset validator raises it while the Sunburst references of the
+    updated state are canonicalized; the tool's outer handler reports it, and
+    an embedded guest gets the generic message.
+    """
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    dataset = Mock(
+        id=10,
+        table_name="orders",
+        schema=None,
+        database=Mock(database_name="main", db_engine_spec=None),
+        columns=[
+            *_case_collision_columns(),
+            Mock(column_name="amount", type="BIGINT", is_temporal=False),
+        ],
+        metrics=[],
+    )
+    chart = Mock(
+        id=1,
+        uuid="abc-123",
+        slice_name="Orders",
+        viz_type="sunburst_v2",
+        datasource_id=10,
+        datasource_type="table",
+        datasource=dataset,
+        params=json.dumps({"viz_type": "sunburst_v2", "datasource": "10__table"}),
+    )
+    request = {
+        "identifier": 1,
+        "config": {
+            "chart_type": "sunburst",
+            "hierarchy": [{"name": "sales"}],
+            "metric": {"name": "amount", "aggregate": "SUM"},
+        },
+        "generate_preview": generate_preview,
+    }
+    with (
+        patch("superset.daos.chart.ChartDAO.find_by_id", return_value=chart),
+        patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset),
+        patch(
+            "superset.mcp_service.auth.check_chart_data_access",
+            return_value=DatasetValidationResult(
+                is_valid=True, dataset_id=10, dataset_name="orders", warnings=[]
+            ),
+        ),
+        patch("superset.mcp_service.auth.has_dataset_access", return_value=True),
+        patch("superset.commands.chart.update.UpdateChartCommand") as update_command,
+        patch.object(update_chart_module, "_create_preview_url") as preview_url,
+        patch("superset.db.session"),
+        patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ),
+    ):
+        async with Client(mcp) as client:
+            result = await client.call_tool("update_chart", {"request": request})
+
+    update_command.assert_not_called()
+    preview_url.assert_not_called()
+    content = result.structured_content
+    assert content["success"] is False
+    error = content["error"]
+    if guest:
+        assert _AMBIGUOUS_COLUMN_GUIDANCE not in str(error)
+        assert error["details"] == str(GENERIC_ERROR_MESSAGE)
+    else:
+        assert error["message"].startswith("Chart update failed: ")
+        assert _AMBIGUOUS_COLUMN_GUIDANCE in error["message"]
+        assert _AMBIGUOUS_COLUMN_GUIDANCE in error["details"]
+
+
+@pytest.mark.parametrize("generate_preview", [False, True])
+@pytest.mark.parametrize("datasource_type", ["druid", "query", "saved_query"])
+@pytest.mark.parametrize("guest", [False, True], ids=["signed-in", "guest"])
+@pytest.mark.asyncio
+async def test_unsupported_datasource_type_guidance_reaches_signed_in_caller(
+    guest: bool,
+    datasource_type: str,
+    generate_preview: bool,
+) -> None:
+    """A chart on a source family update_chart cannot edit says so."""
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    chart = Mock(
+        id=1,
+        uuid="abc-123",
+        slice_name="Legacy",
+        viz_type="table",
+        datasource_id=10,
+        datasource_type=datasource_type,
+        params=json.dumps({"viz_type": "table"}),
+    )
+    request = {
+        "identifier": 1,
+        "generate_preview": generate_preview,
+        "config": {"chart_type": "table", "columns": [{"name": "region"}]},
+    }
+    with (
+        patch("superset.daos.chart.ChartDAO.find_by_id", return_value=chart),
+        patch.object(
+            update_chart_module.security_manager, "raise_for_access"
+        ) as access,
+        patch("superset.commands.chart.update.UpdateChartCommand") as update_command,
+        patch("superset.db.session"),
+        patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ),
+    ):
+        async with Client(mcp) as client:
+            result = await client.call_tool("update_chart", {"request": request})
+
+    if datasource_type == "druid":
+        access.assert_not_called()
+    else:
+        access.assert_called_once_with(chart=chart)
+    update_command.assert_not_called()
+    error = result.structured_content["error"]
+    guidance = f"Unsupported chart datasource type: {datasource_type}"
+    if guest:
+        assert guidance not in str(error)
+        assert error["details"] == str(GENERIC_ERROR_MESSAGE)
+    else:
+        assert error["message"].startswith(f"Chart update failed: {guidance}")
+        assert error["details"] == guidance
+
+
+@pytest.mark.parametrize("preview", [False, True])
+async def test_update_mixed_yoy_percentage_tool_preserves_complete_native_state(
+    mocker: MockerFixture, preview: bool
+) -> None:
+    """The real tool passes the complete native candidate to validation and output."""
+    from copy import deepcopy
+
+    from tests.unit_tests.mcp_service.chart.test_mixed_copy_merge import (
+        mixed_yoy_percentage_config,
+        mixed_yoy_percentage_form_data,
+    )
+
+    original = mixed_yoy_percentage_form_data()
+    chart = Mock(
+        id=42,
+        uuid=None,
+        datasource_id=22,
+        datasource_type="table",
+        viz_type="mixed_timeseries",
+        slice_name="YoY mixed chart",
+        params=json.dumps(original),
+    )
+    mocker.patch.object(
+        update_chart_module, "find_chart_by_identifier", return_value=chart
+    )
+    mocker.patch(
+        "superset.mcp_service.auth.check_chart_data_access",
+        return_value=DatasetValidationResult(True, 22, "Data", []),
+    )
+    mocker.patch(
+        "superset.mcp_service.chart.validation.dataset_validator.DatasetValidator.normalize_column_names",
+        side_effect=lambda config, _: config,
+    )
+    mocker.patch(
+        "superset.mcp_service.chart.chart_utils.is_column_truly_temporal",
+        return_value=True,
+    )
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+    validate = mocker.patch.object(
+        update_chart_module, "_validate_update_against_target", return_value=None
+    )
+    cache = mocker.patch.object(
+        update_chart_module,
+        "_create_preview_url",
+        return_value=(
+            "http://localhost/explore/?slice_id=42&form_data_key=key",
+            "key",
+            [],
+        ),
+    )
+    write = mocker.patch("superset.commands.chart.update.UpdateChartCommand")
+    write.return_value.run.return_value = chart
+    response = await update_chart_module.update_chart(
+        UpdateChartRequest(
+            identifier=42,
+            config=mixed_yoy_percentage_config(),
+            generate_preview=preview,
+            preview_formats=[],
+        ),
+        AsyncMock(),
+    )
+    assert response.success, response.error
+    expected = deepcopy(original)
+    expected.update(
+        slice_id=42,
+        metrics=["new_primary", *original["metrics"][1:]],
+        metrics_b=["new_secondary"],
+    )
+    if preview:
+        expected["slice_name"] = "YoY mixed chart"
+        assert cache.call_args.args[1] == expected
+        write.assert_not_called()
+    else:
+        assert json.loads(write.call_args.args[1]["params"]) == expected
+        write.return_value.run.assert_called_once()
+    assert validate.call_args.args[1] == expected
+    assert json.loads(chart.params) == original
+
+
+@pytest.mark.parametrize("preview", [False, True])
+def test_update_uses_authoritative_viz_type_for_merge(preview: bool) -> None:
+    """A stale params viz_type cannot select a different update merge contract."""
+    from superset.mcp_service.chart.schemas import TableChartConfig
+
+    original = {
+        "viz_type": "ag-grid-table",
+        "datasource": "22__table",
+        "all_columns": ["region"],
+        "page_length": 37,
+    }
+    chart = Mock(
+        id=42,
+        datasource_id=22,
+        datasource_type="table",
+        viz_type="table",
+        slice_name="Table",
+        params=json.dumps(original),
+    )
+    config = TableChartConfig.model_validate({"columns": [{"name": "region"}]})
+    request = UpdateChartRequest(identifier=42, config=config, generate_preview=preview)
+    result = (
+        update_chart_module._build_preview_form_data
+        if preview
+        else update_chart_module._build_update_payload
+    )(request, chart, config)
+    actual = result if preview else json.loads(result["params"])
+    assert actual["viz_type"] == "table"
+    assert actual["page_length"] == 37
+    assert json.loads(chart.params) == original

@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import base64
 from datetime import datetime
 from io import BytesIO
 from typing import Any
@@ -27,11 +28,13 @@ from uuid import UUID
 from zipfile import is_zipfile, ZipFile
 
 import pytest
+import sshtunnel
 import yaml
 from flask import current_app
 from flask.testing import FlaskClient
 from freezegun import freeze_time
 from pytest_mock import MockerFixture
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm.session import Session
 from werkzeug.test import TestResponse
 
@@ -125,6 +128,27 @@ def test_post_with_uuid(
 
     database = session.query(Database).one()
     assert database.uuid == UUID("7c1b7880-a59d-47cd-8bf1-f1eb8d2863cb")
+
+
+@pytest.mark.parametrize("body", [[], "abc", 5, None, True])
+def test_post_non_object_body_is_rejected(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    body: Any,
+) -> None:
+    """
+    A request body that is valid JSON but not an object is rejected with a 4xx
+    instead of crashing with a 500.
+    """
+    from superset.models.core import Database
+
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+
+    response = client.post("/api/v1/database/", json=body)
+
+    assert 400 <= response.status_code < 500
+    assert session.query(Database).count() == 0
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT"])
@@ -338,10 +362,18 @@ def test_database_connection(
             "engine_information": {
                 "oauth2_enabled": False,
                 "disable_ssh_tunneling": True,
+                "encrypted_extra_expirations": {},
+                "encrypted_extra_sensitive_fields": {
+                    "$.service_account_info.private_key": (
+                        "Service Account Private Key"
+                    ),
+                },
                 "supports_dynamic_catalog": False,
                 "supports_file_upload": True,
                 "supports_oauth2": True,
                 "supports_offset": True,
+                "supports_partition_filter_mapping": False,
+                "partition_value_transform_default": None,
                 "supports_schemas": True,
                 "identifier_quote": {
                     "start": '"',
@@ -435,10 +467,25 @@ def test_database_connection(
             "engine_information": {
                 "oauth2_enabled": False,
                 "disable_ssh_tunneling": True,
+                "encrypted_extra_sensitive_fields": {
+                    "$.embedded_credentials.password": "Embedded guest password",
+                    "$.embedded_credentials.privatekey_body": (
+                        "Embedded guest private key (PEM)"
+                    ),
+                    "$.embedded_credentials.privatekey_pass": (
+                        "Embedded guest private key passphrase"
+                    ),
+                    "$.oauth2_client_info.secret": "OAuth2 Client Secret",
+                    "$.service_account_info.private_key": (
+                        "Service Account Private Key"
+                    ),
+                },
                 "supports_dynamic_catalog": False,
                 "supports_file_upload": True,
                 "supports_oauth2": True,
                 "supports_offset": True,
+                "supports_partition_filter_mapping": False,
+                "partition_value_transform_default": None,
                 "supports_schemas": True,
                 "identifier_quote": {
                     "start": '"',
@@ -454,6 +501,404 @@ def test_database_connection(
             "uuid": "02feae18-2dd6-4bb4-a9c0-49e9d4f29d58",
         },
     }
+
+
+JWT_TOKEN = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzZXJ2aWNlIn0.c2lnbmF0dXJlabcde"  # noqa: S105
+
+
+def add_druid_database(session: Session, encrypted_extra: str) -> None:
+    """
+    Store a Druid database with the given ``encrypted_extra``.
+    """
+    from superset.databases.api import DatabaseRestApi
+    from superset.models.core import Database
+
+    DatabaseRestApi.datamodel._session = session
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    db.session.add(
+        Database(
+            database_name="my_druid",
+            sqlalchemy_uri="druid://localhost:8082/druid/v2/sql/",
+            encrypted_extra=encrypted_extra,
+        )
+    )
+    db.session.commit()
+
+
+def test_encrypted_extra_hints(
+    mocker: MockerFixture,
+    session: Session,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    The endpoint returns a hint per sensitive field and never the value itself.
+    """
+    add_druid_database(
+        session,
+        json.dumps(
+            {
+                "connect_args": {
+                    "scheme": "https",
+                    "jwt": JWT_TOKEN,
+                    "password": "hunter2",
+                }
+            }
+        ),
+    )
+    mocker.patch("sqlalchemy.engine.URL.get_driver_name", return_value="rest")
+    mocker.patch.dict(current_app.config, {"ENCRYPTED_EXTRA_HINT_CHARS": 5})
+    event_log = mocker.patch("superset.utils.log.DBEventLogger.log")
+
+    response = client.get("/api/v1/database/1/encrypted_extra_hints/")
+
+    assert response.status_code == 200
+    assert response.json == {
+        "result": [
+            {
+                "path": "$.connect_args.jwt",
+                "label": "JWT Token",
+                "suffix": "abcde",
+                "expires_at": None,
+                "expired": None,
+            },
+            {
+                "path": "$.connect_args.password",
+                "label": "Password",
+                "suffix": None,
+                "expires_at": None,
+                "expired": None,
+            },
+        ]
+    }
+    assert all(
+        set(hint) == {"path", "label", "suffix", "expires_at", "expired"}
+        for hint in response.json["result"]
+    )
+    assert JWT_TOKEN.encode() not in response.data
+    assert b"hunter2" not in response.data
+
+    event_log.assert_called_once()
+    assert event_log.call_args.args[1] == "DatabaseRestApi.encrypted_extra_hints"
+    assert event_log.call_args.kwargs["records"][0]["pk"] == 1
+    assert JWT_TOKEN not in str(event_log.call_args)
+    assert "hunter2" not in str(event_log.call_args)
+
+
+def jwt_with_claims(claims: dict[str, Any]) -> str:
+    """
+    An HS256-shaped token carrying ``claims``, with a fake but decodable signature
+    that ends in ``abcde``.
+    """
+    payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=")
+    return f"eyJhbGciOiJIUzI1NiJ9.{payload.decode()}.c2lnbmF0dXJlXYZabcde"
+
+
+@freeze_time("2026-11-05T12:00:00Z")
+@pytest.mark.parametrize(
+    "expires_at,expired",
+    [("2027-01-04T12:00:00+00:00", False), ("2026-11-04T12:00:00+00:00", True)],
+)
+def test_encrypted_extra_hints_jwt_expiry(
+    mocker: MockerFixture,
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    expires_at: str,
+    expired: bool,
+) -> None:
+    """
+    A stored JWT's hint says when its exp claim expires; no other claim is returned.
+    """
+    exp = int(datetime.fromisoformat(expires_at).timestamp())
+    token = jwt_with_claims(
+        {"sub": "service-account", "email": "owner@example.com", "exp": exp}
+    )
+    add_druid_database(session, json.dumps({"connect_args": {"jwt": token}}))
+    mocker.patch("sqlalchemy.engine.URL.get_driver_name", return_value="rest")
+    mocker.patch.dict(current_app.config, {"ENCRYPTED_EXTRA_HINT_CHARS": 5})
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+
+    response = client.get("/api/v1/database/1/encrypted_extra_hints/")
+
+    assert response.status_code == 200
+    assert response.json == {
+        "result": [
+            {
+                "path": "$.connect_args.jwt",
+                "label": "JWT Token",
+                "suffix": "abcde",
+                "expires_at": expires_at,
+                "expired": expired,
+            }
+        ]
+    }
+    assert token.encode() not in response.data
+    assert b"service-account" not in response.data
+    assert b"owner@example.com" not in response.data
+    assert str(exp).encode() not in response.data
+
+
+def test_encrypted_extra_hints_only_declared_keys(
+    mocker: MockerFixture,
+    session: Session,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Keys outside path, label and suffix never reach the response, not even a
+    length.
+    """
+    from superset.db_engine_specs.druid import DruidEngineSpec
+
+    add_druid_database(session, json.dumps({"connect_args": {"jwt": JWT_TOKEN}}))
+    mocker.patch("sqlalchemy.engine.URL.get_driver_name", return_value="rest")
+    mocker.patch.dict(current_app.config, {"ENCRYPTED_EXTRA_HINT_CHARS": 5})
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+    mocker.patch.object(
+        DruidEngineSpec,
+        "encrypted_extra_hints",
+        return_value=[
+            {
+                "path": "$.connect_args.jwt",
+                "label": "JWT Token",
+                "suffix": "abcde",
+                "length": len(JWT_TOKEN),
+                "expires_at": None,
+                "expired": None,
+                "value": JWT_TOKEN,
+            }
+        ],
+    )
+
+    response = client.get("/api/v1/database/1/encrypted_extra_hints/")
+
+    assert response.status_code == 200
+    assert response.json == {
+        "result": [
+            {
+                "path": "$.connect_args.jwt",
+                "label": "JWT Token",
+                "suffix": "abcde",
+                "expires_at": None,
+                "expired": None,
+            }
+        ]
+    }
+
+
+@pytest.mark.parametrize("hint_chars", [0, -3])
+def test_encrypted_extra_hints_disabled(
+    mocker: MockerFixture,
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    hint_chars: int,
+) -> None:
+    """
+    No hints are returned when ``ENCRYPTED_EXTRA_HINT_CHARS`` is 0 or negative.
+    """
+    add_druid_database(session, json.dumps({"connect_args": {"jwt": JWT_TOKEN}}))
+    mocker.patch("sqlalchemy.engine.URL.get_driver_name", return_value="rest")
+    mocker.patch.dict(current_app.config, {"ENCRYPTED_EXTRA_HINT_CHARS": hint_chars})
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+
+    response = client.get("/api/v1/database/1/encrypted_extra_hints/")
+
+    assert response.status_code == 200
+    assert response.json == {"result": []}
+
+
+@pytest.mark.parametrize(
+    "encrypted_extra",
+    ["null", "[]", "{}", '{"connect_args": {"jwt": '],
+)
+def test_encrypted_extra_hints_malformed(
+    mocker: MockerFixture,
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    encrypted_extra: str,
+) -> None:
+    """
+    An unusable ``encrypted_extra`` yields no hints instead of an error.
+    """
+    add_druid_database(session, encrypted_extra)
+    mocker.patch("sqlalchemy.engine.URL.get_driver_name", return_value="rest")
+    mocker.patch.dict(current_app.config, {"ENCRYPTED_EXTRA_HINT_CHARS": 5})
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+
+    response = client.get("/api/v1/database/1/encrypted_extra_hints/")
+
+    assert response.status_code == 200
+    assert response.json == {"result": []}
+
+
+@pytest.mark.parametrize("database_id", [0, 2])
+def test_encrypted_extra_hints_not_found(
+    mocker: MockerFixture,
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    database_id: int,
+) -> None:
+    """
+    An unknown database id returns a JSON 404 and logs only the id.
+    """
+    add_druid_database(session, json.dumps({"connect_args": {"jwt": JWT_TOKEN}}))
+    mocker.patch.dict(current_app.config, {"ENCRYPTED_EXTRA_HINT_CHARS": 5})
+    event_log = mocker.patch("superset.utils.log.DBEventLogger.log")
+
+    response = client.get(f"/api/v1/database/{database_id}/encrypted_extra_hints/")
+
+    assert response.status_code == 404
+    assert response.json == {"message": "Not found"}
+    event_log.assert_called_once()
+    assert event_log.call_args.kwargs["records"][0]["pk"] == database_id
+    assert JWT_TOKEN not in str(event_log.call_args)
+    assert "abcde" not in str(event_log.call_args)
+
+
+@pytest.mark.parametrize("database_id", ["-1", "abc"])
+def test_encrypted_extra_hints_invalid_id(
+    mocker: MockerFixture,
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    database_id: str,
+) -> None:
+    """
+    A negative or non-integer id does not match the route.
+    """
+    add_druid_database(session, json.dumps({"connect_args": {"jwt": JWT_TOKEN}}))
+    mocker.patch.dict(current_app.config, {"ENCRYPTED_EXTRA_HINT_CHARS": 5})
+    event_log = mocker.patch("superset.utils.log.DBEventLogger.log")
+
+    response = client.get(f"/api/v1/database/{database_id}/encrypted_extra_hints/")
+
+    assert response.status_code == 404
+    assert JWT_TOKEN.encode() not in response.data
+    event_log.assert_not_called()
+
+
+def test_encrypted_extra_hints_requires_write(
+    mocker: MockerFixture,
+    session: Session,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    A user who can read databases but not write them gets a 403.
+    """
+    from superset import security_manager
+
+    add_druid_database(session, json.dumps({"connect_args": {"jwt": JWT_TOKEN}}))
+    mocker.patch("sqlalchemy.engine.URL.get_driver_name", return_value="rest")
+    mocker.patch.dict(current_app.config, {"ENCRYPTED_EXTRA_HINT_CHARS": 5})
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+
+    def can_read_only(permission_name: str, view_name: str) -> bool:
+        return permission_name != "can_write"
+
+    mocker.patch.object(security_manager, "is_item_public", side_effect=can_read_only)
+    has_access = mocker.patch.object(
+        security_manager, "has_access", side_effect=can_read_only
+    )
+
+    event_log = mocker.patch("superset.utils.log.DBEventLogger.log")
+    response = client.get("/api/v1/database/1/encrypted_extra_hints/")
+
+    assert response.status_code == 403
+    assert JWT_TOKEN.encode() not in response.data
+    has_access.assert_any_call("can_write", "Database")
+    event_log.assert_not_called()
+
+
+def test_encrypted_extra_hints_requires_login(
+    mocker: MockerFixture,
+    session: Session,
+    client: Any,
+) -> None:
+    """
+    An anonymous request gets a 401 and leaves no event log row.
+    """
+    add_druid_database(session, json.dumps({"connect_args": {"jwt": JWT_TOKEN}}))
+    mocker.patch("sqlalchemy.engine.URL.get_driver_name", return_value="rest")
+    mocker.patch.dict(current_app.config, {"ENCRYPTED_EXTRA_HINT_CHARS": 5})
+    event_log = mocker.patch("superset.utils.log.DBEventLogger.log")
+
+    response = client.get("/api/v1/database/1/encrypted_extra_hints/")
+
+    assert response.status_code == 401
+    assert JWT_TOKEN.encode() not in response.data
+    assert b"abcde" not in response.data
+    event_log.assert_not_called()
+
+
+def test_encrypted_extra_hints_ignores_query_params(
+    mocker: MockerFixture,
+    session: Session,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    The hint length comes only from the server config, never from the request,
+    and the audit row records the database id without the request parameters.
+    """
+    add_druid_database(session, json.dumps({"connect_args": {"jwt": JWT_TOKEN}}))
+    mocker.patch("sqlalchemy.engine.URL.get_driver_name", return_value="rest")
+    mocker.patch.dict(current_app.config, {"ENCRYPTED_EXTRA_HINT_CHARS": 5})
+    event_log = mocker.patch("superset.utils.log.DBEventLogger.log")
+
+    response = client.get(
+        "/api/v1/database/1/encrypted_extra_hints/",
+        query_string={"length": "500", "path": "$.connect_args.jwt"},
+    )
+
+    assert response.status_code == 200
+    assert response.json == {
+        "result": [
+            {
+                "path": "$.connect_args.jwt",
+                "label": "JWT Token",
+                "suffix": "abcde",
+                "expires_at": None,
+                "expired": None,
+            }
+        ]
+    }
+    assert JWT_TOKEN.encode() not in response.data
+    assert event_log.call_args.kwargs["records"] == [
+        {
+            "path": "/api/v1/database/1/encrypted_extra_hints/",
+            "url_rule": "/api/v1/database/<int:pk>/encrypted_extra_hints/",
+            "object_ref": "DatabaseRestApi.encrypted_extra_hints",
+            "pk": 1,
+            "database_id": 1,
+        }
+    ]
+    assert event_log.call_args.kwargs["curated_payload"] == {}
+    assert event_log.call_args.kwargs["database_id"] == 1
+
+
+def test_encrypted_extra_hints_accepts_string_config(
+    mocker: MockerFixture,
+    session: Session,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    A length configured as a string, as from an environment variable, still works.
+    """
+    add_druid_database(session, json.dumps({"connect_args": {"jwt": JWT_TOKEN}}))
+    mocker.patch("sqlalchemy.engine.URL.get_driver_name", return_value="rest")
+    mocker.patch.dict(current_app.config, {"ENCRYPTED_EXTRA_HINT_CHARS": "5"})
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+
+    response = client.get("/api/v1/database/1/encrypted_extra_hints/")
+
+    assert response.status_code == 200
+    assert response.json["result"][0]["suffix"] == "abcde"
 
 
 @pytest.mark.parametrize("full_payload", [False, True])
@@ -626,6 +1071,7 @@ def test_import(
         return_value=contents,
     )
     command = mocker.patch("superset.databases.api.ImportDatabasesCommand")
+    command.return_value.warnings = []
 
     form_data = {"formData": (BytesIO(b"test"), "test.zip")}
     client.post(
@@ -638,6 +1084,7 @@ def test_import(
         contents,
         passwords=None,
         overwrite=False,
+        ignore_unknown_fields=False,
         ssh_tunnel_passwords=None,
         ssh_tunnel_private_keys=None,
         ssh_tunnel_priv_key_passwords=None,
@@ -707,6 +1154,7 @@ def test_import_with_encrypted_extra_secrets(
         contents,
         passwords=None,
         overwrite=False,
+        ignore_unknown_fields=False,
         ssh_tunnel_passwords=None,
         ssh_tunnel_private_keys=None,
         ssh_tunnel_priv_key_passwords=None,
@@ -744,6 +1192,7 @@ def test_import_invalid_json_form_field(
         return_value={"metadata.yaml": "version: 1.0.0\n"},
     )
     command = mocker.patch("superset.databases.api.ImportDatabasesCommand")
+    command.return_value.warnings = []
 
     form_data = {"formData": (BytesIO(b"test"), "test.zip"), field: value}
     response = client.post(
@@ -2312,6 +2761,180 @@ def test_table_metadata_happy_path(
     )
 
 
+def test_table_metadata_passes_schema_to_partition_lookup(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    The `table_metadata` endpoint hands the requested schema to the ODPS
+    partition lookup, so tables outside the default schema are found.
+    """
+    database = mocker.MagicMock()
+    database.db_engine_spec.get_table_metadata.return_value = {"hello": "world"}
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+    is_partitioned = mocker.patch(
+        "superset.databases.api.DatabaseDAO.is_odps_partitioned_table",
+        return_value=(True, ["pt"]),
+    )
+
+    response = client.get("/api/v1/database/1/table_metadata/?name=t&schema=s")
+    assert response.status_code == 200
+    is_partitioned.assert_called_once_with(database, "t", "s")
+    database.db_engine_spec.get_table_metadata.assert_called_with(
+        database,
+        Table("t", "s"),
+        Partition(True, ("pt",)),
+    )
+
+    is_partitioned.reset_mock()
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 200
+    is_partitioned.assert_called_once_with(database, "t", None)
+
+
+def test_table_metadata_shillelagh_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Test the `table_metadata` endpoint returns 422, not 500, when a
+    shillelagh-backed table (Google Sheets, CSV, etc.) raises its own
+    DB-API error, e.g. no adapter matches the requested table name.
+    """
+    from shillelagh.exceptions import Error as ShillelaghError
+
+    database = mocker.MagicMock()
+    database.backend = "postgresql"
+    database.db_engine_spec.get_table_metadata.side_effect = ShillelaghError(
+        'Unsupported table: "Jordee Golf"'
+    )
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 422
+
+
+def test_table_metadata_missing_table(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Test the `table_metadata` endpoint returns 404, the same response as a table
+    the caller cannot access, when the table does not exist.
+    """
+    from sqlalchemy.exc import NoSuchTableError
+
+    database = mocker.MagicMock()
+    database.backend = "postgresql"
+    database.db_engine_spec.get_table_metadata.side_effect = NoSuchTableError("t")
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 404
+    assert response.json == {
+        "errors": [
+            {
+                "message": "No such table",
+                "error_type": "TABLE_NOT_FOUND_ERROR",
+                "level": "error",
+                "extra": None,
+            }
+        ]
+    }
+
+
+def test_table_metadata_reflection_error_sanitized_for_guest(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Test the `table_metadata` endpoint redacts the engine error from the 422 for
+    an embedded guest, while other callers keep the raw message.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    raw_error = "column pg_index.indnullsnotdistinct does not exist [SQL: SELECT 1]"
+    database = mocker.MagicMock()
+    database.backend = "postgresql"
+    database.db_engine_spec.get_table_metadata.side_effect = OperationalError(
+        "SELECT 1", {}, Exception(raw_error)
+    )
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+    is_guest_user = mocker.patch("superset.security_manager.is_guest_user")
+
+    is_guest_user.return_value = True
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 422
+    assert response.json == {"message": str(GENERIC_ERROR_MESSAGE)}
+
+    is_guest_user.return_value = False
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 422
+    assert "[SQL: SELECT 1]" in response.json["message"]
+
+
+def test_table_metadata_connection_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    An ``OperationalError`` that is a genuine connection failure must surface
+    as a curated 422, not an unhandled 500.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    database = mocker.MagicMock()
+    database.backend = "postgresql"
+    database.db_engine_spec.get_table_metadata.side_effect = OperationalError(
+        "connection failed",
+        None,
+        Exception("could not connect to server: Connection refused"),
+    )
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 422
+    assert "Unable to connect to the database" in response.json["message"]
+
+
+def test_table_metadata_query_level_operational_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    An ``OperationalError`` that is a query-level failure (not a connection
+    failure) must not get the curated connection message; it falls through to
+    the reflection-failure response.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    database = mocker.MagicMock()
+    database.backend = "sqlite"
+    database.db_engine_spec.get_table_metadata.side_effect = OperationalError(
+        "select", None, Exception("no such column: foo")
+    )
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 422
+    assert "Unable to connect to the database" not in response.json["message"]
+    assert "no such column" in response.json["message"]
+
+
 def test_table_metadata_no_table(
     mocker: MockerFixture,
     client: Any,
@@ -2478,6 +3101,34 @@ def test_table_extra_metadata_happy_path(
     )
 
 
+def test_table_extra_metadata_database_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Test the `table_extra_metadata` endpoint when the database itself fails.
+
+    Errors raised by the customer's database should result in a 422 and not be
+    logged as unhandled exceptions.
+    """
+    database = mocker.MagicMock()
+    database.db_engine_spec.get_extra_table_metadata.side_effect = OperationalError(
+        "SELECT 1", {}, Exception("too many errors talking to a worker node")
+    )
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+    logger = mocker.patch("superset.databases.api.logger")
+
+    response = client.get("/api/v1/database/1/table_metadata/extra/?name=t")
+
+    assert response.status_code == 422
+    assert "too many errors talking to a worker node" in response.json["message"]
+    logger.warning.assert_called_once()
+    logger.exception.assert_not_called()
+    logger.error.assert_not_called()
+
+
 def test_table_extra_metadata_no_table(
     mocker: MockerFixture,
     client: Any,
@@ -2641,6 +3292,57 @@ def test_catalogs(
     )
 
 
+def test_catalogs_unexpected_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Test the `catalogs` endpoint returns a SIP-40 422 for unexpected errors.
+    """
+    database = mocker.MagicMock()
+    database.get_all_catalog_names.side_effect = ValueError("driver exploded")
+    database.db_engine_spec.extract_errors.return_value = [
+        SupersetError(
+            message="driver exploded",
+            error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+            level=ErrorLevel.ERROR,
+        )
+    ]
+    DatabaseDAO = mocker.patch("superset.databases.api.DatabaseDAO")  # noqa: N806
+    DatabaseDAO.find_by_id.return_value = database
+    mocker.patch("superset.databases.api.security_manager", new=mocker.MagicMock())
+
+    response = client.get("/api/v1/database/1/catalogs/")
+    assert response.status_code == 422
+    assert response.json["errors"][0]["message"] == "driver exploded"
+    database.db_engine_spec.extract_errors.assert_called_once()
+
+
+def test_catalogs_ssh_tunnel_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Test the `catalogs` endpoint leaves SSH tunnel errors to the app handler (400).
+    """
+    database = mocker.MagicMock()
+    database.get_all_catalog_names.side_effect = sshtunnel.BaseSSHTunnelForwarderError(
+        "Could not establish session to SSH gateway"
+    )
+    DatabaseDAO = mocker.patch("superset.databases.api.DatabaseDAO")  # noqa: N806
+    DatabaseDAO.find_by_id.return_value = database
+    mocker.patch("superset.databases.api.security_manager", new=mocker.MagicMock())
+
+    response = client.get("/api/v1/database/1/catalogs/")
+    assert response.status_code == 400
+    assert (
+        response.json["errors"][0]["error_type"]
+        == SupersetErrorType.CONNECTION_HOST_DOWN_ERROR.value
+    )
+
+
 def test_catalogs_with_oauth2(
     mocker: MockerFixture,
     client: Any,
@@ -2781,6 +3483,61 @@ def test_schemas_with_oauth2(
             }
         ]
     }
+
+
+def test_schemas_unexpected_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Test the `schemas` endpoint returns a SIP-40 422 for unexpected errors.
+    """
+    from superset.databases.api import DatabaseRestApi
+
+    database = mocker.MagicMock()
+    database.get_all_schema_names.side_effect = ValueError("driver exploded")
+    database.db_engine_spec.extract_errors.return_value = [
+        SupersetError(
+            message="driver exploded",
+            error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+            level=ErrorLevel.ERROR,
+        )
+    ]
+    datamodel = mocker.patch.object(DatabaseRestApi, "datamodel")
+    datamodel.get.return_value = database
+    mocker.patch("superset.databases.api.security_manager", new=mocker.MagicMock())
+
+    response = client.get("/api/v1/database/1/schemas/")
+    assert response.status_code == 422
+    assert response.json["errors"][0]["message"] == "driver exploded"
+    database.db_engine_spec.extract_errors.assert_called_once()
+
+
+def test_schemas_ssh_tunnel_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Test the `schemas` endpoint leaves SSH tunnel errors to the app handler (400).
+    """
+    from superset.databases.api import DatabaseRestApi
+
+    database = mocker.MagicMock()
+    database.get_all_schema_names.side_effect = sshtunnel.BaseSSHTunnelForwarderError(
+        "Could not establish session to SSH gateway"
+    )
+    datamodel = mocker.patch.object(DatabaseRestApi, "datamodel")
+    datamodel.get.return_value = database
+    mocker.patch("superset.databases.api.security_manager", new=mocker.MagicMock())
+
+    response = client.get("/api/v1/database/1/schemas/")
+    assert response.status_code == 400
+    assert (
+        response.json["errors"][0]["error_type"]
+        == SupersetErrorType.CONNECTION_HOST_DOWN_ERROR.value
+    )
 
 
 def test_export_includes_configuration_method(
@@ -2930,6 +3687,49 @@ def test_import_includes_configuration_method(
         f"'configuration_method' not found in database list response: {db_obj_api}"
     )
     assert db_obj_api["configuration_method"] == "dynamic_form"
+
+
+@pytest.mark.parametrize(
+    "drivers,expect_parameters",
+    [
+        # every pydruid dialect (`druid`, `druid+http`, `druid+https`) reports "rest"
+        ({"rest"}, True),
+        ({"other"}, False),
+    ],
+)
+def test_available_druid_dynamic_form(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    drivers: set[str],
+    expect_parameters: bool,
+) -> None:
+    """
+    Druid is offered with the dynamic connection form when pydruid's "rest"
+    driver is detected, and falls back to the SQLAlchemy URI box otherwise.
+    """
+    from superset.db_engine_specs.druid import DruidEngineSpec
+
+    mocker.patch(
+        "superset.databases.api.get_available_engine_specs",
+        return_value={DruidEngineSpec: drivers},
+    )
+
+    response = client.get("/api/v1/database/available/")
+    assert response.status_code == 200
+
+    (druid,) = response.json["databases"]
+    assert druid["engine"] == "druid"
+    assert druid["default_driver"] == "rest"
+    assert druid["available_drivers"] == sorted(drivers)
+    assert ("parameters" in druid) is expect_parameters
+    if expect_parameters:
+        assert set(druid["parameters"]["required"]) == {"host", "port"}
+        assert "database" not in druid["parameters"]["properties"]
+        assert (
+            druid["sqlalchemy_uri_placeholder"]
+            == "druid://user:password@host:port/druid/v2/sql/"
+        )
 
 
 def test_related_objects_includes_datasets(
@@ -3161,6 +3961,235 @@ def test_a_removed_embedded_credential_round_trips_through_the_dialog(
     assert json.loads(stored.encrypted_extra) == removed
 
 
+_EMBEDDED_CLIENT = {
+    "id": "client",
+    "secret": "secret",
+    "scope": "refresh_token",
+    "authorization_request_uri": "https://oauth.example/authorize",
+    "token_request_uri": "https://oauth.example/token",
+}
+_EMBEDDED_CREDENTIALS = {"username": "embedded_svc", "password": "embedded_pw"}
+
+
+def _stored_embedded_connection(
+    mocker: MockerFixture,
+    session: Session,
+    encrypted_extra: dict[str, Any],
+    *,
+    impersonate_user: bool = True,
+) -> int:
+    """Store a connection on an engine that opted into the embedded fallback."""
+    from superset.databases.api import DatabaseRestApi
+    from superset.models.core import Database
+
+    mocker.patch.object(DatabaseRestApi.datamodel, "_session", session)
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    mocker.patch.object(SqliteEngineSpec, "supports_embedded_credential_fallback", True)
+    mocker.patch.object(Database, "get_default_catalog", return_value=None)
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+    mocker.patch("superset.commands.database.update.SyncPermissionsCommand.run")
+    mocker.patch("superset.commands.database.update.get_username", return_value="admin")
+    database = Database(
+        database_name="test_db",
+        sqlalchemy_uri="sqlite://",
+        impersonate_user=impersonate_user,
+        encrypted_extra=json.dumps(encrypted_extra),
+    )
+    session.add(database)
+    session.commit()
+    return database.id
+
+
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_turning_impersonation_off_is_refused_while_a_credential_is_stored(
+    mocker: MockerFixture,
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+) -> None:
+    """
+    ``{"impersonate_user": false}`` alone used to be accepted, leaving
+    the credential stored while every embedded viewer ran as the base account.
+    """
+    from superset.models.core import Database
+
+    stored_extra = {
+        "oauth2_client_info": _EMBEDDED_CLIENT,
+        "embedded_credentials": _EMBEDDED_CREDENTIALS,
+    }
+    database_id = _stored_embedded_connection(mocker, session, stored_extra)
+
+    response = client.put(
+        f"/api/v1/database/{database_id}", json={"impersonate_user": False}
+    )
+
+    assert response.status_code == 400
+    assert "Clear the embedded credentials" in str(response.json)
+    session.expire_all()
+    stored = session.get(Database, database_id)
+    assert stored is not None
+    assert stored.impersonate_user is True
+    assert json.loads(stored.encrypted_extra) == stored_extra
+
+
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_turning_impersonation_off_while_clearing_the_credential_is_allowed(
+    mocker: MockerFixture,
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+) -> None:
+    from superset.models.core import Database
+
+    database_id = _stored_embedded_connection(
+        mocker,
+        session,
+        {
+            "oauth2_client_info": _EMBEDDED_CLIENT,
+            "embedded_credentials": _EMBEDDED_CREDENTIALS,
+        },
+    )
+
+    response = client.put(
+        f"/api/v1/database/{database_id}",
+        json={
+            "impersonate_user": False,
+            "masked_encrypted_extra": json.dumps(
+                {"oauth2_client_info": _EMBEDDED_CLIENT}
+            ),
+        },
+    )
+
+    assert response.status_code == 200, response.json
+    session.expire_all()
+    stored = session.get(Database, database_id)
+    assert stored is not None
+    assert stored.impersonate_user is False
+    assert "embedded_credentials" not in json.loads(stored.encrypted_extra)
+
+
+def _fallback_off(mocker: MockerFixture) -> None:
+    mocker.patch(
+        "superset.extensions.feature_flag_manager.get_feature_flags",
+        return_value={"EMBEDDED_CREDENTIAL_FALLBACK": False, "EMBEDDED_SUPERSET": True},
+    )
+
+
+def test_a_credential_is_refused_while_the_fallback_is_off(
+    mocker: MockerFixture,
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+) -> None:
+    """
+    With the fallback off, a credential PUT on a non-impersonating
+    connection used to be stored unchecked and go live when the flag came on.
+    """
+    from superset.models.core import Database
+
+    _fallback_off(mocker)
+    database_id = _stored_embedded_connection(
+        mocker, session, {}, impersonate_user=False
+    )
+
+    response = client.put(
+        f"/api/v1/database/{database_id}",
+        json={
+            "masked_encrypted_extra": json.dumps(
+                {"embedded_credentials": {"username": "EMBED_VIEWER"}}
+            )
+        },
+    )
+
+    assert response.status_code == 400
+    assert "can't be added or changed" in str(response.json)
+    session.expire_all()
+    stored = session.get(Database, database_id)
+    assert stored is not None
+    assert json.loads(stored.encrypted_extra) == {}
+
+
+@pytest.mark.parametrize("rename", [False, True])
+def test_a_stored_credential_round_trips_while_the_fallback_is_off(
+    mocker: MockerFixture,
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+    rename: bool,
+) -> None:
+    """
+    OEF-REG-07: re-saving what the dialog loaded, with its masked secrets, is not
+    a change, and the stored credential survives for when the flag returns.
+    """
+    from superset.constants import PASSWORD_MASK
+    from superset.models.core import Database
+
+    _fallback_off(mocker)
+    # The Snowflake override lists specific paths; the base default masks `$.*`.
+    mocker.patch.object(SqliteEngineSpec, "encrypted_extra_sensitive_fields", set())
+    stored_extra = {
+        "oauth2_client_info": _EMBEDDED_CLIENT,
+        "embedded_credentials": _EMBEDDED_CREDENTIALS,
+    }
+    database_id = _stored_embedded_connection(mocker, session, stored_extra)
+
+    loaded = client.get(f"/api/v1/database/{database_id}/connection").json["result"]
+    masked = json.loads(loaded["masked_encrypted_extra"])
+    assert masked["embedded_credentials"]["password"] == PASSWORD_MASK
+    payload = {"masked_encrypted_extra": loaded["masked_encrypted_extra"]}
+    if rename:
+        payload["database_name"] = "renamed"
+
+    response = client.put(f"/api/v1/database/{database_id}", json=payload)
+
+    assert response.status_code == 200, response.json
+    session.expire_all()
+    stored = session.get(Database, database_id)
+    assert stored is not None
+    assert json.loads(stored.encrypted_extra) == stored_extra
+
+
+@with_feature_flags(EMBEDDED_CREDENTIAL_FALLBACK=True, EMBEDDED_SUPERSET=True)
+def test_a_credential_is_refused_on_a_blank_oauth2_client(
+    mocker: MockerFixture,
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+) -> None:
+    """
+    A client block with an empty id and secret used to pass the
+    save check, and guests were then served through the fallback account.
+    """
+    from flask import current_app
+
+    from superset.models.core import Database
+
+    mocker.patch.dict(current_app.config, {"DATABASE_OAUTH2_CLIENTS": {}})
+    blank_client = {**_EMBEDDED_CLIENT, "id": "", "secret": ""}
+    database_id = _stored_embedded_connection(
+        mocker, session, {"oauth2_client_info": blank_client}
+    )
+
+    response = client.put(
+        f"/api/v1/database/{database_id}",
+        json={
+            "masked_encrypted_extra": json.dumps(
+                {
+                    "oauth2_client_info": blank_client,
+                    "embedded_credentials": _EMBEDDED_CREDENTIALS,
+                }
+            )
+        },
+    )
+
+    assert response.status_code == 400
+    assert "Configure OAuth2 client information" in str(response.json)
+    session.expire_all()
+    stored = session.get(Database, database_id)
+    assert stored is not None
+    assert json.loads(stored.encrypted_extra) == {"oauth2_client_info": blank_client}
+
+
 OAUTH2_ONLY_SNOWFLAKE_URI = "snowflake://account/TEST_DB?warehouse=WAREHOUSE_1"
 OAUTH2_ONLY_CLIENT_INFO = {
     "id": "client-id",
@@ -3381,3 +4410,638 @@ def test_available_keeps_azure_synapse_on_uri_form(
     databases = {db["name"]: db for db in response.json["databases"]}
     assert "parameters" not in databases["Azure Synapse"]
     assert ("parameters" in databases["Microsoft SQL Server"]) is ("pymssql" in drivers)
+
+
+def test_available_includes_sensitive_field_labels(
+    mocker: MockerFixture,
+    client: FlaskClient,
+    full_api_access: None,
+) -> None:
+    """The engine information lists the stored-secret fields of each engine."""
+    from superset.db_engine_specs.druid import DruidEngineSpec
+
+    mocker.patch(
+        "superset.databases.api.get_available_engine_specs",
+        return_value={DruidEngineSpec: {"pydruid"}},
+    )
+    response = client.get("/api/v1/database/available/")
+    assert response.status_code == 200
+    information = response.json["databases"][0]["engine_information"]
+    assert information["encrypted_extra_sensitive_fields"] == {
+        "$.connect_args.jwt": "JWT Token",
+        "$.connect_args.password": "Password",
+        "$.embedded_credentials.password": "Embedded guest password",
+        "$.embedded_credentials.privatekey_body": "Embedded guest private key (PEM)",
+        "$.embedded_credentials.privatekey_pass": (
+            "Embedded guest private key passphrase"
+        ),
+        "$.oauth2_client_info.secret": "OAuth2 client secret",
+    }
+
+
+@freeze_time("2026-11-05T12:00:00Z")
+def test_connection_lists_stored_secret_expirations(
+    mocker: MockerFixture,
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+) -> None:
+    """
+    The connection endpoint says when each stored JWT expires; the plain GET, the
+    list and `available` carry no expirations. The expiry is years past any row
+    timestamp, and the checks are on keys, so they hold whatever the clock says.
+    """
+    from superset.db_engine_specs.druid import DruidEngineSpec
+
+    exp = int(datetime.fromisoformat("2031-06-15T12:00:00+00:00").timestamp())
+    token = jwt_with_claims({"sub": "service-account", "exp": exp})
+    add_druid_database(
+        session,
+        json.dumps({"connect_args": {"jwt": token, "password": "hunter2"}}),
+    )
+    mocker.patch("sqlalchemy.engine.URL.get_driver_name", return_value="rest")
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+    mocker.patch(
+        "superset.databases.api.get_available_engine_specs",
+        return_value={DruidEngineSpec: {"pydruid"}},
+    )
+
+    response = client.get("/api/v1/database/1/connection")
+    assert response.status_code == 200
+    information = response.json["result"]["engine_information"]
+    assert information["encrypted_extra_expirations"] == {
+        "$.connect_args.jwt": {
+            "expires_at": "2031-06-15T12:00:00+00:00",
+            "expired": False,
+        },
+    }
+    assert token.encode() not in response.data
+    assert b"service-account" not in response.data
+
+    response = client.get("/api/v1/database/1")
+    assert response.status_code == 200
+    assert (
+        "encrypted_extra_expirations"
+        not in (response.json["result"]["engine_information"])
+    )
+
+    response = client.get("/api/v1/database/")
+    assert response.status_code == 200
+    assert (
+        "encrypted_extra_expirations"
+        not in (response.json["result"][0]["engine_information"])
+    )
+
+    response = client.get("/api/v1/database/available/")
+    assert response.status_code == 200
+    assert (
+        "encrypted_extra_expirations"
+        not in (response.json["databases"][0]["engine_information"])
+    )
+
+
+def test_connection_lists_expirations_with_hints_disabled(
+    mocker: MockerFixture,
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+) -> None:
+    """
+    The expiry warning does not depend on `ENCRYPTED_EXTRA_HINT_CHARS`: with hints
+    off, the connection endpoint still says when the stored JWT expires.
+    """
+    exp = int(datetime.fromisoformat("2031-06-15T12:00:00+00:00").timestamp())
+    token = jwt_with_claims({"sub": "service-account", "exp": exp})
+    add_druid_database(session, json.dumps({"connect_args": {"jwt": token}}))
+    mocker.patch("sqlalchemy.engine.URL.get_driver_name", return_value="rest")
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+    mocker.patch.dict(current_app.config, {"ENCRYPTED_EXTRA_HINT_CHARS": 0})
+
+    response = client.get("/api/v1/database/1/connection")
+
+    assert response.status_code == 200
+    assert response.json["result"]["engine_information"][
+        "encrypted_extra_expirations"
+    ] == {
+        "$.connect_args.jwt": {
+            "expires_at": "2031-06-15T12:00:00+00:00",
+            "expired": False,
+        },
+    }
+
+
+def test_connection_lists_stored_sensitive_fields(
+    mocker: MockerFixture,
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+) -> None:
+    """
+    The connection endpoint lists the sensitive fields stored for the database,
+    while the plain GET and the list keep the engine's declared patterns.
+    """
+    from superset.databases.api import DatabaseRestApi
+    from superset.models.core import Database
+
+    DatabaseRestApi.datamodel._session = session
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    db.session.add(
+        Database(
+            database_name="my_database",
+            sqlalchemy_uri="sqlite://",
+            encrypted_extra=json.dumps(
+                {
+                    "api_key": "x",
+                    "connect_args": {"timeout": 5},
+                    "oauth2_client_info": {"secret": "s"},
+                }
+            ),
+        )
+    )
+    db.session.commit()
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+
+    declared = {
+        "$.*": "Encrypted Extra",
+        "$.embedded_credentials.password": "Embedded guest password",
+        "$.embedded_credentials.privatekey_body": "Embedded guest private key (PEM)",
+        "$.embedded_credentials.privatekey_pass": (
+            "Embedded guest private key passphrase"
+        ),
+        "$.oauth2_client_info.secret": "OAuth2 client secret",
+    }
+
+    response = client.get("/api/v1/database/1/connection")
+    assert response.status_code == 200
+    information = response.json["result"]["engine_information"]
+    assert information["encrypted_extra_sensitive_fields"] == {
+        "$.api_key": "api_key",
+        "$.oauth2_client_info.secret": "OAuth2 client secret",
+    }
+
+    response = client.get("/api/v1/database/1")
+    assert response.status_code == 200
+    fields = response.json["result"]["engine_information"][
+        "encrypted_extra_sensitive_fields"
+    ]
+    assert fields == declared
+    assert "$.api_key" not in fields
+
+    response = client.get("/api/v1/database/")
+    assert response.status_code == 200
+    fields = response.json["result"][0]["engine_information"][
+        "encrypted_extra_sensitive_fields"
+    ]
+    assert fields == declared
+
+
+def test_connection_parses_encrypted_extra_once(
+    mocker: MockerFixture,
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+) -> None:
+    """
+    The connection endpoint reads the sensitive fields and their expirations from
+    one parse of the stored `encrypted_extra`.
+    """
+    from superset.db_engine_specs.druid import DruidEngineSpec
+
+    add_druid_database(
+        session,
+        json.dumps({"connect_args": {"jwt": jwt_with_claims({"exp": 1})}}),
+    )
+    mocker.patch("sqlalchemy.engine.URL.get_driver_name", return_value="rest")
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+    mocker.patch(
+        "superset.databases.api.get_available_engine_specs",
+        return_value={DruidEngineSpec: {"pydruid"}},
+    )
+    paths = mocker.spy(json, "get_sensitive_field_paths")
+    expirations = mocker.spy(json, "get_sensitive_field_expirations")
+
+    response = client.get("/api/v1/database/1/connection")
+
+    assert response.status_code == 200
+    paths.assert_called_once()
+    expirations.assert_called_once()
+    assert paths.call_args.args[0] is expirations.call_args.args[0]
+
+
+def test_event_log_never_records_a_secret_typed_into_a_database_update(
+    mocker: MockerFixture,
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+) -> None:
+    """
+    The Action Log keeps the request payload, so it must not keep the secrets in it.
+
+    Modelled on the route-level test in apache/superset#45353 (Hugh A Miles II).
+    """
+    from superset.databases.api import DatabaseRestApi
+    from superset.models.core import Database
+
+    canary = "CANARY-put-secret-4c1d"
+    mocker.patch.object(DatabaseRestApi.datamodel, "_session", session)
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    event_log = mocker.patch("superset.utils.log.DBEventLogger.log")
+    mocker.patch("superset.commands.database.update.SyncPermissionsCommand.run")
+    mocker.patch("superset.commands.database.update.get_username", return_value="admin")
+    mocker.patch.object(Database, "get_default_catalog", return_value=None)
+    database = Database(
+        database_name="test_database", sqlalchemy_uri="sqlite://", encrypted_extra="{}"
+    )
+    session.add(database)
+    session.commit()
+
+    response = client.put(
+        f"/api/v1/database/{database.id}",
+        json={
+            "masked_encrypted_extra": json.dumps(
+                {"oauth2_client_info": {"id": "client", "secret": canary}}
+            )
+        },
+    )
+
+    assert response.status_code == 200, response.json
+    assert event_log.called
+    assert canary not in str(event_log.call_args_list)
+
+
+@pytest.mark.parametrize("path", ["test_connection/", "validate_parameters/"])
+def test_event_log_never_records_secrets_from_connection_test_and_validation(
+    mocker: MockerFixture,
+    client: FlaskClient,
+    full_api_access: None,
+    path: str,
+) -> None:
+    """The routes that take a connection form do not log what was typed into it."""
+    canaries = {
+        "password": "CANARY-route-pw-1a2b",
+        "key": "CANARY-route-key-3c4d",
+        "key_password": "CANARY-route-keypw-5e6f",
+    }
+    event_log = mocker.patch("superset.utils.log.DBEventLogger.log")
+    mocker.patch("superset.databases.api.TestConnectionDatabaseCommand")
+    mocker.patch("superset.databases.api.ValidateDatabaseParametersCommand")
+
+    response = client.post(
+        f"/api/v1/database/{path}",
+        json={
+            "database_name": "invented-db",
+            "engine": "postgresql",
+            "configuration_method": "dynamic_form",
+            "sqlalchemy_uri": f"postgresql://someuser:{canaries['password']}@db.invalid/app",
+            "parameters": {
+                "username": "invented-user",
+                "password": canaries["password"],
+                "host": "db.invalid",
+                "port": 5432,
+                "database": "app",
+            },
+            "ssh_tunnel": {
+                "password": canaries["password"],
+                "private_key": canaries["key"],
+                "private_key_password": canaries["key_password"],
+            },
+        },
+    )
+
+    assert response.status_code == 200, response.json
+    assert event_log.called
+    logged = str(event_log.call_args_list)
+    leaked = [canary for canary in canaries.values() if canary in logged]
+    assert not leaked, leaked
+    assert "invented-db" in logged
+    assert "postgresql" in logged
+
+
+def test_event_log_never_records_import_form_secrets(
+    mocker: MockerFixture,
+    client: FlaskClient,
+    full_api_access: None,
+) -> None:
+    """The import route logs none of the secrets typed into its form fields."""
+    canaries = {
+        "passwords": "CANARY-import-pw-1a",
+        "ssh_tunnel_passwords": "CANARY-import-sshpw-2b",
+        "ssh_tunnel_private_keys": "CANARY-import-sshkey-3c",
+        "ssh_tunnel_private_key_passwords": "CANARY-import-sshkeypw-4d",
+        "encrypted_extra_secrets": "CANARY-import-extra-5e",
+    }
+    event_log = mocker.patch("superset.utils.log.DBEventLogger.log")
+    mocker.patch("superset.databases.api.is_zipfile", return_value=True)
+    mocker.patch("superset.databases.api.open_import_bundle")
+    mocker.patch(
+        "superset.databases.api.get_contents_from_bundle",
+        return_value={
+            "metadata.yaml": yaml.safe_dump(
+                {
+                    "version": "1.0.0",
+                    "type": "Database",
+                    "timestamp": "2021-01-01T00:00:00Z",
+                }
+            )
+        },
+    )
+    command = mocker.patch("superset.databases.api.ImportDatabasesCommand")
+    command.return_value.warnings = []
+
+    response = client.post(
+        "/api/v1/database/import/",
+        data={
+            "formData": (BytesIO(b"test"), "test.zip"),
+            **{
+                name: json.dumps({"databases/invented.yaml": canary})
+                for name, canary in canaries.items()
+            },
+        },
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 200, response.json
+    assert event_log.called
+    logged = str(event_log.call_args_list)
+    leaked = [canary for canary in canaries.values() if canary in logged]
+    assert not leaked, leaked
+
+
+@pytest.mark.parametrize(
+    "endpoint, method",
+    [("schemas", "get_all_schema_names"), ("catalogs", "get_all_catalog_names")],
+)
+def test_schemas_and_catalogs_dbapi_programming_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    endpoint: str,
+    method: str,
+) -> None:
+    """
+    A `ProgrammingError` raised while connecting (e.g. dialect initialization
+    against a Postgres-compatible engine) is reported like other connection errors.
+    """
+    from sqlalchemy.exc import ProgrammingError
+
+    from superset.databases.api import DatabaseRestApi
+    from superset.databases.error_provenance import _DATABASE_ENGINE_ERROR_MARKER
+
+    error = ProgrammingError(
+        "show standard_conforming_strings", {}, Exception("unrecognized parameter")
+    )
+    setattr(error, _DATABASE_ENGINE_ERROR_MARKER, True)  # noqa: B010
+    database = mocker.MagicMock()
+    getattr(database, method).side_effect = error
+    DatabaseDAO = mocker.patch("superset.databases.api.DatabaseDAO")  # noqa: N806
+    DatabaseDAO.find_by_id.return_value = database
+    mocker.patch.object(DatabaseRestApi, "datamodel").get.return_value = database
+
+    response = client.get(f"/api/v1/database/1/{endpoint}/")
+
+    assert response.status_code == 422
+    assert response.json == {"message": "There was an error connecting to the database"}
+
+
+@pytest.mark.parametrize(
+    "endpoint, method",
+    [("schemas", "get_all_schema_names"), ("catalogs", "get_all_catalog_names")],
+)
+def test_schemas_and_catalogs_unmarked_dbapi_error_not_masked(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    endpoint: str,
+    method: str,
+) -> None:
+    """
+    A DBAPIError not marked as coming from a Database engine (e.g. a Superset
+    metadata-DB failure) is not reported as a customer connection error.
+    """
+    from sqlalchemy.exc import ProgrammingError
+
+    from superset.databases.api import DatabaseRestApi
+
+    database = mocker.MagicMock()
+    getattr(database, method).side_effect = ProgrammingError(
+        "select 1", {}, Exception("metadata failure")
+    )
+    DatabaseDAO = mocker.patch("superset.databases.api.DatabaseDAO")  # noqa: N806
+    DatabaseDAO.find_by_id.return_value = database
+    mocker.patch.object(DatabaseRestApi, "datamodel").get.return_value = database
+
+    response = client.get(f"/api/v1/database/1/{endpoint}/")
+
+    assert response.status_code == 500
+    assert "error connecting to the database" not in response.get_data(as_text=True)
+
+
+def test_schemas_dialect_initialize_error_is_marked(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    A real failure in `dialect.initialize()` on first connect (no pre-set marker)
+    is marked by the engine's `handle_error` listener and returns the 422.
+    """
+    from sqlalchemy.dialects.sqlite.pysqlite import SQLiteDialect_pysqlite
+
+    from superset.databases.api import DatabaseRestApi
+    from superset.models.core import Database
+
+    initialize = SQLiteDialect_pysqlite.initialize
+
+    def failing_initialize(self: Any, connection: Any) -> None:
+        initialize(self, connection)
+        connection.exec_driver_sql("SHOW standard_conforming_strings")
+
+    mocker.patch.object(SQLiteDialect_pysqlite, "initialize", failing_initialize)
+    database = Database(id=1, database_name="db", sqlalchemy_uri="sqlite://")
+    mocker.patch.object(DatabaseRestApi, "datamodel").get.return_value = database
+
+    response = client.get("/api/v1/database/1/schemas/")
+
+    assert response.status_code == 422
+    assert response.json == {"message": "There was an error connecting to the database"}
+
+
+def test_table_metadata_driver_error_is_422_but_unexpected_error_propagates(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    A DB-API driver ``Error`` raised straight out of reflection is a 422, while
+    an unrelated exception is not swallowed.
+    """
+
+    class DriverError(Exception):
+        pass
+
+    database = mocker.MagicMock()
+    database.backend = "postgresql"
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+    mocker.patch(
+        "superset.databases.api._reflection_errors",
+        return_value=(DriverError,),
+    )
+
+    database.db_engine_spec.get_table_metadata.side_effect = DriverError("no access")
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 422
+
+    database.db_engine_spec.get_table_metadata.side_effect = KeyError("bug")
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 500
+
+
+def test_reflection_errors_includes_driver_error(mocker: MockerFixture) -> None:
+    """The driver's DB-API ``Error`` is resolved from the database's dialect."""
+    from shillelagh.exceptions import Error as ShillelaghError
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from superset.databases.api import _reflection_errors
+
+    class DriverError(Exception):
+        pass
+
+    dialect_cls = mocker.MagicMock()
+    dialect_cls.import_dbapi.return_value = mocker.MagicMock(Error=DriverError)
+    mocker.patch(
+        "superset.databases.api.make_url_safe"
+    ).return_value.get_dialect.return_value = dialect_cls
+
+    assert _reflection_errors(mocker.MagicMock()) == (
+        SQLAlchemyError,
+        ShillelaghError,
+        DriverError,
+    )
+
+    dialect_cls.import_dbapi.side_effect = ImportError
+    assert _reflection_errors(mocker.MagicMock()) == (SQLAlchemyError, ShillelaghError)
+
+
+@pytest.mark.parametrize(
+    "render_error, status_code",
+    [
+        pytest.param(
+            "dataset_not_found",
+            404,
+            id="dataset-macro-not-found-keeps-404",
+        ),
+        pytest.param(
+            "operational_error",
+            500,
+            id="database-error-during-check-is-a-server-error",
+        ),
+        pytest.param(
+            "template_syntax_error",
+            400,
+            id="template-error-is-a-query-error",
+        ),
+    ],
+)
+def test_validate_sql_render_error_status(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    render_error: str,
+    status_code: int,
+) -> None:
+    """
+    Errors while rendering or checking the SQL before validation keep their own
+    status. Only template errors are reported as a problem with the query.
+    """
+    from jinja2 import TemplateSyntaxError
+
+    from superset.commands.dataset.exceptions import DatasetNotFoundError
+
+    errors: dict[str, Exception] = {
+        "dataset_not_found": DatasetNotFoundError(),
+        "operational_error": OperationalError(
+            "SELECT 1", {}, Exception("could not connect to host:443")
+        ),
+        "template_syntax_error": TemplateSyntaxError("unexpected '}'", lineno=1),
+    }
+    database = mocker.MagicMock()
+    database.db_engine_spec.engine = "presto"
+    DatabaseDAO = mocker.patch(  # noqa: N806
+        "superset.commands.database.validate_sql.DatabaseDAO"
+    )
+    DatabaseDAO.find_by_id.return_value = database
+    validator = mocker.MagicMock()
+    validator.name = "PrestoDBSQLValidator"
+    mocker.patch(
+        "superset.commands.database.validate_sql.get_validator_by_name",
+        return_value=validator,
+    )
+    mocker.patch.dict(
+        current_app.config,
+        {"SQL_VALIDATORS_BY_ENGINE": {"presto": "PrestoDBSQLValidator"}},
+    )
+    mocker.patch(
+        "superset.commands.database.validate_sql.render_and_authorize_sql",
+        side_effect=errors[render_error],
+    )
+
+    response = client.post(
+        "/api/v1/database/1/validate_sql/",
+        json={"sql": "SELECT * FROM t", "schema": "public"},
+    )
+
+    assert response.status_code == status_code
+    body = response.get_data(as_text=True)
+    if status_code != 400:
+        assert "Please recheck your query" not in body
+    validator.validate.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/api/v1/database/1/table/t/main/",
+        "/api/v1/database/1/table_metadata/extra/?name=t&schema=main",
+    ],
+)
+def test_legacy_table_metadata_errors_sanitized_for_guest(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    url: str,
+) -> None:
+    """
+    The deprecated table metadata and table extra metadata endpoints redact the engine
+    error from the 422 for an embedded guest, while other callers keep it.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    raw_error = "column x does not exist [SQL: SELECT 1]"
+    error = OperationalError("SELECT 1", {}, Exception(raw_error))
+    database = mocker.MagicMock()
+    database.db_engine_spec.get_extra_table_metadata.side_effect = error
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+    mocker.patch("superset.databases.api.get_table_metadata", side_effect=error)
+    mocker.patch(
+        "flask_appbuilder.models.sqla.interface.SQLAInterface.get",
+        return_value=database,
+    )
+    mocker.patch(
+        "superset.security.SupersetSecurityManager.can_access_table",
+        return_value=True,
+    )
+    is_guest_user = mocker.patch("superset.security_manager.is_guest_user")
+
+    is_guest_user.return_value = True
+    response = client.get(url)
+    assert response.status_code == 422
+    assert response.json == {"message": str(GENERIC_ERROR_MESSAGE)}
+
+    is_guest_user.return_value = False
+    response = client.get(url)
+    assert response.status_code == 422
+    assert "[SQL: SELECT 1]" in response.json["message"]

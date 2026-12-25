@@ -124,6 +124,57 @@ test('Handles Response that contains raw html be parsed as text', async () => {
   expect(errorObj).toMatchObject({ error: textError });
 });
 
+const responseWithUnreadableBody = (init: ResponseInit) => {
+  // the connection drops after the headers arrive, so every body read rejects
+  const response = new Response('', init);
+  jest.spyOn(response, 'clone').mockReturnValue({
+    json: () => Promise.reject(new TypeError('terminated')),
+  } as unknown as Response);
+  jest.spyOn(response, 'text').mockRejectedValue(new TypeError('terminated'));
+  return response;
+};
+
+test('Settles with the status message when the body cannot be read', async () => {
+  const errorObj = await getClientErrorObject(
+    responseWithUnreadableBody({
+      status: 500,
+      statusText: 'INTERNAL SERVER ERROR',
+    }),
+  );
+  expect(errorObj).toMatchObject({
+    error: 'Server error',
+    status: 500,
+    statusText: 'INTERNAL SERVER ERROR',
+  });
+});
+
+test('Settles with a generic error when the body cannot be read and the status has no message', async () => {
+  const errorObj = await getClientErrorObject(
+    responseWithUnreadableBody({ status: 520 }),
+  );
+  expect(errorObj).toMatchObject({
+    error: 'An error occurred',
+    status: 520,
+  });
+});
+
+test('Includes the status code when the body is already used and there is no message', async () => {
+  const response = new Response('', { status: 520 });
+  await response.text();
+  const consoleErrorSpy = jest
+    .spyOn(console, 'error')
+    .mockImplementation(() => {});
+
+  const errorObj = await getClientErrorObject(response);
+
+  expect(errorObj).toEqual({ error: 'An error occurred (status 520)' });
+  expect(consoleErrorSpy).toHaveBeenCalledWith('non-standard error:', {
+    status: 520,
+    response,
+  });
+  consoleErrorSpy.mockRestore();
+});
+
 test('Handles TypeError Response', async () => {
   const error = new TypeError('Failed to fetch');
 

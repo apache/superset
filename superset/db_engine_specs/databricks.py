@@ -69,6 +69,15 @@ INSUFFICIENT_PERMISSIONS_REGEX: Pattern[str] = re.compile(
     r"\[INSUFFICIENT_PERMISSIONS\]|\bSQLSTATE:\s*42501\b"
 )
 
+# Raised by databricks-sql-connector's ThriftBackend when a connection attempt
+# (e.g. to a slow/unresponsive warehouse) keeps failing until the connector's
+# own retry-duration budget is exhausted. Without this pattern it falls
+# through to the generic "unexpected error" message instead of being
+# reported as a connection timeout.
+RETRY_POLICY_EXCEEDED_REGEX: Pattern[str] = re.compile(
+    r"Retry (?:request|policy) would exceed .*max retry duration"
+)
+
 
 try:
     from databricks.sql.utils import ParamEscaper
@@ -76,6 +85,29 @@ except ImportError:
 
     class ParamEscaper:  # type: ignore
         """Dummy class."""
+
+
+try:
+    from databricks.sql.client import Connection as _DatabricksConnection
+
+    _databricks_connection_del = _DatabricksConnection.__del__
+
+    def _safe_databricks_connection_del(self: _DatabricksConnection) -> None:
+        # databricks-sql-connector's __del__ reads self.session via the
+        # `open` property; `self.session` is only assigned once a Session
+        # object starts being built, so a connection that fails earlier
+        # (e.g. HTTP client setup, before any Session is attempted) is
+        # garbage-collected with no `session` attribute at all. Python
+        # reports exceptions raised in __del__ as "unraisable", which
+        # error-reporting hooks can pick up with a misleading culprit
+        # (whatever request happened to be running at GC time).
+        if not hasattr(self, "session"):
+            return
+        _databricks_connection_del(self)
+
+    _DatabricksConnection.__del__ = _safe_databricks_connection_del
+except ImportError:
+    pass
 
 
 class DatabricksStringType(types.TypeDecorator):
@@ -305,6 +337,19 @@ class DatabricksBaseEngineSpec(SparkSqlBooleanEqualityMixin, BaseEngineSpec):
                 SupersetError(
                     error_type=SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR,
                     message=raw_message,
+                    level=ErrorLevel.WARNING,
+                    extra={"engine_name": cls.engine_name},
+                )
+            ]
+        if RETRY_POLICY_EXCEEDED_REGEX.search(raw_message):
+            return [
+                SupersetError(
+                    error_type=SupersetErrorType.CONNECTION_DATABASE_TIMEOUT,
+                    message=__(
+                        "Please check your connection details and database settings, "  # noqa: E501
+                        "and ensure that your database is accepting connections, "
+                        "then try connecting again."
+                    ),
                     level=ErrorLevel.WARNING,
                     extra={"engine_name": cls.engine_name},
                 )
@@ -742,8 +787,7 @@ class DatabricksDynamicBaseEngineSpec(BasicParametersMixin, DatabricksBaseEngine
 # connector spec must therefore be defined *before* the other, more niche
 # Databricks specs so the ambiguous-driver fallback lands here rather than on the
 # legacy Hive spec — whose `HiveEngineSpec.execute()` passes an `async` kwarg that
-# the real `databricks.sql.client.Cursor` rejects (SUPERSET-PYTHON-179V,
-# apache/superset#24786).
+# the real `databricks.sql.client.Cursor` rejects (apache/superset#24786).
 class DatabricksPythonConnectorEngineSpec(DatabricksDynamicBaseEngineSpec):
     engine = "databricks"
     engine_name = "Databricks"
@@ -1006,6 +1050,24 @@ class DatabricksPythonConnectorEngineSpec(DatabricksDynamicBaseEngineSpec):
     ) -> set[str]:
         with inspector.engine.connect() as conn:
             return {catalog for (catalog,) in conn.execute(text("SHOW CATALOGS"))}
+
+    @classmethod
+    def register_engine_events(cls, engine: sa.Engine) -> None:
+        """Point the dialect's metadata queries at the session's catalog."""
+        super().register_engine_events(engine)
+        dialect: Any = engine.dialect
+        if not hasattr(dialect, "catalog") or dialect.catalog is not None:
+            return
+
+        def set_session_catalog(dbapi_connection: Any, _connection_record: Any) -> None:
+            cursor = dbapi_connection.cursor()
+            try:
+                cursor.execute("SELECT current_catalog()")
+                dialect.catalog = cursor.fetchone()[0]
+            finally:
+                cursor.close()
+
+        sa.event.listen(engine, "first_connect", set_session_catalog)
 
     @classmethod
     def adjust_engine_params(
@@ -1516,7 +1578,7 @@ class DatabricksODBCEngineSpec(DatabricksBaseEngineSpec):
             DatabaseCategory.ANALYTICAL_DATABASES,
             DatabaseCategory.PROPRIETARY,
         ],
-        "pypi_packages": ["pyodbc"],
+        "pypi_packages": ["databricks-dbapi[odbc]", "pyodbc"],
         "connection_string": (
             "databricks+pyodbc://token:{access_token}@{host}:{port}/{database}?http_path={http_path}"
         ),
@@ -1528,6 +1590,17 @@ class DatabricksODBCEngineSpec(DatabricksBaseEngineSpec):
             "database": "Database name",
             "http_path": "HTTP path from SQL endpoint settings",
         },
+        "known_incompatibilities": [
+            {
+                "dependency": "SQLAlchemy 2.0",
+                "reason": (
+                    "databricks-dbapi pins sqlalchemy>=1.3,<2.0; no SQLAlchemy 2.0 "
+                    "support is planned for the legacy driver. Use the Databricks "
+                    "Python Connector (databricks-sql-connector) instead."
+                ),
+                "tracking_url": "https://github.com/crflynn/databricks-dbapi",
+            }
+        ],
     }
 
     # Note: Primary metadata is in DatabricksPythonConnectorEngineSpec which
@@ -1560,7 +1633,7 @@ class DatabricksHiveEngineSpec(SparkSqlBooleanEqualityMixin, HiveEngineSpec):
             DatabaseCategory.ANALYTICAL_DATABASES,
             DatabaseCategory.HOSTED_OPEN_SOURCE,
         ],
-        "pypi_packages": ["pyhive"],
+        "pypi_packages": ["databricks-dbapi[hive]", "pyhive", "thrift"],
         "connection_string": (
             "databricks+pyhive://token:{access_token}@{host}:{port}/{database}?http_path={http_path}"
         ),
@@ -1572,6 +1645,17 @@ class DatabricksHiveEngineSpec(SparkSqlBooleanEqualityMixin, HiveEngineSpec):
             "database": "Database name",
             "http_path": "HTTP path from cluster settings",
         },
+        "known_incompatibilities": [
+            {
+                "dependency": "SQLAlchemy 2.0",
+                "reason": (
+                    "databricks-dbapi pins sqlalchemy>=1.3,<2.0; no SQLAlchemy 2.0 "
+                    "support is planned for the legacy driver. Use the Databricks "
+                    "Python Connector (databricks-sql-connector) instead."
+                ),
+                "tracking_url": "https://github.com/crflynn/databricks-dbapi",
+            }
+        ],
     }
 
     # Note: Primary metadata is in DatabricksPythonConnectorEngineSpec which

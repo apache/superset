@@ -35,6 +35,7 @@ from fastmcp import Context
 from flask import current_app
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
+from superset.common.chart_data import ChartDataResultType
 from superset.constants import NO_TIME_RANGE
 from superset.extensions import event_logger
 from superset.mcp_service.dashboard.permalink import (
@@ -55,6 +56,10 @@ from superset.mcp_service.dashboard.tool.manage_native_filters import (
     _value_label,
     current_native_filter_config,
 )
+from superset.mcp_service.utils.tool_errors import (
+    internal_error_response,
+    report_tool_error,
+)
 from superset.utils import json
 from superset.utils.core import apply_max_row_limit
 from superset.utils.number_format import format_smart_number
@@ -67,7 +72,13 @@ logger = logging.getLogger(__name__)
 # Filter types this tool knows how to apply a value to. Kept in step with the
 # types manage_native_filters can create.
 SUPPORTED_FILTER_TYPES: frozenset[str] = frozenset(
-    {"filter_select", "filter_time", "filter_range", "filter_timegrain"}
+    {
+        "filter_select",
+        "filter_time",
+        "filter_range",
+        "filter_timegrain",
+        "filter_timecolumn",
+    }
 )
 
 # Mirrors the frontend's SingleValueType enum
@@ -180,16 +191,99 @@ def _filter_target_column(conf: dict[str, Any]) -> str:
 
 
 def _target_dataset(conf: dict[str, Any]) -> "SqlaTable | None":
-    """Return the dataset a filter's first target points at, if it resolves."""
+    """Return the dataset a filter's first target points at, if it resolves.
+
+    Only a SQL dataset target names a dataset: another datasource type with
+    the same ID would resolve to an unrelated dataset. A missing type is a
+    dataset, as in the frontend.
+    """
     from superset.daos.dataset import DatasetDAO
 
     targets = [target for target in (conf.get("targets") or []) if target]
-    dataset_id = targets[0].get("datasetId") if targets else None
-    return DatasetDAO.find_by_id(dataset_id) if dataset_id is not None else None
+    target = targets[0] if targets else {}
+    if (target.get("datasourceType") or "table") != "table":
+        return None
+    dataset_id = target.get("datasetId")
+    # A boolean is not an ID, though the database would read True as 1.
+    if dataset_id is None or isinstance(dataset_id, bool):
+        return None
+    return DatasetDAO.find_by_id(dataset_id)
+
+
+def _filter_bar_dataset(
+    conf: dict[str, Any], dashboard_id: int, result_type: ChartDataResultType
+) -> "SqlaTable | None":
+    """Return a filter's target dataset if the dashboard's filter bar can read it.
+
+    The filter bar loads a time grain or time column filter's options with a
+    chart-data request bound to the dashboard and the filter. Besides
+    datasource access, that request is allowed for viewers the dashboard
+    grants its data to (``VIEWER_PROMISCUOUS_MODE``), from whom the dataset
+    base filter hides the dataset. The same request is authorized here, so the
+    dataset resolves for exactly the callers whose filter bar lists its
+    options. It is only authorized, never run.
+    """
+    from marshmallow import ValidationError
+
+    from superset.charts.schemas import ChartDataQueryContextSchema
+    from superset.commands.chart.data.get_data_command import ChartDataCommand
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.daos.exceptions import DatasourceNotFound
+    from superset.exceptions import (
+        QueryObjectValidationError,
+        SupersetSecurityException,
+    )
+
+    targets = [target for target in (conf.get("targets") or []) if target]
+    target = targets[0] if targets else {}
+    if (target.get("datasourceType") or "table") != "table":
+        return None
+    if (dataset := _target_dataset(conf)) is not None:
+        return dataset
+    dataset_id = target.get("datasetId")
+    # The dashboard grant matches a target by its positive integer dataset ID.
+    if type(dataset_id) is not int or dataset_id <= 0:
+        return None
+    try:
+        query_context = ChartDataQueryContextSchema().load(
+            {
+                "datasource": {"id": dataset_id, "type": "table"},
+                "queries": [
+                    {
+                        "result_type": result_type.value,
+                        "columns": [],
+                        "metrics": [],
+                        "orderby": [],
+                    }
+                ],
+                "form_data": {
+                    "type": "NATIVE_FILTER",
+                    "dashboardId": dashboard_id,
+                    "native_filter_id": conf.get("id"),
+                },
+                "result_type": result_type.value,
+                "result_format": "json",
+            }
+        )
+        ChartDataCommand(query_context).validate()
+    except (
+        DatasourceNotFound,
+        QueryObjectValidationError,
+        SupersetSecurityException,
+        ValidationError,
+    ):
+        return None
+    dataset = query_context.datasource
+    return dataset if isinstance(dataset, SqlaTable) else None
 
 
 def _column_values(
-    dataset: "SqlaTable", column: str, search: str | None = None
+    dataset: "SqlaTable",
+    column: str,
+    search: str | None = None,
+    *,
+    expected: Sequence[FilterSelectValue] = (),
+    force: bool = False,
 ) -> tuple[list[Any], bool]:
     """Return ``column``'s distinct values and whether that list is complete.
 
@@ -202,21 +296,38 @@ def _column_values(
     and timeout), so a heavy virtual dataset is not re-queried per filter or
     per tool call, and the UI and this tool warm each other. The key is
     partitioned by the effective RLS, so entries are not shared across users
-    with different row-level security; the caller authorizes the dataset
-    before this runs. Searches are cached too, under the API's short
-    search-term timeout.
+    with different row-level security or OAuth2 identities; the caller
+    authorizes the dataset before this runs. Searches are cached too, under
+    the API's short search-term timeout.
+
+    If a complete cached list lacks an expected selection, refresh it at most
+    once per short cache window before establishing absence. If that refresh
+    fails, retain the cached evidence. With no expected selections, reuse the
+    cache; ``force`` explicitly bypasses the cached read.
+
+    While time range limits bound the list to a window, it is never complete:
+    a value seen only before the window is still in the column.
     """
-    from superset.datasource.api import get_cached_column_values
+    from superset.datasource.api import (
+        _column_values_cache_key,
+        cache_manager,
+        get_cached_column_values,
+        SEARCH_CACHE_TIMEOUT,
+    )
+    from superset.time_range_limits.enforcement import column_values_window
 
     limit = apply_max_row_limit(current_app.config["FILTER_SELECT_ROW_LIMIT"])
     if limit <= 0:
         raise ValueError("Column-value validation requires a positive row limit")
-    values, _ = get_cached_column_values(
+    time_window = column_values_window(dataset)
+    values, cache_hit = get_cached_column_values(
         dataset,
         column_name=column,
         limit=limit,
         denormalize_column=not dataset.normalize_columns,
         search=search or None,
+        force=force,
+        time_window=time_window,
     )
     # Match the JSON scalar options the column-values API sends to the UI,
     # rather than returning driver-specific date/decimal/numpy objects to the
@@ -226,7 +337,40 @@ def _column_values(
         v is not None and not isinstance(v, (str, int, float, bool)) for v in candidates
     ):
         raise NotImplementedError("Structured column values are not scalar selections")
-    return candidates, len(values) < limit
+    complete = time_window is None and len(values) < limit
+    if (
+        not force
+        and cache_hit
+        and complete
+        and any(_match_value(value, candidates) is _NOT_FOUND for value in expected)
+    ):
+        # Use the full value-query key so refresh budgets share its identity,
+        # RLS and search partitions. Failed refreshes consume the budget too.
+        refresh_key = "col_values_refreshed:" + _column_values_cache_key(
+            dataset,
+            {
+                "col": column,
+                "limit": limit,
+                "denorm": not dataset.normalize_columns,
+                "elements": False,
+                "q": search or None,
+            },
+        )
+        try:
+            if cache_manager.data_cache.get(refresh_key) is None:
+                cache_manager.data_cache.set(
+                    refresh_key, True, timeout=SEARCH_CACHE_TIMEOUT
+                )
+                return _column_values(dataset, column, search, force=True)
+        except Exception:  # noqa: BLE001 pylint: disable=broad-except
+            # A failed optional refresh does not invalidate a complete list.
+            # Initial reads retain their existing exception handling.
+            logger.warning(
+                "Could not refresh values of column %s; using cached values",
+                column,
+                exc_info=True,
+            )
+    return candidates, complete
 
 
 def _normalize_value(value: FilterSelectValue) -> str:
@@ -299,11 +443,16 @@ def _unknown_values_error(
     suggest: bool = True,
 ) -> _FilterApplyError:
     """Build the error for requested values that are absent from the data."""
+    from superset.mcp_service.privacy import user_can_view_data_model_metadata
+
     name = conf.get("name") or conf.get("id")
+    column_context = (
+        f" in column '{column}'" if user_can_view_data_model_metadata() else ""
+    )
     noun = "value" if len(unknown) == 1 else "values"
     message = [
-        f"Filter '{name}' has no {noun} {_quote_values([v for v, _ in unknown])} "
-        f"in column '{column}'. Unknown selections can produce empty chart "
+        f"Filter '{name}' has no {noun} {_quote_values([v for v, _ in unknown])}"
+        f"{column_context}. Unknown selections can produce empty chart "
         "results. No filter values were applied."
     ]
     if not suggest:
@@ -418,7 +567,12 @@ def _search_value(
                 return value, []
             # Count failed attempts too, and reuse their unchecked result.
             cache[key] = ([], False)
-            cache[key] = _column_values(dataset, column, search=term)
+            cache[key] = _column_values(dataset, column, search=term, expected=[value])
+        elif cache[key][1] and _match_value(value, cache[key][0]) is _NOT_FOUND:
+            # A shared term may have been read for a different selection that
+            # was present. Give this missing selection the same bounded refresh
+            # check before treating the reused complete result as evidence.
+            cache[key] = _column_values(dataset, column, search=term, expected=[value])
         searched, complete = cache[key]
     except Exception:  # noqa: BLE001 pylint: disable=broad-except
         logger.warning(
@@ -452,7 +606,10 @@ def _verify_select_values(
     blocking the request. Active dashboard scope suppresses suggestions, not
     membership validation: a value missing from the whole RLS-visible column
     cannot occur in the scoped subset. A match does not establish that the
-    scoped subset contains rows for that value.
+    scoped subset contains rows for that value. While time range limits bound
+    the column's values to a window, the list is never complete, so a value
+    missing from it, a typo included, is applied as given after a search, not
+    refused; values the limits refuse to read are applied unchecked.
     """
     from superset.exceptions import SupersetSecurityException
     from superset.mcp_service.dashboard_scope import get_request_dashboard_scope
@@ -468,7 +625,7 @@ def _verify_select_values(
             return values
         # The column-values API gates on the same check before reading values.
         dataset.raise_for_access()
-        candidates, complete = _column_values(dataset, column)
+        candidates, complete = _column_values(dataset, column, expected=values)
     except SupersetSecurityException:
         return values
     except Exception:  # noqa: BLE001 pylint: disable=broad-except
@@ -610,7 +767,7 @@ def _range_data_mask(
 
 
 def _timegrain_data_mask(
-    conf: dict[str, Any], time_grain: Sequence[str]
+    conf: dict[str, Any], time_grain: Sequence[str], dashboard_id: int
 ) -> dict[str, Any]:
     """Build the data mask a filter_timegrain filter produces for ``time_grain``."""
     is_set = bool(time_grain)
@@ -625,7 +782,9 @@ def _timegrain_data_mask(
     if is_set:
         targets = [target for target in (conf.get("targets") or []) if target]
         dataset_id = targets[0].get("datasetId") if targets else None
-        dataset = _target_dataset(conf)
+        dataset = _filter_bar_dataset(
+            conf, dashboard_id, ChartDataResultType.TIMEGRAINS
+        )
         if dataset is None:
             raise _FilterApplyError(
                 f"Cannot resolve target dataset (ID {dataset_id}) for filter "
@@ -661,6 +820,84 @@ def _timegrain_data_mask(
     }
 
 
+def _timecolumn_data_mask(
+    conf: dict[str, Any], time_column: Sequence[str], dashboard_id: int
+) -> tuple[dict[str, Any], list[str]]:
+    """Build the data mask a filter_timecolumn filter produces for ``time_column``.
+
+    Mirrors the frontend's ``TimeColumnFilterPlugin``: the selected column is
+    the filter state's single-item list and becomes ``granularity_sqla``, the
+    time column of the charts in scope: their time range filters on it and a
+    temporal x-axis is bucketed by it. The column must be
+    a temporal column of the filter's dataset, as the plugin only offers
+    those. Returns the mask and the column it selects, which is the dataset's
+    spelling when the request differed only in case.
+    """
+    from superset.mcp_service.privacy import user_can_view_data_model_metadata
+
+    name = conf.get("name") or conf.get("id")
+    if not time_column:
+        if (conf.get("controlValues") or {}).get("enableEmptyFilter"):
+            raise _FilterApplyError(
+                f"Filter '{name}' requires a time column and cannot be cleared."
+            )
+        return {"extraFormData": {}, "filterState": {"value": None}}, []
+
+    targets = [target for target in (conf.get("targets") or []) if target]
+    dataset_id = targets[0].get("datasetId") if targets else None
+    if dataset_id is None:
+        raise _FilterApplyError(
+            f"Filter '{name}' has no target dataset, so its time column "
+            "cannot be validated."
+        )
+    dataset = _filter_bar_dataset(conf, dashboard_id, ChartDataResultType.COLUMNS)
+    if dataset is None:
+        raise _FilterApplyError(
+            f"Cannot resolve target dataset (ID {dataset_id}) for filter "
+            f"'{name}'; its temporal columns cannot be determined."
+        )
+    requested = time_column[0]
+    temporal = [column.column_name for column in dataset.columns if column.is_temporal]
+    selected = requested if requested in temporal else None
+    folded = [
+        column for column in temporal if column.casefold() == requested.casefold()
+    ]
+    if selected is None:
+        # The filter bar labels each option with its verbose name.
+        folded = folded or [
+            column.column_name
+            for column in dataset.columns
+            if column.is_temporal
+            and column.verbose_name
+            and column.verbose_name.casefold() == requested.casefold()
+        ]
+        selected = folded[0] if len(folded) == 1 else None
+    if selected is None:
+        can_view_metadata = user_can_view_data_model_metadata()
+        reason = "is not an available temporal column"
+        if can_view_metadata:
+            known = {column.column_name for column in dataset.columns}
+            if len(folded) > 1:
+                reason = "is ambiguous: matches multiple temporal columns"
+            else:
+                reason = (
+                    "is not a temporal column"
+                    if requested in known
+                    else "is not a column"
+                )
+        message = f"'{requested}' {reason} of dataset {dataset_id} for filter '{name}'."
+        if can_view_metadata:
+            message += f" Temporal columns: {', '.join(sorted(temporal)) or '(none)'}."
+        raise _FilterApplyError(message)
+    return (
+        {
+            "extraFormData": {"granularity_sqla": selected},
+            "filterState": {"value": [selected]},
+        },
+        [selected],
+    )
+
+
 def _verified_select_data_mask(
     conf: dict[str, Any], values: list[FilterSelectValue]
 ) -> tuple[dict[str, Any], list[FilterSelectValue]]:
@@ -678,10 +915,12 @@ def _verified_select_data_mask(
     return _select_data_mask(conf, values), values
 
 
-def _apply_one(
-    spec: ApplyFilterValueSpec, configs: list[dict[str, Any]]
+def _apply_one(  # noqa: C901
+    spec: ApplyFilterValueSpec, configs: list[dict[str, Any]], dashboard_id: int
 ) -> tuple[str, dict[str, Any], AppliedFilterSummary]:
     """Resolve one spec into a ``(filter_id, data_mask, summary)`` triple."""
+    from superset.mcp_service.privacy import user_can_view_data_model_metadata
+
     conf = _resolve_filter(spec.filter_name_or_id, configs)
     filter_id = conf.get("id")
     if not filter_id:
@@ -697,11 +936,16 @@ def _apply_one(
             f"{', '.join(sorted(SUPPORTED_FILTER_TYPES))}."
         )
 
+    supplied_field = next(
+        field
+        for field in ("values", "time_range", "range", "time_grain", "time_column")
+        if getattr(spec, field) is not None
+    )
     if filter_type == "filter_select":
         if spec.values is None:
             raise _FilterApplyError(
                 f"Filter '{spec.filter_name_or_id}' is a filter_select "
-                "filter; provide 'values', not 'time_range'."
+                f"filter; provide 'values', not '{supplied_field}'."
             )
         data_mask, values = _verified_select_data_mask(conf, list(spec.values))
         summary = AppliedFilterSummary(
@@ -714,7 +958,7 @@ def _apply_one(
         if spec.time_range is None:
             raise _FilterApplyError(
                 f"Filter '{spec.filter_name_or_id}' is a filter_time filter; "
-                "provide 'time_range', not 'values'."
+                f"provide 'time_range', not '{supplied_field}'."
             )
         data_mask = _time_data_mask(conf, spec.time_range)
         summary = AppliedFilterSummary(
@@ -727,7 +971,7 @@ def _apply_one(
         if spec.range is None:
             raise _FilterApplyError(
                 f"Filter '{spec.filter_name_or_id}' is a filter_range "
-                "filter; provide 'range', not 'values'."
+                f"filter; provide 'range', not '{supplied_field}'."
             )
         data_mask = _range_data_mask(conf, spec.range)
         summary = AppliedFilterSummary(
@@ -736,15 +980,38 @@ def _apply_one(
             filter_type=filter_type,
             range=list(spec.range),
         )
+    elif filter_type == "filter_timecolumn":
+        if spec.time_column is None:
+            raise _FilterApplyError(
+                f"Filter '{spec.filter_name_or_id}' is a filter_timecolumn "
+                f"filter; provide 'time_column', not '{supplied_field}'."
+            )
+        data_mask, time_column = _timecolumn_data_mask(
+            conf, spec.time_column, dashboard_id
+        )
+        summary = AppliedFilterSummary(
+            id=filter_id,
+            name=conf.get("name"),
+            filter_type=filter_type,
+            # A column name is data-model metadata. get_dashboard_info hides
+            # the selected column from callers without access to it, so the
+            # summary does too rather than echo the dataset's spelling. A
+            # clear names no column and stays visible.
+            time_column=(
+                time_column
+                if not time_column or user_can_view_data_model_metadata()
+                else None
+            ),
+        )
     else:
         # Every other member of SUPPORTED_FILTER_TYPES needs its own branch.
         assert filter_type == "filter_timegrain", filter_type
         if spec.time_grain is None:
             raise _FilterApplyError(
                 f"Filter '{spec.filter_name_or_id}' is a filter_timegrain "
-                "filter; provide 'time_grain', not 'values'."
+                f"filter; provide 'time_grain', not '{supplied_field}'."
             )
-        data_mask = _timegrain_data_mask(conf, spec.time_grain)
+        data_mask = _timegrain_data_mask(conf, spec.time_grain, dashboard_id)
         summary = AppliedFilterSummary(
             id=filter_id,
             name=conf.get("name"),
@@ -761,13 +1028,15 @@ def _apply_one(
 
 
 def _build_data_mask(
-    request: ApplyDashboardFiltersRequest, configs: list[dict[str, Any]]
+    request: ApplyDashboardFiltersRequest,
+    configs: list[dict[str, Any]],
+    dashboard_id: int,
 ) -> tuple[dict[str, Any], list[AppliedFilterSummary]]:
     """Translate the requested values into a dashboard ``dataMask``."""
     data_mask: dict[str, Any] = {}
     summaries: list[AppliedFilterSummary] = []
     for spec in request.filters:
-        filter_id, entry, summary = _apply_one(spec, configs)
+        filter_id, entry, summary = _apply_one(spec, configs, dashboard_id)
         if filter_id in data_mask:
             raise _FilterApplyError(
                 f"Filter '{summary.name or filter_id}' was given a value more "
@@ -776,6 +1045,34 @@ def _build_data_mask(
         data_mask[filter_id] = entry
         summaries.append(summary)
     return data_mask, summaries
+
+
+_BASE_PERMALINK_REJECTED = (
+    "Failed to use the base permalink: it was not found, has expired, belongs "
+    "to a different dashboard, or holds invalid filter state. Omit "
+    "base_permalink_key to start over."
+)
+
+
+def _base_permalink_rejection(exc: ValueError, dashboard_id: int) -> str:
+    """Return the client-facing reason a base permalink was rejected.
+
+    ``get_dashboard_permalink_data_mask`` raises a plain ``ValueError`` with one
+    of the reasons below, all written by Superset. Decoding stored state can
+    raise other ``ValueError`` types (such as ``JSONDecodeError``) whose text is
+    not Superset's, so anything else gets a fixed message.
+    """
+    reasons = (
+        "Base permalink was not found or has expired.",
+        f"Base permalink does not belong to dashboard {dashboard_id}.",
+        "Base permalink contains invalid dashboard state.",
+        "Base permalink contains an invalid dataMask.",
+    )
+    if type(exc) is ValueError:
+        for reason in reasons:
+            if str(exc) == reason:
+                return reason
+    return _BASE_PERMALINK_REJECTED
 
 
 @tool(
@@ -823,7 +1120,13 @@ async def apply_dashboard_filters(
     ``[lower, upper]`` pair for a filter_range filter
     (either bound may be null, and ``[null, null]`` clears it), and
     ``time_grain`` as a list of at most one value for a filter_timegrain
-    filter (an empty list clears it). Filters
+    filter (an empty list clears it), and ``time_column`` as a list of at
+    most one temporal column name of the filter's dataset for a
+    filter_timecolumn filter (an empty list clears it). A time column
+    becomes the time column of the charts in its scope: their time range
+    filters on the chosen column, and a chart whose x-axis is a temporal
+    column of the dataset buckets its x-axis by the chosen column instead,
+    even with no time range set. Filters
     left out of the request keep the dashboard's default value unless
     base_permalink_key is supplied. For follow-up turns (e.g. "also filter
     to 2024"), pass the previous response's permalink_key as
@@ -847,7 +1150,8 @@ async def apply_dashboard_filters(
             {"filter_name_or_id": "Region", "values": ["Europe", "North America"]},
             {"filter_name_or_id": "Time Range", "time_range": "Last month"},
             {"filter_name_or_id": "Cost", "range": [10, 100]},
-            {"filter_name_or_id": "Granularity", "time_grain": ["P1D"]}
+            {"filter_name_or_id": "Granularity", "time_grain": ["P1D"]},
+            {"filter_name_or_id": "Date Column", "time_column": ["ship_date"]}
         ]
     }
     ```
@@ -876,7 +1180,7 @@ async def apply_dashboard_filters(
             configs = current_native_filter_config(dashboard)
 
         try:
-            data_mask, summaries = _build_data_mask(request, configs)
+            data_mask, summaries = _build_data_mask(request, configs, dashboard.id)
         except _FilterApplyError as exc:
             await ctx.warning("Filter values could not be applied: %s" % (exc,))
             return ApplyDashboardFiltersResponse(
@@ -910,8 +1214,14 @@ async def apply_dashboard_filters(
                     ),
                 )
             except ValueError as exc:
+                logger.warning(
+                    "Base permalink rejected for dashboard %s: %s",
+                    request.dashboard_id,
+                    exc,
+                )
                 return ApplyDashboardFiltersResponse(
-                    dashboard_id=request.dashboard_id, error=str(exc)
+                    dashboard_id=request.dashboard_id,
+                    error=_base_permalink_rejection(exc, dashboard.id),
                 )
             # An entry for a filter the dashboard no longer defines is stale:
             # opening the permalink drops it during hydration, but a live
@@ -967,19 +1277,24 @@ async def apply_dashboard_filters(
             ),
         )
     except DashboardPermalinkCreateFailedError as exc:
-        await ctx.error("Failed to create dashboard permalink: %s" % (exc,))
-        return ApplyDashboardFiltersResponse(
+        await report_tool_error(
+            ctx,
+            "Failed to store the filtered dashboard state",
+            exc,
             dashboard_id=request.dashboard_id,
-            error=f"Failed to store the filtered dashboard state: {exc}",
+        )
+        return internal_error_response(
+            ApplyDashboardFiltersResponse,
+            "Failed to store the filtered dashboard state",
+            exc,
+            log=False,
+            dashboard_id=request.dashboard_id,
         )
     except Exception as exc:
-        await ctx.error(
-            "Unexpected error applying dashboard filters: %s: %s"
-            % (type(exc).__name__, exc)
-        )
-        logger.exception(
-            "Unexpected error applying filters to dashboard %s: %s",
-            request.dashboard_id,
+        await report_tool_error(
+            ctx,
+            "Unexpected error applying dashboard filters",
             exc,
+            dashboard_id=request.dashboard_id,
         )
         raise

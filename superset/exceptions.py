@@ -186,6 +186,21 @@ class SupersetSecurityException(SupersetErrorException):
         self.payload = payload
 
 
+class SemanticViewGuestRLSUnsupportedError(SupersetSecurityException):
+    """Fixed refusal when a semantic view cannot apply guest row restrictions."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            SupersetError(
+                error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+                message=_(
+                    "Semantic views cannot enforce guest row-level security rules."
+                ),
+                level=ErrorLevel.WARNING,
+            )
+        )
+
+
 class SupersetVizException(SupersetErrorsException):
     status = 400
 
@@ -200,6 +215,12 @@ class NullValueException(SupersetException):
 
 class SupersetTemplateException(SupersetException):
     status = 422
+
+
+class SupersetTemplateEngineException(SupersetTemplateException):
+    """A failure inside the template engine itself rather than in the
+    template's own expressions. The subclass lets callers tell an engine
+    failure apart from a template error; it keeps the parent's status."""
 
 
 class SpatialException(SupersetException):
@@ -496,6 +517,33 @@ class OAuth2Error(SupersetErrorException):
                 level=ErrorLevel.ERROR,
                 extra={"error": error},
             )
+        )
+
+
+class OAuth2ProviderUnreachableError(OAuth2Error):
+    """
+    Exception for when the OAuth2 provider can't be reached during a token refresh.
+
+    Network failures (connection resets, timeouts, provider 5xx responses) are an
+    upstream dependency problem rather than a Superset bug, and the stored refresh
+    token is still valid, so this maps to a 424 instead of a 500. Subclasses
+    ``OAuth2Error`` so existing handlers keep treating it as an OAuth2 failure.
+    """
+
+    status = 424
+
+    def __init__(self) -> None:
+        SupersetErrorException.__init__(
+            self,
+            SupersetError(
+                message=(
+                    "Unable to reach the OAuth2 provider to refresh the access "
+                    "token. Please try again later."
+                ),
+                error_type=SupersetErrorType.OAUTH2_REDIRECT_ERROR,
+                level=ErrorLevel.WARNING,
+                extra={"error": "OAuth2 provider unreachable"},
+            ),
         )
 
 

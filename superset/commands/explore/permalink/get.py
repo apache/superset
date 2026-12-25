@@ -24,7 +24,11 @@ from superset.commands.dataset.exceptions import DatasetNotFoundError
 from superset.commands.explore.permalink.base import BaseExplorePermalinkCommand
 from superset.daos.key_value import KeyValueDAO
 from superset.exceptions import SupersetTemplateException
-from superset.explore.permalink.exceptions import ExplorePermalinkGetFailedError
+from superset.explore.permalink.exceptions import (
+    ExplorePermalinkGetFailedError,
+    ExplorePermalinkInvalidKeyError,
+    ExplorePermalinkNotFoundError,
+)
 from superset.explore.permalink.types import ExplorePermalinkValue
 from superset.explore.utils import check_access as check_chart_access
 from superset.key_value.exceptions import (
@@ -62,11 +66,13 @@ class GetExplorePermalinkCommand(BaseExplorePermalinkCommand):
                     raise SupersetTemplateException(str(ex)) from ex
                 return value
             return None
+        except KeyValueParseKeyError as ex:
+            raise ExplorePermalinkInvalidKeyError() from ex
+        except DatasetNotFoundError as ex:
+            raise ExplorePermalinkNotFoundError(message=ex.message) from ex
         except (
-            DatasetNotFoundError,
             KeyValueCodecDecodeException,
             KeyValueGetFailedError,
-            KeyValueParseKeyError,
         ) as ex:
             raise ExplorePermalinkGetFailedError(message=ex.message) from ex
         except SQLAlchemyError as ex:

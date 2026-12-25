@@ -90,6 +90,7 @@ const ModalHeader = ({
   dbModel,
   editNewDb,
   fileList,
+  pickerTitle,
 }: {
   isLoading: boolean;
   isEditMode: boolean;
@@ -102,6 +103,8 @@ const ModalHeader = ({
   fileList?: UploadFile[];
   passwordFields?: string[];
   needsOverwriteConfirm?: boolean;
+  /** Step 1's heading when the picker lists something other than databases. */
+  pickerTitle?: string;
 }) => {
   const fileCheck = fileList && fileList?.length > 0;
 
@@ -167,18 +170,19 @@ const ModalHeader = ({
           })}
         </p>
         <Typography.Title level={4}>
-          {t('Enter the required %(dbModelName)s credentials', {
+          {t('Enter your %(dbModelName)s database connection details', {
             dbModelName: dbModel.name,
           })}
         </Typography.Title>
         <p className="helper-bottom">
-          {t('Need help? Learn more about')}{' '}
           <a
             href={documentationLink(db?.engine)}
             target="_blank"
             rel="noopener noreferrer"
           >
-            {t('connecting to %(dbModelName)s', { dbModelName: dbModel.name })}.
+            {t('Need help? Read the %(dbModelName)s setup guide', {
+              dbModelName: dbModel.name,
+            })}
           </a>
         </p>
       </StyledFormHeader>
@@ -196,7 +200,7 @@ const ModalHeader = ({
             })}
           </p>
           <Typography.Title level={4}>
-            {t('Select a database to connect')}
+            {pickerTitle ?? t('Select a database to connect')}
           </Typography.Title>
         </div>
       </StyledFormHeader>

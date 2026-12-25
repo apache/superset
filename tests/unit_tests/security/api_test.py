@@ -14,11 +14,16 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import inspect
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
+from flask import Flask
+from flask_appbuilder.security.sqla.models import User
 from marshmallow import ValidationError
 
+from superset import db
 from superset.constants import RouteMethod
 from superset.extensions import csrf
 from superset.security.api import RlsRuleSchema, UserRegistrationsRestAPI
@@ -164,6 +169,44 @@ def test_rls_rule_schema_requires_clause() -> None:
     assert "clause" in exc_info.value.messages
 
 
+@pytest.mark.parametrize("clause", ["", " ", "\t\n  "])
+def test_rls_rule_schema_rejects_blank_clause(clause: str) -> None:
+    """
+    An empty or whitespace-only ``clause`` would be rendered as ``WHERE ()``
+    and fail on the database, so it is rejected at load time.
+    """
+    with pytest.raises(ValidationError) as exc_info:
+        RlsRuleSchema().load({"dataset": 41, "clause": clause})
+    assert "clause" in exc_info.value.messages
+
+
+def test_rls_rule_schema_keeps_clause_with_surrounding_whitespace() -> None:
+    """A non-blank clause is loaded as sent, surrounding whitespace included."""
+    result = RlsRuleSchema().load({"clause": "  tenant_id = 1 "})
+    assert result == {"clause": "  tenant_id = 1 "}
+
+
+@pytest.mark.parametrize("clause", ["", "   "])
+def test_guest_token_endpoint_returns_400_for_blank_clause(clause: str) -> None:
+    """The guest token endpoint answers 400 and issues no token for a blank clause."""
+    from superset.security.api import SecurityRestApi
+
+    app = Flask(__name__)
+    api = MagicMock()
+    body = {
+        "user": {"username": "guest"},
+        "resources": [{"type": "dashboard", "id": "1"}],
+        "rls": [{"clause": clause}],
+    }
+    with app.test_request_context(json=body):
+        result = inspect.unwrap(SecurityRestApi.guest_token)(api)
+
+    assert result is api.response_400.return_value
+    message = api.response_400.call_args.kwargs["message"]
+    assert "clause" in message["rls"][0]
+    api.appbuilder.sm.create_guest_access_token.assert_not_called()
+
+
 @pytest.mark.parametrize("dataset", [0, -1, False])
 def test_rls_rule_schema_rejects_falsy_dataset(dataset: Any) -> None:
     """
@@ -203,3 +246,51 @@ def test_user_registrations_rest_api_excludes_create_and_update() -> None:
     }
     assert "post" not in UserRegistrationsRestAPI.include_route_methods
     assert "put" not in UserRegistrationsRestAPI.include_route_methods
+
+
+def test_users_api_returns_audit_user_names(client: Any, full_api_access: None) -> None:
+    """
+    The Edit User modal shows who created and last changed a user, so the
+    users API returns their names alongside the ids. A user created without
+    a logged-in user, such as from the CLI, has no creator.
+    """
+    creator = User(
+        first_name="Ada",
+        last_name="Lovelace",
+        username="audit_creator",
+        email="audit_creator@example.org",
+        active=True,
+    )
+    db.session.add(creator)
+    db.session.flush()
+    created = User(
+        first_name="Grace",
+        last_name="Hopper",
+        username="audit_created",
+        email="audit_created@example.org",
+        active=True,
+        created_by_fk=creator.id,
+        changed_by_fk=creator.id,
+    )
+    db.session.add(created)
+    db.session.commit()
+    expected = {"id": creator.id, "first_name": "Ada", "last_name": "Lovelace"}
+
+    try:
+        response = client.get(f"/api/v1/security/users/{created.id}")
+        assert response.status_code == 200
+        result = response.json["result"]
+        assert result["created_by"] == expected
+        assert result["changed_by"] == expected
+
+        response = client.get("/api/v1/security/users/?q=(page_size:100)")
+        assert response.status_code == 200
+        rows = {row["id"]: row for row in response.json["result"]}
+        assert rows[created.id]["created_by"] == expected
+        assert rows[created.id]["changed_by"] == expected
+        assert rows[creator.id]["created_by"] is None
+        assert rows[creator.id]["changed_by"] is None
+    finally:
+        db.session.delete(created)
+        db.session.delete(creator)
+        db.session.commit()

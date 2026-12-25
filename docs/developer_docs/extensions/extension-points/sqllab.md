@@ -24,7 +24,7 @@ under the License.
 
 # SQL Lab Extension Points
 
-SQL Lab provides 4 extension points where extensions can contribute custom UI components. Each area serves a specific purpose and supports different types of customizations. These areas will evolve over time as new features are added to SQL Lab.
+SQL Lab provides 9 extension points where extensions can contribute custom UI components. Each area serves a specific purpose and supports different types of customizations. These areas will evolve over time as new features are added to SQL Lab.
 
 ## Layout Overview
 
@@ -41,7 +41,9 @@ SQL Lab provides 4 extension points where extensions can contribute custom UI co
 │          │                                         │             │
 │          │                                         │             │
 │          │                                         │             │
-└──────────┴─────────────────────────────────────────┴─────────────┘
+├──────────┴─────────────────────────────────────────┴─────────────┤
+│                           Status Bar                             │
+└──────────────────────────────────────────────────────────────────┘
 ```
 
 | Extension Point   | ID                    | Views | Menus | Description                                    |
@@ -50,18 +52,25 @@ SQL Lab provides 4 extension points where extensions can contribute custom UI co
 | **Editor**        | `sqllab.editor`       | ✓\*   | ✓     | Custom editors + toolbar actions               |
 | **Right Sidebar** | `sqllab.rightSidebar` | ✓     | —     | Custom panels (AI assistants, query analysis)  |
 | **Panels**        | `sqllab.panels`       | ✓     | ✓     | Custom tabs + toolbar actions (data profiling) |
+| **North Pane**    | `sqllab.northPane`    | ✓     | —     | Full-pane view that replaces Editor and Panels in a tab opened with it |
+| **New Tab**       | `sqllab.newTab`       | —     | ✓     | Tab types offered by the "+" new-tab button   |
+| **Status Bar**    | `sqllab.statusBar`    | ✓     | —     | Views in a bar along the bottom of SQL Lab, shown only when an extension contributes one |
+| **Results**       | `sqllab.results`      | —     | ✓     | Toolbar actions on the query results, next to the built-in buttons |
+| **Query History** | `sqllab.queryHistory` | —     | ✓     | Toolbar actions on the Query History panel     |
 
 \*Editor views are contributed via [Editor Contributions](./editors.md), not standard view contributions.
+
+**North Pane** and **New Tab** work as a pair. Once any extension contributes a `primary` menu item at `sqllab.newTab`, the "+" button opens a dropdown listing the built-in SQL Editor plus each contributed command, labeled with the command's title and icon. The command's handler calls `sqlLab.createTab({ northPaneViewId })` with the ID of a view registered at `sqllab.northPane`, and that tab renders the view in place of the editor and panels. A tab created without `northPaneViewId` keeps the default layout. See [Adding a Custom Tab Type](#adding-a-custom-tab-type).
 
 ## Customization Types
 
 ### Views
 
-Extensions can add custom views (React components) to **Right Sidebar** and **Panels**. Views appear as new panels or tabs in their respective areas.
+Extensions can add custom views (React components) to **Right Sidebar**, **Panels**, **North Pane**, and **Status Bar**. Right Sidebar and Panels views appear as new panels or tabs in their areas; a North Pane view only appears in a tab created with its ID.
 
 ### Menus
 
-Extensions can add toolbar actions to **Left Sidebar**, **Editor**, and **Panels**. Menu contributions support:
+Extensions can add toolbar actions to **Left Sidebar**, **Editor**, **Panels**, **Results**, and **Query History**, and tab types to **New Tab**. Menu contributions support:
 
 ```
 ┌───────────────────────────────────────────────────────────────┐
@@ -158,6 +167,47 @@ menus.registerMenuItem(
   'context',
 );
 ```
+
+### Adding a Custom Tab Type
+
+This example adds a "Notebook" entry to the "+" new-tab dropdown. Choosing it opens a tab that shows the extension's view instead of the SQL editor:
+
+```typescript
+import React from 'react';
+import { commands, menus, sqlLab, views } from '@apache-superset/core';
+import NotebookPane from './NotebookPane';
+
+// The view that fills the tab
+views.registerView(
+  { id: 'my-extension.notebook', name: 'Notebook' },
+  'sqllab.northPane',
+  () => <NotebookPane />,
+);
+
+// The command that opens a tab with that view
+commands.registerCommand(
+  {
+    id: 'my-extension.new-notebook',
+    title: 'Notebook',
+    icon: 'BookOutlined',
+  },
+  async () => {
+    await sqlLab.createTab({
+      title: 'Untitled Notebook',
+      northPaneViewId: 'my-extension.notebook',
+    });
+  },
+);
+
+// The dropdown entry that runs the command
+menus.registerMenuItem(
+  { view: 'builtin.editor', command: 'my-extension.new-notebook' },
+  'sqllab.newTab',
+  'primary',
+);
+```
+
+Like other SQL Lab views, the North Pane view renders with no props and reads whatever context it needs from the `sqlLab` namespace. The tab remembers its view across page reloads.
 
 ## Next Steps
 

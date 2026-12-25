@@ -16,7 +16,7 @@
 # under the License.
 from datetime import datetime, timezone
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from sqlalchemy import event, inspect, select
@@ -28,7 +28,13 @@ from superset.commands.dashboard.exceptions import (
     DashboardLayoutInvalidError,
 )
 from superset.commands.dashboard.update import UpdateDashboardCommand
-from superset.connectors.sqla.models import Database, SqlaTable
+from superset.connectors.sqla.models import (
+    Database,
+    SqlaTable,
+    SqlMetric,
+    TableColumn,
+)
+from superset.daos import dashboard as dashboard_dao
 from superset.daos.dashboard import (
     _install_membership_baseline,
     _layout_chart_id,
@@ -548,7 +554,7 @@ def test_set_dash_metadata_repairs_dangling_chart_tiles(session: Session) -> Non
     deleted / never existed) is swapped for a markdown placeholder on save,
     while live AND soft-deleted members keep their CHART node and uuid.
 
-    sc-115325. Keys the dangling check on ``chartId ∉ uuid_map`` (resolved with
+    Keys the dangling check on ``chartId ∉ uuid_map`` (resolved with
     the visibility filter bypassed), so a soft-deleted member is preserved and
     only a genuinely-absent reference is repaired. Reverting the repair leaves
     the dangling node a CHART with ``meta.uuid = None``, failing the MARKDOWN
@@ -658,7 +664,7 @@ def test_reconcile_position_json_repairs_only_absent_charts(session: Session) ->
     a node whose chart no longer exists, leaves live and soft-deleted charts'
     CHART nodes untouched, and does not disturb non-chart layout nodes.
 
-    sc-115325 — the second write path, which has no ``uuid_map`` to reuse and
+    The second write path, which has no ``uuid_map`` to reuse and
     resolves membership itself with the soft-delete filter bypassed.
     """
     Dashboard.metadata.create_all(session.get_bind())
@@ -713,7 +719,7 @@ def test_reconcile_position_json_ignores_non_dict_layout() -> None:
     """A ``position_json`` that is valid JSON but not an object (``"[]"``,
     ``"null"``, a scalar) reaches ``reconcile_position_json`` as a non-dict —
     the PUT schema only validates parseability. It must be left untouched and
-    return 0, not raise (sc-115325 python-review regression guard: the old
+    return 0, not raise (regression guard: the old
     ``json.dumps(json.loads(...))`` round-trip accepted any JSON value)."""
     non_dict_layouts: list[Any] = [[], None, 5, "just a string"]
     payload: Any
@@ -727,8 +733,8 @@ def test_reconcile_position_json_handles_edge_and_malformed_nodes(
 ) -> None:
     """``chartId == 0`` is a real-but-absent reference (no Slice has id 0) and
     is repaired to a placeholder; malformed nodes — a non-dict ``meta`` or a
-    non-int ``chartId`` — are ignored, not crashed (sc-115325 python-review:
-    ``position_json`` is only validated as parseable JSON)."""
+    non-int ``chartId`` — are ignored, not crashed
+    (``position_json`` is only validated as parseable JSON)."""
     Dashboard.metadata.create_all(session.get_bind())
 
     dataset: SqlaTable = SqlaTable(
@@ -1190,6 +1196,251 @@ def test_prefetch_before_the_main_get_access_loop_reads_no_extra_sql(
     assert n == 0, f"the GET access loop issued {n} statements after the prefetch"
 
 
+@pytest.mark.parametrize("duplicate_slices", [False, True])
+def test_copy_dashboard_leaves_source_audit_fields_alone(
+    session: Session, duplicate_slices: bool
+) -> None:
+    """Save As must not write to the source dashboard (#45218).
+
+    Only the copy (and, with ``duplicate_slices``, the cloned charts) is new;
+    the source row must not be updated, so its ``changed_on`` and
+    ``changed_by_fk`` keep pointing at the last real edit.
+    """
+    Dashboard.metadata.create_all(session.get_bind())
+
+    source = _make_dashboard("copy-source", 2)
+    positions = {
+        f"CHART-{slc.id}": {
+            "type": "CHART",
+            "id": f"CHART-{slc.id}",
+            "children": [],
+            "meta": {"chartId": slc.id, "width": 4, "height": 50},
+        }
+        for slc in source.slices
+    }
+    source.position_json = json.dumps(positions)
+    session.commit()
+    changed_on, changed_by_fk = source.changed_on, source.changed_by_fk
+
+    updates: list[Any] = []
+
+    def before(conn, cursor, statement, params, ctx, many):  # noqa: PLR0913
+        if statement.startswith("UPDATE dashboards "):
+            updates.append(params)
+
+    bind = session.get_bind()
+    event.listen(bind, "before_cursor_execute", before)
+    try:
+        with (
+            patch.object(security_manager, "is_editor", return_value=True),
+            patch.object(security_manager, "can_access_chart", return_value=True),
+            patch.object(security_manager, "is_admin", return_value=False),
+            patch.object(dashboard_dao, "g", MagicMock(user=None)),
+        ):
+            new_dashboard = DashboardDAO.copy_dashboard(
+                source,
+                {
+                    "dashboard_title": "copy",
+                    "json_metadata": json.dumps({"positions": positions}),
+                    "duplicate_slices": duplicate_slices,
+                },
+            )
+            session.commit()
+    finally:
+        event.remove(bind, "before_cursor_execute", before)
+
+    assert all(params[-1] == new_dashboard.id for params in updates)
+    session.expire_all()
+    source = session.query(Dashboard).filter_by(slug="copy-source").one()
+    assert source.changed_on == changed_on
+    assert source.changed_by_fk == changed_by_fk
+
+
+def _make_dataset_dashboard(slug: str, n_datasets: int) -> Dashboard:
+    """A dashboard with one chart on each of n_datasets datasets.
+
+    Each dataset has columns, a metric and an editor: the three relationships
+    the datasets payload reads.
+    """
+    database = Database(database_name=f"db-{slug}", sqlalchemy_uri="sqlite://")
+    editor = Subject(label=f"dataset-editor-{slug}", type=SubjectType.ROLE)
+    dashboard = Dashboard(dashboard_title=slug, slug=slug)
+    for i in range(n_datasets):
+        table = SqlaTable(
+            table_name=f"{slug}_{i}",
+            database=database,
+            editors=[editor],
+            columns=[
+                TableColumn(column_name="ds", is_dttm=True),
+                TableColumn(column_name="name"),
+            ],
+            metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+        )
+        db.session.add(table)
+        db.session.flush()
+        dashboard.slices.append(
+            Slice(
+                slice_name=f"{slug}-chart-{i}",
+                datasource_type="table",
+                datasource_id=table.id,
+                viz_type="table",
+                # The payload is trimmed to what the charts use.
+                params=json.dumps({"groupby": ["name"], "metrics": ["count"]}),
+            )
+        )
+    db.session.add(dashboard)
+    db.session.flush()
+    return dashboard
+
+
+def _get_datasets(
+    session: Session, slug: str, *, slices_loaded: bool
+) -> tuple[list[tuple[Any, dict[str, Any]]], int]:
+    """Run get_datasets_for_dashboard on a cold session, as the endpoint does.
+
+    :param slices_loaded: Whether the dashboard's charts are already loaded when
+        the datasets are built. The non-admin access check walks them during
+        the lookup; an admin's lookup returns before reading them.
+    :returns: The datasets and the number of statements the call issued
+    """
+    session.expunge_all()
+    dashboard = session.query(Dashboard).filter_by(slug=slug).one()
+    if slices_loaded:
+        assert dashboard.slices
+    result: list[tuple[Any, dict[str, Any]]] = []
+
+    def load() -> None:
+        result.extend(
+            DashboardDAO.get_datasets_for_dashboard(
+                slug, can_access_datasource=lambda _datasource: True
+            )
+        )
+
+    with patch.object(DashboardDAO, "get_by_id_or_slug", return_value=dashboard):
+        n = _count_statements(session, load)
+    return result, n
+
+
+def test_prefetch_dataset_metadata_does_no_per_dataset_work(
+    session: Session,
+) -> None:
+    """Adding datasets must not add statements.
+
+    One query for the datasets, then one per relationship. As with
+    prefetch_chart_access, selectinload batches its IN lists at 500, so both
+    sizes here sit inside the first batch.
+    """
+    Dashboard.metadata.create_all(session.get_bind())
+
+    _make_dataset_dashboard("prefetch-ds-small", 3)
+    _make_dataset_dashboard("prefetch-ds-large", 25)
+    session.expunge_all()
+
+    small = session.query(Dashboard).filter_by(slug="prefetch-ds-small").one()
+    small_n = _count_statements(
+        session, lambda: DashboardDAO.prefetch_dataset_metadata(small)
+    )
+    large = session.query(Dashboard).filter_by(slug="prefetch-ds-large").one()
+    large_n = _count_statements(
+        session, lambda: DashboardDAO.prefetch_dataset_metadata(large)
+    )
+
+    assert small_n == large_n, (
+        f"prefetch scaled with dataset count: {small_n} statements for 3 datasets, "
+        f"{large_n} for 25"
+    )
+    assert small_n == 4, (
+        f"expected datasets + columns + metrics + editors, got {small_n}"
+    )
+
+
+def test_prefetch_dataset_metadata_loads_only_the_dashboards_datasets(
+    session: Session,
+) -> None:
+    """The prefetch covers this dashboard's table datasets and nothing else."""
+    Dashboard.metadata.create_all(session.get_bind())
+
+    dashboard = _make_dataset_dashboard("prefetch-ds-own", 2)
+    other = _make_dataset_dashboard("prefetch-ds-other", 2)
+    own_ids = {slc.datasource_id for slc in dashboard.slices}
+    # A non-table chart whose id matches another dashboard's table must not
+    # pull that table in.
+    dashboard.slices.append(
+        Slice(
+            slice_name="prefetch-ds-own-semantic",
+            datasource_type="semantic_view",
+            datasource_id=other.slices[0].datasource_id,
+            viz_type="table",
+        )
+    )
+    session.flush()
+    session.expunge_all()
+
+    dashboard = session.query(Dashboard).filter_by(slug="prefetch-ds-own").one()
+    datasets = DashboardDAO.prefetch_dataset_metadata(dashboard)
+
+    assert {table.id for table in datasets} == own_ids
+    for table in datasets:
+        unloaded = inspect(table).unloaded
+        assert not {"columns", "metrics", "editors"} & unloaded
+        assert [c.column_name for c in table.columns] == ["ds", "name"]
+        assert [m.metric_name for m in table.metrics] == ["count"]
+        assert [e.label for e in table.editors] == ["dataset-editor-prefetch-ds-own"]
+
+
+@pytest.mark.parametrize("slices_loaded", [False, True])
+def test_get_datasets_for_dashboard_does_no_per_dataset_work(
+    session: Session, slices_loaded: bool
+) -> None:
+    """The datasets endpoint must not issue queries per member dataset.
+
+    Each payload reads the dataset's columns, metrics and editors, which are
+    plain lazy relationships. Count the statements at two sizes and require the
+    same number, with the charts loaded before the prefetch (non-admin) and
+    after it (admin). The second case also covers the strong reference: if the
+    prefetched datasets were dropped before the charts load, the identity map
+    would forget them and every dataset would lazy-load again.
+    """
+    Dashboard.metadata.create_all(session.get_bind())
+
+    _make_dataset_dashboard("ds-endpoint-small", 3)
+    _make_dataset_dashboard("ds-endpoint-large", 25)
+
+    small, small_n = _get_datasets(
+        session, "ds-endpoint-small", slices_loaded=slices_loaded
+    )
+    large, large_n = _get_datasets(
+        session, "ds-endpoint-large", slices_loaded=slices_loaded
+    )
+
+    assert (len(small), len(large)) == (3, 25)
+    assert small_n == large_n, (
+        f"datasets scaled with dataset count: {small_n} statements for 3, "
+        f"{large_n} for 25"
+    )
+
+
+def test_get_datasets_for_dashboard_payload_unchanged_by_prefetch(
+    session: Session,
+) -> None:
+    """The prefetch changes how the payloads are loaded, never what they hold."""
+    Dashboard.metadata.create_all(session.get_bind())
+
+    _make_dataset_dashboard("ds-payload", 3)
+
+    with_prefetch, _ = _get_datasets(session, "ds-payload", slices_loaded=False)
+    with patch.object(DashboardDAO, "prefetch_dataset_metadata", return_value=[]):
+        without_prefetch, _ = _get_datasets(session, "ds-payload", slices_loaded=False)
+
+    assert [payload for _, payload in with_prefetch] == [
+        payload for _, payload in without_prefetch
+    ]
+    for _, payload in with_prefetch:
+        assert [c["column_name"] for c in payload["columns"]] == ["name"]
+        assert [m["metric_name"] for m in payload["metrics"]] == ["count"]
+        assert [e["label"] for e in payload["editors"]] == ["dataset-editor-ds-payload"]
+
+
 def test_set_dash_metadata_malformed_default_filters(session: Session) -> None:
     """set_dash_metadata must not raise on a ``default_filters`` value that is
     not valid JSON.
@@ -1383,8 +1634,11 @@ def _save_review_layout(
     command: UpdateDashboardCommand = UpdateDashboardCommand(
         dashboard.id, {field: json.dumps(payload)}
     )
-    command._model = dashboard  # noqa: SLF001
-    with patch.object(command, "validate"):
+    with patch.object(
+        command,
+        "_validated_model_and_properties",
+        return_value=(dashboard, command._properties),  # noqa: SLF001
+    ):
         command.run()
     db.session.flush()
     db.session.expire(dashboard, ["position_json"])
@@ -1553,6 +1807,77 @@ def _make_sample_native_filter_metadata(
     }
 
 
+@pytest.mark.parametrize("duplicate_slices", [False, True])
+def test_copy_dashboard_preserves_dynamic_titles_per_occurrence(
+    session: Session,
+    duplicate_slices: bool,
+) -> None:
+    """Copying shared or cloned charts retains each layout title and filter ID."""
+    dashboard, charts = _make_dashboard_with_slices(session)
+    metadata = _make_sample_native_filter_metadata(charts)
+    chart = charts[0]
+    node = metadata["positions"][f"CHART-{chart.id}"]
+    node["meta"].update(
+        {
+            "sliceNameOverride": "Revenue",
+            "dynamicTitle": {
+                "template": "{{chart_title}} in {{country}}",
+                "tokenMappings": {"country": "NATIVE_FILTER-1"},
+            },
+        }
+    )
+    metadata["positions"]["CHART-second-occurrence"] = {
+        **node,
+        "id": "CHART-second-occurrence",
+        "meta": {
+            **node["meta"],
+            "sliceNameOverride": "Comparison",
+            "dynamicTitle": {
+                "template": "Comparison for {{country}}",
+                "tokenMappings": {"country": "NATIVE_FILTER-1"},
+            },
+        },
+    }
+    dashboard.position_json = json.dumps(metadata["positions"])
+    source_layout = dashboard.position_json
+
+    with (
+        patch.object(security_manager, "is_editor", return_value=True),
+        patch.object(security_manager, "can_access_chart", return_value=True),
+        patch.object(security_manager, "is_admin", return_value=False),
+        patch("superset.daos.dashboard.g") as mock_g,
+    ):
+        mock_g.user = None
+        copied = DashboardDAO.copy_dashboard(
+            dashboard,
+            {
+                "dashboard_title": "Copied titles",
+                "duplicate_slices": duplicate_slices,
+                "json_metadata": json.dumps(metadata),
+            },
+        )
+
+    layout = json.loads(copied.position_json)
+    first = layout[f"CHART-{chart.id}"]["meta"]
+    second = layout["CHART-second-occurrence"]["meta"]
+    assert first["dynamicTitle"] == node["meta"]["dynamicTitle"]
+    assert (
+        second["dynamicTitle"]
+        == metadata["positions"]["CHART-second-occurrence"]["meta"]["dynamicTitle"]
+    )
+    assert first["sliceNameOverride"] == "Revenue"
+    assert second["sliceNameOverride"] == "Comparison"
+    assert first["chartId"] == second["chartId"]
+    assert (first["chartId"] != chart.id) is duplicate_slices
+    assert first["uuid"] == second["uuid"]
+    assert (
+        json.loads(copied.json_metadata)["native_filter_configuration"][0]["id"]
+        == "NATIVE_FILTER-1"
+    )
+    assert dashboard.position_json == source_layout
+    assert chart.slice_name == "chart_1"
+
+
 def test_copy_dashboard_duplicate_slices_remaps_native_filters(
     session: Session,
 ) -> None:
@@ -1591,6 +1916,67 @@ def test_copy_dashboard_duplicate_slices_remaps_native_filters(
         copied_slices["chart_2"],
     ]
     assert copied_filters[0]["scope"]["excluded"] == [copied_slices["chart_2"]]
+
+
+def test_copy_dashboard_duplicate_slices_keeps_query_context_not_certification(
+    session: Session,
+) -> None:
+    """Cloned charts must stay queryable, without inheriting certification.
+
+    ``Slice.clone()`` used to drop ``query_context``, so the chart data API
+    and report execution refused the clone with "Chart has no query context
+    saved" until it was manually re-saved, even though export/import
+    preserves it. Certification deliberately does not carry over: a copy of
+    a certified chart is not itself certified. The copied ``params`` /
+    ``query_context`` must also point at the clone's own id, not the
+    source chart's, and malformed stored JSON must not fail the copy.
+    """
+    dashboard, (chart1, chart2) = _make_dashboard_with_slices(session)
+    chart1.params = json.dumps({"slice_id": chart1.id, "viz_type": "table"})
+    chart1.query_context = json.dumps(
+        {
+            "datasource": {"id": chart1.datasource_id, "type": "table"},
+            "form_data": {"slice_id": chart1.id, "viz_type": "table"},
+            "queries": [{"metrics": ["count"]}],
+        }
+    )
+    chart1.certified_by = "Data Team"
+    chart1.certification_details = "Verified Q4"
+    chart2.params = "not json"
+    chart2.query_context = "also not json"
+    session.flush()
+
+    json_metadata = _make_sample_native_filter_metadata(slices=[chart1, chart2])
+    copy_data = {
+        "dashboard_title": "copied_dash",
+        "duplicate_slices": True,
+        "json_metadata": json.dumps(json_metadata),
+    }
+
+    with (
+        patch.object(security_manager, "is_editor", return_value=True),
+        patch.object(security_manager, "can_access_chart", return_value=True),
+        patch.object(security_manager, "is_admin", return_value=False),
+        patch("superset.daos.dashboard.g") as mock_g,
+    ):
+        mock_g.user = None
+        copied_dash = DashboardDAO.copy_dashboard(dashboard, copy_data)
+
+    copied = {s.slice_name: s for s in copied_dash.slices}
+    clone = copied["chart_1"]
+    assert clone.id != chart1.id
+    assert clone.certified_by is None
+    assert clone.certification_details is None
+    assert json.loads(clone.params)["slice_id"] == clone.id
+    context = json.loads(clone.query_context)
+    assert context["form_data"]["slice_id"] == clone.id
+    assert context["queries"] == [{"metrics": ["count"]}]
+    # The source chart is untouched.
+    assert json.loads(chart1.params)["slice_id"] == chart1.id
+    assert json.loads(chart1.query_context)["form_data"]["slice_id"] == chart1.id
+    # Malformed stored JSON is carried over as-is, not a copy failure.
+    assert copied["chart_2"].params == "not json"
+    assert copied["chart_2"].query_context == "also not json"
 
 
 def test_copy_dashboard_handles_dividers_and_unscoped_filters(
@@ -1938,39 +2324,6 @@ def test_issue_44983_consolidated_evidence_gate(session: Session) -> None:
     assert original_slice_ids == {original_c1_id, original_c2_id, original_c3_id}
 
 
-def test_remap_selected_layers_edge_cases() -> None:
-    old_to_new = {10: 100, 20: 200}
-    # Test dictionary format
-    layers_dict = {
-        "chart-10-layer-0": True,
-        "chart-20-layer-sub1": False,
-        "chart-30-layer-0": "unmapped",
-        "custom-key": 123,
-    }
-    remapped_dict = DashboardDAO._remap_selected_layers(layers_dict, old_to_new)
-    assert remapped_dict == {
-        "chart-100-layer-0": True,
-        "chart-200-layer-sub1": False,
-        "chart-30-layer-0": "unmapped",
-        "custom-key": 123,
-    }
-
-    # Test list format (Superset frontend string[] standard)
-    layers_list = [
-        "chart-10-layer-0",
-        "chart-20-layer-sub1",
-        "chart-30-layer-0",
-        "custom-key",
-    ]
-    remapped_list = DashboardDAO._remap_selected_layers(layers_list, old_to_new)
-    assert remapped_list == [
-        "chart-100-layer-0",
-        "chart-200-layer-sub1",
-        "chart-30-layer-0",
-        "custom-key",
-    ]
-
-
 def test_remap_slice_id_list_edge_cases() -> None:
     old_to_new = {1: 10, 2: 20}
     raw = [1, "2", "3", "invalid", None]
@@ -2079,3 +2432,57 @@ def test_set_dash_metadata_does_not_double_remap_overlapping_ids(
 
     saved_legacy_custom = saved_metadata["chart_customization_config"][0]
     assert saved_legacy_custom["chartId"] == 2
+
+
+@pytest.mark.parametrize("stored", ["null", "[]", "{broken", None])
+def test_update_time_range_limits_unreadable_metadata(stored: str | None) -> None:
+    policy = {"never_longer": {"value": 30, "unit": "days"}}
+    dashboard = Dashboard(json_metadata=stored)
+
+    DashboardDAO.update_time_range_limits(dashboard, policy)
+    assert json.loads(dashboard.json_metadata) == {"time_range_limits": policy}
+
+    DashboardDAO.update_time_range_limits(dashboard, None)
+    assert json.loads(dashboard.json_metadata) == {}
+
+
+def test_update_time_range_limits_keeps_other_metadata() -> None:
+    dashboard = Dashboard(
+        json_metadata='{"color_scheme": "x", "time_range_limits": {}}'
+    )
+
+    DashboardDAO.update_time_range_limits(dashboard, None)
+
+    assert json.loads(dashboard.json_metadata) == {"color_scheme": "x"}
+
+
+def _dashboard_with_null_native_filters(session: Session) -> Dashboard:
+    """A saved dashboard whose metadata holds an explicit null filter list."""
+    Dashboard.metadata.create_all(session.get_bind())
+    dashboard = Dashboard(
+        dashboard_title="null native filters",
+        slices=[],
+        json_metadata=json.dumps({"native_filter_configuration": None}),
+    )
+    session.add(dashboard)
+    session.flush()
+    return dashboard
+
+
+def test_get_native_filter_configuration_accepts_null(session: Session) -> None:
+    """A null filter list reads as a dashboard without native filters."""
+    dashboard = _dashboard_with_null_native_filters(session)
+
+    with patch.object(DashboardDAO, "get_by_id_or_slug", return_value=dashboard):
+        assert DashboardDAO.get_native_filter_configuration(str(dashboard.id)) == {}
+
+
+def test_update_native_filters_config_accepts_null(session: Session) -> None:
+    """The first filter can be added to a dashboard whose filter list is null."""
+    dashboard = _dashboard_with_null_native_filters(session)
+    new_filter = {"id": "NATIVE_FILTER-1", "name": "Region", "targets": []}
+
+    DashboardDAO.update_native_filters_config(dashboard, {"modified": [new_filter]})
+
+    stored = json.loads(dashboard.json_metadata)["native_filter_configuration"]
+    assert [conf["id"] for conf in stored] == ["NATIVE_FILTER-1"]

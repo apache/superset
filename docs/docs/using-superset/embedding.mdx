@@ -30,9 +30,12 @@ Superset dashboards can be embedded directly in host applications using the `@su
 
 - The `EMBEDDED_SUPERSET` feature flag must be enabled.
 - The embedding domain and allowed origins must be configured by an admin.
+- The **Embed dashboard** menu requires `can set embedded` on Dashboard. Only Admin has this permission by default. Grant it to a custom role to let its users configure embedding.
   :::
 
 ## Quick Start
+
+To configure embedding through the API, send `POST /api/v1/dashboard/<id>/embedded` with a JSON body such as `{"allowed_domains": ["https://app.example.com"]}`. Use the response’s `result.uuid` as the `id` in `embedDashboard`. Configuring CORS alone does not create an embedded dashboard.
 
 Install the SDK:
 
@@ -59,6 +62,83 @@ embedDashboard({
 
 `fetchGuestToken` must return a **guest token** obtained from your server by calling Superset's `/api/v1/security/guest_token/` endpoint with a service account. Do not call this endpoint from client-side code.
 
+`fetchGuestToken` must resolve to the token **string**. The endpoint responds with `{"token": "..."}`, so unwrap it, whether your backend passes that response through or returns its own JSON. If the function resolves to the JSON object instead, the dashboard shows "Something went wrong with embedded authentication", and if it resolves to a `Response`, it stays on the loading spinner:
+
+```javascript
+async function fetchTokenFromYourBackend() {
+  const response = await fetch('/my-backend/superset-guest-token');
+  const { token } = await response.json();
+  return token; // a string, not the Response or the JSON object
+}
+```
+
+If Superset is set up with OAuth or another SSO login, the service account can't log in to the API with a password by default. See [Logging in to the REST API with OAuth or SSO](/admin-docs/security/#logging-in-to-the-rest-api-with-oauth-or-sso).
+
+## The guest role and per-user access
+
+Every guest token user gets the permissions of one role, named by `GUEST_ROLE_NAME` (default: `Public`). Create a dedicated role for guests with only the permissions embedded dashboards need, point `GUEST_ROLE_NAME` at it, and leave `Public` empty unless you also allow anonymous access. Leave `can explore on Superset` out of that role (`Admin`, `Alpha` and `Gamma` all include it): it is what adds **Edit chart** and similar actions to an embedded dashboard. Editing isn't supported in embedded dashboards.
+
+Since all guests share that role, decide per user in your backend what each one gets when you request the token:
+
+- `resources` lists only the dashboards that user should see.
+- `rls` adds row filters for that user, for example `[{"clause": "customer_id = 42"}]`.
+
+## Dashboard handle methods
+
+`embedDashboard()` returns a promise that resolves to a handle for the embedded dashboard. Use it to read the dashboard's state, react to filter changes, and control the iframe from the host application:
+
+```javascript
+const dashboard = await embedDashboard({
+  /* options as in the Quick Start */
+});
+
+const { height } = await dashboard.getScrollSize();
+document.getElementById('superset-container').style.height = `${height}px`;
+```
+
+Methods that return a promise wait for a reply from the embedded dashboard.
+
+| Method | Returns | What it does |
+| ------ | ------- | ------------ |
+| `getScrollSize()` | `Promise<{ width: number; height: number }>` | Size of the dashboard content, for sizing the iframe to fit. Until the dashboard grid has rendered, the height is the frame's own height. |
+| `unmount()` | `void` | Removes the iframe, stops refreshing the guest token, and closes the message channel. Calls still waiting for a reply reject with `PortClosedError`. |
+| `getDashboardPermalink(anchor: string)` | `Promise<string>` | Creates a permalink to the dashboard in its current state: filters, active tabs, and the state of charts that keep one (such as AG Grid tables). `anchor` names the element to scroll to when the link is opened. `resolvePermalinkUrl` (below) controls the URL returned. |
+| `getActiveTabs()` | `Promise<string[]>` | IDs of the dashboard's active tabs. |
+| `getDataMask()` | `Promise<Record<string, any>>` | The dashboard's data mask: the state of each native filter and cross-filter, keyed by filter or chart ID. |
+| `observeDataMask(callback)` | `void` | Calls `callback` with the data mask each time it changes. The object also carries `crossFiltersChanged` and `nativeFiltersChanged` booleans saying which kind of filter changed. Requires `dashboardUiConfig: { emitDataMasks: true }`. |
+| `setDataMask(dataMask: Record<string, any>)` | `Promise<void>` | Applies filter state to the dashboard. See [Applying filter state](#applying-filter-state). |
+| `getChartStates()` | `Promise<Record<string, any>>` | Interactive state, such as sorting, filtering and column order, of charts that keep one (such as AG Grid tables), keyed by chart ID. |
+| `getChartDataPayloads(params?: { chartId?: number })` | `Promise<Record<string, any>>` | The chart data request payloads for those stateful charts, with the current filters and chart state applied, keyed by chart ID. Pass `chartId` to get one chart's payload. |
+| `setThemeConfig(themeConfig: Record<string, any>)` | `void` | Applies a theme configuration to the dashboard. |
+| `setThemeMode(mode: 'default' \| 'dark' \| 'system')` | `void` | Sets the dashboard's theme mode. |
+
+The theme set with `setThemeConfig` or `setThemeMode` is applied again when the dashboard navigates to another page inside the iframe. A call still waiting for a reply when that happens rejects with `PortClosedError`, which the SDK exports.
+
+### Applying filter state
+
+`setDataMask` applies a data mask in the shape that `getDataMask` and `observeDataMask` return, so a host can save the filter state a user picked and restore it later:
+
+```javascript
+// Save the current filter state...
+const saved = await dashboard.getDataMask();
+localStorage.setItem('dashboard-filters', JSON.stringify(saved));
+
+// ...and restore it, for example the next time the dashboard is embedded.
+try {
+  await dashboard.setDataMask(
+    JSON.parse(localStorage.getItem('dashboard-filters')),
+  );
+} catch (error) {
+  // The embedded Superset version doesn't support setDataMask.
+}
+```
+
+- Entries whose key isn't a filter or chart on this dashboard are ignored, with a warning in the browser console. Entries that aren't objects, such as the `crossFiltersChanged` and `nativeFiltersChanged` flags from `observeDataMask`, are dropped, so a mask received from the observer can be passed back as it is.
+- A mask set before the dashboard has finished loading is applied once it loads. The promise resolves as soon as the mask is queued, not when it's applied, so `getDataMask` called right after can still return the earlier state until loading finishes.
+- The promise rejects when the embedded Superset doesn't support `setDataMask`, instead of doing nothing.
+
+`setDataMask` is newer than the other methods. It needs a Superset version that includes it and an `@superset-ui/embedded-sdk` release later than 0.4.0. That SDK release is also the first with the `PortClosedError` export, with `unmount()` closing the message channel and rejecting calls still waiting for a reply, and with the theme applied again after the dashboard navigates. In 0.4.0, `unmount()` only removes the iframe and stops refreshing the guest token.
+
 ## Guest data access
 
 Embedded guest tokens grant access to data sources reachable through their
@@ -69,6 +149,8 @@ guest role has permission to read its underlying tables. Requests to `/api/v1/ex
 and to the Explore permalink POST and GET endpoints
 (`/api/v1/explore/permalink` and `/api/v1/explore/permalink/<key>`)
 for an unauthorized query datasource return HTTP 403, like unauthorized dataset requests.
+
+To enable **Drill by** or **Drill to detail**, grant the [drill permissions](/admin-docs/security/#drill-permissions) to the embedded guest role. The SDK has no `hasDrillBy` option.
 
 ## Chart display names
 
@@ -105,6 +187,103 @@ honors existing `can_access_chart` and `raise_for_access` overrides and the
 guest checks reuse the dashboard grant. Non-guest checks reuse the request's denied
 datasource decision and prefetched chart editors and viewers without repeating
 datasource permission queries for every chart.
+
+## Limiting a guest token to some datasets
+
+By default a guest token can query every dataset used by the dashboards it names. To narrow
+that, add a `datasets` list of dataset IDs to the body of the `POST /api/v1/security/guest_token/`
+request:
+
+```json
+{
+  "user": { "username": "embedded-viewer" },
+  "resources": [{ "type": "dashboard", "id": "dashboard-uuid-here" }],
+  "rls": [],
+  "datasets": [12, 15]
+}
+```
+
+With `datasets` present, the guest can only query the listed SQL datasets. Charts on the
+dashboard that use any other dataset, or a semantic view, fail with an access error. An empty
+list allows no dataset. Leave `datasets` out (or send `null`) to keep the default.
+
+The list only narrows access: listing a dataset the dashboard doesn't use grants nothing.
+
+## Validating guest-token requests
+
+Set `GUEST_TOKEN_VALIDATOR_HOOK` in `superset_config.py` to a callable that takes the validated request body. Returning a falsy value rejects the request with HTTP 400. For example, a deployment that embeds data for tenant 42 can require exactly one global RLS rule with a known clause:
+
+```python
+def validate_guest_token(body):
+    return body["rls"] == [{"clause": "tenant_id = 42"}]
+
+GUEST_TOKEN_VALIDATOR_HOOK = validate_guest_token
+```
+
+## Revoking guest tokens
+
+A guest token stays valid until it expires (`GUEST_TOKEN_JWT_EXP_SECONDS`). Two mechanisms end
+outstanding tokens earlier. Tokens issued after a revocation takes effect are not affected,
+apart from the cases noted below, so the host application can request new ones as usual.
+
+### All guest tokens
+
+Turn on version-based revocation in `superset_config.py`:
+
+```python
+GUEST_TOKEN_REVOCATION_ENABLED = True  # default: False
+```
+
+Each token then records a revocation version when it is issued. To end every outstanding guest
+token, run:
+
+```bash
+superset revoke-guest-tokens
+```
+
+The command increments the version stored in the metadata database, and tokens issued with a
+lower version are refused from then on. A token request that is already in progress when the
+command runs can still come back with the old version; that token is refused right away, and the
+host application can request a new one. Tokens issued while the setting is off count as version
+0, so once the command has been run they are refused whenever the setting is on.
+
+Only tokens requested from `/api/v1/security/guest_token/` get the current version (the `rev`
+claim). If your application signs guest tokens itself, add a `rev` claim with the current version
+(the command prints it) or request tokens from the API instead: once the command has run, a token
+without `rev` is refused while the setting is on, however recently it was issued.
+
+The command also works while the setting is off and prints a warning. The new version is not
+checked until the setting is turned on, and turning it on then refuses every token issued in the
+meantime, including ones issued after the command ran.
+
+If Superset can't read the stored version from the metadata database, it falls back to 0, so no
+token is refused by version until the read succeeds again.
+
+### Tokens for one embedded dashboard
+
+To end the tokens issued for a single embedded dashboard, call
+`revoke_guest_token_access` on the security manager with the dashboard's embedded ID (the ID
+from the dashboard's **Embed** settings that you pass to `embedDashboard`), for example from
+`superset shell`:
+
+```python
+from superset import security_manager
+
+security_manager.revoke_guest_token_access("embedded-uuid-here")
+```
+
+This stores a cutoff time on the embedded dashboard. Guest tokens for that dashboard issued
+before the cutoff, or carrying no issue time, are refused; it doesn't need
+`GUEST_TOKEN_REVOCATION_ENABLED`. The cutoff defaults to the current time rounded up to the next
+second, so a token requested in the same second is refused too. Pass `before=<epoch seconds>` to
+set a different cutoff; with a future time, tokens issued before it are refused even if they were
+issued after the call. An unknown embedded ID is ignored.
+
+The cutoff applies to every token that names this dashboard: a token for several dashboards is
+refused on all of them, not just this one.
+
+Each call replaces the dashboard's previous cutoff. A call with an earlier cutoff than the current
+one lets unexpired tokens issued between the two pass this dashboard's cutoff check again.
 
 ---
 
@@ -149,6 +328,27 @@ EMBEDDED_DISABLE_PERMALINK_ORIGIN_REWRITE = True
 ```
 
 This defaults to `False` (rewrite enabled) and only affects non-embedded permalinks. Flipping the default would regress the common proxied/subdirectory deployment by exposing an unreachable internal host in copied permalinks.
+
+### `guestTokenFetchTimeoutMs`
+
+The SDK calls `fetchGuestToken` when the dashboard loads and again before each token expires.
+`guestTokenFetchTimeoutMs` (default `30000`) limits how long it waits for each call:
+
+```javascript
+embedDashboard({
+  /* ... */
+  fetchGuestToken: () => fetchTokenFromYourBackend(),
+  guestTokenFetchTimeoutMs: 10000,
+});
+```
+
+- If the first call fails or times out, the embed is removed and the promise returned by
+  `embedDashboard()` rejects with the error, unless the iframe reloaded while that call was in
+  flight. The reload starts a token request of its own, which keeps retrying, so the embed stays.
+- If a later refresh fails or times out, the SDK keeps the current token and tries again after
+  10 seconds.
+
+Set it to `0` to wait without a time limit.
 
 ---
 
@@ -228,7 +428,8 @@ Update each such connection before turning the flag on, in one of two ways:
 2. Open the Snowflake connection for editing. On the **Basic** tab, expand **OAuth2
    client information** and enter the client ID, client secret, authorization and token
    request URIs, and scope. Alternatively, configure a deployment-wide client for
-   Snowflake in `DATABASE_OAUTH2_CLIENTS`.
+   Snowflake in `DATABASE_OAUTH2_CLIENTS`. See
+   [Database OAuth2](/admin-docs/configuration/database-oauth2) for both options.
 3. On the **Advanced** tab, under **Security**, turn on **Impersonate logged in user**.
    On a new connection this option appears only after you connect, so connect first and
    then edit the connection.
@@ -263,11 +464,13 @@ is otherwise disabled.
 
 - Both `EMBEDDED_SUPERSET` and `EMBEDDED_CREDENTIAL_FALLBACK` must be enabled. While
   either is off, a stored credential is preserved, unused, and does not block unrelated
-  edits.
+  edits, but a new or changed credential is refused.
 - The connection needs an OAuth2 client — per-connection **OAuth2 client information**
   or a deployment-wide `DATABASE_OAUTH2_CLIENTS` entry — and **Impersonate logged in
   user** must be on. Superset refuses to save a credential otherwise, and it never
-  applies to a connection without OAuth2.
+  applies to a connection without OAuth2. A client whose ID or secret is blank counts
+  as no client. While a credential is stored, turning impersonation off is refused;
+  remove the credential first.
 - Embedded viewers run with the embedded account's **default Snowflake role**. The
   connection's configured role and authenticator are not used for guest connections.
 - The embedded account needs `USAGE` on the connection's warehouse.
@@ -343,6 +546,32 @@ The following URL parameters can be passed through the `urlParams` option in `da
 | `standalone`     | `0`, `1`, `2`, `3` | `0`: normal; `1`: hide nav; `2`: hide nav + title; `3`: hide nav + title + tabs |
 | `show_filters`   | `0`, `1`           | Show or hide the native filter bar                                              |
 | `expand_filters` | `0`, `1`           | Start with filter bar expanded or collapsed                                     |
+
+Other entries in `urlParams` are passed to the dashboard's charts, and a virtual dataset can read them with the `url_param` Jinja macro (this needs the `ENABLE_TEMPLATE_PROCESSING` feature flag). There's no separate parameters option. For example, with `urlParams: { region: 'emea' }`, a virtual dataset can use:
+
+```sql
+SELECT * FROM sales WHERE region = '{{ url_param('region') }}'
+```
+
+Viewers can change the iframe URL, so restrict these values to a list of expected ones, as shown in [Custom URL Parameters](/admin-docs/configuration/sql-templating#custom-url-parameters), and use the guest token's `rls` clauses for anything that must hold for a user.
+
+### Dashboard language
+
+The SDK and guest token have no dedicated language setting. To select a configured language, pass `dashboardUiConfig: { urlParams: { lang: "fr" } }` and read it when Superset serves the iframe. In `superset_config.py`:
+
+```python
+from flask import request, session
+
+def FLASK_APP_MUTATOR(app):
+    @app.before_request
+    def set_embed_locale():
+        if request.endpoint == "EmbeddedView.embedded":
+            lang = request.args.get("lang")
+            if lang in app.config["LANGUAGES"]:
+                session["locale"] = lang
+```
+
+Before 7.0, the language-pack endpoint requires a signed-in user, so non-English packs can fail to load in embedded dashboards. The 7.0 release candidates let embedded dashboards fetch translations without a login.
 
 ---
 

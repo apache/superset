@@ -35,9 +35,14 @@ from superset.commands.database.utils import (
 )
 from superset.constants import EMBEDDED_CREDENTIALS_KEY, PASSWORD_MASK
 from superset.daos.database import DatabaseDAO
-from superset.databases.utils import embedded_credentials_incomplete, make_url_safe
+from superset.databases.utils import (
+    embedded_credentials_error,
+    embedded_credentials_incomplete,
+    make_url_safe,
+)
 from superset.db_engine_specs import get_engine_spec
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+from superset.exceptions import SupersetException
 from superset.extensions import event_logger
 from superset.models.core import Database
 from superset.utils import json
@@ -158,7 +163,12 @@ class ValidateDatabaseParametersCommand(BaseCommand):
                         ),
                         error_type=SupersetErrorType.CONNECTION_ACCESS_DENIED_ERROR,
                         level=ErrorLevel.ERROR,
-                        extra={"invalid": ["access_token"]},
+                        # Refused before any attempt: the client asks for
+                        # the token rather than reporting a failed connection.
+                        extra={
+                            "invalid": ["access_token"],
+                            "credential_required": "access_token",
+                        },
                     )
                 ]
             )
@@ -177,6 +187,9 @@ class ValidateDatabaseParametersCommand(BaseCommand):
                             ),
                             error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
                             level=ErrorLevel.ERROR,
+                            # Nothing was tried, so the client asks for the
+                            # password rather than reporting a failed attempt.
+                            extra={"credential_required": "password"},
                         )
                     ]
                 )
@@ -208,32 +221,36 @@ class ValidateDatabaseParametersCommand(BaseCommand):
         database.db_engine_spec.mutate_db_for_connection_test(database)
 
         alive = False
-        with database.get_sqla_engine() as engine:
-            try:
-                with closing(engine.raw_connection()) as conn:
-                    alive = engine.dialect.do_ping(conn)
-            except Exception as ex:
-                # If the connection failed because OAuth2 is needed, we can save the
-                # database and trigger the OAuth2 flow whenever a user tries to run a
-                # query.
-                if (
-                    database.is_oauth2_enabled()
-                    and database.db_engine_spec.needs_oauth2(ex)
-                ):
-                    return
-
-                url = make_url_safe(sqlalchemy_uri)
-                context = {
-                    "hostname": url.host,
-                    "password": url.password,
-                    "port": url.port,
-                    "username": url.username,
-                    "database": url.database,
-                }
-                errors = database.db_engine_spec.extract_errors(
-                    ex, context, database_name=database.unique_name
-                )
-                raise DatabaseTestConnectionFailedError(errors, status=400) from ex
+        try:
+            with database.get_sqla_engine() as engine:
+                try:
+                    with closing(engine.raw_connection()) as conn:
+                        alive = engine.dialect.do_ping(conn)
+                        if alive:
+                            database.db_engine_spec.validate_connection_target(
+                                database, conn
+                            )
+                except Exception as ex:
+                    # If the connection failed because OAuth2 is needed, we can
+                    # save the database and trigger the OAuth2 flow whenever a
+                    # user tries to run a query. Returning here, inside the
+                    # engine context, keeps ``check_for_oauth2`` from replacing
+                    # the driver error with an ``OAuth2RedirectError``.
+                    if (
+                        database.is_oauth2_enabled()
+                        and database.db_engine_spec.needs_oauth2(ex)
+                    ):
+                        return
+                    raise self._connection_failed(database, sqlalchemy_uri, ex) from ex
+        except SupersetException:
+            # Typed errors (e.g. from SSH tunnel setup, or the failure raised
+            # above) already carry their own status and payload.
+            raise
+        except Exception as ex:
+            # Building or connecting the engine can itself fail (e.g. a
+            # malformed host resolving to a connection or STS error for cloud
+            # warehouses); report it as a 400 rather than an unhandled 500.
+            raise self._connection_failed(database, sqlalchemy_uri, ex) from ex
 
         if not alive:
             raise DatabaseOfflineError(
@@ -243,6 +260,23 @@ class ValidateDatabaseParametersCommand(BaseCommand):
                     level=ErrorLevel.ERROR,
                 ),
             )
+
+    @staticmethod
+    def _connection_failed(
+        database: Database, sqlalchemy_uri: str, ex: Exception
+    ) -> DatabaseTestConnectionFailedError:
+        url = make_url_safe(sqlalchemy_uri)
+        context = {
+            "hostname": url.host,
+            "password": url.password,
+            "port": url.port,
+            "username": url.username,
+            "database": url.database,
+        }
+        errors = database.db_engine_spec.extract_errors(
+            ex, context, database_name=database.unique_name
+        )
+        return DatabaseTestConnectionFailedError(errors, status=400)
 
     def _load_model(self) -> None:
         """Load the existing database model if updating."""
@@ -330,6 +364,17 @@ class ValidateDatabaseParametersCommand(BaseCommand):
         if not embedded_credentials_incomplete(
             credentials, engine_spec.validate_embedded_credentials
         ):
+            if message := embedded_credentials_error(
+                engine_spec,
+                credentials,
+                self._model.encrypted_extra if self._model else None,
+            ):
+                return SupersetError(
+                    message=message,
+                    error_type=SupersetErrorType.INVALID_PAYLOAD_SCHEMA_ERROR,
+                    level=ErrorLevel.ERROR,
+                    extra={"invalid": [EMBEDDED_CREDENTIALS_KEY]},
+                )
             return None
 
         return SupersetError(

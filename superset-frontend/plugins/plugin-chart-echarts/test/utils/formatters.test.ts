@@ -28,13 +28,15 @@ import {
 } from '@superset-ui/core';
 import {
   coerceTemporalMs,
+  createPaddedExtentFloorFormatter,
   createSpacedXAxisFormatter,
-  getPercentFormatter,
   getBoundaryTimeFormatter,
-  getZoomLabelOptions,
+  getPercentFormatter,
+  getSmartDateFormatter,
   getTooltipTimeFormatter,
   getXAxisDomain,
   getXAxisFormatter,
+  getZoomLabelOptions,
 } from '../../src/utils/formatters';
 
 // The app normally registers these via setupFormatters() at bootstrap.
@@ -52,6 +54,7 @@ test.each([
   [TimeGranularity.WEEK, 'Mon 17 Aug 2026'],
   [TimeGranularity.MONTH, 'Aug 2026'],
   [TimeGranularity.QUARTER, '2026 Q3'],
+  [TimeGranularity.QUARTER_YEAR, '2026 Q3'],
   [TimeGranularity.YEAR, '2026'],
   [TimeGranularity.HOUR, '2026-08-17 09:30'],
 ])(
@@ -320,10 +323,7 @@ test('getTooltipTimeFormatter respects the time grain for the SMART_DATE path', 
     SMART_DATE_ID,
     TimeGranularity.QUARTER,
   ) as TimeFormatter;
-  expect(quarterFormatter.format(date)).toEqual(expect.stringContaining('Q1'));
-  expect(quarterFormatter.format(date)).toEqual(
-    expect.stringContaining('2021'),
-  );
+  expect(quarterFormatter.format(date)).toEqual('2021 Q1');
 
   const yearFormatter = getTooltipTimeFormatter(
     SMART_DATE_ID,
@@ -354,6 +354,32 @@ test('getTooltipTimeFormatter honors an explicit custom format over the time gra
   expect(formatter.format(new Date(Date.UTC(2021, 0, 7)))).toEqual(
     '2021-01-07',
   );
+});
+
+test('getXAxisFormatter should render quarter grain as %Y Q%q', () => {
+  const formatter = getXAxisFormatter(
+    SMART_DATE_ID,
+    TimeGranularity.QUARTER,
+  ) as TimeFormatter;
+  expect(formatter).toBeInstanceOf(TimeFormatter);
+  expect(formatter.format(new Date('2024-01-15T00:00:00Z'))).toBe('2024 Q1');
+  expect(formatter.format(new Date('2024-04-01T00:00:00Z'))).toBe('2024 Q2');
+  expect(formatter.format(new Date('2024-07-01T00:00:00Z'))).toBe('2024 Q3');
+  expect(formatter.format(new Date('2024-10-01T00:00:00Z'))).toBe('2024 Q4');
+});
+
+test('getXAxisFormatter with an explicit format should ignore quarter grain', () => {
+  const formatter = getXAxisFormatter(
+    '%Y-%m-%d',
+    TimeGranularity.QUARTER,
+  ) as TimeFormatter;
+  expect(formatter.format(new Date('2024-01-15T00:00:00Z'))).toBe('2024-01-15');
+});
+
+test('getSmartDateFormatter should render quarter grain as %Y Q%q', () => {
+  const formatter = getSmartDateFormatter(TimeGranularity.QUARTER);
+  expect(formatter).toBeInstanceOf(TimeFormatter);
+  expect(formatter.format(new Date('2024-04-10T00:00:00Z'))).toBe('2024 Q2');
 });
 
 test('getXAxisFormatter produces stable SMART_DATE output for a valid Date', () => {
@@ -716,118 +742,199 @@ test.each([undefined, 0, -1])(
   },
 );
 
-describe('coerceTemporalMs', () => {
-  test('passes a number through unchanged', () => {
-    expect(coerceTemporalMs(1712361600000)).toBe(1712361600000);
-  });
-
-  test('reads a Date object via getTime', () => {
-    const date = new Date(Date.UTC(2024, 3, 6));
-    expect(coerceTemporalMs(date)).toBe(date.getTime());
-  });
-
-  test('parses a zoned ISO string as the instant it names', () => {
-    expect(coerceTemporalMs('2026-04-06T00:00:00.000Z')).toBe(
-      Date.UTC(2026, 3, 6),
-    );
-  });
-
-  test('parses a zone-less datetime string as local time, matching ECharts', () => {
-    expect(coerceTemporalMs('2026-04-06T00:00:00')).toBe(
-      new Date(2026, 3, 6, 0, 0, 0).getTime(),
-    );
-  });
-
-  test('parses a bare date string as local midnight, matching ECharts rather than native Date', () => {
-    // `new Date('2026-04-06')` is UTC, but ECharts parses it as local time.
-    // jest.config.js fixes the test TZ to America/New_York, so they disagree.
-    const localMidnight = new Date(2026, 3, 6).getTime();
-    expect(localMidnight).not.toEqual(new Date('2026-04-06').getTime());
-    expect(coerceTemporalMs('2026-04-06')).toBe(localMidnight);
-  });
-
-  test('returns NaN for an unparseable string or a nullish value', () => {
-    expect(coerceTemporalMs('not-a-date')).toBeNaN();
-    expect(coerceTemporalMs(null)).toBeNaN();
-    expect(coerceTemporalMs(undefined)).toBeNaN();
-  });
+test('coerceTemporalMs passes a number through unchanged', () => {
+  expect(coerceTemporalMs(1712361600000)).toBe(1712361600000);
 });
 
-describe('getXAxisDomain', () => {
-  const xAxisCol = '__timestamp';
-  const t0 = Date.UTC(2024, 0, 1);
-  const t1 = Date.UTC(2024, 0, 2);
+test('coerceTemporalMs reads a Date object via getTime', () => {
+  const date = new Date(Date.UTC(2024, 3, 6));
+  expect(coerceTemporalMs(date)).toBe(date.getTime());
+});
 
-  test('finds the min/max of a purely numeric column', () => {
-    expect(
-      getXAxisDomain([[{ [xAxisCol]: t0 }, { [xAxisCol]: t1 }]], xAxisCol),
-    ).toEqual([t0, t1]);
-  });
+test('coerceTemporalMs parses a zoned ISO string as the instant it names', () => {
+  expect(coerceTemporalMs('2026-04-06T00:00:00.000Z')).toBe(
+    Date.UTC(2026, 3, 6),
+  );
+});
 
-  test('finds the min/max when every value is a Date object', () => {
-    // Regression: getXAxisDomain used to only recognize `typeof === 'number'`,
-    // so a column of Date objects (as MixedTimeseries/Timeseries transformProps
-    // pass through in some data-fetch paths) found no bounds at all and the
-    // grain-aware bar-width cap silently fell back to the flat 100px default.
-    expect(
-      getXAxisDomain(
-        [[{ [xAxisCol]: new Date(t0) }, { [xAxisCol]: new Date(t1) }]],
-        xAxisCol,
-      ),
-    ).toEqual([t0, t1]);
-  });
+test('coerceTemporalMs parses a zone-less datetime string as local time, matching ECharts', () => {
+  expect(coerceTemporalMs('2026-04-06T00:00:00')).toBe(
+    new Date(2026, 3, 6, 0, 0, 0).getTime(),
+  );
+});
 
-  test('finds the min/max when every value is an ISO string', () => {
-    expect(
-      getXAxisDomain(
+test('coerceTemporalMs parses a bare date string as local midnight, matching ECharts rather than native Date', () => {
+  // `new Date('2026-04-06')` is UTC, but ECharts parses it as local time.
+  // jest.config.js fixes the test TZ to America/New_York, so they disagree.
+  const localMidnight = new Date(2026, 3, 6).getTime();
+  expect(localMidnight).not.toEqual(new Date('2026-04-06').getTime());
+  expect(coerceTemporalMs('2026-04-06')).toBe(localMidnight);
+});
+
+test('coerceTemporalMs returns NaN for an unparseable string or a nullish value', () => {
+  expect(coerceTemporalMs('not-a-date')).toBeNaN();
+  expect(coerceTemporalMs(null)).toBeNaN();
+  expect(coerceTemporalMs(undefined)).toBeNaN();
+});
+
+const xAxisCol = '__timestamp';
+const t0 = Date.UTC(2024, 0, 1);
+const t1 = Date.UTC(2024, 0, 2);
+
+test('getXAxisDomain finds the min/max of a purely numeric column', () => {
+  expect(
+    getXAxisDomain([[{ [xAxisCol]: t0 }, { [xAxisCol]: t1 }]], xAxisCol),
+  ).toEqual([t0, t1]);
+});
+
+test('getXAxisDomain finds the min/max when every value is a Date object', () => {
+  // Regression: getXAxisDomain used to only recognize `typeof === 'number'`,
+  // so a column of Date objects (as MixedTimeseries/Timeseries transformProps
+  // pass through in some data-fetch paths) found no bounds at all, leaving
+  // the x-axis label spacing in createSpacedXAxisFormatter without a domain
+  // to measure against.
+  expect(
+    getXAxisDomain(
+      [[{ [xAxisCol]: new Date(t0) }, { [xAxisCol]: new Date(t1) }]],
+      xAxisCol,
+    ),
+  ).toEqual([t0, t1]);
+});
+
+test('getXAxisDomain finds the min/max when every value is an ISO string', () => {
+  expect(
+    getXAxisDomain(
+      [
         [
-          [
-            { [xAxisCol]: '2024-01-01T00:00:00.000Z' },
-            { [xAxisCol]: '2024-01-02T00:00:00.000Z' },
-          ],
+          { [xAxisCol]: '2024-01-01T00:00:00.000Z' },
+          { [xAxisCol]: '2024-01-02T00:00:00.000Z' },
         ],
-        xAxisCol,
-      ),
-    ).toEqual([t0, t1]);
-  });
+      ],
+      xAxisCol,
+    ),
+  ).toEqual([t0, t1]);
+});
 
-  test('finds the min/max across a mix of numbers, Dates and ISO strings', () => {
-    // The two query result sets MixedTimeseries combines don't have to agree
-    // on representation; every row must still count toward the same domain.
-    expect(
-      getXAxisDomain(
+test('getXAxisDomain finds the min/max across a mix of numbers, Dates and ISO strings', () => {
+  // The two query result sets MixedTimeseries combines don't have to agree
+  // on representation; every row must still count toward the same domain.
+  expect(
+    getXAxisDomain(
+      [
+        [{ [xAxisCol]: t0 }],
         [
-          [{ [xAxisCol]: t0 }],
-          [
-            { [xAxisCol]: new Date(t1) },
-            { [xAxisCol]: '2024-01-01T12:00:00.000Z' },
-          ],
+          { [xAxisCol]: new Date(t1) },
+          { [xAxisCol]: '2024-01-01T12:00:00.000Z' },
         ],
-        xAxisCol,
-      ),
-    ).toEqual([t0, t1]);
-  });
+      ],
+      xAxisCol,
+    ),
+  ).toEqual([t0, t1]);
+});
 
-  test('ignores unparseable or nullish values without affecting the real bounds', () => {
-    expect(
-      getXAxisDomain(
+test('getXAxisDomain ignores unparseable or nullish values without affecting the real bounds', () => {
+  expect(
+    getXAxisDomain(
+      [
         [
-          [
-            { [xAxisCol]: t0 },
-            { [xAxisCol]: 'not-a-date' },
-            { [xAxisCol]: null },
-            { [xAxisCol]: t1 },
-          ],
+          { [xAxisCol]: t0 },
+          { [xAxisCol]: 'not-a-date' },
+          { [xAxisCol]: null },
+          { [xAxisCol]: t1 },
         ],
-        xAxisCol,
-      ),
-    ).toEqual([t0, t1]);
-  });
+      ],
+      xAxisCol,
+    ),
+  ).toEqual([t0, t1]);
+});
 
-  test('returns [undefined, undefined] when the column has no temporal values', () => {
-    expect(getXAxisDomain([[{ other: 1 }]], xAxisCol)).toEqual([
-      undefined,
-      undefined,
-    ]);
-  });
+test('getXAxisDomain returns [undefined, undefined] when the column has no temporal values', () => {
+  expect(getXAxisDomain([[{ other: 1 }]], xAxisCol)).toEqual([
+    undefined,
+    undefined,
+  ]);
+});
+
+test('smart date x-axis formatter ignores sub-second noise on padded-extent ticks', () => {
+  const base = getXAxisFormatter(SMART_DATE_ID) as TimeFormatter;
+  const formatter = createPaddedExtentFloorFormatter(
+    base,
+    Date.UTC(2004, 0, 1),
+    Date.UTC(2009, 0, 1),
+  );
+  // The artificial 943 ms offset would select a millisecond label (#44698).
+  const paddedBoundary = Date.UTC(2009, 0, 1) + 943;
+  expect(formatter(paddedBoundary)).toBe('2009');
+  const genuine = Date.UTC(2006, 0, 1) + 500;
+  expect(formatter(genuine)).toBe(base.format(genuine));
+});
+
+test('keeps sub-second precision at both edges of the data extent', () => {
+  const base = getXAxisFormatter(SMART_DATE_ID) as TimeFormatter;
+  const firstSecond = Date.UTC(2004, 0, 1);
+  const domainMin = firstSecond + 300;
+  const domainMax = Date.UTC(2009, 0, 1) + 500;
+  const formatter = createPaddedExtentFloorFormatter(
+    base,
+    domainMin,
+    domainMax,
+  );
+  // Fractional bounds expose any rounding of the first or last real tick.
+  expect(formatter(domainMin)).toBe(base.format(domainMin));
+  expect(formatter(domainMax)).toBe(base.format(domainMax));
+  const paddedMin = firstSecond - 943;
+  expect(formatter(paddedMin)).toBe(base.format(firstSecond - 1000));
+});
+
+test('createPaddedExtentFloorFormatter with no domain falls back to formatting as-is', () => {
+  // Without bounds the formatter has no way to identify padding.
+  const base = getXAxisFormatter(SMART_DATE_ID) as TimeFormatter;
+  const formatter = createPaddedExtentFloorFormatter(
+    base,
+    undefined,
+    undefined,
+  );
+  const noisy = Date.UTC(2009, 0, 1) + 943;
+  expect(formatter(noisy)).toBe(base.format(noisy));
+  expect(typeof formatter('2009-01-01')).toBe('string');
+});
+
+test('keeps the formatter ID ECharts uses to cache labels', () => {
+  const base = getXAxisFormatter(SMART_DATE_ID) as TimeFormatter;
+  const formatter = createPaddedExtentFloorFormatter(base, 0, 1000);
+
+  expect(formatter).toHaveProperty('id', SMART_DATE_ID);
+});
+
+test.each([
+  [Date.UTC(2020, 0, 1), '2020 Q1'],
+  [Date.UTC(2020, 3, 1), '2020 Q2'],
+  [Date.UTC(2020, 9, 1), '2020 Q4'],
+  [Date.UTC(2021, 0, 1), '2021 Q1'],
+] as const)(
+  'P0.25Y and P3M have identical smart labels at %s',
+  (date, expected) => {
+    for (const grain of [
+      TimeGranularity.QUARTER,
+      TimeGranularity.QUARTER_YEAR,
+    ]) {
+      expect(getSmartDateFormatter(grain)(date)).toBe(expected);
+      expect(getXAxisFormatter(SMART_DATE_ID, grain)?.(date)).toBe(expected);
+      expect(getTooltipTimeFormatter(SMART_DATE_ID, grain)(date)).toBe(
+        expected,
+      );
+      expect(getBoundaryTimeFormatter(SMART_DATE_ID, grain)(date)).toBe(
+        expected,
+      );
+    }
+  },
+);
+
+test('explicit axis formats take precedence over the quarter-year grain', () => {
+  expect(
+    getXAxisFormatter(
+      '%Y-%m-%d',
+      TimeGranularity.QUARTER_YEAR,
+    )?.(Date.UTC(2020, 3, 1)),
+  ).toBe('2020-04-01');
 });

@@ -23,9 +23,6 @@ import { BulkSelect, BulkSelectActionKey } from '../components/ListView';
 import { gotoWithRetry } from '../helpers/navigation';
 import { URL } from '../utils/urls';
 
-/**
- * Dashboard List Page object.
- */
 export class DashboardListPage {
   private readonly page: Page;
   private readonly table: Table;
@@ -101,9 +98,6 @@ export class DashboardListPage {
     await row.getByTestId(DashboardListPage.ACTION_TEST_IDS.EXPORT).click();
   }
 
-  /**
-   * Clicks the "Bulk select" button to enable bulk selection mode
-   */
   async clickBulkSelectButton(): Promise<void> {
     await this.bulkSelect.enable();
   }
@@ -124,9 +118,6 @@ export class DashboardListPage {
     await this.bulkSelect.clickAction(actionKey);
   }
 
-  /**
-   * Clicks the import button on the dashboard list page
-   */
   async clickImportButton(): Promise<void> {
     await new Button(this.page, this.page.getByTestId('import-button')).click();
   }

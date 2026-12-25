@@ -228,8 +228,8 @@ export interface SelectProps extends BaseSelectProps {
    * stay stable and the controls stay visible while searching. Clicking
    * "Select all" selects every selectable option in the loaded set regardless
    * of the active search, and "Clear" removes the corresponding selections;
-   * options with a falsy value (e.g. `0`, `''`, `false`, `<NULL>`), disabled
-   * options, and the transient "create new option" entry are not selectable.
+   * options with a nullish value (e.g. `<NULL>`), disabled options, and the
+   * transient "create new option" entry are not selectable.
    * "Full set" here means the currently loaded options, which for async or
    * row-limited selects may be fewer than the column's full cardinality.
    * Intended for the native Value filter, whose "Select all" targets the whole
@@ -260,6 +260,13 @@ export type SelectOptionsPagePromise = (
 ) => Promise<SelectOptionsTypePage>;
 
 export interface AsyncSelectProps extends BaseSelectProps {
+  /**
+   * Whether labels are matched exactly before creating a new option.
+   * Set to false to treat labels that differ only by case as a match,
+   * e.g. to discourage near-duplicate names.
+   * True by default.
+   */
+  caseSensitiveNewOptionMatching?: boolean;
   /**
    * It fires a request against the server after
    * the first interaction and not on render.

@@ -32,6 +32,7 @@ import {
   BaseTransformedProps,
   ContextMenuTransformedProps,
   CrossFilterTransformedProps,
+  HighlightFormData,
   LabelPositionEnum,
   LegendFormData,
   LegendOrientation,
@@ -66,6 +67,7 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   annotationLayers: AnnotationLayer[];
   area: boolean;
   colorScheme?: string;
+  connectNulls?: boolean;
   timeShiftColor?: boolean;
   contributionMode?: ContributionType;
   forecastEnabled: boolean;
@@ -80,6 +82,7 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   maxMarkerSize?: number;
   minMarkerSize?: number;
   metrics: QueryFormMetric[];
+  tooltipMetrics?: QueryFormMetric[];
   minorSplitLine: boolean;
   minorTicks: boolean;
   gridlines: boolean;
@@ -101,6 +104,7 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   truncateYAxis: boolean;
   yAxisFormat?: string;
   xAxisForceCategorical?: boolean;
+  xAxisContinuousNumeric?: boolean;
   xAxisTimeFormat?: string;
   xAxisNumberFormat?: string;
   timeGrainSqla?: TimeGranularity;
@@ -131,6 +135,7 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   colorByPrimaryAxis?: boolean;
   orientation?: OrientationType;
 } & LegendFormData &
+  HighlightFormData &
   TitleFormData;
 
 export interface EchartsTimeseriesChartProps extends BaseChartProps<EchartsTimeseriesFormData> {
@@ -181,6 +186,7 @@ export type TimeseriesChartTransformedProps =
       xValueFormatter: TimeFormatter | StringConstructor;
       xAxis: {
         label: string;
+        column?: string;
         type: AxisType;
       };
       resolvedTimeGrain?: TimeGranularity;

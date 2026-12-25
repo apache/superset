@@ -52,8 +52,8 @@ import zlib
 from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Any, TYPE_CHECKING, TypeGuard
+from datetime import datetime, timezone
+from typing import Any, cast, TYPE_CHECKING, TypeGuard
 
 from fastmcp.exceptions import ToolError
 
@@ -63,6 +63,7 @@ from superset.constants import (
     NO_TIME_RANGE,
 )
 from superset.utils import json
+from superset.utils.dates import normalize_time_bound
 
 if TYPE_CHECKING:
     import inspect
@@ -787,11 +788,20 @@ def dashboard_constraints(
     return DashboardConstraints(ordered, time_range, time_column)
 
 
-def intersect_time_ranges(scope_range: str, model_range: str | None) -> str:
+def intersect_time_ranges(
+    scope_range: str,
+    model_range: str | None,
+    normalize_bound: Callable[[datetime], datetime] = normalize_time_bound,
+    now: datetime | None = None,
+) -> str:
     """The window both ranges allow, as a time range string.
 
     The scope's own string is kept when the model adds nothing, so relative
     ranges keep their exact dataset semantics (grain alignment, timezone).
+    normalize_bound must match the destination dataset's SQL interpretation;
+    without dataset settings, naive timestamps are treated as UTC. Relative
+    ranges resolve on ``now``, the destination dataset's clock when it has a
+    timezone, as its own queries do.
     """
     from superset.common.utils.time_range_utils import (
         get_since_until_from_time_range,
@@ -801,10 +811,10 @@ def intersect_time_ranges(scope_range: str, model_range: str | None) -> str:
         return scope_range
     try:
         scope_since, scope_until = get_since_until_from_time_range(
-            time_range=scope_range
+            time_range=scope_range, now=now
         )
         model_since, model_until = get_since_until_from_time_range(
-            time_range=model_range
+            time_range=model_range, now=now
         )
     except ValueError as ex:
         raise MCPDashboardScopeError(
@@ -813,25 +823,42 @@ def intersect_time_ranges(scope_range: str, model_range: str | None) -> str:
             _ASK_USER,
         ) from ex
 
-    since = _latest(scope_since, model_since)
-    until = _earliest(scope_until, model_until)
-    if since is not None and until is not None and since >= until:
-        raise MCPDashboardScopeError(
-            f"the requested time_range {model_range!r} does not overlap the "
-            f"dashboard time range {scope_range!r}.",
-            _ASK_USER,
-        )
+    since = _latest(scope_since, model_since, normalize_bound)
+    until = _earliest(scope_until, model_until, normalize_bound)
+    if since is not None and until is not None:
+        if normalize_bound(since) >= normalize_bound(until):
+            raise MCPDashboardScopeError(
+                f"the requested time_range {model_range!r} does not overlap the "
+                f"dashboard time range {scope_range!r}.",
+                _ASK_USER,
+            )
+        # Keep the parser from reinterpreting selected calendar bounds as
+        # instants with different offsets. UTC tags prevent dataset shifts from being
+        # applied twice when these normalized endpoints reach the SQL filter.
+        if since.utcoffset() is not None or until.utcoffset() is not None:
+            since = normalize_bound(since).replace(tzinfo=timezone.utc)
+            until = normalize_bound(until).replace(tzinfo=timezone.utc)
     return f"{_iso(since)} : {_iso(until)}"
 
 
-def _latest(first: datetime | None, second: datetime | None) -> datetime | None:
-    candidates = [value for value in (first, second) if value is not None]
-    return max(candidates) if candidates else None
+def _latest(
+    first: datetime | None,
+    second: datetime | None,
+    normalize_bound: Callable[[datetime], datetime],
+) -> datetime | None:
+    if first is None or second is None:
+        return first or second
+    return first if normalize_bound(first) >= normalize_bound(second) else second
 
 
-def _earliest(first: datetime | None, second: datetime | None) -> datetime | None:
-    candidates = [value for value in (first, second) if value is not None]
-    return min(candidates) if candidates else None
+def _earliest(
+    first: datetime | None,
+    second: datetime | None,
+    normalize_bound: Callable[[datetime], datetime],
+) -> datetime | None:
+    if first is None or second is None:
+        return first or second
+    return first if normalize_bound(first) <= normalize_bound(second) else second
 
 
 def _iso(value: datetime | None) -> str:
@@ -1012,6 +1039,8 @@ def scoped_dataset_query(
     filters: list[dict[str, Any]],
     time_range: str | None,
     time_column: str | None,
+    normalize_bound: Callable[[datetime], datetime] = normalize_time_bound,
+    now: datetime | None = None,
 ) -> tuple[list[dict[str, Any]], str | None, str | None]:
     """AND the dashboard constraints into a name-based dataset query.
 
@@ -1054,7 +1083,9 @@ def scoped_dataset_query(
                 "Pass the window as time_range instead; it is intersected with "
                 "the dashboard time range.",
             )
-        time_range = intersect_time_ranges(constraints.time_range, time_range)
+        time_range = intersect_time_ranges(
+            constraints.time_range, time_range, normalize_bound, now
+        )
         time_column = scope_column
 
     final = [*filters, *scope_filters]
@@ -1133,16 +1164,54 @@ def _rewrite_dataset_request(
     dataset: Any,
     make_filter: Callable[[dict[str, Any]], Any],
 ) -> Any:
+    from superset.common.utils.time_range_utils import get_dataset_now
+
+    time_col = next(
+        (col for col in dataset.columns if col.column_name == constraints.time_column),
+        None,
+    )
+
+    def normalize_bound(value: datetime) -> datetime:
+        """Compare in the same frame that the destination dataset queries."""
+        adjust = getattr(dataset, "adjust_time_bounds", None)
+        if not callable(adjust):
+            return normalize_time_bound(value)
+        bound, _ = adjust(value, None, time_col)
+        return cast(datetime, bound)
+
     request_filters = list(_field(request, "filters") or [])
+    original_time_column = _field(request, "time_column")
+    temporal_columns = {c.column_name for c in dataset.columns if c.is_dttm}
     filters, time_range, time_column = scoped_dataset_query(
         constraints,
         subject=f"dataset {getattr(dataset, 'table_name', dataset.id)!r}",
         columns={column.column_name for column in dataset.columns},
-        temporal_columns={c.column_name for c in dataset.columns if c.is_dttm},
+        temporal_columns=temporal_columns,
         filters=[_as_clause(f) for f in request_filters],
         time_range=_field(request, "time_range"),
-        time_column=_field(request, "time_column"),
+        time_column=original_time_column,
+        normalize_bound=normalize_bound,
+        now=get_dataset_now(dataset),
     )
+    if (
+        _field(request, "time_grain")
+        and original_time_column is None
+        and time_column is not None
+    ):
+        requested_cols = _field(request, "columns") or []
+        requested_dttm = next(
+            (col for col in requested_cols if col in temporal_columns),
+            None,
+        )
+        if requested_dttm is not None and requested_dttm != time_column:
+            raise MCPDashboardScopeError(
+                f"time_grain on {requested_dttm!r} conflicts with the "
+                f"dashboard's time filter on {time_column!r}: rewriting "
+                f"time_column to {time_column!r} would bucket {time_column!r} "
+                f"instead of {requested_dttm!r}.",
+                f"Group by {time_column!r} instead, omit time_grain, or use "
+                "the dashboard's charts.",
+            )
     scope_filters = [make_filter(clause) for clause in filters[len(request_filters) :]]
     return _with_fields(
         request,
@@ -1195,6 +1264,13 @@ def _gate_generate_chart(request: Any, scope: DashboardScope) -> Any:
     return request
 
 
+def _gate_duplicate_chart(request: Any, scope: DashboardScope) -> Any:
+    """Apply creation's data-preview gate, not update's in-place write gate."""
+    if _field(request, "generate_preview") and _wants_data_preview(request):
+        raise _refuse_data_preview("duplicate_chart")
+    return request
+
+
 def _gate_update_chart(request: Any, scope: DashboardScope) -> Any:
     # generate_preview=True only returns an Explore link; False saves the edit.
     if not _field(request, "generate_preview"):
@@ -1220,6 +1296,17 @@ def _refuse_definition_change(tool_name: str) -> MCPDashboardScopeError:
     )
 
 
+def _refuse_canvas_rows(tool_name: str) -> Rewriter:
+    def refuse(request: Any, scope: DashboardScope) -> Any:
+        raise MCPDashboardScopeError(
+            f"{tool_name} returns rows from canvas widget queries, which the "
+            "active dashboard filters do not cover.",
+            "Read canvas data outside a dashboard-scoped conversation.",
+        )
+
+    return refuse
+
+
 def _refuse_while_scoped(tool_name: str) -> Rewriter:
     def refuse(request: Any, scope: DashboardScope) -> Any:
         raise _refuse_definition_change(tool_name)
@@ -1236,10 +1323,16 @@ DEFINITION_CHANGING_TOOLS = (
     "update_dashboard",
     "create_virtual_dataset",
     "update_dataset",
+    "create_dataset_column",
+    "update_dataset_column",
     "create_dataset_metric",
     "update_dataset_metric",
     "restore_chart",
     "restore_dataset",
+    # Restoring a version can re-point a chart at another dataset or query,
+    # or change which charts sit on a dashboard.
+    "restore_chart_version",
+    "restore_dashboard_version",
 )
 
 
@@ -1257,9 +1350,12 @@ SCOPE_REWRITERS: dict[str, Rewriter] = {
     "get_table": _rewrite_get_table,
     "execute_sql": _rewrite_execute_sql,
     "generate_chart": _gate_generate_chart,
+    "duplicate_chart": _gate_duplicate_chart,
     "update_chart": _gate_update_chart,
     "update_chart_preview": _gate_update_chart_preview,
     **{name: _refuse_while_scoped(name) for name in DEFINITION_CHANGING_TOOLS},
+    "preview_widget": _refuse_canvas_rows("preview_widget"),
+    "get_canvas_data": _refuse_canvas_rows("get_canvas_data"),
 }
 
 # Tools that return no dataset rows: metadata, links, and writes. Keep this an
@@ -1268,11 +1364,26 @@ SCOPE_REWRITERS: dict[str, Rewriter] = {
 SCOPE_NEUTRAL_TOOLS = frozenset(
     {
         "apply_dashboard_filters",
+        # Canvases are separate from the scoped dashboard, and their widgets
+        # query as the viewer when rendered; these tools return no rows.
+        "apply_canvas_draft_ops",
+        "commit_canvas_draft",
+        "convert_dashboard_to_canvas",
+        "create_canvas",
+        "create_canvas_draft",
+        "delete_canvas_draft",
+        "get_canvas_draft",
+        "get_canvas",
+        "get_widget_control_schema",
+        "list_canvases",
+        "list_widget_types",
+        "update_canvas",
         "create_dataset",
         "create_theme",
         "delete_chart",
         "delete_dashboard",
         "delete_dataset",
+        "delete_dataset_column",
         "delete_dataset_metric",
         "duplicate_dashboard",
         "find_users",
@@ -1281,6 +1392,7 @@ SCOPE_NEUTRAL_TOOLS = frozenset(
         "generate_explore_link",
         "get_annotation_layer_info",
         "get_catalog",
+        "get_chart_performance",
         "get_chart_type_schema",
         "get_compatible_dimensions",
         "get_compatible_metrics",
@@ -1301,9 +1413,12 @@ SCOPE_NEUTRAL_TOOLS = frozenset(
         "get_task_info",
         "get_theme_info",
         "get_user_info",
+        "get_widget_info",
         "health_check",
         "list_annotation_layers",
+        "list_chart_versions",
         "list_charts",
+        "list_dashboard_versions",
         "list_dashboards",
         "list_databases",
         "list_datasets",
@@ -1314,12 +1429,15 @@ SCOPE_NEUTRAL_TOOLS = frozenset(
         "list_rls_filters",
         "list_roles",
         "list_saved_queries",
+        "list_semantic_views",
         "list_tags",
         "list_tasks",
         "list_themes",
         "list_users",
+        "list_widgets",
         "manage_dashboard_certification",
         "manage_dashboard_markdown",
+        "move_dashboard_component",
         "manage_dashboard_owners",
         "manage_dashboard_roles",
         "manage_native_filters",

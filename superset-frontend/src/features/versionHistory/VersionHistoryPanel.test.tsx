@@ -16,7 +16,9 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { getExtensionsRegistry } from '@superset-ui/core';
 import {
+  fireEvent,
   render,
   screen,
   selectOption,
@@ -30,6 +32,7 @@ import type {
   VersionedEntityType,
 } from './types';
 import { buildTimeline } from './grouping';
+import { VERSION_HISTORY_TRIGGER_IDS } from './constants';
 import type { UseVersionActivityResult } from './useVersionActivity';
 import VersionHistoryPanel, {
   VersionHistoryPanelProps,
@@ -81,6 +84,7 @@ const activity = (
   currentVersionStatus: timeline.some(entry => entry.type === 'group')
     ? 'known'
     : 'empty',
+  isListCurrent: true,
   count: timeline.length,
   isLoading: false,
   error: null,
@@ -132,6 +136,42 @@ const dashboardPair = () => {
   return { newest, older };
 };
 
+test.each(['chart', 'dashboard'] as const)(
+  'Escape closes %s version history and returns focus to the actions button',
+  entityType => {
+    const props = defaultProps([], entityType);
+    render(
+      <>
+        <button type="button" id={VERSION_HISTORY_TRIGGER_IDS[entityType]}>
+          Page actions
+        </button>
+        <VersionHistoryPanel {...props} focusCloseOnOpen />
+      </>,
+    );
+
+    const close = screen.getByRole('button', { name: 'Close version history' });
+    expect(close).toHaveFocus();
+
+    fireEvent.keyDown(close, { key: 'Escape' });
+
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Page actions' })).toHaveFocus();
+  },
+);
+
+test('preserves existing focus when history opens automatically', () => {
+  render(<button type="button">Page actions</button>);
+  const actions = screen.getByRole('button', { name: 'Page actions' });
+  actions.focus();
+
+  render(<VersionHistoryPanel {...defaultProps([])} />);
+
+  expect(
+    screen.getByRole('button', { name: 'Close version history' }),
+  ).toBeVisible();
+  expect(actions).toHaveFocus();
+});
+
 test('chart groups expand to show granular action rows', async () => {
   const props = defaultProps([group()]);
   render(<VersionHistoryPanel {...props} />);
@@ -171,7 +211,7 @@ test('long groups cap visible rows behind a show-more expander', async () => {
   expect(screen.getAllByTestId('version-history-action-row')).toHaveLength(12);
 });
 
-// Dashboards share the chart container model (sc-107283 guide, 2026-06-12):
+// Dashboards share the chart container model:
 // the save's date/time heads the group and expands to descriptive per-change
 // rows — no compact "Filters"/"Edit mode" category headline.
 test('dashboard groups head with the save date and expand to descriptive rows', async () => {
@@ -443,6 +483,162 @@ test('a loading current-version probe withholds restore without an error', async
   expect(screen.queryByText('Restore this version')).not.toBeInTheDocument();
 });
 
+test('a list that failed to reload explains and withholds restore', async () => {
+  const { newest, older } = dashboardPair();
+  const props = defaultProps([newest, older], 'dashboard');
+  props.activity = activity([newest, older], {
+    isListCurrent: false,
+    error: 'Server error',
+  });
+  render(<VersionHistoryPanel {...props} />);
+
+  expect(screen.getByText('Server error')).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      'The version list could not be reloaded, so Restore is unavailable.',
+    ),
+  ).toBeInTheDocument();
+  await userEvent.click(
+    screen.getAllByRole('button', { name: 'More actions' })[1],
+  );
+  expect(await screen.findByText('Open as new dashboard')).toBeInTheDocument();
+  expect(screen.queryByText('Restore this version')).not.toBeInTheDocument();
+});
+
+test('Retry reloads a list that failed to reload and keeps the preview', async () => {
+  const { newest, older } = dashboardPair();
+  const props = defaultProps([newest, older], 'dashboard');
+  props.previewedTransactionId = older.transactionId;
+  props.activity = activity([newest, older], {
+    isListCurrent: false,
+    error: 'Server error',
+  });
+  render(<VersionHistoryPanel {...props} />);
+
+  await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+  expect(props.activity.refresh).toHaveBeenCalledTimes(1);
+  expect(props.onExitPreview).not.toHaveBeenCalled();
+  expect(props.onClose).not.toHaveBeenCalled();
+});
+
+test('Retry keeps keyboard focus while the retry runs and after it fails', async () => {
+  const { newest, older } = dashboardPair();
+  const props = defaultProps([newest, older], 'dashboard');
+  const failed = activity([newest, older], {
+    isListCurrent: false,
+    error: 'Server error',
+  });
+  const { rerender } = render(
+    <VersionHistoryPanel {...props} activity={failed} />,
+  );
+
+  const retry = screen.getByRole('button', { name: 'Retry' });
+  retry.focus();
+  await userEvent.keyboard('{Enter}');
+  expect(failed.refresh).toHaveBeenCalledTimes(1);
+
+  // refresh() puts the probe and the list back in flight.
+  rerender(
+    <VersionHistoryPanel
+      {...props}
+      activity={activity([newest, older], {
+        isListCurrent: false,
+        isLoading: true,
+        newestGroup: null,
+        currentVersionStatus: 'loading',
+        refresh: failed.refresh,
+      })}
+    />,
+  );
+  const busyRetry = screen.getByRole('button', { name: /Retry/ });
+  expect(busyRetry).toHaveFocus();
+  expect(busyRetry).toHaveAttribute('aria-busy', 'true');
+
+  rerender(
+    <VersionHistoryPanel
+      {...props}
+      activity={{ ...failed, error: 'Server error again' }}
+    />,
+  );
+  expect(screen.getByRole('button', { name: 'Retry' })).toHaveFocus();
+  expect(screen.getByRole('button', { name: 'Retry' })).not.toHaveAttribute(
+    'aria-busy',
+    'true',
+  );
+});
+
+test('a successful Retry moves focus to the version list', async () => {
+  const { newest, older } = dashboardPair();
+  const props = defaultProps([newest, older], 'dashboard');
+  const failed = activity([newest, older], {
+    isListCurrent: false,
+    error: 'Server error',
+  });
+  const { rerender } = render(
+    <VersionHistoryPanel {...props} activity={failed} />,
+  );
+
+  screen.getByRole('button', { name: 'Retry' }).focus();
+  await userEvent.keyboard('{Enter}');
+  rerender(
+    <VersionHistoryPanel
+      {...props}
+      activity={activity([newest, older], {
+        isListCurrent: false,
+        isLoading: true,
+        newestGroup: null,
+        currentVersionStatus: 'loading',
+      })}
+    />,
+  );
+  rerender(
+    <VersionHistoryPanel {...props} activity={activity([newest, older])} />,
+  );
+
+  expect(
+    screen.queryByText(/version list could not be reloaded/i),
+  ).not.toBeInTheDocument();
+  expect(screen.getByTestId('version-history-list')).toHaveFocus();
+});
+
+test('a list still reloading withholds restore without a warning', async () => {
+  const { newest, older } = dashboardPair();
+  const props = defaultProps([newest, older], 'dashboard');
+  props.activity = activity([newest, older], {
+    isListCurrent: false,
+    isLoading: true,
+  });
+  render(<VersionHistoryPanel {...props} />);
+
+  expect(
+    screen.queryByText(/version list could not be reloaded/i),
+  ).not.toBeInTheDocument();
+  await userEvent.click(
+    screen.getAllByRole('button', { name: 'More actions' })[1],
+  );
+  expect(await screen.findByText('Open as new dashboard')).toBeInTheDocument();
+  expect(screen.queryByText('Restore this version')).not.toBeInTheDocument();
+});
+
+test('a failed "Load more" keeps restore on the loaded versions', async () => {
+  const { newest, older } = dashboardPair();
+  const props = defaultProps([newest, older], 'dashboard');
+  props.activity = activity([newest, older], {
+    hasMore: true,
+    error: 'Server error',
+  });
+  render(<VersionHistoryPanel {...props} />);
+
+  await userEvent.click(
+    screen.getAllByRole('button', { name: 'More actions' })[1],
+  );
+  expect(await screen.findByText('Restore this version')).toBeInTheDocument();
+  expect(
+    screen.queryByText(/version list could not be reloaded/i),
+  ).not.toBeInTheDocument();
+});
+
 test('header preview follows current-version probe transitions', () => {
   const { newest, older } = dashboardPair();
   const props = defaultProps([newest, older], 'dashboard');
@@ -477,8 +673,7 @@ test('header preview follows current-version probe transitions', () => {
 });
 
 // Search is server-side: the panel forwards the term to the container, which
-// debounces it and refetches; the panel renders whatever matches come back
-// (sc-107283 guide, 2026-06-12).
+// debounces it and refetches; the panel renders whatever matches come back.
 test('typing in the search box forwards the term to the container', async () => {
   const props = defaultProps([group()]);
   render(<VersionHistoryPanel {...props} />);
@@ -716,4 +911,78 @@ test('exactly one group is highlighted: the previewed one while previewing, else
   // Closing the preview returns the single highlight to the current group.
   rerender(<VersionHistoryPanel {...props} previewedTransactionId={null} />);
   expect(groupBackgrounds()).toEqual([activeBg, restingBg]);
+});
+
+const footerRegistry = getExtensionsRegistry();
+
+afterEach(() => {
+  footerRegistry.set('versionHistory.panel.footer', undefined);
+});
+
+test.each(['chart', 'dashboard'] as const)(
+  'renders the optional footer after empty %s history',
+  entityType => {
+    footerRegistry.set(
+      'versionHistory.panel.footer',
+      ({ entityType: kind }) => (
+        <div role="note">Extra {kind} history information</div>
+      ),
+    );
+    render(<VersionHistoryPanel {...defaultProps([], entityType)} />);
+    const empty = screen.getByText('No history yet');
+    const footer = screen.getByRole('note');
+    expect(footer).toHaveTextContent(`Extra ${entityType} history information`);
+    expect(
+      empty.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  },
+);
+
+test('renders the optional footer below history pagination', () => {
+  footerRegistry.set('versionHistory.panel.footer', () => (
+    <div role="note">Extra history information</div>
+  ));
+  const props = defaultProps([group()]);
+  props.activity.hasMore = true;
+  render(<VersionHistoryPanel {...props} />);
+  const more = screen.getByRole('button', { name: 'Load more' });
+  expect(
+    more.compareDocumentPosition(screen.getByRole('note')) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
+test('keeps the empty history visible when a footer extension throws', () => {
+  footerRegistry.set('versionHistory.panel.footer', () => {
+    throw new Error('Footer failed');
+  });
+  render(<VersionHistoryPanel {...defaultProps([])} />);
+  expect(screen.getByText('No history yet')).toBeInTheDocument();
+});
+
+test('leaves the panel unchanged when no footer is registered', () => {
+  footerRegistry.set('versionHistory.panel.footer', undefined);
+  render(<VersionHistoryPanel {...defaultProps([])} />);
+  expect(screen.getByText('No history yet')).toBeInTheDocument();
+  expect(screen.queryByRole('note')).not.toBeInTheDocument();
+});
+
+test('an archive-only dashboard shows activity without a fabricated content version', () => {
+  const timeline = buildTimeline([
+    record({
+      source: 'related',
+      kind: '__archive__',
+      operation: 'announce',
+      version_uuid: null,
+      entity_deletion_state: 'soft_deleted',
+      path: null,
+      to_value: null,
+    }),
+  ]);
+  render(<VersionHistoryPanel {...defaultProps(timeline, 'dashboard')} />);
+  expect(screen.getByText('Chart archived: My chart')).toBeInTheDocument();
+  expect(screen.queryByText('No history yet')).not.toBeInTheDocument();
+  expect(screen.queryByText('Original version')).not.toBeInTheDocument();
+  expect(screen.queryByText('Restore this version')).not.toBeInTheDocument();
+  expect(screen.queryByText('Preview')).not.toBeInTheDocument();
 });

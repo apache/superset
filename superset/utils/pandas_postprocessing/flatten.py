@@ -19,7 +19,9 @@ from collections.abc import Iterable, Sequence
 from typing import Any, Union
 
 import pandas as pd
+from flask_babel import gettext as _
 
+from superset.exceptions import InvalidPostProcessingError
 from superset.utils.pandas_postprocessing.utils import (
     _is_multi_index_on_columns,
     escape_separator,
@@ -101,5 +103,20 @@ def flatten(
         df.columns = _columns
 
     if reset_index and not isinstance(df.index, pd.RangeIndex):
-        df = df.reset_index(level=0)
+        # every level of a MultiIndex, e.g. a pivot with several index columns
+        collisions = [
+            str(name)
+            for name in df.index.names
+            if name is not None and name in df.columns
+        ]
+        if collisions:
+            raise InvalidPostProcessingError(
+                _(
+                    "Cannot flatten the result: the column(s) %(names)s "
+                    "are present both as an index level and as a column. "
+                    "Rename or remove the duplicate column or dimension.",
+                    names=", ".join(f'"{name}"' for name in collisions),
+                )
+            )
+        df = df.reset_index()
     return df

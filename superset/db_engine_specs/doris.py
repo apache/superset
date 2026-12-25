@@ -21,7 +21,7 @@ from typing import Any, Callable, Optional
 from urllib import parse
 
 from flask_babel import gettext as __, lazy_gettext as _
-from sqlalchemy import Float, Integer, Numeric, String, TEXT, text, types
+from sqlalchemy import case, Float, func, Integer, Numeric, String, TEXT, text, types
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.engine.url import URL
 from sqlalchemy.sql.elements import ColumnElement
@@ -153,13 +153,23 @@ class DorisEngineSpec(MySQLEngineSpec):
     # while technically supported by Doris, this generates invalid table identifiers
     supports_cross_catalog_queries = False
 
-    # `MySQLEngineSpec._extended_aggregations` (STDDEV_SAMP/VAR_SAMP) is verified
-    # against real MySQL behavior, not Doris's OLAP query engine; disable it here
-    # until someone confirms the same expressions against a live Doris instance.
-    _extended_aggregations: dict[str, Callable[[ColumnElement], ColumnElement]] = {}
+    # Verified against Doris 4.1.3. Doris returns zero for a single valid value;
+    # sample statistics are undefined for fewer than two values, so return NULL.
+    _extended_aggregations: dict[str, Callable[[ColumnElement], ColumnElement]] = {
+        "STDDEV_SAMP": lambda column: case(
+            (func.count(column) < 2, None), else_=func.stddev_samp(column)
+        ),
+        "VAR_SAMP": lambda column: case(
+            (func.count(column) < 2, None), else_=func.var_samp(column)
+        ),
+    }
 
     _time_grain_expressions = {
         **MySQLEngineSpec._time_grain_expressions,
+        TimeGrain.FIVE_MINUTES: "MINUTE_FLOOR({col}, 5)",
+        TimeGrain.TEN_MINUTES: "MINUTE_FLOOR({col}, 10)",
+        TimeGrain.FIFTEEN_MINUTES: "MINUTE_FLOOR({col}, 15)",
+        TimeGrain.THIRTY_MINUTES: "MINUTE_FLOOR({col}, 30)",
         # Doris rejects MySQL's ``+ INTERVAL n QUARTER``
         TimeGrain.QUARTER: "MAKEDATE(YEAR({col}), 1) "
         "+ INTERVAL (QUARTER({col}) - 1) * 3 MONTH",
@@ -176,7 +186,7 @@ class DorisEngineSpec(MySQLEngineSpec):
             DatabaseCategory.ANALYTICAL_DATABASES,
             DatabaseCategory.OPEN_SOURCE,
         ],
-        "pypi_packages": ["pydoris"],
+        "pypi_packages": ["mysqlclient", "pydoris"],
         "connection_string": (
             "doris://{username}:{password}@{host}:{port}/{catalog}.{database}"
         ),
@@ -187,7 +197,17 @@ class DorisEngineSpec(MySQLEngineSpec):
             "server hostname. Add ssl_ca=<path to the CA certificate> in Additional "
             "parameters and use a Doris FE certificate that matches the host. A "
             "Doris FE on its default self-signed certificate fails to connect once "
-            "the switch is on."
+            "the switch is on.\n\n"
+            "Charts support 5, 10, 15, and 30 minute time grains using "
+            "MINUTE_FLOOR(column, period). For the 15 minute grain, 12:14:59 "
+            "falls in the 12:00:00 bucket and 12:15:00 starts the next bucket. "
+            "NULL timestamps remain NULL. DATETIME values are bucketed as "
+            "wall-clock values without time zone conversion.\n\n"
+            "For numeric columns, the Simple metric editor supports Sample Standard "
+            "Deviation (STDDEV_SAMP) and Sample Variance (VAR_SAMP). NULL inputs "
+            "are ignored. Superset returns NULL when a group has fewer than two "
+            "non-NULL values, including Doris versions that return zero for a "
+            "single valid value."
         ),
         "parameters": {
             "username": "User name",
@@ -197,6 +217,55 @@ class DorisEngineSpec(MySQLEngineSpec):
             "catalog": "Catalog name",
             "database": "Database name",
         },
+        "compatible_databases": [
+            {
+                "name": "VeloDB",
+                "description": (
+                    "VeloDB is a fully-managed cloud service and enterprise "
+                    "distribution built on Apache Doris. It provides real-time "
+                    "analytics and search with enterprise security and support. "
+                    "It provides SaaS and BYOC offers on AWS, GCP, and Azure."
+                ),
+                "logo": "velodb.svg",
+                "homepage_url": "https://velodb.io/",
+                "categories": [
+                    DatabaseCategory.ANALYTICAL_DATABASES,
+                    DatabaseCategory.SEARCH_NOSQL,
+                    DatabaseCategory.TIME_SERIES,
+                    DatabaseCategory.CLOUD_DATA_WAREHOUSES,
+                    DatabaseCategory.HOSTED_OPEN_SOURCE,
+                ],
+                "pypi_packages": ["mysqlclient", "pydoris"],
+                "connection_string": (
+                    "doris://{username}:{password}@{host}:{port}/{catalog}.{database}"
+                ),
+                "docs_url": "https://docs.velodb.io/",
+            },
+            {
+                "name": "SelectDB",
+                "description": (
+                    "SelectDB is a fully-managed cloud service and enterprise "
+                    "distribution built on Apache Doris. It provides real-time "
+                    "analytics and search with enterprise security and support. "
+                    "It provides SaaS and BYOC offers on Aliyun, Tencent Cloud, "
+                    "and Huawei Cloud."
+                ),
+                "logo": "selectdb.svg",
+                "homepage_url": "https://selectdb.com/",
+                "categories": [
+                    DatabaseCategory.ANALYTICAL_DATABASES,
+                    DatabaseCategory.SEARCH_NOSQL,
+                    DatabaseCategory.TIME_SERIES,
+                    DatabaseCategory.CLOUD_DATA_WAREHOUSES,
+                    DatabaseCategory.HOSTED_OPEN_SOURCE,
+                ],
+                "pypi_packages": ["mysqlclient", "pydoris"],
+                "connection_string": (
+                    "doris://{username}:{password}@{host}:{port}/{catalog}.{database}"
+                ),
+                "docs_url": "https://docs.selectdb.com/",
+            },
+        ],
     }
 
     column_type_mappings = (  # type: ignore
@@ -359,6 +428,13 @@ class DorisEngineSpec(MySQLEngineSpec):
             {},
         ),
     }
+
+    @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # ``MySQLEngineSpec``'s millisecond template is verified against
+        # MySQL only, so keep the generic one until it is confirmed on
+        # Doris.
+        return cls.epoch_to_dttm().replace("{col}", "(({col})/1000)")
 
     @classmethod
     def build_sqlalchemy_uri(

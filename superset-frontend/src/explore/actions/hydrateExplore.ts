@@ -16,7 +16,10 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ControlStateMapping } from '@superset-ui/chart-controls';
+import {
+  ControlStateMapping,
+  getDatasetDefaultTimeFilter,
+} from '@superset-ui/chart-controls';
 
 import {
   ChartState,
@@ -54,6 +57,11 @@ import { nanoid } from 'nanoid';
 import cloneDeep from 'lodash-es/cloneDeep';
 import { hydrateChartNormalization } from 'src/features/versionHistory/reducer';
 import { automaticNormalizationTransitions } from 'src/features/versionHistory/normalization';
+import {
+  exploreDashboardId,
+  exploreLimitsState,
+  exploreLimitsOn,
+} from './timeRangeLimitsActions';
 
 enum ColorSchemeType {
   CATEGORICAL = 'CATEGORICAL',
@@ -77,6 +85,7 @@ function isNeutralNewChartEntry([key, value]: [string, unknown]): boolean {
         'viz_type',
         'slice_id',
         'form_data_key',
+        'dashboard_id',
       ].includes(param) && typeof identity === 'string',
   );
 }
@@ -90,6 +99,7 @@ export const hydrateExplore =
     saveAction = null,
     dataMask,
     chartStates,
+    time_range_limits: limitsPayload,
   }: ExplorePageInitialData & {
     dataMask?: DataMaskStateWithId;
     chartStates?: Record<number, JsonObject>;
@@ -111,14 +121,14 @@ export const hydrateExplore =
       : [initialSlice, initialFormData];
     const initialSliceName =
       primarySliceNameSource?.slice_name ?? fallbackSliceNameSource?.slice_name;
+    const isNewChart = !initialSlice && !sliceId;
     // Only identities and empty filter containers are free of selections.
     // Stamp before defaults, controls and chart query snapshots are constructed.
+    // The replaced state's stash is discarded by HYDRATE_EXPLORE, so it is ignored.
     if (
-      !initialSlice &&
-      !sliceId &&
+      isNewChart &&
       dataset.type === DatasourceType.SemanticView &&
       dataset.semantic_selection_version &&
-      Object.keys(explore.hiddenFormData ?? {}).length === 0 &&
       Object.entries(initialFormData).every(isNeutralNewChartEntry)
     ) {
       initialFormData.semantic_selection_version =
@@ -129,9 +139,12 @@ export const hydrateExplore =
       initialFormData.viz_type =
         getUrlParam(URL_PARAMS.vizType) || defaultVizType;
     }
+    const initialTimeRange =
+      (isNewChart && getDatasetDefaultTimeFilter(dataset)) ||
+      common?.conf?.DEFAULT_TIME_FILTER ||
+      NO_TIME_RANGE;
     if (!initialFormData.time_range) {
-      initialFormData.time_range =
-        common?.conf?.DEFAULT_TIME_FILTER || NO_TIME_RANGE;
+      initialFormData.time_range = initialTimeRange;
     }
     if (
       initialFormData.include_time &&
@@ -206,6 +219,15 @@ export const hydrateExplore =
 
     const granularExport = isFeatureEnabled(FeatureFlag.GranularExportControls);
     const userSubjects = getBootstrapData()?.common?.user_subjects ?? [];
+    const timeRangeLimits = exploreLimitsState(
+      limitsPayload,
+      initialDatasource.id ?? null,
+    );
+    const limitsOn = exploreLimitsOn(
+      timeRangeLimits,
+      exploreDashboardId(initialFormData),
+    );
+
     const exploreState = {
       // note this will add `form_data` to state,
       // which will be manipulable by future reducers.
@@ -242,15 +264,17 @@ export const hydrateExplore =
       metadata,
       saveAction,
       common,
+      ...(timeRangeLimits && { timeRangeLimits }),
     };
 
     // apply initial mapStateToProps for all controls, must execute AFTER
     // bootstrapState has initialized `controls`. Order of execution is not
     // guaranteed, so controls shouldn't rely on each other's mapped state.
+    const controlPanelState = { ...exploreState, initialTimeRange };
     Object.entries(exploreState.controls).forEach(([key, controlState]) => {
       exploreState.controls[key] = applyMapStateToPropsToControl(
         controlState,
-        exploreState,
+        controlPanelState,
       );
     });
     const hydratedFormData = {
@@ -273,7 +297,8 @@ export const hydrateExplore =
       sliceFormData,
       queryController: null,
       queriesResponse: null,
-      triggerQuery: !!saveAction,
+      // With limits on, the save effect runs it once the check is valid.
+      triggerQuery: limitsOn ? false : !!saveAction,
       lastRendered: 0,
     };
 

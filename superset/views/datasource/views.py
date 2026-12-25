@@ -54,6 +54,12 @@ from superset.models.helpers import (
 )
 from superset.sql.parse import Table
 from superset.superset_typing import FlaskResponse
+from superset.time_range_limits.policy import (
+    policy_errors,
+    stored_limits,
+    TIME_RANGE_LIMITS_KEY,
+    validate_extra_time_range_limits,
+)
 from superset.utils import json
 from superset.utils.core import DatasourceType
 from superset.utils.error_sanitization import redact_sensitive_query_fields
@@ -76,7 +82,7 @@ _DATASET_TYPES = frozenset({DatasourceType.TABLE.value, DatasourceType.DATASET.v
 
 
 def _load_dataset_for_samples(
-    view: BaseSupersetView, params: dict[str, Any]
+    params: dict[str, Any],
 ) -> tuple[DatasourceModel | None, FlaskResponse | None]:
     """Pre-fetch and access-check the dataset for an authenticated request.
 
@@ -96,7 +102,7 @@ def _load_dataset_for_samples(
             database_id_or_uuid=params["datasource_id"],
         )
     except (DatasourceNotFound, DatasourceTypeNotSupportedError):
-        return None, view.response_404()
+        return None, json_error_response(_("Not found"), status=404)
     try:
         security_manager.raise_for_access(datasource=dataset)
     except SupersetSecurityException:
@@ -172,6 +178,7 @@ def _partition_transform_error(
 def _partition_mapping_reference_error(
     orm_datasource: Any,
     datasource_dict: dict[str, Any],
+    database_changed: bool,
 ) -> str | None:
     """
     Why this request's partition mapping references cannot be stored, if any.
@@ -191,38 +198,80 @@ def _partition_mapping_reference_error(
     design in `validate_partition_mapping`, and refusing it here would recreate
     exactly the unsaveable dataset this function exists to prevent.
 
-    Gated on the feature flag, like `UpdateDatasetCommand`'s own call: with the
-    flag off nothing mirrors, and a deployment that never turned the feature on
-    should not start failing saves over a reference nothing reads.
-    """
-    if not is_feature_enabled("PARTITION_FILTER_MAPPING"):
-        return None
+    Not gated on the feature flag, and only for what this request breaks --
+    the bargain `UpdateDatasetCommand._validate_partition_mapping` strikes, and
+    for its reasons. Gated, a flag-off save stored any reference and the first
+    flag-on save refused it; refusing a reference that was already broken in
+    storage meant this endpoint's own GET-then-POST client could not save the
+    dataset at all, whatever it changed.
 
+    Gated on the engine, again like `UpdateDatasetCommand`: the editor hides the
+    mapping and the query path ignores it on an engine without the capability,
+    so its owner could not see or repair the reference this would refuse. That
+    engine is the one the request leaves the dataset on, and `save` assigns only
+    `database_id`, so on a move `orm_datasource.database` still answers for the
+    database being left.
+    """
     partition_column = datasource_dict.get("partition_column")
     if not partition_column:
         return None
 
-    database = getattr(orm_datasource, "database", None)
-    if database is None:
+    database = (
+        DatasetDAO.get_database_by_id(datasource_dict["database"]["id"])
+        if database_changed
+        else getattr(orm_datasource, "database", None)
+    )
+    if (
+        database is None
+        or not database.db_engine_spec.supports_partition_filter_mapping
+    ):
         return None
 
     # The columns the request is about to write, not the ones in storage:
     # `update_from_object` replaces the collection, so a reference has to be
     # checked against what will be there afterwards.
-    column_names = {
-        column.get("column_name")
+    columns_by_name = {
+        column.get("column_name"): column
         for column in datasource_dict.get("columns") or []
         if column.get("column_name")
     }
+    stored_columns = {
+        column.column_name: column
+        for column in getattr(orm_datasource, "columns", None) or []
+    }
+    stored_issues = (
+        {
+            (issue.field, str(issue.message))
+            for issue in validate_partition_mapping(
+                column_names=set(stored_columns),
+                partition_column=orm_datasource.partition_column,
+                partition_mapped_column=orm_datasource.partition_mapped_column,
+                main_dttm_col=orm_datasource.main_dttm_col,
+                transform=None,
+                engine=database.backend,
+                partition_expression=getattr(
+                    stored_columns.get(orm_datasource.partition_column),
+                    "expression",
+                    None,
+                ),
+            )
+            if issue.blocking
+        }
+        if getattr(orm_datasource, "partition_column", None)
+        else set()
+    )
     for issue in validate_partition_mapping(
-        column_names=column_names,
+        column_names=set(columns_by_name),
         partition_column=partition_column,
         partition_mapped_column=datasource_dict.get("partition_mapped_column"),
         main_dttm_col=datasource_dict.get("main_dttm_col"),
         transform=None,
         engine=database.backend,
+        partition_expression=columns_by_name.get(partition_column, {}).get(
+            "expression"
+        ),
     ):
-        if issue.blocking:
+        if issue.blocking and (issue.field, str(issue.message)) not in stored_issues:
             return str(issue.message)
     return None
 
@@ -389,8 +438,8 @@ def _authorize_repoint(
                 schema=requested_table.schema,
                 # Render with the submitted params so a templated FROM is
                 # authorized as the table it actually resolves to, minus the
-                # names the processor consumes structurally (so the render
-                # matches execution).
+                # names the processor takes as its own keyword arguments (so
+                # the render matches execution).
                 template_params=template_params_for_access_check(template_params),
                 allow_editorship=False,
             )
@@ -400,6 +449,28 @@ def _authorize_repoint(
         # SQL that can't be rendered with the submitted params can't be
         # authorized: refuse it as invalid input rather than a 500.
         return json_error_response(get_template_render_error_msg(ex), status=422)
+    return None
+
+
+def _time_range_limits_error(
+    orm_datasource: Any, datasource_dict: dict[str, Any]
+) -> tuple[int, dict[str, list[str]]] | None:
+    """
+    The status and messages a save answers when the ``extra`` it writes has a bad
+    time range limits shape (400) or loosens the global one (422).
+    """
+    extra = getattr(orm_datasource, "extra", None)
+    stored = stored_limits(extra if isinstance(extra, str) else None)
+    shape, errors, _policy = policy_errors(
+        lambda: validate_extra_time_range_limits(datasource_dict.get("extra")),
+        stored,
+        "dataset",
+        f"extra.{TIME_RANGE_LIMITS_KEY}",
+    )
+    if shape:
+        return 400, shape
+    if errors:
+        return 422, errors
     return None
 
 
@@ -415,7 +486,7 @@ class Datasource(BaseSupersetView):
     @api
     @handle_api_exception
     @deprecated(new_target="/api/v1/dataset/<int:pk>")
-    def save(self) -> FlaskResponse:
+    def save(self) -> FlaskResponse:  # noqa: C901
         data = request.form.get("data")
         if not isinstance(data, str):
             return json_error_response(_("Request missing data field."), status=500)
@@ -545,8 +616,13 @@ class Datasource(BaseSupersetView):
         # And the mapping's own column references, for the same reason: they
         # ride in on `update_from_object` with no validation, and a dangling one
         # fails every later PUT rather than this request.
-        if error := _partition_mapping_reference_error(orm_datasource, datasource_dict):
+        if error := _partition_mapping_reference_error(
+            orm_datasource, datasource_dict, database_changed
+        ):
             return json_error_response(error, status=422)
+        if limits_error := _time_range_limits_error(orm_datasource, datasource_dict):
+            status, messages = limits_error
+            return self.json_response({"message": messages}, status=status)
 
         orm_datasource.update_from_object(datasource_dict)
         data = orm_datasource.data
@@ -647,6 +723,7 @@ class Datasource(BaseSupersetView):
             return json_error_response(err.messages, status=400)
 
         dashboard_id = None
+        limit_dashboard_id = None
         if security_manager.is_guest_user():
             if not params["dashboard_id"]:
                 return json_error_response(_("Forbidden"), status=403)
@@ -656,23 +733,26 @@ class Datasource(BaseSupersetView):
             # spaces, so the lookup below would validate whichever unrelated
             # SqlaTable happens to share the integer id.
             if params["datasource_type"] not in _DATASET_TYPES:
-                return self.response_404()
+                return json_error_response(_("Not found"), status=404)
             dashboard_id = params["dashboard_id"]
             dataset = DatasetDAO.find_by_id(
                 params["datasource_id"], skip_base_filter=True
             )
             dashboard = DashboardDAO.find_by_id(dashboard_id, skip_base_filter=True)
             if not (dashboard and dataset):
-                return self.response_404()
+                return json_error_response(_("Not found"), status=404)
             if not security_manager.can_drill_dataset_via_dashboard_access(
                 dataset,
                 dashboard,
             ):
                 return json_error_response(_("Forbidden"), status=403)
         else:
-            dataset, error_response = _load_dataset_for_samples(self, params)
+            dataset, error_response = _load_dataset_for_samples(params)
             if error_response is not None:
                 return error_response
+            # Names the dashboard whose time range limits apply; unlike a
+            # guest's ``dashboard_id`` it grants no access.
+            limit_dashboard_id = params["dashboard_id"]
 
         # Refuse datasource types that don't model raw rows only after the
         # authorization checks above, keeping authorization-before-capability
@@ -698,13 +778,12 @@ class Datasource(BaseSupersetView):
             payload=payload,
             datasource=dataset,
             dashboard_id=dashboard_id,
+            limit_dashboard_id=limit_dashboard_id,
         )
-        # Drill to detail is available to embedded guests (see the guest branch
-        # above), and the samples payload carries the generated SQL under
-        # ``query``. Apply the same guest redaction as ``/api/v1/chart/data``
-        # (CVE-2025-55673, gated on "can view query on Dashboard" since #43151)
-        # so the SQL is not disclosed to a guest whose role lacks that
-        # permission.
+        # The samples payload carries the generated SQL under ``query``. Apply
+        # the same redaction as ``/api/v1/chart/data``: the SQL is returned only
+        # to principals with "can view query on Dashboard", and embedded guests
+        # also lose stacktraces and raw driver errors.
         redact_sensitive_query_fields([rv])
         return self.json_response({"result": rv})
 

@@ -90,7 +90,10 @@ class Tag(CoreTag, AuditMixinNullable):
     __tablename__ = "tag"
     id = Column(Integer, primary_key=True)
     name = Column(String(250), unique=True)
-    type = Column(Enum(TagType))
+    # VARCHAR on Postgres, native enum elsewhere; see ``TaggedObject.object_type``.
+    type = Column(
+        Enum(TagType).with_variant(Enum(TagType, native_enum=False), "postgresql")
+    )
     description = Column(Text)
 
     objects = relationship(
@@ -119,7 +122,18 @@ class TaggedObject(Model, AuditMixinNullable):
     # slices FK. The original migration (c82ee8a39623) defined no FK here. See
     # issue #35941.
     object_id = Column(Integer)
-    object_type = Column(Enum(ObjectType))
+    # On Postgres, migration 07f9a902af1b converted this column (and ``tag.type``)
+    # to plain VARCHAR and does not guarantee a native ``objecttype`` type
+    # exists. SQLAlchemy 2.0's postgresql "insertmanyvalues" feature casts each
+    # bound parameter to its column type's DDL name (``p2::objecttype``) when
+    # inserting two or more rows at once, which fails if that type is absent.
+    # The Postgres variant is a non-native enum so the model matches the
+    # VARCHAR column. Stored values remain the enum member names and no CHECK
+    # constraint is added. Other dialects keep the native enum, deliberately
+    # unchanged so Alembic sees no new difference against their existing columns.
+    object_type = Column(
+        Enum(ObjectType).with_variant(Enum(ObjectType, native_enum=False), "postgresql")
+    )
 
     tag = relationship(
         "Tag",
@@ -155,19 +169,25 @@ def _insert_in_savepoint(
         session.flush()
 
 
-def get_tag(
+def get_or_create_tag(
     name: str,
     session: orm.Session,  # pylint: disable=disallowed-name
     type_: TagType,
-) -> Tag:
-    """Get or create a tag, reusing the winner of a concurrent insert."""
+) -> tuple[Tag, bool]:
+    """Get or create a tag, reusing the winner of a concurrent insert.
+
+    :returns: The tag, and whether this call inserted it. A tag that already
+        existed, or that a concurrent request inserted first, is not new.
+    """
     tag_name: str = name.strip()
     query: orm.Query = session.query(Tag).filter_by(name=tag_name, type=type_)
     tag: Tag | None = query.one_or_none()
+    created: bool = False
     if tag is None:
         tag = Tag(name=tag_name, type=type_)
         try:
             _insert_in_savepoint(session, tag)
+            created = True
         except IntegrityError:
             # begin_nested flushes pending work before opening its savepoint.
             # Such failures are not recoverable tag conflicts.
@@ -192,7 +212,20 @@ def get_tag(
                         type_,
                     )
                 raise
-    return tag
+    return tag, created
+
+
+def get_tag(
+    name: str,
+    session: orm.Session,  # pylint: disable=disallowed-name
+    type_: TagType,
+) -> Tag:
+    """Get or create a tag, reusing the winner of a concurrent insert.
+
+    Kept for callers that don't need to know whether the tag is new; see
+    ``get_or_create_tag``.
+    """
+    return get_or_create_tag(name, session, type_)[0]
 
 
 class ObjectUpdater:

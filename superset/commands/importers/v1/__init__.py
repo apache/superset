@@ -17,8 +17,8 @@
 
 from __future__ import annotations
 
-import logging
-from typing import Any
+import copy
+from typing import Any, cast, TYPE_CHECKING
 
 from marshmallow import Schema, validate  # noqa: F401
 from marshmallow.exceptions import ValidationError
@@ -27,18 +27,31 @@ from sqlalchemy.orm import Session  # noqa: F401
 from superset import db
 from superset.commands.base import BaseCommand
 from superset.commands.exceptions import CommandException, CommandInvalidError
+from superset.commands.importers.v1.data_loads import deferred_data_loads
+from superset.commands.importers.v1.errors import import_error_context
 from superset.commands.importers.v1.utils import (
     load_configs,
     load_metadata,
     load_yaml,  # noqa: F401
     METADATA_FILE_NAME,  # noqa: F401
+    summarize_validation_errors,
     validate_metadata_type,
 )
 from superset.daos.base import BaseDAO
 from superset.models.core import Database  # noqa: F401
 from superset.utils.decorators import transaction
 
-logger = logging.getLogger(__name__)
+if TYPE_CHECKING:
+    from superset.datasets.schemas import ImportV1DatasetSchema
+
+
+def import_validation_error(
+    model_name: str, exceptions: list[ValidationError]
+) -> CommandInvalidError:
+    """Build the import message and preserve the structured validation errors."""
+    return CommandInvalidError(
+        summarize_validation_errors(model_name, exceptions), exceptions
+    )
 
 
 class ImportModelsCommand(BaseCommand):
@@ -68,6 +81,23 @@ class ImportModelsCommand(BaseCommand):
         )
         self.overwrite: bool = kwargs.get("overwrite", False)
         self._configs: dict[str, Any] = {}
+        self.ignore_unknown_fields: bool = kwargs.get("ignore_unknown_fields", False)
+        self.warnings: list[str] = []
+        self.schemas = dict(self.schemas)
+        if dataset_schema := self.schemas.get("datasets/"):
+            dataset_schema = cast(
+                "ImportV1DatasetSchema", copy.deepcopy(dataset_schema)
+            )
+            dataset_schema.overwrite_existing = self._dataset_overwrite()
+            self.schemas["datasets/"] = dataset_schema
+
+    def _dataset_overwrite(self) -> bool:
+        """Whether this command writes existing bundled datasets."""
+        return False
+
+    def _bundle_label(self) -> str:
+        """The name a failure outside the per-file imports is reported under."""
+        return f"{self.model_name.replace('_', ' ')} bundle"
 
     @staticmethod
     # ruff: noqa: C901
@@ -99,15 +129,23 @@ class ImportModelsCommand(BaseCommand):
 
         db.session.info[ACTION_KIND_KEY] = ACTION_KIND_IMPORT
 
-        try:
-            self._import(self._configs, self.overwrite, self.contents)
-        except CommandException:
-            raise
-        except Exception as ex:
-            raise self.import_error() from ex
+        # Data loads deferred by the per-file imports run when the
+        # ``deferred_data_loads`` block exits, after the per-file error
+        # contexts have closed. The bundle-level context reports a failed
+        # load against the bundle. A failure of the import step itself is a
+        # ``CommandException`` by the time it reaches that context, which
+        # re-raises it (a bare ``ForbiddenError`` is reported as a refusal).
+        with import_error_context(self._bundle_label()), deferred_data_loads():
+            try:
+                self._import(self._configs, self.overwrite, self.contents)
+            except CommandException:
+                raise
+            except Exception as ex:
+                raise self.import_error() from ex
 
     def validate(self) -> None:  # noqa: F811
         exceptions: list[ValidationError] = []
+        self.warnings.clear()
 
         # verify that the metadata file is present and valid
         try:
@@ -128,28 +166,13 @@ class ImportModelsCommand(BaseCommand):
             self.ssh_tunnel_private_keys,
             self.ssh_tunnel_priv_key_passwords,
             self.encrypted_extra_secrets,
+            ignore_unknown_fields=self.ignore_unknown_fields,
+            warnings=self.warnings,
         )
         self._prevent_overwrite_existing_model(exceptions)
 
         if exceptions:
-            detailed_errors = []
-            for ex in exceptions:
-                # Extract detailed error information
-                if hasattr(ex, "messages") and isinstance(ex.messages, dict):
-                    for file_name, errors in ex.messages.items():
-                        logger.warning(
-                            "Validation failed for %s: %s", file_name, errors
-                        )
-                        detailed_errors.append(f"{file_name}: {errors}")
-                else:
-                    logger.warning("Import validation error: %s", ex)
-                    detailed_errors.append(str(ex))
-
-            error_summary = "; ".join(detailed_errors)
-            raise CommandInvalidError(
-                f"Error importing {self.model_name}: {error_summary}",
-                exceptions,
-            )
+            raise import_validation_error(self.model_name, exceptions)
 
     def _reused_dependency_uuids(self) -> set[str]:
         """

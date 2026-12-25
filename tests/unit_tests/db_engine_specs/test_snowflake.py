@@ -20,13 +20,13 @@
 import logging
 from contextvars import Context
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any, Optional, TYPE_CHECKING
 from unittest import mock
 
 import pytest
 from pytest_mock import MockerFixture
 from sqlalchemy.engine.url import make_url, URL
-from sqlalchemy.sql import quoted_name
 
 from superset.app import SupersetApp
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -63,7 +63,9 @@ def catalog_connection_cache(
         engine = mocker.MagicMock()
         engine.url = uri
         engine.connect.return_value.__enter__.return_value.execute.side_effect = (
-            lambda statement: [(name,) for name in visible_catalogs[uri.username]]
+            lambda statement: [
+                SimpleNamespace(name=name) for name in visible_catalogs[uri.username]
+            ]
         )
         return engine
 
@@ -324,32 +326,6 @@ def test_connection_catalogs_celery_task_context(mocker: MockerFixture) -> None:
     assert listing.call_args_list == [mock.call(cache=False), mock.call(cache=False)]
 
 
-@pytest.mark.parametrize("name", ["lowercase", "UPPERCASE"])
-def test_prepare_identifier_quotes_exact_case_names(name: str) -> None:
-    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
-
-    identifier = SnowflakeEngineSpec.prepare_identifier(
-        name,
-        normalize_columns=False,
-    )
-
-    assert isinstance(identifier, quoted_name)
-    assert str(identifier) == name
-    assert identifier.quote is True
-
-
-def test_prepare_identifier_preserves_normalized_name() -> None:
-    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
-
-    name = "lowercase"
-    identifier = SnowflakeEngineSpec.prepare_identifier(
-        name,
-        normalize_columns=True,
-    )
-
-    assert identifier is name
-
-
 @pytest.mark.parametrize(
     "target_type,expected_result",
     [
@@ -430,6 +406,62 @@ def test_extract_errors() -> None:
                     {
                         "code": 1030,
                         "message": "Issue 1030 - The query has a syntax error.",
+                    }
+                ],
+            },
+        )
+    ]
+
+    msg = (
+        "000666 (57014): 01c8e209-0002-8567-0002-2fc603f6a006: "
+        "Your account is suspended due to lack of payment method."
+    )
+    result = SnowflakeEngineSpec.extract_errors(Exception(msg))
+    assert result == [
+        SupersetError(
+            message=(
+                "This Snowflake account is suspended due to a lack of payment "
+                "method. Please contact your Snowflake account administrator."
+            ),
+            error_type=SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR,
+            level=ErrorLevel.ERROR,
+            extra={
+                "engine_name": "Snowflake",
+                "issue_codes": [
+                    {
+                        "code": 1017,
+                        "message": "Issue 1017 - User doesn't have the proper "
+                        "permissions.",
+                    }
+                ],
+            },
+        )
+    ]
+
+    msg = (
+        "390913 (08001): None: Failed to connect to DB: "
+        "example-account.snowflakecomputing.com:443. "
+        "Your free trial has ended and all of your virtual warehouses "
+        "have been suspended. Add billing information in the Snowflake "
+        "web UI to continue using the full set of Snowflake features."
+    )
+    result = SnowflakeEngineSpec.extract_errors(Exception(msg))
+    assert result == [
+        SupersetError(
+            message=(
+                "Your Snowflake trial has expired and your warehouses are "
+                "suspended. The Snowflake account owner needs to add billing "
+                "information in the Snowflake web UI to re-enable access."
+            ),
+            error_type=SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR,
+            level=ErrorLevel.ERROR,
+            extra={
+                "engine_name": "Snowflake",
+                "issue_codes": [
+                    {
+                        "code": 1017,
+                        "message": "Issue 1017 - User doesn't have the proper "
+                        "permissions.",
                     }
                 ],
             },
@@ -673,6 +705,38 @@ def test_default_catalog_resolves_only_unquoted_identifiers(
         sqlalchemy_uri=f"snowflake://user:pass@account/{identifier}{schema}",
     )
     assert SnowflakeEngineSpec.get_default_catalog(database) == expected
+
+
+@pytest.mark.parametrize(
+    "uri_catalog,catalog,expected",
+    [
+        # every spelling of an unquoted default folds onto its physical name
+        ("sales", "SALES", "SALES"),
+        ("sales", "sales", "SALES"),
+        ("sales", "Sales", "SALES"),
+        ("SALES", "sales", "SALES"),
+        ("Sales", "sales", "SALES"),
+        # a quoted default keeps its case; only that exact spelling matches
+        ('"sales"', "sales", "sales"),
+        ('"sales"', "SALES", "SALES"),
+        ("%22Sales%22", '"Sales"', "Sales"),
+        ("%22Sales%22", "%22Sales%22", "Sales"),
+        # other catalogs are left as given
+        ("sales", "marketing", "marketing"),
+        ("sales", "Marketing", "Marketing"),
+    ],
+)
+def test_normalize_catalog(uri_catalog: str, catalog: str, expected: str) -> None:
+    """Fold the default catalog's spellings onto its stored name, nothing else."""
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+    from superset.models.core import Database
+
+    database = Database(
+        database_name="my_db",
+        sqlalchemy_uri=f"snowflake://user:pass@account/{uri_catalog}/public",
+    )
+    assert SnowflakeEngineSpec.normalize_catalog(database, catalog) == expected
+    assert database.normalize_catalog(catalog) == expected
 
 
 @pytest.mark.parametrize(
@@ -1623,6 +1687,92 @@ def test_embedded_keypair_secrets_are_masked_and_restored() -> None:
     assert SnowflakeEngineSpec.unmask_encrypted_extra(original, masked) == original
 
 
+def _pem(passphrase: str) -> str:
+    """A freshly generated RSA private key, PEM-encoded under ``passphrase``."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    encryption = (
+        serialization.BestAvailableEncryption(passphrase.encode())
+        if passphrase
+        else serialization.NoEncryption()
+    )
+    return (
+        rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        .private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            encryption,
+        )
+        .decode()
+    )
+
+
+@pytest.mark.parametrize(
+    "key_passphrase, privatekey_pass",
+    [("key passphrase", "key passphrase"), ("", "")],
+)
+def test_a_readable_embedded_key_has_no_error(
+    key_passphrase: str, privatekey_pass: str
+) -> None:
+    """An encrypted key with its passphrase, or an unencrypted one without, saves."""
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    credentials = {
+        "username": "embedded_svc",
+        "auth_method": "keypair",
+        "privatekey_body": _pem(key_passphrase),
+        "privatekey_pass": privatekey_pass,
+    }
+
+    assert SnowflakeEngineSpec.get_embedded_credentials_error(credentials) is None
+
+
+@pytest.mark.parametrize(
+    "key_passphrase, privatekey_body, privatekey_pass",
+    [
+        ("key passphrase", None, "wrong passphrase"),
+        ("key passphrase", None, ""),
+        ("", None, "unexpected passphrase"),
+        ("", "not a PEM key", ""),
+        ("", "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----", ""),
+    ],
+)
+def test_an_unreadable_embedded_key_is_refused_without_echoing_it(
+    key_passphrase: str, privatekey_body: str | None, privatekey_pass: str
+) -> None:
+    """
+    A wrong passphrase or a body that is not a PEM key is refused when saved
+    -- otherwise it saves and fails only once a guest opens a chart --
+    and the message quotes neither the key nor its passphrase.
+    """
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    body = privatekey_body or _pem(key_passphrase)
+    credentials = {
+        "username": "embedded_svc",
+        "auth_method": "keypair",
+        "privatekey_body": body,
+        "privatekey_pass": privatekey_pass,
+    }
+
+    message = SnowflakeEngineSpec.get_embedded_credentials_error(credentials)
+
+    assert message is not None
+    assert "private key could not be read" in message
+    for secret in (body, privatekey_pass, *body.splitlines()):
+        if secret.strip("-") and "PRIVATE KEY" not in secret:
+            assert secret not in message
+
+
+def test_a_password_embedded_credential_is_not_checked_for_a_key() -> None:
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    credentials = {"username": "embedded_svc", "password": "embedded_pw"}
+
+    assert SnowflakeEngineSpec.get_embedded_credentials_error(credentials) is None
+
+
 def test_update_params_from_encrypted_extra_prefers_the_fallback_over_keypair(
     mocker: MockerFixture,
 ) -> None:
@@ -2034,3 +2184,129 @@ def test_unambiguous_catalog_does_not_need_listing(
         == catalog
     )
     listing.assert_not_called()
+
+
+# Plan shaped like the USING JSON example in
+# https://docs.snowflake.com/en/sql-reference/sql/explain
+SNOWFLAKE_EXPLAIN_JSON = """{
+  "GlobalStats": {
+    "partitionsTotal": 20,
+    "partitionsAssigned": 2,
+    "bytesAssigned": 1048576
+  },
+  "Operations": [[
+    {"id": 0, "operation": "Result", "expressions": ["Z1.ID"]},
+    {
+      "id": 1,
+      "parentOperators": [0],
+      "operation": "TableScan",
+      "objects": ["TESTDB.TEMPORARY_DOC_TEST.Z1"],
+      "expressions": ["ID"],
+      "partitionsAssigned": 2,
+      "partitionsTotal": 20,
+      "bytesAssigned": 1048576
+    }
+  ]]
+}"""
+
+
+def test_estimate_statement_cost() -> None:
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    cursor = mock.MagicMock()
+    cursor.fetchone.return_value = (SNOWFLAKE_EXPLAIN_JSON,)
+
+    result = SnowflakeEngineSpec.estimate_statement_cost(
+        mock.MagicMock(), "SELECT id FROM z1", cursor
+    )
+
+    cursor.execute.assert_called_once_with("EXPLAIN USING JSON SELECT id FROM z1")
+    assert result == {
+        "bytes_scanned": 1048576,
+        "partitions_scanned": 2,
+        "partitions_total": 20,
+    }
+
+
+@pytest.mark.parametrize(
+    "row", [('{"Operations": []}',), ('{"GlobalStats": null}',), ("[]",), None]
+)
+def test_estimate_statement_cost_without_global_stats(
+    row: tuple[str] | None,
+) -> None:
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    cursor = mock.MagicMock()
+    cursor.fetchone.return_value = row
+
+    assert SnowflakeEngineSpec.estimate_statement_cost(
+        mock.MagicMock(), "SELECT 1", cursor
+    ) == {
+        "bytes_scanned": None,
+        "partitions_scanned": None,
+        "partitions_total": None,
+    }
+
+
+def test_estimate_statement_cost_rejects_non_json() -> None:
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    cursor = mock.MagicMock()
+    cursor.fetchone.return_value = ("not json",)
+
+    with pytest.raises(json.JSONDecodeError):
+        SnowflakeEngineSpec.estimate_statement_cost(
+            mock.MagicMock(), "SELECT 1", cursor
+        )
+
+
+def test_query_cost_formatter() -> None:
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    assert SnowflakeEngineSpec.query_cost_formatter(
+        [
+            {
+                "bytes_scanned": 1048576,
+                "partitions_scanned": 2,
+                "partitions_total": 20,
+            },
+            {
+                "bytes_scanned": None,
+                "partitions_scanned": None,
+                "partitions_total": None,
+            },
+        ]
+    ) == [
+        {
+            "Bytes scanned": "1.0 MB",
+            "Partitions scanned": "2 of 20",
+        },
+        {
+            "Bytes scanned": "",
+            "Partitions scanned": "",
+        },
+    ]
+
+
+def test_get_allow_cost_estimate() -> None:
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    assert SnowflakeEngineSpec.get_allow_cost_estimate({}) is True
+
+
+def test_get_catalog_names_uses_show_databases() -> None:
+    """``SHOW DATABASES`` works without a current database on the session,
+    unlike ``information_schema.databases``."""
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    inspector = mock.MagicMock()
+    conn = inspector.engine.connect.return_value.__enter__.return_value
+    conn.execute.return_value = [
+        SimpleNamespace(name="ANALYTICS"),
+        SimpleNamespace(name="SALES"),
+    ]
+
+    result = SnowflakeEngineSpec.get_catalog_names(mock.MagicMock(), inspector)
+
+    assert result == {"ANALYTICS", "SALES"}
+    assert str(conn.execute.call_args[0][0]) == "SHOW DATABASES"

@@ -37,6 +37,119 @@ immediate saves; dataset-only rebinds return a validation error instead of
 clearing saved query roles. Sending the existing dataset ID does not require
 a replacement config.
 
+## Progressive Canvas discovery
+
+With the `CANVAS` feature enabled, `list_widget_types` and
+`get_widget_control_schema` require `can_read` on `Canvas`. Chart read permission
+alone does not grant access to these tools.
+
+Start with `list_widget_types`: its `definition_version` identifies the Canvas
+document format, and each entry's `schema_version` identifies the current props
+schema available for authoring. These are separate contracts; older props that
+can be migrated are not advertised as historical authoring schemas.
+
+Request `get_widget_control_schema` for a selected type. Its response identifies
+the `widget_type`, `schema_version` and `definition_version` alongside the minimal
+root or requested `paths`. Expand optional branches only when needed. Unknown
+types return a structured error and a null `schema_version`.
+
+Cache schemas by widget type and `schema_version`. Refresh discovery before
+using a cached schema to author props; compare the returned version and refetch
+changed schemas. There is no push notification that invalidates an agent's
+cache. Always send the version used to author props as `schemaVersion` in
+`add` and `set_props` draft operations. If the server upgrades between discovery
+and submission, that explicit version lets it migrate the old props. Omitting
+it means the server treats props as written for its current version; it cannot
+infer their version from their shape.
+
+For `filter.select` and `filter.time_range`, MCP schemas retain the types and
+validation constraints for `datasetId`, `semanticViewId` and `column` but omit
+dropdown enumerations. Discover an accessible dataset with `list_datasets`, then
+its filterable or temporal columns with `get_dataset_info`; or a semantic view
+with `list_semantic_views`, then its dimensions with `list_metrics`. The schema
+does not load the entire catalog or column list.
+
+A canvas `dataBinding` or `filter.select` queries one source: a dataset
+(`datasetId`) or a semantic view (`semanticViewId`), never both. For a semantic
+view, also store the `semanticSelectionVersion` that `list_metrics` returned
+with the members used; versioned views refuse a query without it. Semantic views
+take named metrics and dimensions, not SQL filters, and Superset's row level
+security does not apply to them: the semantic layer enforces its own. This does
+not grant source access. Human Canvas forms retain their enriched dropdowns,
+and other widgets retain their dynamic schema branches.
+
+Extension widgets can declare `mcp_static_fields`, a mapping from dynamic field
+paths (for example, `dataBinding/datasetId`) to discovery guidance. The MCP tool
+calls `get_control_schema(..., for_mcp=True)`: declared fields skip their
+enrichers and omit enum constraints while preserving types and validation.
+Other dynamic fields still enrich, and empty dynamic dropdown enums are removed
+before progressive disclosure. A top-level control whose field's
+`json_schema_extra` dict sets both `x-hidden` and `x-preserve-on-omit` is left
+out, because a replacement write that omits such a control keeps its saved
+value. Such a control needs a default, which a widget an agent adds then takes.
+A widget overriding `get_control_schema` must
+accept the `for_mcp` keyword and honor this contract. The default REST path does
+not set `for_mcp`, so human forms retain all enrichers.
+
+## Progressive source discovery
+
+Discover source summaries before requesting selected members. All operations
+use the acting user's current permissions and metadata privacy controls;
+discovery does not grant later query access.
+
+### SQL datasets
+
+Use `list_datasets` to select a source, then opt into bounded metadata with
+`get_dataset_info`:
+
+```json
+{"request":{"identifier":13,"discovery":{"section":"summary"}}}
+```
+
+The response contains `source: {"type":"table","id":13,"uuid":"<dataset-uuid>"}`, `section`, and a
+`summary` with UUID, name, description, `is_virtual`, and `main_dttm_col`. It does
+not load member relationships or return the dataset's SQL definition.
+
+```json
+{"request":{"identifier":13,"discovery":{"section":"columns","search":"country","page":1,"page_size":25}}}
+```
+
+Choose `columns` or `metrics`. Pages contain `items`, `page`, `page_size`,
+`has_more`, and `next_page`. Repeat the same source, section, search, and page
+size with `next_page`; null means the end. Default page size is 25, maximum 100.
+Search is a literal, case-insensitive substring of member name, verbose name,
+or description, limited to 200 characters. Saved metric expressions and row
+values are never included.
+
+The summary section defaults when omitted and ignores search/pagination.
+Member pages carry both the dataset ID and UUID in `source`.
+`discovery` cannot be combined with explicit `select_columns` (including its
+`columns` alias) or `column_fields`. Omitting `discovery` retains the existing
+response and field-selection behavior. Dataset routing constraints still apply.
+
+### Semantic views
+
+```json
+{"request":{"search":"revenue","page":1,"page_size":25}}
+```
+
+Pass this to `list_semantic_views`. It returns `sources`, each containing
+`source: {"type":"semantic_view","id":42}`, UUID, stored name, and provider
+type, plus the same continuation fields. Search matches stored name/description;
+page and search limits match dataset member discovery. Access is filtered before
+SQL pagination. No total count, encrypted configuration, members, selection
+versions, provider calls, or readiness claims are included.
+
+Semantic layers must be enabled. Dataset-read permission and metadata privacy
+checks apply independently of view/layer datasource grants. This tool is
+unavailable when MCP SQL-dataset routing is configured: semantic views are not
+registered SQL datasets. A source summary does not imply that its provider is
+configured or that a particular consumer supports querying it. Fetch selected
+member metadata only when needed through the appropriate metadata tools.
+
+Pages reflect live metadata and grants, not snapshots. Changes between requests
+can move page boundaries; every request checks current access again.
+
 ## What is MCP?
 
 MCP enables extensions to extend Superset's AI capabilities in two ways:
@@ -182,6 +295,124 @@ def random_number_generator(request: RandomNumberRequest) -> dict:
 
 ## Best Practices
 
+### Canvas response links and errors
+
+Canvas tools return absolute URLs using the current workspace's
+`WEBDRIVER_BASEURL_USER_FRIENDLY`, including any configured path prefix.
+Published canvas links use the canonical slug (or ID). Draft links retain
+`#draft=<token>`; committing or discarding a draft returns the published canvas
+link. Creating a canvas with initial operations returns both `url` and
+`draft_url`, and previewing a draft links to that draft's authorized canvas.
+
+Returned Canvas failures retain their validation and revision-conflict recovery
+categories. REST placement queries, `preview_widget`, and `get_canvas_data` share
+query-error classification based on the outermost exception, never its nested
+cause. Datasource, table or database access denials return generic access text
+and `DatasetNotAccessible`; REST returns 403. Query validation, including a
+disallowed SQL subquery, returns `QueryError` and REST 400, even when a nested
+cause is a security exception. Other security refusals retain their status;
+cache-load failures return REST 422. Structured Superset errors preserve their
+status and sanitized details, including parse diagnostics and OAuth reconnect
+metadata. OAuth redirects retain authorization guidance in MCP responses.
+Unexpected failures remain REST 500 with a generic message and server-side
+tracebacks. `get_canvas_data` reports `error` and `error_type` on
+each failed widget without its rows, columns or row count.
+
+Query diagnostics use Superset's existing principal-sensitive sanitizers:
+source-authorized non-guests retain actionable known query diagnostics, while
+guest-sensitive paths apply the existing redaction policy. MCP diagnostic text
+also requires `can_view_query`; security refusals use fixed messages, and missing
+datasets read the same as inaccessible ones. OAuth reconnect guidance remains
+available without query-text permission. This does not grant
+guests Canvas access. Visible non-OAuth MCP query diagnostics retain the `The widget's query failed: `
+prefix so clients can recognize repairable input failures. An invalid saved
+dataset expression may require a dataset change; editing the widget does not
+repair that saved expression.
+
+MCP metrics count returned preview errors as failures. Warnings alone remain
+successful tool results, including an unavailable optional renderer. A successful
+renderer result retains its image and option alongside up to ten actionable
+warning strings, each limited to 500 characters. Warnings require review; tool
+success alone must not be presented as successful visual verification. The
+operator-configured renderer's nonempty string error is an application repair
+hint: it is limited to 500 characters and returned with `RendererError` and the
+resolved option, when that option is an object. These failed renders set
+`rendered: false` and return no image, even if the response contained one.
+Transport, HTTP and decoding failures, non-object responses, and malformed error
+payloads instead return fixed
+guidance that the chart was not visually checked, without publishing exception
+details or an option. Clients can keep these unavailable visual checks as notes
+while treating structured renderer errors as actionable chart problems.
+
+The Canvas client clears prior rows and query text when runtime filter values,
+the binding, or the Canvas, placement, draft or version context changes. A filter
+change starts a new query, so results from the previous selection are hidden while
+it is pending. Background refreshes of the same binding, filter values and context
+retain current rows and query text until a result or denial arrives. Filter
+controls discard old options when their source or context changes; a changed
+binding applies its new default, while draft transitions retain selections for
+unchanged bindings. Canvas and version changes reset parent filter state.
+Delayed responses cannot restore the previous source's state. Unavailable
+canvases and drafts do not return identifying URLs. Canvas tools remain subject
+to the `CANVAS` feature flag and their existing permission checks.
+
+### Canvas placement display metadata
+
+With `CANVAS` enabled, the placement-data REST response includes an additive
+`fields` map alongside `inline_data` and `coltypes` in each dataset. The same map
+is returned by `preview_widget` and sent as top-level `fields` to the configured
+`CANVAS_WIDGET_RENDERER_URL` renderer; `coltypes` is sent alongside it.
+
+```json
+{
+  "fields": {
+    "region": {"role": "dimension", "verbose_name": "Region"},
+    "total_amount": {
+      "role": "metric",
+      "verbose_name": "Total amount",
+      "d3format": ",.2f",
+      "currency": {"symbol": "EUR", "symbolPosition": "suffix"}
+    }
+  }
+}
+```
+
+Keys are actual result-column names, restricted to plain-string saved metric and
+dimension bindings on the table dataset already authorized by the query pipeline.
+Semantic-view hints are unsupported: reading their members can call a provider.
+Metadata is best-effort; an unavailable hint never fails a successful query.
+Ad-hoc metrics do not inherit metadata merely because their labels match saved
+metric names. Names selected as both a metric and a dimension, and duplicate
+result names, have no entry. Only selected fields are returned, including for empty
+results when the query supplies column names. Expressions and the rest of the dataset catalog
+are not included. `coltypes` remains the source of type information.
+
+Each entry requires `role` (`metric` or `dimension`); `verbose_name`, `d3format`
+and `currency` are optional. Format and currency hints apply only to metrics.
+Absent or empty currency metadata is omitted. A currency symbol is passed through
+as saved (ISO code, `AUTO`, or custom text), never inferred; `symbolPosition` is
+optional. There is no default currency and no lookup of currency values for `AUTO`.
+Canvas does not resolve `AUTO`: without detected row currency, the classic currency
+formatter falls back to a plain number, with no symbol.
+The client retains metadata with its corresponding rows and clears or replaces
+both together on binding/context changes, errors and refresh responses.
+
+This transport does not itself change formatting, names, row values, query order
+or stored widget props, and needs no widget schema migration of its own. Older
+servers may omit `fields`; consumers must treat absence as no display hints.
+External preview renderers must explicitly adopt this additive contract before
+using these hints; adding the payload does not by itself implement formatting in
+those renderers. A renderer receives props already upgraded to the widget's
+current schema version: widgets saved before saved metric formats were inherited
+carry `inheritMetricFormats: false`, and like the canvas page, a renderer must not
+apply these hints to them.
+
+New monthly Canvas category axes display `Jan 2003` (`%b %Y`); row values remain
+`YYYY-MM` for templates and `orderBy`, and binding filters compare the raw date
+column. Slider zoom handles on such an axis show the same labels. Use `{value}` to retain canonical
+axis labels, or `{{axisValueLabel}}` in axis-trigger tooltip templates to match the
+tick. Item tooltips stay raw; table `columnDefs[].dateFormat` is opt-in (temporal columns only).
+
 ### Response Format
 
 Use consistent response structures:
@@ -286,6 +517,17 @@ validation formatter does not reinterpret domain-error payloads.
 1. **Pydantic models**: Ensure field types match expected inputs
 2. **Field constraints**: Check min/max values and string lengths are reasonable
 3. **Required fields**: Verify which parameters are required vs optional
+
+### Tool-owned Validation Guidance
+
+For deliberate input, credential or feature-availability refusals, raise
+`MCPValidationError` from `superset.mcp_service.utils.tool_errors`. Its message
+must be written by Superset, not copied from a caught exception, query engine,
+or provider. Signed-in callers receive this guidance (for example, allowed sort
+columns or how to restart pagination). Embedded guests still receive sanitized
+errors, and provider-originated failures remain generic even if they use this
+exception type. Unexpected `ValueError` exceptions are not caller-facing
+validation and retain a generic error response.
 
 ### Runtime Issues
 
@@ -583,6 +825,34 @@ governance concern from layout/theme/metadata edits.
   to clear.
 - The response's `changed_fields` lists which fields were actually applied.
 
+## Native filter dataset updates
+
+When `manage_native_filters` changes a time-column or time-grain filter's
+`dataset_id`, it clears the saved default if the selected temporal column or
+time grain is unavailable in the replacement dataset. Compatible defaults are
+preserved. These two filter types target a dataset, not a column, so adding one
+with a `column` is rejected rather than storing a filter without it.
+
+Setting `dataset_id` on a semantic-view-bound select, numerical-range,
+time-grain, or time-column filter switches its target to a SQL dataset and
+clears its semantic default mask, including selection sources even if the
+stored value is null. Required select filters rebuild their empty-selection
+predicate for the SQL target. An explicit select default in the same update
+replaces the semantic default instead.
+
+All new-filter specs (select, time range, numerical range, time grain, time
+column, and divider) share the update path's type-specific field validation.
+Non-null inapplicable fields are rejected, including `False` and empty lists;
+null remains equivalent to omission. In particular, `default_value` and the
+select-only flags are only accepted for select filters, `default_time_range`
+is only accepted for time-range filters, and dividers reject type-specific
+fields and chart scope. The rule lives in `validate_native_filter_type_fields`
+in `superset/mcp_service/dashboard/schemas.py`.
+
+`apply_dashboard_filters` resolves a time-column or time-grain filter's dataset
+with the same dashboard-bound check the filter bar uses to list its options, so
+a dashboard viewer who can pick a value in the filter bar can apply it here.
+
 ## Native filter choice discovery
 
 `get_dashboard_info` can discover the dropdown choices a caller is authorized to
@@ -712,6 +982,15 @@ column, as described above. Range, time, and time-grain parents whose state
 carries predicates without a typed value return `parent_unresolved`, as select
 parents do. Analytical tools keep their existing dashboard scope.
 
+Invalid time-column selections and native-filter column targets include available
+column names in errors only for callers with data-model metadata access.
+For restricted callers, invalid time-column selections use the same neutral error
+for absent, non-temporal, and ambiguous column names, and the
+`apply_dashboard_filters` response omits the applied time column, as
+`get_dashboard_info` does.
+Unknown-value errors also omit the configured target column for restricted callers;
+filter-value suggestions retain their existing data-access checks.
+
 Virtual dataset SQL renders Jinja against the same form data as the dashboard
 dropdown, including the snapshot's `urlParams` (except `standalone` and `edit`),
 inherited parent time ranges, and the native filter row limit as `row_limit`
@@ -773,6 +1052,19 @@ Warehouse admission failures (busy errors) fail the whole call, so callers must
 retry rather than treat them as an invalid choice or a partial result.
 `query_not_executed` distinguishes failures before execution from `query_failed`.
 OAuth errors return the existing database authentication guidance for the call.
+
+## Saved metric display formats
+
+Dataset metadata (including paged metric discovery), `list_metrics`, and
+`get_compatible_metrics` expose saved `d3format` and, when configured, `currency`
+with `symbol` and `symbolPosition`. Symbols can be ISO currency codes such as
+`USD` or `EUR`, `AUTO`, or custom text; they are formatting metadata, not currency
+conversion instructions. The `currency` field is omitted when no symbol is
+configured, including empty legacy currency objects. Clients should accept this
+additive optional field. No default currency is inferred from a metric's name
+or numeric datatype. Semantic-view metrics expose `d3format` when their provider
+supplies it; the provider SDK's `Metric` carries no currency, so `currency` is
+omitted for them.
 
 ## Next Steps
 

@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any, cast, TYPE_CHECKING
 from uuid import UUID
@@ -38,7 +39,10 @@ if TYPE_CHECKING:
     from superset.mcp_service.chart.plugin import ChartTypePlugin
     from superset.semantic_layers.models import SemanticView
 
+logger: logging.Logger = logging.getLogger(__name__)
+
 SEMANTIC_VIEW_ADHOC_ERROR: str = "semantic_view_adhoc_not_supported"
+SEMANTIC_VIEW_SORT_METRIC_ERROR: str = "semantic_view_sort_metric_not_in_chart"
 VIEW_NOT_FOUND_ERROR: str = "view_not_found"
 
 
@@ -117,6 +121,7 @@ def build_context_from_explorable(target: ChartDatasource) -> DatasetContext:
         available_metrics=[
             {
                 "name": metric.metric_name,
+                "verbose_name": metric.verbose_name,
                 "expression": metric.expression,
                 "description": metric.description,
             }
@@ -143,7 +148,10 @@ def view_not_found_error(view_id: int | str | UUID) -> ChartGenerationError:
 
 
 def validate_semantic_view_config(
-    config: ChartConfig, target: ChartDatasource
+    config: ChartConfig,
+    target: ChartDatasource,
+    *,
+    validate_temporal_values: bool = True,
 ) -> tuple[bool, ChartGenerationError | None, DatasetContext]:
     """Reject ad-hoc expressions and validate saved names against the view."""
     context: DatasetContext = build_context_from_explorable(target)
@@ -179,7 +187,10 @@ def validate_semantic_view_config(
     valid: bool
     error: ChartGenerationError | None
     valid, error = DatasetValidator.validate_against_dataset(
-        config, target.id, dataset_context=context
+        config,
+        target.id,
+        dataset_context=context,
+        validate_temporal_values=validate_temporal_values,
     )
     return valid, error, context
 
@@ -229,7 +240,10 @@ def _gantt_column_shape_error(form_data: dict[str, Any]) -> ChartGenerationError
 
 
 def validate_semantic_view_form_data(
-    form_data: dict[str, Any], target: ChartDatasource
+    form_data: dict[str, Any],
+    target: ChartDatasource,
+    *,
+    temporal_form_data: dict[str, Any] | None = None,
 ) -> ChartGenerationError | None:
     """Validate retained query roles before a semantic rebind or preview."""
     # Avoid plugin-loading cycles: plugins import schemas and their validators.
@@ -346,18 +360,91 @@ def validate_semantic_view_form_data(
     )
     if ordering_error is not None:
         return ordering_error
+    sort_error: ChartGenerationError | None = _unselected_sort_metric_error(
+        form_data, target, metrics
+    )
+    if sort_error is not None:
+        return sort_error
     # avoid circular import: compile imports schemas, whose plugins load validators.
     from superset.mcp_service.chart.compile import _validate_adhoc_filter_columns
 
+    # Retained B filters must remain valid even on single-query chart types.
+    # Preserve the other containers for the shared final-form validation.
     return _validate_adhoc_filter_columns(
         {
+            **form_data,
             "adhoc_filters": [
                 *(form_data.get("adhoc_filters") or []),
                 *(form_data.get("adhoc_filters_b") or []),
-            ]
+            ],
         },
         context,
+        temporal_form_data=temporal_form_data,
     )
+
+
+def _unselected_sort_metric_error(
+    form_data: dict[str, Any],
+    target: ChartDatasource,
+    metric_names: set[str],
+) -> ChartGenerationError | None:
+    """Refuse the sort the semantic query would reject at preview time.
+
+    The shared builder mirrors the frontend's buildQuery, including
+    ``normalizeOrderBy`` copying a series limit metric into ``orderby``, so the
+    rule sees the ordering the chart will actually request. Box Plot keeps its
+    series limit metric out of ``orderby`` and may rank by any view metric.
+    """
+    from superset.mcp_service.chart.chart_helpers import (
+        build_query_dicts_from_form_data,
+    )
+    from superset.semantic_layers.ordering import (
+        unselected_sort_metric,
+        unselected_sort_metric_message,
+    )
+
+    try:
+        # No id: a semantic view has no database engine, so the builder's
+        # engine lookup would refetch the view only to fall back to "base".
+        queries: list[dict[str, Any]] = build_query_dicts_from_form_data(
+            form_data, None, target.datasource_type.value
+        )
+    except (KeyError, TypeError, ValueError):
+        # Query-shape failures surface from the compile check or the preview.
+        logger.debug("Skipped the semantic sort check: query build failed")
+        return None
+    query: dict[str, Any]
+    for query in queries:
+        if query.get("is_window_totals"):
+            # A paged table's window query selects its percent metrics; the
+            # host adds the page's metrics and sort metrics before it runs.
+            continue
+        name: str | None = unselected_sort_metric(
+            query.get("orderby") or [],
+            selected_metrics=query.get("metrics") or [],
+            metric_names=metric_names,
+        )
+        if name is None:
+            continue
+        label: str = next(
+            (
+                metric.verbose_name or name
+                for metric in target.explorable.metrics
+                if metric.metric_name == name
+            ),
+            name,
+        )
+        return ChartGenerationError(
+            error_type=SEMANTIC_VIEW_SORT_METRIC_ERROR,
+            error_code="MCP_SEMANTIC_VIEW_SORT_METRIC_NOT_IN_CHART",
+            message=unselected_sort_metric_message(label),
+            details=f"The chart's ordering uses metric '{name}'.",
+            suggestions=[
+                f"Add '{name}' to the chart's metrics",
+                "Sort or rank by one of the chart's metrics",
+            ],
+        )
+    return None
 
 
 def _validate_semantic_filters(

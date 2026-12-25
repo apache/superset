@@ -1,5 +1,4 @@
 # TODO (if we can)
-# - Label PRs in need of codeowner review
 # - viz:charts:xyz labels
 # – component/design system areas
 # - storybook(s)
@@ -41,6 +40,9 @@
 "dependencies:python":
 - changed-files:
   - any-glob-to-any-file:
+    - 'pyproject.toml'
+    - 'superset-core/pyproject.toml'
+    - 'superset-extensions-cli/pyproject.toml'
     - 'requirements/**'
     - 'superset/translations/requirements.txt'
     - 'RELEASING/requirements.txt'
@@ -246,3 +248,10 @@
   - any-glob-to-any-file:
     - '.github/actions/**'
     - '.github/workflows/**'
+
+"docker":
+- changed-files:
+  - any-glob-to-any-file:
+    - 'docker/**'
+    - '**/Dockerfile*'
+    - 'docker-compose*.yml'
