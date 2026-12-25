@@ -31,13 +31,19 @@ import { DatabaseObject, ExtraJson, QueryCostWarningMetric } from '../types';
 const databaseEndpoint = 'glob:*/api/v1/database/10';
 const connectionEndpoint = 'glob:*/api/v1/database/10/connection';
 
+const originalFeatureFlags = window.featureFlags;
+
 beforeEach(() => {
   window.featureFlags = {
+    ...originalFeatureFlags,
     [FeatureFlag.EstimateQueryCost]: true,
   };
   fetchMock.get('glob:*/api/v1/database/available*', { databases: [] });
 });
-afterEach(() => fetchMock.clearHistory().removeRoutes());
+afterEach(() => {
+  window.featureFlags = originalFeatureFlags;
+  fetchMock.clearHistory().removeRoutes();
+});
 
 test.each([
   {

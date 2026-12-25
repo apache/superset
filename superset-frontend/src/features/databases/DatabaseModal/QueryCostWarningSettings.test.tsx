@@ -102,10 +102,17 @@ function savedExtra(): ExtraJson {
   ) as ExtraJson;
 }
 
+const originalFeatureFlags = window.featureFlags;
+
 beforeEach(() => {
   window.featureFlags = {
+    ...originalFeatureFlags,
     [FeatureFlag.EstimateQueryCost]: true,
   };
+});
+
+afterEach(() => {
+  window.featureFlags = originalFeatureFlags;
 });
 
 test('unit changes preserve bytes and disabled values survive reopening', async () => {
@@ -315,7 +322,7 @@ test.each([
     threshold: 10,
   },
 ])('broken saved rules remain disableable (%j)', rule => {
-  window.featureFlags = {};
+  window.featureFlags[FeatureFlag.EstimateQueryCost] = false;
   render(<SettingsHarness extra={{ query_cost_warning: rule } as ExtraJson} />);
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   fireEvent.click(
@@ -377,9 +384,7 @@ test.each([
 );
 
 test('message-only opt-in preserves check fields and needs no estimation or threshold', async () => {
-  window.featureFlags = {
-    [FeatureFlag.EstimateQueryCost]: false,
-  };
+  window.featureFlags[FeatureFlag.EstimateQueryCost] = false;
   const rule = {
     enabled: false,
     all_users: true,

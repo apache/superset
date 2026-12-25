@@ -1078,7 +1078,6 @@ test('creates new query editor', async () => {
   }
 });
 
-const supersetClientGetSpy = jest.spyOn(SupersetClient, 'get');
 const savedQueryStore = mockStore(initialState);
 
 const mockSavedQueryApiResponse = {
@@ -1122,17 +1121,13 @@ const makePopSavedQueryRequest = (id: string | number) => {
 };
 
 function setupPopSavedQuery() {
-  supersetClientGetSpy.mockClear();
   savedQueryStore.clearActions();
-}
-
-function restorePopSavedQuerySpy() {
-  supersetClientGetSpy.mockRestore();
+  return jest.spyOn(SupersetClient, 'get');
 }
 
 test('calls API endpint with correct params', async () => {
   setupAsyncActions();
-  setupPopSavedQuery();
+  const supersetClientGetSpy = setupPopSavedQuery();
   try {
     await (async () => {
       supersetClientGetSpy.mockResolvedValue({
@@ -1146,6 +1141,7 @@ test('calls API endpint with correct params', async () => {
       });
     })();
   } finally {
+    supersetClientGetSpy.mockRestore();
     teardownDatasourceRoutes();
     teardownAsyncHistory();
   }
@@ -1153,7 +1149,7 @@ test('calls API endpint with correct params', async () => {
 
 test('dispatches addQueryEditor with correct params on successful API call', async () => {
   setupAsyncActions();
-  setupPopSavedQuery();
+  const supersetClientGetSpy = setupPopSavedQuery();
   try {
     await (async () => {
       supersetClientGetSpy.mockResolvedValue({
@@ -1183,6 +1179,7 @@ test('dispatches addQueryEditor with correct params on successful API call', asy
       );
     })();
   } finally {
+    supersetClientGetSpy.mockRestore();
     teardownDatasourceRoutes();
     teardownAsyncHistory();
   }
@@ -1190,7 +1187,7 @@ test('dispatches addQueryEditor with correct params on successful API call', asy
 
 test('should dispatch addDangerToast on API error', async () => {
   setupAsyncActions();
-  setupPopSavedQuery();
+  const supersetClientGetSpy = setupPopSavedQuery();
   try {
     await (async () => {
       supersetClientGetSpy.mockRejectedValue(new Error('not found'));
@@ -1210,9 +1207,9 @@ test('should dispatch addDangerToast on API error', async () => {
       );
     })();
   } finally {
+    supersetClientGetSpy.mockRestore();
     teardownDatasourceRoutes();
     teardownAsyncHistory();
-    restorePopSavedQuerySpy();
   }
 });
 

@@ -428,7 +428,10 @@ beforeEach(() => {
 beforeEach(() => {
   jest.clearAllMocks();
 });
-afterEach(() => fetchMock.clearHistory().removeRoutes());
+afterEach(() => {
+  jest.restoreAllMocks();
+  fetchMock.clearHistory().removeRoutes();
+});
 
 // Former outside-suite cases (secret fields, JWT expiry, unavailable-driver
 // edit) register their own routes. Clear the suite defaults first so
@@ -3535,16 +3538,6 @@ test('if the SSH Tunneling toggle is not displayed, nothing should get displayed
   expect(SSHTunnelPasswordInput).not.toBeInTheDocument();
 });
 
-test('Error displays when it is an object', async () => {
-  setup({ dbEngine: 'PostgreSQL' });
-  const step2of3text = await screen.findByText(/step 2 of 3/i);
-  const errorSection = screen.getByText(/Couldn't connect to/i);
-  expect(step2of3text).toBeInTheDocument();
-  expect(errorSection).toBeInTheDocument();
-});
-
-const useSingleViewResourceMock = jest.spyOn(hooks, 'useSingleViewResource');
-
 const stringErrorResource = {
   state: {
     loading: false,
@@ -3558,9 +3551,21 @@ const stringErrorResource = {
   setResource: jest.fn(),
 };
 
-useSingleViewResourceMock.mockReturnValue(stringErrorResource);
+test('Error displays when it is an object', async () => {
+  jest.spyOn(hooks, 'useSingleViewResource').mockReturnValue({
+    ...stringErrorResource,
+    state: { ...stringErrorResource.state, error: { host: 'Unknown host' } },
+  });
+  setup({ dbEngine: 'PostgreSQL' });
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    "Couldn't connect to PostgreSQL: Unknown host",
+  );
+});
 
 test('Error displays when it is a string', async () => {
+  jest
+    .spyOn(hooks, 'useSingleViewResource')
+    .mockReturnValue(stringErrorResource);
   setup({ dbEngine: 'PostgreSQL' });
 
   const step2of3text = await screen.findByText(/step 2 of 3/i);
@@ -3572,6 +3577,9 @@ test('Error displays when it is a string', async () => {
 });
 
 test('the connection error is one message naming the database and the reason', async () => {
+  jest
+    .spyOn(hooks, 'useSingleViewResource')
+    .mockReturnValue(stringErrorResource);
   setup({ dbEngine: 'PostgreSQL' });
 
   const alert = await screen.findByRole('alert');
@@ -3583,41 +3591,35 @@ test('the connection error is one message naming the database and the reason', a
 
 test('editing a field clears the connection error', async () => {
   const clearError = jest.fn();
-  useSingleViewResourceMock.mockReturnValue({
+  jest.spyOn(hooks, 'useSingleViewResource').mockReturnValue({
     ...stringErrorResource,
     clearError,
   });
-  try {
-    setup({ dbEngine: 'PostgreSQL' });
+  setup({ dbEngine: 'PostgreSQL' });
 
-    await screen.findByText(/Couldn't connect to/i);
-    clearError.mockClear();
-    await userEvent.type(
-      document.querySelector<HTMLInputElement>('input[name="host"]')!,
-      'x',
-    );
-    expect(clearError).toHaveBeenCalled();
-  } finally {
-    useSingleViewResourceMock.mockReturnValue(stringErrorResource);
-  }
+  await screen.findByText(/Couldn't connect to/i);
+  clearError.mockClear();
+  await userEvent.type(
+    document.querySelector<HTMLInputElement>('input[name="host"]')!,
+    'x',
+  );
+  expect(clearError).toHaveBeenCalled();
 });
 
-function registerSshTunnelExtension() {
-  const extensionsRegistry = getExtensionsRegistry();
-
-  extensionsRegistry.set('ssh_tunnel.form.switch', () => (
-    <>ssh_tunnel.form.switch extension component</>
-  ));
-
-  setupCodeOverrides();
-}
-
 test('should render an extension component if one is supplied', async () => {
-  registerSshTunnelExtension();
-  setup({ dbEngine: 'SQLite' });
-  expect(
-    await screen.findByText('ssh_tunnel.form.switch extension component'),
-  ).toBeInTheDocument();
+  const registry = getExtensionsRegistry();
+  const key = 'ssh_tunnel.form.switch';
+  const previous = registry.get(key);
+  try {
+    registry.set(key, () => <>ssh_tunnel.form.switch extension component</>);
+    setupCodeOverrides();
+    setup({ dbEngine: 'SQLite' });
+    expect(
+      await screen.findByText('ssh_tunnel.form.switch extension component'),
+    ).toBeInTheDocument();
+  } finally {
+    registry.set(key, previous);
+  }
 });
 
 // Tests migrated from the deprecated Cypress suite
