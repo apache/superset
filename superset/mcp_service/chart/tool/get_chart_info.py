@@ -541,6 +541,8 @@ async def get_chart_info(  # noqa: C901
     The dashboards field lists the dashboards that contain the saved chart and
     that the current user can access. Check it before editing a chart: the
     change shows on all of them, and possibly on others the user cannot access.
+    A missing field may mean the user cannot read dashboards, not that there are
+    none.
 
     Returns chart details including name, type, and URL.
     """

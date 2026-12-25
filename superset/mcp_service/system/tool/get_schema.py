@@ -30,7 +30,7 @@ from fastmcp import Context
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
 from superset.extensions import event_logger
-from superset.mcp_service.auth import _token_scope_allows, MCPPermissionDeniedError
+from superset.mcp_service.auth import MCPPermissionDeniedError, user_can_read
 from superset.mcp_service.common.schema_discovery import (
     CHART_DEFAULT_COLUMNS,
     CHART_SEARCH_COLUMNS,
@@ -236,14 +236,9 @@ async def get_schema(
     # which wrongly gated all schema types behind Dataset permission).
     class_permission = _MODEL_TYPE_CLASS_PERMISSION.get(request.model_type)
     if class_permission:
-        from flask import current_app, g
+        from flask import g
 
-        from superset import security_manager
-
-        rbac_allows = not current_app.config.get(
-            "MCP_RBAC_ENABLED", True
-        ) or security_manager.can_access("can_read", class_permission)
-        if not (rbac_allows and _token_scope_allows("read", class_permission)):
+        if not user_can_read(class_permission):
             user_str = getattr(getattr(g, "user", None), "username", None)
             logger.warning(
                 "get_schema RBAC denied: user=%s type=%s view=%s",

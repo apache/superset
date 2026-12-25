@@ -615,8 +615,10 @@ class TestGetSchemaPermissionMap:
         with (
             patch.dict(app.config, {"MCP_RBAC_ENABLED": True}),
             patch("superset.security_manager.can_access", return_value=True),
-            patch.object(
-                get_schema_module, "_token_scope_allows", return_value=False
+            patch(
+                "superset.mcp_service.auth._token_scope_allows",
+                # Allow the tool itself; deny only the requested asset class.
+                side_effect=lambda _method, view=None: view != "Chart",
             ) as scope_allows,
         ):
             async with Client(mcp_server) as client:
@@ -625,7 +627,7 @@ class TestGetSchemaPermissionMap:
                         "get_schema", {"request": {"model_type": "chart"}}
                     )
 
-        scope_allows.assert_called_once_with("read", "Chart")
+        scope_allows.assert_called_with("read", "Chart")
 
     @pytest.mark.asyncio
     async def test_resource_scope_is_enforced_when_rbac_disabled(self, app, mcp_server):
@@ -633,8 +635,10 @@ class TestGetSchemaPermissionMap:
         with (
             patch.dict(app.config, {"MCP_RBAC_ENABLED": False}),
             patch("superset.security_manager.can_access") as can_access,
-            patch.object(
-                get_schema_module, "_token_scope_allows", return_value=False
+            patch(
+                "superset.mcp_service.auth._token_scope_allows",
+                # Allow the tool itself; deny only the requested asset class.
+                side_effect=lambda _method, view=None: view != "Chart",
             ) as scope_allows,
         ):
             async with Client(mcp_server) as client:
@@ -644,4 +648,4 @@ class TestGetSchemaPermissionMap:
                     )
 
         can_access.assert_not_called()
-        scope_allows.assert_called_once_with("read", "Chart")
+        scope_allows.assert_called_with("read", "Chart")

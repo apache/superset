@@ -282,6 +282,26 @@ async def test_get_chart_info_skips_lookup_when_not_selected(
     lookup.assert_not_called()
 
 
+@pytest.fixture(params=["rbac", "token scope"])
+def without_dashboard_read(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Let the caller read charts but not dashboards."""
+    if request.param == "rbac":
+        with (
+            patch.dict("flask.current_app.config", {"MCP_RBAC_ENABLED": True}),
+            patch(
+                "superset.security_manager.can_access",
+                side_effect=lambda _permission, view: view != "Dashboard",
+            ),
+        ):
+            yield
+    else:
+        with patch(
+            "superset.mcp_service.auth._get_token_scopes",
+            return_value={"superset:chart:read"},
+        ):
+            yield
+
+
 async def _list_charts(request: dict[str, Any]) -> dict[str, Any]:
     with (
         patch.object(ChartDAO, "base_filter", None),
@@ -337,3 +357,19 @@ async def test_list_charts_does_not_look_up_dashboards_by_default(
     lookup.assert_not_called()
     assert all("dashboards" not in chart for chart in data["charts"])
     assert "dashboards" in data["columns_available"]
+
+
+@pytest.mark.asyncio
+async def test_chart_tools_omit_dashboards_without_dashboard_read(
+    session: Session, persisted: Persisted, without_dashboard_read: None
+) -> None:
+    with patch.object(ChartDAO, "get_accessible_dashboards") as lookup:
+        info = await _get_chart_info(session, {"identifier": persisted.shared_chart})
+        listed = await _list_charts({"select_columns": ["id", "dashboards"]})
+
+    assert info["id"] == persisted.shared_chart
+    assert "dashboards" not in info
+    assert listed["charts"]
+    assert all("dashboards" not in chart for chart in listed["charts"])
+    assert listed["columns_loaded"] == ["id"]
+    lookup.assert_not_called()

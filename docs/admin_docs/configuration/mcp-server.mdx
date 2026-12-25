@@ -195,6 +195,11 @@ row-count completeness checks. Check the saved chart configuration, `fetch_row_l
 full-population claims. Distribution responses without operation metadata also
 report unknown totals and unverified coverage conservatively.
 
+`get_chart_info` returns `dashboards` by default, and `list_charts` returns it when
+`select_columns` includes it. It lists the dashboards that contain the chart and that
+the user can access. It is omitted for a caller without `can_read` on `Dashboard` or
+the matching token scope.
+
 `get_chart_data` reports `row_limit` and `limit_reached`; when `limit_reached` is
 true the result may be cut. `total_rows` is the first query's total when it is known and null when it
 is unknown, for example when the query reached its row limit. `ignored_extra_form_data_keys`
