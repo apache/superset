@@ -442,8 +442,8 @@ class DatabaseDAO(BaseDAO[Database]):
                 table_name,
                 **cls._get_odps_schema_kwargs(uri, schema, connect_args),
             )
-            if table.exist_partition:
-                partition_spec = table.table_schema.partitions
+            partition_spec = table.table_schema.partitions
+            if partition_spec:
                 partition_fields = [partition.name for partition in partition_spec]
                 return True, partition_fields
             return False, []
