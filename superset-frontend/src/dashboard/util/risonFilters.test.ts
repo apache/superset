@@ -34,6 +34,25 @@ import {
   updateUrlWithUnmatchedFilters,
 } from './risonFilters';
 
+// The deployment root is read through `getBootstrapData`; intercepting it
+// here is how a subdirectory deployment is simulated.
+const mockApplicationRoot = jest.fn<string, []>(() => '');
+
+jest.mock('src/utils/getBootstrapData', () => {
+  const actual = jest.requireActual<
+    typeof import('src/utils/getBootstrapData')
+  >('src/utils/getBootstrapData');
+  return {
+    __esModule: true,
+    ...actual,
+    applicationRoot: () => mockApplicationRoot(),
+  };
+});
+
+afterEach(() => {
+  mockApplicationRoot.mockReturnValue('');
+});
+
 const mockNativeFilters: PartialFilters = {
   filter_1: {
     id: 'filter_1',
@@ -231,6 +250,95 @@ test('drops an empty list, which the backend rejects', () => {
     [{ subject: 'year', operator: '==', comparator: 2024 }],
   );
 });
+
+test('an operator object with two keys applies both conditions', () => {
+  expect(parseRisonFilters('(year:(gte:2020,lte:2024))')).toEqual([
+    { subject: 'year', operator: '>=', comparator: 2020 },
+    { subject: 'year', operator: '<=', comparator: 2024 },
+  ]);
+});
+
+test('an operator object with two keys reads back after encoding', () => {
+  const filters = parseRisonFilters('(year:(gte:2020,lte:2024),country:USA)');
+  const readBack = parseRisonFilters(risonFiltersToString(filters));
+  expect(readBack).toHaveLength(filters.length);
+  expect(readBack).toEqual(expect.arrayContaining(filters));
+});
+
+test('an operator object with a key it does not know is dropped whole', () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    expect(parseRisonFilters('(year:(gte:2020,ilike:x),country:USA)')).toEqual([
+      { subject: 'country', operator: '==', comparator: 'USA' },
+    ]);
+    expect(warn).toHaveBeenCalledWith(
+      'Ignoring unsupported Rison condition:',
+      'year',
+    );
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test('NOT drops an operator object with two keys it cannot negate', () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    expect(
+      parseRisonFilters('(NOT:(year:(gte:2020,lte:2024)),country:USA)'),
+    ).toEqual([{ subject: 'country', operator: '==', comparator: 'USA' }]);
+    expect(warn).toHaveBeenCalledWith(
+      'Ignoring unsupported Rison NOT condition:',
+      'year',
+    );
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test('OR drops a branch with an operator object of two keys', () => {
+  expect(
+    parseRisonFilters('(OR:!((year:(gte:2020,lte:2024)),(year:2025)),x:1)'),
+  ).toEqual([{ subject: 'x', operator: '==', comparator: 1 }]);
+});
+
+test('an empty operator object is skipped and the other filters still apply', () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    expect(parseRisonFilters('(name:(),year:2024)')).toEqual([
+      { subject: 'year', operator: '==', comparator: 2024 },
+    ]);
+    expect(warn).toHaveBeenCalledWith(
+      'Ignoring unsupported Rison condition:',
+      'name',
+    );
+    expect(parseRisonFilters('(NOT:(name:()),year:2024)')).toEqual([
+      { subject: 'year', operator: '==', comparator: 2024 },
+    ]);
+    expect(parseRisonFilters('(OR:!((name:()),(name:x)),year:2024)')).toEqual([
+      { subject: 'year', operator: '==', comparator: 2024 },
+    ]);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test.each(['(between:5)', '(between:!(5))', '(between:!(1,2,3))'])(
+  'a between that is not a two-value list is skipped: %s',
+  operatorObject => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(parseRisonFilters(`(x:${operatorObject},year:2024)`)).toEqual([
+        { subject: 'year', operator: '==', comparator: 2024 },
+      ]);
+      expect(warn).toHaveBeenCalledWith(
+        'Ignoring unsupported Rison condition:',
+        'x',
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  },
+);
 
 test('should parse comparison operators', () => {
   expect(parseRisonFilters('(sales:(gt:100000))')[0].operator).toBe('>');
@@ -525,6 +633,176 @@ test('updateUrlWithUnmatchedFilters cleanup is observable by history readers', (
   window.history.replaceState({}, '', originalLocation);
 });
 
+test('updateUrlWithUnmatchedFilters keeps the URL anchor', () => {
+  const replace = jest.fn();
+  const originalLocation = window.location.href;
+  window.history.replaceState(
+    {},
+    '',
+    '/superset/dashboard/1/?f=(NOT:(Country:USA))#TAB-x',
+  );
+
+  updateUrlWithUnmatchedFilters(
+    [{ subject: 'country', operator: '!=', comparator: 'USA' }],
+    { replace },
+  );
+
+  expect(replace).toHaveBeenCalledTimes(1);
+  expect(replace.mock.calls[0][0].hash).toBe('#TAB-x');
+  expect(window.location.hash).toBe('#TAB-x');
+
+  window.history.replaceState({}, '', originalLocation);
+});
+
+test('updateUrlWithUnmatchedFilters hands the router a path without the app root', () => {
+  // The router has `basename={applicationRoot()}` and adds the root again.
+  mockApplicationRoot.mockReturnValue('/superset');
+  const replace = jest.fn();
+  const originalLocation = window.location.href;
+  window.history.replaceState(
+    {},
+    '',
+    '/superset/dashboard/1/?f=(NOT:(Country:USA))',
+  );
+
+  updateUrlWithUnmatchedFilters(
+    [{ subject: 'country', operator: '!=', comparator: 'USA' }],
+    { replace },
+  );
+
+  expect(replace.mock.calls[0][0].pathname).toBe('/dashboard/1/');
+  expect(window.location.pathname).toBe('/superset/dashboard/1/');
+
+  window.history.replaceState({}, '', originalLocation);
+});
+
+test('matchedNativeFilter is set for injected and routed clauses only', () => {
+  expect(
+    injectRisonFiltersIntelligently(
+      parseRisonFilters('(country:USA)'),
+      mockNativeFilters,
+      mockDataMask,
+    ).matchedNativeFilter,
+  ).toBe(true);
+  expect(
+    injectRisonFiltersIntelligently(
+      parseRisonFilters('(NOT:(Country:USA))'),
+      mockNativeFilters,
+      mockDataMask,
+    ).matchedNativeFilter,
+  ).toBe(true);
+  expect(
+    injectRisonFiltersIntelligently(
+      parseRisonFilters('(region:EMEA)'),
+      mockNativeFilters,
+      mockDataMask,
+    ).matchedNativeFilter,
+  ).toBe(false);
+});
+
+// Same clauses the same number of times, in any order.
+const expectSameClauses = (actual: RisonFilter[], expected: RisonFilter[]) => {
+  const sorted = (filters: RisonFilter[]) =>
+    filters
+      .map(({ subject, operator, comparator }) =>
+        JSON.stringify([subject, operator, comparator]),
+      )
+      .sort();
+  expect(sorted(actual)).toEqual(sorted(expected));
+};
+
+test('several clauses on one column read back after encoding', () => {
+  const cases: RisonFilter[][] = [
+    [
+      { subject: 'country', operator: '!=', comparator: 'USA' },
+      { subject: 'country', operator: '!=', comparator: 'Canada' },
+    ],
+    [
+      { subject: 'year', operator: '>=', comparator: 2000 },
+      { subject: 'year', operator: '<', comparator: 2010 },
+    ],
+    [
+      { subject: 'country', operator: 'IN', comparator: ['USA', 'FR'] },
+      { subject: 'country', operator: '==', comparator: 'USA' },
+      { subject: 'country', operator: 'NOT LIKE', comparator: 'U%' },
+      { subject: 'country', operator: 'NOT IN', comparator: ['DE'] },
+      { subject: 'region', operator: '==', comparator: 'EMEA' },
+    ],
+  ];
+  cases.forEach(filters => {
+    expectSameClauses(
+      parseRisonFilters(risonFiltersToString(filters)),
+      filters,
+    );
+  });
+});
+
+test('clauses that fit one entry per column are encoded without AND', () => {
+  expect(
+    risonFiltersToString([
+      { subject: 'country', operator: '!=', comparator: 'USA' },
+      { subject: 'region', operator: '==', comparator: 'EMEA' },
+    ]),
+  ).toBe('(NOT:(country:USA),region:EMEA)');
+});
+
+test('a second clause on a taken column goes into AND', () => {
+  expect(
+    risonFiltersToString([
+      { subject: 'country', operator: '!=', comparator: 'USA' },
+      { subject: 'country', operator: '!=', comparator: 'Canada' },
+    ]),
+  ).toBe('(AND:!((NOT:(country:Canada))),NOT:(country:USA))');
+});
+
+test('a clause that repeats an earlier one is encoded once', () => {
+  const { unmatchedFilters } = injectRisonFiltersIntelligently(
+    parseRisonFilters('(NOT:(Country:USA,country:USA))'),
+    mockNativeFilters,
+    mockDataMask,
+  );
+  expect(risonFiltersToString(unmatchedFilters)).toBe('(NOT:(country:USA))');
+});
+
+test('parses extra clauses on a column from AND', () => {
+  expectSameClauses(
+    parseRisonFilters(
+      '(year:(gte:2000),AND:!((year:(lt:2010)),(NOT:(country:Canada))),NOT:(country:USA))',
+    ),
+    [
+      { subject: 'year', operator: '>=', comparator: 2000 },
+      { subject: 'year', operator: '<', comparator: 2010 },
+      { subject: 'country', operator: '!=', comparator: 'USA' },
+      { subject: 'country', operator: '!=', comparator: 'Canada' },
+    ],
+  );
+});
+
+test('ignores AND branches that are not objects', () => {
+  expect(parseRisonFilters('(region:EMEA,AND:!(x,!(1)))')).toEqual([
+    { subject: 'region', operator: '==', comparator: 'EMEA' },
+  ]);
+});
+
+test('warns when AND holds something other than an array', () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    expect(parseRisonFilters('(region:EMEA,AND:(country:USA))')).toEqual([
+      { subject: 'region', operator: '==', comparator: 'EMEA' },
+    ]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      'Ignoring unsupported Rison AND condition',
+    );
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test('ignores a top-level array instead of reading its positions as columns', () => {
+  expect(parseRisonFilters('!(1,2)')).toEqual([]);
+});
+
 const injectOne = (filter: RisonFilter, nativeFilters = mockNativeFilters) =>
   injectRisonFiltersIntelligently([filter], nativeFilters, mockDataMask);
 
@@ -781,5 +1059,350 @@ test('NOT on a select-filter column applies through the URL Filters path', () =>
   ]);
   expect(risonFiltersToString(result.unmatchedFilters)).toBe(
     '(NOT:(country:USA))',
+  );
+});
+
+const multiTargetFilters = (filterType: string): PartialFilters => ({
+  shared: {
+    id: 'shared',
+    targets: [
+      { column: { name: 'country' }, datasetId: 1 },
+      { column: { name: 'Nation' }, datasetId: 2 },
+    ],
+    filterType,
+  },
+});
+
+test('a clause on the first target of a multi-target filter is injected', () => {
+  const result = injectOne(
+    { subject: 'country', operator: '==', comparator: 'USA' },
+    multiTargetFilters('filter_select'),
+  );
+
+  expect(result.unmatchedFilters).toEqual([]);
+  expect(result.updatedDataMask.shared.extraFormData).toEqual({
+    filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+  });
+});
+
+test.each([
+  ['filter_select', '==', 'USA'],
+  ['filter_range', '>=', 5],
+])(
+  'a %s clause on a second target goes to URL Filters under that column',
+  (filterType, operator, comparator) => {
+    const result = injectOne(
+      { subject: 'nation', operator, comparator },
+      multiTargetFilters(filterType),
+    );
+
+    expect(result.matchedNativeFilter).toBe(true);
+    expect(result.unmatchedFilters).toEqual([
+      { subject: 'Nation', operator, comparator },
+    ]);
+    expect(result.updatedDataMask.shared.filterState).toEqual({
+      value: filterType === 'filter_range' ? [null, null] : null,
+    });
+    expect(result.updatedDataMask.shared.extraFormData).toEqual({});
+  },
+);
+
+test('a routed clause on a second target keeps that target column', () => {
+  const result = injectOne(
+    { subject: 'nation', operator: '!=', comparator: 'USA' },
+    multiTargetFilters('filter_select'),
+  );
+
+  expect(result.unmatchedFilters).toEqual([
+    { subject: 'Nation', operator: '!=', comparator: 'USA' },
+  ]);
+});
+
+test.each(['(country:USA,nation:USA)', '(nation:USA,country:USA)'])(
+  'clauses on two targets of one native filter are both kept: %s',
+  url => {
+    const result = injectRisonFiltersIntelligently(
+      parseRisonFilters(url),
+      multiTargetFilters('filter_select'),
+      {},
+    );
+
+    expect(result.updatedDataMask.shared.extraFormData).toEqual({
+      filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+    });
+    expect(result.unmatchedFilters).toEqual([
+      { subject: 'Nation', operator: '==', comparator: 'USA' },
+    ]);
+  },
+);
+
+test.each([
+  '(country:!(USA,Canada),AND:!((country:!(Canada,FR))))',
+  '(country:!(USA,Canada),AND:!((Country:!(Canada,FR))))',
+])('a second clause on one native filter goes to URL Filters: %s', url => {
+  const result = injectRisonFiltersIntelligently(
+    parseRisonFilters(url),
+    mockNativeFilters,
+    mockDataMask,
+  );
+
+  expect(result.matchedNativeFilter).toBe(true);
+  expect(result.updatedDataMask.filter_1).toMatchObject({
+    filterState: { value: ['USA', 'Canada'] },
+    extraFormData: {
+      filters: [{ col: 'country', op: 'IN', val: ['USA', 'Canada'] }],
+    },
+  });
+  expect(result.unmatchedFilters).toEqual([
+    { subject: 'country', operator: 'IN', comparator: ['Canada', 'FR'] },
+  ]);
+  expect(risonFiltersToString(result.unmatchedFilters)).toBe(
+    '(country:!(Canada,FR))',
+  );
+});
+
+test('a clause that repeats the one a native filter shows is not routed', () => {
+  const result = injectRisonFiltersIntelligently(
+    parseRisonFilters('(country:USA,Country:!(USA))'),
+    mockNativeFilters,
+    mockDataMask,
+  );
+
+  expect(result.updatedDataMask.filter_1.filterState?.value).toEqual(['USA']);
+  expect(result.unmatchedFilters).toEqual([]);
+});
+
+const nationOnlyFilter: PartialFilters = {
+  nation: {
+    id: 'nation',
+    targets: [{ column: { name: 'Nation' }, datasetId: 2 }],
+    filterType: 'filter_select',
+  },
+};
+
+test.each([
+  [
+    'multi-target filter first',
+    { ...multiTargetFilters('filter_select'), ...nationOnlyFilter },
+  ],
+  [
+    'multi-target filter last',
+    { ...nationOnlyFilter, ...multiTargetFilters('filter_select') },
+  ],
+])(
+  'a first-target match wins over a later-target match: %s',
+  (_, nativeFilters) => {
+    const result = injectRisonFiltersIntelligently(
+      parseRisonFilters('(nation:USA)'),
+      nativeFilters,
+      {},
+    );
+
+    expect(result.unmatchedFilters).toEqual([]);
+    expect(result.updatedDataMask.nation.extraFormData).toEqual({
+      filters: [{ col: 'Nation', op: 'IN', val: ['USA'] }],
+    });
+    expect(result.updatedDataMask.shared).toBeUndefined();
+  },
+);
+
+const restoredMask = (
+  id: string,
+  col: string,
+  val: string[],
+): DataMaskStateWithId => ({
+  [id]: {
+    id,
+    filterState: { value: val },
+    extraFormData: { filters: [{ col, op: 'IN', val }] },
+    ownState: {},
+  },
+});
+
+test('reloading the rewritten URL keeps the first-target clause beside a routed one', () => {
+  const nativeFilters = multiTargetFilters('filter_select');
+  const firstLoad = injectRisonFiltersIntelligently(
+    parseRisonFilters('(country:USA,nation:USA)'),
+    nativeFilters,
+    {},
+  );
+  const rewrittenUrl = risonFiltersToString(firstLoad.unmatchedFilters);
+  expect(rewrittenUrl).toBe('(Nation:USA)');
+
+  // The filter key restores the native filter's value on reload.
+  const reload = injectRisonFiltersIntelligently(
+    parseRisonFilters(rewrittenUrl),
+    nativeFilters,
+    firstLoad.updatedDataMask,
+  );
+  expect(reload.updatedDataMask).toEqual(firstLoad.updatedDataMask);
+  expect(reload.unmatchedFilters).toEqual(firstLoad.unmatchedFilters);
+});
+
+test('reloading keeps a value picked by hand beside a later-target clause', () => {
+  const picked = restoredMask('shared', 'country', ['FR']);
+  const result = injectRisonFiltersIntelligently(
+    parseRisonFilters('(Nation:USA)'),
+    multiTargetFilters('filter_select'),
+    picked,
+  );
+
+  expect(result.updatedDataMask).toEqual(picked);
+  expect(result.unmatchedFilters).toHaveLength(1);
+});
+
+test('a later-target clause on a required filter keeps the default', () => {
+  const filter = {
+    ...defaultedCountryFilter(true),
+    ...multiTargetFilters('filter_select').shared,
+  } as FilterConfiguration[number];
+  const result = injectRisonFiltersIntelligently(
+    parseRisonFilters('(nation:USA)'),
+    { shared: filter },
+    {},
+  );
+
+  expect(result.unmatchedFilters).toEqual([
+    { subject: 'Nation', operator: '==', comparator: 'USA' },
+  ]);
+  expect(result.updatedDataMask.shared).toBeUndefined();
+  const hydrated = hydrateWith([filter], result.updatedDataMask);
+  expect(hydrated.shared.filterState?.value).toEqual(['USA']);
+});
+
+test('a second clause on a range filter goes to URL Filters', () => {
+  const result = injectRisonFiltersIntelligently(
+    parseRisonFilters('(year:(gte:2020),AND:!((year:(lte:2024))))'),
+    mockNativeFilters,
+    mockDataMask,
+  );
+
+  expect(result.updatedDataMask.filter_2.filterState?.value).toEqual([
+    2020,
+    null,
+  ]);
+  expect(result.updatedDataMask.filter_2.extraFormData).toEqual({
+    filters: [{ col: 'year', op: '>=', val: 2020 }],
+  });
+  expect(result.unmatchedFilters).toEqual([
+    { subject: 'year', operator: '<=', comparator: 2024 },
+  ]);
+});
+
+// Known limit: the rewritten URL holds only the routed clause, and nothing
+// marks it as routed, so a reload handles it like a freshly opened link.
+test.each([
+  [
+    'a second clause replaces the first',
+    '(country:USA,AND:!((country:FR)))',
+    ['FR'],
+  ],
+  [
+    'a clause the filter cannot show clears it',
+    '(country:USA,NOT:(country:FR))',
+    null,
+  ],
+])(
+  'known limit on reload, two clauses on one column: %s',
+  (_, url, expected) => {
+    const firstLoad = injectRisonFiltersIntelligently(
+      parseRisonFilters(url),
+      mockNativeFilters,
+      mockDataMask,
+    );
+    expect(firstLoad.updatedDataMask.filter_1.filterState?.value).toEqual([
+      'USA',
+    ]);
+
+    const reload = injectRisonFiltersIntelligently(
+      parseRisonFilters(risonFiltersToString(firstLoad.unmatchedFilters)),
+      mockNativeFilters,
+      firstLoad.updatedDataMask,
+    );
+    expect(reload.updatedDataMask.filter_1.filterState?.value).toEqual(
+      expected,
+    );
+  },
+);
+
+test.each([
+  [
+    'known limit: two inclusive bounds lose the first one',
+    '(year:(gte:2020,lte:2024))',
+    [2020, null],
+    '(year:(lte:2024))',
+    [null, 2024],
+  ],
+  [
+    'known limit: a strict second bound clears the first one',
+    '(year:(gte:2020,lt:2024))',
+    [2020, null],
+    '(year:(lt:2024))',
+    [null, null],
+  ],
+  [
+    'between survives, since nothing is left in the URL',
+    '(year:(between:!(2020,2024)))',
+    [2020, 2024],
+    '',
+    [2020, 2024],
+  ],
+])(
+  'a range written in the URL, then reloaded: %s',
+  (_, url, loaded, rewrittenUrl, reloaded) => {
+    const firstLoad = injectRisonFiltersIntelligently(
+      parseRisonFilters(url),
+      mockNativeFilters,
+      mockDataMask,
+    );
+    expect(firstLoad.updatedDataMask.filter_2.filterState?.value).toEqual(
+      loaded,
+    );
+    const rewritten = risonFiltersToString(firstLoad.unmatchedFilters);
+    expect(rewritten).toBe(rewrittenUrl);
+
+    const reload = injectRisonFiltersIntelligently(
+      parseRisonFilters(rewritten),
+      mockNativeFilters,
+      firstLoad.updatedDataMask,
+    );
+    expect(reload.updatedDataMask.filter_2.filterState?.value).toEqual(
+      reloaded,
+    );
+  },
+);
+
+const yearClause = { filters: [{ col: 'year', op: '>=' as const, val: 2020 }] };
+
+test.each([
+  [
+    'keeps a non-empty restored range',
+    [2020, null],
+    { filterState: { value: [2020, null] }, extraFormData: yearClause },
+  ],
+  [
+    'clears a range that is already empty',
+    [null, null],
+    { filterState: { value: [null, null] }, extraFormData: {} },
+  ],
+])('a later-target clause on a range filter %s', (_, restored, expected) => {
+  const result = injectRisonFiltersIntelligently(
+    parseRisonFilters('(nation:(gte:5))'),
+    multiTargetFilters('filter_range'),
+    {
+      shared: {
+        id: 'shared',
+        filterState: { value: restored },
+        extraFormData: yearClause,
+        ownState: {},
+      },
+    },
+  );
+
+  expect(result.unmatchedFilters).toEqual([
+    { subject: 'Nation', operator: '>=', comparator: 5 },
+  ]);
+  expect(result.updatedDataMask.shared).toEqual(
+    expect.objectContaining(expected),
   );
 });

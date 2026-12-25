@@ -41,6 +41,7 @@ import {
   getTotalsMetrics,
   omitDormantTimeGrain,
   isTimeComparison,
+  semanticViewRawOrderby,
   timeCompareOperator,
   toTotalsAggregate,
 } from '@superset-ui/chart-controls';
@@ -98,6 +99,9 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
     extra_form_data,
   } = formData;
   const queryMode = getQueryMode(formData);
+  const isSemanticView = formData.datasource?.endsWith(
+    `__${DatasourceType.SemanticView}`,
+  );
   const [sortByMetric] = ensureIsArray(formData.timeseries_limit_metric);
   const time_grain_sqla =
     extra_form_data?.time_grain_sqla || formData.time_grain_sqla;
@@ -424,6 +428,28 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
         : metrics;
     }
 
+    const gridOrderby =
+      formData.server_pagination || isDownloadQuery
+        ? sortByFromOwnState
+        : undefined;
+    let effectiveOrderby = gridOrderby ?? orderby;
+    // Without an explicit mode the query keeps its metrics, and may order by
+    // them.
+    const hasMetrics = ensureIsArray(baseQueryObject.metrics).length > 0;
+    if (isSemanticView && queryMode === QueryMode.Raw && !hasMetrics) {
+      // A raw semantic-view query orders only by its columns, as in Table. A
+      // grid sort with none of them left falls back to the chart's Ordering.
+      // Dynamic group by columns join the query below, so count them too.
+      const rawColumns = [
+        ...ensureIsArray(baseQueryObject.columns),
+        ...ensureIsArray(formData.extra_form_data?.interactive_groupby),
+      ];
+      effectiveOrderby = semanticViewRawOrderby(gridOrderby, rawColumns);
+      if (effectiveOrderby.length === 0) {
+        effectiveOrderby = semanticViewRawOrderby(orderby, rawColumns);
+      }
+    }
+
     let queryObject = {
       ...baseQueryObject,
       columns: orderedColumns,
@@ -436,10 +462,7 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
           ? { column_order: ownState.columnOrder }
           : {}),
       },
-      orderby:
-        (formData.server_pagination || isDownloadQuery) && sortByFromOwnState
-          ? sortByFromOwnState
-          : orderby,
+      orderby: effectiveOrderby,
       metrics: orderedMetrics,
       post_processing: postProcessing,
       time_offsets: timeOffsets,
@@ -912,19 +935,21 @@ export const cachedBuildQuery = (): BuildQuery<TableChartFormData> => {
     cachedChanges = { ...cachedChanges, ...newChanges };
   };
 
-  return (formData, options) =>
-    buildQueryUncached(
+  return (formData, options) => {
+    const callerCachedChanges = options?.extras?.cachedChanges;
+    return buildQueryUncached(
       { ...formData },
       {
-        extras: { cachedChanges },
+        extras: { cachedChanges: callerCachedChanges ?? cachedChanges },
         ownState: options?.ownState ?? {},
         hooks: {
           ...options?.hooks,
           setDataMask: () => {},
-          setCachedChanges,
+          setCachedChanges: callerCachedChanges ? () => {} : setCachedChanges,
         },
       },
     );
+  };
 };
 
 export default cachedBuildQuery();

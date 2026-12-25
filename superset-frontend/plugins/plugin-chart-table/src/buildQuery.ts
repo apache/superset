@@ -27,6 +27,7 @@ import {
   QueryObject,
   buildQueryContext,
   ensureIsArray,
+  getColumnLabel,
   getMetricLabel,
   isPhysicalColumn,
   removeDuplicates,
@@ -267,8 +268,21 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
     // getting sort by in case of server pagination from own state
     let sortByFromOwnState: QueryFormOrderBy[] | undefined;
     if (Array.isArray(ownState?.sortBy) && ownState?.sortBy.length > 0) {
-      const sortByItem = ownState?.sortBy[0];
-      sortByFromOwnState = [[sortByItem?.key, !sortByItem?.desc]];
+      const [{ key, desc }] = ownState.sortBy;
+      const metricLabels = ensureIsArray(metrics).map(getMetricLabel);
+      const label =
+        [
+          ...columns,
+          ...ensureIsArray(formData.extra_form_data?.interactive_groupby),
+        ]
+          .map(getColumnLabel)
+          .find(column => column === key) ??
+        metricLabels.find(metric => metric === key) ??
+        metricLabels.find(metric => `%${metric}` === key);
+      // the chart may no longer have the column
+      if (label) {
+        sortByFromOwnState = [[label, !desc]];
+      }
     }
 
     const requestedOrderby =
@@ -329,6 +343,11 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
       updateTableOwnState(options?.hooks?.setDataMask, modifiedOwnState);
     }
 
+    // Because we use same buildQuery for all table on the page we need split them by id
+    options?.hooks?.setCachedChanges({
+      [formData.slice_id]: queryObject.filters,
+    });
+
     if (formData.server_pagination) {
       // Add search filter if search text exists
       if (ownState.searchText && ownState?.searchColumn) {
@@ -345,11 +364,6 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
         };
       }
     }
-
-    // Because we use same buildQuery for all table on the page we need split them by id
-    options?.hooks?.setCachedChanges({
-      [formData.slice_id]: queryObject.filters,
-    });
 
     const extraQueries: QueryObject[] = [];
 
@@ -510,19 +524,21 @@ export const cachedBuildQuery = (): BuildQuery<TableChartFormData> => {
     cachedChanges = { ...cachedChanges, ...newChanges };
   };
 
-  return (formData, options) =>
-    buildQuery(
+  return (formData, options) => {
+    const callerCachedChanges = options?.extras?.cachedChanges;
+    return buildQuery(
       { ...formData },
       {
-        extras: { cachedChanges },
+        extras: { cachedChanges: callerCachedChanges ?? cachedChanges },
         ownState: options?.ownState ?? {},
         hooks: {
           ...options?.hooks,
           setDataMask: () => {},
-          setCachedChanges,
+          setCachedChanges: callerCachedChanges ? () => {} : setCachedChanges,
         },
       },
     );
+  };
 };
 
 export default cachedBuildQuery();

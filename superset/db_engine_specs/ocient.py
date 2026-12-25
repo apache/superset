@@ -235,6 +235,8 @@ class OcientEngineSpec(BaseEngineSpec):
     # They are then removed, either upon cancellation or query completion
     query_id_mapping: dict[str, str] = {}
     query_id_mapping_lock = threading.Lock()
+    # The mapping above is keyed by the ``Query`` row's id.
+    cancel_requires_query_row = True
 
     metadata = {
         "description": "Ocient is a hyperscale data analytics database.",
@@ -305,15 +307,15 @@ class OcientEngineSpec(BaseEngineSpec):
     }
     _time_grain_expressions = {
         None: "{col}",
-        TimeGrain.SECOND: "ROUND({col}, 'SECOND')",
-        TimeGrain.MINUTE: "ROUND({col}, 'MINUTE')",
-        TimeGrain.HOUR: "ROUND({col}, 'HOUR')",
-        TimeGrain.DAY: "ROUND({col}, 'DAY')",
-        TimeGrain.WEEK: "ROUND({col}, 'WEEK')",
-        TimeGrain.MONTH: "ROUND({col}, 'MONTH')",
-        TimeGrain.QUARTER: "ROUND({col}, 'QUARTER')",
-        TimeGrain.QUARTER_YEAR: "ROUND({col}, 'QUARTER')",
-        TimeGrain.YEAR: "ROUND({col}, 'YEAR')",
+        TimeGrain.SECOND: "DATE_TRUNC('SECOND', {col})",
+        TimeGrain.MINUTE: "DATE_TRUNC('MINUTE', {col})",
+        TimeGrain.HOUR: "DATE_TRUNC('HOUR', {col})",
+        TimeGrain.DAY: "DATE_TRUNC('DAY', {col})",
+        TimeGrain.WEEK: "DATE_TRUNC('WEEK', {col})",
+        TimeGrain.MONTH: "DATE_TRUNC('MONTH', {col})",
+        TimeGrain.QUARTER: "DATE_TRUNC('QUARTER', {col})",
+        TimeGrain.QUARTER_YEAR: "DATE_TRUNC('QUARTER', {col})",
+        TimeGrain.YEAR: "DATE_TRUNC('YEAR', {col})",
     }
 
     @classmethod
