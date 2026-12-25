@@ -331,9 +331,10 @@ async def list_charts(
                 deleted_state=request.deleted_state,
                 custom_filters=custom_filters,
             )
+        dashboards_attached = False
         if "dashboards" in result.columns_requested:
             with event_logger.log_context(action="mcp.list_charts.dashboards"):
-                attach_accessible_dashboards(result.charts)
+                dashboards_attached = attach_accessible_dashboards(result.charts)
         count = len(result.charts) if hasattr(result, "charts") else 0
         total_pages = getattr(result, "total_pages", None)
         await ctx.info(
@@ -351,7 +352,9 @@ async def list_charts(
         result.columns_loaded = [
             column
             for column in result.columns_loaded
-            if column in columns_to_filter and column in ChartInfo.model_fields
+            if column in columns_to_filter
+            and column in ChartInfo.model_fields
+            and (column != "dashboards" or dashboards_attached)
         ]
         await ctx.debug(
             "Applying field filtering via serialization context: columns=%s"

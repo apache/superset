@@ -1651,15 +1651,20 @@ def _metric_label(metric: Any) -> str | None:
     return metric.get("sqlExpression")
 
 
-def attach_accessible_dashboards(charts: list[ChartInfo]) -> None:
+def attach_accessible_dashboards(charts: list[ChartInfo]) -> bool:
     """Set ``dashboards`` on each chart with a single query for all of them.
 
     A chart without an ID or on no accessible dashboard gets an empty list.
+    ``dashboards`` stays unset, and ``False`` is returned, for a caller who may
+    not read dashboards.
     """
     from superset.daos.chart import ChartDAO
+    from superset.mcp_service.auth import user_can_read
     from superset.mcp_service.chart.schemas import ChartDashboardInfo
     from superset.mcp_service.utils.url_utils import get_superset_base_url
 
+    if not user_can_read("Dashboard"):
+        return False
     dashboards = ChartDAO.get_accessible_dashboards(
         [chart.id for chart in charts if chart.id is not None]
     )
@@ -1674,3 +1679,4 @@ def attach_accessible_dashboards(charts: list[ChartInfo]) -> None:
             )
             for row in rows
         ]
+    return True
