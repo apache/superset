@@ -30,15 +30,13 @@ from flask import current_app as app
 from flask_babel import gettext as __
 from marshmallow import fields, Schema
 from sqlalchemy import text, types
+from sqlalchemy.dialects import registry
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.engine.url import URL
 from sqlalchemy.sql.elements import ColumnElement
 
 from superset.constants import TimeGrain
 from superset.databases.utils import (
-    get_columns_metadata,
-    get_indexes_metadata,
-    get_keys_metadata,
     make_url_safe,
 )
 from superset.db_engine_specs.base import BaseEngineSpec, DatabaseCategory
@@ -46,118 +44,73 @@ from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.utils.core import GenericDataType, get_user_agent, QuerySource
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
-    from sqlalchemy.engine import Row
-
-    from superset.databases.schemas import (
-        TableMetadataForeignKeysIndexesResponse,
-        TableMetadataPrimaryKeyResponse,
-        TableMetadataResponse,
-    )
     from superset.models.core import Database
-    from superset.sql.parse import Partition, Table
+
+# Resolve plain ``duckdb://`` URIs to the duckdb-sqlalchemy dialect. Explicit
+# registrations take precedence over ``sqlalchemy.dialects`` entry points, so
+# this wins even if another package also advertises a ``duckdb`` dialect.
+# ``duckdb+duckdb_engine://`` URLs never worked with the duckdb-engine driver,
+# which only exposed the ``duckdb://`` entry point.
+registry.register("duckdb", "duckdb_sqlalchemy", "Dialect")
 
 
 COLUMN_DOES_NOT_EXIST_REGEX = re.compile("no such column: (?P<column_name>.+)")
+# A statement starting with CONNECT or DISCONNECT was run in a proxied Quack
+# session. The dialect has already routed the session to the Quack server with
+# CONNECT and manages that routing itself, so it rejects any attempt to route out
+# of it. See the Quack docs on routing a session with CONNECT:
+# https://duckdb.org/docs/2.0/quack/overview.html#routing-a-session-with-connect
+QUACK_SESSION_CHANGE_REGEX = re.compile(
+    "The Quack dialect manages CONNECT and DISCONNECT"
+)
+# The SSL certificate presented by the Quack server could not be verified, most
+# often because it is self-signed. Pinning the certificate with ssl_fingerprint in
+# the connection URL fixes it.
+QUACK_CERTIFICATE_REGEX = re.compile(
+    "SSL peer certificate or SSH remote key was not OK"
+)
+# The connection URL sets disable_ssl=true, so the client connects over plain
+# HTTP, but the Quack server has SSL enabled and returns nothing. Removing
+# disable_ssl=true from the URL fixes it.
+QUACK_PLAIN_HTTP_REGEX = re.compile("Server returned nothing")
+# The client is trying to connect over SSL, but the Quack server does not have SSL
+# enabled. disable_ssl defaults to false, so this happens whenever the connection
+# URL does not set disable_ssl=true against a server without SSL. Adding
+# disable_ssl=true to the URL fixes it.
+QUACK_SSL_CONNECT_REGEX = re.compile("SSL connect error")
+# The token in the connection URL (the password part) is not accepted by the Quack
+# server. Correcting the password in the URL fixes it.
+QUACK_AUTHENTICATION_REGEX = re.compile("Authentication failed")
+# The Quack server's authorization function refused a statement, for example to
+# block UPDATE and DELETE. The reason is the server's own error text, passed
+# through to the user. The fix is on the server, in its authorization function.
+QUACK_AUTHORIZATION_REGEX = re.compile(
+    "Authorization callback failed: (?:Invalid Input Error: )?(?P<reason>.+)"
+)
+# Shown for the scenario described above QUACK_CERTIFICATE_REGEX.
+QUACK_CERTIFICATE_MESSAGE = __(
+    "The Quack server's SSL certificate could not be verified. If it is "
+    "self-signed, add its fingerprint to the connection URL as ssl_fingerprint."
+)
+# Shown for the scenario described above QUACK_PLAIN_HTTP_REGEX.
+QUACK_PLAIN_HTTP_MESSAGE = __(
+    "The Quack server did not accept an unencrypted connection. If it has SSL "
+    "enabled, remove disable_ssl=true from the connection URL."
+)
+# Shown for the scenario described above QUACK_SSL_CONNECT_REGEX.
+QUACK_SSL_CONNECT_MESSAGE = __(
+    "Could not establish an SSL connection to the Quack server. If it does not "
+    "have SSL enabled, add disable_ssl=true to the connection URL."
+)
+# Shown for the scenario described above QUACK_AUTHENTICATION_REGEX.
+QUACK_INVALID_TOKEN_MESSAGE = __(
+    "The Quack token is not valid. Check the password in the connection URL."
+)
+# Shown for the scenario described above QUACK_AUTHORIZATION_REGEX.
+QUACK_AUTHORIZATION_MESSAGE = __("Not authorized by the Quack server: %(reason)s")
 DEFAULT_ACCESS_TOKEN_URL = (
     "https://app.motherduck.com/token-request?appName=Superset&close=y"  # noqa: S105
 )
-
-
-def _split_listed_schema(schema: str | None) -> tuple[str | None, str | None]:
-    """
-    Split a schema listed as ``catalog.schema`` into its catalog and schema,
-    unquoted. duckdb-engine lists schemas that way, quoting either part when
-    it needs it (``"Keys".main`` gives ``("Keys", "main")``). Any other schema
-    gives no catalog and the schema as is.
-    """
-    if schema and "." in schema:
-        catalog, schema = (part.strip('"') for part in schema.split(".", 1))
-        return catalog, schema
-    return None, schema
-
-
-def _query_constraints(
-    database: Database,
-    table: Table,
-    constraint_type: Literal["PRIMARY KEY", "FOREIGN KEY"],
-) -> Sequence[Row[Any]]:
-    """
-    Return the rows of DuckDB's ``duckdb_constraints()`` catalog function for
-    the constraints of ``constraint_type`` on ``table``.
-
-    SQLAlchemy's primary/foreign key reflection is not used because
-    duckdb-engine inherits it from the PostgreSQL dialect, which casts to
-    ``REGCLASS``, a type DuckDB does not have
-    (https://github.com/Mause/duckdb_engine/issues/1405).
-    """
-    query = text(
-        """
-        SELECT constraint_name, constraint_column_names,
-               referenced_table, referenced_column_names
-        FROM duckdb_constraints()
-        WHERE constraint_type = :constraint_type
-          AND table_name = :table_name
-          AND schema_name = COALESCE(:schema, current_schema())
-          AND database_name = COALESCE(:catalog, current_database())
-        ORDER BY constraint_index
-        """
-    )
-    listed_catalog, schema = _split_listed_schema(table.schema)
-    catalog = listed_catalog or table.catalog
-    params = {
-        "constraint_type": constraint_type,
-        "table_name": table.table,
-        "schema": schema,
-        "catalog": catalog,
-    }
-    with database.get_sqla_engine(catalog=table.catalog, schema=table.schema) as engine:
-        with engine.connect() as conn:
-            return conn.execute(query, params).fetchall()
-
-
-def get_pk_constraint(database: Database, table: Table) -> dict[str, Any]:
-    """
-    Return the primary key of ``table`` in the table metadata response shape:
-    ``name``, ``column_names`` and ``type`` (``"pk"``). A table without a
-    primary key gives ``{"name": None, "column_names": []}``.
-    """
-    rows = _query_constraints(database, table, "PRIMARY KEY")
-    if not rows:
-        return {"name": None, "column_names": []}
-    name, columns, _, _ = rows[0]
-    return {"name": name, "column_names": list(columns), "type": "pk"}
-
-
-def get_fk_constraint(
-    database: Database, table: Table
-) -> list[TableMetadataForeignKeysIndexesResponse]:
-    """
-    Return the foreign keys of ``table`` in the table metadata response shape,
-    with ``type`` ``"fk"``.
-
-    ``duckdb_constraints()`` does not report the referenced table's schema,
-    so ``referred_schema`` is the schema of ``table``; DuckDB does not allow
-    a foreign key to reference a table in another schema. A schema listed as
-    ``catalog.schema`` gives just the schema, unquoted (``main``).
-    """
-    _, referred_schema = _split_listed_schema(table.schema)
-    foreign_keys = [
-        {
-            "name": name,
-            "column_names": list(columns),
-            "referred_schema": referred_schema,
-            "referred_table": referred_table,
-            "referred_columns": list(referred_columns),
-            "options": {},
-            "type": "fk",
-        }
-        for name, columns, referred_table, referred_columns in _query_constraints(
-            database, table, "FOREIGN KEY"
-        )
-    ]
-    return cast("list[TableMetadataForeignKeysIndexesResponse]", foreign_keys)
 
 
 # schema for adding a database by providing parameters instead of the
@@ -310,7 +263,8 @@ class DuckDBParametersMixin:
 class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
     engine = "duckdb"
     engine_name = "DuckDB"
-    default_driver = "duckdb_engine"
+    default_driver = "duckdb_sqlalchemy"
+    default_driver_aliases: tuple[str, ...] = ("duckdb_engine",)
 
     sqlalchemy_uri_placeholder = "duckdb:////path/to/duck.db"
     supports_multivalues_insert = True
@@ -339,12 +293,12 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
             DatabaseCategory.ANALYTICAL_DATABASES,
             DatabaseCategory.OPEN_SOURCE,
         ],
-        "pypi_packages": ["duckdb-engine"],
+        "pypi_packages": ["duckdb-sqlalchemy"],
         "connection_string": "duckdb:////path/to/duck.db",
         "drivers": [
             {
-                "name": "duckdb-engine",
-                "pypi_package": "duckdb-engine",
+                "name": "duckdb-sqlalchemy",
+                "pypi_package": "duckdb-sqlalchemy",
                 "connection_string": "duckdb:////path/to/duck.db",
                 "is_recommended": True,
             },
@@ -363,7 +317,7 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
                 ),
                 "logo": "motherduck.png",
                 "homepage_url": "https://motherduck.com/",
-                "pypi_packages": ["duckdb", "duckdb-engine"],
+                "pypi_packages": ["duckdb", "duckdb-sqlalchemy"],
                 "connection_string": "duckdb:///md:{database}?motherduck_token={token}",
                 "parameters": {
                     "database": "MotherDuck database name",
@@ -429,6 +383,11 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
     }
 
     @classmethod
+    def supports_backend(cls, backend: str, driver: str | None = None) -> bool:
+        """Reject the Quack driver, which QuackEngineSpec handles."""
+        return driver != "quack" and super().supports_backend(backend, driver)
+
+    @classmethod
     def epoch_to_dttm(cls) -> str:
         return "(TIMESTAMP 'epoch' + to_seconds({col}))"
 
@@ -473,40 +432,6 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
         engine.dialect._backslash_escapes = False
 
     @classmethod
-    def get_table_metadata(
-        cls,
-        database: Database,
-        table: Table,
-        partition: Partition | None = None,
-    ) -> TableMetadataResponse:
-        """
-        Same payload as ``superset.databases.utils.get_table_metadata``, but
-        the primary and foreign keys are read with ``get_pk_constraint`` and
-        ``get_fk_constraint`` instead
-        of SQLAlchemy's inspector, which fails on DuckDB.
-        """
-        columns = database.get_columns(table)
-        primary_key = get_pk_constraint(database, table)
-        foreign_keys = get_fk_constraint(database, table)
-        indexes = get_indexes_metadata(database, table)
-        keys = get_keys_metadata(primary_key, foreign_keys, indexes)
-        return {
-            "name": table.table,
-            "columns": get_columns_metadata(columns, keys),
-            "selectStar": database.select_star(
-                table,
-                show_cols=bool(columns),
-                indent=True,
-                cols=columns,
-                latest_partition=True,
-            ),
-            "primaryKey": cast("TableMetadataPrimaryKeyResponse", primary_key),
-            "foreignKeys": foreign_keys,
-            "indexes": keys,
-            "comment": database.get_table_comment(table),
-        }
-
-    @classmethod
     def get_table_names(
         cls, database: Database, inspector: Inspector, schema: str | None
     ) -> set[str]:
@@ -542,10 +467,9 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
         url: URL,
         engine_kwargs: dict[str, Any],
     ) -> tuple[URL, dict[str, Any]]:
-        # duckdb-engine passes a username in the URL to connect() as a kwarg
-        # that duckdb rejects, so it must never survive: neither the one the
-        # base implementation sets (hence never calling it) nor one already
-        # configured in the SQLAlchemy URI.
+        # The DuckDB dialect rejects a username in the URL, so it must never
+        # survive: neither the one the base implementation sets (hence never
+        # calling it) nor one already configured in the SQLAlchemy URI.
         url = url._replace(username=None)
 
         # Local DuckDB has no user concept. Note that md: databases also
@@ -573,6 +497,100 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
         return url, engine_kwargs
 
 
+class QuackEngineSpec(DuckDBEngineSpec):
+    """
+    Picks up `duckdb+quack://` URIs, which handle proxied Quack sessions to a
+    remote DuckDB Quack server.
+    """
+
+    engine_name = "DuckDB (Quack)"
+    drivers = {"quack": "DuckDB over the Quack protocol"}
+    sqlalchemy_uri_placeholder = "duckdb+quack://:token@host:port/database"
+
+    supports_catalog = True
+    supports_dynamic_catalog = True
+
+    custom_errors: dict[Pattern[str], tuple[str, SupersetErrorType, dict[str, Any]]] = {
+        **DuckDBEngineSpec.custom_errors,
+        QUACK_SESSION_CHANGE_REGEX: (
+            __("Can not disconnect from a proxied quack session."),
+            SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+            {},
+        ),
+        QUACK_CERTIFICATE_REGEX: (
+            QUACK_CERTIFICATE_MESSAGE,
+            SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+            {},
+        ),
+        QUACK_PLAIN_HTTP_REGEX: (
+            QUACK_PLAIN_HTTP_MESSAGE,
+            SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+            {},
+        ),
+        QUACK_SSL_CONNECT_REGEX: (
+            QUACK_SSL_CONNECT_MESSAGE,
+            SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+            {},
+        ),
+        QUACK_AUTHENTICATION_REGEX: (
+            QUACK_INVALID_TOKEN_MESSAGE,
+            SupersetErrorType.CONNECTION_INVALID_PASSWORD_ERROR,
+            {},
+        ),
+        QUACK_AUTHORIZATION_REGEX: (
+            QUACK_AUTHORIZATION_MESSAGE,
+            SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR,
+            {},
+        ),
+    }
+
+    @classmethod
+    def supports_backend(cls, backend: str, driver: str | None = None) -> bool:
+        """Skip DuckDBEngineSpec's rejection of `quack`."""
+        return super(DuckDBEngineSpec, cls).supports_backend(backend, driver)
+
+    @classmethod
+    def adjust_engine_params(
+        cls,
+        uri: URL,
+        connect_args: dict[str, Any],
+        catalog: str | None = None,
+        schema: str | None = None,
+    ) -> tuple[URL, dict[str, Any]]:
+        """Select the catalog through the URL path, which the dialect `USE`s."""
+        if catalog:
+            uri = uri.set(database=catalog)
+
+        return uri, connect_args
+
+    @classmethod
+    def get_default_catalog(cls, database: Database) -> str | None:
+        """The catalog in the URL path, or the server's current one without it."""
+        if catalog := database.url_object.database:
+            return catalog
+
+        with database.get_sqla_engine() as engine, engine.connect() as conn:
+            return conn.execute(text("SELECT current_database()")).scalar()
+
+    @classmethod
+    def get_catalog_names(
+        cls,
+        database: Database,
+        inspector: Inspector,
+    ) -> set[str]:
+        """The catalogs attached to the Quack server."""
+        with inspector.engine.connect() as conn:
+            return {
+                catalog
+                for (catalog,) in conn.execute(
+                    text(
+                        "SELECT database_name FROM duckdb_databases()"
+                        " WHERE NOT internal"
+                    )
+                )
+            }
+
+
 class MotherDuckEngineSpec(DuckDBEngineSpec):
     """MotherDuck cloud analytics platform engine spec."""
 
@@ -593,7 +611,7 @@ class MotherDuckEngineSpec(DuckDBEngineSpec):
             DatabaseCategory.CLOUD_DATA_WAREHOUSES,
             DatabaseCategory.HOSTED_OPEN_SOURCE,
         ],
-        "pypi_packages": ["duckdb", "duckdb-engine"],
+        "pypi_packages": ["duckdb", "duckdb-sqlalchemy"],
         "connection_string": "duckdb:///md:{database}?motherduck_token={token}",
         "parameters": {
             "database": "MotherDuck database name",
@@ -602,8 +620,8 @@ class MotherDuckEngineSpec(DuckDBEngineSpec):
         "docs_url": "https://motherduck.com/docs/getting-started/",
         "drivers": [
             {
-                "name": "duckdb-engine",
-                "pypi_package": "duckdb-engine",
+                "name": "duckdb-sqlalchemy",
+                "pypi_package": "duckdb-sqlalchemy",
                 "connection_string": (
                     "duckdb:///md:{database}?motherduck_token={token}"
                 ),
