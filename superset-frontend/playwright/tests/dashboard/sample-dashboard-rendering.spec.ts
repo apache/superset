@@ -97,10 +97,11 @@ const SAMPLE_DASHBOARDS: SampleDashboard[] = [
 ];
 
 // Viz types that draw to SVG or HTML instead of a canvas, mapped to the element
-// that shows they rendered.
+// that shows they rendered. The SVG ones name an element only the plugin draws,
+// because the "No results" empty state has an inline SVG of its own.
 const NON_CANVAS_OUTPUT: Record<string, string> = {
-  cal_heatmap: 'svg',
-  partition: 'svg',
+  cal_heatmap: '.cal-heatmap-container .graph-subdomain-group rect',
+  partition: '.superset-legacy-chart-partition rect',
   paired_ttest: 'table',
   time_table: 'table',
   handlebars: 'li',

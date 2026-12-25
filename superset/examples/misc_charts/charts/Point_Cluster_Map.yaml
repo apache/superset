@@ -25,7 +25,6 @@ params:
   clustering_radius: '60'
   global_opacity: 1
   map_renderer: maplibre
-  mapbox_style: OpenStreetMap
   point_radius: Auto
   point_radius_unit: Pixels
   row_limit: 50000

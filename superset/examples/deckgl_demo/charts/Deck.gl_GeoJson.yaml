@@ -17,7 +17,7 @@
 cache_timeout: null
 certification_details: null
 certified_by: null
-dataset_uuid: c8f4035a-0771-4f93-b204-9b9581c555ec
+dataset_uuid: dc364833-dd58-4981-a723-42f76bc3408f
 description: San Francisco zip codes shaded by population, darkest where population
   is highest.
 params:

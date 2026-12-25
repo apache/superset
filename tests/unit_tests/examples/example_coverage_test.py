@@ -28,6 +28,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pyarrow.parquet as pq
 import pytest
 import yaml
 
@@ -122,3 +123,43 @@ def test_viz_type_has_example_on_a_dashboard(viz_type: str) -> None:
         if config.get("viz_type") == viz_type and uuid in on_dashboards
     ]
     assert examples, f"No example dashboard has a {viz_type} chart"
+
+
+def _dataset(table_name: str) -> dict[str, Any]:
+    matches = [
+        {**config, "_path": path}
+        for path in EXAMPLES_ROOT.glob("*/datasets/*.yaml")
+        if (config := _load(path))["table_name"] == table_name
+    ]
+    assert len(matches) == 1, f"Expected one example dataset named {table_name}"
+    return matches[0]
+
+
+def _data_file_columns(dataset: dict[str, Any]) -> set[str]:
+    data_file = dataset["_path"].parents[1] / "data" / dataset["data_file"]
+    return set(pq.read_schema(data_file).names)
+
+
+def test_geojson_chart_reads_a_column_its_table_is_loaded_with() -> None:
+    chart = next(c for c in _charts().values() if c["viz_type"] == "deck_geojson")
+    dataset = _dataset("sf_population_geojson")
+    column = chart["params"]["geojson"]
+
+    assert str(chart["dataset_uuid"]) == str(dataset["uuid"])
+    assert column in {col["column_name"] for col in dataset["columns"]}
+    assert column in _data_file_columns(dataset)
+
+
+def test_sf_population_polygons_keeps_its_columns() -> None:
+    """A table that already exists is not reloaded, so it can't gain columns.
+
+    ``load_examples`` skips the data load for an existing table unless it is
+    forced, while the dataset metadata and charts are always updated. A column
+    added to this dataset would be missing from the table wherever the examples
+    were loaded before, so new columns belong in a dataset of their own.
+    """
+    dataset = _dataset("sf_population_polygons")
+    expected = {"zipcode", "population", "area", "contour"}
+
+    assert {col["column_name"] for col in dataset["columns"]} == expected
+    assert _data_file_columns(dataset) == expected
