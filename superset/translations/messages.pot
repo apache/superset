@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-21 11:44-0800\n"
+"POT-Creation-Date: 2026-12-23 03:09+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -33,14 +33,6 @@ msgstr ""
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
-
-#, python-format
-msgid "Changed access to: %s"
-msgstr ""
-
-#, python-format
-msgid "Column %(column)s: invalid python_date_format for this database. Use an ISO 8601 format such as %%Y-%%m-%%d or an epoch format"
-msgstr ""
 
 #, python-format
 msgid ""
@@ -129,6 +121,30 @@ msgid " to see details."
 msgstr ""
 
 msgid "!= (Is not equal)"
+msgstr ""
+
+msgid "A new canvas is created with the same charts, filters and layout. This dashboard is not changed."
+msgstr ""
+
+msgid "Canvas title"
+msgstr ""
+
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
+
+msgid "Open canvas"
+msgstr ""
+
+msgid "The canvas could not be created."
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid "The canvas is ready. These parts of the dashboard have no canvas equivalent and were left out:"
 msgstr ""
 
 #, python-format
@@ -3135,6 +3151,9 @@ msgstr ""
 msgid "Bar orientation"
 msgstr ""
 
+msgid "Bar series on a numeric x-axis use a categorical axis by default, so bars do not overflow and tick labels line up with the data. Enable to use a continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr ""
 
@@ -3588,6 +3607,10 @@ msgstr ""
 msgid "Cannot find the table (%s) metadata."
 msgstr ""
 
+#, python-format
+msgid "Cannot flatten the result: the column(s) %(names)s are present both as an index level and as a column. Rename or remove the duplicate column or dimension."
+msgstr ""
+
 msgid "Cannot have multiple credentials for the SSH Tunnel"
 msgstr ""
 
@@ -3765,6 +3788,10 @@ msgid "Changed a filter"
 msgstr ""
 
 msgid "Changed a metric"
+msgstr ""
+
+#, python-format
+msgid "Changed access to: %s"
 msgstr ""
 
 msgid "Changed by"
@@ -4561,6 +4588,10 @@ msgstr ""
 msgid "Column \"%(column)s\" is not numeric or does not exists in the query results."
 msgstr ""
 
+#, python-format
+msgid "Column %(column)s: invalid python_date_format for this database. Use an ISO 8601 format such as %%Y-%%m-%%d or an epoch format"
+msgstr ""
+
 msgid "Column Configuration"
 msgstr ""
 
@@ -4929,6 +4960,9 @@ msgid "Continue"
 msgstr ""
 
 msgid "Continuous"
+msgstr ""
+
+msgid "Continuous numeric axis"
 msgstr ""
 
 msgid "Contours"
@@ -5504,10 +5538,10 @@ msgstr ""
 msgid "Dark (Carto)"
 msgstr ""
 
-msgid "Dark Cyan"
+msgid "Dark (inactive)"
 msgstr ""
 
-msgid "Dark (inactive)"
+msgid "Dark Cyan"
 msgstr ""
 
 msgid "Dark mode"
@@ -5979,9 +6013,6 @@ msgid "Datasources"
 msgstr ""
 
 msgid "Date Time Format"
-msgstr ""
-
-msgid "Date arithmetic out of range"
 msgstr ""
 
 #, python-format
@@ -7920,6 +7951,10 @@ msgstr ""
 msgid "Extension '%(extension_id)s' has exceeded its persistent storage quota of %(quota)d bytes."
 msgstr ""
 
+#, python-format
+msgid "Extension '%(extension_id)s' has reached the limit of %(limit)d shared keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr ""
 
@@ -8474,7 +8509,7 @@ msgstr ""
 msgid "Font size for the smallest value in the list"
 msgstr ""
 
-msgid "For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, shows a button to compute cost before running a query."
+msgid "For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid "For Trino, describe full schemas of nested ROW types, expanding them with dotted paths"
@@ -10045,7 +10080,7 @@ msgstr ""
 msgid "Limits of a day or longer count whole calendar days, from midnight in the server's time zone."
 msgstr ""
 
-msgid "Limits the number of cells that get retrieved. Not applied when non-additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles) are present, since totals and subtotals are then computed via a database rollup query that must see every row to stay correct."
+msgid "Limits the number of cells that get retrieved. With non-additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles), totals and subtotals are computed via a database rollup query over the groups kept by this limit, so they reflect those groups rather than the whole dataset."
 msgstr ""
 
 msgid "Limits the number of rows that get displayed."
@@ -10452,6 +10487,9 @@ msgid "Markers"
 msgstr ""
 
 msgid "Marks charts created through the MCP geographic contract so Explore keeps their validation guards."
+msgstr ""
+
+msgid "Marks scanned"
 msgstr ""
 
 msgid "Marks the column as a time column for time range filters and time grains. If the column type in the database is not a date or timestamp, set a Datetime format below: for strings it sets how time range filter values are written, and for epoch numbers (epoch_s, epoch_ms, epoch_us) it converts them to timestamps. A Datetime format does not convert a string column, so on some databases a time grain on it can fail or return wrong results; a calculated column that casts the value to a timestamp avoids this."
@@ -12032,9 +12070,6 @@ msgstr ""
 msgid "Options outside the time range limit are disabled."
 msgstr ""
 
-msgid "Options unavailable: the semantic view has changed"
-msgstr ""
-
 msgid "Or choose from all databases"
 msgstr ""
 
@@ -12248,6 +12283,9 @@ msgid "Partition time-series options are not yet supported on semantic views. Ch
 msgstr ""
 
 msgid "Partitions whose height to parent height proportions are below this value are pruned"
+msgstr ""
+
+msgid "Parts scanned"
 msgstr ""
 
 msgid "Password"
@@ -13858,6 +13896,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr ""
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -16541,6 +16582,9 @@ msgstr ""
 msgid "The canvas was replaced since this draft started, so all your changes were reapplied to it without checking what they overwrite. Review them, then save."
 msgstr ""
 
+msgid "The canvas was saved after its history loaded, so the restore was cancelled to keep that save. Reload the history and choose the version to restore again."
+msgstr ""
+
 #, python-format
 msgid "The canvas will be restored to %s."
 msgstr ""
@@ -17504,6 +17548,9 @@ msgstr ""
 msgid "The values overlap other breakpoint values"
 msgstr ""
 
+msgid "The version list could not be reloaded, so Restore is unavailable."
+msgstr ""
+
 msgid "The version of the service"
 msgstr ""
 
@@ -18222,6 +18269,9 @@ msgid_plural "These filters need a value before the changes can be applied: %s"
 msgstr[0] ""
 msgstr[1] ""
 
+msgid "This filter's semantic view changed; an editor has to update the filter."
+msgstr ""
+
 msgid "This folder is currently empty"
 msgstr ""
 
@@ -18430,9 +18480,6 @@ msgid "This semantic view does not support server pagination."
 msgstr ""
 
 msgid "This session has encountered an interruption, and some controls may not work as intended. If you are the developer of this app, please check that the guest token is being generated correctly."
-msgstr ""
-
-msgid "This Snowflake account is suspended due to a lack of payment method. Please contact your Snowflake account administrator."
 msgstr ""
 
 msgid "This storage entry cannot be changed through the REST API."
@@ -19166,6 +19213,9 @@ msgstr ""
 
 #, python-format
 msgid "Unable to connect to database \"%(database)s\"."
+msgstr ""
+
+msgid "Unable to connect to the metadata database."
 msgstr ""
 
 msgid "Unable to connect. Verify that the following roles are set on the service account: \"BigQuery Data Viewer\", \"BigQuery Metadata Viewer\", \"BigQuery Job User\" and the following permissions are set \"bigquery.readsessions.create\", \"bigquery.readsessions.getData\""
@@ -20877,6 +20927,9 @@ msgid "You're editing. Only you can see changes until you save. You can also use
 msgstr ""
 
 msgid "You've changed datasets. Any controls with data (columns, metrics) that match this new dataset have been retained."
+msgstr ""
+
+msgid "Your Snowflake trial has expired and your warehouses are suspended. The Snowflake account owner needs to add billing information in the Snowflake web UI to re-enable access."
 msgstr ""
 
 msgid "Your account is activated. You can sign in with your credentials."
