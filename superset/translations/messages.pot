@@ -7552,6 +7552,10 @@ msgstr ""
 msgid "Error fetching charts"
 msgstr ""
 
+#, python-format
+msgid "Error fetching tags: %s"
+msgstr ""
+
 msgid "Error handling"
 msgstr ""
 
@@ -7615,6 +7619,9 @@ msgid "Error reading Excel file"
 msgstr ""
 
 msgid "Error saving dataset"
+msgstr ""
+
+msgid "Error tag object is not referenced!"
 msgstr ""
 
 msgid "Error unfaving chart"
@@ -13919,6 +13926,9 @@ msgstr ""
 msgid "Rule added"
 msgstr ""
 
+msgid "Rule updated"
+msgstr ""
+
 msgid "Run"
 msgstr ""
 
@@ -15645,6 +15655,9 @@ msgid "Sorry, something went wrong. The changes could not be saved."
 msgstr ""
 
 msgid "Sorry, something went wrong. Try again later."
+msgstr ""
+
+msgid "Sorry, there is no chart definition associated with the chart trying to be added."
 msgstr ""
 
 #, python-format

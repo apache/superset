@@ -703,8 +703,14 @@ const PropertiesModal = ({
           includeTypes: false,
         },
         (tags: TagType[]) => setTags(tags),
-        (error: Response) => {
-          addDangerToast(`Error fetching tags: ${error.text}`);
+        async (response: Response) => {
+          const { error, statusText } = await getClientErrorObject(response);
+          addDangerToast(
+            t(
+              'Error fetching tags: %s',
+              error || statusText || t('An error has occurred'),
+            ),
+          );
         },
       );
     } catch (error) {

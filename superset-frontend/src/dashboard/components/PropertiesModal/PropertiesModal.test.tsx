@@ -17,13 +17,16 @@
  * under the License.
  */
 import {
+  createStore,
   fireEvent,
   render,
   screen,
   userEvent,
   waitFor,
 } from 'spec/helpers/testing-library';
+import reducerIndex from 'spec/helpers/reducerIndex';
 import fetchMock from 'fetch-mock';
+import { addTranslation } from '@apache-superset/core/translation';
 import * as ColorSchemeSelect from 'src/dashboard/components/ColorSchemeSelect';
 import * as SupersetCore from '@superset-ui/core';
 import { isFeatureEnabled, FeatureFlag } from '@superset-ui/core';
@@ -274,6 +277,44 @@ test('should render - FeatureFlag enabled', async () => {
     );
   });
 });
+
+test.each([
+  [
+    'the reason sent by the server',
+    27,
+    { status: 403, body: { message: 'Access is denied' } },
+    'Access is denied',
+  ],
+  [
+    'the status text if there is no reason',
+    28,
+    { status: 500, body: {} },
+    'Internal Server Error',
+  ],
+])(
+  'tags that fail to load show a translated toast with %s',
+  async (_name, dashboardId, response, reason) => {
+    addTranslation('Error fetching tags: %s', [
+      'Erreur lors de la récupération des étiquettes : %s',
+    ]);
+    mockedIsFeatureEnabled.mockImplementation(
+      (flag: FeatureFlag) => flag === FeatureFlag.TaggingSystem,
+    );
+    fetchMock.get(`glob:*/api/v1/dashboard/${dashboardId}`, response);
+    const store = createStore({}, reducerIndex);
+    render(<PropertiesModal {...createProps()} dashboardId={dashboardId} />, {
+      store,
+    });
+
+    await waitFor(() =>
+      expect(
+        (
+          store.getState() as unknown as { messageToasts: { text: string }[] }
+        ).messageToasts.map(toast => toast.text),
+      ).toContain(`Erreur lors de la récupération des étiquettes : ${reason}`),
+    );
+  },
+);
 
 test('should open advance', async () => {
   mockedIsFeatureEnabled.mockImplementation((flag: any) => {
