@@ -773,26 +773,54 @@ def test_warning_api_retains_and_consumes_preparation(
     estimate.assert_called_once()
 
 
-@pytest.mark.parametrize("change", ["mutator", "connection"])
-def test_worker_rejects_changes_after_assessment(
-    preparation: Any, session: Session, app: Flask, mocker: MockerFixture, change: str
+@pytest.mark.parametrize("change", [None, "mutator", "connection"])
+def test_worker_revalidates_confirmed_query_before_dispatch(
+    preparation: Any,
+    session: Session,
+    app: Flask,
+    mocker: MockerFixture,
+    change: str | None,
 ) -> None:
-    from superset.sql.parse import SQLScript
-    from superset.sqllab.query_preparation import validate_prepared_sql
+    """Run the queued task after an intervening change or with unchanged inputs."""
+    from superset.result_set import SupersetResultSet
+    from superset.sql_lab import get_sql_results
+    from superset.sqllab.sql_json_executer import ASynchronousSqlJsonExecutor
 
-    make, _, _ = preparation
-    make().prepare_warning()
-    query = session.query(Query).one()
-    sql = query.extra[PREPARATION_KEY]["assessed_sql"]
+    make, database, _ = preparation
+    response = make(runAsync=True).prepare_warning()
+    task = MagicMock()
+    command = make(runAsync=True, prepared_query_id=response["prepared_query_id"])
+    command._sql_json_executor = ASynchronousSqlJsonExecutor(QueryDAO(), task)
+    command._resume_prepared_query()
+    task.delay.assert_called_once()
+    args, kwargs = task.delay.call_args
     if change == "connection":
-        query.database.extra = "{}"
+        database.extra = "{}"
         session.commit()
-    else:
+    elif change == "mutator":
         mocker.patch.dict(
             app.config, {"SQL_QUERY_MUTATOR": lambda sql, **kwargs: "SELECT 99"}
         )
-    with pytest.raises(SupersetGenericErrorException):
-        validate_prepared_sql(query, SQLScript(sql, engine="postgresql"))
+
+    session.expire_all()
+    connect = mocker.patch.object(Database, "get_raw_connection")
+    mocker.patch.object(
+        database.db_engine_spec, "get_cancel_query_id", return_value=None
+    )
+    execute = mocker.patch(
+        "superset.sql_lab.execute_query",
+        return_value=SupersetResultSet([], [], database.db_engine_spec),
+    )
+    get_sql_results.run(*args, **kwargs)
+    query = session.query(Query).one()
+    if change is None:
+        execute.assert_called_once()
+        assert query.status == QueryStatus.SUCCESS
+    else:
+        connect.assert_not_called()
+        execute.assert_not_called()
+        assert query.status == QueryStatus.FAILED
+        assert "Run the query again" in query.error_message
 
 
 @pytest.mark.parametrize("prepared", [False, True])

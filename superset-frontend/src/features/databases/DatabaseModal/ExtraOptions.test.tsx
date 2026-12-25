@@ -116,9 +116,21 @@ const renderComponent = (dbProps = defaultDb, extension = undefined) =>
     { useRedux: true },
   );
 
-test('renders all main panels', () => {
+const originalFeatureFlags = window.featureFlags;
+
+beforeEach(() => {
   jest.clearAllMocks();
-  window.featureFlags = { [FeatureFlag.EstimateQueryCost]: true };
+  window.featureFlags = {
+    ...originalFeatureFlags,
+    [FeatureFlag.EstimateQueryCost]: true,
+  };
+});
+
+afterEach(() => {
+  window.featureFlags = originalFeatureFlags;
+});
+
+test('renders all main panels', () => {
   renderComponent();
 
   expect(screen.getByText(t('SQL Lab'))).toBeInTheDocument();
@@ -230,7 +242,7 @@ test('enabled warnings remain disableable after estimation is turned off', () =>
 });
 
 test('warnings cannot be enabled when the global estimate flag is off', () => {
-  window.featureFlags = {};
+  window.featureFlags[FeatureFlag.EstimateQueryCost] = false;
   renderComponent({
     ...defaultDb,
     engine_information: {
