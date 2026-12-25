@@ -386,10 +386,10 @@ def _read_sqllab_payload(
     query: Query,
     cursor: Any,
     db_engine_spec: type[BaseEngineSpec],
-) -> tuple[Any, Any]:
+) -> tuple[Any, Any, bool]:
     """
-    Fetch one statement's result as ``(table, None)`` from Arrow, or
-    ``(None, rows)`` from ``fetch_data``, trimmed to ``query.limit``.
+    Fetch one statement's result as ``(table, None, truncated)`` from Arrow, or
+    ``(None, rows, truncated)`` from ``fetch_data``, trimmed to ``query.limit``.
 
     A limit of 0 means no limit, as on the row path.
     """
@@ -397,7 +397,7 @@ def _read_sqllab_payload(
     if table is not None:
         if not truncated:
             query.limiting_factor = LimitingFactor.NOT_LIMITED
-        return table, None
+        return table, None, truncated
 
     increased_limit = query.limit + 1 if query.limit else None
     data = db_engine_spec.fetch_data(cursor, increased_limit)
@@ -412,12 +412,15 @@ def _read_sqllab_payload(
         # All rows up to the limit are present, even if the engine
         # dropped the extra probe row to stay within its memory cap.
         data = data[: query.limit]
+        truncated = True
     elif isinstance(data, FetchedRows) and data.truncated:
         # the engine dropped rows below the limit to save memory
         query.limiting_factor = LimitingFactor.MEMORY
+        truncated = True
     else:
         query.limiting_factor = LimitingFactor.NOT_LIMITED
-    return None, data
+        truncated = False
+    return None, data, truncated
 
 
 def execute_query(  # pylint: disable=too-many-statements, too-many-locals  # noqa: C901
@@ -441,6 +444,7 @@ def _execute_query(
     db_engine_spec = database.db_engine_spec
     arrow_table = None
     data = None
+    truncated = False
     # Read now: once the row is deleted, even `query.id` can't be loaded.
     query_id = query.id
     try:
@@ -478,7 +482,9 @@ def _execute_query(
                     query.id,
                     str(query.to_dict()),
                 )
-                arrow_table, data = _read_sqllab_payload(query, cursor, db_engine_spec)
+                arrow_table, data, truncated = _read_sqllab_payload(
+                    query, cursor, db_engine_spec
+                )
     except SoftTimeLimitExceeded as ex:
         query.status = QueryStatus.TIMED_OUT
 
@@ -520,9 +526,13 @@ def _execute_query(
 
     logger.debug("Query %d: Fetching cursor description", query.id)
     if arrow_table is not None:
-        return SupersetResultSet.from_arrow(arrow_table, db_engine_spec)
+        return SupersetResultSet.from_arrow(
+            arrow_table, db_engine_spec, truncated=truncated
+        )
     cursor_description = cursor.description
-    return SupersetResultSet(data, cursor_description, db_engine_spec)
+    return SupersetResultSet(
+        data, cursor_description, db_engine_spec, truncated=truncated
+    )
 
 
 def _serialize_payload(

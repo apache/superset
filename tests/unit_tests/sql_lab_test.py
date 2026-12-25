@@ -168,7 +168,9 @@ def test_execute_query(mocker: MockerFixture, app: None) -> None:
         "SELECT 42 AS answer",
         query,
     )
-    SupersetResultSet.assert_called_with([(42,)], cursor.description, db_engine_spec)
+    SupersetResultSet.assert_called_with(
+        [(42,)], cursor.description, db_engine_spec, truncated=False
+    )
 
 
 @pytest.mark.parametrize(
@@ -3610,12 +3612,13 @@ def test_read_sqllab_payload_keeps_rows_when_the_flag_is_off(
     query = MagicMock(limit=2, limiting_factor="QUERY")
     mocker.patch("superset.is_feature_enabled", return_value=False)
 
-    table, rows = _read_sqllab_payload(query, cursor, DuckDBEngineSpec)
+    table, rows, truncated = _read_sqllab_payload(query, cursor, DuckDBEngineSpec)
 
     assert table is None
     assert cursor.arrow_reads == 0
     assert rows == [(1,), (2,)]
     assert query.limiting_factor == "QUERY"
+    assert truncated is True
 
 
 def test_read_sqllab_payload_uses_arrow_and_trims_the_extra_row(
@@ -3628,18 +3631,22 @@ def test_read_sqllab_payload_uses_arrow_and_trims_the_extra_row(
     mocker.patch("superset.is_feature_enabled", return_value=True)
     query = MagicMock(limit=2, limiting_factor="QUERY")
     cursor = _ArrowAndRowsCursor([1, 2, 3])
-    table, rows = _read_sqllab_payload(query, cursor, DuckDBEngineSpec)
+    table, rows, truncated = _read_sqllab_payload(query, cursor, DuckDBEngineSpec)
     assert rows is None
     assert cursor.arrow_reads == 1
     assert table.column("a").to_pylist() == [1, 2]
     assert query.limiting_factor == "QUERY"
+    assert truncated is True
 
     fitting = MagicMock(limit=10, limiting_factor="QUERY")
     fitting_cursor = _ArrowAndRowsCursor([1, 2])
-    table, rows = _read_sqllab_payload(fitting, fitting_cursor, DuckDBEngineSpec)
+    table, rows, truncated = _read_sqllab_payload(
+        fitting, fitting_cursor, DuckDBEngineSpec
+    )
     assert fitting_cursor.arrow_reads == 1
     assert table.num_rows == 2
     assert fitting.limiting_factor == LimitingFactor.NOT_LIMITED
+    assert truncated is False
 
 
 def test_read_sqllab_payload_keeps_rows_for_engines_not_opted_in(
@@ -3652,12 +3659,13 @@ def test_read_sqllab_payload_keeps_rows_for_engines_not_opted_in(
     query = MagicMock(limit=None, limiting_factor="QUERY")
     mocker.patch("superset.is_feature_enabled", return_value=True)
 
-    table, rows = _read_sqllab_payload(query, cursor, BaseEngineSpec)
+    table, rows, truncated = _read_sqllab_payload(query, cursor, BaseEngineSpec)
 
     assert table is None
     assert cursor.arrow_reads == 0
     assert rows == [(7,)]
     assert query.limiting_factor == LimitingFactor.NOT_LIMITED
+    assert truncated is False
 
 
 def test_read_sqllab_payload_treats_a_zero_limit_as_no_limit(
@@ -3671,11 +3679,12 @@ def test_read_sqllab_payload_treats_a_zero_limit_as_no_limit(
     query = MagicMock(limit=0, limiting_factor="DROPDOWN")
     cursor = _ArrowAndRowsCursor([1, 2, 3])
 
-    table, rows = _read_sqllab_payload(query, cursor, DuckDBEngineSpec)
+    table, rows, truncated = _read_sqllab_payload(query, cursor, DuckDBEngineSpec)
 
     assert rows is None
     assert table.column("a").to_pylist() == [1, 2, 3]
     assert query.limiting_factor == LimitingFactor.NOT_LIMITED
+    assert truncated is False
 
 
 @pytest.mark.parametrize("flag", [True, False])
@@ -3701,9 +3710,38 @@ def test_read_sqllab_payload_reports_memory_truncation_from_the_row_path(
     query = MagicMock(limit=10, limiting_factor="QUERY")
     cursor = _ArrowAndRowsCursor([1, 2, 3])
 
-    table, rows = _read_sqllab_payload(query, cursor, _Capped)
+    table, rows, truncated = _read_sqllab_payload(query, cursor, _Capped)
 
     assert table is None
     assert cursor.arrow_reads == 0
     assert rows == [(1,), (2,)]
     assert query.limiting_factor == LimitingFactor.MEMORY
+    assert truncated is True
+
+
+@pytest.mark.parametrize("flag", [True, False])
+@pytest.mark.parametrize(
+    ("limit", "expected_rows", "expected_truncated"),
+    [(2, [1, 2], True), (3, [1, 2, 3], False), (0, [1, 2, 3], False)],
+)
+def test_execute_query_reports_truncation_on_both_paths(
+    mocker: MockerFixture,
+    flag: bool,
+    limit: int,
+    expected_rows: list[int],
+    expected_truncated: bool,
+) -> None:
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+
+    mocker.patch("superset.is_feature_enabled", return_value=flag)
+    mocker.patch("superset.sql_lab.db.session.refresh")
+    mocker.patch.object(DuckDBEngineSpec, "execute_with_cursor")
+    query = MagicMock(limit=limit, limiting_factor="QUERY", executed_sql="SELECT 1")
+    query.database.db_engine_spec = DuckDBEngineSpec
+    cursor = _ArrowAndRowsCursor([1, 2, 3])
+
+    result_set = execute_query(query, cursor=cursor, log_params={})
+
+    assert cursor.arrow_reads == int(flag)
+    assert result_set.pa_table.column("a").to_pylist() == expected_rows
+    assert result_set.truncated is expected_truncated
