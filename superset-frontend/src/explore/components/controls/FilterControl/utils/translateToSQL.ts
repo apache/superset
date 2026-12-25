@@ -59,8 +59,12 @@ export const OPERATORS_TO_SQL = {
   LENGTH_LESS_THAN: 'LENGTH <',
   LENGTH_GREATER_THAN_OR_EQUALS: 'LENGTH >=',
   LENGTH_LESS_THAN_OR_EQUALS: 'LENGTH <=',
-  'LATEST PARTITION': ({ datasource }: LatestPartitionAdhocFilter) =>
-    `= '{{ presto.latest_partition('${datasource?.schema}.${datasource?.datasource_name}') }}'`,
+  'LATEST PARTITION': ({ datasource }: LatestPartitionAdhocFilter) => {
+    if (!datasource) {
+      throw new Error('LATEST PARTITION filter requires datasource');
+    }
+    return `= '{{ presto.latest_partition('${datasource.schema}.${datasource.datasource_name}') }}'`;
+  },
 };
 
 export interface VerboseColumn {

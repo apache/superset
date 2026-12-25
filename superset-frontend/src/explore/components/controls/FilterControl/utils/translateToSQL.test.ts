@@ -67,6 +67,19 @@ test('translates LATEST PARTITION filter using datasource metadata', () => {
   );
 });
 
+test('throws when LATEST PARTITION filter is missing datasource', () => {
+  const latestPartitionFilter = {
+    clause: 'WHERE',
+    expressionType: 'SIMPLE',
+    subject: 'ds',
+    operator: 'LATEST PARTITION',
+  } as unknown as AdhocFilter;
+
+  expect(() => translateToSql(latestPartitionFilter)).toThrow(
+    'LATEST PARTITION filter requires datasource',
+  );
+});
+
 test('uses verbose column name when columns metadata is provided', () => {
   const filter: AdhocFilter = {
     clause: 'WHERE',
