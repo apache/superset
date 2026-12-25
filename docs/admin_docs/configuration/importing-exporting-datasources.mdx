@@ -44,7 +44,11 @@ it shows a password field for the database password, for the SSH tunnel credenti
 masked secret in `masked_encrypted_extra`. Through the API, send the masked secrets in the
 `encrypted_extra_secrets` form field, next to `passwords` and the `ssh_tunnel_*` fields: a JSON
 object mapping each database file name to an object of JSONPath and value pairs, for example
-`{"databases/my_db.yaml": {"$.credentials_info.private_key": "<value>"}}`. If a masked secret
+`{"databases/my_db.yaml": {"$.credentials_info.private_key": "<value>"}}`. Each JSONPath names
+one field, using only field names and single list positions (`$.a.b`, `$.a[0].b`): wildcards
+(`*`), descendant steps (`..`), slices (`[0:2]`), unions (`a|b`), steps with several names or
+positions (`a,b`, `[0,1]`), `where` clauses, the `` `this` `` and `` `parent` `` operators and a `$` after the
+start of the path are not accepted, and neither is a field named exactly `*`. If a masked secret
 is not provided, the import fails with a `Must provide value for masked_encrypted_extra field`
 error naming the field.
 
@@ -208,6 +212,42 @@ send the form field `ignore_unknown_fields=true` to any `/api/v1/*/import/` endp
 
 Skipped fields are not imported. Check the list to make sure nothing you rely on was dropped.
 
+## Row level security rules in dataset exports
+
+An exported dataset YAML file lists the [row level security](../security/security.mdx#row-level-security)
+rules linked to the dataset, by name, in `rls_filters`. The rules themselves are not exported.
+Chart, dashboard, database and full-asset exports embed the same dataset files, so they carry
+the names too.
+
+```yaml
+table_name: orders
+rls_filters:
+  - finance_department
+```
+
+On import, Superset looks up each name on the target instance and adds the dataset to every
+named rule it isn't linked to yet. The target's definition of the rule is the one that applies.
+An import never creates or changes a rule, and never removes a link, so rules the bundle doesn't
+name stay linked. This also happens when a chart, dashboard or database import reuses a dataset
+that already exists.
+
+- A name that doesn't exist on the target fails the import (HTTP 400, or the 403 below for a
+  user who can't change rules). Create the rules with those names first, or remove the names from `rls_filters`. A rule needs a dataset when it is
+  created; if none of the bundle's datasets exist yet, create the rule with a placeholder dataset,
+  import the bundle, then remove the placeholder from the rule.
+- Adding a link requires `can_write` on Row Level Security (Admin only by default) and access to
+  the dataset and to the rule's other datasets; without it, the import is refused (HTTP 403).
+  Re-importing a dataset that is already linked to every named rule needs neither, as long as
+  you can access the dataset.
+- The import also fails if a named rule is a Regular rule that applies to nobody (no subjects),
+  or if the dataset is already linked to another rule with the same group key that the bundle
+  doesn't name, since rules in one group are ORed.
+
+Superset versions that don't know `rls_filters` reject the whole bundle when any dataset file has
+it. To import into one of them, remove `rls_filters` from the files under `datasets/` first, or
+use [Ignore unrecognized fields](#importing-from-a-different-superset-version) where that version
+supports it, then link the rules by hand before granting access to the imported datasets.
+
 ## Exporting and Importing Dashboards
 
 `superset export-dashboards` writes every dashboard to a ZIP file, in the same format as **Export** in
@@ -246,6 +286,62 @@ Use this when you want to push a fully updated dashboard (including chart defini
 development or staging environment to production.
 
 Dashboard exports omit role and viewer assignments. After importing into another instance, use dashboard properties to assign viewers there. With `ENABLE_VIEWERS` enabled, you can also set `viewers` on `PUT /api/v1/dashboard/<id>` using subjects from the destination instance. On Superset 6.0 and 6.1 with `DASHBOARD_RBAC`, the same endpoint accepts `roles` with a list of destination role IDs. Later versions replace `roles` with `viewers` and no longer accept it.
+
+## Promoting dashboards between environments
+
+To move dashboards from one Superset instance to another (for example development, then
+acceptance, then production) from a script, export from the source and import into each target
+with the CLI:
+
+```bash
+# On the source instance
+superset export-dashboards -f dashboards.zip -u admin
+
+# On each target instance
+superset import-dashboards -p dashboards.zip -u admin
+```
+
+`export-dashboards` exports every dashboard the `-u` user can access, with its charts, datasets
+and database connections. `import-dashboards` always overwrites dashboards with the same UUID,
+and reuses charts, datasets and databases that already exist unchanged (see
+[Dashboard Import Overwrite Behavior](#dashboard-import-overwrite-behavior)). Because
+[UUIDs](#uuids-in-api-responses) stay the same across exports and imports, the same dashboard is
+updated on every run.
+
+Each environment usually points at its own database. The first import creates the database
+connection as it was on the source; edit it on the target to point at that environment's
+database. Exports mask secrets and the CLI has no option to supply them, so for a connection
+that needs a password, run that first import through the import dialog or the API, which ask for
+them (see the note at the top of this page). Later imports without `--overwrite-all` leave the
+connection as it is. With `--overwrite-all`, an import that would change the connection is
+refused unless it provides the new credentials.
+
+To copy a whole instance instead, `GET /api/v1/assets/export/` returns every database, dataset,
+chart, dashboard and saved query as one ZIP, and `POST /api/v1/assets/import/` takes it as the
+`bundle` field of a multipart request. That import overwrites existing assets by default,
+database connections included (send `overwrite=false` to make it fail when any asset already
+exists), so it suits instances that share their database connections.
+
+## Charts imported without a saved query context
+
+A chart's data endpoint (`GET /api/v1/chart/<id>/data/`) replays the query context saved with
+the chart. Charts imported from bundles that have none answer it with HTTP 400 "Chart has no
+query context saved" until someone saves them again in Explore. Imports fill in a query context
+where the chart type supports it, but charts imported before that, or from older versions, can
+still lack one. `superset charts backfill-query-context` fills it in for every saved chart that
+has none:
+
+```bash
+# Report what would change without writing anything
+superset charts backfill-query-context --dry-run
+
+# Backfill only some chart types (repeat --viz-type), 200 charts per batch by default
+superset charts backfill-query-context --viz-type table --viz-type pie --batch-size 500
+```
+
+The command prints how many charts it updated, how many it left alone as non-derivable (chart
+types it can't rebuild a query context for, or charts carrying dashboard-context filters), how
+many already had one, and how many failed. Open and save the non-derivable charts in Explore.
 
 ## Charts and dashboards using semantic views
 

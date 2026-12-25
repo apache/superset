@@ -62,221 +62,373 @@ function getDimensionText(container: HTMLElement) {
   return dimensionEl?.textContent || '';
 }
 
-describe('SuperChart', () => {
-  jest.setTimeout(5000);
+jest.setTimeout(5000);
 
-  const plugins = [
-    new DiligentChartPlugin().configure({ key: ChartKeys.DILIGENT }),
-    new BuggyChartPlugin().configure({ key: ChartKeys.BUGGY }),
-  ];
+const plugins = [
+  new DiligentChartPlugin().configure({ key: ChartKeys.DILIGENT }),
+  new BuggyChartPlugin().configure({ key: ChartKeys.BUGGY }),
+];
 
-  beforeAll(() => {
-    plugins.forEach(p => {
-      p.unregister().register();
-    });
+beforeAll(() => {
+  plugins.forEach(p => {
+    p.unregister().register();
   });
+});
 
-  beforeEach(() => {
-    triggerResizeObserver([]); // Reset any pending resize observers
-  });
+beforeEach(() => {
+  triggerResizeObserver([]); // Reset any pending resize observers
+});
 
-  describe('includes ErrorBoundary', () => {
-    let expectedErrors = 0;
-    let actualErrors = 0;
-    function onError(e: Event) {
-      e.preventDefault();
-      actualErrors += 1;
-    }
+let expectedErrors = 0;
+let actualErrors = 0;
+function onError(e: Event) {
+  e.preventDefault();
+  actualErrors += 1;
+}
 
-    beforeEach(() => {
-      expectedErrors = 0;
-      actualErrors = 0;
-      window.addEventListener('error', onError);
-    });
+const listenForErrors = () => {
+  expectedErrors = 0;
+  actualErrors = 0;
+  window.addEventListener('error', onError);
+};
 
-    afterEach(() => {
-      window.removeEventListener('error', onError);
-    });
+const stopListeningForErrors = () => {
+  window.removeEventListener('error', onError);
+};
 
-    test('should have correct number of errors', () => {
-      expect(actualErrors).toBe(expectedErrors);
-      expectedErrors = 0;
-    });
+test('SuperChart includes ErrorBoundary should have correct number of errors', () => {
+  listenForErrors();
+  try {
+    expect(actualErrors).toBe(expectedErrors);
+    expectedErrors = 0;
+  } finally {
+    stopListeningForErrors();
+  }
+});
 
-    test('renders default FallbackComponent', async () => {
-      expectedErrors = 1;
-      render(
-        <SuperChart
-          chartType={ChartKeys.BUGGY}
-          queriesData={[DEFAULT_QUERY_DATA]}
-          width="200"
-          height="200"
-          theme={supersetTheme}
-        />,
-      );
-
-      expect(
-        await screen.findByText('Oops! An error occurred!'),
-      ).toBeInTheDocument();
-    });
-
-    test('renders custom FallbackComponent', async () => {
-      expectedErrors = 1;
-      const CustomFallbackComponent = jest.fn(() => (
-        <div>Custom Fallback!</div>
-      ));
-
-      render(
-        <SuperChart
-          chartType={ChartKeys.BUGGY}
-          queriesData={[DEFAULT_QUERY_DATA]}
-          width="200"
-          height="200"
-          theme={supersetTheme}
-          FallbackComponent={CustomFallbackComponent}
-        />,
-      );
-
-      expect(await screen.findByText('Custom Fallback!')).toBeInTheDocument();
-      expect(CustomFallbackComponent).toHaveBeenCalled();
-    });
-    test('call onErrorBoundary', async () => {
-      expectedErrors = 1;
-      const handleError = jest.fn();
-      render(
-        <SuperChart
-          chartType={ChartKeys.BUGGY}
-          queriesData={[DEFAULT_QUERY_DATA]}
-          width="200"
-          height="200"
-          theme={supersetTheme}
-          onErrorBoundary={handleError}
-        />,
-      );
-
-      await screen.findByText('Oops! An error occurred!');
-      expect(handleError).toHaveBeenCalledTimes(1);
-    });
-
-    // Update the test cases
-    test('does not include ErrorBoundary if told so', async () => {
-      expectedErrors = 1;
-      const inactiveErrorHandler = jest.fn();
-      const activeErrorHandler = jest.fn();
-      render(
-        <ErrorBoundary
-          fallbackRender={() => <div>Error!</div>}
-          onError={activeErrorHandler}
-        >
-          <SuperChart
-            disableErrorBoundary
-            chartType={ChartKeys.BUGGY}
-            queriesData={[DEFAULT_QUERY_DATA]}
-            width="200"
-            height="200"
-            theme={supersetTheme}
-            onErrorBoundary={inactiveErrorHandler}
-          />
-        </ErrorBoundary>,
-      );
-
-      await screen.findByText('Error!');
-      expect(activeErrorHandler).toHaveBeenCalledTimes(1);
-      expect(inactiveErrorHandler).not.toHaveBeenCalled();
-    });
-  });
-
-  // Helper function to find elements by class name
-  const findByClassName = (container: HTMLElement, className: string) =>
-    container.querySelector(`.${className}`);
-
-  // Update test cases
-  // Update timeout for all async tests
-  jest.setTimeout(10000);
-
-  // Update the props test to wait for component to render
-  test('passes the props to renderer correctly', async () => {
-    const { container } = render(
+test('SuperChart includes ErrorBoundary renders default FallbackComponent', async () => {
+  listenForErrors();
+  try {
+    expectedErrors = 1;
+    render(
       <SuperChart
-        chartType={ChartKeys.DILIGENT}
+        chartType={ChartKeys.BUGGY}
         queriesData={[DEFAULT_QUERY_DATA]}
-        width={101}
-        height={118}
+        width="200"
+        height="200"
         theme={supersetTheme}
-        formData={{ abc: 1 }}
       />,
     );
 
-    await promiseTimeout(() => {
-      const testComponent = findByClassName(container, 'test-component');
-      expect(testComponent).not.toBeNull();
-      expect(testComponent).toBeInTheDocument();
-      expect(getDimensionText(container)).toBe('101x118');
-    });
+    expect(
+      await screen.findByText('Oops! An error occurred!'),
+    ).toBeInTheDocument();
+  } finally {
+    stopListeningForErrors();
+  }
+});
+
+test('SuperChart includes ErrorBoundary renders custom FallbackComponent', async () => {
+  listenForErrors();
+  try {
+    expectedErrors = 1;
+    const CustomFallbackComponent = jest.fn(() => <div>Custom Fallback!</div>);
+
+    render(
+      <SuperChart
+        chartType={ChartKeys.BUGGY}
+        queriesData={[DEFAULT_QUERY_DATA]}
+        width="200"
+        height="200"
+        theme={supersetTheme}
+        FallbackComponent={CustomFallbackComponent}
+      />,
+    );
+
+    expect(await screen.findByText('Custom Fallback!')).toBeInTheDocument();
+    expect(CustomFallbackComponent).toHaveBeenCalled();
+  } finally {
+    stopListeningForErrors();
+  }
+});
+test('SuperChart includes ErrorBoundary call onErrorBoundary', async () => {
+  listenForErrors();
+  try {
+    expectedErrors = 1;
+    const handleError = jest.fn();
+    render(
+      <SuperChart
+        chartType={ChartKeys.BUGGY}
+        queriesData={[DEFAULT_QUERY_DATA]}
+        width="200"
+        height="200"
+        theme={supersetTheme}
+        onErrorBoundary={handleError}
+      />,
+    );
+
+    await screen.findByText('Oops! An error occurred!');
+    expect(handleError).toHaveBeenCalledTimes(1);
+  } finally {
+    stopListeningForErrors();
+  }
+});
+
+// Update the test cases
+test('SuperChart includes ErrorBoundary does not include ErrorBoundary if told so', async () => {
+  listenForErrors();
+  try {
+    expectedErrors = 1;
+    const inactiveErrorHandler = jest.fn();
+    const activeErrorHandler = jest.fn();
+    render(
+      <ErrorBoundary
+        fallbackRender={() => <div>Error!</div>}
+        onError={activeErrorHandler}
+      >
+        <SuperChart
+          disableErrorBoundary
+          chartType={ChartKeys.BUGGY}
+          queriesData={[DEFAULT_QUERY_DATA]}
+          width="200"
+          height="200"
+          theme={supersetTheme}
+          onErrorBoundary={inactiveErrorHandler}
+        />
+      </ErrorBoundary>,
+    );
+
+    await screen.findByText('Error!');
+    expect(activeErrorHandler).toHaveBeenCalledTimes(1);
+    expect(inactiveErrorHandler).not.toHaveBeenCalled();
+  } finally {
+    stopListeningForErrors();
+  }
+});
+
+// Helper function to find elements by class name
+const findByClassName = (container: HTMLElement, className: string) =>
+  container.querySelector(`.${className}`);
+
+// Update test cases
+// Update timeout for all async tests
+jest.setTimeout(10000);
+
+// Update the props test to wait for component to render
+test('SuperChart passes the props to renderer correctly', async () => {
+  const { container } = render(
+    <SuperChart
+      chartType={ChartKeys.DILIGENT}
+      queriesData={[DEFAULT_QUERY_DATA]}
+      width={101}
+      height={118}
+      theme={supersetTheme}
+      formData={{ abc: 1 }}
+    />,
+  );
+
+  await promiseTimeout(() => {
+    const testComponent = findByClassName(container, 'test-component');
+    expect(testComponent).not.toBeNull();
+    expect(testComponent).toBeInTheDocument();
+    expect(getDimensionText(container)).toBe('101x118');
   });
+});
 
-  // Helper function to create a sized wrapper
-  const createSizedWrapper = () => {
-    const wrapper = document.createElement('div');
-    wrapper.style.width = '300px';
-    wrapper.style.height = '300px';
-    wrapper.style.position = 'relative';
-    wrapper.style.display = 'block';
-    return wrapper;
-  };
+// Helper function to create a sized wrapper
+const createSizedWrapper = () => {
+  const wrapper = document.createElement('div');
+  wrapper.style.width = '300px';
+  wrapper.style.height = '300px';
+  wrapper.style.position = 'relative';
+  wrapper.style.display = 'block';
+  return wrapper;
+};
 
-  // Update dimension tests to wait for resize observer
-  // First, increase the timeout for all tests
-  jest.setTimeout(20000);
+// Update dimension tests to wait for resize observer
+// First, increase the timeout for all tests
+jest.setTimeout(20000);
 
-  // Update the waitForDimensions helper to include a retry mechanism
-  // Update waitForDimensions to avoid await in loop
-  const waitForDimensions = async (
-    container: HTMLElement,
-    expectedWidth: number,
-    expectedHeight: number,
-  ) => {
-    const maxAttempts = 5;
-    const interval = 100;
+// Update the waitForDimensions helper to include a retry mechanism
+// Update waitForDimensions to avoid await in loop
+const waitForDimensions = async (
+  container: HTMLElement,
+  expectedWidth: number,
+  expectedHeight: number,
+) => {
+  const maxAttempts = 5;
+  const interval = 100;
 
-    return new Promise<void>((resolve, reject) => {
-      let attempts = 0;
+  return new Promise<void>((resolve, reject) => {
+    let attempts = 0;
 
-      const checkDimension = () => {
-        const testComponent = container.querySelector('.test-component');
-        const dimensionEl = container.querySelector('.dimension');
+    const checkDimension = () => {
+      const testComponent = container.querySelector('.test-component');
+      const dimensionEl = container.querySelector('.dimension');
 
-        if (!testComponent || !dimensionEl) {
-          if (attempts >= maxAttempts) {
-            reject(new Error('Elements not found'));
-            return;
-          }
-          attempts += 1;
-          setTimeout(checkDimension, interval);
+      if (!testComponent || !dimensionEl) {
+        if (attempts >= maxAttempts) {
+          reject(new Error('Elements not found'));
           return;
         }
+        attempts += 1;
+        setTimeout(checkDimension, interval);
+        return;
+      }
 
-        if (dimensionEl.textContent !== `${expectedWidth}x${expectedHeight}`) {
-          if (attempts >= maxAttempts) {
-            reject(new Error('Dimension mismatch'));
-            return;
-          }
-          attempts += 1;
-          setTimeout(checkDimension, interval);
+      if (dimensionEl.textContent !== `${expectedWidth}x${expectedHeight}`) {
+        if (attempts >= maxAttempts) {
+          reject(new Error('Dimension mismatch'));
           return;
         }
+        attempts += 1;
+        setTimeout(checkDimension, interval);
+        return;
+      }
 
-        resolve();
-      };
+      resolve();
+    };
 
-      checkDimension();
-    });
-  };
+    checkDimension();
+  });
+};
 
-  // Update the resize observer trigger to ensure it's called after component mount
-  /* oxlint-disable-next-line jest/no-disabled-tests, jest/expect-expect -- skipped test */
-  test.skip('works when width and height are percent', async () => {
-    const { container } = render(
+// Update the resize observer trigger to ensure it's called after component mount
+/* oxlint-disable-next-line jest/no-disabled-tests, jest/expect-expect -- skipped test */
+test.skip('SuperChart works when width and height are percent', async () => {
+  const { container } = render(
+    <SuperChart
+      chartType={ChartKeys.DILIGENT}
+      queriesData={[DEFAULT_QUERY_DATA]}
+      debounceTime={1}
+      width="100%"
+      height="100%"
+      theme={supersetTheme}
+    />,
+  );
+
+  // Wait for initial render
+  await new Promise(resolve => setTimeout(resolve, 50));
+
+  triggerResizeObserver([
+    {
+      contentRect: {
+        width: 300,
+        height: 300,
+        top: 0,
+        left: 0,
+        right: 300,
+        bottom: 300,
+        x: 0,
+        y: 0,
+        toJSON() {
+          return {
+            width: this.width,
+            height: this.height,
+            top: this.top,
+            left: this.left,
+            right: this.right,
+            bottom: this.bottom,
+            x: this.x,
+            y: this.y,
+          };
+        },
+      },
+      borderBoxSize: [{ blockSize: 300, inlineSize: 300 }],
+      contentBoxSize: [{ blockSize: 300, inlineSize: 300 }],
+      devicePixelContentBoxSize: [{ blockSize: 300, inlineSize: 300 }],
+      target: document.createElement('div'),
+    },
+  ]);
+
+  await waitForDimensions(container, 300, 300);
+});
+
+test('SuperChart passes the props with multiple queries to renderer correctly', async () => {
+  const { container } = render(
+    <SuperChart
+      chartType={ChartKeys.DILIGENT}
+      queriesData={DEFAULT_QUERIES_DATA}
+      width={101}
+      height={118}
+      theme={supersetTheme}
+      formData={{ abc: 1 }}
+    />,
+  );
+
+  await promiseTimeout(() => {
+    const testComponent = container.querySelector('.test-component');
+    expect(testComponent).not.toBeNull();
+    expect(testComponent).toBeInTheDocument();
+    expect(getDimensionText(container)).toBe('101x118');
+  });
+});
+
+test('SuperChart supports NoResultsComponent renders NoResultsComponent when queriesData is missing', () => {
+  render(
+    <SuperChart
+      chartType={ChartKeys.DILIGENT}
+      width="200"
+      height="200"
+      theme={supersetTheme}
+    />,
+  );
+
+  expect(screen.getByText('No Results')).toBeInTheDocument();
+});
+
+test('SuperChart supports NoResultsComponent renders NoResultsComponent when queriesData data is null', () => {
+  render(
+    <SuperChart
+      chartType={ChartKeys.DILIGENT}
+      queriesData={[{ data: null }]}
+      width="200"
+      height="200"
+      theme={supersetTheme}
+    />,
+  );
+
+  expect(screen.getByText('No Results')).toBeInTheDocument();
+});
+
+// Add MyWrapper component definition
+function MyWrapper({ width, height, children }: WrapperProps) {
+  return (
+    <div>
+      <div className="wrapper-insert">
+        {width}x{height}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+test('SuperChart supports dynamic width and/or height works with width and height that are numbers', async () => {
+  const { container } = render(
+    <SuperChart
+      chartType={ChartKeys.DILIGENT}
+      queriesData={[DEFAULT_QUERY_DATA]}
+      width={100}
+      height={100}
+      theme={supersetTheme}
+    />,
+  );
+
+  await promiseTimeout(() => {
+    const testComponent = container.querySelector('.test-component');
+    expect(testComponent).not.toBeNull();
+    expect(testComponent).toBeInTheDocument();
+    expect(getDimensionText(container)).toBe('100x100');
+  });
+});
+
+/* oxlint-disable-next-line jest/no-disabled-tests */
+test.skip('SuperChart supports dynamic width and/or height works when width and height are percent', async () => {
+  const wrapper = createSizedWrapper();
+  document.body.appendChild(wrapper);
+
+  const { container } = render(
+    <div style={{ width: '100%', height: '100%', position: 'absolute' }}>
       <SuperChart
         chartType={ChartKeys.DILIGENT}
         queriesData={[DEFAULT_QUERY_DATA]}
@@ -284,297 +436,150 @@ describe('SuperChart', () => {
         width="100%"
         height="100%"
         theme={supersetTheme}
-      />,
-    );
+        Wrapper={MyWrapper}
+      />
+    </div>,
+  );
 
-    // Wait for initial render
-    await new Promise(resolve => setTimeout(resolve, 50));
+  wrapper.appendChild(container);
 
-    triggerResizeObserver([
-      {
-        contentRect: {
-          width: 300,
-          height: 300,
-          top: 0,
-          left: 0,
-          right: 300,
-          bottom: 300,
-          x: 0,
-          y: 0,
-          toJSON() {
-            return {
-              width: this.width,
-              height: this.height,
-              top: this.top,
-              left: this.left,
-              right: this.right,
-              bottom: this.bottom,
-              x: this.x,
-              y: this.y,
-            };
-          },
+  // Wait for initial render
+  await new Promise(resolve => setTimeout(resolve, 100));
+
+  // Trigger resize
+  triggerResizeObserver([
+    {
+      contentRect: {
+        width: 300,
+        height: 300,
+        top: 0,
+        left: 0,
+        right: 300,
+        bottom: 300,
+        x: 0,
+        y: 0,
+        toJSON() {
+          return this;
         },
-        borderBoxSize: [{ blockSize: 300, inlineSize: 300 }],
-        contentBoxSize: [{ blockSize: 300, inlineSize: 300 }],
-        devicePixelContentBoxSize: [{ blockSize: 300, inlineSize: 300 }],
-        target: document.createElement('div'),
       },
-    ]);
+      borderBoxSize: [{ blockSize: 300, inlineSize: 300 }],
+      contentBoxSize: [{ blockSize: 300, inlineSize: 300 }],
+      devicePixelContentBoxSize: [{ blockSize: 300, inlineSize: 300 }],
+      target: wrapper,
+    },
+  ]);
 
-    await waitForDimensions(container, 300, 300);
-  });
+  // Wait for resize to be processed
+  await new Promise(resolve => setTimeout(resolve, 200));
 
-  test('passes the props with multiple queries to renderer correctly', async () => {
-    const { container } = render(
-      <SuperChart
-        chartType={ChartKeys.DILIGENT}
-        queriesData={DEFAULT_QUERIES_DATA}
-        width={101}
-        height={118}
-        theme={supersetTheme}
-        formData={{ abc: 1 }}
-      />,
-    );
+  // Check dimensions
+  const wrapperInsert = container.querySelector('.wrapper-insert');
+  expect(wrapperInsert).not.toBeNull();
+  expect(wrapperInsert).toBeInTheDocument();
+  expect(wrapperInsert).toHaveTextContent('300x300');
 
-    await promiseTimeout(() => {
-      const testComponent = container.querySelector('.test-component');
-      expect(testComponent).not.toBeNull();
-      expect(testComponent).toBeInTheDocument();
-      expect(getDimensionText(container)).toBe('101x118');
-    });
-  });
+  await waitForDimensions(container, 300, 300);
 
-  describe('supports NoResultsComponent', () => {
-    test('renders NoResultsComponent when queriesData is missing', () => {
-      render(
-        <SuperChart
-          chartType={ChartKeys.DILIGENT}
-          width="200"
-          height="200"
-          theme={supersetTheme}
-        />,
-      );
+  document.body.removeChild(wrapper);
+}, 30000);
 
-      expect(screen.getByText('No Results')).toBeInTheDocument();
-    });
+test('SuperChart should render MatrixifyGridRenderer when matrixify is enabled with empty data', () => {
+  const mockIsMatrixifyEnabled = isMatrixifyEnabled as jest.MockedFunction<
+    typeof isMatrixifyEnabled
+  >;
+  const mockMatrixifyGridRenderer =
+    MatrixifyGridRenderer as jest.MockedFunction<typeof MatrixifyGridRenderer>;
 
-    test('renders NoResultsComponent when queriesData data is null', () => {
-      render(
-        <SuperChart
-          chartType={ChartKeys.DILIGENT}
-          queriesData={[{ data: null }]}
-          width="200"
-          height="200"
-          theme={supersetTheme}
-        />,
-      );
+  mockIsMatrixifyEnabled.mockReturnValue(true);
 
-      expect(screen.getByText('No Results')).toBeInTheDocument();
-    });
-  });
+  render(
+    <SuperChart
+      chartType={ChartKeys.DILIGENT}
+      width="200"
+      height="200"
+      theme={supersetTheme}
+      queriesData={[{ data: [] }]}
+      enableNoResults
+    />,
+  );
 
-  describe('supports dynamic width and/or height', () => {
-    // Add MyWrapper component definition
-    function MyWrapper({ width, height, children }: WrapperProps) {
-      return (
-        <div>
-          <div className="wrapper-insert">
-            {width}x{height}
-          </div>
-          {children}
-        </div>
-      );
-    }
+  expect(mockMatrixifyGridRenderer).toHaveBeenCalled();
+  expect(screen.queryByText('No Results')).not.toBeInTheDocument();
+});
 
-    test('works with width and height that are numbers', async () => {
-      const { container } = render(
-        <SuperChart
-          chartType={ChartKeys.DILIGENT}
-          queriesData={[DEFAULT_QUERY_DATA]}
-          width={100}
-          height={100}
-          theme={supersetTheme}
-        />,
-      );
+test('SuperChart should render MatrixifyGridRenderer when matrixify is enabled with null data', () => {
+  const mockIsMatrixifyEnabled = isMatrixifyEnabled as jest.MockedFunction<
+    typeof isMatrixifyEnabled
+  >;
+  const mockMatrixifyGridRenderer =
+    MatrixifyGridRenderer as jest.MockedFunction<typeof MatrixifyGridRenderer>;
 
-      await promiseTimeout(() => {
-        const testComponent = container.querySelector('.test-component');
-        expect(testComponent).not.toBeNull();
-        expect(testComponent).toBeInTheDocument();
-        expect(getDimensionText(container)).toBe('100x100');
-      });
-    });
+  mockIsMatrixifyEnabled.mockReturnValue(true);
 
-    /* oxlint-disable-next-line jest/no-disabled-tests */
-    test.skip('works when width and height are percent', async () => {
-      const wrapper = createSizedWrapper();
-      document.body.appendChild(wrapper);
+  render(
+    <SuperChart
+      chartType={ChartKeys.DILIGENT}
+      width="200"
+      height="200"
+      theme={supersetTheme}
+      queriesData={[{ data: null }]}
+      enableNoResults
+    />,
+  );
 
-      const { container } = render(
-        <div style={{ width: '100%', height: '100%', position: 'absolute' }}>
-          <SuperChart
-            chartType={ChartKeys.DILIGENT}
-            queriesData={[DEFAULT_QUERY_DATA]}
-            debounceTime={1}
-            width="100%"
-            height="100%"
-            theme={supersetTheme}
-            Wrapper={MyWrapper}
-          />
-        </div>,
-      );
+  expect(mockMatrixifyGridRenderer).toHaveBeenCalled();
+  expect(screen.queryByText('No Results')).not.toBeInTheDocument();
+});
 
-      wrapper.appendChild(container);
+test('SuperChart should ignore custom noResults component when matrixify is enabled', () => {
+  const mockIsMatrixifyEnabled = isMatrixifyEnabled as jest.MockedFunction<
+    typeof isMatrixifyEnabled
+  >;
+  const mockMatrixifyGridRenderer =
+    MatrixifyGridRenderer as jest.MockedFunction<typeof MatrixifyGridRenderer>;
 
-      // Wait for initial render
-      await new Promise(resolve => setTimeout(resolve, 100));
+  mockIsMatrixifyEnabled.mockReturnValue(true);
 
-      // Trigger resize
-      triggerResizeObserver([
-        {
-          contentRect: {
-            width: 300,
-            height: 300,
-            top: 0,
-            left: 0,
-            right: 300,
-            bottom: 300,
-            x: 0,
-            y: 0,
-            toJSON() {
-              return this;
-            },
-          },
-          borderBoxSize: [{ blockSize: 300, inlineSize: 300 }],
-          contentBoxSize: [{ blockSize: 300, inlineSize: 300 }],
-          devicePixelContentBoxSize: [{ blockSize: 300, inlineSize: 300 }],
-          target: wrapper,
-        },
-      ]);
+  const CustomNoResults = () => <div>Custom No Data Message</div>;
 
-      // Wait for resize to be processed
-      await new Promise(resolve => setTimeout(resolve, 200));
+  render(
+    <SuperChart
+      chartType={ChartKeys.DILIGENT}
+      width="200"
+      height="200"
+      theme={supersetTheme}
+      queriesData={[{ data: [] }]}
+      enableNoResults
+      noResults={<CustomNoResults />}
+    />,
+  );
 
-      // Check dimensions
-      const wrapperInsert = container.querySelector('.wrapper-insert');
-      expect(wrapperInsert).not.toBeNull();
-      expect(wrapperInsert).toBeInTheDocument();
-      expect(wrapperInsert).toHaveTextContent('300x300');
+  expect(mockMatrixifyGridRenderer).toHaveBeenCalled();
+  expect(screen.queryByText('Custom No Data Message')).not.toBeInTheDocument();
+});
 
-      await waitForDimensions(container, 300, 300);
+test('SuperChart should apply error boundary to matrixify grid renderer', () => {
+  const mockIsMatrixifyEnabled = isMatrixifyEnabled as jest.MockedFunction<
+    typeof isMatrixifyEnabled
+  >;
+  const mockMatrixifyGridRenderer =
+    MatrixifyGridRenderer as jest.MockedFunction<typeof MatrixifyGridRenderer>;
 
-      document.body.removeChild(wrapper);
-    }, 30000);
-  });
+  mockIsMatrixifyEnabled.mockReturnValue(true);
+  const onErrorBoundary = jest.fn();
 
-  test('should render MatrixifyGridRenderer when matrixify is enabled with empty data', () => {
-    const mockIsMatrixifyEnabled = isMatrixifyEnabled as jest.MockedFunction<
-      typeof isMatrixifyEnabled
-    >;
-    const mockMatrixifyGridRenderer =
-      MatrixifyGridRenderer as jest.MockedFunction<
-        typeof MatrixifyGridRenderer
-      >;
+  render(
+    <SuperChart
+      chartType={ChartKeys.DILIGENT}
+      width="200"
+      height="200"
+      theme={supersetTheme}
+      queriesData={[{ data: [] }]}
+      enableNoResults
+      onErrorBoundary={onErrorBoundary}
+    />,
+  );
 
-    mockIsMatrixifyEnabled.mockReturnValue(true);
-
-    render(
-      <SuperChart
-        chartType={ChartKeys.DILIGENT}
-        width="200"
-        height="200"
-        theme={supersetTheme}
-        queriesData={[{ data: [] }]}
-        enableNoResults
-      />,
-    );
-
-    expect(mockMatrixifyGridRenderer).toHaveBeenCalled();
-    expect(screen.queryByText('No Results')).not.toBeInTheDocument();
-  });
-
-  test('should render MatrixifyGridRenderer when matrixify is enabled with null data', () => {
-    const mockIsMatrixifyEnabled = isMatrixifyEnabled as jest.MockedFunction<
-      typeof isMatrixifyEnabled
-    >;
-    const mockMatrixifyGridRenderer =
-      MatrixifyGridRenderer as jest.MockedFunction<
-        typeof MatrixifyGridRenderer
-      >;
-
-    mockIsMatrixifyEnabled.mockReturnValue(true);
-
-    render(
-      <SuperChart
-        chartType={ChartKeys.DILIGENT}
-        width="200"
-        height="200"
-        theme={supersetTheme}
-        queriesData={[{ data: null }]}
-        enableNoResults
-      />,
-    );
-
-    expect(mockMatrixifyGridRenderer).toHaveBeenCalled();
-    expect(screen.queryByText('No Results')).not.toBeInTheDocument();
-  });
-
-  test('should ignore custom noResults component when matrixify is enabled', () => {
-    const mockIsMatrixifyEnabled = isMatrixifyEnabled as jest.MockedFunction<
-      typeof isMatrixifyEnabled
-    >;
-    const mockMatrixifyGridRenderer =
-      MatrixifyGridRenderer as jest.MockedFunction<
-        typeof MatrixifyGridRenderer
-      >;
-
-    mockIsMatrixifyEnabled.mockReturnValue(true);
-
-    const CustomNoResults = () => <div>Custom No Data Message</div>;
-
-    render(
-      <SuperChart
-        chartType={ChartKeys.DILIGENT}
-        width="200"
-        height="200"
-        theme={supersetTheme}
-        queriesData={[{ data: [] }]}
-        enableNoResults
-        noResults={<CustomNoResults />}
-      />,
-    );
-
-    expect(mockMatrixifyGridRenderer).toHaveBeenCalled();
-    expect(
-      screen.queryByText('Custom No Data Message'),
-    ).not.toBeInTheDocument();
-  });
-
-  test('should apply error boundary to matrixify grid renderer', () => {
-    const mockIsMatrixifyEnabled = isMatrixifyEnabled as jest.MockedFunction<
-      typeof isMatrixifyEnabled
-    >;
-    const mockMatrixifyGridRenderer =
-      MatrixifyGridRenderer as jest.MockedFunction<
-        typeof MatrixifyGridRenderer
-      >;
-
-    mockIsMatrixifyEnabled.mockReturnValue(true);
-    const onErrorBoundary = jest.fn();
-
-    render(
-      <SuperChart
-        chartType={ChartKeys.DILIGENT}
-        width="200"
-        height="200"
-        theme={supersetTheme}
-        queriesData={[{ data: [] }]}
-        enableNoResults
-        onErrorBoundary={onErrorBoundary}
-      />,
-    );
-
-    expect(mockMatrixifyGridRenderer).toHaveBeenCalled();
-    expect(onErrorBoundary).not.toHaveBeenCalled();
-  });
+  expect(mockMatrixifyGridRenderer).toHaveBeenCalled();
+  expect(onErrorBoundary).not.toHaveBeenCalled();
 });
