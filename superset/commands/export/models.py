@@ -78,8 +78,14 @@ class ExportModelsCommand(BaseCommand):
     def run(
         self, seen: set[str] | None = None
     ) -> Iterator[tuple[str, Callable[[], str]]]:
-        models = self._validated_models()
+        yield from self._export_models(self._validated_models(), seen)
 
+    def _export_models(
+        self,
+        models: list[Model],
+        seen: set[str] | None = None,
+    ) -> Iterator[tuple[str, Callable[[], str]]]:
+        """Yield export files for models already loaded by the caller."""
         # Use provided seen set or create new one
         if seen is None:
             seen = set()
