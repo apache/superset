@@ -4343,16 +4343,15 @@ def test_get_rendered_sql_filter_values_index_error_on_empty_list() -> None:
 
 def test_where_in_duckdb_backslash_preserved() -> None:
     """
-    Test that ``where_in`` leaves backslashes untouched on DuckDB, which the
-    duckdb-engine dialect reports as ``name == "duckdb"`` while inheriting
-    ``_backslash_escapes = True`` from the psycopg2 PostgreSQL dialect. A
-    fresh instance built by ``Database.get_dialect()`` never runs the
-    connection probe that PostgreSQL uses to correct the flag, so the
-    normalizer must cover DuckDB explicitly; doubling the backslash would
-    silently fail to match the original value.
+    Test that ``where_in`` leaves backslashes untouched on DuckDB. The
+    duckdb-sqlalchemy dialect reports ``name == "duckdb"`` and subclasses the
+    psycopg2 PostgreSQL dialect, whose ``_backslash_escapes = True`` default
+    would double the backslash. The duckdb-sqlalchemy dialect turns it off,
+    though it also inherits from the psycopg2 dialect. This test confirms the
+    behavior
     """
-    pytest.importorskip("duckdb_engine")
-    from duckdb_engine import Dialect as DuckDBDialect
+    pytest.importorskip("duckdb_sqlalchemy")
+    from duckdb_sqlalchemy import Dialect as DuckDBDialect
 
     where_in = WhereInMacro(DuckDBDialect())
     assert where_in([r"C:\Users"]) == r"('C:\Users')"

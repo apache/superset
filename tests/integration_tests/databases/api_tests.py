@@ -4482,6 +4482,28 @@ class TestDatabaseApi(SupersetTestCase):
             ]
         }
 
+    @with_config({"DBS_AVAILABLE_DENYLIST": {"duckdb": {"duckdb_engine"}}})
+    def test_available_duckdb_denylisted_by_legacy_driver_name(self):
+        """
+        Denylisting the legacy ``duckdb_engine`` driver name must also hide the
+        spec whose default driver is now ``duckdb_sqlalchemy``.
+
+        The DuckDB spec's default driver was renamed from ``duckdb_engine`` to
+        ``duckdb_sqlalchemy``. Existing deployments that list ``duckdb_engine`` in
+        ``DBS_AVAILABLE_DENYLIST`` must keep working, which relies on the spec's
+        ``default_driver_aliases`` being matched against the denylist. The config
+        hardcodes the legacy name on purpose, so the test does not follow the spec
+        if its aliases change.
+        """
+        self.login(ADMIN_USERNAME)
+        rv = self.client.get("api/v1/database/available/")
+        assert rv.status_code == 200
+        response = json.loads(rv.data.decode("utf-8"))
+
+        assert not any(
+            database["engine"] == "duckdb" for database in response["databases"]
+        )
+
     @with_config({"PREFERRED_DATABASES": ["MySQL"]})
     @mock.patch("superset.databases.api.get_available_engine_specs")
     def test_available_no_default(self, get_available_engine_specs):

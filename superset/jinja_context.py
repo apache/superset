@@ -211,17 +211,10 @@ def _normalize_postgresql_backslash_escapes(dialect: Dialect) -> None:
     uncorrected, a value like ``C:\\Users`` would be rewritten to
     ``C:\\\\Users`` and silently fail to match the original value.
 
-    DuckDB is in the same boat for a different reason: duckdb-engine
-    subclasses the psycopg2 PostgreSQL dialect and inherits the class-level
-    ``_backslash_escapes = True``, but unlike PostgreSQL it has no
-    ``standard_conforming_strings`` knob, so the initialize-time probe that
-    would turn the flag off never runs. DuckDB has no escape character at
-    all, so the inherited default is simply wrong.
-
     Other dialects (for example MySQL/MariaDB, which do treat the backslash
     as an escape character) are left untouched.
     """
-    if dialect.name in {"postgresql", "duckdb"}:
+    if dialect.name in {"postgresql"}:
         dialect._backslash_escapes = False
 
 
