@@ -27,6 +27,7 @@ from superset.mcp_service.chart.chart_utils import (
     is_column_truly_temporal,
     map_waterfall_config,
 )
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.plugin import BaseChartPlugin
 from superset.mcp_service.chart.schemas import ColumnRef, WaterfallChartConfig
 from superset.mcp_service.chart.validation.dataset_validator import DatasetValidator
@@ -39,6 +40,33 @@ class WaterfallChartPlugin(BaseChartPlugin):
     query_role_keys = BaseChartPlugin.query_role_keys | {"x_axis"}
     chart_type = "waterfall"
     display_name = "Waterfall Chart"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=(
+            "comparison",
+            "part_to_whole",
+        ),
+        question=("Which increases and decreases lead to the net change?"),
+        data=(
+            "An `x_axis` with about 3 to 15 steps, drawn in ascending order, so "
+            "use dates, numbers or prefixed names such as '1. Price', and one "
+            "additive `metric` that holds the signed change of each step, not its "
+            "level. An optional `breakdown` splits each step into contributors."
+        ),
+        method=(
+            "Bars float from the running total, so each start equals the previous "
+            "end and the final total is the sum of all steps. A metric that is "
+            "already a level, such as month-end balance, would be added up again: "
+            "compute the difference in the dataset first."
+        ),
+        avoid=(
+            "Levels instead of changes; averages, ratios or distinct counts; many "
+            "steps."
+        ),
+        alternatives={
+            "xy": ("the level over time matters"),
+            "funnel": ("a population only shrinks through ordered stages"),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "waterfall": "Waterfall Chart",
     }

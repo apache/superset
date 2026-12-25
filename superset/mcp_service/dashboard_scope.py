@@ -1394,6 +1394,7 @@ SCOPE_NEUTRAL_TOOLS = frozenset(
         "get_catalog",
         "get_chart_performance",
         "get_chart_type_schema",
+        "list_chart_types",
         "get_compatible_dimensions",
         "get_compatible_metrics",
         "get_dashboard_datasets",

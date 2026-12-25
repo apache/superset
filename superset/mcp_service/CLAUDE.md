@@ -97,6 +97,18 @@ The `@tool` and `@prompt` decorators are defined as stubs in the `superset-core`
 
 **IMPORTANT**: When creating new MCP tools, prompts, or resources, you MUST add their imports to `app.py` for auto-registration. Do NOT add them to `server.py` - that approach doesn't work properly.
 
+### How to Add a New Chart Type
+
+`superset/mcp_service/chart/plugins/__init__.py` lists the steps. Every plugin must
+also declare `guidance = ChartGuidance(...)`: the question the chart answers, the data
+it needs, how its numbers are computed and read, when it misleads, and what to use
+instead. LLM clients choose charts from this text. Check statistical claims against the
+chart's `buildQuery.ts` and `transformProps.ts`, not general knowledge of the chart.
+
+`tests/unit_tests/mcp_service/chart/test_chart_guidance.py` fails when guidance is
+missing. It also fails when a frontend chart has no MCP plugin and no entry, with a
+reason, in `VIZ_TYPES_WITHOUT_MCP_PLUGIN`.
+
 ### How to Add a New Tool
 
 1. **Create the tool file** in the appropriate directory (e.g., `chart/tool/my_new_tool.py`)

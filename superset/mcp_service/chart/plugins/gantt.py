@@ -26,6 +26,7 @@ from pydantic import ValidationError
 
 from superset.exceptions import QueryObjectValidationError
 from superset.mcp_service.chart.chart_utils import _summarize_filters, map_gantt_config
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.plugin import BaseChartPlugin
 from superset.mcp_service.chart.schemas import (
     ChartError,
@@ -53,6 +54,30 @@ class GanttChartPlugin(BaseChartPlugin):
     }
     chart_type = "gantt"
     display_name = "Gantt Chart"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=("schedule",),
+        question=("When does each task start and end, and which tasks overlap?"),
+        data=(
+            "One row per interval with temporal `start_time` and `end_time` "
+            "columns and a `category` for the row label. Intervals with the same "
+            "`category` share a row and can hide each other, unless "
+            "`subcategories` splits them by `series`. Use `series` for color. "
+            "About 50 rows or fewer stay readable."
+        ),
+        method=(
+            "Bar position and length show start and elapsed time. Elapsed time "
+            "includes nights and weekends, so it is not effort. Dependencies and "
+            "the critical path are not calculated."
+        ),
+        avoid=(
+            "Events without a duration; rows with a missing end or an end before "
+            "the start; total durations by category."
+        ),
+        alternatives={
+            "xy": ("durations are summed or compared (kind='bar')"),
+            "table": ("dates are looked up"),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "gantt_chart": "Gantt Chart",
     }

@@ -27,6 +27,7 @@ from superset.mcp_service.chart.chart_utils import (
     _summarize_filters,
     map_sankey_config,
 )
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.plugin import BaseChartPlugin
 from superset.mcp_service.chart.schemas import ColumnRef, SankeyChartConfig
 from superset.mcp_service.chart.validation.dataset_validator import DatasetValidator
@@ -38,6 +39,34 @@ class SankeyChartPlugin(BaseChartPlugin):
 
     chart_type = "sankey_v2"
     display_name = "Sankey Diagram"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=("flow",),
+        question=(
+            "How much moves from each source to each target, and which paths carry "
+            "most of it?"
+        ),
+        data=(
+            "A `source` column, a `target` column and one additive, nonnegative "
+            "`metric` per link. For several stages, supply one row per link "
+            "between adjacent stages. Keep to a few dozen links."
+        ),
+        method=(
+            "Link width is proportional to the metric. Node size is the larger of "
+            "total inflow and total outflow, so a gap at an intermediate node is a "
+            "loss or missing data. With `row_limit`, set `sort_by_metric` so that "
+            "the heaviest links are kept."
+        ),
+        avoid=(
+            "Links that form a cycle, including a value that is its own target: "
+            "the layout needs a directed acyclic graph, so prefix node names with "
+            "their stage. Also negative flows, and very many links."
+        ),
+        alternatives={
+            "funnel": ("there is a single path with drop-off"),
+            "sunburst": ("the levels nest instead of flowing"),
+            "heatmap_v2": ("there are many source and target pairs, or cycles"),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "sankey_v2": "Sankey Diagram",
     }

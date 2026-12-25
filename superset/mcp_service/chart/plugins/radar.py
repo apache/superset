@@ -27,6 +27,7 @@ from superset.mcp_service.chart.chart_utils import (
     _summarize_filters,
     map_radar_config,
 )
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.plugin import BaseChartPlugin
 from superset.mcp_service.chart.schemas import ColumnRef, RadarChartConfig
 from superset.mcp_service.chart.validation.dataset_validator import DatasetValidator
@@ -38,6 +39,34 @@ class RadarChartPlugin(BaseChartPlugin):
 
     chart_type = "radar"
     display_name = "Radar Chart"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=("comparison",),
+        question=(
+            "How does the profile of a few entities differ across several measures?"
+        ),
+        data=(
+            "3 to about 8 `metrics` on the same scale (for example scores from 0 "
+            "to 100), and an optional `groupby` with up to about 4 entities."
+        ),
+        method=(
+            "Each polygon is divided by its own largest value, so only its shape "
+            "can be compared: two entities with the same proportions look "
+            "identical whatever their size. With mixed units, the metric with the "
+            "largest numbers dominates and the others collapse to the center. "
+            "Polygon area depends on the order of the axes and has no meaning."
+        ),
+        avoid=(
+            "Metrics in different units that are not rescaled first; comparing "
+            "absolute levels; more than about 4 polygons; fewer than 3 metrics."
+        ),
+        alternatives={
+            "xy": ("absolute values are compared (kind='bar' with `group_by`)"),
+            "heatmap_v2": (
+                "one measure is compared across many entities and categories"
+            ),
+            "table": ("metrics have different units"),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "radar": "Radar Chart",
     }

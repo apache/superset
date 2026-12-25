@@ -27,6 +27,7 @@ from superset.mcp_service.chart.chart_utils import (
     _summarize_filters,
     map_pie_config,
 )
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.plugin import BaseChartPlugin
 from superset.mcp_service.chart.schemas import ColumnRef, PieChartConfig
 from superset.mcp_service.chart.validation.dataset_validator import DatasetValidator
@@ -38,6 +39,34 @@ class PieChartPlugin(BaseChartPlugin):
 
     chart_type = "pie"
     display_name = "Pie / Donut Chart"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=("part_to_whole",),
+        question=("What share of the total does each of a few categories hold?"),
+        data=(
+            "One categorical `dimension` with 2 to about 6 values and one "
+            "additive, nonnegative `metric`. The categories must be mutually "
+            "exclusive and together make up the whole."
+        ),
+        method=(
+            "Each slice angle is value / sum of the returned values. `row_limit` "
+            "or a filter therefore changes the denominator, and the shares still "
+            "add to 100%. Angle and area are read less accurately than length, so "
+            "differences of a few percentage points are not visible without "
+            "labels."
+        ),
+        avoid=(
+            "Negative values; averages, ratios or distinct counts; overlapping "
+            "categories; many or nearly equal slices; comparing several pies."
+        ),
+        alternatives={
+            "xy": (
+                "there are more categories, or close values have to be ranked "
+                "(kind='bar')"
+            ),
+            "treemap_v2": ("there are many categories or a hierarchy"),
+            "sunburst": ("the parts split into nested levels"),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "pie": "Pie Chart",
     }

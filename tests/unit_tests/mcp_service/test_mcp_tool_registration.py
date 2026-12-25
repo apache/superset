@@ -105,6 +105,7 @@ EXPECTED_TOOL_OUTPUT_FIELDS = {
     "get_widget_info": "widget_type",
     "health_check": "status",
     "list_annotation_layers": "annotation_layers",
+    "list_chart_types": "chart_types",
     "list_chart_versions": "versions",
     "list_charts": "charts",
     "list_dashboard_versions": "versions",

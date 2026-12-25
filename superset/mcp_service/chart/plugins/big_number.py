@@ -29,6 +29,7 @@ from superset.mcp_service.chart.chart_utils import (
     is_column_truly_temporal,
     map_big_number_config,
 )
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.plugin import BaseChartPlugin
 from superset.mcp_service.chart.schemas import BigNumberChartConfig, ColumnRef
 from superset.mcp_service.chart.validation.dataset_validator import DatasetValidator
@@ -40,6 +41,36 @@ class BigNumberChartPlugin(BaseChartPlugin):
 
     chart_type = "big_number"
     display_name = "Big Number"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=(
+            "single_value",
+            "trend",
+        ),
+        question=("What is the current value of one KPI, and is it rising or falling?"),
+        data=(
+            "One `metric`. For context add `temporal_column`, `show_trendline`, "
+            "`time_grain` and `compare_lag`."
+        ),
+        method=(
+            "Without a trendline the metric is computed once over all rows. With a "
+            "trendline the headline comes from the time buckets through "
+            "`aggregation`, whose default is the last bucket, often an incomplete "
+            "period. Summing or averaging buckets is wrong for ratios, averages "
+            "and distinct counts: use 'raw', which computes the metric over the "
+            "full period. `compare_lag` always compares the last bucket with the "
+            "one that many buckets earlier, as (last - earlier) / |earlier|. It is "
+            "unstable near zero and shows 0% when the earlier value is zero."
+        ),
+        avoid=(
+            "Comparing categories; a value that means nothing without its "
+            "breakdown or target."
+        ),
+        alternatives={
+            "bullet": ("the value has a target"),
+            "xy": ("the shape of the history matters"),
+            "table": ("several KPIs with different units are listed"),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "big_number": "Big Number with Trendline",
         "big_number_total": "Big Number",

@@ -27,6 +27,7 @@ from superset.mcp_service.chart.chart_utils import (
     _summarize_filters,
     map_bubble_config,
 )
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.plugin import BaseChartPlugin
 from superset.mcp_service.chart.schemas import (
     BubbleChartConfig,
@@ -44,6 +45,34 @@ class BubbleChartPlugin(BaseChartPlugin):
     chart_type = "bubble_v2"
     allows_empty_result = True
     display_name = "Bubble Chart"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=("correlation",),
+        question=(
+            "Do two measures move together across entities, and which entities do "
+            "not fit?"
+        ),
+        data=(
+            "One `entity` column plus numeric `x`, `y` and `size` metrics, with an "
+            "optional `series` for color. About 10 to 200 entities."
+        ),
+        method=(
+            "Each bubble is one entity with aggregated values. Correlation between "
+            "aggregates can differ from correlation between rows, or even reverse "
+            "once groups are separated (Simpson's paradox), and it is not evidence "
+            "of cause. Bubble diameter, not area, grows linearly from the smallest "
+            "to the largest `size`, so differences look exaggerated: read `size` "
+            "as a rank."
+        ),
+        avoid=(
+            "Fewer than about 10 entities; a time axis; a claim that x causes y; "
+            "precise reading of `size`."
+        ),
+        alternatives={
+            "xy": ("one measure is followed along an ordered axis"),
+            "heatmap_v2": ("points overlap heavily and both axes can be binned"),
+            "table": ("there are only a few entities"),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "bubble_v2": "Bubble Chart",
     }
