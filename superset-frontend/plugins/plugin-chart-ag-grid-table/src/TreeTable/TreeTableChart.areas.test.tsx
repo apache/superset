@@ -21,7 +21,10 @@ import {
   ChildBody,
   Harness,
   data,
+  eventually,
+  findIn,
   focusedStop,
+  gridsReady,
   inOf,
   level,
   openFirst,
@@ -649,10 +652,11 @@ test('keyboard: in a child table that scrolls on its own, Shift+Tab from Load mo
   await screen.findAllByText('60 of 90 Steps');
   const focusedRow = () =>
     document.activeElement?.closest('[row-id]')?.getAttribute('row-id');
-  const [more] = screen.getAllByRole('button', { name: 'Load more' });
+  const [more] = await screen.findAllByRole('button', { name: 'Load more' });
+  await gridsReady();
   more.focus();
   await pressTab(true);
-  await waitFor(() => expect(focusedRow()).toBe('row-59'));
+  await eventually(() => expect(focusedRow()).toBe('row-59'));
   more.focus();
   await userEvent.type(more, '{enter}', { skipClick: true });
   expect(await screen.findAllByText('90 Steps')).not.toHaveLength(0);
@@ -723,9 +727,10 @@ test('keyboard: a child sort keeps focus on its header and the old rows until th
   );
   await openFirst();
   await screen.findAllByText('3 Steps');
-  const header = container.querySelector<HTMLElement>(
+  const header = await findIn(
+    container,
     '.ag-full-width-row [role="columnheader"][col-id="item_desc"]',
-  )!;
+  );
   header.focus();
   const release = holdSteps();
   fireEvent.keyDown(header, { key: 'Enter', code: 'Enter' });
@@ -803,9 +808,10 @@ test.each([true, false, undefined])(
     );
     await openFirst();
     await screen.findAllByText('3 Steps');
-    const header = container.querySelector<HTMLElement>(
+    const header = await findIn(
+      container,
       '.ag-full-width-row [role="columnheader"][col-id="step_id"]',
-    )!;
+    );
     const directions =
       ascending === undefined
         ? [true, false, true]
@@ -1236,6 +1242,13 @@ test('keyboard: forward Tab leaves an empty area in the last row and a last step
   await userEvent.click(parentButton(container, 1));
   await userEvent.click(parentButton(container, 0));
   await screen.findByText('2 of 5 Steps');
+  await waitFor(() =>
+    expect(
+      container.querySelectorAll(
+        '.ag-full-width-row [col-id="tree_table_expand"] button',
+      ),
+    ).toHaveLength(2),
+  );
   await userEvent.click(
     container.querySelectorAll<HTMLElement>(
       '.ag-full-width-row [col-id="tree_table_expand"] button',
@@ -1582,10 +1595,11 @@ test('each +/- column header is named Expand with no visible text', async () => 
   render(<TreeTableChart {...twoLevels()} />);
   await openFirst();
   await screen.findAllByText('Step 0');
-  const headers = await screen.findAllByRole('columnheader', {
-    name: 'Expand',
+  const headers = await eventually(() => {
+    const found = screen.getAllByRole('columnheader', { name: 'Expand' });
+    expect(found.length).toBeGreaterThanOrEqual(2);
+    return found;
   });
-  expect(headers.length).toBeGreaterThanOrEqual(2);
   expect(
     document.querySelectorAll('.ag-header-cell[col-id="tree_table_expand"]'),
   ).toHaveLength(headers.length);

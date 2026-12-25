@@ -19,6 +19,7 @@
 import {
   Harness,
   data,
+  eventually,
   focusToggleCell,
   level,
   openFirst,
@@ -75,7 +76,7 @@ test('renderer ignores retained Table V2 controls during filter reconciliation',
     />,
   );
   expect(await screen.findByRole('grid')).toBeInTheDocument();
-  expect(screen.getAllByText('Voice').length).toBeGreaterThan(0);
+  expect((await screen.findAllByText('Voice')).length).toBeGreaterThan(0);
 });
 
 test('clears stale chart state once per mount', () => {
@@ -315,9 +316,11 @@ test('real grid headers, built-in sort and expansion survive data refresh only',
     }),
   );
   expect(header).toHaveAttribute('aria-sort', 'ascending');
-  expect(
-    screen.queryByRole('button', { name: /^Collapse (?!all$)/ }),
-  ).not.toBeInTheDocument();
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('button', { name: /^Collapse (?!all$)/ }),
+    ).not.toBeInTheDocument(),
+  );
   await userEvent.click(header.querySelector('.ag-header-cell-label')!);
   await waitFor(() =>
     expect(header).toHaveAttribute('aria-sort', 'descending'),
@@ -597,10 +600,12 @@ test('async cell clicks filter and toggle, while every expand-cell interaction p
       ),
     ).toBeInTheDocument(),
   );
-  const cell = container.querySelector(
-    '.ag-grid-scrolling-container > [row-index="0"] [col-id="channel"]',
-  )!;
-  await userEvent.click(cell);
+  // The grid may replace the cell element when it redraws the row.
+  const cell = () =>
+    container.querySelector(
+      '.ag-grid-scrolling-container > [row-index="0"] [col-id="channel"]',
+    )!;
+  await userEvent.click(cell());
   await waitFor(() =>
     expect(onMask).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -610,7 +615,7 @@ test('async cell clicks filter and toggle, while every expand-cell interaction p
       }),
     ),
   );
-  await waitFor(() => expect(cell).toHaveClass('dt-is-active-filter'));
+  await eventually(() => expect(cell()).toHaveClass('dt-is-active-filter'));
   expect(gridErrors.mock.calls.flat().join(' ')).not.toContain(
     'AG Grid: error',
   );
@@ -627,8 +632,8 @@ test('async cell clicks filter and toggle, while every expand-cell interaction p
   await userEvent.type(button, '{enter} ');
   await tick();
   expect(onMask).not.toHaveBeenCalled();
-  expect(cell).toHaveClass('dt-is-active-filter');
-  await userEvent.click(cell);
+  expect(cell()).toHaveClass('dt-is-active-filter');
+  await userEvent.click(cell());
   await waitFor(() =>
     expect(onMask).toHaveBeenCalledWith(
       expect.objectContaining({ extraFormData: { filters: [] } }),
@@ -835,6 +840,7 @@ test('SuperChart ignores saved search settings and keeps the grid and zero pager
     expect(
       screen.getByRole('button', { name: 'Expand all' }),
     ).toBeInTheDocument();
+    await tick();
     expect(screen.getAllByText('session_id').length).toBeGreaterThan(0);
     expect(screen.queryByText('No Results')).not.toBeInTheDocument();
   } finally {

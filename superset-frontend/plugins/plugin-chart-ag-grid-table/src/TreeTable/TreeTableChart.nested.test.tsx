@@ -38,6 +38,8 @@ import {
   segmentLevel,
   setObservedHeight,
   tick,
+  eventually,
+  findToggleOf,
   toggleOf,
   userEvent,
 } from '../../test/treeTableChartTestUtils';
@@ -67,21 +69,24 @@ const deepBatchBodies = () =>
 test('four levels: expanding each level batches its rows, and an agent can have no segments', async () => {
   routeDeep();
   render(<TreeTableChart {...fourLevelProps()} />);
-  fireEvent.click(toggleOf('Q1'));
+  fireEvent.click(await findToggleOf('Q1'));
   await screen.findByText('2 Agents');
-  expect(screen.getByText('L')).toBeInTheDocument();
-  fireEvent.click(toggleOf('P'));
+  expect(await screen.findByText('L')).toBeInTheDocument();
+  fireEvent.click(await findToggleOf('P'));
   await screen.findByText('2 Interactions');
-  expect(screen.getByText('i1 voice')).toBeInTheDocument();
+  expect(await screen.findByText('i1 voice')).toBeInTheDocument();
   expect(screen.queryByText('i3 voice')).toBeNull();
-  fireEvent.click(toggleOf('i1 voice'));
+  fireEvent.click(await findToggleOf('i1 voice'));
   await screen.findByText('2 Segments');
   expect(
-    screen.getByRole('group', { name: 'Interaction details', hidden: true }),
+    await screen.findByRole('group', {
+      name: 'Interaction details',
+      hidden: true,
+    }),
   ).toBeInTheDocument();
   expect(screen.getByText('i1 phone')).toBeInTheDocument();
-  fireEvent.click(toggleOf('i1 no 0'));
-  const details = screen.getByRole('group', {
+  fireEvent.click(await findToggleOf('i1 no 0'));
+  const details = await screen.findByRole('group', {
     name: 'Segment details',
     hidden: true,
   });
@@ -95,10 +100,10 @@ test('four levels: expanding each level batches its rows, and an agent can have 
     { col: 'queue', op: 'IN', val: ['Q1'] },
     { col: 'agent', op: 'IN', val: ['L', 'P'] },
   ]);
-  fireEvent.click(toggleOf('L'));
+  fireEvent.click(await findToggleOf('L'));
   await screen.findByText('i4 voice');
   expect(deepBatchBodies()).toHaveLength(3);
-  fireEvent.click(toggleOf('i4 voice'));
+  fireEvent.click(await findToggleOf('i4 voice'));
   await screen.findByText('No Segments');
   expect(deepBatchBodies()).toHaveLength(4);
 });
@@ -106,12 +111,12 @@ test('four levels: expanding each level batches its rows, and an agent can have 
 test('four levels: the same agent under another queue keeps its own rows', async () => {
   routeDeep();
   render(<TreeTableChart {...fourLevelProps()} />);
-  fireEvent.click(toggleOf('Q1'));
+  fireEvent.click(await findToggleOf('Q1'));
   await screen.findByText('2 Agents');
-  fireEvent.click(toggleOf('P'));
+  fireEvent.click(await findToggleOf('P'));
   await screen.findByText('i1 voice');
   expect(screen.queryByText('i3 voice')).toBeNull();
-  fireEvent.click(toggleOf('Q2'));
+  fireEvent.click(await findToggleOf('Q2'));
   await waitFor(() => expect(screen.getAllByText('P')).toHaveLength(2));
   fireEvent.click(
     screen
@@ -139,11 +144,11 @@ test('four levels: every child table shows +/- when its rows can open (a level b
       })}
     />,
   );
-  await userEvent.click(toggleOf('Q1'));
+  await userEvent.click(await findToggleOf('Q1'));
   await screen.findByText('2 Agents');
-  await userEvent.click(toggleOf('P'));
+  await userEvent.click(await findToggleOf('P'));
   await screen.findByText('2 Interactions');
-  await userEvent.click(toggleOf('i1 voice'));
+  await userEvent.click(await findToggleOf('i1 voice'));
   await screen.findByText('2 Segments');
   const grids = [...container.querySelectorAll('[data-themed-ag-grid]')];
   const expandHeaders = (grid: Element) =>
@@ -271,11 +276,11 @@ test('four levels: open areas take their measured heights at every depth with no
   const gridErrors = jest.spyOn(console, 'error');
   const gridWarnings = jest.spyOn(console, 'warn');
   const { container } = render(<TreeTableChart {...fourLevelProps()} />);
-  await userEvent.click(toggleOf('Q1'));
+  await userEvent.click(await findToggleOf('Q1'));
   await screen.findByText('2 Agents');
-  await userEvent.click(toggleOf('P'));
+  await userEvent.click(await findToggleOf('P'));
   await screen.findByText('2 Interactions');
-  await userEvent.click(toggleOf('i1 voice'));
+  await userEvent.click(await findToggleOf('i1 voice'));
   await screen.findByText('2 Segments');
   await waitFor(() => {
     const rows = [
@@ -302,11 +307,11 @@ test.each([
     routeDeep();
     const value = fourLevelProps();
     const { rerender } = render(<Harness value={value} onMask={jest.fn()} />);
-    await userEvent.click(toggleOf('Q1'));
+    await userEvent.click(await findToggleOf('Q1'));
     await screen.findByText('2 Agents');
-    await userEvent.click(toggleOf('P'));
+    await userEvent.click(await findToggleOf('P'));
     await screen.findByText('2 Interactions');
-    await userEvent.click(toggleOf('i1 voice'));
+    await userEvent.click(await findToggleOf('i1 voice'));
     await screen.findByText('2 Segments');
     expect(deepBatchBodies()).toHaveLength(3);
     const release = holdDeep();
@@ -463,9 +468,11 @@ test('an open area far from the chart viewport keeps only its height and mounts 
         hidden: true,
       }),
     ).toHaveLength(4);
-    expect(
-      screen.getAllByRole('group', { name: 'Segment details', hidden: true }),
-    ).toHaveLength(5);
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('group', { name: 'Segment details', hidden: true }),
+      ).toHaveLength(5),
+    );
     expect(gridsAtDepth(container, 3)).toHaveLength(3);
     await measureAll(77);
     await tick();
@@ -488,7 +495,7 @@ test('an open area far from the chart viewport keeps only its height and mounts 
       .closest<HTMLElement>('[role="gridcell"]')!
       .focus();
     await pressTab();
-    expect(describeDeep()).toBe('3 columnheader ');
+    await eventually(() => expect(describeDeep()).toBe('3 columnheader '));
     expect(
       screen.getAllByRole('group', {
         name: 'Interaction details',

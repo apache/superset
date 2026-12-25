@@ -19,7 +19,7 @@
 // Import this helper first. It registers module mocks and global test hooks.
 import '@testing-library/jest-dom';
 import { ReactNode, useState, HTMLAttributes } from 'react';
-import { screen, fireEvent, act } from '@superset-ui/core/spec';
+import { screen, fireEvent, act, waitFor } from '@superset-ui/core/spec';
 import userEventLib from '@testing-library/user-event';
 import type { AgGridReact, AgGridReactProps } from 'ag-grid-react';
 import { setupAGGridModules } from '@superset-ui/core/components/ThemedAgGridReact';
@@ -88,6 +88,12 @@ beforeEach(() => {
 afterEach(() => {
   jest.restoreAllMocks();
   document.documentElement.scrollTop = 0;
+  // ag-grid-react turns flushSync off for a grid's ensureVisible and back on
+  // in a zero-delay timer. Run that timer so the flag can't leak into the
+  // next test, which would then render AG Grid updates a turn later.
+  act(() => {
+    jest.advanceTimersByTime(0);
+  });
   jest.clearAllTimers();
   jest.useRealTimers();
 });
@@ -301,6 +307,23 @@ export function Harness({
 }
 
 export const tick = () => act(() => jest.advanceTimersByTimeAsync(30));
+
+/**
+ * Run `check` until it passes, letting timers and the promises they start
+ * settle between tries. AG Grid chains some React 19 updates through timers
+ * and promises that one synchronous timer advance does not reach.
+ */
+export async function eventually<T>(check: () => T, tries = 20): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return check();
+    } catch (error) {
+      if (attempt >= tries) throw error;
+      // eslint-disable-next-line no-await-in-loop
+      await tick();
+    }
+  }
+}
 
 export const collapseFromMainButton = async () => {
   const button =
@@ -740,6 +763,41 @@ export const toggleOf = (text: string) => {
     '[col-id="tree_table_expand"] button',
   )!;
 };
+
+/**
+ * `toggleOf` once its grid has rendered the row. AG Grid renders a grid, and
+ * each nested one, a timer turn after mounting under React 19.
+ */
+export const findToggleOf = (text: string) =>
+  waitFor(() => {
+    const button = toggleOf(text);
+    expect(button).toBeInstanceOf(HTMLElement);
+    return button;
+  });
+
+/** The first match of `selector` once a (possibly nested) grid renders it. */
+export const findIn = <T extends Element = HTMLElement>(
+  container: ParentNode,
+  selector: string,
+) =>
+  waitFor(() => {
+    const element = container.querySelector<T>(selector);
+    expect(element).not.toBeNull();
+    return element!;
+  });
+
+/**
+ * Wait until every grid has fired gridReady and exposed its API, which the
+ * keyboard routing reads. AG Grid fires it a timer turn late under React 19.
+ */
+export const gridsReady = () =>
+  eventually(() =>
+    document
+      .querySelectorAll<HTMLElement & { _agGridApi?: unknown }>(
+        '[data-themed-ag-grid]',
+      )
+      .forEach(grid => expect(grid._agGridApi).toBeDefined()),
+  );
 
 export const depthOf = (element: Element) => {
   let depth = 0;

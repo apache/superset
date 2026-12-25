@@ -34,6 +34,7 @@ import {
   queueRows,
   routeDeep,
   tick,
+  findToggleOf,
   toggleOf,
   trackLoadMoreScroll,
   userEvent,
@@ -79,13 +80,13 @@ async function walkDeep(steps: number, shift = false) {
 }
 
 async function openS4ThreeDeep() {
-  await userEvent.click(toggleOf('Q1'));
+  await userEvent.click(await findToggleOf('Q1'));
   await screen.findByText('2 Agents');
-  await userEvent.click(toggleOf('P'));
+  await userEvent.click(await findToggleOf('P'));
   await screen.findByText('1 of 2 Interactions');
-  await userEvent.click(toggleOf('i1 voice'));
+  await userEvent.click(await findToggleOf('i1 voice'));
   await screen.findByText('1 of 2 Segments');
-  await userEvent.click(toggleOf('i1 no 0'));
+  await userEvent.click(await findToggleOf('i1 no 0'));
   await screen.findByRole('group', { name: 'Segment details', hidden: true });
   await tick();
 }
@@ -150,9 +151,9 @@ const loadMoresAt = (depth: number) =>
     .filter(button => depthOf(button) === depth);
 
 async function openBothP(container: HTMLElement) {
-  await userEvent.click(toggleOf('Q1'));
+  await userEvent.click(await findToggleOf('Q1'));
   await screen.findByText('2 Agents');
-  await userEvent.click(toggleOf('Q2'));
+  await userEvent.click(await findToggleOf('Q2'));
   await waitFor(() => expect(gridsAtDepth(container, 1)).toHaveLength(2));
   await userEvent.click(agentToggle(container, 0));
   await screen.findByText('i1 voice');
@@ -183,9 +184,9 @@ test('keyboard: level 3 final Load more focuses the appended row on its own path
 test('keyboard, same agent under two queues: Retry in one P area hands focus to that P +/-, not to P under the other queue', async () => {
   routeDeep(SEGMENTS_TWO_P);
   const { container } = render(deepKeyboardChart());
-  await userEvent.click(toggleOf('Q1'));
+  await userEvent.click(await findToggleOf('Q1'));
   await screen.findByText('2 Agents');
-  await userEvent.click(toggleOf('Q2'));
+  await userEvent.click(await findToggleOf('Q2'));
   await waitFor(() => expect(gridsAtDepth(container, 1)).toHaveLength(2));
   failNextDeepLevel(2);
   await userEvent.click(agentToggle(container, 1));
@@ -207,9 +208,9 @@ test('keyboard: a focused deep row removed by a refresh hands focus to the neare
   const { container, rerender } = render(
     <Harness value={value} onMask={jest.fn()} />,
   );
-  await userEvent.click(toggleOf('Q1'));
+  await userEvent.click(await findToggleOf('Q1'));
   await screen.findByText('2 Agents');
-  await userEvent.click(toggleOf('P'));
+  await userEvent.click(await findToggleOf('P'));
   await screen.findByText('1 of 2 Interactions');
   await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
   await screen.findByText('i2 voice');
@@ -301,6 +302,13 @@ test('rows from Load more inherit Expand all at depth: they open, carry the Coll
   const toggle = row.querySelector('[col-id="tree_table_expand"] button')!;
   expect(toggle).toHaveAttribute('aria-label', 'Collapse i2');
   expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await waitFor(() =>
+    expect(
+      gridsAtDepth(container, 3).some(grid =>
+        grid.querySelector('[role="columnheader"]'),
+      ),
+    ).toBe(true),
+  );
   row.querySelector<HTMLElement>('[col-id="channel"]')!.focus();
   expect(await walkDeep(1)).toEqual(['3 columnheader ']);
   expect(gridsAtDepth(container, 3).length).toBeGreaterThan(0);
@@ -338,6 +346,13 @@ test('wide Load more rows inherit Expand all across duplicate parent paths and r
   const toggle = row.querySelector('[col-id="tree_table_expand"] button')!;
   expect(toggle).toHaveAttribute('aria-label', 'Collapse i2');
   expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await waitFor(() =>
+    expect(
+      gridsAtDepth(container, 3).some(grid =>
+        grid.querySelector('[role="columnheader"]'),
+      ),
+    ).toBe(true),
+  );
   row.querySelector<HTMLElement>('[col-id="channel"]')!.focus();
   expect(await walkDeep(1)).toEqual(['3 columnheader ']);
   expect(gridsAtDepth(container, 3).length).toBeGreaterThan(0);
@@ -426,13 +441,13 @@ test('keyboard, three levels: Tab goes through the Sessions and Steps grids, a S
       <button type="button">After</button>
     </>,
   );
-  await userEvent.click(toggleOf('Voice'));
+  await userEvent.click(await findToggleOf('Voice'));
   await screen.findByText('2 Sessions');
-  await userEvent.click(toggleOf('b duration'));
+  await userEvent.click(await findToggleOf('b duration'));
   await screen.findByText('1 of 2 Steps');
-  await userEvent.click(toggleOf('b step 0'));
+  await userEvent.click(await findToggleOf('b step 0'));
   await screen.findByRole('group', { name: 'Step details', hidden: true });
-  await userEvent.click(toggleOf('a duration'));
+  await userEvent.click(await findToggleOf('a duration'));
   await screen.findByText('No Steps');
   await tick();
   screen.getByRole('button', { name: 'Before' }).focus();
@@ -472,9 +487,9 @@ test('keyboard: when the grid moves focus to a neighbour row because the focused
   const { container, rerender } = render(
     <Harness value={value} onMask={jest.fn()} />,
   );
-  await userEvent.click(toggleOf('Q1'));
+  await userEvent.click(await findToggleOf('Q1'));
   await screen.findByText('2 Agents');
-  await userEvent.click(toggleOf('P'));
+  await userEvent.click(await findToggleOf('P'));
   await screen.findByText('1 of 2 Interactions');
   await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
   await screen.findByText('i2 voice');
@@ -509,13 +524,13 @@ test('a deep row replaced at the focused row ID by a refresh hands focus to the 
   const { container, rerender } = render(
     <Harness value={value} onMask={jest.fn()} />,
   );
-  await userEvent.click(toggleOf('Q1'));
+  await userEvent.click(await findToggleOf('Q1'));
   await screen.findByText('2 Agents');
-  await userEvent.click(toggleOf('P'));
+  await userEvent.click(await findToggleOf('P'));
   await screen.findByText('1 of 2 Interactions');
-  const cell = screen
-    .getByText('i1 voice')
-    .closest<HTMLElement>('[role="gridcell"]')!;
+  const cell = (await screen.findByText('i1 voice')).closest<HTMLElement>(
+    '[role="gridcell"]',
+  )!;
   await userEvent.click(cell);
   expect(describeDeep()).toBe('2 gridcell i1 voice');
   await tick();
