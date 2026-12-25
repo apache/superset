@@ -610,9 +610,33 @@ class ChartDataRestApi(ChartRestApi):
         # chart query. The client polls /api/v1/task/status_changes, aggregates the
         # tasks' statuses, and on success re-issues this same request — now served
         # synchronously from the per-query DATA cache the tasks populated.
-        with timed("chart_data.async.submit"):
-            job = submit_chart_data_query_tasks(command.query_context, get_user_id())
+        try:
+            with timed("chart_data.async.submit"):
+                job = submit_chart_data_query_tasks(
+                    command.query_context, get_user_id()
+                )
+        except DBAPIError as ex:
+            return self._database_connection_error_response(ex)
         return self.response(202, **job)
+
+    def _database_connection_error_response(self, ex: DBAPIError) -> Response:
+        """
+        Map a database-engine error raised outside query execution to a 422.
+
+        Query execution failures are wrapped as ChartDataQueryFailedError, so a
+        raw DBAPIError here comes from acquiring a connection outside query
+        execution (e.g. dialect initialization while computing the cache key).
+        Errors that did not come from the queried database, such as a Superset
+        metadata-DB failure, are re-raised to stay a 5xx.
+        """
+        if not is_database_engine_error(ex):
+            raise ex
+        logger.warning(
+            "Database error while acquiring chart data payload", exc_info=True
+        )
+        return self.response_422(
+            message=_("There was an error connecting to the database")
+        )
 
     def _send_chart_response(  # noqa: C901
         self,
@@ -868,18 +892,7 @@ class ChartDataRestApi(ChartRestApi):
         ) as exc:
             return self.response_400(message=sanitize_error_message(exc.message))
         except DBAPIError as ex:
-            if not is_database_engine_error(ex):
-                # e.g. a Superset metadata-DB failure: keep it a 5xx
-                raise
-            # Query execution failures are wrapped as ChartDataQueryFailedError, so a
-            # raw DBAPIError here comes from acquiring a connection outside query
-            # execution (e.g. dialect initialization while computing the cache key).
-            logger.warning(
-                "Database error while acquiring chart data payload", exc_info=True
-            )
-            return self.response_422(
-                message=_("There was an error connecting to the database")
-            )
+            return self._database_connection_error_response(ex)
 
             # Log is_cached if extra payload callback is provided
         materialized_result = result.materialize()

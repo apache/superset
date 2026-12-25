@@ -1035,6 +1035,63 @@ def test_run_async_does_not_project_timing_onto_a_job_response(
     submit.assert_called_once_with(command.query_context, 1)
 
 
+def test_run_async_force_refresh_maps_connect_failure_to_422(
+    app: SupersetApp,
+) -> None:
+    """
+    A forced async refresh computes the cache key on the web request, which can
+    open the first connection to the queried database. A failed connect there
+    returns the generic 422 rather than escaping as a 500.
+    """
+    pytest.importorskip("psycopg2")
+    database = Database(
+        database_name="unreachable",
+        sqlalchemy_uri="postgresql://user:secret@nonexistent.invalid:5432/db",
+    )
+
+    def submit(*args: Any, **kwargs: Any) -> None:
+        database.get_default_schema(None)
+
+    command = MagicMock()
+    api = ChartDataRestApi()
+
+    with (
+        app.test_request_context("/api/v1/chart/data", method="POST"),
+        patch(
+            "superset.charts.data.api.submit_chart_data_query_tasks",
+            side_effect=submit,
+        ),
+        patch("superset.charts.data.api.get_user_id", return_value=1),
+    ):
+        response = api._run_async({"force": True}, command)
+
+    assert response.status_code == 422
+    body = response.get_data(as_text=True)
+    assert "There was an error connecting to the database" in body
+    assert "nonexistent.invalid" not in body
+
+
+def test_run_async_force_refresh_reraises_unmarked_dbapi_error(
+    app: SupersetApp,
+) -> None:
+    """A DBAPIError that did not come from the queried database stays a 5xx."""
+    from sqlalchemy.exc import OperationalError
+
+    command = MagicMock()
+    api = ChartDataRestApi()
+
+    with (
+        app.test_request_context("/api/v1/chart/data", method="POST"),
+        patch(
+            "superset.charts.data.api.submit_chart_data_query_tasks",
+            side_effect=OperationalError("select 1", {}, Exception("meta")),
+        ),
+        patch("superset.charts.data.api.get_user_id", return_value=1),
+        pytest.raises(OperationalError),
+    ):
+        api._run_async({"force": True}, command)
+
+
 def test_run_async_projects_opt_in_timing_for_a_cached_result(
     app: SupersetApp,
 ) -> None:
