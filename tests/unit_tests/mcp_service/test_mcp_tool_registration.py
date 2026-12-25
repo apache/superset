@@ -42,6 +42,7 @@ EXPECTED_TOOL_OUTPUT_FIELDS = {
     "add_chart_to_existing_dashboard": "dashboard_url",
     "apply_canvas_draft_ops": "revision",
     "commit_canvas_draft": "canvas_revision",
+    "convert_dashboard_to_canvas": "report",
     "create_canvas_draft": "token",
     "delete_canvas_draft": "error",
     "get_canvas_draft": "definition",
@@ -76,6 +77,7 @@ EXPECTED_TOOL_OUTPUT_FIELDS = {
     "get_catalog": "next_cursor",
     "get_chart_data": "query_results",
     "get_chart_info": "slice_name",
+    "get_chart_performance": "cache_timeout",
     "get_chart_preview": "explore_url",
     "get_chart_sql": "sql",
     "get_chart_type_schema": "chart_type",
@@ -124,6 +126,7 @@ EXPECTED_TOOL_OUTPUT_FIELDS = {
     "list_widgets": "widgets",
     "manage_dashboard_certification": "changed_fields",
     "manage_dashboard_markdown": "components",
+    "move_dashboard_component": "component",
     "manage_dashboard_owners": "owners",
     "manage_dashboard_roles": "roles",
     "manage_native_filters": "filters",
@@ -160,6 +163,7 @@ MUTATING_TOOLS = {
     "apply_canvas_draft_ops",
     "apply_dashboard_filters",
     "commit_canvas_draft",
+    "convert_dashboard_to_canvas",
     "create_canvas",
     "create_canvas_draft",
     "create_dataset",
@@ -181,6 +185,7 @@ MUTATING_TOOLS = {
     "generate_explore_link",
     "manage_dashboard_certification",
     "manage_dashboard_markdown",
+    "move_dashboard_component",
     "manage_dashboard_owners",
     "manage_dashboard_roles",
     "manage_native_filters",
@@ -820,8 +825,10 @@ def test_commit_canvas_draft_removed_when_agents_may_not_publish(
         init_fastmcp_server()
 
     removed = {call.args[0] for call in mock_remove.call_args_list}
-    assert "commit_canvas_draft" in removed
+    # Every tool that publishes a canvas goes; the draft tools stay.
+    assert {"commit_canvas_draft", "convert_dashboard_to_canvas"} <= removed
     assert "apply_canvas_draft_ops" not in removed
+    assert "create_canvas" not in removed
 
 
 def test_config_guard_tools_excluded_from_instructions(

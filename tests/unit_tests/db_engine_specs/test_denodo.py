@@ -61,7 +61,7 @@ def test_convert_dttm(
         # seconds have to be scaled up before being passed in.
         ("epoch_to_dttm", "GETTIMEFROMMILLIS((epoch_dttm) * 1000)"),
         ("epoch_ms_to_dttm", "GETTIMEFROMMILLIS(epoch_dttm)"),
-        ("epoch_us_to_dttm", "GETTIMEFROMMILLIS((epoch_dttm/1000))"),
+        ("epoch_us_to_dttm", "GETTIMEFROMMILLIS(((epoch_dttm)/1000))"),
     ],
 )
 def test_epoch_to_dttm(method: str, expected: str) -> None:
@@ -135,7 +135,7 @@ def test_get_default_catalog() -> None:
         ("PT1M", "TRUNC(col,'MI')"),
         ("PT1H", "TRUNC(col,'HH')"),
         ("P1D", "TRUNC(col,'DDD')"),
-        ("P1W", "TRUNC(col,'W')"),
+        ("P1W", "TRUNC(col,'IW')"),
         ("P1M", "TRUNC(col,'MONTH')"),
         ("P3M", "TRUNC(col,'Q')"),
         ("P1Y", "TRUNC(col,'YEAR')"),

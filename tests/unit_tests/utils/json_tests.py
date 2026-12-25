@@ -28,6 +28,8 @@ import pandas as pd
 import pytest
 import pytz
 from freezegun import freeze_time
+from jsonpath_ng.jsonpath import Descendants, Root, Wildcard
+from pytest_mock import MockerFixture
 
 from superset.constants import PASSWORD_MASK
 from superset.utils import json
@@ -311,6 +313,43 @@ def test_json_int_dttm_ser():
             {"$.nonexistent.path": "new_value"},
             {"existing": "value"},
         ),
+        # A quoted field name may contain the characters of a wildcard or a
+        # descendant step; it still names one field.
+        (
+            {"a*b": "XXXXXXXXXX", "a..b": {"c": "XXXXXXXXXX"}},
+            {'$."a*b"': "one", "$['a..b'].c": "two"},
+            {"a*b": "one", "a..b": {"c": "two"}},
+        ),
+        # A single list position on the way to a field names one location.
+        (
+            {"a": [{"b": "XXXXXXXXXX"}, {"b": "XXXXXXXXXX"}], "b": "XXXXXXXXXX"},
+            {"$.a[0].b": "one", "$.a.[1].b": "two", "b": "three"},
+            {"a": [{"b": "one"}, {"b": "two"}], "b": "three"},
+        ),
+        (
+            {"a": [{"b": "XXXXXXXXXX"}, {"b": "XXXXXXXXXX"}]},
+            {"$.a[-1].b": "last", "$.a[5].b": "skipped"},
+            {"a": [{"b": "XXXXXXXXXX"}, {"b": "last"}]},
+        ),
+        (
+            {"d": {"e": {"b": "XXXXXXXXXX"}, "f": {"b": "XXXXXXXXXX"}}},
+            {"$.d.e.b": "one", "$.d.(f).b": "two"},
+            {"d": {"e": {"b": "one"}, "f": {"b": "two"}}},
+        ),
+        # The root is accepted as the leftmost node, however the rest of the
+        # path is grouped.
+        (
+            {"d": {"e": {"b": "XXXXXXXXXX"}, "f": {"b": "XXXXXXXXXX"}}},
+            {"($.d).e.b": "one", "$.d.(f.b)": "two"},
+            {"d": {"e": {"b": "one"}, "f": {"b": "two"}}},
+        ),
+        # Only the backticked operators are refused: fields simply named
+        # ``parent`` or ``this`` are set like any other field.
+        (
+            {"parent": "XXXXXXXXXX", "d": {"this": "XXXXXXXXXX"}},
+            {"$.parent": "one", "$.d.this": "two"},
+            {"parent": "one", "d": {"this": "two"}},
+        ),
     ],
 )
 def test_set_masked_fields(
@@ -323,6 +362,247 @@ def test_set_masked_fields(
     """
     result = json.set_masked_fields(payload, path_values)
     assert result == expected_result
+
+
+NOT_PARSED_MESSAGE = "The JSONPath could not be parsed."
+NOT_A_FIELD_MESSAGE = "The JSONPath must point at a field of an object."
+TOO_LONG_MESSAGE = "A JSONPath can be at most 256 characters long."
+
+
+@pytest.mark.parametrize(
+    "json_path,message",
+    [
+        ("$$[bad", NOT_PARSED_MESSAGE),
+        ("", NOT_PARSED_MESSAGE),
+        ("$", NOT_A_FIELD_MESSAGE),
+        ("$.items[0]", NOT_A_FIELD_MESSAGE),
+        ("$" + ".a" * 1500, TOO_LONG_MESSAGE),
+        ("$." + "a" * 300, TOO_LONG_MESSAGE),
+    ],
+    ids=[
+        "unparseable",
+        "empty",
+        "root",
+        "list-index",
+        "deep-key",
+        "over-length",
+    ],
+)
+def test_set_masked_fields_rejects_paths_that_are_not_object_fields(
+    json_path: str,
+    message: str,
+) -> None:
+    """
+    A path that doesn't parse, is too long, or resolves to anything other than a
+    field of an object raises ``JSONPathFieldError`` and leaves the payload alone.
+
+    The message is compared as a whole: ``load_configs`` passes it through to
+    the client, so it has to stay fixed text with no key or value in it.
+    """
+    payload = {"foo": "XXXXXXXXXX", "nested": {"foo": "XXXXXXXXXX"}, "items": ["a"]}
+    original = copy.deepcopy(payload)
+
+    with pytest.raises(json.JSONPathFieldError) as excinfo:
+        json.set_masked_fields(payload, {json_path: "new_value"})
+
+    assert str(excinfo.value) == message
+    assert payload == original
+
+
+@pytest.mark.parametrize(
+    "json_path",
+    [
+        "$.*",
+        "*",
+        "$.nested.*",
+        "$.items[*]",
+        "$.*.foo",
+        "$..foo",
+        "$.nested..foo",
+        "$..*",
+        "$..*..*..*..*..*..*",
+    ],
+    ids=[
+        "wildcard",
+        "bare-wildcard",
+        "nested-wildcard",
+        "list-wildcard",
+        "wildcard-then-field",
+        "descendant",
+        "nested-descendant",
+        "descendant-wildcard",
+        "chained-descendant-wildcards",
+    ],
+)
+def test_set_masked_fields_rejects_wildcard_and_descendant_paths(
+    json_path: str,
+    mocker: MockerFixture,
+) -> None:
+    """
+    A path with a wildcard (``*``) or a descendant step (``..``) raises
+    ``JSONPathFieldError`` without being evaluated, and nothing is written.
+    """
+    wildcard_find = mocker.spy(Wildcard, "find")
+    descendants_find = mocker.spy(Descendants, "find")
+    payload = {"foo": "XXXXXXXXXX", "nested": {"foo": "XXXXXXXXXX"}, "items": ["a"]}
+    original = copy.deepcopy(payload)
+
+    with pytest.raises(json.JSONPathFieldError) as excinfo:
+        json.set_masked_fields(payload, {json_path: "new_value"})
+
+    assert "new_value" not in str(excinfo.value)
+    assert payload == original
+    wildcard_find.assert_not_called()
+    descendants_find.assert_not_called()
+
+
+SEVERAL_FIELDS_PAYLOAD: dict[str, Any] = {
+    "a": [{"b": "XXXXXXXXXX"}, {"b": "XXXXXXXXXX"}, {"b": "XXXXXXXXXX"}],
+    "b": "XXXXXXXXXX",
+    "secret": "XXXXXXXXXX",
+    "d": {"e": {"b": "XXXXXXXXXX"}, "f": {"b": "XXXXXXXXXX"}},
+    "*": "XXXXXXXXXX",
+}
+
+
+@pytest.mark.parametrize(
+    "json_path",
+    [
+        "$.a[:].b",
+        "$.a[0:2].b",
+        "$.a[0:1].b",
+        "$.a[0,1].b",
+        "$.a[0,0].b",
+        "$.b,secret",
+        "$['b','secret']",
+        "$.b,b",
+        "$.b|secret",
+        "$.d.(e|f).b",
+        "$.b|b",
+        "$.*",
+        "$.a[*].b",
+        "$..b",
+        '$."*"',
+        "$.b & $.b",
+        "$.d.`parent`",
+        "$.`parent`",
+        "$..`parent`",
+        "$.d.`this`.e.b",
+        "$.b where $.secret",
+        "$.b wherenot $.secret",
+        "$.d.$.b",
+        "$.$.b",
+        "$.d.$",
+        "d.$.b",
+        "$.a[0].$.b",
+        "$.d.($.b)",
+    ],
+    ids=[
+        "unbounded-slice",
+        "slice",
+        "one-item-slice",
+        "multi-index",
+        "repeated-index",
+        "multi-name",
+        "multi-name-bracketed",
+        "repeated-name",
+        "union",
+        "nested-union",
+        "self-union",
+        "wildcard",
+        "list-wildcard",
+        "descendant",
+        "quoted-star-name",
+        "intersect",
+        "parent",
+        "parent-of-root",
+        "parent-after-descendant",
+        "this",
+        "where",
+        "wherenot",
+        "root-mid-path",
+        "root-twice",
+        "root-at-the-end",
+        "root-after-bare-name",
+        "root-after-list-position",
+        "root-in-nested-path",
+    ],
+)
+def test_set_masked_fields_rejects_steps_that_can_name_several_fields(
+    json_path: str,
+    mocker: MockerFixture,
+) -> None:
+    """
+    A path is only accepted when every step is a single field name or a single
+    list position. Any other step (a slice, several names or positions, a
+    union, a wildcard, a descendant, an intersection, a parent or ``this``
+    step, a ``where`` clause, the root anywhere but at the start) raises
+    ``JSONPathFieldError`` before the path is evaluated, and nothing is
+    written.
+    """
+    root_find = mocker.spy(Root, "find")
+    payload = copy.deepcopy(SEVERAL_FIELDS_PAYLOAD)
+
+    with pytest.raises(json.JSONPathFieldError) as excinfo:
+        json.set_masked_fields(payload, {json_path: "new_value"})
+
+    assert str(excinfo.value) == (
+        "The JSONPath can only use field names and single list positions, "
+        "for example `$.a.b` or `$.a[0].b`."
+    )
+    assert payload == SEVERAL_FIELDS_PAYLOAD
+    root_find.assert_not_called()
+
+
+def test_set_masked_fields_rejects_non_string_path() -> None:
+    """
+    A path that isn't a string raises ``JSONPathFieldError``.
+    """
+    with pytest.raises(json.JSONPathFieldError):
+        json.set_masked_fields({"foo": "XXXXXXXXXX"}, {1: "new_value"})  # type: ignore[dict-item]
+
+
+def test_set_masked_fields_accepts_path_at_the_length_limit() -> None:
+    """
+    A path exactly 256 characters long is still applied.
+
+    The number is written out, not read from ``MAX_JSONPATH_LENGTH``:
+    ``UPDATING.md`` documents 256, so changing the constant has to fail here.
+    """
+    key = "a" * 254
+    path = f"$.{key}"
+    assert len(path) == 256
+
+    assert json.set_masked_fields({key: "XXXXXXXXXX"}, {path: "new_value"}) == {
+        key: "new_value"
+    }
+
+
+def test_set_masked_fields_rejects_path_over_the_length_limit() -> None:
+    """
+    A path of 257 characters, one over the documented limit, is rejected.
+    """
+    key = "a" * 255
+    path = f"$.{key}"
+    assert len(path) == 257
+
+    with pytest.raises(json.JSONPathFieldError) as excinfo:
+        json.set_masked_fields({key: "XXXXXXXXXX"}, {path: "new_value"})
+
+    assert str(excinfo.value) == "A JSONPath can be at most 256 characters long."
+
+
+def test_set_masked_fields_checks_every_path_before_writing() -> None:
+    """
+    One unusable path fails the call as a whole, and the payload passed in is
+    left as it was.
+    """
+    payload = {"foo": "XXXXXXXXXX", "items": ["a"]}
+
+    with pytest.raises(json.JSONPathFieldError):
+        json.set_masked_fields(payload, {"$.foo": "new_value", "$.items[0]": "x"})
+
+    assert payload == {"foo": "XXXXXXXXXX", "items": ["a"]}
 
 
 @pytest.mark.parametrize(
@@ -843,6 +1123,35 @@ def test_get_sensitive_field_hints_agree_with_paths() -> None:
     )
 
 
+def test_sensitive_paths_are_parsed_once() -> None:
+    """
+    Each sensitive JSONPath is parsed once and the parsed expression is reused,
+    without one payload's matches leaking into the next.
+    """
+    json._parse_sensitive_path.cache_clear()
+    sensitive_fields = {"$.password", "$.credentials.user_token"}
+
+    with patch("superset.utils.json.parse", wraps=json.parse) as parse:
+        for secret in ("FIRST", "SECOND"):
+            payload = {"password": secret, "credentials": {"user_token": secret}}
+            redacted = json.redact_sensitive(payload, sensitive_fields)
+            assert redacted == {
+                "password": PASSWORD_MASK,
+                "credentials": {"user_token": PASSWORD_MASK},
+            }
+            assert json.reveal_sensitive(payload, redacted, sensitive_fields) == (
+                payload
+            )
+            assert sorted(json.get_masked_fields(redacted, sensitive_fields)) == [
+                "$.credentials.user_token",
+                "$.password",
+            ]
+
+    assert sorted(call.args[0] for call in parse.call_args_list) == sorted(
+        sensitive_fields
+    )
+
+
 def test_reveal_sensitive_missing_in_old_payload() -> None:
     """
     Test that a masked value with no counterpart in the old payload is passed
@@ -1263,3 +1572,50 @@ def test_unrevealable_masked_fields(
             old_payload, new_payload, {"$.secret", "$.other", "$.plain"}
         )
     ) == sorted(expected)
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["a b", 'a"b', "a&b", "`parent`", "a.b", "*"],
+    ids=["space", "quote", "ampersand", "backticks", "dot", "star"],
+)
+def test_unrevealable_masked_fields_key_that_is_not_a_jsonpath(key: str) -> None:
+    """
+    A masked key whose name doesn't render to a parseable JSONPath is looked up
+    by its own name: unrevealable unless the stored payload has a value for it.
+    """
+    new_payload = {key: PASSWORD_MASK, "plain": "x"}
+    field = f"$.{key}"
+
+    assert json.unrevealable_masked_fields(None, new_payload, {"$.*"}) == [field]
+    assert json.unrevealable_masked_fields(
+        {"plain": "stored", "other": "stored"}, new_payload, {"$.*"}
+    ) == [field]
+    assert json.unrevealable_masked_fields(
+        {key: PASSWORD_MASK, "plain": "stored"}, new_payload, {"$.*"}
+    ) == [field]
+    assert json.unrevealable_masked_fields({key: "stored"}, new_payload, {"$.*"}) == []
+
+
+def test_unrevealable_masked_fields_matches_reveal_sensitive() -> None:
+    """
+    A field is reported exactly when ``reveal_sensitive`` would keep its mask.
+    """
+    new_payload = {
+        "a b": PASSWORD_MASK,
+        "c d": PASSWORD_MASK,
+        "nested": {"e f": PASSWORD_MASK, "g": PASSWORD_MASK},
+    }
+    old_payload = {"a b": "stored", "nested": {"e f": "stored"}}
+    fields = {"$.*", "$.nested.*"}
+
+    revealed = json.reveal_sensitive(old_payload, new_payload, fields)
+
+    assert revealed == {
+        "a b": "stored",
+        "c d": PASSWORD_MASK,
+        "nested": {"e f": "stored", "g": PASSWORD_MASK},
+    }
+    assert sorted(
+        json.unrevealable_masked_fields(old_payload, new_payload, fields)
+    ) == ["$.c d", "$.nested.g"]

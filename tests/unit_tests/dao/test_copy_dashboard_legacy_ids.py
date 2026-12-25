@@ -88,6 +88,13 @@ def test_copy_normalizes_legacy_chart_ids(
                 "json_metadata": json.dumps(
                     {
                         "positions": positions,
+                        "default_filters": json.dumps(
+                            {
+                                str(chart.id): {"country": "US"},
+                                "999999": {"country": "CA"},
+                                "not-a-chart": {"country": "MX"},
+                            }
+                        ),
                         "expanded_slices": {str(chart.id): True, "999999": True},
                         "timed_refresh_immune_slices": [chart.id, 999999],
                         "chart_configuration": {
@@ -148,6 +155,9 @@ def test_copy_normalizes_legacy_chart_ids(
     }
     assert source.position_json == source_layout
     copied_metadata: dict[str, Any] = result.params_dict
+    assert json.loads(copied_metadata["default_filters"]) == {
+        str(clone.id): {"country": "US"}
+    }
     assert copied_metadata["expanded_slices"] == {str(clone.id): True}
     assert copied_metadata["timed_refresh_immune_slices"] == [clone.id]
     assert copied_metadata["chart_configuration"] == {

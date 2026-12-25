@@ -53,6 +53,7 @@ from superset.mcp_service.chart.query_result import (
     MAX_QUERY_RESULTS,
     response_json_failure,
 )
+from superset.mcp_service.chart.response_preflight import time_range_limit_error
 from superset.mcp_service.chart.schemas import (
     ChartError,
     ChartSql,
@@ -61,9 +62,15 @@ from superset.mcp_service.chart.schemas import (
 )
 from superset.mcp_service.utils.tool_errors import (
     internal_error_response,
+    invalid_input_detail,
     report_tool_error,
 )
-from superset.utils.error_sanitization import sanitize_error_message
+from superset.time_range_limits.policy import (
+    TimeRangeLimitError,
+    TimeRangeLimitsUnavailableError,
+)
+from superset.time_range_limits.telemetry import limit_path
+from superset.utils.date_parser import DateArithmeticOutOfRangeError
 
 logger = logging.getLogger(__name__)
 
@@ -312,7 +319,11 @@ def _sql_from_saved_query_context(
             resolve_chart_datasource_name(chart),
             extra_form_data=extra_form_data,
         )
-    except SupersetSecurityException:
+    except (
+        SupersetSecurityException,
+        TimeRangeLimitError,
+        TimeRangeLimitsUnavailableError,
+    ):
         raise  # Let access denials propagate for consistent error handling
     except (SupersetException, CommandException, TypeError, ValueError):
         return None
@@ -379,11 +390,12 @@ def _sql_from_form_data(
         query_context = _build_query_context_from_form_data(
             form_data, chart, extra_form_data=extra_form_data
         )
-    except MarshmallowValidationError as ex:
+    except (MarshmallowValidationError, DateArithmeticOutOfRangeError) as ex:
+        # The date parser raises these for a time range it cannot read, or
+        # one past the dates Python can represent.
         logger.warning("Invalid chart query data: %s", _safe_exception_message(ex))
-        detail = sanitize_error_message(str(ex.normalized_messages()))
         return ChartError(
-            error=f"Invalid chart query data: {detail}",
+            error=f"Invalid chart query data: {invalid_input_detail(ex)}",
             error_type="ValidationError",
         )
     except (AttributeError, KeyError, TypeError) as ex:
@@ -568,7 +580,8 @@ async def get_chart_sql(
 
     Note: The returned SQL is RLS-scoped to the caller and contains
     table/schema names. Same disclosure surface as the Superset UI
-    "View Query" modal. Consumers should not log or share the output
+    "View Query" modal, and like it requires the "can view query on
+    Dashboard" permission. Consumers should not log or share the output
     without considering data-access implications.
 
     Supports:
@@ -592,7 +605,10 @@ async def get_chart_sql(
     )
 
     try:
-        response = await _handle_chart_sql_request(request, ctx)
+        with limit_path("mcp"):
+            response = await _handle_chart_sql_request(request, ctx)
+    except (TimeRangeLimitError, TimeRangeLimitsUnavailableError) as e:
+        response = time_range_limit_error(e)
     except SQLAlchemyError as e:
         summary = "Chart SQL retrieval failed due to a database session error"
         await report_tool_error(ctx, summary, e, identifier=request.identifier)
@@ -616,10 +632,8 @@ async def get_chart_sql(
     return response_json_failure(response) or response
 
 
-async def _handle_chart_sql_request(
-    request: GetChartSqlRequest, ctx: Context
-) -> ChartSql | ChartError:
-    """Core logic for get_chart_sql, extracted for complexity."""
+def _chart_sql_access_error() -> ChartError | None:
+    """The refusal for a caller who may not see chart SQL, or None."""
     from superset import security_manager
 
     # A chart's SQL exposes tables/columns/joins; deny guests (like get_dataset_info)
@@ -629,6 +643,23 @@ async def _handle_chart_sql_request(
             error="Chart SQL is not available to embedded guests.",
             error_type="Forbidden",
         )
+
+    # The chart-data API and the "View query" action return a chart's generated
+    # SQL only to roles with "can view query on Dashboard"; apply the same rule.
+    if not security_manager.can_access("can_view_query", "Dashboard"):
+        return ChartError(
+            error="Chart SQL requires the 'can view query on Dashboard' permission.",
+            error_type="Forbidden",
+        )
+    return None
+
+
+async def _handle_chart_sql_request(
+    request: GetChartSqlRequest, ctx: Context
+) -> ChartSql | ChartError:
+    """Core logic for get_chart_sql, extracted for complexity."""
+    if access_error := _chart_sql_access_error():
+        return access_error
 
     # Handle unsaved chart (form_data_key only, no identifier)
     if not request.identifier and request.form_data_key:
@@ -713,6 +744,8 @@ async def _sql_from_chart_form_data(
                 error_type="Unsupported",
             )
         return _sql_from_form_data(form_data, chart, extra_form_data)
+    except (TimeRangeLimitError, TimeRangeLimitsUnavailableError):
+        raise
     except (SupersetException, CommandException, ValueError) as e:
         await report_tool_error(
             ctx,
@@ -776,6 +809,8 @@ async def _handle_unsaved_chart_sql(
             return _sql_from_form_data(
                 form_data, chart=None, extra_form_data=extra_form_data
             )
+        except (TimeRangeLimitError, TimeRangeLimitsUnavailableError):
+            raise
         except (SupersetException, CommandException, ValueError) as e:
             await report_tool_error(
                 ctx,

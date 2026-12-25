@@ -69,6 +69,7 @@ import {
   ImportModal as ImportModelsModal,
   ModifiedInfo,
   ListView,
+  getListViewStateKey,
   ListViewFilterOperator as FilterOperator,
   type ListViewProps,
   type ListViewColumn,
@@ -108,8 +109,9 @@ import DuplicateDatasetModal from 'src/features/datasets/DuplicateDatasetModal';
 import type DatasetType from 'src/types/Dataset';
 import SemanticViewEditModal from 'src/features/semanticViews/SemanticViewEditModal';
 import AddSemanticViewModal from 'src/features/semanticViews/AddSemanticViewModal';
-import SemanticLayerModal from 'src/features/semanticLayers/SemanticLayerModal';
+import DatabaseModal from 'src/features/databases/DatabaseModal';
 import {
+  canConnectSemanticLayers,
   datasetLabel,
   datasetLabelLower,
   datasetsLabel,
@@ -391,6 +393,266 @@ const AffectedObjectsList: FunctionComponent<DatasetRelatedObjects> = ({
   </>
 );
 
+// `undefined` means the stored JSON did not parse; a missing or null
+// `extra` parses to itself.
+const parseDatasetExtra = (
+  extra: Dataset['extra'],
+): DatasetExtra | null | undefined => {
+  try {
+    return typeof extra === 'string'
+      ? JSON.parse(extra)
+      : (extra as DatasetExtra | null);
+  } catch {
+    return undefined;
+  }
+};
+
+function DatasetNameCell({
+  row: {
+    original: {
+      id,
+      extra,
+      table_name: datasetTitle,
+      description,
+      explore_url: exploreURL,
+      rls_filters: rlsFilters,
+    },
+  },
+  preventUnsafeDefaultUrls,
+}: CellProps<Dataset> & { preventUnsafeDefaultUrls: boolean }) {
+  // `explore_url` arrives router-relative from the backend (already
+  // carrying the application root under a subdirectory deployment).
+  // react-router's <Link>/<GenericLink> resolve `to` against the
+  // Router basename, which re-prefixes the root — so strip it here to
+  // avoid a doubled `/superset/superset/...`. External
+  // `default_endpoint` URLs pass through unchanged.
+  const exploreTo = normalizeLegacyDashboardUrl(stripAppRoot(exploreURL));
+  let titleLink: JSX.Element;
+  if (preventUnsafeDefaultUrls) {
+    titleLink = (
+      <Link data-test="internal-link" to={exploreTo} title={datasetTitle}>
+        {datasetTitle}
+      </Link>
+    );
+  } else {
+    titleLink = (
+      // exploreUrl can be a link to Explore or an external link
+      // in the first case use SPA routing, else use HTML anchor
+      <GenericLink to={exploreTo} title={datasetTitle}>
+        {datasetTitle}
+      </GenericLink>
+    );
+  }
+  const parsedExtra = parseDatasetExtra(extra);
+  if (parsedExtra === undefined && typeof extra === 'string') {
+    return titleLink;
+  }
+  return (
+    <ListViewTitleCell
+      leading={
+        <>
+          {parsedExtra?.certification && (
+            <CertifiedBadge
+              certifiedBy={parsedExtra.certification.certified_by}
+              details={parsedExtra.certification.details}
+              size="l"
+            />
+          )}
+          {parsedExtra?.warning_markdown && (
+            <WarningIconWithTooltip
+              warningMarkdown={parsedExtra.warning_markdown}
+              size="l"
+            />
+          )}
+          {rlsFilters && rlsFilters.length > 0 && (
+            <RlsBadge rlsFilters={rlsFilters} size="l" />
+          )}
+        </>
+      }
+      trailing={
+        <>
+          {description && <InfoTooltip tooltip={description} />}
+          <ViewListExtension
+            viewId={ViewLocations.listView.dataset.nameCell}
+            viewProps={{ assetId: id }}
+          />
+        </>
+      }
+    >
+      {titleLink}
+    </ListViewTitleCell>
+  );
+}
+
+function DatasetTypeCell({
+  row: {
+    original: { kind },
+  },
+}: CellProps<Dataset>) {
+  return (
+    <DatasetTypeLabel
+      datasetType={kind}
+      label={isSemanticView({ kind }) ? t('Semantic View') : undefined}
+    />
+  );
+}
+
+function DatasetEditorsCell({
+  row: {
+    original: { editors = [] },
+  },
+}: CellProps<Dataset>) {
+  return <SubjectPile subjects={editors} />;
+}
+
+function DatasetLastModifiedCell({
+  row: {
+    original: { changed_on_delta_humanized: changedOn, changed_by: changedBy },
+  },
+}: CellProps<Dataset>) {
+  return <ModifiedInfo date={changedOn} user={changedBy} />;
+}
+
+interface DatasetActionsCellProps extends CellProps<Dataset> {
+  user?: UserWithPermissionsAndRoles;
+  canEdit: boolean;
+  canDelete: boolean;
+  canExport: boolean;
+  canDuplicate: boolean;
+  deletePermissionError: (dataset: Dataset) => string | undefined;
+  onSemanticViewDelete: (dataset: Dataset) => void;
+  onSemanticViewEdit: (dataset: Dataset) => void;
+  onEdit: (dataset: Dataset) => void;
+  onDelete: (dataset: Dataset) => void;
+  onExport: (datasets: Dataset[]) => void;
+  onDuplicate: (dataset: VirtualDataset) => void;
+}
+
+function DatasetActionsCell({
+  row: { original },
+  user,
+  canEdit,
+  canDelete,
+  canExport,
+  canDuplicate,
+  deletePermissionError,
+  onSemanticViewDelete,
+  onSemanticViewEdit,
+  onEdit,
+  onDelete,
+  onExport,
+  onDuplicate,
+}: DatasetActionsCellProps) {
+  const allowEdit = isSemanticView(original)
+    ? original.can_modify === true
+    : isUserEditorOrAdmin(user, original.editors);
+  const deleteError = deletePermissionError(original);
+
+  // Semantic view: show edit and delete buttons
+  if (isSemanticView(original)) {
+    if (!canEdit && !canDelete && !allowEdit) return null;
+    return (
+      <Actions className="actions">
+        {(canDelete || allowEdit) && (
+          <ActionButton
+            label={t('Delete')}
+            tooltip={deleteError ?? t('Delete')}
+            placement="bottom"
+            icon={<Icons.DeleteOutlined iconSize="l" />}
+            dataTest="dataset-row-delete"
+            disabled={!allowEdit}
+            onClick={() => onSemanticViewDelete(original)}
+          />
+        )}
+        {(canEdit || allowEdit) && (
+          <ActionButton
+            label={t('Edit')}
+            tooltip={
+              allowEdit
+                ? t('Edit')
+                : t('You do not have permission to modify this semantic view.')
+            }
+            placement="bottom"
+            icon={<Icons.EditOutlined iconSize="l" />}
+            dataTest="dataset-row-edit"
+            disabled={!allowEdit}
+            onClick={() => onSemanticViewEdit(original)}
+          />
+        )}
+      </Actions>
+    );
+  }
+
+  // Dataset: full set of actions
+  const handleEdit = () => onEdit(original);
+  const handleDelete = () => onDelete(original);
+  const handleExport = () => onExport([original]);
+  const handleDuplicate = () => {
+    if (original.kind === 'virtual' && original.sql) {
+      onDuplicate(original as VirtualDataset);
+    }
+  };
+  if (!canEdit && !canDelete && !canExport && !canDuplicate) {
+    return null;
+  }
+  return (
+    <Actions className="actions">
+      {canEdit && (
+        <ActionButton
+          label={t('Edit')}
+          tooltip={
+            allowEdit
+              ? t('Edit')
+              : t(
+                  'You must be a dataset editor in order to edit. Please reach out to a dataset editor to request modifications or edit access.',
+                )
+          }
+          placement="bottom"
+          icon={<Icons.EditOutlined iconSize="l" />}
+          dataTest="dataset-row-edit"
+          disabled={!allowEdit}
+          onClick={handleEdit}
+        />
+      )}
+      {canExport && (
+        <ActionButton
+          label={t('Export')}
+          tooltip={t('Export')}
+          placement="bottom"
+          icon={<Icons.DownloadOutlined iconSize="l" />}
+          dataTest="dataset-row-export"
+          onClick={handleExport}
+        />
+      )}
+      {canDuplicate && original.kind === 'virtual' && (
+        <ActionButton
+          label={t('Duplicate')}
+          tooltip={t('Duplicate')}
+          placement="bottom"
+          icon={<Icons.CopyOutlined iconSize="l" />}
+          dataTest="dataset-row-duplicate"
+          onClick={handleDuplicate}
+        />
+      )}
+      {canDelete && (
+        <ActionButton
+          label={deleteActionLabel()}
+          tooltip={deleteError ?? deleteActionLabel()}
+          placement="bottom"
+          icon={<Icons.DeleteOutlined iconSize="l" />}
+          dataTest="dataset-row-delete"
+          disabled={!allowEdit}
+          onClick={handleDelete}
+        />
+      )}
+      <ViewListExtension
+        viewId={ViewLocations.listView.dataset.actions}
+        viewProps={{ assetId: original.id }}
+      />
+    </Actions>
+  );
+}
+
 const DatasetList: FunctionComponent<DatasetListProps> = ({
   addDangerToast,
   addSuccessToast,
@@ -617,6 +879,18 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
       const sourceTypeFilter = filterValues.find(f => f.id === 'source_type');
       const databaseFilter = filterValues.find(f => f.id === 'database');
 
+      // Keep the cascade refs in step with the applied filters. Filters restored
+      // from the URL (Back, a shared link) never fire onFilterUpdate, so without
+      // this cascadeClear would compare against nothing.
+      const selectValue = (id: string) => {
+        const value = filterValues.find(f => f.id === id)?.value;
+        return value && typeof value === 'object' && 'value' in value
+          ? value.value
+          : value;
+      };
+      currentTypeFilter.current = selectValue('sql');
+      currentConnectionFilter.current = selectValue('database');
+
       // A saved Type = Semantic View has no option without semantic layers, and
       // the dataset API would read the string as "physical". Drop it like the
       // connection below, and clear it from the filter state.
@@ -776,10 +1050,10 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
     'closed' | 'view' | 'layer'
   >('closed');
   const [layerCreatedSignal, setLayerCreatedSignal] = useState(0);
+  // A layer the connect flow's finish step hands to the semantic view dialog.
+  const [connectedLayerUuid, setConnectedLayerUuid] = useState<string>();
   const newDatasourceButtonRef = useRef<HTMLButtonElement>(null);
-  const canCreateLayer =
-    isFeatureEnabled(SEMANTIC_LAYERS_FLAG) &&
-    findPermission('can_write', 'SemanticLayer', user?.roles);
+  const canCreateLayer = canConnectSemanticLayers(user?.roles);
   const [importingDataset, showImportModal] = useState<boolean>(false);
   const [passwordFields, setPasswordFields] = useState<string[]>([]);
   const [preparingExport, setPreparingExport] = useState<boolean>(false);
@@ -860,6 +1134,8 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
     ) {
       const params = new URLSearchParams(history.location.search);
       params.delete('create');
+      setConnectedLayerUuid(params.get('semantic_layer') ?? undefined);
+      params.delete('semantic_layer');
       history.replace({ ...history.location, search: params.toString() });
       setSemanticSetup('view');
     }
@@ -999,35 +1275,38 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
     [addDangerToast, setPreparingExport],
   );
 
-  const handleSemanticViewDelete = (sv: Dataset) => {
-    svDeleteRequest.current += 1;
-    svImpactRequest.current += 1;
-    const request = svImpactRequest.current;
-    setSVDeleteError(null);
-    setSVDeleting(false);
-    setSvCurrentlyDeleting(sv);
-    if (!softDelete) {
-      setSvImpact({ status: 'idle' });
-      return;
-    }
-    setSvImpact({ status: 'loading' });
-    SupersetClient.get({
-      endpoint: `/api/v1/semantic_view/${sv.id}/related_objects`,
-    }).then(
-      ({ json }) => {
-        if (request === svImpactRequest.current) {
-          setSvImpact({ status: 'done', impact: json as SemanticViewImpact });
-        }
-      },
-      () => {
-        // The archive stays allowed; the server refuses it if a schedule
-        // depends on the view.
-        if (request === svImpactRequest.current) {
-          setSvImpact({ status: 'failed' });
-        }
-      },
-    );
-  };
+  const handleSemanticViewDelete = useCallback(
+    (sv: Dataset) => {
+      svDeleteRequest.current += 1;
+      svImpactRequest.current += 1;
+      const request = svImpactRequest.current;
+      setSVDeleteError(null);
+      setSVDeleting(false);
+      setSvCurrentlyDeleting(sv);
+      if (!softDelete) {
+        setSvImpact({ status: 'idle' });
+        return;
+      }
+      setSvImpact({ status: 'loading' });
+      SupersetClient.get({
+        endpoint: `/api/v1/semantic_view/${sv.id}/related_objects`,
+      }).then(
+        ({ json }) => {
+          if (request === svImpactRequest.current) {
+            setSvImpact({ status: 'done', impact: json as SemanticViewImpact });
+          }
+        },
+        () => {
+          // The archive stays allowed; the server refuses it if a schedule
+          // depends on the view.
+          if (request === svImpactRequest.current) {
+            setSvImpact({ status: 'failed' });
+          }
+        },
+      );
+    },
+    [softDelete],
+  );
 
   const handleSemanticViewDeleteConfirm = async () => {
     if (!svCurrentlyDeleting) return;
@@ -1058,6 +1337,49 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
     }
   };
 
+  const renderNameCell = useCallback(
+    (props: CellProps<Dataset>) => (
+      <DatasetNameCell
+        {...props}
+        preventUnsafeDefaultUrls={PREVENT_UNSAFE_DEFAULT_URLS_ON_DATASET}
+      />
+    ),
+    [PREVENT_UNSAFE_DEFAULT_URLS_ON_DATASET],
+  );
+
+  const renderActionsCell = useCallback(
+    (props: CellProps<Dataset>) => (
+      <DatasetActionsCell
+        {...props}
+        user={user}
+        canEdit={canEdit}
+        canDelete={canDelete}
+        canExport={canExport}
+        canDuplicate={canDuplicate}
+        deletePermissionError={deletePermissionError}
+        onSemanticViewDelete={handleSemanticViewDelete}
+        onSemanticViewEdit={setSvCurrentlyEditing}
+        onEdit={openDatasetEditModal}
+        onDelete={openDatasetDeleteModal}
+        onExport={handleBulkDatasetExport}
+        onDuplicate={openDatasetDuplicateModal}
+      />
+    ),
+    [
+      user,
+      canEdit,
+      canDelete,
+      canExport,
+      canDuplicate,
+      deletePermissionError,
+      handleSemanticViewDelete,
+      openDatasetEditModal,
+      openDatasetDeleteModal,
+      handleBulkDatasetExport,
+      openDatasetDuplicateModal,
+    ],
+  );
+
   const columns = useMemo<ListViewColumn<Dataset>[]>(
     () => [
       {
@@ -1067,107 +1389,14 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         disableSortBy: true,
       },
       {
-        Cell: ({
-          row: {
-            original: {
-              id,
-              extra,
-              table_name: datasetTitle,
-              description,
-              explore_url: exploreURL,
-              rls_filters: rlsFilters,
-            },
-          },
-        }: CellProps<Dataset>) => {
-          // `explore_url` arrives router-relative from the backend (already
-          // carrying the application root under a subdirectory deployment).
-          // react-router's <Link>/<GenericLink> resolve `to` against the
-          // Router basename, which re-prefixes the root — so strip it here to
-          // avoid a doubled `/superset/superset/...`. External
-          // `default_endpoint` URLs pass through unchanged.
-          const exploreTo = normalizeLegacyDashboardUrl(
-            stripAppRoot(exploreURL),
-          );
-          let titleLink: JSX.Element;
-          if (PREVENT_UNSAFE_DEFAULT_URLS_ON_DATASET) {
-            titleLink = (
-              <Link
-                data-test="internal-link"
-                to={exploreTo}
-                title={datasetTitle}
-              >
-                {datasetTitle}
-              </Link>
-            );
-          } else {
-            titleLink = (
-              // exploreUrl can be a link to Explore or an external link
-              // in the first case use SPA routing, else use HTML anchor
-              <GenericLink to={exploreTo} title={datasetTitle}>
-                {datasetTitle}
-              </GenericLink>
-            );
-          }
-          try {
-            const parsedExtra =
-              typeof extra === 'string'
-                ? JSON.parse(extra)
-                : (extra as DatasetExtra | null);
-            return (
-              <ListViewTitleCell
-                leading={
-                  <>
-                    {parsedExtra?.certification && (
-                      <CertifiedBadge
-                        certifiedBy={parsedExtra.certification.certified_by}
-                        details={parsedExtra.certification.details}
-                        size="l"
-                      />
-                    )}
-                    {parsedExtra?.warning_markdown && (
-                      <WarningIconWithTooltip
-                        warningMarkdown={parsedExtra.warning_markdown}
-                        size="l"
-                      />
-                    )}
-                    {rlsFilters && rlsFilters.length > 0 && (
-                      <RlsBadge rlsFilters={rlsFilters} size="l" />
-                    )}
-                  </>
-                }
-                trailing={
-                  <>
-                    {description && <InfoTooltip tooltip={description} />}
-                    <ViewListExtension
-                      viewId={ViewLocations.listView.dataset.nameCell}
-                      viewProps={{ assetId: id }}
-                    />
-                  </>
-                }
-              >
-                {titleLink}
-              </ListViewTitleCell>
-            );
-          } catch {
-            return titleLink;
-          }
-        },
+        Cell: renderNameCell,
         Header: t('Name'),
         accessor: 'table_name',
         layout: 'title',
         id: 'table_name',
       },
       {
-        Cell: ({
-          row: {
-            original: { kind },
-          },
-        }: CellProps<Dataset>) => (
-          <DatasetTypeLabel
-            datasetType={kind}
-            label={isSemanticView({ kind }) ? t('Semantic View') : undefined}
-          />
-        ),
+        Cell: DatasetTypeCell,
         Header: t('Type'),
         accessor: 'kind',
         disableSortBy: true,
@@ -1203,27 +1432,14 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         id: 'database',
       },
       {
-        Cell: ({
-          row: {
-            original: { editors = [] },
-          },
-        }: CellProps<Dataset>) => <SubjectPile subjects={editors} />,
+        Cell: DatasetEditorsCell,
         Header: t('Editors'),
         id: 'editors',
         disableSortBy: true,
         layout: 'people',
       },
       {
-        Cell: ({
-          row: {
-            original: {
-              changed_on_delta_humanized: changedOn,
-              changed_by: changedBy,
-            },
-          },
-        }: CellProps<Dataset>) => (
-          <ModifiedInfo date={changedOn} user={changedBy} />
-        ),
+        Cell: DatasetLastModifiedCell,
         Header: t('Last modified'),
         accessor: 'changed_on_delta_humanized',
         layout: 'dateRelative',
@@ -1242,118 +1458,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         id: 'source_type',
       },
       {
-        Cell: ({ row: { original } }: CellProps<Dataset>) => {
-          const allowEdit = isSemanticView(original)
-            ? original.can_modify === true
-            : isUserEditorOrAdmin(user, original.editors);
-          const deleteError = deletePermissionError(original);
-
-          // Semantic view: show edit and delete buttons
-          if (isSemanticView(original)) {
-            if (!canEdit && !canDelete && !allowEdit) return null;
-            return (
-              <Actions className="actions">
-                {(canDelete || allowEdit) && (
-                  <ActionButton
-                    label={t('Delete')}
-                    tooltip={deleteError ?? t('Delete')}
-                    placement="bottom"
-                    icon={<Icons.DeleteOutlined iconSize="l" />}
-                    dataTest="dataset-row-delete"
-                    disabled={!allowEdit}
-                    onClick={() => handleSemanticViewDelete(original)}
-                  />
-                )}
-                {(canEdit || allowEdit) && (
-                  <ActionButton
-                    label={t('Edit')}
-                    tooltip={
-                      allowEdit
-                        ? t('Edit')
-                        : t(
-                            'You do not have permission to modify this semantic view.',
-                          )
-                    }
-                    placement="bottom"
-                    icon={<Icons.EditOutlined iconSize="l" />}
-                    dataTest="dataset-row-edit"
-                    disabled={!allowEdit}
-                    onClick={() => setSvCurrentlyEditing(original)}
-                  />
-                )}
-              </Actions>
-            );
-          }
-
-          // Dataset: full set of actions
-          const handleEdit = () => openDatasetEditModal(original);
-          const handleDelete = () => openDatasetDeleteModal(original);
-          const handleExport = () => handleBulkDatasetExport([original]);
-          const handleDuplicate = () => {
-            if (original.kind === 'virtual' && original.sql) {
-              openDatasetDuplicateModal(original as VirtualDataset);
-            }
-          };
-          if (!canEdit && !canDelete && !canExport && !canDuplicate) {
-            return null;
-          }
-          return (
-            <Actions className="actions">
-              {canEdit && (
-                <ActionButton
-                  label={t('Edit')}
-                  tooltip={
-                    allowEdit
-                      ? t('Edit')
-                      : t(
-                          'You must be a dataset editor in order to edit. Please reach out to a dataset editor to request modifications or edit access.',
-                        )
-                  }
-                  placement="bottom"
-                  icon={<Icons.EditOutlined iconSize="l" />}
-                  dataTest="dataset-row-edit"
-                  disabled={!allowEdit}
-                  onClick={handleEdit}
-                />
-              )}
-              {canExport && (
-                <ActionButton
-                  label={t('Export')}
-                  tooltip={t('Export')}
-                  placement="bottom"
-                  icon={<Icons.DownloadOutlined iconSize="l" />}
-                  dataTest="dataset-row-export"
-                  onClick={handleExport}
-                />
-              )}
-              {canDuplicate && original.kind === 'virtual' && (
-                <ActionButton
-                  label={t('Duplicate')}
-                  tooltip={t('Duplicate')}
-                  placement="bottom"
-                  icon={<Icons.CopyOutlined iconSize="l" />}
-                  dataTest="dataset-row-duplicate"
-                  onClick={handleDuplicate}
-                />
-              )}
-              {canDelete && (
-                <ActionButton
-                  label={deleteActionLabel()}
-                  tooltip={deleteError ?? deleteActionLabel()}
-                  placement="bottom"
-                  icon={<Icons.DeleteOutlined iconSize="l" />}
-                  dataTest="dataset-row-delete"
-                  disabled={!allowEdit}
-                  onClick={handleDelete}
-                />
-              )}
-              <ViewListExtension
-                viewId={ViewLocations.listView.dataset.actions}
-                viewProps={{ assetId: original.id }}
-              />
-            </Actions>
-          );
-        },
+        Cell: renderActionsCell,
         Header: t('Actions'),
         id: 'actions',
         layout: 'actions',
@@ -1370,16 +1475,10 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
     [
       canEdit,
       canDelete,
-      canModifySemanticView,
-      deletePermissionError,
-      canExport,
       canDuplicate,
-      openDatasetEditModal,
-      openDatasetDeleteModal,
-      openDatasetDuplicateModal,
-      handleBulkDatasetExport,
-      PREVENT_UNSAFE_DEFAULT_URLS_ON_DATASET,
-      user,
+      canModifySemanticView,
+      renderNameCell,
+      renderActionsCell,
     ],
   );
 
@@ -2072,21 +2171,14 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         <AddSemanticViewModal
           show
           layerCreatedSignal={layerCreatedSignal}
+          initialLayerUuid={connectedLayerUuid}
           onHide={() => {
+            setConnectedLayerUuid(undefined);
             setSemanticSetup('closed');
             newDatasourceButtonRef.current?.focus();
           }}
           onCreateLayer={
-            canCreateLayer
-              ? () => {
-                  if (
-                    isFeatureEnabled(SEMANTIC_LAYERS_FLAG) &&
-                    findPermission('can_write', 'SemanticLayer', user?.roles)
-                  ) {
-                    setSemanticSetup('layer');
-                  }
-                }
-              : undefined
+            canCreateLayer ? () => setSemanticSetup('layer') : undefined
           }
           onSuccess={refreshData}
           addDangerToast={addDangerToast}
@@ -2094,12 +2186,17 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         />
       )}
       {semanticSetup === 'layer' && (
-        <SemanticLayerModal
+        <DatabaseModal
+          kind="semantic_layer"
           show
           onHide={() => setSemanticSetup('view')}
-          onCreated={() => setLayerCreatedSignal(signal => signal + 1)}
-          addDangerToast={addDangerToast}
-          addSuccessToast={addSuccessToast}
+          onSemanticLayerChange={() =>
+            setLayerCreatedSignal(signal => signal + 1)
+          }
+          onSemanticLayerConnected={(layerUuid: string) => {
+            setConnectedLayerUuid(layerUuid);
+            setSemanticSetup('view');
+          }}
         />
       )}
       <ConfirmStatusChange
@@ -2237,6 +2334,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
           }
           return (
             <ListView<Dataset>
+              stateStorageKey={getListViewStateKey('dataset', user?.userId)}
               className="dataset-list-view"
               columns={columns}
               data={datasets}

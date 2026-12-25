@@ -1301,6 +1301,10 @@ def test_needs_oauth2_without_user(mocker: MockerFixture) -> None:
             "date_trunc('minute', CAST(col AS TIMESTAMP)) - interval '1' minute * (minute(CAST(col AS TIMESTAMP)) % 15)",  # noqa: E501
         ),
         (
+            "PT30M",
+            "date_trunc('minute', CAST(col AS TIMESTAMP)) - interval '1' minute * (minute(CAST(col AS TIMESTAMP)) % 30)",  # noqa: E501
+        ),
+        (
             "PT0.5H",
             "date_trunc('minute', CAST(col AS TIMESTAMP)) - interval '1' minute * (minute(CAST(col AS TIMESTAMP)) % 30)",  # noqa: E501
         ),
@@ -2357,45 +2361,104 @@ def test_expand_columns_expands_deeply_nested_row() -> None:
     assert expanded[-1]["name"] == "field" + ".a" * depth
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=RecursionError,
-    reason="Known defect: _expand_columns has no recursion-depth guard.",
-)
 def test_expand_columns_survives_rows_nested_beyond_recursion_limit() -> None:
     """
-    Expanding a ROW nested deeper than the interpreter's recursion limit should
-    not crash column inspection for the whole table.
-
-    Known defect, hence ``xfail(strict=True)``: ``_expand_columns`` recurses
-    once per ROW level with no maximum depth and raises ``RecursionError``. Once
-    a guard lands this test passes, strict mode turns that into a failure, and
-    the marker should be removed.
+    Expanding a ROW nested deeper than the interpreter's recursion limit does
+    not crash column inspection for the whole table: expansion stops at
+    ``_MAX_ROW_EXPANSION_DEPTH`` and the column at that level stays unexpanded.
 
     The type is built programmatically because ``parse_sqltype`` is itself
-    recursive and would fail first on a string this deep. Each level also
-    renders as a fixed string: ``_expand_columns`` serializes every inner type
-    (``str(inner_type)``) before recursing, and that rendering must not be what
-    raises, or a depth guard would never make this test pass.
+    recursive and would fail first on a string this deep.
     """
     import sys
 
     from superset.db_engine_specs.trino import TrinoEngineSpec
 
-    class _FixedStrRow(datatype.ROW):
-        def __str__(self) -> str:
-            return "row(a varchar)"
-
     col_type: Any = types.String()
     for _ in range(sys.getrecursionlimit() + 100):
-        col_type = _FixedStrRow([("a", col_type)])
+        col_type = datatype.ROW([("a", col_type)])
     col = ResultSetColumnType(
         name="field", column_name="field", type=col_type, is_dttm=False
     )
 
     expanded = TrinoEngineSpec._expand_columns(col)
 
+    max_depth = TrinoEngineSpec._MAX_ROW_EXPANSION_DEPTH
     assert expanded[0] == col
+    assert len(expanded) == max_depth + 1
+    assert expanded[-1]["name"] == "field" + ".a" * max_depth
+    assert isinstance(expanded[-1]["type"], datatype.ROW)
+
+
+@pytest.mark.parametrize("expand_data", [False, True])
+@pytest.mark.parametrize("options", [None, {"expand_rows": True}])
+def test_get_columns_survives_type_too_deep_for_the_dialect_parser(
+    mocker: MockerFixture, options: dict[str, Any] | None, expand_data: bool
+) -> None:
+    """
+    The Trino dialect parses each type recursively, so a ROW nested beyond the
+    recursion limit raises ``RecursionError`` in ``inspector.get_columns``. The
+    columns then come from ``SHOW COLUMNS``, with that ROW left unexpanded
+    whether or not ``PRESTO_EXPAND_DATA`` is on.
+    """
+    import sys
+
+    from superset.db_engine_specs.trino import TrinoEngineSpec
+
+    mocker.patch(
+        "superset.db_engine_specs.presto.is_feature_enabled",
+        side_effect=lambda flag: flag == "PRESTO_EXPAND_DATA" and expand_data,
+    )
+
+    depth = sys.getrecursionlimit() + 100
+    deep_type = "row(a " * depth + "varchar" + ")" * depth
+
+    def _inspect(*args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+        return [
+            {"name": name, "type": datatype.parse_sqltype(type_)}
+            for name, type_ in [("id", "bigint"), ("deep", deep_type)]
+        ]
+
+    with pytest.raises(RecursionError):
+        _inspect()
+
+    inspector = mocker.MagicMock()
+    inspector.engine.dialect = sqlite.dialect()
+    inspector.get_columns.side_effect = _inspect
+    Row = namedtuple("Row", ["Column", "Type"])
+    connection = inspector.engine.connect().__enter__.return_value
+    connection.execute().fetchall.return_value = [
+        Row("id", "bigint"),
+        Row("deep", deep_type),
+    ]
+
+    columns = TrinoEngineSpec.get_columns(inspector, Table("table", "schema"), options)
+
+    assert [col["name"] for col in columns] == ["id", "deep"]
+    assert str(columns[1]["type"]) == "ROW"
+
+
+def test_expand_columns_keeps_row_at_depth_limit_unexpanded(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A ROW at the depth limit is listed as one column; its fields are not.
+    """
+    from superset.db_engine_specs.trino import TrinoEngineSpec
+
+    mocker.patch.object(TrinoEngineSpec, "_MAX_ROW_EXPANSION_DEPTH", 2)
+    col = ResultSetColumnType(
+        name="field",
+        column_name="field",
+        type=datatype.parse_sqltype("row(a row(b row(c varchar)))"),
+        is_dttm=False,
+    )
+
+    expanded = TrinoEngineSpec._expand_columns(col)
+
+    assert [c["name"] for c in expanded] == ["field", "field.a", "field.a.b"]
+    assert expanded[-1]["expression"] == '"field"."a"."b"'
+    assert isinstance(expanded[-1]["type"], datatype.ROW)
 
 
 # ---------------------------------------------------------------------------
@@ -2753,21 +2816,12 @@ def _record_query_ids_seen_by_handle_cursor(
     return observed
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Known defect: g is copied shallowly into the worker thread.",
-)
 def test_execute_with_cursor_isolates_mutable_g_state_from_worker(
     app, mocker: MockerFixture
 ) -> None:
     """
-    A mutation the worker thread makes to a value on ``g`` should not leak back
-    into the request thread's ``g``.
-
-    Known defect, hence ``xfail(strict=True)``: the worker rebuilds ``g`` with
-    ``setattr(g, key, value)`` per attribute, a shallow copy, so a mutable value
-    (here a dict) is the same object on both sides.
+    A mutation the worker thread makes to a value on ``g`` does not leak back
+    into the request thread's ``g``: plain containers are copied for the worker.
     """
     _record_query_ids_seen_by_handle_cursor(mocker)
     mock_cursor = mocker.MagicMock(query_id="existing-query-id")
@@ -2781,6 +2835,82 @@ def test_execute_with_cursor_isolates_mutable_g_state_from_worker(
     )
 
     assert shared_state["count"] == 0
+
+
+def test_execute_with_cursor_copies_nested_containers_but_shares_objects(
+    app, mocker: MockerFixture
+) -> None:
+    """
+    Containers nested inside ``g`` values are copied too, while other objects
+    (such as ``g.user``, a session-bound model) reach the worker unchanged.
+    """
+    _record_query_ids_seen_by_handle_cursor(mocker)
+    mock_cursor = mocker.MagicMock(query_id="existing-query-id")
+    user = object()
+    cache = (user, {"checks": [1]})
+    seen: dict[str, Any] = {}
+
+    def _mutate_in_worker(*args: Any, **kwargs: Any) -> None:
+        seen["user"] = g.user
+        seen["cache_user"] = g.cache[0]
+        g.cache[1]["checks"].append(2)
+        g.cache[1]["new"] = True
+
+    _run_execute_with_cursor(
+        app,
+        mock_cursor,
+        _mutate_in_worker,
+        g_values={"user": user, "cache": cache},
+    )
+
+    assert seen == {"user": user, "cache_user": user}
+    assert seen["user"] is user
+    assert seen["cache_user"] is user
+    assert cache == (user, {"checks": [1]})
+
+
+def test_execute_with_cursor_copies_cyclic_and_shared_containers(
+    app, mocker: MockerFixture
+) -> None:
+    """
+    A container on ``g`` that contains itself is copied with the cycle intact,
+    and a container reachable from two ``g`` values stays one object.
+    """
+    _record_query_ids_seen_by_handle_cursor(mocker)
+    mock_cursor = mocker.MagicMock(query_id="existing-query-id")
+    shared: dict[str, Any] = {"checks": []}
+    cyclic_dict: dict[str, Any] = {}
+    cyclic_dict["self"] = cyclic_dict
+    cyclic_list: list[Any] = []
+    cyclic_list.append(cyclic_list)
+    cyclic_tuple: tuple[Any, ...] = ([],)
+    cyclic_tuple[0].append(cyclic_tuple)
+    g_values = {
+        "first": shared,
+        "second": [shared],
+        "cyclic_dict": cyclic_dict,
+        "cyclic_list": cyclic_list,
+        "cyclic_tuple": cyclic_tuple,
+    }
+    seen: dict[str, Any] = {}
+
+    def _record_in_worker(*args: Any, **kwargs: Any) -> None:
+        seen.update({key: getattr(g, key) for key in g_values})
+        g.first["checks"].append(1)
+
+    _run_execute_with_cursor(app, mock_cursor, _record_in_worker, g_values=g_values)
+
+    assert seen["first"] is not shared
+    assert seen["second"][0] is seen["first"]
+    assert seen["first"] == {"checks": [1]}
+    assert shared == {"checks": []}
+
+    assert seen["cyclic_dict"] is not cyclic_dict
+    assert seen["cyclic_dict"]["self"] is seen["cyclic_dict"]
+    assert seen["cyclic_list"] is not cyclic_list
+    assert seen["cyclic_list"][0] is seen["cyclic_list"]
+    assert seen["cyclic_tuple"] is not cyclic_tuple
+    assert seen["cyclic_tuple"][0][0] is seen["cyclic_tuple"]
 
 
 @pytest.mark.parametrize("exception", [RuntimeError("boom"), MemoryError("oom")])
@@ -2826,29 +2956,24 @@ def test_execute_with_cursor_reraises_worker_exception_after_query_id(
     assert observed_query_ids == ["myQueryId"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,
-    reason="Known defect: the worker only records Exception subclasses.",
-)
-@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
 def test_execute_with_cursor_reraises_base_exception_from_worker(
     app, mocker: MockerFixture
 ) -> None:
     """
-    A worker that dies with a ``BaseException`` should not be reported as a
-    successful query: the error should be re-raised in the calling thread.
-
-    Known defect, hence ``xfail(strict=True)``: the worker's ``except Exception``
-    does not record ``BaseException`` subclasses, so ``execute_with_cursor``
-    returns normally. ``SystemExit`` stands in for ``KeyboardInterrupt``, which
-    pytest would treat as a request to abort the whole session.
+    A worker that dies with a ``BaseException`` is not reported as a successful
+    query. The caller raises it as a ``RuntimeError`` chained from the original,
+    so SQL Lab's ``except Exception`` handlers mark the query failed instead of
+    the error escaping them. ``SystemExit`` stands in for ``KeyboardInterrupt``
+    and gevent's ``Timeout``; pytest would treat the former as a request to
+    abort the whole session.
     """
     _record_query_ids_seen_by_handle_cursor(mocker)
     mock_cursor = mocker.MagicMock(query_id="myQueryId")
 
-    with pytest.raises(SystemExit):
+    with pytest.raises(RuntimeError) as excinfo:
         _run_execute_with_cursor(app, mock_cursor, SystemExit)
+
+    assert isinstance(excinfo.value.__cause__, SystemExit)
 
 
 def test_update_params_from_encrypted_extra_malformed_json_reraises() -> None:

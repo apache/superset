@@ -32,6 +32,7 @@ from superset.utils.dict_import_export import (
     EXPORT_VERSION,
 )
 from superset.utils import json
+from superset.utils.file import get_filename
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +63,9 @@ class ExportSavedQueriesCommand(ExportModelsCommand):
             include_defaults=True,
             export_uuids=True,
         )
+        # Older versions reject unknown keys, so only write it when set.
+        if payload.get("template_parameters") is None:
+            payload.pop("template_parameters", None)
         payload["version"] = EXPORT_VERSION
         payload["database_uuid"] = str(model.database.uuid)
 
@@ -83,7 +87,9 @@ class ExportSavedQueriesCommand(ExportModelsCommand):
 
         if export_related:  # TODO: Maybe we can use database export command here?
             # include database as well
-            database_slug = secure_filename(model.database.database_name)
+            database_slug = get_filename(
+                model.database.database_name, model.database.id
+            )
             file_name = f"databases/{database_slug}.yaml"
 
             # Only yield if not already seen (similar to dataset export)

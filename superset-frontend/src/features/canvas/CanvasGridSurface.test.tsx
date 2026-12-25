@@ -24,7 +24,10 @@ import {
   render as baseRender,
   screen,
 } from 'spec/helpers/testing-library';
-import CanvasGridSurface, { stepsAside } from './CanvasGridSurface';
+import CanvasGridSurface, {
+  crossGridSpans,
+  stepsAside,
+} from './CanvasGridSurface';
 import { CanvasWidgetChromeContext } from './widgetChrome';
 import { CanvasDragProvider, useCanvasDrag } from './useCanvasDrag';
 import {
@@ -237,6 +240,11 @@ beforeAll(() => {
   HTMLElement.prototype.releasePointerCapture = jest.fn();
 });
 
+const rowOf = (container: HTMLElement, nodeId: string) =>
+  getComputedStyle(
+    container.querySelector(`[data-node-id="${nodeId}"]`) as HTMLElement,
+  ).gridRow;
+
 test('dragging a widget persists the cells it was dropped on', () => {
   const onPlace = renderSurface();
 
@@ -269,6 +277,72 @@ test('resizing a widget persists the new spans and leaves its origin alone', () 
     },
     expect.anything(),
   );
+});
+
+test.each([
+  [
+    'e',
+    COL_PITCH * 3,
+    ROW_PITCH * 2,
+    { col: 1, row: 1, colSpan: 9, rowSpan: 4 },
+  ],
+  [
+    's',
+    COL_PITCH * 3,
+    ROW_PITCH * 2,
+    { col: 1, row: 1, colSpan: 6, rowSpan: 6 },
+  ],
+] as const)(
+  'dragging the %s edge resizes along that axis only',
+  (edge, dx, dy, expected) => {
+    const onPlace = renderSurface();
+    const zone = onPlace.container.querySelector(
+      `[data-node-id="kpi"] [data-edge="${edge}"]`,
+    ) as HTMLElement;
+
+    drag(zone, dx, dy);
+
+    expect(onPlace).toHaveBeenCalledWith('kpi', expected, expect.anything());
+  },
+);
+
+test('every widget can be resized from its four edges, by pointer only', () => {
+  const { container } = renderSurface();
+
+  const zones = container.querySelectorAll(
+    '[data-node-id="kpi"] [data-test="canvas-resize-edge"]',
+  );
+  expect(Array.from(zones).map(zone => zone.getAttribute('data-edge'))).toEqual(
+    ['n', 'e', 's', 'w'],
+  );
+  zones.forEach(zone => expect(zone).toHaveAttribute('tabindex', '-1'));
+});
+
+test('a drag shows where its edges line up with a neighbour', () => {
+  const onPlace = renderSurface();
+
+  pointer(handles('Move widget')[0], 'pointerdown', {
+    button: 0,
+    clientX: 0,
+    clientY: 0,
+  });
+  // Down two rows, still in column 1: its left edge meets the trend's.
+  pointer(handles('Move widget')[0], 'pointermove', {
+    clientX: 0,
+    clientY: ROW_PITCH * 2,
+  });
+
+  expect(
+    onPlace.container.querySelectorAll('[data-test="canvas-snap-guide"]')
+      .length,
+  ).toBeGreaterThan(0);
+  pointer(handles('Move widget')[0], 'pointerup', {
+    clientX: 0,
+    clientY: ROW_PITCH * 2,
+  });
+  expect(
+    onPlace.container.querySelector('[data-test="canvas-snap-guide"]'),
+  ).toBeNull();
 });
 
 test('a resize stops at the span limits the widget declares', () => {
@@ -305,6 +379,101 @@ test('a cancelled gesture is not persisted', () => {
   pointer(handle, 'pointercancel');
 
   expect(onPlace).not.toHaveBeenCalled();
+});
+
+test('Escape abandons a drag, and the release after it writes nothing', () => {
+  const onPlace = renderSurface();
+  const [handle] = handles('Move widget');
+  const before = rowOf(onPlace.container, 'trend');
+
+  pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
+  pointer(handle, 'pointermove', { clientX: 0, clientY: ROW_PITCH * 4 });
+  expect(screen.getByTestId('canvas-drop-preview')).toBeInTheDocument();
+
+  fireEvent.keyDown(window, { key: 'Escape' });
+
+  expect(screen.queryByTestId('canvas-drop-preview')).not.toBeInTheDocument();
+  expect(rowOf(onPlace.container, 'trend')).toBe(before);
+
+  pointer(handle, 'pointerup', { clientX: 0, clientY: ROW_PITCH * 4 });
+
+  expect(onPlace).not.toHaveBeenCalled();
+});
+
+test('a widget let go of off the canvas is not dropped', () => {
+  // Above the grid is the page header and the navbar; nothing there to drop
+  // on. Snapping to row 1 instead pushed everything down.
+  const onPlace = renderSurface();
+  const [, handle] = handles('Move widget');
+
+  pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
+  pointer(handle, 'pointermove', { clientX: 0, clientY: -ROW_PITCH * 2 });
+  // No drop is previewed off the canvas, and the neighbours stay put.
+  expect(screen.queryByTestId('canvas-drop-preview')).not.toBeInTheDocument();
+  expect(document.documentElement.style.cursor).toBe('not-allowed');
+
+  pointer(handle, 'pointerup', { clientX: 0, clientY: -ROW_PITCH * 2 });
+
+  expect(onPlace).not.toHaveBeenCalled();
+});
+
+test('the navbar is off the canvas however far the page has scrolled', () => {
+  // Scrolled, the grid's own box reaches up behind the navbar.
+  const onPlace = renderSurface();
+  const scroller = onPlace.container;
+  scroller.style.overflowY = 'auto';
+  Object.defineProperty(scroller, 'scrollHeight', { value: 2000 });
+  Object.defineProperty(scroller, 'clientHeight', { value: 700 });
+  // Defined, not assigned: the prototype's mock is not writable.
+  Object.defineProperty(scroller, 'getBoundingClientRect', {
+    value: () => ({ left: 0, right: WIDTH, top: 60, bottom: 760 }) as DOMRect,
+  });
+  scrollTo(ROW_PITCH * 8);
+  const [, handle] = handles('Move widget');
+
+  pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 300 });
+  pointer(handle, 'pointermove', { clientX: 0, clientY: 30 });
+  expect(screen.queryByTestId('canvas-drop-preview')).not.toBeInTheDocument();
+  pointer(handle, 'pointerup', { clientX: 0, clientY: 30 });
+
+  expect(onPlace).not.toHaveBeenCalled();
+});
+
+test('beside the canvas counts as off it too', () => {
+  const onPlace = renderSurface();
+  const [handle] = handles('Move widget');
+
+  pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
+  pointer(handle, 'pointermove', {
+    clientX: WIDTH + ROW_PITCH * 2,
+    clientY: 0,
+  });
+  pointer(handle, 'pointerup', { clientX: WIDTH + ROW_PITCH * 2, clientY: 0 });
+
+  expect(onPlace).not.toHaveBeenCalled();
+});
+
+test('below the canvas is still on it, since the grid grows that way', () => {
+  const onPlace = renderSurface();
+  const [handle] = handles('Move widget');
+
+  drag(handle, 0, ROW_PITCH * 40);
+
+  expect(onPlace).toHaveBeenCalled();
+});
+
+test('a drag carried just past the top edge still drops on the first row', () => {
+  // A hand overshooting the top by less than a row is aiming at row 1, not
+  // leaving. Only well clear of the canvas does a release abandon the drag.
+  const onPlace = renderSurface();
+
+  drag(handles('Move widget')[0], COL_PITCH * 4, -ROW_PITCH / 2);
+
+  expect(onPlace).toHaveBeenCalledWith(
+    'kpi',
+    { col: 5, row: 1, colSpan: 6, rowSpan: 4 },
+    expect.anything(),
+  );
 });
 
 test('a drag shows where the widget would land', () => {
@@ -824,16 +993,13 @@ test("the root grid's resize corner sits on the widget's own corner", () => {
   expect(cornerBottom(onPlace.container)).toBe('-8px');
 });
 
-test("a nested grid lifts its resize corner clear of its container's", () => {
-  // A container's box ends where its last child's does and the container's
-  // corner paints later, so sharing the pixel makes the child's unreachable.
+test("a nested grid's resize corner sits on its frame too", () => {
+  // Not stepped in for its container's: only the innermost hovered widget's
+  // handles take presses, so the two corners never compete.
   const onPlace = renderSurface({ depth: 1 });
 
-  const bottom = Number.parseInt(cornerBottom(onPlace.container), 10);
-  // Not on the container's, which sits on its frame at -8px.
-  expect(bottom).toBeGreaterThan(-8);
-  // Still inside the widget, like the grip offsets above.
-  expect(bottom).toBeLessThan(placements.kpi.rowSpan * 40);
+  expect(cornerBottom(onPlace.container)).toBe('-8px');
+  expect(cornerBottom(onPlace.container, 'sw')).toBe('-8px');
 });
 
 test('a drag follows the content when it scrolls under the pointer', () => {
@@ -872,11 +1038,6 @@ test('each widget wrapper is marked so the innermost one can be detected', () =>
 
   expect(container.querySelectorAll('.canvas-interactive')).toHaveLength(2);
 });
-
-const rowOf = (container: HTMLElement, nodeId: string) =>
-  getComputedStyle(
-    container.querySelector(`[data-node-id="${nodeId}"]`) as HTMLElement,
-  ).gridRow;
 
 test('a drop onto one widget exchanges places with it, before the drop', () => {
   // Live reflow: the same rules the write will apply run on every move, so
@@ -918,28 +1079,28 @@ test('a pointer resting on a boundary does not flicker the whole grid', () => {
   // what makes holding still look like holding still.
   renderSurface();
   const [handle] = handles('Move widget');
-  const previewRow = () =>
-    getComputedStyle(screen.getByTestId('canvas-drop-preview')).gridRow;
+  const previewCol = () =>
+    getComputedStyle(screen.getByTestId('canvas-drop-preview')).gridColumn;
 
-  // The boundary between rows 3 and 4 sits two and a half rows down.
-  const boundary = ROW_PITCH * 2.5;
+  // The boundary between columns 3 and 4 sits two and a half columns over.
+  const boundary = COL_PITCH * 2.5;
   pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
-  pointer(handle, 'pointermove', { clientX: 0, clientY: boundary - 2 });
+  pointer(handle, 'pointermove', { clientX: boundary - 2, clientY: 0 });
 
-  const settled = previewRow();
+  const settled = previewCol();
   const walk: string[] = [];
   [2, -2, 2, -2, 2].forEach(nudgeBy => {
-    pointer(handle, 'pointermove', { clientX: 0, clientY: boundary + nudgeBy });
-    walk.push(previewRow());
+    pointer(handle, 'pointermove', { clientX: boundary + nudgeBy, clientY: 0 });
+    walk.push(previewCol());
   });
 
   expect(walk).toEqual(walk.map(() => settled));
 
   // Not frozen, though: a pointer that has plainly moved on takes the cell it
   // moved to.
-  pointer(handle, 'pointermove', { clientX: 0, clientY: ROW_PITCH * 2.9 });
+  pointer(handle, 'pointermove', { clientX: COL_PITCH * 2.9, clientY: 0 });
 
-  expect(previewRow()).not.toBe(settled);
+  expect(previewCol()).not.toBe(settled);
 });
 
 test('a release inside the sticky band lands on the cell that was shown', () => {
@@ -950,24 +1111,24 @@ test('a release inside the sticky band lands on the cell that was shown', () => 
   // rule out.
   const onPlace = renderSurface();
   const [handle] = handles('Move widget');
-  const boundary = ROW_PITCH * 2.5;
+  const boundary = COL_PITCH * 2.5;
 
   pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
-  pointer(handle, 'pointermove', { clientX: 0, clientY: boundary - 2 });
+  pointer(handle, 'pointermove', { clientX: boundary - 2, clientY: 0 });
   // Just over the boundary, where the far cell is nearer but not by enough.
-  pointer(handle, 'pointermove', { clientX: 0, clientY: boundary + 2 });
+  pointer(handle, 'pointermove', { clientX: boundary + 2, clientY: 0 });
 
   expect(
-    getComputedStyle(screen.getByTestId('canvas-drop-preview')).gridRow,
-  ).toBe('3/span 4');
+    getComputedStyle(screen.getByTestId('canvas-drop-preview')).gridColumn,
+  ).toBe('3/span 6');
 
-  pointer(handle, 'pointerup', { clientX: 0, clientY: boundary + 2 });
+  pointer(handle, 'pointerup', { clientX: boundary + 2, clientY: 0 });
 
   expect(onPlace).toHaveBeenCalledWith(
     'kpi',
     {
-      col: 1,
-      row: 3,
+      col: 3,
+      row: 1,
       colSpan: 6,
       rowSpan: 4,
     },
@@ -1534,6 +1695,23 @@ test('a widget being dragged is opaque enough to read as lifted', () => {
   expect(style.boxShadow).not.toBe('');
 });
 
+test('a widget being dragged follows the pointer by translate, not transform', () => {
+  // The lift's `scale` composes after the individual `translate`, so it
+  // enlarges the widget without stretching how far it has travelled.
+  const onPlace = renderSurface();
+  const body = widgetBody(onPlace.container, 'kpi');
+
+  pointer(body, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
+  pointer(body, 'pointermove', { clientX: COL_PITCH * 4, clientY: 0 });
+
+  const item = onPlace.container.querySelector(
+    '[data-node-id="kpi"]',
+  ) as HTMLElement;
+  expect(item).toHaveStyleRule('translate', `${COL_PITCH * 4}px 0px`);
+  expect(item).toHaveStyleRule('scale', '1.02');
+  expect(item).not.toHaveStyleRule('transform', expect.anything());
+});
+
 test('only the widget being dragged is marked as such', () => {
   // The marker an ancestor's scroll box keys on to stop clipping.
   const onPlace = renderSurface();
@@ -1717,8 +1895,12 @@ test('the grid cannot shrink while a gesture is running', () => {
   expect(floor()).toBe('');
 
   const [, handle] = handles('Move widget');
-  pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
-  pointer(handle, 'pointermove', { clientX: 0, clientY: -ROW_PITCH * 2 });
+  pointer(handle, 'pointerdown', {
+    button: 0,
+    clientX: 0,
+    clientY: ROW_PITCH * 4,
+  });
+  pointer(handle, 'pointermove', { clientX: 0, clientY: ROW_PITCH * 2 });
 
   expect(floor()).toBe('720px');
   // And the browser stops correcting the scroll position behind our back:
@@ -1726,7 +1908,7 @@ test('the grid cannot shrink while a gesture is running', () => {
   // scrollTop, which moves the grid that travel is measured against.
   expect(getComputedStyle(surface).overflowAnchor).toBe('none');
 
-  pointer(handle, 'pointerup', { clientX: 0, clientY: -ROW_PITCH * 2 });
+  pointer(handle, 'pointerup', { clientX: 0, clientY: ROW_PITCH * 2 });
 
   // Released: the grid is free to settle at whatever the new layout needs,
   // and anchoring goes back to normal.
@@ -2348,4 +2530,65 @@ test('a grid publishes the row a container keeps for its own chrome', () => {
   expect(
     getComputedStyle(grid).getPropertyValue('--canvas-chrome-rows').trim(),
   ).toBe('56px');
+});
+
+test('a widget dropped into a stacked grid fills one of its rows', () => {
+  const placement = { col: 3, row: 2, colSpan: 6, rowSpan: 4 };
+  expect(
+    crossGridSpans(
+      placement,
+      { stacked: false, gap: 16, rowUnit: 40, rowSpan: 4 },
+      { stacked: true, columns: 24, gap: 16, rowUnit: 56 },
+      { defaultColSpan: 6, defaultRowSpan: 4 },
+    ),
+  ).toEqual({ col: 1, row: 2, colSpan: 24, rowSpan: 1 });
+});
+
+test('a widget dragged out of a stacked grid takes its natural size back', () => {
+  const placement = { col: 20, row: 5, colSpan: 24, rowSpan: 1 };
+  expect(
+    crossGridSpans(
+      placement,
+      { stacked: true, gap: 16, rowUnit: 56, rowSpan: 1 },
+      { stacked: false, columns: 24, gap: 16, rowUnit: 40 },
+      { defaultColSpan: 6, defaultRowSpan: 4 },
+    ),
+  ).toEqual({ col: 19, row: 5, colSpan: 6, rowSpan: 4 });
+});
+
+test('without a natural size a widget keeps its height in pixels across row units', () => {
+  const placement = { col: 1, row: 1, colSpan: 24, rowSpan: 2 };
+  // Two 56px rows and a gap are 128px: three 40px rows with gaps hold them.
+  expect(
+    crossGridSpans(
+      placement,
+      { stacked: true, gap: 16, rowUnit: 56, rowSpan: 2 },
+      { stacked: false, columns: 24, gap: 16, rowUnit: 40 },
+    ),
+  ).toEqual({ col: 1, row: 1, colSpan: 24, rowSpan: 3 });
+});
+
+test("a widget's pixel height across row units stays within its span limits", () => {
+  const placement = { col: 1, row: 1, colSpan: 24, rowSpan: 6 };
+  // Six 56px rows would be eight 40px rows, past the widget's maximum.
+  expect(
+    crossGridSpans(
+      placement,
+      { stacked: true, gap: 16, rowUnit: 56, rowSpan: 6 },
+      { stacked: false, columns: 24, gap: 16, rowUnit: 40 },
+      { maxRowSpan: 5, maxColSpan: 12 },
+    ),
+  ).toEqual({ col: 1, row: 1, colSpan: 12, rowSpan: 5 });
+});
+
+test('a move between like grids leaves the placement alone', () => {
+  const placement = { col: 2, row: 3, colSpan: 6, rowSpan: 4 };
+  expect(
+    crossGridSpans(
+      placement,
+      { stacked: false, gap: 16, rowUnit: 40, rowSpan: 4 },
+      { stacked: false, columns: 24, gap: 16, rowUnit: 40 },
+      { defaultColSpan: 8, defaultRowSpan: 8 },
+    ),
+  ).toBe(placement);
 });

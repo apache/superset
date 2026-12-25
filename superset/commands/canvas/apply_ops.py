@@ -39,7 +39,7 @@ from superset.canvas.definition.ops import (
     Touch,
     WidgetContentError,
 )
-from superset.canvas.definition.pending import PendingWidgetResolver
+from superset.canvas.definition.pending import holds, PendingWidgetResolver
 from superset.canvas.definition.registry import get_widget_resolver, get_widget_types
 from superset.canvas.definition.render import render_context
 from superset.canvas.definition.schemas import AddOp, Operation
@@ -49,6 +49,7 @@ from superset.canvas.definition.validation import (
     Issue,
     pointer,
 )
+from superset.canvas.widgets import stored as stored_widget
 from superset.commands.base import BaseCommand
 from superset.commands.canvas.exceptions import (
     CanvasForbiddenError,
@@ -164,9 +165,9 @@ def apply_batches(
     before anything is resolved, so none of them sees where another pushed the
     widgets, while a later batch sees all of it. Resolving at any other
     boundary lays the canvas out differently from the plan that was approved --
-    once for the whole log, and a widget dragged over another and back stops
-    pushing it aside; once per operation, and a widget moved by a later
-    operation in the same request pushes a third one it never touched.
+    once for the whole log, and pushes an earlier request saw
+    are skipped; once per operation, and a widget moved by a later operation
+    in the same request pushes a third one it never touched.
 
     One resolve per batch rather than one for the log, which is why this is
     kept to the commit path.
@@ -272,7 +273,9 @@ class ApplyCanvasOperationsCommand(BaseCommand):
         if self._base_revision != current:
             self._check_overlap(current, applied_touches(applied))
 
-        widget_changes = save_widgets(pending, canvas, definition)
+        widget_changes = save_widgets(
+            pending, canvas, definition, previous_draft=self._widgets
+        )
         revision = current + 1
         canvas.definition = json.dumps(definition)
         canvas.definition_version = definition["version"]
@@ -324,7 +327,9 @@ class ApplyCanvasOperationsCommand(BaseCommand):
             )
 
 
-def checked_widgets(pending: dict[str, StoredWidget]) -> dict[str, StoredWidget]:
+def checked_widgets(
+    pending: dict[str, StoredWidget], previous: dict[str, dict[str, Any]] | None = None
+) -> dict[str, StoredWidget]:
     """
     ``pending`` with each widget's props at its type's current schema version,
     as its type's own ``validate_control_values`` accepts them, or
@@ -342,7 +347,12 @@ def checked_widgets(pending: dict[str, StoredWidget]) -> dict[str, StoredWidget]
                     "widget_type",
                     {"/widgetType": [f"unknown widget {stored.widget_type!r}"]},
                 )
-            props = checked_props(widget, stored.props, stored.schema_version)
+            props = checked_props(
+                widget,
+                stored.props,
+                stored.schema_version,
+                previous[widget_id] if previous and widget_id in previous else None,
+            )
         except WidgetContentError as ex:
             issues += [
                 Issue(pointer("widgets", widget_id) + path, message)
@@ -360,24 +370,15 @@ def checked_widgets(pending: dict[str, StoredWidget]) -> dict[str, StoredWidget]
     return checked
 
 
-def save_widgets(
+def saved_widget_rows(
     pending: dict[str, StoredWidget],
-    canvas: Canvas,
-    definition: dict[str, Any] | None = None,
-) -> list[AppliedOperation]:
+) -> tuple[dict[str, Widget], list[str]]:
     """
-    Create the new widgets in ``pending`` and write the changed ones, each only
-    if nobody saved it since it was loaded. A new widget is edited by the
-    canvas's editors and read through the canvases that place it.
-
-    A widget saved since it was loaded is a ``DraftConflictError``, before any
-    other check. Every widget is then checked by its type (``checked_widgets``):
-    a draft's widgets are written at its commit, which replays none of the
-    operations that changed their props, and their type may have changed or
-    gone since. Raises ``DefinitionInvalidError`` naming each widget refused.
-
-    Returns the changes to existing widgets as ``set_props`` and ``rename``
-    operations on each placement of them in ``definition``, for the log.
+    The rows of the saved widgets in ``pending``, by UUID, and the ids of
+    those saved since they were loaded: the row is gone, or its revision is
+    not the one the copy was taken at and it holds something else. A widget
+    saved since with the copy's own content is no conflict: writing the copy
+    would change nothing.
     """
     saved = {w: s.revision for w, s in pending.items() if s.revision is not None}
     rows: dict[str, Widget] = {}
@@ -387,20 +388,81 @@ def save_widgets(
             by_uuid[UUID(str(row.uuid))]: row
             for row in db.session.query(Widget).filter(Widget.uuid.in_(by_uuid))  # type: ignore[attr-defined,unused-ignore]
         }
-    # A conflict first: a stale copy may also fail its type's check, and the
-    # fix for a conflict is a fresh draft, not a fix to the widget.
     changed = sorted(
         widget_id
         for widget_id, revision in saved.items()
-        if widget_id not in rows or rows[widget_id].revision != revision
+        if widget_id not in rows
+        or (
+            rows[widget_id].revision != revision
+            and not holds(stored_widget(rows[widget_id]), pending[widget_id])
+        )
     )
+    return rows, changed
+
+
+def widgets_to_write(
+    pending: dict[str, StoredWidget], rows: dict[str, Widget] | None = None
+) -> dict[str, StoredWidget]:
+    """
+    ``pending`` without the widgets somebody saved since with the copy's own
+    content: those have nothing to write. ``rows`` are as ``saved_widget_rows``
+    reads them, and are read when not given.
+    """
+    if rows is None:
+        rows, _ = saved_widget_rows(pending)
+    return {
+        widget_id: widget
+        for widget_id, widget in pending.items()
+        if (row := rows.get(widget_id)) is None
+        or row.revision == widget.revision
+        or not holds(stored_widget(row), widget)
+    }
+
+
+def save_widgets(
+    pending: dict[str, StoredWidget],
+    canvas: Canvas,
+    definition: dict[str, Any] | None = None,
+    *,
+    previous_draft: dict[str, StoredWidget] | None = None,
+) -> list[AppliedOperation]:
+    """
+    Create the new widgets in ``pending`` and write the changed ones, each only
+    if nobody saved other content to it since it was loaded. A new widget is
+    edited by the canvas's editors and read through the canvases that place it.
+
+    A widget saved since with other content is a ``DraftConflictError``, before
+    any other check. One saved since with its copy's content is left as it is:
+    writing it at the copy's revision would set its revision back. Every other
+    widget is then checked by its type (``checked_widgets``):
+    a draft's widgets are written at its commit, which replays none of the
+    operations that changed their props, and their type may have changed or
+    gone since. Raises ``DefinitionInvalidError`` naming each widget refused.
+
+    Returns the changes to existing widgets as ``set_props`` and ``rename``
+    operations on each placement of them in ``definition``, for the log.
+    """
+    rows, changed = saved_widget_rows(pending)
+    # A conflict first: a stale copy may also fail its type's check, and the
+    # fix for a conflict is a rebase, not a fix to the widget.
     if changed:
         raise DraftConflictError(
             canvas.revision, widgets=changed, current_canvas_revision=canvas.revision
         )
     updated: list[str] = []
     changes: list[AppliedOperation] = []
-    for widget_id, widget in checked_widgets(pending).items():
+    # A persisted draft is also a saved version: publishing it edits no formats.
+    # Other schema checks still run, including for drafts made before an upgrade.
+    previous_props = {widget_id: row.props for widget_id, row in rows.items()}
+    previous_props.update(
+        {
+            widget_id: stored.props
+            for widget_id, stored in (previous_draft or {}).items()
+        }
+    )
+    for widget_id, widget in checked_widgets(
+        widgets_to_write(pending, rows), previous_props
+    ).items():
         if widget.revision is None:
             db.session.add(
                 Widget(
