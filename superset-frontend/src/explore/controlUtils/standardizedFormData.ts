@@ -269,9 +269,13 @@ export class StandardizedFormData {
         publicFormData[key] = exploreState.form_data[key];
       }
     });
-    const controlsStateArg = exploreState as Parameters<
-      typeof getControlsState
-    >[0];
+    const datasource = exploreState.datasource ?? {
+      type: latestFormData.datasource?.split('__')[1] ?? '',
+    };
+    const controlsStateArg = {
+      ...exploreState,
+      datasource,
+    } as Parameters<typeof getControlsState>[0];
     const targetControlsState = getControlsState(controlsStateArg, {
       ...latestFormData,
       ...publicFormData,
@@ -316,7 +320,7 @@ export class StandardizedFormData {
     // control that reads other controls' values sees the new chart's values
     rv.controlsState = getControlsState(
       {
-        ...exploreState,
+        ...controlsStateArg,
         controls: rv.controlsState,
         // Keep dashboard colour context and legacy time fields that the
         // target's adhoc-filter initializer needs but may not have as controls.
