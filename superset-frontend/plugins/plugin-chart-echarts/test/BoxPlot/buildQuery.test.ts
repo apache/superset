@@ -265,3 +265,11 @@ test('BoxPlot buildQuery precomputed mode keeps the calculated query when the mo
   expect(query.metrics).toEqual(['stale']);
   expect(query.post_processing?.length).toBe(1);
 });
+
+test('BoxPlot buildQuery precomputed mode selects a column mapped to two statistics once', () => {
+  const [query] = buildQuery({
+    ...precomputed,
+    lower_whisker_column: 'q1',
+  } as unknown as BoxPlotQueryFormData).queries;
+  expect(query.columns).toEqual(['team', 'q1', 'med', 'q3', 'hi', 'outs']);
+});
