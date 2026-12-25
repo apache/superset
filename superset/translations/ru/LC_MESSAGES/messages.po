@@ -14689,9 +14689,6 @@ msgstr "Октябрь"
 msgid "Off"
 msgstr "Выкл."
 
-msgid "Offline"
-msgstr "Оффлайн"
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Older history exists but is beyond what can be shown here."
@@ -19959,6 +19956,9 @@ msgstr "Остановить выполнение (CTRL + X)"
 msgid "Stop running (Ctrl + x)"
 msgstr "Остановить выполнение (CTRL + X)"
 
+msgid "Stopped"
+msgstr ""
+
 msgid "Stopped an unsafe database connection"
 msgstr "Разорвано небезопасное подключение к базе данных"
 
@@ -24345,6 +24345,9 @@ msgstr ""
 #, fuzzy
 msgid "Timed Out"
 msgstr "Достигнут тайм-аут"
+
+msgid "Timed out"
+msgstr ""
 
 msgid "Timeline"
 msgstr "Временная шкала"

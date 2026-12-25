@@ -22053,12 +22053,6 @@ msgstr "Lokakuu"
 msgid "Off"
 msgstr "Pois"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-#, fuzzy
-msgid "Offline"
-msgstr "Offline"
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Older history exists but is beyond what can be shown here."
@@ -30147,6 +30141,9 @@ msgstr "Pysäytä suoritus (Ctrl + e)"
 msgid "Stop running (Ctrl + x)"
 msgstr "Pysäytä suoritus (Ctrl + x)"
 
+msgid "Stopped"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -35927,6 +35924,9 @@ msgstr ""
 #, fuzzy
 msgid "Timed Out"
 msgstr "Aikamuoto"
+
+msgid "Timed out"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja, lv, ru,
 # uk]

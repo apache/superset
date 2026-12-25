@@ -15486,9 +15486,6 @@ msgstr "اكتوبر"
 msgid "Off"
 msgstr "إيقاف"
 
-msgid "Offline"
-msgstr "غير متصل على الانترنت"
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Older history exists but is beyond what can be shown here."
@@ -20941,6 +20938,9 @@ msgstr "إيقاف التشغيل (Ctrl + e)"
 msgid "Stop running (Ctrl + x)"
 msgstr "إيقاف التشغيل (Ctrl + x)"
 
+msgid "Stopped"
+msgstr ""
+
 msgid "Stopped an unsafe database connection"
 msgstr "تم إيقاف اتصال قاعدة بيانات غير آمن"
 
@@ -25514,6 +25514,9 @@ msgstr ""
 
 msgid "Timed Out"
 msgstr "انتهت المهلة"
+
+msgid "Timed out"
+msgstr ""
 
 msgid "Timeline"
 msgstr "الخط الزمني"

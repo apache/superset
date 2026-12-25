@@ -15697,9 +15697,6 @@ msgstr "十月"
 msgid "Off"
 msgstr "關閉"
 
-msgid "Offline"
-msgstr "離線"
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Older history exists but is beyond what can be shown here."
@@ -21316,6 +21313,9 @@ msgstr "停止運行 (Ctrl + x)"
 msgid "Stop running (Ctrl + x)"
 msgstr "停止運行 (Ctrl + x)"
 
+msgid "Stopped"
+msgstr ""
+
 msgid "Stopped an unsafe database connection"
 msgstr "已停止不安全的資料庫連接"
 
@@ -25734,6 +25734,9 @@ msgstr ""
 #, fuzzy
 msgid "Timed Out"
 msgstr "時間格式"
+
+msgid "Timed out"
+msgstr ""
 
 #, fuzzy
 msgid "Timeline"

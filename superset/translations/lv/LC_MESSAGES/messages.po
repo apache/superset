@@ -13668,9 +13668,6 @@ msgstr "Oktobris"
 msgid "Off"
 msgstr "Izslēgts"
 
-msgid "Offline"
-msgstr "Bezsaistē"
-
 msgid "Older history exists but is beyond what can be shown here."
 msgstr "Ir vecāka vēsture, taču to šeit nevar parādīt."
 
@@ -18497,6 +18494,9 @@ msgstr "Apturēt izpildi (Ctrl + e)"
 msgid "Stop running (Ctrl + x)"
 msgstr "Apturēt izpildi (Ctrl + x)"
 
+msgid "Stopped"
+msgstr ""
+
 msgid "Stopped an unsafe database connection"
 msgstr "Apturēts nedrošs datubāzes savienojums"
 
@@ -22634,6 +22634,9 @@ msgstr ""
 
 msgid "Timed Out"
 msgstr "Noildze"
+
+msgid "Timed out"
+msgstr ""
 
 msgid "Timeline"
 msgstr "Laika skala"

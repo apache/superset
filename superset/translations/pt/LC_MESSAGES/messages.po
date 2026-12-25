@@ -17909,12 +17909,6 @@ msgstr "Outubro"
 msgid "Off"
 msgstr "Desligado"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
-# uk, zh, zh_TW]
-msgid "Offline"
-msgstr "Offline"
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Older history exists but is beyond what can be shown here."
@@ -24363,6 +24357,9 @@ msgstr "Parar a execução (Ctrl + e)"
 msgid "Stop running (Ctrl + x)"
 msgstr "Parar execução (Ctrl + x)"
 
+msgid "Stopped"
+msgstr ""
+
 msgid "Stopped an unsafe database connection"
 msgstr "Parou uma conexão insegura ao banco de dados"
 
@@ -29447,6 +29444,9 @@ msgstr ""
 
 msgid "Timed Out"
 msgstr "Tempo limite esgotado"
+
+msgid "Timed out"
+msgstr ""
 
 msgid "Timeline"
 msgstr "Linha do tempo"

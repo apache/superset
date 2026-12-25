@@ -15891,9 +15891,6 @@ msgstr "Oktober"
 msgid "Off"
 msgstr "Uit"
 
-msgid "Offline"
-msgstr "Offline"
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Older history exists but is beyond what can be shown here."
@@ -21615,6 +21612,9 @@ msgstr "Stop de uitvoering (Ctrl + e)"
 msgid "Stop running (Ctrl + x)"
 msgstr "Stop de uitvoering (Ctrl + x)"
 
+msgid "Stopped"
+msgstr ""
+
 msgid "Stopped an unsafe database connection"
 msgstr "Stopte een onveilige database connectie"
 
@@ -26378,6 +26378,9 @@ msgstr ""
 #, fuzzy
 msgid "Timed Out"
 msgstr "Tijd opmaak"
+
+msgid "Timed out"
+msgstr ""
 
 #, fuzzy
 msgid "Timeline"

@@ -17157,10 +17157,6 @@ msgstr "Октобар"
 msgid "Off"
 msgstr "Искључено"
 
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-msgid "Offline"
-msgstr "Офлајн"
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Older history exists but is beyond what can be shown here."
@@ -23346,6 +23342,9 @@ msgstr "Заустави извршавање (Ctrl + e)"
 msgid "Stop running (Ctrl + x)"
 msgstr "Заустави извршавање (Ctrl + x)"
 
+msgid "Stopped"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Stopped an unsafe database connection"
 msgstr "Прекинута небезбедна веза са базом података"
@@ -28183,6 +28182,9 @@ msgstr ""
 
 msgid "Timed Out"
 msgstr "Време је истекло"
+
+msgid "Timed out"
+msgstr ""
 
 # uk]
 msgid "Timeline"

@@ -15572,9 +15572,6 @@ msgstr "اکتبر"
 msgid "Off"
 msgstr "خاموش"
 
-msgid "Offline"
-msgstr "آفلاین"
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Older history exists but is beyond what can be shown here."
@@ -21162,6 +21159,9 @@ msgstr "اجرای توقف (Ctrl + e)"
 msgid "Stop running (Ctrl + x)"
 msgstr "اجرا را متوقف کنید (Ctrl + x)"
 
+msgid "Stopped"
+msgstr ""
+
 msgid "Stopped an unsafe database connection"
 msgstr "اتصال غیر ایمن به پایگاه داده متوقف شد"
 
@@ -25752,6 +25752,9 @@ msgstr ""
 #, fuzzy
 msgid "Timed Out"
 msgstr "قالب زمان"
+
+msgid "Timed out"
+msgstr ""
 
 #, fuzzy
 msgid "Timeline"
