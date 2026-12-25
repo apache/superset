@@ -58,6 +58,9 @@ def import_saved_query(
                 "user doesn't have permissions to overwrite it"
             )
         config["id"] = existing.id
+        # Export leaves unset parameters out of the file, so treat a missing
+        # key as cleared rather than keeping the old value.
+        config.setdefault("template_parameters", None)
     elif not can_write:
         raise ForbiddenError(
             "Saved query doesn't exist and user doesn't have permission to "
