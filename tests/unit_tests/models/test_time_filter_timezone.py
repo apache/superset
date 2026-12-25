@@ -842,10 +842,29 @@ def test_is_date_only_column(column: object, expected: bool) -> None:
     assert ExploreMixin._is_date_only_column(datasource, "day") is expected
 
 
-def test_an_unreadable_zone_name_is_logged(caplog: pytest.LogCaptureFixture) -> None:
-    """A tz database directory reads as no zone, with a warning to find it by."""
+def test_a_zone_directory_name_reads_as_no_zone() -> None:
+    """A tz database directory, such as ``"America"``, names no zone."""
     from superset.utils.dates import get_zone
 
+    assert get_zone("America") is None
+
+
+def test_an_unreadable_zone_name_is_logged(
+    mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    """
+    A zone that cannot be read reads as no zone, with a warning to find it by.
+
+    ``ZoneInfo`` is patched because the exception a directory name raises
+    depends on the Python version: ``IsADirectoryError`` from the ``tzdata``
+    package before 3.13, ``ZoneInfoNotFoundError`` from 3.13 on.
+    """
+    from superset.utils.dates import get_zone
+
+    mocker.patch(
+        "superset.utils.dates.ZoneInfo",
+        side_effect=IsADirectoryError(21, "Is a directory"),
+    )
     with caplog.at_level(logging.WARNING, logger="superset.utils.dates"):
         assert get_zone("America") is None
 
