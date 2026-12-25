@@ -194,7 +194,9 @@ def main() -> None:
             )
         )
 
-        middleware = [StarletteMiddleware(TrailingSlashMiddleware)]
+        middleware = [
+            StarletteMiddleware(TrailingSlashMiddleware, sse=transport == "sse")
+        ]
         if transport == "streamable-http":
             host = os.environ.get("FASTMCP_HOST", "127.0.0.1")
             port = int(os.environ.get("FASTMCP_PORT", "5008"))

@@ -342,7 +342,7 @@ class BrowserHelloMiddleware(BaseHTTPMiddleware):
 
 
 class TrailingSlashMiddleware:
-    """Serve slash variants at the configured MCP path without redirecting.
+    """Serve slash variants at the configured MCP endpoints without redirecting.
 
     Starlette's router answers slash variants with a 307 whose ``Location``
     is built from the request's ``Host`` header. Behind an ingress or gateway
@@ -352,17 +352,25 @@ class TrailingSlashMiddleware:
     support rewrites only the scheme and client address, never the host, so
     this cannot be fixed by server flags.
 
-    This middleware rewrites either slash variant of the MCP endpoint
-    to the configured path before routing, so both forms are served
+    This middleware rewrites either slash variant of each transport endpoint
+    to its canonical path before routing, so both forms are served
     directly, and turns off the router's slash redirects so other routes
     (``/health/`` and the like) return 404 instead of a redirect.
     """
 
-    def __init__(self, app: Any, mcp_path: str | None = None) -> None:
+    def __init__(
+        self, app: Any, mcp_path: str | None = None, *, sse: bool = False
+    ) -> None:
         self.app = app
-        self._mcp_path = mcp_path or fastmcp.settings.streamable_http_path
-        self._normalized_path = _normalize_path(self._mcp_path)
-        self._suffix = self._mcp_path.removeprefix(self._mcp_path.rstrip("/"))
+        settings = fastmcp.settings
+        paths: tuple[str, ...]
+        if sse:
+            # Starlette Mount requires a slash at the message root even when
+            # the configured mount path omits it. The SSE Route is exact.
+            paths = (settings.sse_path, settings.message_path.rstrip("/") + "/")
+        else:
+            paths = (mcp_path or settings.streamable_http_path,)
+        self._paths = {_normalize_path(path): path for path in paths}
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         if scope["type"] == "http":
@@ -371,15 +379,14 @@ class TrailingSlashMiddleware:
                 router.redirect_slashes = False
 
             route_path = get_route_path(scope)
-            if (
-                route_path != self._mcp_path
-                and _normalize_path(route_path) == self._normalized_path
-            ):
+            canonical = self._paths.get(_normalize_path(route_path))
+            if canonical is not None and route_path != canonical:
+                suffix = canonical.removeprefix(canonical.rstrip("/"))
                 scope = dict(scope)
-                scope["path"] = scope["path"].rstrip("/") + self._suffix
+                scope["path"] = scope["path"].rstrip("/") + suffix
                 raw_path = scope.get("raw_path")
                 if isinstance(raw_path, bytes):
-                    scope["raw_path"] = raw_path.rstrip(b"/") + self._suffix.encode()
+                    scope["raw_path"] = raw_path.rstrip(b"/") + suffix.encode()
         await self.app(scope, receive, send)
 
 
