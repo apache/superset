@@ -480,6 +480,7 @@ def _time_clause(
 ) -> Any:
     from superset.common.utils.time_range_utils import (
         get_since_until_from_time_range,
+        get_zone_from_datasource,
     )
 
     if constraints.time_range is None:
@@ -493,7 +494,8 @@ def _time_clause(
         for column in dataset.columns:
             if column.column_name == name and column.is_dttm and not column.expression:
                 since, until = get_since_until_from_time_range(
-                    time_range=constraints.time_range, datasource=dataset
+                    time_range=constraints.time_range,
+                    zone=get_zone_from_datasource(dataset),
                 )
                 clause = dataset.get_time_filter(
                     time_col=column, start_dttm=since, end_dttm=until

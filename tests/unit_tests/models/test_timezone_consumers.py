@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pytest
+from freezegun import freeze_time
 from pytest_mock import MockerFixture
 
 from superset.charts.data.tree_export import _fill_bounds
@@ -162,6 +163,18 @@ def test_a_dashboard_scope_reads_today_in_the_dataset_zone(
     )
     # Without an offset a bound is local time of the dataset.
     assert request["time_range"] == "2026-07-08T00:00:00 : 2026-07-09T00:00:00"
+
+
+def test_a_dashboard_scope_in_sql_keeps_the_server_clock_with_the_flag_off(
+    dataset_timezone_flag: Any,
+) -> None:
+    dataset_timezone_flag(False)
+    scope = DashboardConstraints((), TODAY, "ts")
+    with freeze_time(NOW):
+        clause = str(_time_clause([_table()], Table("events"), scope))
+    # The server's 9 July, although it is still 8 July in New York.
+    assert "2026-07-09 04:00" in clause
+    assert "2026-07-10 04:00" in clause
 
 
 @pytest.mark.parametrize("interval", [False, True])
