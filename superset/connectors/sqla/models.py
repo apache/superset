@@ -3052,12 +3052,9 @@ class SqlaTable(
             col.column_name: col for col in old_columns
         }
         new_columns = _without_shadowed_nested_fields(new_columns, old_columns_by_name)
+        new_column_names = {col["column_name"] for col in new_columns}
         results = MetadataResult(
-            removed=[
-                col
-                for col in old_columns_by_name
-                if col not in {col["column_name"] for col in new_columns}
-            ]
+            removed=[col for col in old_columns_by_name if col not in new_column_names]
         )
 
         # clear old columns before adding modified columns back
