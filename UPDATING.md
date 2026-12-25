@@ -245,7 +245,9 @@ assists people when migrating to a new version.
   fails to read the table's metadata it is still 422. Both say the dataset was
   saved but its columns were not refreshed, carry `"saved": true`, and send
   the saved version's `ETag`, which a client can use as `If-Match` on its next
-  save. Connection failures keep their previous status.
+  save. Any other refresh failure, such as a connection failure, keeps its
+  previous status and message, and its response also carries `"saved": true`
+  and that `ETag`.
 - Strict table-name matching (SQL Lab, alert/report SQL, MCP `execute_sql` and
   the Superset meta database) now considers only physical datasets. A role
   whose only grant on a table is `datasource_access` on a virtual (SQL-backed)

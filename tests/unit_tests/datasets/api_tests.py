@@ -2234,11 +2234,69 @@ def test_put_override_columns_connection_failure_is_not_422(
 ) -> None:
     """
     An outage during the refresh is not reported as the caller's SQL: it keeps
-    the status it had before (the app's error handler, not a 422).
+    the status and message the app's error handler gives it. The update is
+    committed all the same, so the response says so and carries its ETag, and
+    a retry with that ETag is accepted.
     """
     missing = tmp_path / "missing_dir" / "db.sqlite"
     dataset = _committed_virtual_dataset(
         mocker, "SELECT 1 AS a", sqlalchemy_uri=f"sqlite:///{missing}"
+    )
+
+    def info(version_uuid: str) -> EntityVersionInfo:
+        return EntityVersionInfo(
+            version=0,
+            transaction_id=1,
+            version_uuid=version_uuid,
+            entity_uuid=dataset.uuid,
+        )
+
+    with patch(
+        "superset.datasets.api.current_entity_version_info",
+        side_effect=[info("opened"), info("saved")],
+    ):
+        response = client.put(
+            f"/api/v1/dataset/{dataset.id}?override_columns=true",
+            json={"description": "edited"},
+            headers={"If-Match": '"opened"'},
+        )
+
+    assert response.status_code == 400
+    assert "unable to open database file" in response.json["errors"][0]["message"]
+    assert response.json["saved"] is True
+    assert response.headers["ETag"] == '"saved"'
+    db.session.expire(dataset)
+    assert dataset.description == "edited"
+
+    with patch(
+        "superset.datasets.api.current_entity_version_info",
+        side_effect=[info("saved"), info("saved again")],
+    ):
+        retry = client.put(
+            f"/api/v1/dataset/{dataset.id}",
+            json={"description": "edited again"},
+            headers={"If-Match": response.headers["ETag"]},
+        )
+
+    assert retry.status_code == 200
+
+
+def test_put_override_columns_refresh_forbidden_says_saved(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """
+    A refresh error the PUT turns into its own response (an update that removes
+    the caller as an editor makes the refresh a 403) says the edit was saved.
+    """
+    from superset.commands.dataset.exceptions import DatasetForbiddenError
+
+    dataset = _committed_virtual_dataset(mocker, "SELECT 1 AS a")
+    mocker.patch(
+        "superset.datasets.api.RefreshDatasetCommand.run",
+        side_effect=DatasetForbiddenError(),
     )
 
     response = client.put(
@@ -2246,9 +2304,47 @@ def test_put_override_columns_connection_failure_is_not_422(
         json={"description": "edited"},
     )
 
-    assert response.status_code != 422
-    assert response.status_code >= 400
-    assert "saved" not in (response.json or {})
+    assert response.status_code == 403
+    assert response.json["saved"] is True
+
+
+def test_put_failed_update_does_not_say_saved(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """An update that fails before it commits never claims to be saved."""
+    from superset.commands.dataset.exceptions import DatasetUpdateFailedError
+
+    dataset = _committed_virtual_dataset(mocker, "SELECT 1 AS a")
+    mocker.patch(
+        "superset.datasets.api.UpdateDatasetCommand.run",
+        side_effect=DatasetUpdateFailedError(),
+    )
+
+    response = client.put(
+        f"/api/v1/dataset/{dataset.id}?override_columns=true",
+        json={"description": "edited"},
+    )
+
+    assert response.status_code == 422
+    assert "saved" not in response.json
+    assert "ETag" not in response.headers
+
+
+def test_mark_update_saved_leaves_a_non_json_body_alone(app_context: None) -> None:
+    """An HTML error page only gets the ETag header."""
+    from flask import Response
+
+    from superset.datasets.api import _mark_update_saved
+
+    response = _mark_update_saved(
+        Response("<html></html>", status=500, mimetype="text/html"), "saved"
+    )
+
+    assert response.get_data(as_text=True) == "<html></html>"
+    assert response.headers["ETag"] == '"saved"'
 
 
 def test_put_override_columns_refresh_failed_error_says_saved(

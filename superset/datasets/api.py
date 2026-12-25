@@ -24,7 +24,7 @@ from io import BytesIO
 from typing import Any, Callable, ClassVar, TYPE_CHECKING
 from zipfile import is_zipfile, ZipFile
 
-from flask import current_app as app, request, Response
+from flask import after_this_request, current_app as app, request, Response
 from flask_appbuilder import permission_name
 from flask_appbuilder.api import expose, protect, rison as parse_rison, safe
 from flask_appbuilder.api.schemas import get_item_schema
@@ -148,6 +148,7 @@ from superset.time_range_limits.schemas import (
     TimeRangeLimitsDatasetLimitsSchema,
 )
 from superset.time_range_limits.telemetry import limit_scope
+from superset.utils import json
 from superset.utils.core import (
     FilterOperator,
     get_user_id,
@@ -325,6 +326,16 @@ _REFRESH_SQL_ERRORS = (
     SupersetDBAPIProgrammingError,
     SupersetParseError,
 )
+
+
+def _mark_update_saved(response: Response, version_uuid: str | None) -> Response:
+    """
+    Say on an error response that the update before the failed refresh was
+    saved: ``saved: true`` in a JSON body, and the saved version's ``ETag``.
+    """
+    if response.is_json:
+        response.set_data(json.dumps({**response.get_json(), "saved": True}))
+    return set_version_etag(response, version_uuid)
 
 
 def _refreshed_database(command: RefreshDatasetCommand) -> Database | None:
@@ -974,7 +985,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         after the update committed: the edit is saved either way, so the
         message says so. A failure ``/refresh`` reports as 422 gets that
         treatment here; anything else (a connection failure, say) is raised
-        unchanged, as it would be without the update in front of it.
+        unchanged, and the caller marks its response as saved.
         """
         command = RefreshDatasetCommand(pk)
         try:
@@ -1245,7 +1256,17 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             )
             etag_version_uuid = concurrency_token_from(new_info)
             if override_columns:
-                if (refresh_error := self._refresh_after_update(pk)) is not None:
+                try:
+                    refresh_error = self._refresh_after_update(pk)
+                except Exception:
+                    # Whichever handler answers this error keeps its status and
+                    # message, but the update is committed: the response has to
+                    # say so and carry the saved version's ETag too.
+                    after_this_request(
+                        lambda response: _mark_update_saved(response, etag_version_uuid)
+                    )
+                    raise
+                if refresh_error is not None:
                     # The update is committed and the refresh rolled back, so
                     # the live version is the update's: hand its ETag back, or
                     # the editor's next save is refused as a stale tab.
