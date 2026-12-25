@@ -2231,19 +2231,24 @@ unless every error is `NoData` (the chart's query ran and matched no rows).
 
 ### Result evidence in the other data tools
 
-`get_table`, `get_chart_data`, `get_chart_preview` and `get_dashboard_data`
-report evidence the same way `query_dataset` does:
-
-- `truncated`, `row_limit` and `total_rows` follow the rules above. Chart
+- `get_table` and `get_chart_data` report `truncated`, `row_limit` and
+  `total_rows`. As with `query_dataset`, a null `truncated` means the tool
+  could not determine whether more rows matched. Chart
   queries take the probe row only when their post-processing cannot be changed
   by it (no pivot, aggregation, sorting, ranking, contribution or time
   comparison); otherwise a result that fills its limit reports `truncated:
   null`. Multi-query charts report `truncated` per query in `query_results` and
   overall at the top level. The extra row changes the cache key, so reading a
   chart after rendering its dashboard can trigger a fresh warehouse query.
-  `execute_sql` probes past an explicit `limit` and
+- `get_dashboard_data` reports `fetch_row_limit` and `sample_rows_limit` per
+  chart. Its `truncated` flag is also true when input coverage is unverified.
+- `get_chart_preview` does not report `truncated`, `row_limit` or `total_rows`.
+  Use `get_chart_data` to check whether a chart result is complete.
+- `execute_sql` probes past an explicit `limit` and
   reports `truncated` for the last statement and at the top level.
-- `filter_status` lists each requested filter (for charts, each
+- `get_table`, `get_chart_data`, `get_dashboard_data` and the `ascii`, `table`
+  and `vega_lite` formats of `get_chart_preview` report `filter_status`.
+  It lists each requested filter (for charts, each
   `extra_form_data` filter; an extra `time_range` is reported as
   `__time_range`) as `applied`, `rejected` or `unresolved` from the engine
   payload, never from the request. A chart is only as filtered as its worst

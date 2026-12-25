@@ -25,11 +25,11 @@ assists people when migrating to a new version.
 ## Next
 
 - MCP data tools report what the query engine did, as `query_dataset` already
-  does. `get_table`, `get_chart_data` and `execute_sql` ask for one row past the
-  limit and report `truncated` (`true`, `false`, or `null` when a server row
-  cap leaves no room to check), the effective `row_limit`, and `total_rows`
-  only when known: `total_rows` is no longer the engine row count, which counts
-  rows already cut at the limit. `get_chart_data` `row_count` now counts the
+  does. `get_table`, `get_chart_data` and `execute_sql` report the effective
+  `row_limit` and `truncated` (`true`, `false`, or `null` when the tool cannot
+  check for more rows). `get_table` and `get_chart_data` report `total_rows`
+  only when known, rather than using a potentially capped engine row count.
+  `get_chart_data` `row_count` now counts the
   rows it returns. `execute_sql` runs an explicit `limit` as `limit + 1` (the
   extra row is never returned), so query history shows that limit. A probed
   chart or table query is cached under its own key (limit + 1), so MCP reads no
