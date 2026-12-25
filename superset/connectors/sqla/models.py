@@ -138,6 +138,7 @@ from superset.models.helpers import (
     grouped_literal_column,
     ImportExportMixin,
     QueryResult,
+    resolve_python_date_format,
     SoftDeleteMixin,
     SQLA_QUERY_KEYS,
     validate_adhoc_subquery,
@@ -1801,6 +1802,9 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
                 self.type,
                 offset_hours,
                 db_extra=self.db_extra,
+                python_date_format=resolve_python_date_format(
+                    self.column_name, pdf, self.db_extra
+                ),
             )
             if effective_offset_hours:
                 # Text is parsed before the shift; the grain then truncates the
@@ -2947,6 +2951,11 @@ class SqlaTable(
                     native_type,
                     offset_hours,
                     db_extra=self.db_extra,
+                    python_date_format=resolve_python_date_format(
+                        col_in_metadata.column_name, pdf, self.db_extra
+                    )
+                    if col_in_metadata
+                    else None,
                 )
                 sqla_column = self._shift_temporal_column_if_needed(
                     sqla_column,

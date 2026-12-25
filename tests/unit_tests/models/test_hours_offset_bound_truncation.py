@@ -46,12 +46,18 @@ from sqlalchemy.pool import StaticPool
 from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.db_engine_specs.base import BaseEngineSpec
+from superset.db_engine_specs.cockroachdb import CockroachDbEngineSpec
 from superset.db_engine_specs.postgres import PostgresEngineSpec
 from superset.db_engine_specs.sqlite import SqliteEngineSpec
 from superset.models.core import Database
-from superset.models.helpers import ExploreMixin
+from superset.models.helpers import (
+    _SqlTimeColumn,
+    ExploreMixin,
+    get_effective_hours_offset,
+)
 from superset.superset_typing import AdhocColumn, FilterValues, QueryObjectDict
-from superset.utils.core import GenericDataType
+from superset.utils import json
+from superset.utils.core import DateColumn, GenericDataType
 
 # ---------------------------------------------------------------------------
 # Defect 1 -- DATE-column filter bound literal truncated to day precision
@@ -633,7 +639,11 @@ def test_temporal_column_shift_expression_compiles_for_supported_guard_dialects(
 
 
 def _pg_grained_axis_sql(
-    dataset: SqlaTable, adhoc: bool, mocker: MockerFixture, app: Flask
+    dataset: SqlaTable,
+    adhoc: bool,
+    mocker: MockerFixture,
+    app: Flask,
+    time_range: tuple[datetime, datetime] | None = None,
 ) -> str:
     """Compile a daily-grain axis query on ``loan_date``, physical or adhoc."""
     mocker.patch(
@@ -645,9 +655,9 @@ def _pg_grained_axis_sql(
         return_value=False,
     )
     query_obj: QueryObjectDict = {
-        "granularity": None if adhoc else "loan_date",
-        "from_dttm": None,
-        "to_dttm": None,
+        "granularity": None if adhoc and not time_range else "loan_date",
+        "from_dttm": time_range[0] if time_range else None,
+        "to_dttm": time_range[1] if time_range else None,
         "is_timeseries": not adhoc,
         "filter": [],
         "metrics": [
@@ -672,19 +682,24 @@ def _pg_grained_axis_sql(
 
 @pytest.mark.parametrize("adhoc", [False, True])
 @pytest.mark.parametrize(
-    ("python_date_format", "parsed"),
+    ("python_date_format", "parsed", "offset", "shift"),
     [
         (
             "%d/%m/%Y",
             "(TO_TIMESTAMP('+00 ' || (loan_date), 'TZH DD/MM/YYYY') "
             "AT TIME ZONE 'UTC')",
+            25,
+            24,
         ),
-        ("%Y-%m-%d", "CAST(loan_date AS TIMESTAMP)"),
+        ("%Y-%m-%d", "CAST(loan_date AS TIMESTAMP)", 25, 24),
+        ("%Y-%m-%d %H:%M:%S", "CAST(loan_date AS TIMESTAMP)", 1, 1),
     ],
 )
 def test_postgres_string_axis_offset_is_applied_after_parsing(
     python_date_format: str,
     parsed: str,
+    offset: int,
+    shift: int,
     adhoc: bool,
     mocker: MockerFixture,
     app: Flask,
@@ -692,15 +707,168 @@ def test_postgres_string_axis_offset_is_applied_after_parsing(
     """A text date column is parsed first, then shifted, then truncated.
 
     PostgreSQL has no ``character varying + interval`` operator, so a shift
-    applied to the text itself fails the whole query.
+    applied to the text itself fails the whole query. Date-only text moves by
+    whole days, as a ``DATE`` column does.
     """
-    dataset = _pg_dataset(1, "VARCHAR(10)")
+    dataset = _pg_dataset(offset, "VARCHAR(19)")
     dataset.columns[0].python_date_format = python_date_format
 
     sql = _pg_grained_axis_sql(dataset, adhoc, mocker, app)
 
-    assert f"DATE_TRUNC('day', {parsed} + INTERVAL '1' HOUR)" in sql, sql
+    assert f"DATE_TRUNC('day', {parsed} + INTERVAL '{shift}' HOUR)" in sql, sql
     assert "loan_date + INTERVAL" not in sql, sql
+
+
+@pytest.mark.parametrize("adhoc", [False, True])
+@pytest.mark.parametrize(
+    ("python_date_format", "column_type", "from_db_extra"),
+    [
+        ("%d/%m/%Y", "VARCHAR(10)", False),
+        ("%Y-%m-%d", "VARCHAR(10)", False),
+        ("%Y-%m-%d", "VARCHAR(10)", True),
+        (None, "DATE", False),
+    ],
+)
+@pytest.mark.parametrize(
+    ("offset", "days", "start", "end"),
+    [
+        (1, 0, datetime(2026, 8, 1), datetime(2026, 9, 1)),
+        (-1, 0, datetime(2026, 8, 1), datetime(2026, 9, 1)),
+        (25, 1, datetime(2026, 7, 31), datetime(2026, 8, 31)),
+        (-25, -1, datetime(2026, 8, 2), datetime(2026, 9, 2)),
+    ],
+)
+def test_postgres_date_only_text_axis_and_range_move_by_the_same_whole_days(
+    offset: int,
+    days: int,
+    start: datetime,
+    end: datetime,
+    python_date_format: str | None,
+    column_type: str,
+    from_db_extra: bool,
+    adhoc: bool,
+    mocker: MockerFixture,
+    app: Flask,
+) -> None:
+    """With a time range, date-only text picks and buckets the days ``DATE`` does.
+
+    An axis moved by the full offset while its bounds are cut to the day would
+    chart the day before the range and drop the range's last day.
+    """
+    dataset = _pg_dataset(offset, column_type)
+    if from_db_extra:
+        dataset.database.extra = json.dumps(
+            {"python_date_format_by_column_name": {"loan_date": python_date_format}}
+        )
+    else:
+        dataset.columns[0].python_date_format = python_date_format
+
+    sql = _pg_grained_axis_sql(
+        dataset, adhoc, mocker, app, (datetime(2026, 8, 1), datetime(2026, 9, 1))
+    )
+
+    if days:
+        assert f"+ INTERVAL '{days * 24}' HOUR" in sql, sql
+    else:
+        assert "INTERVAL" not in sql, sql
+    if python_date_format == "%d/%m/%Y":
+        bounds = [f"CAST('{day:%Y-%m-%d} 00:00:00.000000'" for day in (start, end)]
+    elif python_date_format:
+        bounds = [f"'{day:%Y-%m-%d}'" for day in (start, end)]
+    else:
+        bounds = [f"TO_DATE('{day:%Y-%m-%d}'" for day in (start, end)]
+    assert f">= {bounds[0]}" in sql, sql
+    assert f"< {bounds[1]}" in sql, sql
+
+
+@pytest.mark.parametrize(
+    ("engine_spec", "column_type", "python_date_format", "expected"),
+    [
+        (PostgresEngineSpec, "VARCHAR(10)", "%Y-%m-%d", 0),
+        (PostgresEngineSpec, "VARCHAR(7)", "%Y-%m", 0),
+        (PostgresEngineSpec, "VARCHAR(10)", "%d/%m/%Y", 0),
+        (PostgresEngineSpec, "VARCHAR(19)", "%Y-%m-%d %H:%M:%S", 1),
+        (PostgresEngineSpec, "VARCHAR(10)", "epoch_s", 1),
+        (PostgresEngineSpec, "VARCHAR(10)", None, 1),
+        (PostgresEngineSpec, "VARCHAR(10)", "", 1),
+        (PostgresEngineSpec, "TIMESTAMP", "%Y-%m-%d", 1),
+        (PostgresEngineSpec, "INTEGER", "%Y%m%d", 1),
+        (PostgresEngineSpec, None, "%Y-%m-%d", 1),
+        # These write text bounds with their time of day.
+        (CockroachDbEngineSpec, "VARCHAR(10)", "%Y-%m-%d", 1),
+        (SqliteEngineSpec, "VARCHAR(10)", "%Y-%m-%d", 1),
+    ],
+)
+def test_only_date_only_text_with_day_bounds_drops_a_subday_offset(
+    engine_spec: type[BaseEngineSpec],
+    column_type: str | None,
+    python_date_format: str | None,
+    expected: int,
+) -> None:
+    """Other text, and text compared with exact bounds, keeps the full offset."""
+    for sign in (1, -1):
+        assert (
+            get_effective_hours_offset(
+                engine_spec,
+                column_type,
+                sign,
+                python_date_format=python_date_format,
+            )
+            == sign * expected
+        )
+
+
+@pytest.mark.parametrize(
+    ("column_type", "expected"),
+    [("VARCHAR(10)", "172800 seconds ago"), ("TIMESTAMP", "86400 seconds ago")],
+)
+def test_inherited_period_is_aligned_with_the_offset_the_axis_used(
+    column_type: str, expected: str
+) -> None:
+    """The comparison is aligned on the buckets the SQL axis returned: Jul 30 to
+    Aug 1 for date-only text, Jul 31 to Aug 1 where the hour counts."""
+    dataset = _pg_dataset(1, column_type)
+    dataset.columns[0].python_date_format = "%Y-%m-%d"
+    query = QueryObject(
+        datasource=dataset, granularity="loan_date", columns=["__timestamp"]
+    )
+
+    assert (
+        dataset._inherit_alignment_offset(
+            datetime(2026, 8, 1),
+            datetime(2026, 7, 30, 23, 30),
+            "P1D",
+            _SqlTimeColumn(
+                values=pd.DatetimeIndex([]),
+                index=pd.RangeIndex(0),
+                display=DateColumn(col_label="__timestamp"),
+                shifted_in_sql=True,
+            ),
+            query,
+        )
+        == expected
+    )
+
+
+def test_sqlite_date_only_text_range_still_selects_the_requested_days(
+    mocker: MockerFixture,
+) -> None:
+    """SQLite compares text with a bound that keeps its time of day.
+
+    ``'2026-07-01' < '2026-07-01 00:00:00'`` as text, so dropping the offset from
+    these bounds would lose the first day of the range and add one after it.
+    """
+    table, _engine = _sqlite_dataset(
+        mocker, 1, "VARCHAR(10)", ["2026-06-30", "2026-07-01", "2026-09-30"]
+    )
+    table.columns[0].python_date_format = "%Y-%m-%d"
+
+    result = table.get_query_result(_physical_axis_query(table, "P1D"))
+
+    assert sorted(result.df["__timestamp"]) == [
+        pd.Timestamp("2026-07-01"),
+        pd.Timestamp("2026-09-30"),
+    ]
 
 
 @pytest.mark.parametrize("adhoc", [False, True])

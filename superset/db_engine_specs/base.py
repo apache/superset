@@ -1781,7 +1781,9 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         `get_timestamp_expr` converts such a column inside the time grain
         expression, so a shift applied to the column itself would land on the
         text. Engines that convert there override this to convert first; the
-        column is returned unchanged where the shift accepts it as is.
+        column is returned unchanged where the shift accepts it as is. Epoch
+        columns aren't handled here: they come back unchanged on every engine,
+        including those that can't add an interval to a number.
         """
         return col
 
