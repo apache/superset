@@ -1234,3 +1234,75 @@ def test_polish_explore_xlsx_falls_back_when_openpyxl_fails(
         },
     )
     assert polished is raw
+
+
+TABLE_VIZ_TYPES = ["table", "ag-grid-table"]
+
+
+@pytest.mark.parametrize("viz_type", TABLE_VIZ_TYPES)
+def test_write_explore_xlsx_table_display_styles(viz_type: str) -> None:
+    """Both table charts export column number formats and alignment."""
+    frame = pd.DataFrame({"sales": [1234.5, 10.0], "region": ["west", "east"]})
+    payload = write_explore_xlsx(
+        frame,
+        {
+            "viz_type": viz_type,
+            "show_cell_bars": False,
+            "conditional_formatting": [],
+            "column_config": {
+                "sales": {"d3NumberFormat": ",.1f", "horizontalAlign": "center"}
+            },
+        },
+        include_index=False,
+        number_format=None,
+        export_kwargs={"index": False},
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    assert sheet["A2"].number_format == "#,##0.0"
+    assert sheet["A2"].alignment.horizontal == "center"
+
+
+@pytest.mark.parametrize("viz_type", TABLE_VIZ_TYPES)
+def test_write_explore_xlsx_table_default_cell_bars(viz_type: str) -> None:
+    """Omitted show_cell_bars / color_pn keep the table defaults (on)."""
+    frame = pd.DataFrame({"sales": [10, 20], "region": ["west", "east"]})
+    payload = write_explore_xlsx(
+        frame,
+        {"viz_type": viz_type, "conditional_formatting": []},
+        include_index=False,
+        number_format=None,
+        export_kwargs={"index": False},
+    )
+    bars = [
+        (rng, rule)
+        for rng, rule in _cf_rules(load_workbook(io.BytesIO(payload)).active)
+        if rule.type == "dataBar"
+    ]
+    assert [rng for rng, _ in bars] == ["A2:A3"]
+    assert str(bars[0][1].dataBar.color.rgb).endswith(
+        excel_conditional._DATA_BAR_POSITIVE  # noqa: SLF001
+    )
+
+
+@pytest.mark.parametrize("viz_type", TABLE_VIZ_TYPES)
+def test_polish_explore_xlsx_table_rules_and_default_bars(viz_type: str) -> None:
+    """The openpyxl pass applies rules and default bars for both table charts."""
+    df = pd.DataFrame({"sales": [10, 50, 5], "region": ["west", "east", "north"]})
+    polished = polish_explore_xlsx(
+        df_to_excel(df, index=False),
+        df,
+        {
+            "viz_type": viz_type,
+            "conditional_formatting": [
+                {
+                    "column": "region",
+                    "operator": "==",
+                    "targetValue": "west",
+                    "colorScheme": "#FF0000",
+                }
+            ],
+        },
+    )
+    rules = _cf_rules(load_workbook(io.BytesIO(polished)).active)
+    assert [rng for rng, rule in rules if rule.type == "dataBar"] == ["A2:A4"]
+    assert any(rng == "B2:B4" for rng, rule in rules if rule.type != "dataBar")

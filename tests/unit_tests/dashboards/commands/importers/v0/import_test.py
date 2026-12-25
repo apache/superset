@@ -416,3 +416,37 @@ def test_legacy_import_cli_over_an_existing_dashboard_prints_the_consent_hint(
     assert "90 days" in output
     assert "Run the command again with --adjust-time-ranges." in output
     assert db.session.query(Dashboard).one().json_metadata == stored
+
+
+def test_legacy_import_accepts_null_filter_targets(session: Session) -> None:
+    """A native filter with ``"targets": null`` imports like one with none.
+
+    ``legacy-export-dashboards`` writes such filters as they are stored.
+    """
+    Dashboard.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    metadata = {
+        "remote_id": 1234,
+        "native_filter_configuration": [{"id": "NATIVE_FILTER-1", "targets": None}],
+    }
+    content = json.dumps(
+        {
+            "datasources": [],
+            "dashboards": [
+                {
+                    "__Dashboard__": {
+                        "id": 1234,
+                        "dashboard_title": "Null targets",
+                        "json_metadata": json.dumps(metadata),
+                        "position_json": "{}",
+                    }
+                }
+            ],
+        }
+    )
+
+    v0.import_dashboards(content)
+
+    dashboard = db.session.query(Dashboard).one()
+    assert dashboard.dashboard_title == "Null targets"
+    (native_filter,) = dashboard.params_dict["native_filter_configuration"]
+    assert native_filter["targets"] is None

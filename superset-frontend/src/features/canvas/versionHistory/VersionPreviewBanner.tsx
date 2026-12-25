@@ -67,6 +67,8 @@ export default function VersionPreviewBanner({
     } catch (response) {
       const error = await getClientErrorObject(response);
       addDangerToast(error.message || error.error || t('Something went wrong'));
+      // Stale: the history has reloaded, so the user picks again from it.
+      if (error.status === 412) setConfirming(false);
     } finally {
       setRestoring(false);
     }
