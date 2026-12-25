@@ -48,6 +48,21 @@ test('formats with en-US when the locale resolves to null', () => {
   ).toBe('1,234.5');
 });
 
+test('formats with en-US when the locale resolves to an empty string', () => {
+  expect(
+    renderTemplate('{{formatNumber value locale}}', {
+      value: 1234.5,
+      locale: '',
+    }),
+  ).toBe('1,234.5');
+});
+
+test('accepts a locale written with an underscore', () => {
+  expect(
+    renderTemplate("{{formatNumber value 'de_DE'}}", { value: 1234567.891 }),
+  ).toBe('1.234.567,891');
+});
+
 test('formats with the locale the template passes', () => {
   expect(
     renderTemplate("{{formatNumber value 'de-DE'}}", { value: 1234567.891 }),

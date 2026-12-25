@@ -127,7 +127,12 @@ Handlebars.registerHelper(
     }
     // Handlebars always passes its options object as the final argument, so a
     // default parameter value would never apply when the locale is omitted.
-    return number.toLocaleString(typeof locale === 'string' ? locale : 'en-US');
+    // `toLocaleString` throws on an empty locale and on underscores (`de_DE`).
+    const resolvedLocale =
+      typeof locale === 'string' && locale
+        ? locale.replace(/_/g, '-')
+        : 'en-US';
+    return number.toLocaleString(resolvedLocale);
   },
 );
 
