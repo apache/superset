@@ -5430,7 +5430,18 @@ def _traverse_statement_scopes(statement: exp.Expression) -> list[Scope]:
         queries it left out
     """
     scopes = traverse_scope(statement)
-    if not isinstance(statement, (exp.Query, exp.DDL, exp.DML, exp.Values)):
+    if not isinstance(
+        statement,
+        (
+            exp.Query,
+            exp.DDL,
+            exp.DML,
+            exp.Values,
+            exp.IfBlock,
+            exp.WhileBlock,
+            exp.Block,
+        ),
+    ):
         return scopes
 
     traversed = {id(scope.expression): scope for scope in scopes}

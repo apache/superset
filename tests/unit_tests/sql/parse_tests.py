@@ -12810,6 +12810,25 @@ def test_has_opaque_scripting_body(engine: str, sql: str, expected: bool) -> Non
 
 
 @pytest.mark.parametrize(
+    "sql",
+    [
+        "IF 1 = 1 SELECT a FROM some_t",
+        "IF 1 = 1 SELECT a FROM some_t ELSE SELECT a FROM other_t",
+        "IF 1 = 1 BEGIN SELECT a FROM some_t END",
+        "WHILE 1 = 1 SELECT a FROM some_t",
+    ],
+)
+def test_extract_tables_inside_tsql_control_flow(sql: str) -> None:
+    """
+    A ``SELECT`` inside a T-SQL ``IF``/``WHILE``/``BEGIN...END`` block parses into
+    a structured ``exp.IfBlock``/``exp.WhileBlock``/``exp.Block`` whose inner
+    queries build no scope of their own. Table extraction must still return the
+    tables those queries read, the same as it does for the bare ``SELECT``.
+    """
+    assert Table("some_t") in extract_tables_from_sql(sql, "mssql")
+
+
+@pytest.mark.parametrize(
     "sql, expected",
     [
         (
