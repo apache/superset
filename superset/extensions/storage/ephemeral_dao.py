@@ -19,13 +19,14 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import itertools
 import logging
 import math
 import pickle
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from typing import Any
 
 import backoff
@@ -141,6 +142,11 @@ def _validate_value_size(encoded: bytes) -> None:
 #: TTL for the lock that serializes writes to one shared key (see
 #: `_shared_key_lock`); the guarded section is a cache read and a write.
 SHARED_LOCK_TTL_SECONDS = 5
+
+#: How often a write or delete is tried while a storage lock is busy. The waits
+#: in between are at most 0.1s, 0.2s, ... 6.4s (full jitter), so a call can wait
+#: up to about 12.7s before the lock error reaches the caller (a 503 over REST).
+LOCK_MAX_TRIES = 8
 
 
 @contextmanager
@@ -376,7 +382,9 @@ def _record_rest_write(
 
 
 @contextmanager
-def _freeing_rest_key(extension_id: str, key: str) -> Iterator[Callable[[], Any]]:
+def _freeing_rest_key(
+    extension_id: str, key: str, lock_required: bool = True
+) -> Iterator[Callable[[], Any]]:
     """Hold the index lock around a write that frees a key's slot, and yield
     the function that frees it.
 
@@ -387,11 +395,27 @@ def _freeing_rest_key(extension_id: str, key: str) -> Iterator[Callable[[], Any]
 
     Reads the limit unchecked: backend writes aren't limited, so an invalid
     value doesn't stop them, and REST requests have checked it by now.
+
+    :param lock_required: False to run the block even if the index lock is
+        busy. The function then frees nothing: the slot stays counted until
+        its TTL runs out, which is logged.
     """
     if _configured_rest_shared_keys() is None:
         yield lambda: _clear_rest_index(extension_id)
         return
-    with _rest_shared_index(extension_id) as index:
+    with ExitStack() as stack:
+        index: dict[str, float] = {}
+        try:
+            index = stack.enter_context(_rest_shared_index(extension_id))
+        except AcquireDistributedLockFailedException:
+            if lock_required:
+                raise
+            _warn_limit(
+                extension_id,
+                "The shared key index lock of extension %s stayed busy, so a key "
+                "the backend overwrote counts against MAX_REST_SHARED_KEYS until "
+                "its TTL runs out",
+            )
         yield lambda: index.pop(_index_entry(key), None)
 
 
@@ -449,11 +473,14 @@ class ExtensionEphemeralDAO:
     Freeing a slot takes the extension-wide index lock, so a backend `set`
     of a REST-created key, or a backend `delete` of a REST-created or missing
     one, can, like a REST write, wait out the backoff (about 12.7s) under
-    contention and raise `AcquireDistributedLockFailedException`. A `set` takes
-    that lock before it writes, so one that raises has written nothing. A
-    `delete` takes it after deleting, so one that raises has deleted the
-    value; deleting again frees the slot. If the cache reports that the write
-    or delete failed, the slot stays counted.
+    contention. The count is best-effort, so it never stops a backend `set`:
+    if the index lock is still busy on the last try, the value is written
+    anyway and the slot stays counted until its TTL runs out. A `set` that
+    can't get the key's own lock (see `_shared_key_lock`) raises
+    `AcquireDistributedLockFailedException` with nothing written. A `delete`
+    raises it for either lock; it takes the index lock after deleting, so if
+    that one is busy the value is gone, and deleting again frees the slot. If
+    the cache reports that the write or delete failed, the slot stays counted.
 
     A backend `set` or `delete` of a shared entry the cache can't decode logs
     it and treats the entry as missing, so the backend can always replace or
@@ -501,16 +528,6 @@ class ExtensionEphemeralDAO:
         return get_codec(codec).decode(value)
 
     @staticmethod
-    # Under lock contention this retries up to seven times, waiting at most
-    # 0.1s, 0.2s, ... 6.4s (full jitter), so a request can wait up to about
-    # 12.7s before the lock error reaches the caller (a 503 over REST).
-    @backoff.on_exception(
-        backoff.expo,
-        AcquireDistributedLockFailedException,
-        factor=0.1,
-        base=2,
-        max_tries=8,
-    )
     def set(
         extension_id: str,
         key: str,
@@ -543,6 +560,49 @@ class ExtensionEphemeralDAO:
             existing keys are never refused.
         :raises ExtensionEphemeralKeyLimitInvalid: if a REST shared write
             finds MAX_REST_SHARED_KEYS misconfigured; nothing is written.
+        :raises AcquireDistributedLockFailedException: if a storage lock the
+            write needs is still busy on the last try; nothing is written.
+        """
+        tries = itertools.count(1)
+
+        @backoff.on_exception(
+            backoff.expo,
+            AcquireDistributedLockFailedException,
+            factor=0.1,
+            base=2,
+            max_tries=LOCK_MAX_TRIES,
+        )
+        def try_set() -> None:
+            ExtensionEphemeralDAO._try_set(
+                extension_id,
+                key,
+                value,
+                ttl,
+                codec=codec,
+                shared=shared,
+                frontend_access=frontend_access,
+                from_rest=from_rest,
+                last_try=next(tries) >= LOCK_MAX_TRIES,
+            )
+
+        try_set()
+
+    @staticmethod
+    def _try_set(
+        extension_id: str,
+        key: str,
+        value: Any,
+        ttl: int | None,
+        codec: str,
+        shared: bool,
+        frontend_access: str | None,
+        from_rest: bool,
+        last_try: bool,
+    ) -> None:
+        """One try of `set`, raising if a lock it needs is busy.
+
+        :param last_try: True to write a backend value even if the index lock
+            is busy, leaving the key's slot counted.
         """
         ttl = _validate_ttl(ttl)
         encoded = get_codec(codec).encode(value)
@@ -577,7 +637,9 @@ class ExtensionEphemeralDAO:
             if from_rest or not rest_created:
                 cache.set(cache_key, envelope, timeout=ttl)
                 return
-            with _freeing_rest_key(extension_id, key) as free_slot:
+            with _freeing_rest_key(
+                extension_id, key, lock_required=not last_try
+            ) as free_slot:
                 # False means the REST-created value may still be stored.
                 if cache.set(cache_key, envelope, timeout=ttl) is not False:
                     free_slot()
@@ -588,7 +650,7 @@ class ExtensionEphemeralDAO:
         AcquireDistributedLockFailedException,
         factor=0.1,
         base=2,
-        max_tries=8,
+        max_tries=LOCK_MAX_TRIES,
     )
     def delete(
         extension_id: str,

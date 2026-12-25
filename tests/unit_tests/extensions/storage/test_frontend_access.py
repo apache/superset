@@ -1098,28 +1098,90 @@ def test_ephemeral_backend_overwrite_frees_the_slot_after_a_held_lock(
 
 
 @patch("superset.extensions.storage.utils.get_extensions")
-def test_ephemeral_backend_overwrite_writes_nothing_if_the_lock_stays_held(
+def test_ephemeral_backend_overwrite_goes_through_if_the_index_lock_stays_held(
     mock_get_ext: MagicMock, storage_app: Flask, ephemeral_shared_lock: MagicMock
 ) -> None:
-    """A backend overwrite that never gets the index lock raises with the old
-    value and its slot in place."""
+    """The count is best-effort, so its lock can't stop the backend from taking a
+    key back to `"none"`. The last try writes the value, holding the key's own
+    lock, and leaves the slot counted until its TTL."""
     mock_get_ext.return_value = _extension()
+    _set_shared_key_limit(storage_app, 1)
     assert _rest_create(storage_app, "a") == 200
+    index = _index(storage_app)
+    assert index
+    cache = ephemeral_dao.cache_manager.extension_ephemeral_state_cache
+    store = cache.set
+    held: list[str] = []
+    index_tries: list[bool] = []
+    writes: list[tuple[str, list[str]]] = []
 
     @contextmanager
     def lock(**kwargs: Any) -> Iterator[None]:
         if "key" not in kwargs:
+            index_tries.append(bool(writes))
             raise LockAlreadyHeldException("held")
-        yield
+        held.append(kwargs["key"])
+        try:
+            yield
+        finally:
+            held.remove(kwargs["key"])
+
+    def record(key: str, value: Any, timeout: int | None = None) -> Any:
+        writes.append((key, list(held)))
+        return store(key, value, timeout)
 
     ephemeral_shared_lock.side_effect = lock
     with (
         patch("backoff._sync.time.sleep"),
-        pytest.raises(AcquireDistributedLockFailedException),
+        patch.object(cache, "set", side_effect=record),
+        patch.object(ephemeral_dao.logger, "warning") as warning,
     ):
-        _backend_set_ephemeral(storage_app, "a", 2, "readwrite")
+        _backend_set_ephemeral(storage_app, "a", 2, "none")
+
+    # Every try asked for the index lock before anything was written.
+    assert index_tries == [False] * ephemeral_dao.LOCK_MAX_TRIES
+    assert writes == [(f"superset-ext:{EXTENSION_ID}:shared:a", ["a"])]
+    warning.assert_called_once()
+    assert EXTENSION_ID in warning.call_args.args
+    assert _backend_get_ephemeral(storage_app, "a") == 2
+    assert _index(storage_app) == index
+
+    ephemeral_shared_lock.side_effect = None
+    assert _rest(storage_app, "get_ephemeral", "a") == (200, {"result": None})
+    assert _rest_create(storage_app, "b") == 413
+    with patch.object(ephemeral_dao, "_now", return_value=max(index.values()) + 1):
+        assert _rest_create(storage_app, "b") == 200
+
+
+@patch("superset.extensions.storage.utils.get_extensions")
+@pytest.mark.parametrize("from_rest", [False, True])
+def test_ephemeral_overwrite_writes_nothing_if_a_lock_it_needs_stays_held(
+    mock_get_ext: MagicMock,
+    storage_app: Flask,
+    ephemeral_shared_lock: MagicMock,
+    from_rest: bool,
+) -> None:
+    """A backend overwrite needs the key's own lock, and a REST one the index
+    lock too; either raises with the old value and its slot in place."""
+    mock_get_ext.return_value = _extension()
+    assert _rest_create(storage_app, "a") == 200
+    index = _index(storage_app)
+
+    @contextmanager
+    def lock(**kwargs: Any) -> Iterator[None]:
+        if from_rest == ("key" not in kwargs):
+            raise LockAlreadyHeldException("held")
+        yield
+
+    ephemeral_shared_lock.side_effect = lock
+    with patch("backoff._sync.time.sleep"):
+        if from_rest:
+            assert _rest_create(storage_app, "a") == 503
+        else:
+            with pytest.raises(AcquireDistributedLockFailedException):
+                _backend_set_ephemeral(storage_app, "a", 2, "readwrite")
     assert _backend_get_ephemeral(storage_app, "a") == "a"
-    assert len(_index(storage_app) or {}) == 1
+    assert _index(storage_app) == index
 
 
 @patch("superset.extensions.storage.utils.get_extensions")
