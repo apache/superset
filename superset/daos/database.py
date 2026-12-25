@@ -17,10 +17,8 @@
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Iterator
 from typing import Any
-from urllib.parse import unquote
 
 import requests
 from flask import current_app as app
@@ -334,11 +332,12 @@ class DatabaseDAO(BaseDAO[Database]):
 
         :param uri: The database's SQLAlchemy URI
         :param schema: Schema the table lives in
-        :param connect_args: The database's ``engine_params.connect_args``
+        :param connect_args: The database's ``engine_params.connect_args``;
+            anything that isn't a dictionary is ignored
         """
         if not schema:
             return {}
-        if connect_args and "project_as_schema" in connect_args:
+        if isinstance(connect_args, dict) and "project_as_schema" in connect_args:
             if connect_args["project_as_schema"] is None:
                 return {}
             if connect_args["project_as_schema"]:
@@ -356,23 +355,28 @@ class DatabaseDAO(BaseDAO[Database]):
         return {"schema": schema}
 
     @staticmethod
-    def _get_odps_connect_args(database: Database) -> dict[str, Any]:
+    def _get_odps_connection(uri: str) -> tuple[str, str, str] | None:
         """
-        Return the ``connect_args`` from the database's ``engine_params``.
+        Read the access id, project and endpoint from an ODPS SQLAlchemy URI.
 
-        An ``extra`` that can't be read gives no ``connect_args``, leaving the
-        URI to settle how the schema is resolved.
+        The URI has the form
+        ``odps://<access id>:<access key>@<project>/?endpoint=<endpoint>``, and
+        ``endpoint`` can be anywhere in the query string. Returns ``None`` when
+        the URI can't be parsed or one of the three is missing.
+
+        :param uri: The database's SQLAlchemy URI
         """
         try:
-            engine_params = database.get_extra().get("engine_params")
-        except SupersetException:
-            return {}
-        connect_args = (
-            engine_params.get("connect_args")
-            if isinstance(engine_params, dict)
-            else None
-        )
-        return connect_args if isinstance(connect_args, dict) else {}
+            url = make_url_safe(uri)
+        except DatabaseInvalidError:
+            return None
+        endpoint = url.query.get("endpoint")
+        if isinstance(endpoint, (list, tuple)):
+            # a repeated parameter: the first value is used
+            endpoint = endpoint[0] if endpoint else None
+        if not (url.username and url.host and endpoint):
+            return None
+        return url.username, url.host, endpoint
 
     @classmethod
     def is_odps_partitioned_table(
@@ -398,54 +402,60 @@ class DatabaseDAO(BaseDAO[Database]):
             return False, []
         uri = database.sqlalchemy_uri
         access_key = database.password
-        pattern = re.compile(
-            r"odps://(?P<username>[^:]+):(?P<password>[^@]+)@(?P<project>[^/]+)/(?:\?"
-            r"endpoint=(?P<endpoint>[^&]+))"
-        )
         if not uri or not isinstance(uri, str):
             logger.warning(
                 "Invalid or missing sqlalchemy URI, please provide a correct URI"
             )
             return False, []
-        if match := pattern.match(unquote(uri)):
-            access_id = match.group("username")
-            project = match.group("project")
-            endpoint = match.group("endpoint")
-            # `get_table` is a synchronous network call. Bound it with a
-            # configurable connect/read timeout so an unreachable or slow ODPS
-            # endpoint can't block the worker indefinitely.
-            timeout = app.config["ODPS_PARTITION_DETECT_TIMEOUT"]
-            if odps_options is not None:
-                odps_options.connect_timeout = timeout
-                odps_options.read_timeout = timeout
-            try:
-                odps_client = ODPS(access_id, access_key, project, endpoint=endpoint)
-                table = odps_client.get_table(
-                    table_name,
-                    **cls._get_odps_schema_kwargs(
-                        uri, schema, cls._get_odps_connect_args(database)
-                    ),
-                )
-                if table.exist_partition:
-                    partition_spec = table.table_schema.partitions
-                    partition_fields = [partition.name for partition in partition_spec]
-                    return True, partition_fields
-                return False, []
-            except (BaseODPSError, requests.exceptions.RequestException) as ex:
-                # Network/auth/lookup failures against ODPS shouldn't break table
-                # preview; fall back to the non-partitioned path.
-                logger.warning(
-                    "Error fetching ODPS partition info for table %r: %s",
-                    table_name,
-                    ex,
-                )
-                return False, []
-        logger.warning(
-            "ODPS sqlalchemy_uri did not match the expected pattern; "
-            "unable to determine partition info for table %r",
-            table_name,
+        connection = cls._get_odps_connection(uri)
+        if connection is None or not access_key:
+            logger.warning(
+                "ODPS sqlalchemy_uri did not match the expected pattern or the "
+                "access key is missing; "
+                "unable to determine partition info for table %r",
+                table_name,
+            )
+            return False, []
+        access_id, project, endpoint = connection
+        try:
+            extra = database.get_extra()
+        except SupersetException:
+            extra = None
+        # an ``extra`` that can't be read, or that isn't an object down to its
+        # ``engine_params``, leaves the URI to settle how the schema is resolved
+        engine_params = extra.get("engine_params") if isinstance(extra, dict) else None
+        connect_args = (
+            engine_params.get("connect_args")
+            if isinstance(engine_params, dict)
+            else None
         )
-        return False, []
+        # `get_table` is a synchronous network call. Bound it with a
+        # configurable connect/read timeout so an unreachable or slow ODPS
+        # endpoint can't block the worker indefinitely.
+        timeout = app.config["ODPS_PARTITION_DETECT_TIMEOUT"]
+        if odps_options is not None:
+            odps_options.connect_timeout = timeout
+            odps_options.read_timeout = timeout
+        try:
+            odps_client = ODPS(access_id, access_key, project, endpoint=endpoint)
+            table = odps_client.get_table(
+                table_name,
+                **cls._get_odps_schema_kwargs(uri, schema, connect_args),
+            )
+            if table.exist_partition:
+                partition_spec = table.table_schema.partitions
+                partition_fields = [partition.name for partition in partition_spec]
+                return True, partition_fields
+            return False, []
+        except (BaseODPSError, requests.exceptions.RequestException) as ex:
+            # Network/auth/lookup failures against ODPS shouldn't break table
+            # preview; fall back to the non-partitioned path.
+            logger.warning(
+                "Error fetching ODPS partition info for table %r: %s",
+                table_name,
+                ex,
+            )
+            return False, []
 
 
 class DatabaseUserOAuth2TokensDAO(BaseDAO[DatabaseUserOAuth2Tokens]):

@@ -193,9 +193,10 @@ MCP_DISABLED_TOOLS: set[str] = set()
 # Apply the executor's read-only policy to every execute_sql tool call.
 MCP_SQL_READ_ONLY = False
 
-# Whether agents may publish canvas drafts with commit_canvas_draft. With
-# False the tool is removed and agents hand drafts to people to publish from
-# the canvas page.
+# Whether agents may publish canvases: commit_canvas_draft, and
+# convert_dashboard_to_canvas, whose canvas is published as it is created.
+# With False both tools are removed and agents hand drafts to people to
+# publish from the canvas page.
 MCP_CANVAS_AGENT_PUBLISH = True
 
 # Structured MCP tool output is opt-in because some clients and transport
@@ -479,6 +480,7 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
         "add_chart_to_existing_dashboard",
         "apply_canvas_draft_ops",
         "commit_canvas_draft",
+        "convert_dashboard_to_canvas",
         "create_canvas",
         "create_canvas_draft",
         "delete_canvas_draft",
