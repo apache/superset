@@ -163,6 +163,54 @@ def test_update_keeps_omitted_aggregate_sort(
     assert _orderby(merged) == [expected]
 
 
+@pytest.mark.parametrize(
+    "saved_viz,new_viz", [("table", "ag-grid-table"), ("ag-grid-table", "table")]
+)
+@pytest.mark.parametrize(
+    "columns,sort,default",
+    [
+        ([REGION, SALES, PROFIT], ("Avg Profit", True), [("SUM(sales)", False)]),
+        ([REGION, {"name": "sales"}], ("region", True), []),
+    ],
+)
+def test_switching_table_variant_keeps_the_sort(
+    saved_viz: str,
+    new_viz: str,
+    columns: list[dict[str, Any]],
+    sort: tuple[str, bool],
+    default: list[tuple[str, bool]],
+) -> None:
+    saved = map_table_config(
+        _config(
+            columns,
+            viz_type=saved_viz,
+            sort_by=[{"column": sort[0], "ascending": sort[1]}],
+        )
+    )
+
+    def update(**kwargs: Any) -> list[tuple[str, bool]]:
+        config = _config(columns, viz_type=new_viz, **kwargs)
+        merged = merge_form_data_for_update(saved, map_table_config(config), config)
+        assert merged["viz_type"] == new_viz
+        return _orderby(merged)
+
+    assert update() == [sort]
+    assert update(sort_by=[]) == default
+
+
+@pytest.mark.parametrize("columns", [[REGION, SALES], [REGION, {"name": "sales"}]])
+def test_rebind_does_not_carry_the_sort(columns: list[dict[str, Any]]) -> None:
+    """A saved sort names members of the old dataset."""
+    saved = map_table_config(_config(columns, sort_by=["sales"]))
+    config = _config([{"name": "other"}, PROFIT] if SALES in columns else [REGION])
+    config = config.model_copy(update={"viz_type": "ag-grid-table"})
+    merged = merge_form_data_for_update(
+        saved, map_table_config(config), config, dataset_rebind=True
+    )
+    assert "timeseries_limit_metric" not in merged
+    assert "order_by_cols" not in merged
+
+
 def test_update_drops_the_sort_with_its_metric() -> None:
     """Removing the ranking metric must not leave the table ranked by it."""
     saved = map_table_config(

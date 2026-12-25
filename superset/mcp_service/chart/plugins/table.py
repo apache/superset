@@ -46,13 +46,18 @@ from superset.mcp_service.common.error_schemas import (
 from superset.utils.core import as_list
 
 
-def _retain_aggregate_sort(existing: dict[str, Any], merged: dict[str, Any]) -> None:
-    """Carry a saved sort metric over unless the update removed that metric.
+def _retain_sort(existing: dict[str, Any], merged: dict[str, Any]) -> None:
+    """Carry a saved sort over to an update that keeps the table's query mode.
 
-    A metric the saved table ranked by without displaying it was never part of
-    the replaced columns, so it is kept.
+    A sort metric is dropped when the update removed it from the table. A metric
+    the saved table ranked by without displaying it was never part of the
+    replaced columns, so it is kept.
     """
-    if is_raw_query_mode(existing):
+    if is_raw_query_mode(existing) != is_raw_query_mode(merged):
+        return
+    if is_raw_query_mode(merged):
+        if existing.get("order_by_cols"):
+            merged["order_by_cols"] = existing["order_by_cols"]
         return
     saved = next(iter(as_list(existing.get("timeseries_limit_metric") or [])), None)
     if saved is None:
@@ -60,9 +65,12 @@ def _retain_aggregate_sort(existing: dict[str, Any], merged: dict[str, Any]) -> 
     label = _metric_label(saved)
     displayed = {_metric_label(metric): metric for metric in merged["metrics"]}
     if label in displayed:
-        merged["timeseries_limit_metric"] = displayed[label]
-    elif label not in map(_metric_label, as_list(existing.get("metrics") or [])):
-        merged["timeseries_limit_metric"] = saved
+        saved = displayed[label]
+    elif label in map(_metric_label, as_list(existing.get("metrics") or [])):
+        return
+    merged["timeseries_limit_metric"] = saved
+    if "order_desc" in existing:
+        merged["order_desc"] = existing["order_desc"]
 
 
 def _normalize_aggregate_sort(
@@ -192,19 +200,20 @@ class TableChartPlugin(BaseChartPlugin):
         merged: dict[str, Any],
         config: Any,
     ) -> dict[str, Any]:
-        """Keep percent metrics and an omitted sort for same-viz aggregate updates."""
+        """Keep an omitted sort, and percent metrics for same-viz aggregates."""
+        # Both table variants share the sort controls, so a switch keeps them.
         if (
-            existing_form_data.get("viz_type") != new_form_data.get("viz_type")
-            or merged.get("query_mode") != "aggregate"
+            existing_form_data.get("viz_type") in self.native_viz_types
+            and "sort_by" not in config.model_fields_set
         ):
-            return merged
+            _retain_sort(existing_form_data, merged)
         if (
-            "percent_metrics" not in new_form_data
+            existing_form_data.get("viz_type") == new_form_data.get("viz_type")
+            and merged.get("query_mode") == "aggregate"
+            and "percent_metrics" not in new_form_data
             and "percent_metrics" in existing_form_data
         ):
             merged["percent_metrics"] = existing_form_data["percent_metrics"]
-        if "sort_by" not in config.model_fields_set:
-            _retain_aggregate_sort(existing_form_data, merged)
         return merged
 
     def generate_name(self, config: Any, dataset_name: str | None = None) -> str:

@@ -2466,6 +2466,7 @@ raw-mode updates, visualization changes, and dataset rebinds do not carry them o
 Same-visualization Table updates preserve saved ordering when `sort_by` is
 omitted; `sort_by: []` clears it. A Table with metrics is sorted by exactly one
 metric, and an update that removes that metric also drops the saved sort.
+Switching between `table` and `ag-grid-table` keeps the saved ordering too.
 Same-visualization XY updates preserve saved
 series grouping when `group_by` is omitted; `group_by: []` clears it. Omitted
 `series_limit_metric` and `timeseries_limit_metric` preserve saved series ranking.
