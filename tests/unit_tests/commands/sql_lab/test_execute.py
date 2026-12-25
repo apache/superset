@@ -22,6 +22,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from flask_babel import lazy_gettext
 from pytest_mock import MockerFixture
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
@@ -32,13 +33,19 @@ from superset.commands.sql_lab.execute import ExecuteSqlCommand
 from superset.common.db_query_status import QueryStatus
 from superset.daos.query import QueryDAO
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
-from superset.exceptions import SupersetErrorException, SupersetSecurityException
+from superset.exceptions import (
+    SupersetErrorException,
+    SupersetErrorsException,
+    SupersetSecurityException,
+)
 from superset.models.sql_lab import Query
 from superset.sqllab.command_status import SqlJsonExecutionStatus
 from superset.sqllab.exceptions import (
     QueryIsForbiddenToAccessException,
     SqlLabException,
 )
+from superset.sqllab.query_render import SqlQueryRenderException
+from superset.sqllab.sql_json_executer import ASynchronousSqlJsonExecutor
 
 
 @pytest.fixture
@@ -853,3 +860,149 @@ def test_run_raises_the_original_error_when_the_status_cannot_be_saved(
     assert mock_commit.call_count == 2
     assert isinstance(excinfo.value.__cause__, ValueError)
     command._sql_json_executor.execute.assert_not_called()  # type: ignore[attr-defined]
+
+
+def test_run_saves_the_errors_of_a_failed_render(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    The saved row has the errors the API answers with, since a polling update
+    in SQL Lab replaces those with the ones it finds on the row.
+    """
+    command, _ = _make_command_with_saved_query(mocker, session)
+    command._sql_query_render.render.side_effect = SqlQueryRenderException(  # type: ignore[attr-defined]
+        sql_json_execution_context=command._execution_context,
+        error_type=SupersetErrorType.MISSING_TEMPLATE_PARAMS_ERROR,
+        reason_message="The parameter ds in your query is undefined.",
+        suggestion_help_msg="Check your template parameters.",
+        extra={"undefined_parameters": ["ds"]},
+    )
+
+    with pytest.raises(SqlQueryRenderException) as excinfo:
+        command.run()
+
+    saved_message = _read_saved(session, Query.error_message)
+    saved = session.query(Query).filter(Query.client_id == "failing").one()
+    assert "The parameter ds in your query is undefined." in saved_message
+    assert saved.extra["errors"] == [excinfo.value.to_dict()]
+    assert saved.extra["errors"][0]["extra"] == {"undefined_parameters": ["ds"]}
+
+
+def test_run_saves_the_errors_of_a_refused_access_check(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """A refused access check saves its own message, type and link."""
+    command, _ = _make_command_with_saved_query(mocker, session)
+    message = "You need access to the following tables: sales"
+    command._access_validator.validate.side_effect = SupersetSecurityException(  # type: ignore[attr-defined]
+        SupersetError(
+            error_type=SupersetErrorType.TABLE_SECURITY_ACCESS_ERROR,
+            message=message,
+            level=ErrorLevel.WARNING,
+            extra={"link": "https://example.org/access"},
+        )
+    )
+
+    with pytest.raises(QueryIsForbiddenToAccessException) as excinfo:
+        command.run()
+
+    assert _read_saved(session, Query.error_message) == message
+    saved = session.query(Query).filter(Query.client_id == "failing").one()
+    assert saved.extra["errors"] == [excinfo.value.to_dict()]
+    assert saved.extra["errors"][0]["extra"]["link"] == "https://example.org/access"
+
+
+def test_run_saves_the_errors_of_a_query_without_statements(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """An error with a ``SupersetError`` of its own is saved in full."""
+    command, _ = _make_command_with_saved_query(mocker, session)
+    command._sql_query_render.render.return_value = "-- nothing to run"  # type: ignore[attr-defined]
+
+    with pytest.raises(SupersetErrorException) as excinfo:
+        command.run()
+
+    assert _read_saved(session, Query.error_message) == excinfo.value.error.message
+    saved = session.query(Query).filter(Query.client_id == "failing").one()
+    assert [
+        (error["error_type"], error["level"]) for error in saved.extra["errors"]
+    ] == [(SupersetErrorType.INVALID_SQL_ERROR, ErrorLevel.ERROR)]
+
+
+def test_run_saves_every_error_of_an_executor_that_recorded_nothing(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """Several errors are all saved, with lazy translations resolved."""
+    command, _ = _make_command_with_saved_query(mocker, session)
+    command._sql_json_executor.execute.side_effect = SupersetErrorsException(  # type: ignore[attr-defined]
+        [
+            SupersetError(
+                message=message,
+                error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+                level=ErrorLevel.ERROR,
+            )
+            for message in ("first", lazy_gettext("second"))
+        ]
+    )
+
+    with pytest.raises(SupersetErrorsException):
+        command.run()
+
+    assert _read_saved(session, Query.error_message) == "first\nsecond"
+    saved = session.query(Query).filter(Query.client_id == "failing").one()
+    assert [error["message"] for error in saved.extra["errors"]] == ["first", "second"]
+
+
+def test_run_saves_the_error_the_api_answers_with_for_an_unexpected_failure(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """An exception that ``run`` wraps is saved as it is answered."""
+    command, _ = _make_command_with_saved_query(mocker, session)
+    command._sql_query_render.render.side_effect = ValueError("bad template")  # type: ignore[attr-defined]
+    command._execution_context.get_query_details.return_value = "query 'SELECT 1'"  # type: ignore[attr-defined]
+
+    with pytest.raises(SqlLabException) as excinfo:
+        command.run()
+
+    assert _read_saved(session, Query.error_message) == (
+        "Failed to execute query 'SELECT 1': bad template"
+    )
+    saved = session.query(Query).filter(Query.client_id == "failing").one()
+    assert saved.extra["errors"] == [excinfo.value.to_dict()]
+
+
+def test_run_keeps_a_running_query_when_its_task_cannot_be_forgotten(
+    mocker: MockerFixture, session: Session, session_engine: Engine
+) -> None:
+    """
+    A worker can commit ``running`` before the executor forgets the task. A
+    failure to forget it leaves that query alone: marked as failed, it could
+    not be stopped any more.
+    """
+    command, _ = _make_command_with_saved_query(mocker, session)
+
+    def delay(*args: Any, **kwargs: Any) -> MagicMock:
+        with Session(bind=session_engine) as worker_session:
+            worker_session.query(Query).filter(Query.client_id == "failing").update(
+                {Query.status: QueryStatus.RUNNING}, synchronize_session=False
+            )
+            worker_session.commit()
+        task = MagicMock()
+        task.forget.side_effect = ConnectionError("the result backend is gone")
+        return task
+
+    get_sql_results = MagicMock()
+    get_sql_results.delay.side_effect = delay
+    command._sql_json_executor = ASynchronousSqlJsonExecutor(
+        QueryDAO(), get_sql_results
+    )
+    mocker.patch("superset.sqllab.sql_json_executer.get_username", return_value="user")
+    mocker.patch.object(QueryDAO, "save_metadata")
+
+    result = command.run()
+
+    assert result["status"] == SqlJsonExecutionStatus.QUERY_IS_RUNNING
+    assert _read_saved(session, Query.status, Query.error_message) == (
+        QueryStatus.RUNNING,
+        None,
+    )

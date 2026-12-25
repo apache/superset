@@ -17,6 +17,7 @@
 # pylint: disable=too-few-public-methods, too-many-arguments
 from __future__ import annotations
 
+import dataclasses
 import logging
 from typing import Any, cast, Optional, TYPE_CHECKING
 
@@ -46,6 +47,7 @@ from superset.sqllab.exceptions import (
 from superset.sqllab.execution_context_convertor import ExecutionContextConvertor
 from superset.sqllab.limiting_factor import LimitingFactor
 from superset.sqllab.utils import scan_partition_macros
+from superset.utils import json
 from superset.utils.decorators import transaction
 
 if TYPE_CHECKING:
@@ -188,28 +190,31 @@ class ExecuteSqlCommand(BaseCommand):
             # value just computed from the query's own SQL LIMIT. Same race and
             # fix as apache/superset#40070.
             db.session.commit()  # pylint: disable=consider-using-transaction
-        except Exception:
+        except Exception as ex:
             # Nothing has been dispatched yet, so whatever is pending in the
             # session (the recomputed limit, anything the access checks or the
             # render left behind) belongs to a query that will not run and is
             # discarded before the failure is recorded.
-            self._save_failed_status(query, discard_pending=True)
+            self._save_failed_status(query, ex, discard_pending=True)
             raise
         try:
             return self._sql_json_executor.execute(
                 self._execution_context, rendered_query, self._log_params
             )
-        except Exception:
+        except Exception as ex:
             # The session was committed just before the dispatch, so anything
             # pending now is the executor's own record of the failure (the
             # asynchronous executor sets the status, the message and the
             # errors on the query without committing them) and is kept.
-            self._save_failed_status(query, discard_pending=False)
+            self._save_failed_status(query, ex, discard_pending=False)
             raise
 
-    def _save_failed_status(self, query: Query, discard_pending: bool) -> None:
+    def _save_failed_status(
+        self, query: Query, ex: Exception, discard_pending: bool
+    ) -> None:
         """
-        Commit the ``FAILED`` status of a query that could not be run.
+        Commit the ``FAILED`` status of a query that could not be run, with the
+        error that failed it.
 
         The exception that follows makes ``@transaction()`` on ``run()`` roll
         the session back, so a status that is only set on the query is lost
@@ -222,21 +227,54 @@ class ExecuteSqlCommand(BaseCommand):
         date. When it is declined, the saved row is reloaded and whatever was
         set on the query is dropped.
 
+        While SQL Lab polls for updates, the errors on the saved row replace the
+        ones the request was answered with, so they are saved too, unless the
+        executor already set its own.
+
         :param query: The SQL Lab query
+        :param ex: The exception that failed the query
         :param discard_pending: Whether to roll back what is pending in the
-            session first, so that only the status is committed
+            session first, so that only the failure is committed
         """
         try:
             if discard_pending:
                 db.session.rollback()  # pylint: disable=consider-using-transaction
-            query.status = QueryStatus.FAILED
-            commit_query_unless_stopped(query, keep_ended=True)
+            # Nothing may be flushed before the conditional write below.
+            with db.session.no_autoflush:
+                if not query.error_message:
+                    errors = self._get_error_payload(ex)
+                    query.error_message = "\n".join(
+                        error["message"] for error in errors
+                    )
+                    query.set_extra_json_key("errors", errors)
+                query.status = QueryStatus.FAILED
+                commit_query_unless_stopped(query, keep_ended=True)
         except Exception:  # pylint: disable=broad-except
             # The caller re-raises the error that failed the query, which must
             # not be replaced by a failure to record it.
             # (The query's id is left out: reading it can query the database.)
             logger.exception("The failed status of a query was not saved")
             db.session.rollback()  # pylint: disable=consider-using-transaction
+
+    def _get_error_payload(self, ex: Exception) -> list[dict[str, Any]]:
+        """
+        The errors the API answers with for an exception raised by ``run``.
+
+        :param ex: The exception, before ``run`` wraps it
+        :returns: The errors, with plain JSON values
+        """
+        if isinstance(ex, SupersetErrorsException):
+            errors = [dataclasses.asdict(error) for error in ex.errors]
+        elif isinstance(ex, SupersetErrorException):
+            errors = [dataclasses.asdict(ex.error)]
+        elif isinstance(ex, SqlLabException):
+            errors = [ex.to_dict()]
+        else:
+            errors = [SqlLabException(self._execution_context, exception=ex).to_dict()]
+        # Messages can be lazy translations, which are resolved here.
+        return json.loads(
+            json.dumps(errors, default=json.pessimistic_json_iso_dttm_ser)
+        )
 
     def _get_the_query_db(self) -> Database:
         mydb: Any = self._database_dao.find_by_id(self._execution_context.database_id)
