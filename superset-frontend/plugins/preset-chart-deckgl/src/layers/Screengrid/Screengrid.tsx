@@ -52,7 +52,8 @@ const MoreRecordsIndicator = styled.div`
 const FIXED_COLOR_STEPS = 64;
 
 // Keeps the lightest cells visible: a cell with a negative weight, or a small
-// one next to an outlier, can still be hovered.
+// one next to an outlier, still responds to hover, so it must not be
+// transparent.
 const FIXED_COLOR_MIN_OPACITY = 0.1;
 
 const getOpacityRamp = ([r, g, b, a = 255]: Color): Color[] =>
