@@ -255,3 +255,36 @@ test('virtualized table header and body last columns line up beside a vertical s
   ]);
   expect(firstRowCells[1].style.width).toBe(headerCols[1].style.width);
 });
+
+test('virtualized table renders a cell as markup only with allowHTML', async () => {
+  const markup = [
+    { columnName: '<a href="https://example.com">a link</a>', columnType: '' },
+  ];
+  const { rerender } = render(
+    <Table
+      columns={testColumns}
+      data={markup}
+      virtualize
+      height={200}
+      usePagination={false}
+    />,
+  );
+  await waitFor(() =>
+    expect(screen.getByText(markup[0].columnName)).toBeInTheDocument(),
+  );
+  expect(screen.queryByRole('link', { name: 'a link' })).toBeNull();
+
+  rerender(
+    <Table
+      columns={testColumns}
+      data={markup}
+      virtualize
+      allowHTML
+      height={200}
+      usePagination={false}
+    />,
+  );
+  expect(
+    await screen.findByRole('link', { name: 'a link' }),
+  ).toBeInTheDocument();
+});

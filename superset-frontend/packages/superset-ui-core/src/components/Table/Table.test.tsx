@@ -81,3 +81,21 @@ test('renders with default props', async () => {
     expect(screen.getByText(row.dataType)).toBeInTheDocument();
   });
 });
+
+test("shows Superset's spinner while loading", () => {
+  render(<Table columns={testColumns} data={testData} loading />);
+
+  expect(screen.getByTestId('loading-indicator')).toBeInTheDocument();
+});
+
+test("keeps Superset's spinner when given antd's spin settings", () => {
+  render(
+    <Table
+      columns={testColumns}
+      data={testData}
+      loading={{ spinning: true }}
+    />,
+  );
+
+  expect(screen.getByTestId('loading-indicator')).toBeInTheDocument();
+});

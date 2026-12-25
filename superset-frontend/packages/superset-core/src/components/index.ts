@@ -24,3 +24,32 @@ export * from './Alert';
 export { Button } from './Button';
 export type * from './Button/types';
 export * from './Tooltip';
+// The dropdown and menu Superset's own menus are made of, the three-dot
+// trigger among them, so an extension's menu looks and behaves like theirs.
+export { Dropdown, IconOrientation, MenuDotsDropdown } from './Dropdown';
+export type { DropdownProps, MenuDotsDropdownProps } from './Dropdown';
+export { Menu } from './Menu';
+export type { ItemType, MenuItemType, MenuMode, MenuProps } from './Menu';
+// StyledModal: the antd modal under Modal, which the host restyles directly.
+export { Modal, StyledModal } from './Modal';
+export type { ModalFuncProps, ModalProps } from './Modal';
+export { Tabs } from './Tabs';
+export type { TabsProps } from './Tabs';
+// preloadLanguages: only this module can register a language ahead of use.
+export {
+  CodeSyntaxHighlighter,
+  preloadLanguages,
+} from './CodeSyntaxHighlighter';
+export type {
+  CodeSyntaxHighlighterProps,
+  SupportedLanguage,
+} from './CodeSyntaxHighlighter';
+export { SelectionType, Table, TableSize } from './Table';
+export type {
+  ColumnsType,
+  OnChangeFunction,
+  SorterResult,
+  SortOrder,
+  TablePaginationConfig,
+  TableProps,
+} from './Table';
