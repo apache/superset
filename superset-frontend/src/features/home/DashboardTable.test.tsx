@@ -101,6 +101,11 @@ const mockUser = {
   lastName: 'User',
 };
 
+const userWithPermissions = (permissions: [string, string][]) => ({
+  ...mockUser,
+  roles: { TestRole: permissions },
+});
+
 const defaultProps = {
   user: mockUser,
   addDangerToast: jest.fn(),
@@ -243,7 +248,10 @@ test('handles create dashboard button click', async () => {
 
   render(
     <Router history={history}>
-      <DashboardTable {...defaultProps} />
+      <DashboardTable
+        {...defaultProps}
+        user={userWithPermissions([['can_write', 'Dashboard']])}
+      />
     </Router>,
     { store },
   );
@@ -663,4 +671,59 @@ test('notifies the Home activity feed through both delete refresh paths', async 
   const [[, , , , , , getDataParam]] = mockHandleDashboardDelete.mock.calls;
   getDataParam('Other');
   expect(onActivityRefresh).toHaveBeenCalledTimes(2);
+});
+
+const renderEmptyTableAs = (permissions: [string, string][]) => {
+  // Replaces the one-off loading state queued by beforeEach.
+  jest
+    .spyOn(hooks, 'useListViewResource')
+    .mockReset()
+    .mockReturnValue({
+      state: {
+        loading: false,
+        resourceCollection: [],
+        resourceCount: 0,
+        bulkSelectEnabled: false,
+        lastFetched: undefined,
+      },
+      setResourceCollection: jest.fn(),
+      hasPerm: jest.fn().mockReturnValue(true),
+      refreshData: jest.fn(),
+      fetchData: jest.fn(),
+      toggleBulkSelect: jest.fn(),
+    });
+  window.localStorage.clear();
+
+  render(
+    <Router history={history}>
+      <DashboardTable
+        {...defaultProps}
+        user={userWithPermissions(permissions)}
+      />
+    </Router>,
+    { store },
+  );
+};
+
+test('offers the create actions to a user who can write dashboards', () => {
+  renderEmptyTableAs([['can_write', 'Dashboard']]);
+
+  // One in the section header, one in the empty state.
+  expect(screen.getAllByRole('button', { name: /dashboard$/i })).toHaveLength(
+    2,
+  );
+  expect(screen.getByText('View All »')).toBeInTheDocument();
+});
+
+test('hides the create actions from a user who cannot write dashboards', () => {
+  renderEmptyTableAs([
+    ['can_read', 'Dashboard'],
+    ['can_write', 'Chart'],
+  ]);
+
+  expect(screen.getByText('Nothing here yet')).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: /dashboard$/i }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByText('View All »')).toBeInTheDocument();
 });
