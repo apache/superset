@@ -22,19 +22,70 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, ClassVar
 
-from superset.common.form_data_query_context import _table_time_offsets
+from superset.common.form_data_query_context import (
+    _table_time_offsets,
+    is_raw_query_mode,
+)
+from superset.mcp_service.chart.chart_helpers import _metric_label
 from superset.mcp_service.chart.chart_utils import (
     _summarize_filters,
     _table_chart_what,
     map_table_config,
 )
 from superset.mcp_service.chart.plugin import BaseChartPlugin
-from superset.mcp_service.chart.schemas import ColumnRef, TableChartConfig
+from superset.mcp_service.chart.schemas import (
+    _metric_display_label,
+    ColumnRef,
+    TableChartConfig,
+)
 from superset.mcp_service.chart.validation.dataset_validator import DatasetValidator
 from superset.mcp_service.common.error_schemas import (
     ChartGenerationError,
     DatasetContext,
 )
+from superset.utils.core import as_list
+
+
+def _retain_aggregate_sort(existing: dict[str, Any], merged: dict[str, Any]) -> None:
+    """Carry a saved sort metric over unless the update removed that metric.
+
+    A metric the saved table ranked by without displaying it was never part of
+    the replaced columns, so it is kept.
+    """
+    if is_raw_query_mode(existing):
+        return
+    saved = next(iter(as_list(existing.get("timeseries_limit_metric") or [])), None)
+    if saved is None:
+        return
+    label = _metric_label(saved)
+    displayed = {_metric_label(metric): metric for metric in merged["metrics"]}
+    if label in displayed:
+        merged["timeseries_limit_metric"] = displayed[label]
+    elif label not in map(_metric_label, as_list(existing.get("metrics") or [])):
+        merged["timeseries_limit_metric"] = saved
+
+
+def _normalize_aggregate_sort(
+    config: TableChartConfig, config_dict: dict[str, Any]
+) -> None:
+    """Keep an aggregate sort attached to its metric after canonicalization.
+
+    Renaming a metric to its canonical name can detach a sort that names it, so
+    match against the original columns and point at the canonical one.
+    ``config_dict["columns"]`` must already hold canonical names.
+    """
+    if not (aggregate_sort := config.resolve_aggregate_sort()):
+        return
+    sort_by = config_dict["sort_by"]
+    for index, col in enumerate(config.columns):
+        if col is aggregate_sort[0]:
+            label = _metric_display_label(
+                ColumnRef.model_validate(config_dict["columns"][index])
+            )
+            if isinstance(sort_by[0], str):
+                sort_by[0] = label
+            else:
+                sort_by[0]["column"] = label
 
 
 def _normalize_sort_by(
@@ -124,6 +175,9 @@ class TableChartPlugin(BaseChartPlugin):
         if config.filters:
             for f in config.filters:
                 refs.append(ColumnRef(name=f.column))
+        aggregate_sort = config.resolve_aggregate_sort()
+        if aggregate_sort and aggregate_sort[0] not in config.columns:
+            refs.append(aggregate_sort[0])
         return refs
 
     def to_form_data(
@@ -138,14 +192,19 @@ class TableChartPlugin(BaseChartPlugin):
         merged: dict[str, Any],
         config: Any,
     ) -> dict[str, Any]:
-        """Keep unmodeled percent metrics only for same-viz aggregate updates."""
+        """Keep percent metrics and an omitted sort for same-viz aggregate updates."""
         if (
-            existing_form_data.get("viz_type") == new_form_data.get("viz_type")
-            and merged.get("query_mode") == "aggregate"
-            and "percent_metrics" not in new_form_data
+            existing_form_data.get("viz_type") != new_form_data.get("viz_type")
+            or merged.get("query_mode") != "aggregate"
+        ):
+            return merged
+        if (
+            "percent_metrics" not in new_form_data
             and "percent_metrics" in existing_form_data
         ):
             merged["percent_metrics"] = existing_form_data["percent_metrics"]
+        if "sort_by" not in config.model_fields_set:
+            _retain_aggregate_sort(existing_form_data, merged)
         return merged
 
     def generate_name(self, config: Any, dataset_name: str | None = None) -> str:
@@ -195,6 +254,7 @@ class TableChartPlugin(BaseChartPlugin):
                     raw_column_names[original_name] = col["name"]
 
         _normalize_sort_by(config, config_dict, dataset_context)
+        _normalize_aggregate_sort(config, config_dict)
 
         DatasetValidator.normalize_filters(config_dict, dataset_context)
         normalized = TableChartConfig.model_validate(config_dict)
