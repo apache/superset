@@ -46,6 +46,7 @@ import reducerIndex from 'spec/helpers/reducerIndex';
 import * as exploreActions from 'src/explore/actions/exploreActions';
 import * as chartActions from 'src/components/Chart/chartAction';
 import * as datasourceActions from 'src/dashboard/actions/datasources';
+import { timeRangeLimitsActions } from 'src/explore/actions/timeRangeLimitsActions';
 import type { ExplorePageState } from 'src/explore/types';
 import type { VersionHistoryState } from 'src/features/versionHistory/types';
 import ExploreViewContainer from '.';
@@ -2194,6 +2195,278 @@ test('closing or reloading the tab while the chart is loading stops its database
   await new Promise(resolve => setTimeout(resolve, 0));
   expect(stopCalls()).toHaveLength(1);
   fetchMock.removeRoute(STOP_URL);
+});
+
+test('restoring Explore from the back/forward cache re-runs a chart that pagehide stopped', async () => {
+  fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
+  const triggerQuerySpy = jest.spyOn(chartActions, 'triggerQuery');
+  renderWithRouter({
+    initialState: loadingChartState(new AbortController()),
+  });
+  expect(await screen.findByTestId('explore-chart-panel')).toBeInTheDocument();
+  triggerQuerySpy.mockClear();
+
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+  });
+  await waitFor(() => expect(stopCalls()).toHaveLength(1));
+
+  // a pageshow that is not a bfcache restore (initial load) must not re-run
+  act(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: false }),
+    );
+  });
+  expect(triggerQuerySpy).not.toHaveBeenCalled();
+
+  act(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    );
+  });
+  expect(triggerQuerySpy).toHaveBeenCalledTimes(1);
+  expect(triggerQuerySpy).toHaveBeenCalledWith(true, 1);
+
+  // only once per stop
+  act(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    );
+  });
+  expect(triggerQuerySpy).toHaveBeenCalledTimes(1);
+  triggerQuerySpy.mockRestore();
+  fetchMock.removeRoute(STOP_URL);
+});
+
+test('restoring Explore from the back/forward cache does not re-run a chart that had finished', async () => {
+  const triggerQuerySpy = jest.spyOn(chartActions, 'triggerQuery');
+  renderWithRouter({
+    initialState: {
+      ...reduxState,
+      charts: {
+        1: {
+          ...reduxState.charts[1],
+          chartStatus: 'success',
+          chartUpdateEndTime: 1700000000000,
+          latestQueryId: 'finished-query-id',
+        },
+      },
+    },
+  });
+  expect(await screen.findByTestId('explore-chart-panel')).toBeInTheDocument();
+  triggerQuerySpy.mockClear();
+
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    );
+  });
+
+  expect(triggerQuerySpy).not.toHaveBeenCalled();
+  triggerQuerySpy.mockRestore();
+});
+
+const stopThenRestore = async () => {
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+  });
+  await waitFor(() => expect(stopCalls()).toHaveLength(1));
+  act(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    );
+  });
+};
+
+test('restoring Explore from the back/forward cache does not re-run a chart whose controls have errors', async () => {
+  fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
+  const triggerQuerySpy = jest.spyOn(chartActions, 'triggerQuery');
+  const loading = loadingChartState(new AbortController());
+  renderWithRouter({
+    initialState: {
+      ...loading,
+      explore: {
+        ...loading.explore,
+        controls: {
+          ...loading.explore.controls,
+          metric: {
+            value: '',
+            label: 'Metric',
+            validationErrors: ['Metric is required'],
+          },
+        },
+      },
+    },
+  });
+  try {
+    expect(
+      await screen.findByTestId('explore-chart-panel'),
+    ).toBeInTheDocument();
+    triggerQuerySpy.mockClear();
+
+    await stopThenRestore();
+
+    expect(triggerQuerySpy).not.toHaveBeenCalled();
+  } finally {
+    triggerQuerySpy.mockRestore();
+    fetchMock.removeRoute(STOP_URL);
+  }
+});
+
+test('restoring Explore from the back/forward cache hands the re-run to the time range check when limits are on', async () => {
+  fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
+  const triggerQuerySpy = jest.spyOn(chartActions, 'triggerQuery');
+  // keep the held run from going out, so only the restore handler is observed
+  const runOnValidSpy = jest
+    .spyOn(timeRangeLimitsActions, 'setTimeRangeRunOnValid')
+    .mockImplementation(() => ({ type: 'TEST_NOOP' }) as never);
+  const loading = loadingChartState(new AbortController());
+  renderWithRouter({
+    initialState: {
+      ...loading,
+      explore: {
+        ...loading.explore,
+        timeRangeLimits: {
+          status: 'loaded',
+          levels: [
+            {
+              source: 'global',
+              policy: {
+                max_span: { quantity: 30, time_grain: 'P1D' },
+                max_look_back: null,
+                max_look_forward: null,
+              },
+            },
+          ],
+          timezone: 'UTC',
+          datasetId: 1,
+        },
+      },
+    },
+  });
+  try {
+    expect(
+      await screen.findByTestId('explore-chart-panel'),
+    ).toBeInTheDocument();
+    triggerQuerySpy.mockClear();
+    runOnValidSpy.mockClear();
+
+    await stopThenRestore();
+
+    expect(triggerQuerySpy).not.toHaveBeenCalled();
+    expect(runOnValidSpy).toHaveBeenCalledTimes(1);
+    expect(runOnValidSpy).toHaveBeenCalledWith('mount');
+  } finally {
+    runOnValidSpy.mockRestore();
+    triggerQuerySpy.mockRestore();
+    fetchMock.removeRoute(STOP_URL);
+  }
+});
+
+test('restoring Explore from the back/forward cache keeps a user run already held for the time range check', async () => {
+  fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
+  const triggerQuerySpy = jest.spyOn(chartActions, 'triggerQuery');
+  // keep the held run from going out, so only the restore handler is observed
+  const runOnValidSpy = jest
+    .spyOn(timeRangeLimitsActions, 'setTimeRangeRunOnValid')
+    .mockImplementation(() => ({ type: 'TEST_NOOP' }) as never);
+  const loading = loadingChartState(new AbortController());
+  renderWithRouter({
+    initialState: {
+      ...loading,
+      explore: {
+        ...loading.explore,
+        // a user run (Run button, or an AG Grid sort or column change) waiting
+        // for the time range check when the page was left
+        timeRangeRunOnValid: 'query',
+        timeRangeLimits: {
+          status: 'loaded',
+          levels: [
+            {
+              source: 'global',
+              policy: {
+                max_span: { quantity: 30, time_grain: 'P1D' },
+                max_look_back: null,
+                max_look_forward: null,
+              },
+            },
+          ],
+          timezone: 'UTC',
+          datasetId: 1,
+        },
+      },
+    },
+  });
+  try {
+    expect(
+      await screen.findByTestId('explore-chart-panel'),
+    ).toBeInTheDocument();
+    triggerQuerySpy.mockClear();
+    runOnValidSpy.mockClear();
+
+    await stopThenRestore();
+
+    // replacing it with 'mount' would drop the history entry and the other
+    // steps the user's run takes when it goes out
+    expect(runOnValidSpy).not.toHaveBeenCalled();
+    expect(triggerQuerySpy).not.toHaveBeenCalled();
+  } finally {
+    runOnValidSpy.mockRestore();
+    triggerQuerySpy.mockRestore();
+    fetchMock.removeRoute(STOP_URL);
+  }
+});
+
+test('restoring Explore from the back/forward cache leaves the re-run chart no longer stale', async () => {
+  getChartControlPanelRegistry().registerValue('table', {
+    controlPanelSections: [
+      { label: 'Options', expanded: true, controlSetRows: [['row_limit']] },
+    ],
+  });
+  fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
+  const loading = loadingChartState(new AbortController());
+  const initialState = {
+    ...loading,
+    explore: {
+      ...loading.explore,
+      form_data: {
+        datasource: '1__table',
+        viz_type: VizType.Table,
+        metrics: [],
+      },
+      controls: { ...loading.explore.controls, row_limit: { value: 100 } },
+    },
+  };
+  const store = createStore(initialState, reducerIndex);
+  try {
+    renderWithRouter({ initialState, store: store as Store });
+    expect(
+      await screen.findByTestId('explore-chart-panel'),
+    ).toBeInTheDocument();
+
+    // a control changed while the chart was still loading
+    act(() => {
+      store.dispatch(exploreActions.setControlValue('row_limit', 200));
+    });
+    expect(screen.getByTestId('control-panels-container')).toHaveAttribute(
+      'data-stale',
+      'true',
+    );
+
+    await stopThenRestore();
+
+    // the re-run posts the current controls, so they count as queried
+    await waitFor(() =>
+      expect(screen.getByTestId('control-panels-container')).toHaveAttribute(
+        'data-stale',
+        'false',
+      ),
+    );
+  } finally {
+    getChartControlPanelRegistry().remove('table');
+    fetchMock.removeRoute(STOP_URL);
+  }
 });
 
 test('leaving Explore after the chart has loaded sends no stop request', async () => {
