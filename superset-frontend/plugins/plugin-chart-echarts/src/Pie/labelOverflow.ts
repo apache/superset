@@ -16,31 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { splitGraphemes } from '@superset-ui/core';
 import { EchartsPieLabelOverflow } from './types';
 
 export const LABEL_ELLIPSIS = '...';
 
 type MeasureText = (text: string) => number;
-
-const graphemeSegmenter =
-  typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
-    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-    : undefined;
-
-/**
- * Splits text into user-perceived characters so truncation and wrapping never
- * cut through a surrogate pair, an emoji ZWJ sequence or a combining mark.
- * Falls back to code points when `Intl.Segmenter` is unavailable.
- */
-export function splitGraphemes(text: string): string[] {
-  if (graphemeSegmenter) {
-    return Array.from(
-      graphemeSegmenter.segment(text),
-      ({ segment }) => segment,
-    );
-  }
-  return Array.from(text);
-}
 
 /**
  * Truncates a single line so that it, including the trailing ellipsis, fits

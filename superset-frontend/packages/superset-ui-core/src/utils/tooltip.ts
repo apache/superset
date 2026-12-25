@@ -18,6 +18,7 @@
  */
 import { t } from '@apache-superset/core/translation';
 import { sanitizeHtml } from './html';
+import { splitGraphemes } from './splitGraphemes';
 
 export type TooltipTruncationMode = 'off' | 'end' | 'start' | 'middle';
 
@@ -53,7 +54,7 @@ export function truncateLabel(
     return text;
   }
 
-  const chars = Array.from(text);
+  const chars = splitGraphemes(text);
 
   if (chars.length <= TRUNCATION_MAX_CHARS) {
     return text;

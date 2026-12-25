@@ -228,6 +228,14 @@ test('truncateLabel does not split emoji when truncating the middle', () => {
   );
 });
 
+test('truncateLabel does not split flag emoji when truncating the middle', () => {
+  const label = 'a'.repeat(19) + '🇺🇸' + 'b'.repeat(30);
+
+  expect(truncateLabel(label, 'middle')).toBe(
+    `${'a'.repeat(19)}🇺🇸…${'b'.repeat(19)}`,
+  );
+});
+
 test('truncateLabel leaves text at or under the limit untouched', () => {
   const atLimit = 'x'.repeat(TRUNCATION_MAX_CHARS);
   expect(truncateLabel(atLimit, 'start')).toBe(atLimit);
