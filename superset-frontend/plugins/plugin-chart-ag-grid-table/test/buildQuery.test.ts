@@ -98,6 +98,63 @@ test('preserves saved semantic pagination offsets and ordering', () => {
   expect(ownState.currentPage).toBe(1);
 });
 
+test('semantic raw table drops ordering for a column no longer selected', () => {
+  const [query] = buildQueryUncached({
+    ...basicFormData,
+    datasource: '1__semantic_view',
+    query_mode: QueryMode.Raw,
+    all_columns: ['played_at', 'song_name'],
+    order_by_cols: ['["artist_name",false]', '["played_at",false]'],
+  }).queries;
+
+  expect(query.columns).toEqual(['played_at', 'song_name']);
+  expect(query.orderby).toEqual([['played_at', false]]);
+});
+
+test('semantic raw table drops a server-side sort on a column no longer selected', () => {
+  const [query] = buildQueryUncached(
+    {
+      ...basicFormData,
+      datasource: '1__semantic_view',
+      query_mode: QueryMode.Raw,
+      all_columns: ['played_at'],
+      server_pagination: true,
+      server_page_length: 10,
+    },
+    { ownState: { sortBy: [{ key: 'artist_name', desc: true }] } },
+  ).queries;
+
+  expect(query.orderby).toEqual([]);
+});
+
+test('semantic raw table keeps a grid sort on a Dynamic group by column', () => {
+  const [query] = buildQueryUncached(
+    {
+      ...basicFormData,
+      datasource: '1__semantic_view',
+      query_mode: QueryMode.Raw,
+      all_columns: ['played_at'],
+      server_pagination: true,
+      server_page_length: 10,
+      extra_form_data: { interactive_groupby: ['country'] },
+    },
+    { ownState: { sortBy: [{ key: 'country', desc: true }] } },
+  ).queries;
+
+  expect(query.orderby).toEqual([['country', false]]);
+});
+
+test('raw table on a dataset keeps an ordering on an unselected column', () => {
+  const [query] = buildQueryUncached({
+    ...basicFormData,
+    query_mode: QueryMode.Raw,
+    all_columns: ['played_at'],
+    order_by_cols: ['["artist_name",false]'],
+  }).queries;
+
+  expect(query.orderby).toEqual([['artist_name', false]]);
+});
+
 const createAdhocColumn = (
   sqlExpression: string,
   label: string,
@@ -2550,4 +2607,43 @@ test('the window orders by an ad hoc display metric through its definition', () 
   // display metric's definition rather than a label it cannot resolve.
   expect(window?.metrics).toEqual(['sum__num']);
   expect(window?.orderby).toEqual([[displayCount, false]]);
+});
+
+test('an aggregate query on a semantic view keeps its metric ordering', () => {
+  const [query] = buildQueryUncached({
+    ...basicFormData,
+    datasource: '1__semantic_view',
+  }).queries;
+
+  expect(query.orderby).toEqual([['count', false]]);
+});
+
+test('a grid sort on a removed column falls back to the Ordering of a raw semantic view', () => {
+  const [query] = buildQueryUncached(
+    {
+      ...basicFormData,
+      datasource: '1__semantic_view',
+      query_mode: QueryMode.Raw,
+      all_columns: ['played_at', 'song_name'],
+      order_by_cols: ['["artist_name",false]', '["played_at",false]'],
+      server_pagination: true,
+      server_page_length: 10,
+    },
+    { ownState: { sortBy: [{ key: 'artist_name', desc: true }] } },
+  ).queries;
+
+  expect(query.orderby).toEqual([['played_at', false]]);
+});
+
+test('inferred raw mode that still queries metrics keeps the metric ordering of a semantic view', () => {
+  const [query] = buildQueryUncached({
+    viz_type: VizType.TableAgGrid,
+    datasource: '1__semantic_view',
+    all_columns: ['state'],
+    metrics: ['count'],
+    order_by_cols: ['["count",false]'],
+  } as TableChartFormData).queries;
+
+  expect(query.metrics).toEqual(['count']);
+  expect(query.orderby).toEqual([['count', false]]);
 });

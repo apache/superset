@@ -3951,7 +3951,7 @@
             "type": "array"
           },
           "now": {
-            "description": "The server clock, naive ISO.",
+            "description": "The server clock, naive ISO. A chart on a dataset with a timezone is judged on that zone's clock instead.",
             "type": "string"
           },
           "timezone": {
@@ -20496,6 +20496,10 @@
                         "datasetId": {
                           "type": "integer"
                         },
+                        "semanticSelectionVersion": {
+                          "description": "For a semantic view, the selection version the filter's column was picked under; a versioned view refuses a filter without its current one.",
+                          "type": "string"
+                        },
                         "semanticViewId": {
                           "type": "integer"
                         },
@@ -20531,6 +20535,52 @@
                         "datasets": {
                           "items": {
                             "properties": {
+                              "coltypes": {
+                                "additionalProperties": {
+                                  "type": "integer"
+                                },
+                                "type": "object"
+                              },
+                              "fields": {
+                                "additionalProperties": {
+                                  "properties": {
+                                    "currency": {
+                                      "properties": {
+                                        "symbol": {
+                                          "description": "ISO code, AUTO, or custom text; never inferred.",
+                                          "type": "string"
+                                        },
+                                        "symbolPosition": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "symbol"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "d3format": {
+                                      "type": "string"
+                                    },
+                                    "role": {
+                                      "enum": [
+                                        "metric",
+                                        "dimension"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "verbose_name": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "role"
+                                  ],
+                                  "type": "object"
+                                },
+                                "description": "Display metadata for selected, unambiguous datasource fields.",
+                                "type": "object"
+                              },
                               "inline_data": {
                                 "items": {
                                   "type": "object"
@@ -20960,6 +21010,15 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "description": "Optional optimistic-concurrency guard. Pass the ``ETag`` returned by a prior read of this canvas' version list; the restore is refused with 412 if the canvas was saved since. Without the header the restore runs unconditionally.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -21000,6 +21059,21 @@
           },
           "404": {
             "$ref": "#/components/responses/404"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The canvas was saved since the version identified by the request's ``If-Match`` header; nothing was restored. The response's ``ETag`` carries the live version: refetch the history before retrying, since the same request will fail again."
           },
           "422": {
             "$ref": "#/components/responses/422"

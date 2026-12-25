@@ -41,6 +41,7 @@ from superset.models.core import Theme
 from superset.utils import json
 from superset.utils.decorators import on_error, transaction
 from superset.versioning.baseline import OPERATION_DELETE
+from superset.versioning.etag import raise_for_stale_write
 from superset.versioning.queries import resolve_version
 from superset.versioning.utils import capture_enabled
 
@@ -73,9 +74,20 @@ class RestoreCanvasVersionCommand(BaseCommand):
     carried onto the restored canvas unchecked, for its editor to review.
     """
 
-    def __init__(self, canvas_uuid: UUID, version_uuid: UUID) -> None:
+    def __init__(
+        self,
+        canvas_uuid: UUID,
+        version_uuid: UUID,
+        enforce_if_match: bool = False,
+    ) -> None:
+        """
+        :param enforce_if_match: Refuse the restore when the request's
+            ``If-Match`` no longer names the canvas' live version, as the
+            chart, dashboard and dataset restores do.
+        """
         self._uuid = canvas_uuid
         self._version_uuid = version_uuid
+        self._enforce_if_match = enforce_if_match
 
     def run(self) -> RestoreResult:
         canvas_id, result = self._restore()
@@ -94,6 +106,9 @@ class RestoreCanvasVersionCommand(BaseCommand):
         )
         if resolved is None:
             raise CanvasVersionNotFoundError()
+        if self._enforce_if_match:
+            # After the row lock, so no save can land between check and write.
+            self._raise_for_stale_canvas(canvas)
         version_number, transaction_id = resolved
         target = (
             db.session.query(version_class(Canvas))
@@ -117,6 +132,22 @@ class RestoreCanvasVersionCommand(BaseCommand):
         CanvasDAO.prune(canvas.id)
         return canvas.id, RestoreResult(
             revision=canvas.revision, skipped_placements=skipped
+        )
+
+    def _raise_for_stale_canvas(self, canvas: Canvas) -> None:
+        """Raise ``StaleEntityError`` if ``If-Match`` names an older version."""
+        # pylint: disable=import-outside-toplevel
+        from superset.versioning.api_helpers import (
+            concurrency_token_from,
+            current_entity_version_info,
+        )
+
+        raise_for_stale_write(
+            concurrency_token_from(
+                current_entity_version_info(
+                    Canvas, canvas.id, self._uuid, lock_for_stale_check=True
+                )
+            )
         )
 
     def validate(self) -> None:
