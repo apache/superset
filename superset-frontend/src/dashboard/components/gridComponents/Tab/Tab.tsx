@@ -17,6 +17,7 @@
  * under the License.
  */
 import {
+  FocusEvent,
   Fragment,
   useCallback,
   memo,
@@ -101,6 +102,8 @@ export interface TabProps {
 interface TabTitleContainerProps {
   isHighlighted?: boolean;
 }
+
+const stopPropagation = (event: FocusEvent) => event.stopPropagation();
 
 const TabTitleContainer = styled.div<TabTitleContainerProps>`
   ${({ isHighlighted, theme: { sizeUnit, colorPrimaryBg } }) => `
@@ -464,6 +467,10 @@ const Tab = (props: TabProps): ReactElement => {
           isHighlighted={isHighlighted}
           className="dragdroppable-tab"
           ref={dragSourceRef}
+          // The tab bar moves focus back to the tab for a focus event that
+          // bubbles up from the controls in its label.
+          onFocus={stopPropagation}
+          onBlur={stopPropagation}
         >
           <EditableTitle
             title={component.meta.text}
