@@ -104,7 +104,7 @@ export default function QueryCostWarningSettings({
   }
   const disableRule = () => {
     const disabled: Record<string, unknown> =
-      supported && !metricDefinition
+      !supported || !metricDefinition
         ? { ...rule, enabled: false }
         : disableQueryCostWarning(rule);
     if (typeof disabled.all_users !== 'boolean') delete disabled.all_users;

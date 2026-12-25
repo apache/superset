@@ -312,6 +312,13 @@ test.each(['0', '-1'])(
 
 test.each([
   null,
+  { enabled: true, metric: 'bytes_processed', threshold: 10, unexpected: true },
+  {
+    enabled: false,
+    metric: 'bytes_processed',
+    threshold: 10,
+    unexpected: true,
+  },
   { enabled: 'invalid', metric: 'bytes_processed', threshold: 10 },
   { enabled: false, metric: 'bytes_processed', threshold: -1 },
   { enabled: true, metric: 'bytes_processed', threshold: 'invalid' },
@@ -334,29 +341,33 @@ test.each([
   expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
 });
 
-test('a no-longer-supported saved rule can be disabled while preserving its value', () => {
-  render(
-    <SettingsHarness
-      engine="sqlite"
-      metric={null}
-      extra={{
-        query_cost_warning: {
-          enabled: true,
-          metric: 'bytes_processed',
-          threshold: 100,
-        },
-      }}
-    />,
-  );
-  expect(screen.getByText(/This engine does not support/)).toBeInTheDocument();
-  fireEvent.click(screen.getByLabelText('Enable pre-run warnings'));
-  expect(savedExtra().query_cost_warning).toEqual({
-    enabled: false,
-    metric: 'bytes_processed',
-    threshold: 100,
-  });
-  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
-});
+test.each([
+  { metric: 'bytes_processed', threshold: 100 },
+  { threshold: 'inactive', options: { mode: 'notice' } },
+])(
+  'disabling an unsupported rule preserves its engine settings (%j)',
+  settings => {
+    render(
+      <SettingsHarness
+        engine="sqlite"
+        metric={null}
+        extra={
+          { query_cost_warning: { enabled: true, ...settings } } as ExtraJson
+        }
+      />,
+    );
+    expect(
+      screen.getByText(/This engine does not support/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.click(screen.getByLabelText('Enable pre-run warnings'));
+    expect(savedExtra().query_cost_warning).toEqual({
+      enabled: false,
+      ...settings,
+    });
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  },
+);
 
 test.each([
   undefined,

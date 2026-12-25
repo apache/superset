@@ -124,20 +124,28 @@ export function getQueryCostWarningError(
   if ('all_users' in rule && typeof rule.all_users !== 'boolean') {
     return t('The warning audience setting must be a boolean.');
   }
-  if (supported && metric == null) {
-    return typeof rule.enabled === 'boolean'
-      ? undefined
-      : t(
-          'Saved warning settings are invalid. Turn warnings off to clear invalid fields.',
-        );
-  }
-  if (
-    typeof rule.enabled !== 'boolean' ||
-    ('metric' in rule && typeof rule.metric !== 'string')
-  ) {
-    return t(
+  const invalidSettings = () =>
+    t(
       'Saved warning settings are invalid. Turn warnings off to clear invalid fields.',
     );
+  if (typeof rule.enabled !== 'boolean') return invalidSettings();
+  if (!supported && !rule.enabled) return undefined;
+  if (supported && metric == null) return undefined;
+  if (
+    rule.enabled &&
+    (!supported || !isQueryCostWarningMetric(metric) || rule.metric !== metric)
+  ) {
+    return t(
+      'The saved warning metric is not supported by this engine. Turn warnings off or enter a new threshold.',
+    );
+  }
+  if (
+    ('metric' in rule && typeof rule.metric !== 'string') ||
+    Object.keys(rule).some(
+      key => !['enabled', 'all_users', 'metric', 'threshold'].includes(key),
+    )
+  ) {
+    return invalidSettings();
   }
   if (
     'threshold' in rule &&
@@ -163,18 +171,8 @@ export function getQueryCostWarningError(
   ) {
     return t('Enter whole bytes, no greater than 9,007,199,254,740,991.');
   }
-  if (rule.enabled) {
-    if (
-      !supported ||
-      !isQueryCostWarningMetric(metric) ||
-      rule.metric !== metric
-    ) {
-      return t(
-        'The saved warning metric is not supported by this engine. Turn warnings off or enter a new threshold.',
-      );
-    }
-    if (!('threshold' in rule)) return t('Enter a warning threshold.');
-  }
+  if (rule.enabled && !('threshold' in rule))
+    return t('Enter a warning threshold.');
   return undefined;
 }
 
