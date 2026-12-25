@@ -213,6 +213,59 @@ def test_tsql_mutating_phrases_in_batches(engine: str, batch: str, write: str) -
 
 @pytest.mark.parametrize("engine", ["mssql", "sybase"])
 @pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT a, b * receive FROM t",
+        "SELECT a + receive FROM t",
+        "SELECT a FROM t WHERE receive > 1",
+        "SELECT a FROM t WHERE a = 1 AND receive = 2",
+        "SELECT a FROM t ORDER BY receive",
+        "SELECT CASE WHEN a = 1 THEN receive END FROM t",
+        "SELECT a FROM t WHERE NOT rename = 1",
+        "SELECT * FROM a JOIN dbo.b send ON conversation.id = b.id",
+        "SELECT a FROM t GROUP BY receive",
+        "SELECT * FROM a JOIN (SELECT 1 x) send ON conversation.x = 1",
+        "SELECT * FROM a, b send WHERE send.x = 1",
+        "SELECT * FROM a JOIN b send ON send.id = a.id",
+        "SELECT * FROM a JOIN dbo.b send ON b.x = a.x",
+    ],
+)
+@pytest.mark.parametrize(
+    "batch",
+    ["BEGIN {query} END", "SET NOCOUNT ON {query}"],
+)
+def test_tsql_mutating_phrase_heads_as_operands_are_read_only(
+    engine: str, query: str, batch: str
+) -> None:
+    """A phrase head used as an operand or a qualified-table alias is a name."""
+    from superset.sql.parse import SQLStatement
+
+    sql = batch.format(query=query)
+    assert not SQLStatement(sql, engine).is_mutating()
+    assert not SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "BEGIN SELECT a FROM t WHERE a > 5 RECEIVE * FROM q END",
+        "BEGIN SELECT a FROM t ORDER BY a RECEIVE * FROM q END",
+        "BEGIN SELECT a FROM t WHERE a = b SEND ON CONVERSATION @h (N'x') END",
+        "BEGIN IF 1=1 SELECT 1 ELSE RECEIVE * FROM q END",
+        "SET NOCOUNT ON SELECT a FROM t WHERE a IN (1) RECEIVE * FROM q",
+    ],
+)
+def test_tsql_mutating_phrases_after_operands(engine: str, sql: str) -> None:
+    """A write that follows a complete operand still starts a statement."""
+    from superset.sql.parse import SQLStatement
+
+    assert SQLStatement(sql, engine).is_mutating()
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
     "sql",
     [
         "BEGIN RECEIVE * FROM q END",

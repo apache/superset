@@ -3296,15 +3296,15 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
     # Writes and server administration whose leading word is not reserved, so
     # it can also be an unquoted name. These are matched only in text that
     # sqlglot keeps opaque, and only where a statement can start: the word in
-    # a select list, after ``FROM`` or ``JOIN``, or as an ``AS`` alias is a
-    # name. Elsewhere a column or alias spelled the same way is classified as
-    # a write, which errs toward blocking.
+    # a select list, after ``FROM`` or ``JOIN``, as an ``AS`` alias, or as an
+    # operand is a name. Elsewhere a column or alias spelled the same way is
+    # classified as a write, which errs toward blocking.
     _TSQL_UNRESERVED_WRITE_PHRASES: tuple[tuple[str, ...], ...] = (
         ("DISABLE", "TRIGGER"),
         ("ENABLE", "TRIGGER"),
         # Service Broker: sending, receiving (which removes messages from the
         # queue), and opening, moving or ending a conversation all write.
-        ("SEND",),
+        ("SEND", "ON", "CONVERSATION"),
         ("RECEIVE",),
         ("BEGIN", "DIALOG"),
         ("BEGIN", "CONVERSATION"),
@@ -3331,6 +3331,47 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
     # Words after which an unreserved word is a name, not a statement head.
     _TSQL_NAME_POSITION_WORDS: frozenset[str] = frozenset(
         {"AS", "SELECT", "FROM", "JOIN", ",", "DISTINCT"}
+    )
+
+    # Words after which an operand must follow, so no statement starts there.
+    # ``ORDER BY`` and ``GROUP BY`` are single tokens, seen by their first
+    # word. ``ELSE`` and ``(`` are left out: ``IF ... ELSE RECEIVE ...`` and
+    # ``WAITFOR (RECEIVE ...)`` start statements.
+    _TSQL_OPERAND_POSITION_WORDS: frozenset[str] = frozenset(
+        {
+            "AND",
+            "BY",
+            "GROUP",
+            "HAVING",
+            "NOT",
+            "ON",
+            "OR",
+            "ORDER",
+            "THEN",
+            "WHEN",
+            "WHERE",
+        }
+    )
+
+    # Operators that take a right-hand operand, so no statement starts after.
+    _TSQL_OPERATOR_TOKEN_TYPES: frozenset[TokenType] = frozenset(
+        {
+            TokenType.EQ,
+            TokenType.NEQ,
+            TokenType.GT,
+            TokenType.GTE,
+            TokenType.LT,
+            TokenType.LTE,
+            TokenType.PLUS,
+            TokenType.DASH,
+            TokenType.STAR,
+            TokenType.SLASH,
+            TokenType.MOD,
+            TokenType.AMP,
+            TokenType.PIPE,
+            TokenType.CARET,
+            TokenType.DPIPE,
+        }
     )
 
     # Tokens whose text is a literal or a quoted name rather than a keyword.
@@ -3489,6 +3530,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                     for phrase in self._TSQL_UNRESERVED_WRITE_PHRASES
                 )
                 and not self._tsql_in_name_position(tokens, words, index)
+                and self._tsql_send_has_handle(words, index)
             )
         ):
             return True
@@ -3570,10 +3612,11 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         """
         Check whether an unreserved word sits where only a name can.
 
-        That is the first item of a select list, or the word after ``AS``,
-        ``SELECT``, ``FROM``, ``JOIN``, ``DISTINCT`` or a comma: no statement
-        starts there. Literals and quoted names carry no word, so a string
-        spelled like one of those keywords does not count.
+        That is the first item of a select list, the word after ``AS``,
+        ``SELECT``, ``FROM``, ``JOIN``, ``DISTINCT`` or a comma, or an operand
+        after a binary operator or a word such as ``WHERE``, ``ON`` or ``AND``:
+        no statement starts there. Literals and quoted names carry no word, so
+        a string spelled like one of those keywords does not count.
 
         :param tokens: The tokens of the text sent to the server
         :param words: The upper-cased first word of each token, empty for
@@ -3581,18 +3624,34 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         :param index: The position of the candidate token
         :return: True if the token can only be a name
         """
-        # In JOIN <table> send ON ..., SEND is an implicit table alias,
-        # not the start of a Service Broker command.
-        if (
-            words[index] == "SEND"
-            and index >= 2
-            and words[index - 2] == "JOIN"
-            and words[index + 1 : index + 2] == ["ON"]
+        if index > 0 and (
+            words[index - 1]
+            in self._TSQL_NAME_POSITION_WORDS | self._TSQL_OPERAND_POSITION_WORDS
+            or tokens[index - 1].token_type in self._TSQL_OPERATOR_TOKEN_TYPES
         ):
             return True
-        return (
-            index > 0 and words[index - 1] in self._TSQL_NAME_POSITION_WORDS
-        ) or self._tsql_starts_select_list(tokens, words, index)
+        return self._tsql_starts_select_list(tokens, words, index)
+
+    @staticmethod
+    def _tsql_send_has_handle(words: list[str], index: int) -> bool:
+        """
+        Check that ``SEND ON CONVERSATION`` is followed by a handle.
+
+        A ``send`` table alias can precede ``ON conversation.id`` or
+        ``ON conversation = ...``; a ``SEND`` statement instead takes a
+        variable, a literal, or a parenthesized handle list.
+
+        :param words: The upper-cased first word of each token, empty for
+            literals and quoted names
+        :param index: The position of the candidate token
+        :return: False only for ``SEND ON CONVERSATION`` without a handle
+        """
+        if words[index] != "SEND":
+            return True
+        argument = index + 3
+        if words[argument : argument + 1] == ["("]:
+            argument += 1
+        return words[argument : argument + 1] in (["@"], [""])
 
     def _tsql_starts_select_list(
         self,
