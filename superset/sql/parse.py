@@ -3352,6 +3352,12 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         }
     )
 
+    # Words that continue an expression after an operand, so a one-word
+    # statement head that they follow is a name.
+    _TSQL_OPERAND_FOLLOWING_WORDS: frozenset[str] = frozenset(
+        {"AND", "BETWEEN", "ELSE", "END", "IN", "IS", "LIKE", "NOT", "OR", "THEN"}
+    )
+
     # Operators that take a right-hand operand, so no statement starts after.
     _TSQL_OPERATOR_TOKEN_TYPES: frozenset[TokenType] = frozenset(
         {
@@ -3523,14 +3529,16 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         if opaque and (
             words[index : index + len(self._TSQL_SEQUENCE_ADVANCE)]
             == list(self._TSQL_SEQUENCE_ADVANCE)
-            or (
-                any(
-                    words[index : index + len(phrase)] == list(phrase)
-                    for phrase in self._TSQL_UNRESERVED_WRITE_PHRASES
+            or any(
+                words[index : index + len(phrase)] == list(phrase)
+                and not (
+                    len(phrase) == 1
+                    and self._tsql_operand_follows(tokens, words, index)
                 )
-                and not self._tsql_in_name_position(tokens, words, index)
-                and self._tsql_send_has_handle(tokens, words, index)
+                for phrase in self._TSQL_UNRESERVED_WRITE_PHRASES
             )
+            and not self._tsql_in_name_position(tokens, words, index)
+            and self._tsql_send_has_handle(tokens, words, index)
         ):
             return True
         if word not in self._TSQL_MUTATING_KEYWORDS:
@@ -3630,6 +3638,40 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         ):
             return True
         return self._tsql_starts_select_list(tokens, words, index)
+
+    def _tsql_operand_follows(
+        self,
+        tokens: list[Token],
+        words: list[str],
+        index: int,
+    ) -> bool:
+        """
+        Check whether a one-word statement head is used as an operand.
+
+        ``RECEIVE``, ``RENAME`` and ``REORG`` always take an argument, so the
+        word is a name when what follows can only continue an expression:
+        a closing parenthesis, a comma, a binary operator or a predicate
+        keyword, as in ``SUM(receive * 2)``, ``(receive)`` or
+        ``ON receive = u.x``. ``RECEIVE * FROM q`` and ``RECEIVE *, x FROM q``
+        select every column, so a ``*`` followed by ``FROM`` or a comma keeps
+        the statement.
+
+        :param tokens: The tokens of the text sent to the server
+        :param words: The upper-cased first word of each token, empty for
+            literals and quoted names
+        :param index: The position of the candidate token
+        :return: True if the token is followed by an operand continuation
+        """
+        if index + 1 >= len(tokens):
+            return False
+        following = tokens[index + 1]
+        if following.token_type == TokenType.STAR:
+            return words[index + 2 : index + 3] not in (["FROM"], [","])
+        return (
+            following.token_type in {TokenType.R_PAREN, TokenType.COMMA}
+            or following.token_type in self._TSQL_OPERATOR_TOKEN_TYPES
+            or words[index + 1] in self._TSQL_OPERAND_FOLLOWING_WORDS
+        )
 
     def _tsql_send_has_handle(
         self,

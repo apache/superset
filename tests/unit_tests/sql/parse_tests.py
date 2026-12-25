@@ -12984,6 +12984,48 @@ def test_tsql_names_matching_unreserved_heads_are_read_only(
     assert not SQLScript(sql, engine).has_mutation()
 
 
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SET NOCOUNT ON SELECT (receive * 2) FROM t",
+        "SET NOCOUNT ON SELECT SUM(receive * 2) FROM t",
+        "SET NOCOUNT ON SELECT a FROM t JOIN u ON receive * 2 = u.x",
+        "SET NOCOUNT ON SELECT a FROM t JOIN u ON (receive * 2) = u.x",
+        "SET NOCOUNT ON SELECT a FROM t JOIN u ON receive = u.x",
+        "SET NOCOUNT ON SELECT a FROM t JOIN u ON receive IS NULL",
+        "SET NOCOUNT ON SELECT a, (receive) FROM t",
+        "SET NOCOUNT ON SELECT a FROM t WHERE a IN (receive, 2)",
+        "SET NOCOUNT ON SELECT CASE WHEN a = 1 THEN 1 ELSE receive END FROM t",
+        "SET NOCOUNT ON SELECT SUM(rename * 2) FROM t",
+        "SET NOCOUNT ON SELECT a FROM t JOIN u ON rename = u.x",
+        "SET NOCOUNT ON SELECT (reorg + 1) FROM t",
+        "BEGIN SELECT SUM(receive * 2) FROM t END",
+    ],
+)
+def test_tsql_unreserved_heads_used_as_operands_are_read_only(
+    engine: str, sql: str
+) -> None:
+    """A one-word statement head followed by an operator or ``)`` is a name."""
+    assert not SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SET NOCOUNT ON RECEIVE * FROM q",
+        "SET NOCOUNT ON RECEIVE *, message_body FROM q",
+        "SET NOCOUNT ON RECEIVE @h = conversation_handle FROM q",
+        "BEGIN WAITFOR (RECEIVE TOP (1) * FROM q) END",
+        "SET NOCOUNT ON REORG REBUILD t",
+    ],
+)
+def test_tsql_unreserved_heads_with_arguments_are_writes(engine: str, sql: str) -> None:
+    """``RECEIVE *`` and other one-word heads with an argument stay writes."""
+    assert SQLScript(sql, engine).has_mutation()
+
+
 @pytest.mark.parametrize("quoted", ['"hello"', '"a""b"', '"a]b"', "[hello]"])
 def test_sybase_preserves_quoted_tokens(quoted: str) -> None:
     """Formatting must not turn a double-quoted ASE string into a bracketed name."""
