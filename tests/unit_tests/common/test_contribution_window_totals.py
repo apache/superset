@@ -19,6 +19,8 @@
 from __future__ import annotations
 
 import copy
+import sqlite3
+from contextlib import closing
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -775,15 +777,85 @@ def test_page_cache_key_names_window_metrics_by_definition(
     )
 
 
-@pytest.mark.parametrize("select_page_metrics", [False, True], ids=["sql", "semantic"])
-def test_page_cache_key_ignores_window_metric_order(
-    app_context: None, select_page_metrics: bool
+def test_semantic_page_cache_key_ignores_percentage_metric_order(
+    app_context: None,
 ) -> None:
-    """The window sums each metric on its own, so its metric order does not
-    change the page's shares, and does not change the page's key."""
-    assert _page_keys(["revenue", "cost"], select_page_metrics) == _page_keys(
-        ["cost", "revenue"], select_page_metrics
+    """A semantic view's window selects the page's metrics first, in the page's
+    order. A request that only lists its percentage metrics in another order
+    gives the same window, so the page's key is the same."""
+    assert _page_keys(["revenue", "cost"], True) == _page_keys(
+        ["cost", "revenue"], True
     )
+
+
+def test_sql_page_cache_key_names_the_window_metric_order(
+    app_context: None, mocker: MockerFixture
+) -> None:
+    """A series limit with no metric of its own ranks the groups by the query's
+    first metric. Two windows on the same metrics in another order then keep
+    other groups and sum other totals, so their pages must not share a key."""
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+    from superset.models.core import Database
+
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.get_guest_rls_filters",
+        return_value=[],
+    )
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.is_guest_user",
+        return_value=False,
+    )
+    dataset = SqlaTable(
+        id=1,
+        table_name="sales",
+        columns=[TableColumn(column_name="region", type="TEXT")],
+        metrics=[
+            SqlMetric(metric_name="revenue", expression="SUM(revenue)"),
+            SqlMetric(metric_name="cost", expression="SUM(cost)"),
+        ],
+        database=Database(id=1, database_name="sales", sqlalchemy_uri="sqlite://"),
+    )
+
+    def revenue_total_and_page_keys(metrics: list[Any]) -> tuple[float, str, str]:
+        shared: dict[str, Any] = {"datasource": dataset, "columns": ["region"]}
+        queries = [
+            QueryObject(
+                metrics=["revenue"],
+                row_limit=2,
+                post_processing=[_contribution(10)],
+                **shared,
+            ),
+            QueryObject(
+                metrics=metrics,
+                row_limit=10,
+                series_columns=["region"],
+                series_limit=2,
+                is_window_totals=True,
+                **shared,
+            ),
+        ]
+        cache_values: dict[str, Any] = {
+            "queries": [copy.deepcopy(query.to_dict()) for query in queries]
+        }
+        normalize_contribution_totals(queries, cache_values)
+        sql = dataset.get_query_str_extended(queries[1].to_dict()).sql
+        with closing(sqlite3.connect(":memory:")) as con:
+            con.execute("CREATE TABLE sales (region TEXT, revenue REAL, cost REAL)")
+            con.executemany(
+                "INSERT INTO sales VALUES (?, ?, ?)",
+                [("a", 40, 1), ("b", 30, 2), ("c", 10, 50), ("d", 5, 60)],
+            )
+            window = pd.read_sql_query(sql, con)
+        raw_page = QueryObject(datasource=dataset, **cache_values["queries"][0])
+        return window["revenue"].sum(), queries[0].cache_key(), raw_page.cache_key()
+
+    by_revenue = revenue_total_and_page_keys(["revenue", "cost"])
+    by_cost = revenue_total_and_page_keys(["cost", "revenue"])
+
+    # The top two regions by revenue, then by cost.
+    assert (by_revenue[0], by_cost[0]) == (70, 15)
+    assert by_revenue[1] != by_cost[1]
+    assert by_revenue[2] != by_cost[2]
 
 
 @pytest.mark.parametrize("select_page_metrics", [False, True], ids=["sql", "semantic"])
