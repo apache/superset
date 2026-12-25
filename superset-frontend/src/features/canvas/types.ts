@@ -275,6 +275,8 @@ export interface CanvasObject {
   changed_by?: { id: number; first_name: string; last_name: string } | null;
   editors?: Subject[];
   viewers?: Subject[];
+  /** Whether the current user may change it, as the canvas page's `canEdit`. */
+  can_edit?: boolean;
 }
 
 /** `GET /api/v1/canvas/<id>`. */

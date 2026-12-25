@@ -109,6 +109,9 @@ function CanvasActionsCell({
   onShare: (canvas: CanvasObject) => void;
   onDelete: (canvas: CanvasObject) => void;
 }) {
+  // Both change the canvas, so they're offered on the terms its page offers
+  // Share: the row says whether this user may change it.
+  if (!original.can_edit) return null;
   const actions: ListViewActionProps[] = [
     {
       label: 'share-action',

@@ -200,6 +200,46 @@ def test_text_search_does_not_widen_what_a_restricted_user_sees(
     assert listed["count"] == 2
 
 
+@CANVAS_ENABLED
+@pytest.mark.parametrize(
+    "can_write, expected",
+    [
+        (True, {"edited": True, "viewed": False}),
+        (False, {"edited": False, "viewed": False}),
+    ],
+    ids=["editor-of-one", "no-route-write"],
+)
+def test_list_rows_say_which_canvases_the_caller_may_change(
+    client: Any,
+    full_api_access: None,
+    api_session: None,
+    session: Session,
+    shared: dict[str, Any],
+    mocker: MockerFixture,
+    can_write: bool,
+    expected: dict[str, bool],
+) -> None:
+    """
+    The list offers a canvas's share and delete actions on the terms its page
+    offers Share: ``can_write`` on Canvas and editorship of that canvas. A
+    viewer who holds ``can_write`` is not offered a dialog whose save is
+    refused.
+    """
+    session.commit()
+    as_user(mocker)
+    mocker.patch("superset.security.manager.get_user_id", return_value=7)
+    mocker.patch("superset.subjects.utils.get_user_subject_ids", return_value=[1])
+    mocker.patch(
+        "superset.canvas.api.security_manager.can_access",
+        side_effect=lambda permission, view: can_write
+        or (permission, view) != ("can_write", "Canvas"),
+    )
+
+    listed = client.get("/api/v1/canvas/").json
+
+    assert {row["title"]: row["can_edit"] for row in listed["result"]} == expected
+
+
 @pytest.mark.parametrize(
     "app",
     [{"FEATURE_FLAGS": {"CANVAS": True}, "EXCLUDE_USERS_FROM_LISTS": ["robot"]}],
