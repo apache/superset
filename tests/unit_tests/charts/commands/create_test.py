@@ -149,6 +149,36 @@ def test_create_binds_context_before_hook(
     assert created.dashboards == []
 
 
+def test_create_keeps_malformed_query_context(
+    session: Session, mocker: MockerFixture
+) -> None:
+    """A query context that isn't valid JSON is stored as is, not rejected."""
+    Slice.metadata.create_all(session.get_bind())
+    user = User(
+        username="copy_author",
+        first_name="Copy",
+        last_name="Author",
+        email="copy@example.test",
+    )
+    session.add(user)
+    session.flush()
+    g.user = user
+    command = CreateChartCommand(
+        {
+            "slice_name": "Copy",
+            "datasource_id": 22,
+            "datasource_type": "table",
+            "viz_type": "mixed_timeseries",
+            "query_context": "{not json",
+        },
+        bind_query_context=True,
+    )
+    mocker.patch.object(command, "validate")
+    created = command.run()
+    assert created.id is not None
+    assert created.query_context == "{not json"
+
+
 def test_context_binding_failure_rolls_back_creation(
     session: Session, mocker: MockerFixture
 ) -> None:
@@ -264,6 +294,17 @@ async def test_bound_mixed_yoy_percentage_copy_saved_data_endpoint(
     session.flush()
     mocker.patch.object(security_manager, "raise_for_access")
     mocker.patch("superset.commands.chart.create.populate_subjects")
+    # The SQL assertions below read ``query``, which chart-data responses only
+    # carry for roles with "can view query on Dashboard".
+    can_access = security_manager.can_access
+    mocker.patch.object(
+        security_manager,
+        "can_access",
+        side_effect=lambda permission, view: (
+            (permission, view) == ("can_view_query", "Dashboard")
+            or can_access(permission, view)
+        ),
+    )
     created = await _save_copy_via_tool(
         source,
         mixed_yoy_percentage_config(

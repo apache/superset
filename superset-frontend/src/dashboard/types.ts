@@ -44,6 +44,8 @@ import { TagType } from 'src/components/Tag/TagType';
 import { ChartState } from '../explore/types';
 import { AutoRefreshStatus } from './types/autoRefresh';
 import type { SavedViewsState } from './components/nativeFilters/FilterBar/SavedViews/types';
+import type { TimeRangeLimitsState } from './reducers/timeRangeLimits';
+import type { TimeRangeAdjustment } from 'src/components/TimeRangeAdjustmentList/types';
 
 export type { Dashboard } from 'src/types/Dashboard';
 
@@ -147,6 +149,13 @@ export type DashboardState = {
     dashboardId: number;
     data: JsonObject;
   };
+  copyAdjustConfirmMetadata?: {
+    dashboardId: number;
+    data: JsonObject;
+    adjustments: TimeRangeAdjustment[];
+    fingerprint: string;
+    changed: boolean;
+  };
   chartStates?: Record<string, JsonObject>;
   autoRefreshStatus?: AutoRefreshStatus;
   autoRefreshPaused?: boolean;
@@ -157,6 +166,7 @@ export type DashboardState = {
   refreshErrorCount?: number;
   autoRefreshFetchStartTime?: number | null;
   autoRefreshPauseOnInactiveTab?: boolean;
+  propertiesModalSection?: string | null;
   labelsColorMapMustSync?: boolean;
   sharedLabelsColorsMustSync?: boolean;
   maxUndoHistoryExceeded?: boolean;
@@ -188,6 +198,11 @@ export type DashboardInfo = {
   userId: string;
   dash_edit_perm: boolean;
   json_metadata: string;
+  // Display-only native filter names resolved for the viewer's locale
+  // (read-only), keyed by filter id. Only filters whose name actually
+  // translates appear; the canonical name in json_metadata is untouched.
+  // Absent/null when translation is off or nothing translates.
+  localized_native_filter_names?: Record<string, string> | null;
   metadata: {
     native_filter_configuration: FilterConfigItem[];
     chart_configuration: ChartConfiguration;
@@ -288,6 +303,7 @@ export type RootState = {
   impressionId: string;
   nativeFilters: NativeFiltersState;
   dashboardSavedViews?: SavedViewsState;
+  timeRangeLimits: TimeRangeLimitsState;
   user: UserWithPermissionsAndRoles;
   common?: { conf: JsonObject };
   lastModifiedTime: number;
@@ -302,6 +318,11 @@ export type Charts = { [key: number]: Chart };
 type ComponentTypesKeys = keyof typeof componentTypes;
 export type ComponentType = (typeof componentTypes)[ComponentTypesKeys];
 
+export type DynamicTitleConfig = {
+  template: string;
+  tokenMappings: Record<string, string>;
+};
+
 export type LayoutItemMeta = {
   chartId?: number;
   defaultText?: string;
@@ -309,6 +330,7 @@ export type LayoutItemMeta = {
   placeholder?: string;
   sliceName?: string;
   sliceNameOverride?: string;
+  dynamicTitle?: DynamicTitleConfig;
   text?: string;
   uuid?: string;
   width?: number;
@@ -424,6 +446,7 @@ export enum MenuKeys {
   Share = 'share',
   ShareByEmail = 'share_by_email',
   CopyLink = 'copy_link',
+  CopyTabLink = 'copy_tab_link',
   Download = 'download',
   SaveModal = 'save_modal',
   RefreshDashboard = 'refresh_dashboard',
@@ -437,4 +460,5 @@ export enum MenuKeys {
   ExportPivotXlsx = 'export_pivot_xlsx',
   EmbedCode = 'embed_code',
   VersionHistory = 'version_history',
+  ConvertToCanvas = 'convert_to_canvas',
 }

@@ -19,19 +19,27 @@
 import { useEffect, useState } from 'react';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import { NO_TIME_RANGE, getExtensionsRegistry } from '@superset-ui/core';
+import { t } from '@apache-superset/core/translation';
 import DateFilterControl from 'src/explore/components/controls/DateFilterControl';
-import type { TimeRangeFilterValue } from './echarts/chartData';
+import {
+  filterSourceOf,
+  type DataSource,
+  type TimeRangeFilterValue,
+} from './echarts/chartData';
+import FilterField, { filterLabel } from './FilterField';
+import { useFilterPublisher } from './filterBar';
 
 const initialRange = (value: unknown): string =>
   typeof value === 'string' && value ? value : NO_TIME_RANGE;
 
 function FilterTimeRange({
-  datasetId,
+  source,
   column,
   nodeId,
   props,
+  title,
   setFilterValue,
-}: CanvasRendererProps & { datasetId: number; column: string }) {
+}: CanvasRendererProps & { source: DataSource; column: string }) {
   // The same extension point the dashboard's native time filter uses, so a
   // deployment's replacement control applies here too.
   const DateFilterComponent =
@@ -40,44 +48,59 @@ function FilterTimeRange({
   const [timeRange, setTimeRange] = useState(() =>
     initialRange(props?.defaultTimeRange),
   );
+  const publish = useFilterPublisher(nodeId, setFilterValue, () =>
+    setTimeRange(NO_TIME_RANGE),
+  );
 
   // As for `filter.select`: always publish, so an empty range clears a value
-  // the previous binding left.
+  // the previous binding left. Without a column the range is global: it
+  // carries no dataset, so saved charts apply it on their own time column.
   useEffect(() => {
-    const value: TimeRangeFilterValue | null =
-      timeRange !== NO_TIME_RANGE ? { datasetId, column, timeRange } : null;
-    setFilterValue(value);
+    let value: TimeRangeFilterValue | null = null;
+    if (timeRange !== NO_TIME_RANGE) {
+      value = column ? { ...source, column, timeRange } : { timeRange };
+    }
+    publish(value);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timeRange]);
 
   return (
-    <DateFilterComponent
-      name={nodeId}
-      value={timeRange}
-      onChange={(next?: string) => setTimeRange(initialRange(next))}
-    />
+    <FilterField
+      label={column ? filterLabel(title, column) : title || t('Time range')}
+    >
+      <DateFilterComponent
+        name={nodeId}
+        value={timeRange}
+        onChange={(next?: string) => setTimeRange(initialRange(next))}
+      />
+    </FilterField>
   );
 }
 
 /**
- * A time range picker on one temporal column. Its value reaches the widgets in
- * its scope as `{datasetId, column, timeRange}`, or clears with no range.
+ * A time range picker on one temporal column or semantic dimension, or on
+ * every saved chart's own time column when it names none. Its value reaches
+ * the widgets in its scope as `{datasetId, column, timeRange}`
+ * (`semanticViewId` and the `semanticSelectionVersion` its column was picked
+ * under for a semantic view, `{timeRange}` alone for the global form), or
+ * clears with no range. The server refuses a range picked under an older
+ * version of the view, as the select filter refuses its values.
  */
 export default function FilterTimeRangeRenderer(widget: CanvasRendererProps) {
-  const datasetId = Number(widget.props?.datasetId);
+  const source = filterSourceOf(widget.props);
   const column =
     typeof widget.props?.column === 'string' ? widget.props.column : '';
   const sourceKey = JSON.stringify([
     widget.canvasId,
     widget.nodeId,
-    datasetId,
+    source,
     column,
   ]);
   return (
     <FilterTimeRange
       key={sourceKey}
       {...widget}
-      datasetId={datasetId}
+      source={source}
       column={column}
     />
   );

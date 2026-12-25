@@ -19,7 +19,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -28,7 +28,15 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from superset.mcp_service.chart.schemas import DataColumn, PerformanceMetadata
 from superset.mcp_service.common.cache_schemas import CacheStatus
 from superset.mcp_service.common.error_schemas import MCPBaseError
-from superset.mcp_service.common.time_range_validation import validate_time_range
+from superset.mcp_service.common.metric_currency import DiscoveredMetricCurrency
+from superset.mcp_service.common.time_range_validation import (
+    calendar_dates_to_time_range,
+    END_DATE_DESCRIPTION,
+    EXPLICIT_RANGE_EXAMPLE,
+    normalize_time_grain,
+    START_DATE_DESCRIPTION,
+    validate_time_range,
+)
 from superset.mcp_service.utils.serialization import (
     JsonSafeRows,
     OptionalRowCount,
@@ -103,6 +111,10 @@ class DimensionInfo(BaseModel):
     is_dttm: bool = False
     groupby: bool = True
     filterable: bool = True
+    grains: list[str] | None = None
+    allows_default_grain: bool | None = None
+    omitted_grain: str | None = None
+    ungrained_filter: str | None = None
     source: Literal["builtin", "external"] = "builtin"
 
 
@@ -119,6 +131,11 @@ class MetricInfo(BaseModel):
     description: str | None = None
     expression: str | None = None
     d3format: str | None = None
+    currency: DiscoveredMetricCurrency = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Saved currency formatting; omitted when no symbol is configured.",
+    )
     warning_text: str | None = None
     source: Literal["builtin", "external"] = "builtin"
     dataset_id: int | None = None
@@ -151,7 +168,10 @@ class ListMetricsRequest(BaseModel):
 
     search: str | None = Field(
         default=None,
-        description="Optional search string to filter metrics by name or description.",
+        description=(
+            "Optional search string to filter metrics by name, "
+            "display name, or description."
+        ),
     )
     dataset_id: int | None = Field(
         default=None,
@@ -248,6 +268,15 @@ class GetTableFilter(BaseModel):
         description="Filter value. Use a list for 'IN'/'NOT IN' operators.",
     )
 
+    grain: str | None = Field(
+        default=None,
+        description=(
+            "Semantic-view ISO grain; null is native, omit for the default. "
+            "Compares whole buckets with ==, !=, IN, NOT IN; refused on ranges "
+            "(>, >=, <, <=, TEMPORAL_RANGE), which compare raw values."
+        ),
+    )
+
     @model_validator(mode="after")
     def _validate_temporal_range_val(self) -> "GetTableFilter":
         """Validate a filter comparator before it reaches the shared parser.
@@ -295,6 +324,13 @@ class GetTableRequest(BaseModel):
         default_factory=list,
         description="Dimension or column names to group by.",
     )
+    dimension_grains: dict[str, str | None] = Field(
+        default_factory=dict,
+        description=(
+            "Semantic-view ISO grains by selected dimension; null is native, "
+            "omitted keys use defaults."
+        ),
+    )
     filters: list[GetTableFilter] = Field(
         default_factory=list,
         description="Optional filters to apply.",
@@ -305,16 +341,21 @@ class GetTableRequest(BaseModel):
             "Optional time range string. Use Superset relative shorthands "
             "like 'Last 7 days', 'Last 30 days', 'Last year', 'Current "
             "week', 'previous calendar year', or an ISO-8601 range like "
-            "'2024-01-01 : 2024-12-31'. Requires a temporal dimension. "
-            "Bracket shorthands like '[year]' or '[quarter]' are also "
-            "accepted and normalized to the equivalent 'Last <unit>' form."
+            f"{EXPLICIT_RANGE_EXAMPLE}; for calendar dates use start_date and "
+            "end_date instead. Requires a temporal dimension. '[year]'-style "
+            "shorthands mean 'Last <unit>'."
         ),
     )
+    start_date: date | None = Field(default=None, description=START_DATE_DESCRIPTION)
+    end_date: date | None = Field(default=None, description=END_DATE_DESCRIPTION)
     time_column: str | None = Field(
         default=None,
         description=(
             "Name of the temporal column/dimension to apply time_range to. "
-            "Inferred from the dataset's main_dttm_col when omitted."
+            "If omitted: a dataset's main_dttm_col; on a view, the one "
+            "temporal dimension selected, else the view's default, else the "
+            "only one the selected metrics and dimensions reach. Otherwise "
+            "refused."
         ),
     )
     time_grain: str | None = Field(
@@ -333,17 +374,7 @@ class GetTableRequest(BaseModel):
     @classmethod
     def normalize_time_grain(cls, value: str | None) -> str | None:
         """Normalize grain names while leaving durations for view validation."""
-        from superset_core.semantic_layers.types import Grain, Grains
-
-        if value is None or not value.strip():
-            return None
-        value = value.strip()
-        names: dict[str, str] = {
-            grain.name.casefold(): grain.representation
-            for grain in vars(Grains).values()
-            if isinstance(grain, Grain)
-        }
-        return names.get(value.casefold(), value)
+        return normalize_time_grain(value)
 
     row_limit: int = Field(
         default=1000,
@@ -369,6 +400,13 @@ class GetTableRequest(BaseModel):
     @classmethod
     def _validate_time_range(cls, v: str | None) -> str | None:
         return validate_time_range(v)
+
+    @model_validator(mode="after")
+    def _apply_calendar_dates(self) -> "GetTableRequest":
+        self.time_range = calendar_dates_to_time_range(
+            self.time_range, self.start_date, self.end_date
+        )
+        return self
 
 
 class GetTableResponse(BaseModel):
@@ -427,6 +465,13 @@ class GetCompatibleDimensionsRequest(BaseModel):
         default_factory=list,
         description="Dimension names already selected.",
     )
+    dimension_grains: dict[str, str | None] = Field(
+        default_factory=dict,
+        description=(
+            "Explicit grains by selected dimension name; null means native, "
+            "omitted keys use the declared default. External semantic views only."
+        ),
+    )
     dataset_id: int | None = Field(
         default=None,
         description="Built-in dataset ID to query. Provide either this or view_id.",
@@ -460,6 +505,13 @@ class GetCompatibleMetricsRequest(BaseModel):
     selected_dimensions: list[str] = Field(
         default_factory=list,
         description="Dimension names already selected.",
+    )
+    dimension_grains: dict[str, str | None] = Field(
+        default_factory=dict,
+        description=(
+            "Explicit grains by selected dimension name; null means native, "
+            "omitted keys use the declared default. External semantic views only."
+        ),
     )
     dataset_id: int | None = Field(
         default=None,

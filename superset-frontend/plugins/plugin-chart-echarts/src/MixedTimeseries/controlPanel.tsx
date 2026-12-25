@@ -29,6 +29,7 @@ import {
   getStandardizedControls,
   sections,
   sharedControls,
+  sortBySelectedMetrics,
   DEFAULT_SORT_SERIES_DATA,
   SORT_SERIES_CHOICES,
 } from '@superset-ui/chart-controls';
@@ -47,6 +48,7 @@ import {
   xAxisLabelRotation,
   xAxisLabelInterval,
   forceMaxInterval,
+  createXAxisContinuousNumericControl,
 } from '../controls';
 
 const {
@@ -101,7 +103,10 @@ function createQuerySection(
       [
         {
           name: `timeseries_limit_metric${controlSuffix}`,
-          config: sharedControls.timeseries_limit_metric,
+          config: {
+            ...sharedControls.timeseries_limit_metric,
+            ...sortBySelectedMetrics([`metrics${controlSuffix}`]),
+          },
         },
       ],
       [
@@ -376,7 +381,18 @@ const config: ControlPanelConfig = {
     {
       label: t('Shared query fields'),
       expanded: true,
-      controlSetRows: [['x_axis'], ['time_grain_sqla']],
+      controlSetRows: [
+        ['x_axis'],
+        ['time_grain_sqla'],
+        [
+          createXAxisContinuousNumericControl(controls =>
+            [controls?.seriesType?.value, controls?.seriesTypeB?.value].some(
+              value =>
+                (value ?? seriesType) === EchartsTimeseriesSeriesType.Bar,
+            ),
+          ),
+        ],
+      ],
     },
     createQuerySection(t('Query A'), ''),
     createAdvancedAnalyticsSection(t('Advanced analytics Query A'), ''),

@@ -27,10 +27,10 @@ migration = import_module(
 )
 
 
-def test_saved_views_follow_offset_migration() -> None:
-    """Saved views must extend master's offset migration, not branch beside it."""
+def test_saved_views_follow_favstar_migration() -> None:
+    """Saved views must extend master's favstar migration, not branch beside it."""
     assert migration.revision == "1cff7a42f8c9"
-    assert migration.down_revision == "5a779852c303"
+    assert migration.down_revision == "2b6281b2a760"
 
 
 def test_saved_views_schema_round_trip() -> None:

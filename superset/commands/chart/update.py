@@ -34,6 +34,7 @@ from superset.commands.chart.exceptions import (
     ChartForbiddenError,
     ChartInvalidError,
     ChartNotFoundError,
+    ChartQueryContextBasisChangedError,
     ChartUpdateFailedError,
     DashboardsForbiddenError,
     DashboardsNotFoundValidationError,
@@ -115,6 +116,12 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
         self._model: Optional[Slice] = None
         self._normalization_changes: object = normalization_changes
         self._expected_basis: ChartUpdateBasis | None = expected_basis
+        # The ``changed_on`` the caller built its query context from. Popped so
+        # it is a precondition only, never a written value, and so a backfill
+        # that sends it still counts as a query-context-only update.
+        self._basis_changed_on: datetime | None = self._properties.pop(
+            "query_context_basis_changed_on", None
+        )
 
     @transaction(on_error=partial(on_error, reraise=ChartUpdateFailedError))
     def run(self) -> Model:
@@ -123,17 +130,20 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
         self.validate()
         assert self._model
 
-        if {
-            "query_context",
-            "datasource_id",
-            "datasource_type",
-        } & self._properties.keys():
+        if (
+            self._basis_changed_on is not None
+            or {
+                "query_context",
+                "datasource_id",
+                "datasource_type",
+            }
+            & self._properties.keys()
+        ):
             loaded_datasource: dict[str, object] = {
                 "datasource_id": self._model.datasource_id,
                 "datasource_type": self._model.datasource_type,
             }
-            # Hold the validated datasource stable through the ORM write and commit.
-            self._fence_values(loaded_datasource)
+            self._fence_loaded_datasource(loaded_datasource)
             if "query_context" not in self._properties and any(
                 self._properties.get(key, value) != value
                 for key, value in loaded_datasource.items()
@@ -175,16 +185,42 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
             ]
             touch_dashboards(affected_dashboards)
 
-        if "query_context" in self._properties:
-            # A concurrent save can replace the loaded context without changing the
-            # datasource. Write the requested value even if it equals the loaded one.
-            self._model.query_context = self._properties["query_context"]
-            flag_modified(self._model, "query_context")
+        # A concurrent save can replace the loaded query definition without
+        # changing the datasource. Write each requested value even if it equals
+        # the loaded one, so params and query_context persist as a pair.
+        for key in ("params", "viz_type", "query_context"):
+            if key in self._properties:
+                setattr(self._model, key, self._properties[key])
+                flag_modified(self._model, key)
 
         return ChartDAO.update(self._model, self._properties)
 
-    def _fence_values(self, expected: dict[str, object]) -> None:
-        """Conditionally acquire the write fence without changing stored values."""
+    def _fence_loaded_datasource(self, loaded_datasource: dict[str, object]) -> None:
+        """Hold the validated datasource stable through the ORM write and commit.
+
+        A caller that names the chart state its query context was built from also
+        fences on it, so a context prepared before a same-datasource change (such
+        as a version restore) cannot land after it.
+        See docs/decisions/chart-query-write-consistency.md.
+        """
+        if self._basis_changed_on is None:
+            self._fence_values(loaded_datasource)
+        else:
+            self._fence_values(
+                {**loaded_datasource, "changed_on": self._basis_changed_on},
+                ChartQueryContextBasisChangedError(),
+            )
+
+    def _fence_values(
+        self,
+        expected: dict[str, object],
+        error: ChartUpdateFailedError | None = None,
+    ) -> None:
+        """Conditionally acquire the write fence without changing stored values.
+
+        A mismatch raises ``error``, or a generic reload-and-retry failure.
+        See docs/decisions/chart-query-write-consistency.md for write invariants.
+        """
         table: Table = Slice.__table__
         # Core UPDATE avoids ORM history for the guard. Pin onupdate columns to
         # themselves so acquiring the fence does not change audit timestamps.
@@ -208,7 +244,9 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
                 ),
             )
             if result.rowcount != 1:
-                raise ChartUpdateFailedError("Chart changed; reload before retrying.")
+                raise error or ChartUpdateFailedError(
+                    "Chart changed; reload before retrying."
+                )
 
     def _fence_expected_basis(self) -> None:
         """Reject stale preparation and hold its write fence through commit."""

@@ -16,16 +16,19 @@
 # under the License.
 """Unit tests for Superset"""
 
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
 from flask import g
 
 from superset import db, security_manager
+from superset.charts.schemas import ChartDataQueryContextSchema
 from superset.connectors.sqla.models import SqlaTable
 from superset.daos.dashboard import EmbeddedDashboardDAO
 from superset.exceptions import SupersetSecurityException
 from superset.models.dashboard import Dashboard
+from superset.models.slice import Slice
 from superset.security.guest_token import GuestTokenResourceType
 from superset.utils import json
 from superset.utils.core import get_example_default_schema
@@ -421,6 +424,90 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
                 }
             )
 
+    def _drill_by_query_context(self, queries: list[Mock]) -> Mock:
+        """A Drill By request from the "Girls" table chart, grouped by gender."""
+        return Mock(
+            datasource=self.datasource,
+            form_data={
+                "dashboardId": self.dash.id,
+                "slice_id": 0,
+                "chart_id": self.chart.id,
+                "groupby": ["gender"],
+            },
+            slice_=None,
+            queries=queries,
+            result_type="full",
+        )
+
+    def test_raise_for_access__drill_by_modal_request(self) -> None:
+        """
+        Drill By: the query the Drill By modal sends for a table chart (the
+        drilled column plus the chart's own metrics) is accepted.
+        """
+        g.user = self.authorized_guest
+        metrics: list[Any] = self.chart.params_dict["metrics"]
+        security_manager.raise_for_access(
+            query_context=self._drill_by_query_context(
+                [
+                    Mock(
+                        columns=["gender"],
+                        metrics=metrics,
+                        orderby=[[metrics[0], False]],
+                        is_timeseries=False,
+                        granularity=None,
+                        series_limit_metric=None,
+                        timeseries_limit_metric=None,
+                        result_type="full",
+                        extras={},
+                    )
+                ]
+            )
+        )
+
+    def test_raise_for_access__drill_by_query_not_built_from_chart(self) -> None:
+        """
+        Drill By is denied when the executed query is not the source chart's
+        query regrouped by drillable dimensions: an adhoc column, an ungrouped
+        query, or a metric the chart does not have.
+        """
+        g.user = self.authorized_guest
+        metrics: list[Any] = self.chart.params_dict["metrics"]
+        adhoc_column: dict[str, Any] = {
+            "label": "x",
+            "sqlExpression": "UPPER(name)",
+            "expressionType": "SQL",
+        }
+        other_metric: dict[str, Any] = {
+            "expressionType": "SQL",
+            "sqlExpression": "MAX(num)",
+            "label": "m",
+        }
+        cases: dict[str, dict[str, Any]] = {
+            "adhoc column": {"columns": ["gender", adhoc_column], "metrics": metrics},
+            "ungrouped query": {"columns": ["gender"], "metrics": None},
+            "metric not on chart": {"columns": ["gender"], "metrics": [other_metric]},
+            "order-by not on chart": {
+                "columns": ["gender"],
+                "metrics": metrics,
+                "orderby": [[other_metric, True]],
+            },
+        }
+        for name, fields in cases.items():
+            query: Mock = Mock(
+                orderby=[],
+                is_timeseries=False,
+                granularity=None,
+                series_limit_metric=None,
+                timeseries_limit_metric=None,
+                result_type="full",
+            )
+            query.configure_mock(**fields)
+            with self.subTest(name):
+                with self.assertRaises(SupersetSecurityException):  # noqa: PT027
+                    security_manager.raise_for_access(
+                        query_context=self._drill_by_query_context([query])
+                    )
+
     def test_raise_for_access__drill_by_chart_not_on_dashboard(self):
         """
         Drill By is denied when chart_id refers to a chart that is not on the
@@ -468,6 +555,130 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
                         )
                     }
                 )
+
+    def test_raise_for_access__deck_multi_layer_request(self) -> None:
+        """
+        A deck.gl Multiple Layers container on the dashboard renders a layer
+        chart that is not placed on the dashboard itself. The layer request
+        Multi.tsx sends (``result_type: results``) is granted; the same request
+        asking for ``samples`` or ``drill_detail`` is rejected. The request may
+        repeat the SQL filters the container and the layer chart were saved
+        with, and no other SQL.
+        """
+        datasource = self.datasource
+        assert datasource is not None
+        layer = Slice(
+            slice_name="Layer chart",
+            viz_type="deck_scatter",
+            datasource_id=datasource.id,
+            datasource_type=datasource.type,
+            params=json.dumps(
+                {
+                    "viz_type": "deck_scatter",
+                    "adhoc_filters": [
+                        {
+                            "expressionType": "SQL",
+                            "clause": "WHERE",
+                            "sqlExpression": "num > 0",
+                        }
+                    ],
+                }
+            ),
+        )
+        db.session.add(layer)
+        db.session.flush()
+        container = Slice(
+            slice_name="Multiple layers",
+            viz_type="deck_multi",
+            datasource_id=datasource.id,
+            datasource_type=datasource.type,
+            params=json.dumps(
+                {
+                    "viz_type": "deck_multi",
+                    "deck_slices": [layer.id],
+                    "adhoc_filters": [
+                        {
+                            "expressionType": "SQL",
+                            "clause": "WHERE",
+                            "sqlExpression": "gender = 'girl'",
+                        }
+                    ],
+                }
+            ),
+        )
+        db.session.add(container)
+        self.dash.slices.append(container)
+        db.session.flush()
+
+        # What ``processFilters`` composes from both charts' saved filters.
+        saved_where = "(num > 0) AND (gender = 'girl')"
+
+        def layer_payload(
+            result_type: str,
+            where: str = saved_where,
+            **form_data: Any,
+        ) -> dict[str, Any]:
+            return {
+                "datasource": {"id": datasource.id, "type": datasource.type},
+                "queries": [
+                    {"columns": ["gender"], "metrics": [], "extras": {"where": where}}
+                ],
+                "form_data": {
+                    "viz_type": "deck_scatter",
+                    "slice_id": layer.id,
+                    "parent_slice_id": container.id,
+                    "dashboardId": self.dash.id,
+                    **form_data,
+                },
+                "result_type": result_type,
+                "result_format": "json",
+            }
+
+        try:
+            # The embedded dashboard's uuid is assigned by the flush above, so
+            # the token is built here rather than taken from ``setUp``.
+            g.user = security_manager.get_guest_user_from_token(
+                {
+                    "user": {},
+                    "resources": [
+                        {
+                            "type": GuestTokenResourceType.DASHBOARD,
+                            "id": str(self.embedded.uuid),
+                        }
+                    ],
+                    "iat": 10,
+                    "exp": 20,
+                    "rls_rules": [],
+                }
+            )
+            query_context = ChartDataQueryContextSchema().load(layer_payload("results"))
+            # The layer resolves to no stored chart for the guest.
+            assert query_context.slice_ is None
+            query_context.raise_for_access()
+
+            for result_type in ("samples", "drill_detail"):
+                query_context = ChartDataQueryContextSchema().load(
+                    layer_payload(result_type)
+                )
+                with self.assertRaises(SupersetSecurityException):  # noqa: PT027
+                    query_context.raise_for_access()
+
+            for payload in (
+                # SQL neither chart was saved with.
+                layer_payload("results", where="(num > 1)"),
+                layer_payload("results", where=f"{saved_where} AND (num > 1)"),
+                # A dashboard id that is not one.
+                layer_payload("results", dashboardId={"id": self.dash.id}),
+            ):
+                query_context = ChartDataQueryContextSchema().load(payload)
+                assert query_context.slice_ is None
+                with self.assertRaises(SupersetSecurityException):  # noqa: PT027
+                    query_context.raise_for_access()
+        finally:
+            self.dash.slices.remove(container)
+            db.session.delete(container)
+            db.session.delete(layer)
+            db.session.commit()
 
     def test_raise_for_access__chart_not_on_dashboard(self):
         g.user = self.authorized_guest

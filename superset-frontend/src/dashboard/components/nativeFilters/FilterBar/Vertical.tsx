@@ -168,6 +168,7 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
   height,
   isInitialized,
   onClearAllComplete,
+  onRestoreDefaults,
   offset,
   onSelectionChange,
   onPendingCustomizationDataMaskChange,
@@ -368,7 +369,12 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
             `
           }
         >
-          {!mobileMode && <Header toggleFiltersBar={toggleFiltersBar} />}
+          {!mobileMode && (
+            <Header
+              toggleFiltersBar={toggleFiltersBar}
+              onRestoreDefaults={onRestoreDefaults}
+            />
+          )}
           {isInitialized && (
             <SavedViewsControl orientation={FilterBarOrientation.Vertical} />
           )}

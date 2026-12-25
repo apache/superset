@@ -87,6 +87,7 @@ import {
 } from '../types';
 import { parseAxisBound } from '../utils/controls';
 import {
+  boundaryLabelsFitUnderBars,
   calculateLowerLogTick,
   dedupSeries,
   extractDataTotalValues,
@@ -96,11 +97,14 @@ import {
   getAreaScaledSymbolSize,
   getAxisType,
   getColtypesMapping,
+  getDerivedSeriesDashPattern,
+  getDerivedSeriesPatternIndex,
   getHorizontalLegendAvailableWidth,
   getLegendProps,
   getLegendScrollDataIndex,
   getMinAndMaxFromBounds,
   getTemporalAxisTickConfig,
+  measureTextWidth,
   resolveTemporalTickValues,
   XAxisSortSeries,
 } from '../utils/series';
@@ -120,10 +124,11 @@ import {
   reorderForecastSeries,
 } from '../utils/forecast';
 import { convertInteger } from '../utils/convertInteger';
-import { defaultGrid, defaultYAxis } from '../defaults';
+import { defaultGrid, defaultLegendPadding, defaultYAxis } from '../defaults';
 import {
   getBaselineSeriesForStream,
   getPadding,
+  getTimeseriesLegendMaxWidth,
   getViableTimeseriesEchartOptions,
   transformEventAnnotation,
   transformFormulaAnnotation,
@@ -307,13 +312,6 @@ function buildTimeseriesCustomLegend({
   };
 }
 
-const visibleDashPatterns: ([number, number] | 'dashed' | 'dotted')[] = [
-  'dashed',
-  'dotted',
-  [6, 15], // narrow dashed
-  [2, 10], // wide dotted
-  [20, 3], // wide dashed
-];
 const visibleSymbols = [
   'rect',
   'triangle',
@@ -380,6 +378,9 @@ function getMaxStackedValueByStack(
 }
 
 const INTEGER_LIKE = /^-?\d+$/;
+
+// Diameter of the arrow drawn on a point clamped to a Y-axis bound.
+const CLAMP_ARROW_SIZE = 14;
 
 type NaturalSortMode = 'integer' | 'numeric' | 'lexicographic';
 
@@ -466,6 +467,7 @@ export default function transformProps(
     area,
     annotationLayers,
     colorScheme,
+    connectNulls,
     contributionMode,
     forecastEnabled,
     groupby,
@@ -516,6 +518,7 @@ export default function transformProps(
     xAxis: xAxisOrig,
     xAxisBounds,
     xAxisForceCategorical,
+    xAxisContinuousNumeric,
     xAxisLabelRotation,
     xAxisLabelInterval,
     xAxisSort,
@@ -615,6 +618,45 @@ export default function transformProps(
       }
       return { ...acc, [entry[0]]: entry[1] };
     }, {});
+  const hasOwn = (obj: object, key: string) =>
+    Object.prototype.hasOwnProperty.call(obj, key);
+  // rebaseForecastDatum only renames a data column whose whole name has a
+  // verboseMap entry, so a compound `<metric>, <dimensions>` (or
+  // `<metric>, <offset>`) column keeps the raw metric label. The data keys
+  // stay raw (the sort, totals and size lookups below depend on that); the
+  // metric's verbose name is applied only to the rendered series name, the
+  // way MixedTimeseries does. Longest labels first so a metric whose label
+  // extends another's is matched as a whole.
+  const displayedMetricLabels = ensureIsArray(metrics)
+    .map(getMetricLabel)
+    .sort((a, b) => b.length - a.length);
+  const getCandidateDisplayName = (name: string): string => {
+    const { name: baseName } = extractForecastSeriesContext(name);
+    const parts = hasOwn(labelMap, baseName) ? labelMap[baseName] : undefined;
+    // the tuple must carry a leading metric part; a plain dimension tuple
+    // whose first value reads like a metric label is left alone
+    if (!parts || parts.length <= groupBy.length) {
+      return name;
+    }
+    const [leadingPart] = parts;
+    const metricLabel = displayedMetricLabels.find(
+      label =>
+        name.startsWith(`${label}, `) &&
+        (leadingPart === label ||
+          // with dimensions and more than one pivoted metric, a comparison
+          // series leads with the generated `<metric>, <offset>` label
+          (metricOffsetLabels.has(leadingPart) &&
+            leadingPart.startsWith(`${label}, `))),
+    );
+    if (metricLabel === undefined || !hasOwn(verboseMap, metricLabel)) {
+      return name;
+    }
+    const verboseName = verboseMap[metricLabel];
+    if (typeof verboseName !== 'string' || !verboseName) {
+      return name;
+    }
+    return `${verboseName}${name.slice(metricLabel.length)}`;
+  };
   const colorScale = CategoricalColorNamespace.getScale(colorScheme as string);
   const forecastRebasedData = rebaseForecastDatum(data, verboseMap);
   const xAxisColumn = getXAxisLabel(chartProps.rawFormData) as string;
@@ -657,11 +699,13 @@ export default function transformProps(
     !rawXAxisDataTypeIsUsable && isDesignatedTemporalColumn
       ? GenericDataType.Temporal
       : rawXAxisDataType;
+  // Bar series put a numeric x-axis on categories by default; the
+  // `xAxisContinuousNumeric` opt-out keeps the continuous Value axis.
   const xAxisType = getAxisType(
     stack,
     xAxisForceCategorical,
     xAxisDataType,
-    seriesType,
+    xAxisContinuousNumeric ? undefined : seriesType,
   );
   // Match sortOperator so the chart preserves an explicit backend sort.
   const xAxisSortAppliedByBackend =
@@ -703,6 +747,75 @@ export default function transformProps(
       // with no explicit x-axis cannot have its x column rebased as data
       rebaseToPercentChange(sortedForecastRebasedData, xAxisLabel || DTTM_ALIAS)
     : sortedForecastRebasedData;
+  // A rename must not land on a name another series already uses: the
+  // display-name aliases (`dataKeyByDisplayName`, the `labelMap` handed to
+  // cross-filters and drill-by) hold one data key per name, so two series
+  // sharing a name would resolve to the same tuple. A series whose display
+  // name is taken by a raw key or another rename keeps its raw name. The
+  // decision is made per forecast base name, so a series and its forecast
+  // columns are renamed together.
+  const takenSeriesNames = new Set<string>(
+    [...Object.keys(labelMap), ...Object.keys(rebasedData[0] ?? {})].map(
+      key => extractForecastSeriesContext(key).name,
+    ),
+  );
+  const displayNameByBaseName = new Map<string, string>();
+  const getSeriesDisplayName = (name: string): string => {
+    const { name: baseName } = extractForecastSeriesContext(name);
+    let displayBaseName = displayNameByBaseName.get(baseName);
+    if (displayBaseName === undefined) {
+      const candidate = getCandidateDisplayName(baseName);
+      displayBaseName =
+        candidate !== baseName && takenSeriesNames.has(candidate)
+          ? baseName
+          : candidate;
+      takenSeriesNames.add(displayBaseName);
+      displayNameByBaseName.set(baseName, displayBaseName);
+    }
+    return displayBaseName === baseName
+      ? name
+      : `${displayBaseName}${name.slice(baseName.length)}`;
+  };
+  // Claim display names up front in sorted order, so when two series share a
+  // candidate name, which one keeps it does not depend on the order the
+  // series are first looked up in (query column order, value sort, legend
+  // state). Only data columns take part: a label map key whose column
+  // rebaseForecastDatum renamed never renders, so it must not take a name a
+  // rendered series could use.
+  Object.keys(rebasedData[0] ?? {})
+    .sort()
+    .forEach(name => getSeriesDisplayName(name));
+  // `legendState` is keyed by the rendered series names, while the totals and
+  // value-label helpers look series up by their data keys. Mirror the state of
+  // each series renamed by getSeriesDisplayName onto its data key. A renamed
+  // legend entry with no state of its own (the legend state was saved before
+  // the metric had a verbose name) is drawn selected, so it counts as visible
+  // rather than inheriting a stale entry under its raw name.
+  let dataKeyLegendState: LegendState | undefined;
+  if (legendState) {
+    const translated: LegendState = Object.create(null);
+    Object.keys(legendState).forEach(key => {
+      translated[key] = legendState[key];
+    });
+    new Set([
+      ...Object.keys(labelMap),
+      ...Object.keys(rebasedData[0] ?? {}),
+    ]).forEach(key => {
+      const displayName = getSeriesDisplayName(key);
+      if (displayName === key) {
+        return;
+      }
+      if (hasOwn(legendState, displayName)) {
+        translated[key] = legendState[displayName];
+      } else if (
+        extractForecastSeriesContext(displayName).type ===
+        ForecastSeriesEnum.Observation
+      ) {
+        translated[key] = true;
+      }
+    });
+    dataKeyLegendState = translated;
+  }
   // With dimensions set, the pivot splits a metric into one
   // `<metric>, <dimension values>` column per series. `label_map` lists each
   // flattened column as `[metric, ...dimension values]`, so a metric's
@@ -822,7 +935,7 @@ export default function transformProps(
       stack,
       percentageThreshold,
       xAxisCol: xAxisLabel,
-      legendState,
+      legendState: dataKeyLegendState,
       extraMetricLabels,
     },
   );
@@ -951,10 +1064,11 @@ export default function transformProps(
   };
   const xAxisSortSeries = resolveXAxisSortSeries();
 
+  const fillStackedGaps = Boolean(stack) && !forecastEnabled;
   const [allRawSeries, sortedTotalValues, minPositiveValue] = extractSeries(
     rebasedData,
     {
-      fillNeighborValue: stack && !forecastEnabled ? 0 : undefined,
+      fillNeighborValue: fillStackedGaps ? 0 : undefined,
       xAxis: xAxisLabel,
       extraMetricLabels,
       stack,
@@ -1279,7 +1393,8 @@ export default function transformProps(
       const groupTotals = perGroupTotalStackedValues[group];
       (entry.data as [any, number][] | undefined)?.forEach(
         (datum, dataIndex) => {
-          if (entry.id && legendState && !legendState[entry.id]) return;
+          if (entry.id && dataKeyLegendState && !dataKeyLegendState[entry.id])
+            return;
           const val = isHorizontal ? datum[0] : datum[1];
           if (typeof val === 'number') {
             groupTotals[dataIndex] = (groupTotals[dataIndex] ?? 0) + val;
@@ -1298,13 +1413,13 @@ export default function transformProps(
     stack,
     onlyTotal,
     isHorizontal,
-    legendState,
+    legendState: dataKeyLegendState,
     seriesStackIds: renderedRawSeries.map(
       entry => seriesStackIds[rawSeries.indexOf(entry)],
     ),
   });
   const seriesContexts = extractForecastSeriesContexts(
-    rawSeries.map(series => series.name as string),
+    rawSeries.map(series => getSeriesDisplayName(String(series.name ?? ''))),
   );
   const isAreaExpand = stack === StackControlsValue.Expand;
   const series: SeriesOption[] = [];
@@ -1420,9 +1535,17 @@ export default function transformProps(
   let dataMax: number | undefined;
   let dataMin: number | undefined;
 
+  // Rendered series name -> data key, for the series getSeriesDisplayName
+  // renames. Formatters, comparison lookups and `labelMap` stay keyed by the
+  // data key.
+  const dataKeyByDisplayName = new Map<string, string>();
   rawSeries.forEach((entry, seriesIdx) => {
     const entryName = String(entry.name || '');
     const seriesName = inverted[entryName] || entryName;
+    const displayName = getSeriesDisplayName(entryName);
+    if (displayName !== entryName) {
+      dataKeyByDisplayName.set(displayName, entryName);
+    }
     // isDerivedSeries checks for time comparison series patterns:
     // - "metric__1 day ago" pattern (via hasTimeOffset)
     // - "1 day ago, groupby" pattern (via hasTimeOffset)
@@ -1438,14 +1561,11 @@ export default function transformProps(
     if (derivedSeries && timeShiftColor) {
       // Get the time offset for this series to assign different dash patterns
       const offset = getTimeOffset(entry, array) || seriesName;
-      if (!offsetLineWidths[offset]) {
-        offsetLineWidths[offset] = Object.keys(offsetLineWidths).length + 1;
-      }
-      // Use visible dash patterns that vary by offset index
-      // Pattern: [dash length, gap length] - scaled to be clearly visible
-      const patternIndex = offsetLineWidths[offset];
-      lineStyle.type =
-        visibleDashPatterns[patternIndex % visibleDashPatterns.length];
+      const patternIndex = getDerivedSeriesPatternIndex(
+        offsetLineWidths,
+        offset,
+      );
+      lineStyle.type = getDerivedSeriesDashPattern(patternIndex);
 
       lineStyle.opacity = OpacityEnum.DerivedSeries;
       lineSymbol = visibleSymbols[patternIndex % visibleSymbols.length];
@@ -1523,12 +1643,18 @@ export default function transformProps(
     }
 
     const transformedSeries = transformSeries(
-      entry,
+      displayName === entryName
+        ? entry
+        : { ...entry, id: displayName, name: displayName },
       colorScale,
       colorScaleKey,
       {
         area,
-        connectNulls: Boolean(derivedSeries || timeCompareFullRange),
+        connectNulls: Boolean(
+          (connectNulls && !fillStackedGaps) ||
+          derivedSeries ||
+          timeCompareFullRange,
+        ),
         filterState,
         seriesContexts,
         markerEnabled,
@@ -1562,6 +1688,10 @@ export default function transformProps(
         lineSymbol,
         timeCompare: array,
         timeShiftColor,
+        // color by the data key, so label colors saved under the raw series
+        // name (dashboard label_colors, shared label colors) still match a
+        // series renamed by its metric's verbose name
+        seriesKey: extractForecastSeriesContext(entryName).name,
         theme,
         hasDimensions: (groupBy?.length ?? 0) > 0,
         colorByPrimaryAxis,
@@ -1724,7 +1854,9 @@ export default function transformProps(
   ) {
     for (const s of series) {
       if (s.id && idxSelectedDimension >= 0) {
-        const columnsArr = labelMap[s.id];
+        const seriesId = String(s.id);
+        const columnsArr =
+          labelMap[dataKeyByDisplayName.get(seriesId) ?? seriesId];
         const metricPartCount = Math.max(
           0,
           (columnsArr?.length ?? 0) - groupBy.length,
@@ -1858,6 +1990,22 @@ export default function transformProps(
         ? { value: clampedPoint, originalValue: original }
         : { ...point, value: clampedPoint, originalValue: original };
     };
+    // ECharts reads a numeric coord on a category axis as the category's
+    // index, so arrows need the index, in order of first appearance.
+    const categoryPos = isHorizontal ? 1 : 0;
+    const categoryIndex = new Map<AxisValue, number>();
+    if (xAxisType === AxisType.Category) {
+      series.slice(0, observationSeriesCount).forEach(s => {
+        if (!Array.isArray(s.data)) return;
+        (s.data as (AxisPoint | { value?: AxisPoint })[]).forEach(point => {
+          const tuple = Array.isArray(point) ? point : point?.value;
+          const category = tuple?.[categoryPos];
+          if (!categoryIndex.has(category)) {
+            categoryIndex.set(category, categoryIndex.size);
+          }
+        });
+      });
+    }
     series.forEach((s, index) => {
       // Skip annotation series appended above; only clamp the chart's own
       // observation/legend/baseline series.
@@ -1884,7 +2032,51 @@ export default function transformProps(
         }
         return point;
       });
-      s.data = clampedData as typeof s.data;
+      // Bars ignore per-datum symbols, so the arrow cap uses markPoint. A
+      // down arrow's body points at the label above it, so lift that label.
+      const liftsLabel =
+        s.type !== 'bar' && (s as { label?: { show?: boolean } }).label?.show;
+      const clampedMarks: { coord: AxisPoint; symbolRotate: number }[] = [];
+      s.data = (clampedData as Record<string, unknown>[]).map(point => {
+        const { value, originalValue } = point;
+        if (!Array.isArray(value) || typeof originalValue !== 'number') {
+          return point;
+        }
+        const pastMax = originalValue > (value[valueIndex] as number);
+        const towardMax = isHorizontal ? -90 : 0;
+        const coord = [...value];
+        coord[categoryPos] =
+          categoryIndex.get(coord[categoryPos]) ?? coord[categoryPos];
+        clampedMarks.push({
+          coord,
+          symbolRotate: pastMax ? towardMax : towardMax + 180,
+        });
+        return pastMax || !liftsLabel
+          ? point
+          : {
+              ...point,
+              label: {
+                ...(point.label as object),
+                distance: CLAMP_ARROW_SIZE + 2,
+              },
+            };
+      }) as typeof s.data;
+      // Always set, even when empty, so a refresh that merges series by id
+      // clears arrows left over from the previous render.
+      Object.assign(s, {
+        markPoint: {
+          silent: true,
+          symbol: 'arrow',
+          symbolSize: CLAMP_ARROW_SIZE,
+          itemStyle: {
+            color: theme.colorBgContainer,
+            borderColor: theme.colorTextSecondary,
+            borderWidth: 1,
+          },
+          label: { show: false },
+          data: clampedMarks,
+        },
+      });
     });
   }
 
@@ -1951,7 +2143,7 @@ export default function transformProps(
               extractForecastSeriesContext(entry.name || '').type ===
               ForecastSeriesEnum.Observation,
           )
-          .map(entry => entry.name || '')
+          .map(entry => getSeriesDisplayName(String(entry.name || '')))
           .concat(extractAnnotationLabels(annotationLayers));
 
   const sortedLegendData = [...legendData].sort((a: string, b: string) => {
@@ -2021,7 +2213,18 @@ export default function transformProps(
       type: legendType,
     });
   };
-  const initialLegendLayout = getLegendLayout(legendMargin);
+  // The fixed scroll legend allowance can exceed the entire card. Apply
+  // the same cap as the HTML legend unless the author supplied a margin.
+  const maxSideWidth = getTimeseriesLegendMaxWidth(width);
+  const rightLegendWidth =
+    nativeLegendVisible &&
+    !isHorizontal &&
+    legendOrientation === LegendOrientation.Right &&
+    typeof legendMargin !== 'number' &&
+    maxSideWidth < defaultLegendPadding[legendOrientation]
+      ? maxSideWidth
+      : undefined;
+  const initialLegendLayout = getLegendLayout(rightLegendWidth ?? legendMargin);
   const legendLayout =
     nativeLegendVisible &&
     isHorizontal &&
@@ -2085,6 +2288,7 @@ export default function transformProps(
     xAxisTimeFormat,
     resolvedTimeGrain,
   );
+  const plotWidth = Math.max(width - padding.left - padding.right, 0);
   const paddedExtentFormatter =
     xAxisType === AxisType.Time
       ? createPaddedExtentFloorFormatter(xAxisFormatter, ...xAxisDomain)
@@ -2099,7 +2303,7 @@ export default function transformProps(
       : createSpacedXAxisFormatter(
           paddedExtentFormatter,
           ...xAxisDomain,
-          Math.max(width - padding.left - padding.right, 0),
+          plotWidth,
           showAllLabels,
           paddedExtentBoundaryFormatter,
         )
@@ -2122,14 +2326,32 @@ export default function transformProps(
     deduplicatedFormatter,
     isHorizontal,
     zoomable,
+    seriesType === EchartsTimeseriesSeriesType.Bar &&
+      boundaryLabelsFitUnderBars(
+        xAxisDomain,
+        resolvedTimeGrain,
+        plotWidth,
+        boundaryFormatter,
+      ),
   );
 
   const parsedXAxisMinInterval = parseMinInterval(xAxisMinInterval);
   const parsedYAxisMinInterval = parseMinInterval(yAxisMinInterval);
 
+  // Keep the full names for tooltips when they don't fit on the canvas.
+  const titleOptions = {
+    nameTruncate: { maxWidth: plotWidth },
+    tooltip: { show: true },
+  };
+  const truncateXAxisTitle =
+    !isHorizontal &&
+    plotWidth > 0 &&
+    !!xAxisTitle &&
+    measureTextWidth(xAxisTitle, theme) > plotWidth;
   let xAxis: any = {
     type: xAxisType,
     name: xAxisTitle,
+    ...(truncateXAxisTitle && titleOptions),
     nameGap: convertInteger(xAxisTitleMargin),
     nameLocation: 'middle',
     ...((xAxisType === AxisType.Category || xAxisType === AxisType.Time) && {
@@ -2178,6 +2400,15 @@ export default function transformProps(
           Math.floor(height / TIMESERIES_CONSTANTS.yAxisPixelsPerTick),
         );
 
+  // A top title is centered over the Y axis. A long name can start
+  // outside the canvas even when the chart itself is wide.
+  const alignTopTitle =
+    !isHorizontal &&
+    !isSmallChart &&
+    plotWidth > 0 &&
+    yAxisTitlePosition === 'Top' &&
+    !!yAxisTitle &&
+    measureTextWidth(yAxisTitle, theme) > 2 * padding.left;
   let yAxis: any = {
     ...defaultYAxis,
     type: logAxis ? AxisType.Log : AxisType.Value,
@@ -2206,6 +2437,10 @@ export default function transformProps(
     axisTick: { show: isSmallChart ? false : axisTicks },
     scale: truncateYAxis,
     name: isSmallChart ? undefined : yAxisTitle,
+    ...(alignTopTitle && {
+      ...titleOptions,
+      nameTextStyle: { align: 'left' },
+    }),
     nameGap: convertInteger(yAxisTitleMargin),
     nameLocation: yAxisTitlePosition === 'Left' ? 'middle' : 'end',
   };
@@ -2217,6 +2452,10 @@ export default function transformProps(
     xAxisLabelRotation !== 0 &&
     !isHorizontal
   ) {
+    // Rotating the labels alone cannot separate them on a very narrow plot.
+    if (rightLegendWidth !== undefined && !showAllLabels) {
+      xAxis.axisLabel.hideOverlap = true;
+    }
     padding.right = Math.max(
       padding.right || 0,
       TIMESERIES_CONSTANTS.gridOffsetRight +
@@ -2224,6 +2463,15 @@ export default function transformProps(
           Math.abs(Math.sin((xAxisLabelRotation * Math.PI) / 180)) * 80,
         ),
     );
+  }
+
+  if (rightLegendWidth !== undefined) {
+    // ECharts stops moving the axis once the plot reaches its minimum
+    // width. Allow for the extra padding from rotated time labels, too.
+    const available = Math.max(0, width - padding.left - padding.right);
+    yAxis.axisLabel.width = Math.min(rightLegendWidth, available);
+    yAxis.axisLabel.overflow = 'truncate';
+    yAxis.tooltip = { show: true };
   }
 
   if (isHorizontal) {
@@ -2256,9 +2504,9 @@ export default function transformProps(
     grid: {
       ...defaultGrid,
       ...padding,
-      // Compact charts prioritize a viable coordinate system over keeping
-      // axis labels inside an already constrained grid rectangle.
-      containLabel: !usesCompactLayout,
+      // On constrained grids, let ECharts fit the axes to the canvas.
+      // Legacy containLabel subtracts ticks from the remaining plot.
+      containLabel: !usesCompactLayout && rightLegendWidth === undefined,
     },
     xAxis,
     yAxis,
@@ -2313,22 +2561,29 @@ export default function transformProps(
         // multi-metric charts and every row falls back to `defaultFormatter`,
         // rendering the y-axis/currency format for all metrics.
         //
-        // The tooltip key is the rendered series name, so resolve it through
+        // The tooltip key is the rendered series name, so map a series renamed
+        // by getSeriesDisplayName back to its data key, then resolve it through
         // `labelMap`, whose values lead with the raw metric label. Series
-        // renamed by a verbose_name are absent from that map, so fall back to
+        // renamed whole by rebaseForecastDatum (a metric's own column with a
+        // verbose_name) are absent from that map, so fall back to
         // the verbose-name inversion, as MixedTimeseries does. A Percentage or
         // Ratio comparison row is dimensionless rather than a value in the
         // metric's units, so it takes its own formatter instead of the metric's.
-        const getSeriesFormatter = (seriesKey: string) =>
-          forcePercentFormatter
-            ? percentFormatter
-            : (getComparisonFormatter(seriesKey) ??
-              getCustomFormatter(
-                customFormatters,
-                metrics,
-                labelMap?.[seriesKey]?.[0] ?? inverted[seriesKey],
-              ) ??
-              defaultFormatter);
+        const getSeriesFormatter = (seriesName: string) => {
+          if (forcePercentFormatter) {
+            return percentFormatter;
+          }
+          const seriesKey = dataKeyByDisplayName.get(seriesName) ?? seriesName;
+          return (
+            getComparisonFormatter(seriesKey) ??
+            getCustomFormatter(
+              customFormatters,
+              metrics,
+              labelMap?.[seriesKey]?.[0] ?? inverted[seriesKey],
+            ) ??
+            defaultFormatter
+          );
+        };
 
         // The total row aggregates every series, so it keeps the chart-level
         // formatter rather than any single metric's format.
@@ -2353,7 +2608,11 @@ export default function transformProps(
           .filter(key => keys.includes(key))
           .forEach(key => {
             const value = forecastValues[key];
-            const seriesDimsKey = getTooltipSeriesKey(key);
+            // tooltip-only values are keyed off the data key, so map a series
+            // renamed by its metric's verbose name back to it first
+            const seriesDimsKey = getTooltipSeriesKey(
+              dataKeyByDisplayName.get(key) ?? key,
+            );
             // A zero-valued series is left out of a stacked tooltip, unless
             // it carries non-zero tooltip-only values.
             if (
@@ -2446,6 +2705,7 @@ export default function transformProps(
         zoomable,
         legendState,
         padding,
+        rightLegendWidth,
       ),
       scrollDataIndex: getLegendScrollDataIndex(
         legendIndex,
@@ -2458,6 +2718,11 @@ export default function transformProps(
             selectedMode: false, // Disable clicking legend items
             selector: false, // Hide All/Invert buttons
           }
+        : {}),
+      ...(nativeLegendVisible &&
+      effectiveLegendType === LegendType.Scroll &&
+      !usesPrimaryAxisLegend
+        ? { selector: false }
         : {}),
     },
     series: renderedSeries,
@@ -2505,6 +2770,16 @@ export default function transformProps(
         ]
       : [],
   };
+
+  // Cross-filtering and drill-by in EchartsTimeseries resolve a clicked
+  // series through `labelMap` by its rendered name, so key the renamed series
+  // by their display names too.
+  const displayLabelMap: { [key: string]: string[] } = { ...labelMap };
+  dataKeyByDisplayName.forEach((dataKey, displayName) => {
+    if (hasOwn(labelMap, dataKey)) {
+      displayLabelMap[displayName] = labelMap[dataKey];
+    }
+  });
 
   const onFocusedSeries = (seriesName: string | null) => {
     focusedSeries = seriesName;
@@ -2579,7 +2854,7 @@ export default function transformProps(
     formData,
     groupby: groupBy,
     height,
-    labelMap,
+    labelMap: displayLabelMap,
     selectedValues,
     setDataMask,
     setControlValue,
