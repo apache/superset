@@ -43,12 +43,15 @@ export default function buildQuery(formData: BoxPlotQueryFormData) {
     return buildQueryContext(formData, baseQueryObject => [
       {
         ...baseQueryObject,
-        columns: [
-          ...ensureIsArray(formData.groupby),
-          ...PRECOMPUTED_STAT_CONTROLS.map(name => formData[name]).filter(
-            Boolean,
-          ),
-        ],
+        // one column can feed several statistics, but may be selected only once
+        columns: Array.from(
+          new Set([
+            ...ensureIsArray(formData.groupby),
+            ...PRECOMPUTED_STAT_CONTROLS.map(name => formData[name]).filter(
+              Boolean,
+            ),
+          ]),
+        ),
         // by label: an adhoc column object in `orderby` is read as a metric
         orderby: ensureIsArray(formData.groupby).map(column => [
           getColumnLabel(column),

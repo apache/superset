@@ -795,14 +795,12 @@ _BOX_PLOT_STAT_CONTROLS = (
 
 def _box_plot_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
     if form_data.get("stats_input") == "precomputed":
-        query["columns"] = [
-            *_as_list(form_data.get("groupby")),
-            *(
-                form_data[name]
-                for name in _BOX_PLOT_STAT_CONTROLS
-                if form_data.get(name)
-            ),
-        ]
+        query["columns"] = _deduplicate_fields(
+            [
+                *_as_list(form_data.get("groupby")),
+                *(form_data.get(name) for name in _BOX_PLOT_STAT_CONTROLS),
+            ]
+        )
         # by label: an adhoc column object in ``orderby`` is read as a metric
         query["orderby"] = [
             [_label(column), True] for column in _as_list(form_data.get("groupby"))
