@@ -175,9 +175,7 @@ def test_unknown_feature_flag_logs_warning(caplog: pytest.LogCaptureFixture) -> 
 
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1
-    message = warnings[0].getMessage()
-    assert "ALERT_REPORTS_TAB, ZZZ_TYPO" in message
-    assert "'ALERT_REPORTS'" not in message
+    assert warnings[0].args == ("ALERT_REPORTS_TAB, ZZZ_TYPO",)
     # The unknown keys are still passed through, so custom code reading them works.
     assert manager.is_feature_enabled("ALERT_REPORTS_TAB") is True
 
