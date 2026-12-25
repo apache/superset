@@ -182,7 +182,10 @@ export default function EchartsMixedTimeseries({
           GenericDataType.Temporal;
       if (isTemporal) {
         const col =
-          filterColumn === DTTM_ALIAS ? formData.granularitySqla : filterColumn;
+          filterColumn === DTTM_ALIAS
+            ? (formData.extraFormData?.granularity_sqla ??
+              formData.granularitySqla)
+            : filterColumn;
         const timestamp = getTimestampFromTimeAxisValue(xValue);
         return col && resolvedTimeGrain && timestamp !== undefined
           ? getTimeAxisCrossFilter(timestamp, col, resolvedTimeGrain, selected)
@@ -196,6 +199,7 @@ export default function EchartsMixedTimeseries({
       coltypeMapping,
       echartOptions.series,
       filterColumn,
+      formData.extraFormData?.granularity_sqla,
       formData.granularitySqla,
       getCrossFilterDataMask,
       groupby,

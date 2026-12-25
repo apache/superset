@@ -813,3 +813,37 @@ test.each([
     ]);
   },
 );
+
+test.each([undefined, 'ship_date'])(
+  'legacy time axis cross-filters by the Time Column in effect (%s)',
+  timeColumn => {
+    const query = createQueryData();
+    const legacyQuery = {
+      ...query,
+      data: query.data.map(({ ds, ...row }) => ({ ...row, [DTTM_ALIAS]: ds })),
+      colnames: [DTTM_ALIAS, ...query.colnames.slice(1)],
+    };
+    const { eventHandlers, setDataMask } = setup(
+      {
+        x_axis: undefined,
+        granularity_sqla: 'order_date',
+        granularitySqla: 'order_date',
+        groupby: [],
+        groupbyB: [],
+        timeGrainSqla: TimeGranularity.MONTH,
+        extraFormData: timeColumn ? { granularity_sqla: timeColumn } : {},
+      },
+      [legacyQuery, legacyQuery],
+    );
+
+    eventHandlers.click({ ...seriesClick, data: [ts1, 1] });
+
+    const [[dataMask]] = setDataMask.mock.calls;
+    expect(dataMask.extraFormData.filters).toEqual([
+      expect.objectContaining({
+        col: timeColumn ?? 'order_date',
+        op: 'TEMPORAL_RANGE',
+      }),
+    ]);
+  },
+);
