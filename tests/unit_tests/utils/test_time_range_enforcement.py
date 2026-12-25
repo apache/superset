@@ -373,6 +373,91 @@ PARITY_CASES: dict[str, tuple[list[dict[str, Any]], list[Any]]] = {
 }
 
 
+# 2026-03-01 00:30 UTC is still February 28 in Chicago, where the query runs.
+@freeze_time("2026-03-01T00:30:00Z")
+@pytest.mark.parametrize(
+    "query, expected",
+    [
+        (
+            {"filters": [tr("Current month", col="other_ts")]},
+            [(datetime(2026, 2, 1), datetime(2026, 3, 1), None)],
+        ),
+        (
+            {
+                "filters": [tr("Current day", col="other_ts")],
+                "time_offsets": ["1 day ago"],
+            },
+            [
+                (datetime(2026, 2, 28), datetime(2026, 3, 1), None),
+                (datetime(2026, 2, 27), datetime(2026, 2, 28), "1 day ago"),
+            ],
+        ),
+    ],
+)
+def test_ranges_resolve_relative_dates_in_the_dataset_timezone(
+    mocker: MockerFixture, query: dict[str, Any], expected: list[Any]
+) -> None:
+    mocker.patch.object(security_manager, "get_guest_rls_filters", return_value=[])
+    use_datasource(mocker, make_dataset(extra='{"timezone": "America/Chicago"}'))
+    context = make_context([{"metrics": ["count"], **query}])
+
+    assert set(ranges_of(context)) == set(expected)
+
+
+# The limits are measured from the dataset's clock, as its ranges are resolved on it.
+@with_feature_flags(**FLAG_ON)
+@pytest.mark.parametrize(
+    "utc_now, zone, time_range",
+    [
+        # Still July 1 in Chicago, so last week starts on June 24.
+        ("2026-07-02T00:30:00Z", "America/Chicago", "Last week"),
+        # Already July 3 in Kiritimati, so the current day ends on July 4.
+        ("2026-07-02T12:00:00Z", "Pacific/Kiritimati", "Current day"),
+    ],
+)
+def test_limits_are_measured_on_the_dataset_clock(
+    mocker: MockerFixture, utc_now: str, zone: str, time_range: str
+) -> None:
+    mocker.patch.object(security_manager, "get_guest_rls_filters", return_value=[])
+    use_datasource(mocker, make_dataset(extra=json.dumps({"timezone": zone})))
+    set_limits(mocker, policy(max_look_back=(7, "P1D"), max_look_forward=(0, "P1D")))
+
+    with freeze_time(utc_now):
+        check(make_context([{"filters": [tr(time_range)], "metrics": ["count"]}]))
+
+
+@freeze_time(NOW)
+@with_feature_flags(**FLAG_ON)
+def test_temporal_open_query_is_refused(mocker: MockerFixture) -> None:
+    """An open query on a temporal dataset gets a limit error."""
+    from superset.time_range_limits.enforcement import check_datasource_open_query
+
+    set_limits(mocker, policy(max_span=(7, "P1D")))
+    with pytest.raises(TimeRangeLimitError):
+        check_datasource_open_query(make_dataset())
+
+
+@with_feature_flags(**FLAG_ON)
+def test_a_refusal_is_reported_in_the_dataset_timezone(mocker: MockerFixture) -> None:
+    """The refused bounds carry the dataset zone's UTC offset, not the server's."""
+    mocker.patch.object(security_manager, "get_guest_rls_filters", return_value=[])
+    use_datasource(mocker, make_dataset(extra='{"timezone": "America/Chicago"}'))
+    set_limits(mocker, policy(max_look_back=(6, "P1D")))
+
+    with (
+        freeze_time("2026-07-02T00:30:00Z"),
+        pytest.raises(TimeRangeLimitError) as excinfo,
+    ):
+        check(make_context([{"filters": [tr("Last week")], "metrics": ["count"]}]))
+
+    extra = excinfo.value.error.extra
+    assert extra["timezone"] == "America/Chicago"
+    assert extra["actual"] == {
+        "start": "2026-06-24T00:00:00-05:00",
+        "end": "2026-07-01T00:00:00-05:00",
+    }
+
+
 @freeze_time(NOW)
 @pytest.mark.parametrize("case", PARITY_CASES)
 def test_ranges_match_the_sql(dataset: Any, case: str) -> None:
