@@ -42,7 +42,10 @@ import {
   RangeFilterPlugin,
 } from 'src/filters/components';
 import fetchMock from 'fetch-mock';
-import { setActiveTabs } from 'src/dashboard/actions/dashboardState';
+import {
+  setActiveTabs,
+  onFiltersRefresh,
+} from 'src/dashboard/actions/dashboardState';
 import type { Store } from 'redux';
 import { useSelector } from 'react-redux';
 import { FilterBarOrientation, RootState } from 'src/dashboard/types';
@@ -50,7 +53,6 @@ import { ChartCustomizationPlugins } from 'src/constants';
 import { FILTER_BAR_TEST_ID } from './utils';
 import FilterBar from '.';
 import { FILTERS_CONFIG_MODAL_TEST_ID } from '../FiltersConfigModal/FiltersConfigModal';
-import { onFiltersRefresh } from 'src/dashboard/actions/dashboardState';
 import * as dataMaskActions from 'src/dataMask/actions';
 import { requestCascadeReinit } from '../utils';
 import * as loggerActions from 'src/logger/actions';
