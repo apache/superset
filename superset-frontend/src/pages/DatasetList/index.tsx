@@ -393,8 +393,6 @@ const AffectedObjectsList: FunctionComponent<DatasetRelatedObjects> = ({
   </>
 );
 
-// `undefined` means the stored JSON did not parse; a missing or null
-// `extra` parses to itself.
 /** Explain which dependent objects a bulk delete will break. */
 const bulkDeleteImpact = (
   typeLabel: string,
@@ -416,6 +414,8 @@ const bulkDeleteImpact = (
   );
 };
 
+// `undefined` means the stored JSON did not parse; a missing or null
+// `extra` parses to itself.
 const parseDatasetExtra = (
   extra: Dataset['extra'],
 ): DatasetExtra | null | undefined => {
