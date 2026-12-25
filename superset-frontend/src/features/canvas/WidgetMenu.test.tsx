@@ -286,7 +286,7 @@ test('a draft offers editing the title and format, which opens the editor', asyn
   renderMenu({ onEdit });
 
   openMenu();
-  userEvent.click(await screen.findByText('Edit title and format'));
+  await userEvent.click(await screen.findByText('Edit title and format'));
 
   expect(onEdit).toHaveBeenCalledTimes(1);
 });
