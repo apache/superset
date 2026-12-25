@@ -38,12 +38,15 @@ export const OPERATORS_TO_SQL = {
   IN: 'IN',
   'NOT IN': 'NOT IN',
   LIKE: 'LIKE',
+  'NOT LIKE': 'NOT LIKE',
   ILIKE: 'ILIKE',
+  'NOT ILIKE': 'NOT ILIKE',
   REGEX: 'REGEX',
   'IS NOT NULL': 'IS NOT NULL',
   'IS NULL': 'IS NULL',
   'IS TRUE': 'IS TRUE',
   'IS FALSE': 'IS FALSE',
+  TEMPORAL_RANGE: 'TEMPORAL_RANGE',
   // Element-level array operators (shown as filter labels; not executable SQL —
   // the Custom SQL tab is hidden for these).
   CONTAINS_ANY: 'CONTAINS ANY',
@@ -107,11 +110,9 @@ export const translateToSql = (
       // 'LATEST PARTITION' supported callback only
       operator ===
         OPERATOR_ENUM_TO_OPERATOR_TYPE[Operators.LatestPartition].operation
-        ? // @ts-expect-error TODO: fix missing operator type `NOT LIKE` and `TEMPORAL RANGE`
-          // Also to fix type incompatibility between AdhocFilter and Latest Partition callback args.
+        ? // @ts-expect-error TODO: fix type incompatibility between AdhocFilter and Latest Partition callback args.
           OPERATORS_TO_SQL[operator](adhocFilter)
-        : // @ts-expect-error TODO: fix missing operator type `NOT LIKE` and `TEMPORAL RANGE`.
-          OPERATORS_TO_SQL[operator];
+        : OPERATORS_TO_SQL[operator];
     return getSimpleSQLExpression(
       getDisplaySubject(subject, columns),
       op,
