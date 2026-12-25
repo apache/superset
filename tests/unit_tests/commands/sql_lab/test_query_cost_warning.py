@@ -697,6 +697,12 @@ def test_warning_invalid_rule_is_an_error(mocker: MockerFixture, rule: object) -
     [
         ("SELECT 1; SELECT 2", {}, "single read-only SELECT"),
         ("SHOW TABLES", {}, "single read-only SELECT"),
+        (
+            "WITH deleted AS (DELETE FROM sales RETURNING *) "
+            "SELECT * FROM deleted UNION ALL SELECT * FROM sales",
+            {},
+            "single read-only SELECT",
+        ),
         ("CREATE TABLE t AS SELECT 1", {}, "single read-only SELECT"),
         ("SELECT * INTO t FROM sales", {}, "single read-only SELECT"),
         (
@@ -717,6 +723,23 @@ def test_warning_unestimatable_sql(
     assert result["reason"] == "unavailable"
     assert reason in result["message"]
     _estimator(command).assert_not_called()
+
+
+@pytest.mark.parametrize("engine", ["postgresql", "bigquery"])
+@pytest.mark.parametrize(
+    "operation", ["UNION ALL", "INTERSECT DISTINCT", "EXCEPT DISTINCT"]
+)
+def test_warning_checks_complete_set_operation(
+    mocker: MockerFixture, engine: str, operation: str
+) -> None:
+    """The limit belongs to the entire compound query."""
+    sql = f"SELECT 1 {operation} SELECT 2"  # noqa: S608
+    command = _make_command(mocker, engine, sql=sql)
+    assert _run_warning(command) == {"action": "proceed"}
+    estimate = _estimator(command)
+    estimate.assert_called_once()
+    expected = SQLScript(f"{sql} LIMIT 101", engine=engine)
+    assert estimate.call_args.args[3] == expected.format()
 
 
 def test_warning_rejects_custom_transformations(

@@ -736,12 +736,50 @@ test('an inactive server check can proceed without a preparation', async () => {
   expect(executed).not.toHaveProperty('prepared_query_id');
 });
 
+test('a rejected estimate shows the engine error in Results without running', async () => {
+  const h = setup();
+  const errors = [
+    {
+      error_type: 'GENERIC_DB_ENGINE_ERROR',
+      level: 'error',
+      message: 'relation "missing" does not exist',
+      extra: { engine_name: 'PostgreSQL' },
+    },
+  ];
+  fetchMock.modifyRoute('warning-check', {
+    response: { status: 400, body: { errors } },
+  });
+  h.start();
+  await waitFor(() => expect(h.result.current.checking).toBe(false));
+  const { queries, activeSouthPaneTab, unsavedQueryEditor } =
+    h.store.getState().sqlLab;
+  expect(activeSouthPaneTab).toBe('Results');
+  expect(queries[unsavedQueryEditor.latestQueryId!]).toMatchObject({
+    sql: h.editor.sql,
+    state: 'failed',
+    errorMessage: errors[0].message,
+    errors,
+  });
+  expect(h.executions()).toHaveLength(0);
+  expect(h.result.current.confirmation).toBeUndefined();
+  expect(h.reducer).not.toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ type: ADD_TOAST }),
+  );
+});
+
 test.each([403, 400, 500])(
   'HTTP %s remains an error and never executes',
   async status => {
     const h = setup();
     fetchMock.modifyRoute('warning-check', {
-      response: { status, body: { message: 'Check failed' } },
+      response: {
+        status,
+        body:
+          status === 400
+            ? { errors: [{ message: 'Check failed' }] }
+            : { message: 'Check failed' },
+      },
     });
     h.start();
     await waitFor(() => expect(h.result.current.checking).toBe(false));

@@ -26,6 +26,7 @@ import pytest
 from flask import Flask, g
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from flask_appbuilder.security.sqla.models import User
+from psycopg2.errors import DivisionByZero, UndefinedTable
 from pytest_mock import MockerFixture
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
@@ -695,6 +696,42 @@ def test_sql_lab_api_reports_access_denial(
     assert response.json["errors"][0]["error_type"] == denial.error_type
     assert session.query(Query).one().status == status
     estimate.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("sql", "error"),
+    [
+        ("SELECT * FROM missing", UndefinedTable('relation "missing" does not exist')),
+        ("SELECT 1 / 0", DivisionByZero("division by zero")),
+    ],
+)
+def test_warning_api_returns_engine_error_for_rejected_explain(
+    sql: str,
+    error: Exception,
+    preparation: Any,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    session: Session,
+) -> None:
+    """A rejected plan reports the database error and cannot be confirmed."""
+    _, database, estimate = preparation
+    mocker.stop(estimate)
+    connect = mocker.patch.object(database, "get_raw_connection")
+    cursor = connect.return_value.__enter__.return_value.cursor.return_value
+    cursor.execute.side_effect = error
+    query = {"database_id": database.id, "sql": sql}
+    response = client.post(
+        "/api/v1/sqllab/warning/",
+        json={**query, "execution": {**query, "client_id": "http001"}},
+    )
+    assert response.status_code == 400, response.json
+    detail = response.json["errors"][0]
+    assert detail["message"] == str(error)
+    assert detail["extra"]["engine_name"] == database.db_engine_spec.engine_name
+    assert session.query(Query).one().status == QueryStatus.DISCARDED
+    cursor.execute.assert_called_once()
+    assert cursor.execute.call_args.args[0].startswith("EXPLAIN (FORMAT JSON)")
 
 
 def test_warning_access_check_failure_discards_preparation(

@@ -29,6 +29,7 @@ from superset import config, db, is_feature_enabled
 from superset.commands.base import BaseCommand
 from superset.daos.database import DatabaseDAO
 from superset.db_engine_specs.query_warning import (
+    is_read_only_warning_query,
     query_warning_applies_to_user,
     QueryWarningCheck,
     QueryWarningResult,
@@ -288,11 +289,7 @@ class QueryEstimationCommand(BaseCommand):
             return None, __(
                 "Warning checks are unavailable for custom SQL transformations."
             )
-        if (
-            len(script.statements) != 1
-            or not script.statements[0].is_select()
-            or script.statements[0].is_mutating()
-        ):
+        if not is_read_only_warning_query(script):
             return None, __("Warning checks require a single read-only SELECT.")
         return script.format(comments=spec.allows_sql_comments), None
 

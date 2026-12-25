@@ -38,10 +38,31 @@ from marshmallow import (
 )
 
 from superset import is_feature_enabled, security_manager
+from superset.exceptions import SupersetErrorsException
+from superset.sql.parse import SQLScript, SQLStatement
 from superset.utils.core import JS_MAX_INTEGER
 
 if TYPE_CHECKING:
     from superset.models.core import Database
+
+
+def is_read_only_warning_query(script: SQLScript) -> bool:
+    """Accept a single read-only SELECT, including a set of combined SELECTs."""
+    if len(script.statements) != 1:
+        return False
+    statement = script.statements[0]
+    return (
+        statement.is_select()
+        or (isinstance(statement, SQLStatement) and statement.is_set_operation())
+    ) and not script.has_mutation()
+
+
+def warning_query_error(database: Database, ex: Exception) -> SupersetErrorsException:
+    """Use SQL Lab's engine-specific errors when the database rejects the query."""
+    errors = database.db_engine_spec.extract_errors(
+        ex, database_name=database.unique_name
+    )
+    return SupersetErrorsException(errors, status=400)
 
 
 class QueryWarningDetail(TypedDict):

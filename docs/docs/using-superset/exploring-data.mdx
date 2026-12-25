@@ -628,10 +628,13 @@ The existing manual estimate button keeps its formatted display. Warning checks
 are advisory and are intended for deliberate SQL Lab runs, not dashboards,
 scheduled queries, automatic retries, CTAS/CVAS, or enforced warehouse limits.
 
-Checking supports one read-only SELECT after Superset's existing template
-processing. When processing is disabled, braces remain ordinary SQL. Template
-processing errors use the normal SQL Lab error handling before assessment. Multiple
-statements and custom SQL transformations remain unavailable. A known estimation timeout or an
+Checking supports a single read-only query after template processing, including
+SELECTs combined with `UNION`, `INTERSECT`, or `EXCEPT`. When the database rejects
+the SQL during estimation, SQL Lab shows the database error in **Results** and
+does not run the query. When template processing is disabled, braces remain
+ordinary SQL. Template processing errors use the normal SQL Lab error handling
+before assessment. Multiple statements and custom SQL transformations remain
+unavailable. A known estimation timeout or an
 unusable estimate also returns unavailable. Invalid rules, access failures, and
 other database or network errors remain errors. BigQuery server errors
 (HTTP 500, 502, 503 and 504) return unavailable and require confirmation;

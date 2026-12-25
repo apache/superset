@@ -49,8 +49,10 @@ from superset.db_engine_specs.base import (
     TimestampExpression,
 )
 from superset.db_engine_specs.query_warning import (
+    is_read_only_warning_query,
     QueryCostEstimate,
     QueryCostThresholdCheck,
+    warning_query_error,
 )
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetException, SupersetSecurityException
@@ -1200,15 +1202,19 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
         if cls.get_query_warning_check() is None:
             return QueryCostEstimate()
         script = SQLScript(sql, engine=cls.engine)
-        if len(script.statements) != 1 or not script.statements[0].is_select():
+        if not is_read_only_warning_query(script):
             return QueryCostEstimate()
         with database.get_raw_connection(
             catalog=catalog, schema=schema, source=QuerySource.SQL_LAB
         ) as connection:
             with closing(connection.cursor()) as cursor:
                 statement = cls.process_statement(script.statements[0], database)
-                cursor.execute(f"EXPLAIN (FORMAT JSON) {statement}")
-                row = cursor.fetchone()
+                dbapi = database.url_object.get_dialect().import_dbapi()
+                try:
+                    cursor.execute(f"EXPLAIN (FORMAT JSON) {statement}")
+                    row = cursor.fetchone()
+                except (dbapi.ProgrammingError, dbapi.DataError) as ex:
+                    raise warning_query_error(database, ex) from ex
         if not isinstance(row, (list, tuple)) or len(row) != 1:
             return QueryCostEstimate()
         plans = row[0]

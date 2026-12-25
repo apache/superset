@@ -2166,6 +2166,7 @@ def test_warning_dry_run_uses_execution_client_and_raw_statistics(
         "SELECT '50%'",
         "SELECT '%%%%'",
         "SELECT 1",
+        "SELECT 1 UNION ALL SELECT 2",
     ],
 )
 def test_warning_sql_matches_dbapi_execution_formatting(
@@ -2342,7 +2343,7 @@ def test_warning_dry_run_without_driver_client_does_not_contact_bigquery(
 
 
 @pytest.mark.parametrize("wrapped", [False, True])
-@pytest.mark.parametrize("status", [400, 401, 403, 429, 500, 501, 502, 503, 504])
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 429, 500, 501, 502, 503, 504])
 def test_warning_transient_provider_errors_require_confirmation(
     mocker: MockerFixture, status: int, wrapped: bool
 ) -> None:
@@ -2354,6 +2355,7 @@ def test_warning_transient_provider_errors_require_confirmation(
 
     from superset.db_engine_specs.bigquery import BigQueryEngineSpec
     from superset.db_engine_specs.query_warning import QueryCostThresholdCheck
+    from superset.exceptions import SupersetErrorsException
 
     client = Client(project="project", credentials=AnonymousCredentials())
     connection = Connection(client=client, prefer_bqstorage_client=False)
@@ -2374,6 +2376,11 @@ def test_warning_transient_provider_errors_require_confirmation(
             assert result["action"] == "confirm"
             assert result["reason"] == "unavailable"
             assert "temporarily" in result["message"]
+        elif status in {400, 404}:
+            with pytest.raises(SupersetErrorsException) as caught:
+                check.assess(database, "project", "dataset", "SELECT 1", rule)
+            assert caught.value.status == 400
+            assert caught.value.errors[0].message == "provider error"
         else:
             with pytest.raises(type(error)):
                 check.assess(database, "project", "dataset", "SELECT 1", rule)

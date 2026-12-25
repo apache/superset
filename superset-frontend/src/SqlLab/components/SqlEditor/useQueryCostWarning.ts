@@ -28,8 +28,10 @@ import {
   getQueryExecutionPayload,
   getUpToDateQuery,
   Query,
+  queryFailed,
   runQuery,
   setActiveSouthPaneTab,
+  startQuery,
 } from 'src/SqlLab/actions/sqlLab';
 import { useAppDispatch } from 'src/SqlLab/hooks/useAppDispatch';
 import type { QueryEditor, SqlLabRootState } from 'src/SqlLab/types';
@@ -112,7 +114,7 @@ export default function useQueryCostWarning(
     };
   }, [cancel]);
 
-  const execute = useCallback(
+  const resolveEditorQuery = useCallback(
     (query: Query) => {
       // Saving or renaming a tab changes its bookkeeping, not the checked SQL.
       const state = store.getState();
@@ -123,21 +125,27 @@ export default function useQueryCostWarning(
           editor.id === query.sqlEditorId ||
           editor.tabViewId === query.sqlEditorId,
       );
-      if (!origin) {
+      if (!origin) return undefined;
+      const editor = getUpToDateQuery(state, origin);
+      return {
+        ...query,
+        sqlEditorId: editor.tabViewId ?? editor.id,
+        tab: editor.name,
+      };
+    },
+    [store],
+  );
+  const execute = useCallback(
+    (query: Query) => {
+      const current = resolveEditorQuery(query);
+      if (!current) {
         discard(query);
         return;
       }
-      const editor = getUpToDateQuery(state, origin);
-      dispatch(
-        runQuery({
-          ...query,
-          sqlEditorId: editor.tabViewId ?? editor.id,
-          tab: editor.name,
-        }),
-      );
+      dispatch(runQuery(current));
       dispatch(setActiveSouthPaneTab('Results'));
     },
-    [discard, dispatch, store],
+    [discard, dispatch, resolveEditorQuery],
   );
   const continueRun = useCallback(() => {
     const attempt = activeAttemptRef.current;
@@ -229,6 +237,21 @@ export default function useQueryCostWarning(
         const clientError = await getClientErrorObject(error);
         if (!isCurrent(attempt)) return;
         cancel();
+        const { errors, link } = clientError;
+        if (
+          clientError.status === 400 &&
+          Array.isArray(errors) &&
+          errors[0]?.extra?.engine_name &&
+          errors.every(item => typeof item?.message === 'string')
+        ) {
+          const current = resolveEditorQuery(query);
+          if (!current) return;
+          // Register the failed attempt for Results without submitting execution.
+          dispatch(startQuery(current));
+          dispatch(queryFailed(current, errors[0].message, link, errors));
+          dispatch(setActiveSouthPaneTab('Results'));
+          return;
+        }
         dispatch(
           addDangerToast(
             clientError.error ||
@@ -247,6 +270,7 @@ export default function useQueryCostWarning(
       execute,
       isCurrent,
       queryEditor,
+      resolveEditorQuery,
       store,
     ],
   );

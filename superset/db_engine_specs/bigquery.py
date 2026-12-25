@@ -54,8 +54,10 @@ from superset.db_engine_specs.exceptions import (
     SupersetDBAPIOperationalError,
 )
 from superset.db_engine_specs.query_warning import (
+    is_read_only_warning_query,
     QueryCostEstimate,
     QueryCostThresholdCheck,
+    warning_query_error,
 )
 from superset.errors import SupersetError, SupersetErrorType
 from superset.exceptions import SupersetException
@@ -74,8 +76,10 @@ try:
     import google.auth
     from google.api_core.exceptions import (
         BadGateway,
+        BadRequest,
         GatewayTimeout,
         InternalServerError,
+        NotFound,
         RetryError,
         ServerError,
         ServiceUnavailable,
@@ -1158,7 +1162,7 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         if cls.get_query_warning_check() is None or not dependencies_installed:
             return QueryCostEstimate()
         script = SQLScript(sql, engine=cls.engine)
-        if len(script.statements) != 1 or not script.statements[0].is_select():
+        if not is_read_only_warning_query(script):
             return QueryCostEstimate()
         with database.get_raw_connection(
             catalog=catalog, schema=schema, source=utils.QuerySource.SQL_LAB
@@ -1178,8 +1182,10 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
                     job_config=bigquery.QueryJobConfig(dry_run=True),
                     job_retry=None,
                 )
-            except (ServerError, RetryError) as ex:
+            except (BadRequest, NotFound, ServerError, RetryError) as ex:
                 cause = ex.cause if isinstance(ex, RetryError) else ex
+                if isinstance(cause, (BadRequest, NotFound)):
+                    raise warning_query_error(database, cause) from ex
                 if not isinstance(
                     cause,
                     (
