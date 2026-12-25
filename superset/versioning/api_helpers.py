@@ -155,26 +155,40 @@ def current_entity_version_info(
         entity_id = int(entity_id)
     except (TypeError, ValueError):
         return EntityVersionInfo()
-    if entity_uuid is None:
-        entity_uuid = db.session.scalar(
-            sa.select(model_cls.uuid).where(model_cls.id == entity_id)
-        )
-    if entity_uuid is None:
-        return EntityVersionInfo()
-    version: int | None
-    transaction_id: int | None
-    version, transaction_id = VersionDAO.current_version_info(
-        model_cls, entity_id, entity_uuid
-    )
-    if lock_for_stale_check:
-        transaction_id = VersionDAO.current_live_transaction_id_locked(
+    try:
+        if entity_uuid is None:
+            entity_uuid = db.session.scalar(
+                sa.select(model_cls.uuid).where(model_cls.id == entity_id)
+            )
+        if entity_uuid is None:
+            return EntityVersionInfo()
+        version: int | None
+        transaction_id: int | None
+        version, transaction_id = VersionDAO.current_version_info(
             model_cls, entity_id, entity_uuid
         )
-    version_uuid = (
-        VersionDAO.derive_version_uuid(entity_uuid, transaction_id)
-        if transaction_id is not None
-        else None
-    )
+        if lock_for_stale_check:
+            transaction_id = VersionDAO.current_live_transaction_id_locked(
+                model_cls, entity_id, entity_uuid
+            )
+        version_uuid = (
+            VersionDAO.derive_version_uuid(entity_uuid, transaction_id)
+            if transaction_id is not None
+            else None
+        )
+    except sa.exc.SQLAlchemyError:
+        # This is a best-effort response decoration (version numbers/etag),
+        # not the write/read the caller actually asked for -- a transient DB
+        # hiccup here (e.g. a connection timeout) shouldn't turn an
+        # otherwise-successful command into an unhandled 500. Degrade to the
+        # same empty info returned when capture is disabled.
+        logger.warning(
+            "Could not resolve version info for %s id=%s",
+            model_cls.__name__,
+            entity_id,
+            exc_info=True,
+        )
+        return EntityVersionInfo()
     return EntityVersionInfo(
         version=version,
         transaction_id=transaction_id,
