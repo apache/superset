@@ -712,3 +712,19 @@ test('a widget dropped on top of one in the row keeps its own height', () => {
     dropIntoRow(siblings, undefined, { ...ontoA, col: 5 }, 12).rowSpan,
   ).toBe(6);
 });
+
+test('a widget under a container grown taller goes down, not across', () => {
+  // The filter bar made one row taller reaches into the widget under it.
+  // There is room to the bar's right, but sliding the widget there sent it
+  // from column 1 to column 17; it belongs under the bar.
+  const [bar, notes] = resolveGrid(
+    [
+      { col: 1, row: 1, colSpan: 16, rowSpan: 3 },
+      { col: 1, row: 3, colSpan: 8, rowSpan: 2 },
+    ],
+    24,
+  );
+
+  expect(bar).toEqual({ col: 1, row: 1, colSpan: 16, rowSpan: 3 });
+  expect(notes).toEqual({ col: 1, row: 4, colSpan: 8, rowSpan: 2 });
+});

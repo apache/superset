@@ -69,6 +69,26 @@ def test_an_explicit_collision_slides_along_the_row_and_is_stored() -> None:
     assert stored[1] == {"col": 13, "row": 2, "colSpan": 12, "rowSpan": 2}
 
 
+def test_a_widget_under_a_container_grown_into_it_goes_down() -> None:
+    """
+    Down, not across, when what it overlaps reaches into its top from above.
+
+    A filter bar made a row taller overlaps the top of the widget under it.
+    Sliding that widget into the room beside the bar sent it from column 1 to
+    column 17; it belongs under the bar.
+    """
+    rects, stored = resolve_grid(
+        [
+            {"col": 1, "row": 1, "colSpan": 16, "rowSpan": 3},
+            {"col": 1, "row": 3, "colSpan": 8, "rowSpan": 2},
+        ],
+        24,
+    )
+
+    assert rects[1] == Rect(1, 4, 8, 2)
+    assert stored[1] == {"col": 1, "row": 4, "colSpan": 8, "rowSpan": 2}
+
+
 def test_an_explicit_collision_goes_down_once_the_row_is_full() -> None:
     """And back to the column it asked for, since that row is clear."""
     rects, stored = resolve_grid(
