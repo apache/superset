@@ -28,6 +28,7 @@ from collections.abc import Iterator
 from typing import Any
 from unittest.mock import MagicMock
 
+import fastmcp
 import pytest
 from fastmcp import FastMCP
 from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
@@ -160,3 +161,18 @@ def test_authenticated_initialize_on_trailing_slash(auth_client: TestClient) -> 
     )
     assert response.status_code == 200
     assert '"serverInfo"' in response.text
+
+
+@pytest.mark.parametrize("configured_path", ["/mcp/", "/api/mcp/"])
+def test_initialize_with_configured_trailing_slash(
+    monkeypatch: pytest.MonkeyPatch, configured_path: str
+) -> None:
+    """Both request forms must reach the route registered with a slash."""
+    monkeypatch.setattr(fastmcp.settings, "streamable_http_path", configured_path)
+    for client in _client(stateless_http=True):
+        for path in (configured_path.rstrip("/"), configured_path):
+            response = client.post(
+                path, json=INITIALIZE, headers=MCP_HEADERS, follow_redirects=False
+            )
+            assert response.status_code == 200
+            assert '"serverInfo"' in response.text
