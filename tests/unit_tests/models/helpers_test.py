@@ -6780,6 +6780,34 @@ def test_numeric_filter_values_still_coerced(values: Any, expected: Any) -> None
     assert result == expected
 
 
+@pytest.mark.parametrize(
+    "operator",
+    [
+        FilterOperator.IS_NULL,
+        FilterOperator.IS_NOT_NULL,
+        FilterOperator.IS_TRUE,
+        FilterOperator.IS_FALSE,
+    ],
+)
+def test_valueless_operators_on_numeric_filter_are_not_rejected(
+    operator: FilterOperator,
+) -> None:
+    """
+    Valueless operators send a placeholder value (``""``) that is never
+    compared against the column, so it must not trip the numeric check.
+    """
+    from superset.models.helpers import ExploreMixin
+
+    result = ExploreMixin.filter_values_handler(
+        values="",
+        operator=operator,
+        target_generic_type=GenericDataType.NUMERIC,
+        is_list_target=False,
+    )
+
+    assert result is None
+
+
 def test_simple_metric_quotes_column_requiring_quoting(database: Database) -> None:
     """
     Regression for #30637: a SIMPLE adhoc metric that aggregates a column whose

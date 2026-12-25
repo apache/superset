@@ -5956,6 +5956,18 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             )
 
         def cast_numeric_value(value: str) -> Optional[FilterValue]:
+            # Valueless operators carry a placeholder (usually "") that is
+            # never compared against the column, so there is no numeric
+            # value to validate; keep the ``None`` they resolved to before.
+            if operator in {
+                utils.FilterOperator.IS_NULL,
+                utils.FilterOperator.IS_NOT_NULL,
+                utils.FilterOperator.IS_TRUE,
+                utils.FilterOperator.IS_FALSE,
+                utils.FilterOperator.IS_EMPTY,
+                utils.FilterOperator.IS_NOT_EMPTY,
+            }:
+                return None
             # For backwards compatibility and edge cases where a column
             # data type might have changed, numeric strings are cast.
             if value == NULL_STRING:
