@@ -81,9 +81,10 @@ jobs:
          needs.changes.outputs.python == 'true')
       }}
     runs-on: ubuntu-26.04
-    # The full suite takes about 42 minutes on two-worker runners. Leave
-    # headroom for setup, scoped coverage gates, uploads, and runner variance.
-    timeout-minutes: 60
+    # On two-worker runners the job typically takes 45 to 50 minutes and can
+    # approach an hour. Leave headroom for setup, scoped coverage gates,
+    # uploads, and runner variance.
+    timeout-minutes: 75
     permissions:
       # Declaring any permission drops the defaults, and checkout and `$/` actions
       # need read access wherever the repository is not public.

@@ -811,6 +811,75 @@ test('should call postFormData API in non-embedded mode', async () => {
   ).toHaveAttribute('href', '/explore/?form_data_key=123&dashboard_page_id=1');
 });
 
+const customSqlDimension = {
+  expressionType: 'SQL' as const,
+  label: 'region_upper',
+  sqlExpression: 'UPPER(region)',
+};
+const customSqlDimensionDrill: Partial<DrillByModalProps> = {
+  column: { column_name: 'name', verbose_name: null },
+  drillByConfig: {
+    filters: [{ col: customSqlDimension, op: '==', val: 'US' }],
+    groupbyFieldName: 'groupby',
+  },
+};
+
+test('embedded Drill by on a custom SQL dimension filters on the dimension itself', async () => {
+  (isEmbedded as jest.Mock).mockReturnValue(true);
+
+  await renderModal(customSqlDimensionDrill);
+  await waitFor(() =>
+    expect(fetchMock.callHistory.called(CHART_DATA_ENDPOINT)).toBe(true),
+  );
+
+  const chartQuery = buildQueryObject(formData);
+  const query = getLastChartDataQuery();
+  expect(query.filters).toEqual([
+    ...(chartQuery.filters ?? []),
+    { col: customSqlDimension, op: '==', val: 'US' },
+  ]);
+  // The click adds no SQL of its own to the request.
+  expect(query.extras?.where).toEqual(chartQuery.extras?.where);
+  expect(query.extras?.having).toEqual(chartQuery.extras?.having);
+});
+
+test('Drill by on a custom SQL dimension outside embedded mode sends the compiled comparison', async () => {
+  (isEmbedded as jest.Mock).mockReturnValue(false);
+
+  await renderModal(customSqlDimensionDrill);
+  await waitFor(() =>
+    expect(fetchMock.callHistory.called(CHART_DATA_ENDPOINT)).toBe(true),
+  );
+
+  const chartQuery = buildQueryObject(formData);
+  const query = getLastChartDataQuery();
+  expect(query.filters).toEqual(chartQuery.filters ?? []);
+  expect(query.extras?.where).toBe("((UPPER(region)) = 'US')");
+});
+
+test('embedded Drill by on a dataset column sends the same filter as outside embedded mode', async () => {
+  const drill: Partial<DrillByModalProps> = {
+    column: { column_name: 'name', verbose_name: null },
+    drillByConfig: {
+      filters: [{ col: 'gender', op: '==', val: 'boy' }],
+      groupbyFieldName: 'groupby',
+    },
+  };
+  (isEmbedded as jest.Mock).mockReturnValue(true);
+  await renderModal(drill);
+  await waitFor(() =>
+    expect(fetchMock.callHistory.called(CHART_DATA_ENDPOINT)).toBe(true),
+  );
+
+  const chartQuery = buildQueryObject(formData);
+  const query = getLastChartDataQuery();
+  expect(query.filters).toEqual([
+    ...(chartQuery.filters ?? []),
+    { col: 'gender', op: '==', val: 'boy' },
+  ]);
+  expect(query.extras?.where).toEqual(chartQuery.extras?.where);
+});
+
 // Kept local to the table tests. A file-level beforeEach would replace the
 // empty chart-data response for every test, including the error-banner case.
 const mockLargeChartDataset = () => {

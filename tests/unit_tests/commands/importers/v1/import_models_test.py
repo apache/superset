@@ -177,3 +177,33 @@ def test_validate_logs_non_mapping_errors_as_warning(
         _ImportThingsCommand({"metadata.yaml": METADATA}).validate()
 
     _assert_only_warnings(caplog, "Import validation error")
+
+
+def test_bundle_label_reads_as_words() -> None:
+    """A failure outside the per-file imports is reported under a plain name."""
+    from superset.commands.annotation_layer.importers.v1 import (
+        ImportAnnotationLayersCommand,
+    )
+    from superset.commands.chart.importers.v1 import ImportChartsCommand
+    from superset.commands.database.importers.v1 import ImportDatabasesCommand
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+    from superset.commands.query.importers.v1 import ImportSavedQueriesCommand
+
+    labels = {
+        command.__name__: command({})._bundle_label()
+        for command in (
+            ImportAnnotationLayersCommand,
+            ImportChartsCommand,
+            ImportDatabasesCommand,
+            ImportDatasetsCommand,
+            ImportSavedQueriesCommand,
+        )
+    }
+
+    assert labels == {
+        "ImportAnnotationLayersCommand": "annotation layer bundle",
+        "ImportChartsCommand": "chart bundle",
+        "ImportDatabasesCommand": "database bundle",
+        "ImportDatasetsCommand": "dataset bundle",
+        "ImportSavedQueriesCommand": "saved query bundle",
+    }
