@@ -84,7 +84,7 @@
     "oxfmt": "^0.82.0",
     "oxlint": "^1.95.0",
     "oxlint-tsgolint": "^7.0.2009",
-    "typescript": "7.0.2",
+    "typescript": "7.1.2",
     "webpack": "^5.113.0"
   },
   "browserslist": {
