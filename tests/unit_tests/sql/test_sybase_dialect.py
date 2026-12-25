@@ -253,6 +253,8 @@ def test_tsql_mutating_phrase_heads_as_operands_are_read_only(
         "BEGIN SELECT a FROM t ORDER BY a RECEIVE * FROM q END",
         "BEGIN SELECT a FROM t WHERE a = b SEND ON CONVERSATION @h (N'x') END",
         "BEGIN IF 1=1 SELECT 1 ELSE RECEIVE * FROM q END",
+        "BEGIN SET XACT_ABORT ON RECEIVE * FROM q END",
+        "SET NOCOUNT ON RECEIVE * FROM q",
         "SET NOCOUNT ON SELECT a FROM t WHERE a IN (1) RECEIVE * FROM q",
     ],
 )
@@ -260,7 +262,11 @@ def test_tsql_mutating_phrases_after_operands(engine: str, sql: str) -> None:
     """A write that follows a complete operand still starts a statement."""
     from superset.sql.parse import SQLStatement
 
-    assert SQLStatement(sql, engine).is_mutating()
+    statement = SQLStatement(sql, engine)
+    # The token scan must find the write itself, not rely on the opaque-batch
+    # fallback that also blocks these.
+    assert statement._has_tsql_unmodeled_write()
+    assert statement.is_mutating()
     assert SQLScript(sql, engine).has_mutation()
 
 

@@ -3335,8 +3335,8 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
 
     # Words after which an operand must follow, so no statement starts there.
     # ``ORDER BY`` and ``GROUP BY`` are single tokens, seen by their first
-    # word. ``ELSE`` and ``(`` are left out: ``IF ... ELSE RECEIVE ...`` and
-    # ``WAITFOR (RECEIVE ...)`` start statements.
+    # word. ``ELSE``, ``ON`` and ``(`` are left out: ``IF ... ELSE RECEIVE``,
+    # ``SET NOCOUNT ON RECEIVE`` and ``WAITFOR (RECEIVE ...)`` start statements.
     _TSQL_OPERAND_POSITION_WORDS: frozenset[str] = frozenset(
         {
             "AND",
@@ -3344,7 +3344,6 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             "GROUP",
             "HAVING",
             "NOT",
-            "ON",
             "OR",
             "ORDER",
             "THEN",
@@ -3614,7 +3613,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
 
         That is the first item of a select list, the word after ``AS``,
         ``SELECT``, ``FROM``, ``JOIN``, ``DISTINCT`` or a comma, or an operand
-        after a binary operator or a word such as ``WHERE``, ``ON`` or ``AND``:
+        after a binary operator or a word such as ``WHERE`` or ``AND``:
         no statement starts there. Literals and quoted names carry no word, so
         a string spelled like one of those keywords does not count.
 
