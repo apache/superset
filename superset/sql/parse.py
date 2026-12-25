@@ -3529,7 +3529,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                     for phrase in self._TSQL_UNRESERVED_WRITE_PHRASES
                 )
                 and not self._tsql_in_name_position(tokens, words, index)
-                and self._tsql_send_has_handle(words, index)
+                and self._tsql_send_has_handle(tokens, words, index)
             )
         ):
             return True
@@ -3631,26 +3631,36 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             return True
         return self._tsql_starts_select_list(tokens, words, index)
 
-    @staticmethod
-    def _tsql_send_has_handle(words: list[str], index: int) -> bool:
+    def _tsql_send_has_handle(
+        self,
+        tokens: list[Token],
+        words: list[str],
+        index: int,
+    ) -> bool:
         """
-        Check that ``SEND ON CONVERSATION`` is followed by a handle.
+        Check that ``SEND ON CONVERSATION`` is not a join condition.
 
         A ``send`` table alias can precede ``ON conversation.id`` or
-        ``ON conversation = ...``; a ``SEND`` statement instead takes a
-        variable, a literal, or a parenthesized handle list.
+        ``ON conversation = ...``. A ``SEND`` statement instead takes a handle,
+        which never starts with a dot, an operator or a predicate keyword, so
+        anything else after ``CONVERSATION`` is treated as a handle.
 
+        :param tokens: The tokens of the text sent to the server
         :param words: The upper-cased first word of each token, empty for
             literals and quoted names
         :param index: The position of the candidate token
-        :return: False only for ``SEND ON CONVERSATION`` without a handle
+        :return: False only for ``SEND ON CONVERSATION`` in a join condition
         """
         if words[index] != "SEND":
             return True
         argument = index + 3
-        if words[argument : argument + 1] == ["("]:
-            argument += 1
-        return words[argument : argument + 1] in (["@"], [""])
+        if argument >= len(tokens):
+            return True
+        return not (
+            tokens[argument].token_type == TokenType.DOT
+            or tokens[argument].token_type in self._TSQL_OPERATOR_TOKEN_TYPES
+            or words[argument] in {"BETWEEN", "IN", "IS", "LIKE", "NOT"}
+        )
 
     def _tsql_starts_select_list(
         self,

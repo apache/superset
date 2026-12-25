@@ -228,6 +228,9 @@ def test_tsql_mutating_phrases_in_batches(engine: str, batch: str, write: str) -
         "SELECT * FROM a, b send WHERE send.x = 1",
         "SELECT * FROM a JOIN b send ON send.id = a.id",
         "SELECT * FROM a JOIN dbo.b send ON b.x = a.x",
+        "SELECT * FROM a JOIN dbo.b send ON conversation IS NULL",
+        "SELECT * FROM a JOIN dbo.b send ON conversation IN (1, 2)",
+        "SELECT * FROM a JOIN dbo.b send ON conversation <> b.id",
     ],
 )
 @pytest.mark.parametrize(
@@ -255,6 +258,8 @@ def test_tsql_mutating_phrase_heads_as_operands_are_read_only(
         "BEGIN IF 1=1 SELECT 1 ELSE RECEIVE * FROM q END",
         "BEGIN SET XACT_ABORT ON RECEIVE * FROM q END",
         "SET NOCOUNT ON RECEIVE * FROM q",
+        "BEGIN SELECT 1 SEND ON CONVERSATION CAST(@x AS UNIQUEIDENTIFIER) END",
+        "BEGIN SELECT 1 SEND ON CONVERSATION",
         "SET NOCOUNT ON SELECT a FROM t WHERE a IN (1) RECEIVE * FROM q",
     ],
 )
