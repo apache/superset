@@ -16,6 +16,7 @@
 # under the License.
 
 import inspect
+from datetime import datetime
 from typing import Any
 
 import pandas as pd
@@ -1014,3 +1015,20 @@ def test_filter_grain_null_selects_the_native_value(app_context: None) -> None:
     assert "grain" not in ChartDataFilterSchema().load(
         {"col": "event_time", "op": "==", "val": "2026-01-15"}
     )
+
+
+def test_put_schema_takes_only_a_naive_basis_changed_on(app_context: None) -> None:
+    """The basis is compared with a naive column, so it can't carry an offset."""
+    changed_on: str = "2026-12-22T10:00:00.123456"
+    loaded: dict[str, object] = ChartPutSchema().load(
+        {"query_context_basis_changed_on": changed_on}
+    )
+    assert loaded["query_context_basis_changed_on"] == datetime.fromisoformat(
+        changed_on
+    )
+    for offset in ("Z", "+02:00"):
+        with pytest.raises(ValidationError) as error:
+            ChartPutSchema().load(
+                {"query_context_basis_changed_on": f"{changed_on}{offset}"}
+            )
+        assert "query_context_basis_changed_on" in error.value.messages

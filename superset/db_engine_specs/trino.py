@@ -27,7 +27,7 @@ from decimal import Decimal
 from typing import Any, Callable, TYPE_CHECKING
 
 import requests
-from flask import copy_current_request_context, ctx, current_app as app, Flask, g
+from flask import copy_current_request_context, current_app as app, Flask, g
 from flask_babel import gettext as __, lazy_gettext as _
 from marshmallow import fields
 from sqlalchemy.engine.reflection import Inspector
@@ -68,6 +68,40 @@ if TYPE_CHECKING:
         from trino.dbapi import Cursor
 
 logger = logging.getLogger(__name__)
+
+
+def _copy_containers(value: Any, memo: dict[int, Any]) -> Any:
+    """
+    Copy plain ``dict``, ``list``, ``set`` and ``tuple`` values, recursively.
+
+    Anything else, including subclasses of those types, is returned as is, so
+    objects that must not be copied (such as SQLAlchemy models) stay shared.
+
+    ``memo`` maps the ``id()`` of each container already copied to its copy, so
+    cycles end and a container referenced twice stays one object.
+    """
+    if id(value) in memo:
+        return memo[id(value)]
+
+    value_type = type(value)
+    if value_type is dict:
+        copied_dict = memo[id(value)] = {}
+        for key, item in value.items():
+            copied_dict[key] = _copy_containers(item, memo)
+        return copied_dict
+    if value_type is list:
+        copied_list = memo[id(value)] = []
+        for item in value:
+            copied_list.append(_copy_containers(item, memo))
+        return copied_list
+    if value_type is tuple:
+        copied_tuple = tuple(_copy_containers(item, memo) for item in value)
+        # If the tuple is part of a cycle, copying its items already stored a copy.
+        return memo.setdefault(id(value), copied_tuple)
+    if value_type is set:
+        return memo.setdefault(id(value), set(value))
+    return value
+
 
 try:
     # since trino is an optional dependency, we need to handle the ImportError
@@ -179,6 +213,21 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
             "port": "Trino coordinator port (default 8080)",
             "catalog": "Catalog name",
         },
+        "notes": (
+            "In the connection form, enter the host, port, catalog name, "
+            "username and password (the password is only needed when "
+            "authentication is enabled). Clicking Connect also checks that "
+            "the catalog exists on the server. Turn on the SSL toggle "
+            "to connect over HTTPS; Trino requires this when a password is "
+            "used, and TLS-enabled clusters usually listen on port 443 "
+            "instead of 8080. If the server uses a private CA or a "
+            "self-signed certificate, paste the CA certificate (PEM) into "
+            "the Root certificate field that appears when SSL is on. "
+            "Creating a connection enumerates catalogs and schemas to register "
+            "permissions. For updates to an existing connection with many catalogs, "
+            "set SYNC_DB_PERMISSIONS_IN_ASYNC_MODE = True in superset_config.py "
+            "and run a Celery worker to synchronize permissions in the background."
+        ),
         "drivers": [
             {
                 "name": "trino",
@@ -630,12 +679,18 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
         execute_result: dict[str, Any] = {}
         execute_event = threading.Event()
 
+        # Snapshot ``g`` here, before the worker starts, so the request thread
+        # can't change it mid-copy. Plain containers are copied so the worker
+        # can't mutate the request's dicts, lists and sets in place; other
+        # values (``g.user`` and other session-bound models) stay shared.
+        g_values = _copy_containers(g.__dict__, {})
+
         @copy_current_request_context
         def _execute(
             results: dict[str, Any],
             event: threading.Event,
             app: Flask,
-            g_copy: ctx._AppCtxGlobals,
+            g_copy: dict[str, Any],
         ) -> None:
             logger.debug("Query %d: Running query: %s", query_id, sql)
 
@@ -646,10 +701,12 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
                 # meaning the g object and other context-bound variables are not
                 # accessible
                 with app.app_context():
-                    for key, value in g_copy.__dict__.items():
+                    for key, value in g_copy.items():
                         setattr(g, key, value)
                     cls.execute(cursor, sql, query_database)
-            except Exception as ex:  # pylint: disable=broad-except
+            # BaseException too: a worker that dies with SystemExit or similar
+            # must be re-raised in the caller, not reported as a finished query.
+            except BaseException as ex:  # pylint: disable=broad-except
                 results["error"] = ex
             finally:
                 event.set()
@@ -660,7 +717,7 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
                 execute_result,
                 execute_event,
                 app._get_current_object(),  # pylint: disable=protected-access
-                g._get_current_object(),  # pylint: disable=protected-access
+                g_values,
             ),
         )
         execute_thread.start()
@@ -686,7 +743,46 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
         # Unfortunately we'll mangle the stack trace due to the thread, but
         # throwing the original exception allows mapping database errors as normal
         if err := execute_result.get("error"):
-            raise err
+            if isinstance(err, Exception):
+                raise err
+            # A non-Exception (SystemExit, gevent's Timeout) would skip the
+            # callers' ``except Exception`` handlers, leaving the query unmarked
+            # and possibly ending a Celery worker, so fail it the normal way.
+            raise RuntimeError("Trino query thread exited unexpectedly") from err
+
+    @classmethod
+    def get_chart_cursor(cls, connection: Any, database: Database) -> Cursor:
+        """Publish a chart's query ID on the thread executing the Trino request.
+
+        Trino 0.340+ invokes stats_callback after assigning queryId and before
+        waiting for rows. Use that supported hook only for synchronous Stop;
+        SQL Lab, async tasks and other cursor callers keep their existing path.
+        """
+        from superset.tasks.query_cancel import (
+            CursorPhase,
+            get_chart_query_stop_sink,
+            notify_cursor,
+        )
+
+        sink = get_chart_query_stop_sink()
+        # Only the native trino client accepts stats_callback (PyHive doesn't).
+        if sink is None or database.driver != "rest":
+            return connection.cursor()
+
+        published_id: str | None = None
+
+        def on_stats(stats: dict[str, Any]) -> None:
+            nonlocal published_id
+            # A retained cursor must never publish into a later chart's scope.
+            if get_chart_query_stop_sink() is not sink:
+                return
+            query_id = stats.get("queryId")
+            if query_id and query_id != published_id:
+                published_id = query_id
+                notify_cursor(cursor, database, CursorPhase.SUBMITTED)
+
+        cursor = connection.cursor(stats_callback=on_stats)
+        return cursor
 
     @classmethod
     def get_cancel_query_id(cls, cursor: Cursor, query: Query) -> str | None:
@@ -829,8 +925,16 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
 
         return _CustomMapping()
 
+    # ROW levels expanded below a top-level column. Anything deeper is returned
+    # as its unexpanded ROW column, which bounds both the recursion and the
+    # number of columns listed. A type too deep for the dialect to parse never
+    # gets this far; `get_columns` handles that.
+    _MAX_ROW_EXPANSION_DEPTH = 100
+
     @classmethod
-    def _expand_columns(cls, col: ResultSetColumnType) -> list[ResultSetColumnType]:
+    def _expand_columns(
+        cls, col: ResultSetColumnType, depth: int = 0
+    ) -> list[ResultSetColumnType]:
         """
         Expand the given column out to one or more columns by analysing their types,
         descending into ROWS and expanding out their inner fields recursively.
@@ -848,6 +952,9 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
         alias), so that a physical `TableColumn` created from this metadata selects
         the column correctly instead of quoting the whole dotted name as a single
         (invalid) identifier.
+
+        Expansion stops after ``_MAX_ROW_EXPANSION_DEPTH`` levels: the column at
+        that level is kept, unexpanded, and its inner fields are not listed.
         """
         # pylint: disable=import-outside-toplevel
         from trino.sqlalchemy import datatype
@@ -855,7 +962,10 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
         cols = [col]
         col_type = col.get("type")
 
-        if not isinstance(col_type, datatype.ROW):
+        if (
+            not isinstance(col_type, datatype.ROW)
+            or depth >= cls._MAX_ROW_EXPANSION_DEPTH
+        ):
             return cols
 
         for inner_name, inner_type in col_type.attr_types:
@@ -873,7 +983,7 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
                 expression=query_name,
                 query_as=f'{query_name} AS "{name}"',
             )
-            cols.extend(cls._expand_columns(inner_col))
+            cols.extend(cls._expand_columns(inner_col, depth + 1))
 
         return cols
 
@@ -899,6 +1009,16 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
         except NoSuchTableError:
             # `SHOW COLUMNS FROM ...`
             base_cols = super().get_columns(inspector, table, options)
+        except RecursionError:
+            # The dialect parses each type recursively, so one deeply nested type
+            # fails the whole table. List the columns with `SHOW COLUMNS` instead,
+            # keeping ROWs opaque even when `PRESTO_EXPAND_DATA` is on.
+            logger.warning(
+                "A column type in %s is nested too deeply to parse; "
+                "listing its columns without expanding ROWs",
+                table,
+            )
+            base_cols = cls._get_columns_from_show(inspector, table, expand=False)
 
         if not (options or {}).get("expand_rows"):
             return base_cols

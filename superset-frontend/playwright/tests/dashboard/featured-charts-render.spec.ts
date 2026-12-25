@@ -18,20 +18,9 @@
  */
 
 /**
- * Render smoke for the "Featured Charts" example dashboard.
- *
- * Replaces the per-visualization Cypress specs (big number, box plot, bubble,
- * gauge, graph, pie, sunburst, ...) that were skipped once example data moved
- * to YAML and later deleted. Those specs mostly asserted that a canvas or svg
- * existed; chart correctness lives in each plugin's transformProps/buildQuery
- * unit tests. This spec keeps the one thing only a real browser against a real
- * backend can prove: every registered visualization on the example dashboard
- * queries successfully and paints its output without an error.
- *
- * CI green => every chart on the dashboard issued an accepted chart-data query
- *             and rendered its terminal output with no error alert.
- * CI red   => a visualization failed to query or render, or the example
- *             dashboard lost one of the visualization types it covers.
+ * Check that each expected visualization on Featured Charts queries the
+ * backend and renders in the browser. Each plugin tests its chart-specific
+ * data transformations and query construction.
  */
 import type { Locator } from '@playwright/test';
 import { test, expect } from '@playwright/test';
