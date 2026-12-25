@@ -127,6 +127,7 @@ class GetPlacementDataCommand(BaseCommand):
         self._version_uuid = version_uuid
 
     def run(self) -> PlacementData:
+        """Return rows and their display metadata from the same authorized query."""
         binding = self._validated_binding()
         try:
             return run_binding(binding, self._runtime_filters)
