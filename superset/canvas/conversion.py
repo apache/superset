@@ -63,6 +63,8 @@ DASHBOARD_DEFAULT_HEIGHT = 50
 CANVAS_COLUMNS = 24
 CANVAS_ROW_UNIT = 40
 CANVAS_GAP = 16
+# A canvas card's padding on each side (``CARD_PADDING_UNITS`` in the frontend).
+CARD_PADDING_PX = 16
 # The tab bar the canvas adds above a tabs container's children.
 TABS_CHROME_ROWS = 1
 # Filters on the bar: the ``filter.select`` default size.
@@ -71,8 +73,6 @@ FILTER_ROW_SPAN = 2
 # A vertical bar, as the dashboard's left panel: its width on the root grid,
 # about the panel's 250px on a typical screen.
 FILTER_BAR_COLUMNS = 4
-# The row a manual bar keeps for its Apply and Clear all buttons.
-FILTER_BAR_BUTTON_ROWS = 1
 
 HEADER_LEVELS = {"LARGE_HEADER": "#", "MEDIUM_HEADER": "##", "SMALL_HEADER": "###"}
 # A header or divider card: one row is all padding, so it would show nothing.
@@ -141,6 +141,18 @@ def rows_for_height(height: Any) -> int:
     units = height if isinstance(height, (int, float)) and height > 0 else None
     pixels = (units or DASHBOARD_DEFAULT_HEIGHT) * DASHBOARD_BASE_UNIT
     return max(1, round((pixels + CANVAS_GAP) / (CANVAS_ROW_UNIT + CANVAS_GAP)))
+
+
+def text_rows_for_height(height: Any) -> int:
+    """
+    Canvas rows giving a markdown block at least the dashboard's height for
+    its text: a canvas card's padding comes on top, so text that filled the
+    dashboard's block isn't pushed out of view.
+    """
+    units = height if isinstance(height, (int, float)) and height > 0 else None
+    pixels = (units or DASHBOARD_DEFAULT_HEIGHT) * DASHBOARD_BASE_UNIT
+    pixels += 2 * CARD_PADDING_PX
+    return max(1, math.ceil((pixels + CANVAS_GAP) / (CANVAS_ROW_UNIT + CANVAS_GAP)))
 
 
 def span_for_width(width: Any, columns: int, of: int) -> int:
@@ -345,7 +357,7 @@ class _Converter:
             return self.place_chart(meta, parent, layout, path, component_id)
 
         if kind == "MARKDOWN":
-            rows = rows_for_height(meta.get("height"))
+            rows = text_rows_for_height(meta.get("height"))
             self.add(
                 {
                     "id": self.new_id("markdown"),
@@ -568,7 +580,8 @@ class _Converter:
                 "col": 1,
                 "row": 1,
                 "colSpan": CANVAS_COLUMNS,
-                "rowSpan": rows + FILTER_BAR_BUTTON_ROWS,
+                # Its buttons sit beside the filters, as on a dashboard.
+                "rowSpan": rows,
             }
         bar: dict[str, Any] = {
             "id": bar_id,

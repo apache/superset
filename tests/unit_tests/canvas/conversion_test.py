@@ -25,6 +25,7 @@ from superset.canvas.conversion import (
     convert_dashboard,
     rows_for_height,
     span_for_width,
+    text_rows_for_height,
 )
 
 # Reported for every dashboard with charts and cross-filtering on, which is
@@ -169,12 +170,13 @@ def test_a_column_stacks_its_children_in_its_columns() -> None:
         "colSpan": 12,
         "rowSpan": 3,
     }
-    # Half the column's width, under the first child.
+    # Half the column's width, under the first child, with room for the
+    # card's padding on top of the dashboard's height.
     assert placed["markdown"]["layout"] == {
         "col": 1,
         "row": 4,
         "colSpan": 6,
-        "rowSpan": 3,
+        "rowSpan": 4,
     }
     # The band beside the column is as tall as the stack.
     assert placed["orders"]["layout"] == {
@@ -326,12 +328,12 @@ def test_a_horizontal_dashboard_bar_stays_a_band_above_the_content() -> None:
 
     bar = placed["filters"]
     assert bar["props"] == {"orientation": "horizontal", "applyMode": "manual"}
-    # One row of filters plus the row for Apply and Clear all.
-    assert bar["layout"] == {"col": 1, "row": 1, "colSpan": 24, "rowSpan": 3}
+    # One row of filters; Apply and Clear all sit beside them.
+    assert bar["layout"] == {"col": 1, "row": 1, "colSpan": 24, "rowSpan": 2}
     assert placed["filter-region"]["layout"] == {"colSpan": 6, "rowSpan": 2}
     assert placed["revenue-trend"]["layout"] == {
         "col": 1,
-        "row": 4,
+        "row": 3,
         "colSpan": 8,
         "rowSpan": 7,
     }
@@ -705,3 +707,11 @@ def test_a_chart_placed_twice_keeps_every_placement_in_scopes_and_refresh() -> N
             "value": {"interval": 60, "exempt": ["revenue-trend", "revenue-trend-2"]},
         },
     ]
+
+
+def test_markdown_keeps_the_dashboards_height_for_its_text() -> None:
+    # 40 units are 320px of text; the card's padding comes on top: 352px
+    # needs 7 rows (6 rows are 320px).
+    assert text_rows_for_height(40) == 7
+    assert text_rows_for_height(40) > rows_for_height(40)
+    assert text_rows_for_height(None) == 8

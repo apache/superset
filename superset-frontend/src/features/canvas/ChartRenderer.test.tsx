@@ -23,6 +23,7 @@ import { render, screen, waitFor } from 'spec/helpers/testing-library';
 import ChartRenderer, {
   chartFilters,
   chartFormData,
+  savedChartParams,
   type SavedChart,
 } from './ChartRenderer';
 
@@ -239,4 +240,37 @@ test('a widget without a chart id says so instead of querying', () => {
 
   expect(screen.getByText('This widget names no chart.')).toBeInTheDocument();
   expect(fetchMock.callHistory.calls()).toHaveLength(0);
+});
+
+test('legacy since and until become the time range a dashboard reads', () => {
+  expect(
+    savedChartParams(
+      JSON.stringify({ since: '2014-01-01', until: 'now', metric: 'count' }),
+    ),
+  ).toEqual({ time_range: '2014-01-01 : now', metric: 'count' });
+  expect(savedChartParams(JSON.stringify({ until: '2010' }))).toEqual({
+    time_range: ' : 2010',
+  });
+});
+
+test('a time column filtered by "No filter" queries all time', () => {
+  const adhoc = [{ subject: 'ds', comparator: 'No filter' }];
+  expect(
+    savedChartParams(
+      JSON.stringify({ granularity_sqla: 'ds', adhoc_filters: adhoc }),
+    ),
+  ).toEqual({
+    granularity_sqla: 'ds',
+    adhoc_filters: adhoc,
+    time_range: 'No filter',
+  });
+  expect(
+    savedChartParams(
+      JSON.stringify({
+        granularity_sqla: 'ds',
+        adhoc_filters: adhoc,
+        time_range: 'Last week',
+      }),
+    ).time_range,
+  ).toBe('Last week');
 });

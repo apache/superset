@@ -52,8 +52,26 @@ const Panel = styled(Bar)`
   `}
 `;
 
-// Not stretched: the buttons sit right under the filters, as on a dashboard,
-// however tall the bar is.
+/**
+ * A horizontal bar keeps its buttons beside its filters, as a dashboard's
+ * does, so they take no row of their own.
+ */
+const Row = styled(Bar)`
+  flex-direction: row;
+
+  > :first-child {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  > [data-test='canvas-filter-bar-actions'] {
+    flex: 0 0 auto;
+    align-self: flex-end;
+  }
+`;
+
+// Not stretched: a vertical bar's buttons sit right under the filters, as on
+// a dashboard, however tall the bar is.
 const Grid = styled.div`
   min-height: 0;
 `;
@@ -101,7 +119,7 @@ export default function FilterBarRenderer({
   const manual = props?.applyMode === 'manual';
   const vertical = props?.orientation === 'vertical';
   const { api, dirty, apply, clearAll } = useFilterBar(manual);
-  const Surface = vertical ? Panel : Bar;
+  const Surface = vertical ? Panel : Row;
   const grid = (
     <CanvasBareCardsContext.Provider value={vertical}>
       <Grid>

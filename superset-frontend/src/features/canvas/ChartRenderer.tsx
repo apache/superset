@@ -52,6 +52,43 @@ const parseParams = (params: unknown): Record<string, unknown> => {
   }
 };
 
+const savedTimeColumnRange = (
+  params: Record<string, unknown>,
+): Record<string, unknown> => {
+  const column = params.granularity_sqla;
+  const filters = Array.isArray(params.adhoc_filters)
+    ? (params.adhoc_filters as { subject?: unknown; comparator?: unknown }[])
+    : [];
+  if (
+    column &&
+    params.time_range === undefined &&
+    filters.some(
+      filter =>
+        filter?.subject === column && filter?.comparator === 'No filter',
+    )
+  ) {
+    return { ...params, time_range: 'No filter' };
+  }
+  return params;
+};
+
+/**
+ * The saved params as a dashboard reads them (`Slice.form_data`): a legacy
+ * `since`/`until` pair becomes `time_range`, and a time column filtered by
+ * "No filter" gets that range, so the chart queries the same period.
+ */
+export function savedChartParams(raw: unknown): Record<string, unknown> {
+  const params = parseParams(raw);
+  if ('since' in params || 'until' in params) {
+    const { since, until, ...rest } = params;
+    return savedTimeColumnRange({
+      ...rest,
+      time_range: `${since || ''} : ${until || ''}`,
+    });
+  }
+  return savedTimeColumnRange(params);
+}
+
 export async function fetchSavedChart(chartId: number): Promise<SavedChart> {
   const { json } = await SupersetClient.get({
     endpoint: `/api/v1/chart/${chartId}`,
@@ -68,7 +105,7 @@ export async function fetchSavedChart(chartId: number): Promise<SavedChart> {
     vizType: result.viz_type ?? '',
     datasourceId: result.datasource_id ?? 0,
     datasourceType: result.datasource_type ?? 'table',
-    params: parseParams(result.params),
+    params: savedChartParams(result.params),
   };
 }
 

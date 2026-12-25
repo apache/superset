@@ -145,11 +145,11 @@ def test_converted_operations_build_a_valid_canvas(
         "col": 15,
         "row": 3,
         "colSpan": 10,
-        "rowSpan": 2,
+        "rowSpan": 3,
     }
     assert nodes["orders"]["layout"] == {
         "col": 15,
-        "row": 5,
+        "row": 6,
         "colSpan": 10,
         "rowSpan": 5,
     }
@@ -174,8 +174,8 @@ def test_converted_operations_build_a_valid_canvas(
         "colSpan": 10,
         "rowSpan": 7,
     }
-    # The band is as tall as the chart beside the stack.
-    assert nodes["tabs"]["layout"]["row"] == nodes["revenue"]["layout"]["row"] + 7
+    # The band is as tall as the stack beside the chart.
+    assert nodes["tabs"]["layout"]["row"] == nodes["revenue"]["layout"]["row"] + 8
     scope = definition["interactions"]["filters"]["filter-region"]
     assert (scope["mode"], scope["targets"]) == ("custom", ["churn"])
     assert definition["settings"]["colors"]["scheme"] == "supersetColors"
