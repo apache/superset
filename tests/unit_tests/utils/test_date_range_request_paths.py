@@ -544,8 +544,9 @@ def test_chart_ranges_denied_access_does_not_validate(
         security_manager, "raise_for_access", side_effect=PermissionError("denied")
     )
     with app.test_request_context():
-        result = _modern_ranges("chart", {})
+        result, datasource = _modern_ranges("chart", {})
     assert result["status"] == "error"
+    assert datasource is None
     query.validate.assert_not_called()
     if datasource_type == "query":
         access.assert_called_once_with(query=context.datasource, allow_editorship=False)
