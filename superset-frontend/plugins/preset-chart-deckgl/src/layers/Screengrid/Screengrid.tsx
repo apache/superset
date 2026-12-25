@@ -51,12 +51,20 @@ const MoreRecordsIndicator = styled.div`
 // opacity ramp linear over the whole scale.
 const FIXED_COLOR_STEPS = 64;
 
+// Keeps the lightest cells visible: a cell with a negative weight, or a small
+// one next to an outlier, can still be hovered.
+const FIXED_COLOR_MIN_OPACITY = 0.1;
+
 const getOpacityRamp = ([r, g, b, a = 255]: Color): Color[] =>
   Array.from({ length: FIXED_COLOR_STEPS }, (_, step) => [
     r,
     g,
     b,
-    Math.round((a * step) / (FIXED_COLOR_STEPS - 1)),
+    Math.round(
+      a *
+        (FIXED_COLOR_MIN_OPACITY +
+          ((1 - FIXED_COLOR_MIN_OPACITY) * step) / (FIXED_COLOR_STEPS - 1)),
+    ),
   ]);
 
 /**

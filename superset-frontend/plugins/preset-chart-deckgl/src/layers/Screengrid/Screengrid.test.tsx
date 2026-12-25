@@ -51,8 +51,8 @@ test.each([
   expect(layer).toBeInstanceOf(ZeroBasedScreenGridLayer);
   expect(colorScaleType).toBe('linear');
   expect(colorRange).toHaveLength(64);
-  expect(colorRange[0]).toEqual([10, 20, 30, 0]);
-  expect(colorRange[21]).toEqual([10, 20, 30, 43]);
+  expect(colorRange[0]).toEqual([10, 20, 30, 13]);
+  expect(colorRange[21]).toEqual([10, 20, 30, 51]);
   expect(colorRange[63]).toEqual([10, 20, 30, 128]);
 });
 
