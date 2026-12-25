@@ -4097,3 +4097,116 @@ def test_validate_folders_rejects_deleted_metric_ids(
     assert f"Invalid UUID: {_TEST_FOLDER_UUIDS['metric1_uuid']}" in str(
         excinfo.value._exceptions[0]
     )
+
+
+@with_feature_flags(DATASET_FOLDERS=True)
+def test_validate_folders_preserve_existing_metrics_replaces_uuid(
+    mocker: MockerFixture,
+) -> None:
+    """Replaced metric UUIDs make the new UUID valid and invalidate the old UUID."""
+    from uuid import UUID
+
+    new_uuid = UUID("66666666-6666-6666-6666-666666666666")
+    metrics_payload = [
+        {
+            "id": 10,
+            "metric_name": "count",
+            "expression": "COUNT(*)",
+            "uuid": new_uuid,
+        }
+    ]
+    valid_command = _folders_command(
+        mocker,
+        {
+            "metrics": metrics_payload,
+            "folders": [
+                {
+                    "uuid": _TEST_FOLDER_UUIDS["folder_uuid"],
+                    "type": "folder",
+                    "name": "F",
+                    "children": [{"type": "metric", "uuid": str(new_uuid)}],
+                }
+            ],
+        },
+        preserve_existing_metrics=True,
+    )
+    valid_command.validate()
+
+    stale_command = _folders_command(
+        mocker,
+        {
+            "metrics": metrics_payload,
+            "folders": [
+                {
+                    "uuid": _TEST_FOLDER_UUIDS["folder_uuid"],
+                    "type": "folder",
+                    "name": "F",
+                    "children": [
+                        {
+                            "type": "metric",
+                            "uuid": _TEST_FOLDER_UUIDS["metric1_uuid"],
+                        }
+                    ],
+                }
+            ],
+        },
+        preserve_existing_metrics=True,
+    )
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        stale_command.validate()
+    assert f"Invalid UUID: {_TEST_FOLDER_UUIDS['metric1_uuid']}" in str(
+        excinfo.value._exceptions[0]
+    )
+
+
+@with_feature_flags(DATASET_FOLDERS=True)
+def test_validate_folders_preserve_existing_columns_replaces_uuid(
+    mocker: MockerFixture,
+) -> None:
+    """Replaced column UUIDs keep untouched column UUIDs but reject the old UUID."""
+    from uuid import UUID
+
+    new_uuid = UUID("77777777-7777-7777-7777-777777777777")
+    columns_payload = [{"id": 1, "column_name": "ds", "uuid": new_uuid}]
+    valid_command = _folders_command(
+        mocker,
+        {
+            "columns": columns_payload,
+            "folders": [
+                {
+                    "uuid": _TEST_FOLDER_UUIDS["folder_uuid"],
+                    "type": "folder",
+                    "name": "F",
+                    "children": [
+                        {"type": "column", "uuid": str(new_uuid)},
+                        {"type": "column", "uuid": _TEST_FOLDER_UUIDS["col2_uuid"]},
+                    ],
+                }
+            ],
+        },
+        preserve_existing_columns=True,
+    )
+    valid_command.validate()
+
+    stale_command = _folders_command(
+        mocker,
+        {
+            "columns": columns_payload,
+            "folders": [
+                {
+                    "uuid": _TEST_FOLDER_UUIDS["folder_uuid"],
+                    "type": "folder",
+                    "name": "F",
+                    "children": [
+                        {"type": "column", "uuid": _TEST_FOLDER_UUIDS["col1_uuid"]}
+                    ],
+                }
+            ],
+        },
+        preserve_existing_columns=True,
+    )
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        stale_command.validate()
+    assert f"Invalid UUID: {_TEST_FOLDER_UUIDS['col1_uuid']}" in str(
+        excinfo.value._exceptions[0]
+    )

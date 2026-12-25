@@ -660,21 +660,25 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         existing_by_key = {
             (item.column_name if match_by_name else item.id): item for item in surviving
         }
+        matched_keys: set[Any] = set()
         valid_uuids: set[UUID] = set()
         for entry in payload:
+            key = entry.get("column_name") if match_by_name else entry.get("id")
+            existing = existing_by_key.get(key) if key is not None else None
+            if existing is not None:
+                matched_keys.add(key)
+
             if (uuid := entry.get("uuid")) is not None:
                 valid_uuids.add(uuid)
-                continue
-            key = entry.get("column_name") if match_by_name else entry.get("id")
-            if (
-                key is not None
-                and (existing := existing_by_key.get(key)) is not None
-                and existing.uuid is not None
-            ):
+            elif existing is not None and existing.uuid is not None:
                 valid_uuids.add(existing.uuid)
 
         if preserve_existing:
-            valid_uuids.update(item.uuid for item in surviving if item.uuid is not None)
+            valid_uuids.update(
+                item.uuid
+                for key, item in existing_by_key.items()
+                if key not in matched_keys and item.uuid is not None
+            )
         return valid_uuids
 
     def _validate_semantics(self, exceptions: list[ValidationError]) -> None:
