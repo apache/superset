@@ -841,7 +841,11 @@ def test_bundle_drops_loaded_tables_when_a_later_load_fails(
         fail_on="third.csv",
     )
 
-    with pytest.raises(ImportAssetError, match="Could not import dataset bundle"):
+    # The failed load is reported against its own dataset file.
+    with pytest.raises(
+        ImportAssetError,
+        match=r'Could not import datasets/third\.yaml \(database "imported_database"\)',
+    ):
         ImportDatasetsCommand(contents).run()
 
     # The table the import created is dropped; one that was already there

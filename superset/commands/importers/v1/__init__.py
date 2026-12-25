@@ -131,10 +131,12 @@ class ImportModelsCommand(BaseCommand):
 
         # Data loads deferred by the per-file imports run when the
         # ``deferred_data_loads`` block exits, after the per-file error
-        # contexts have closed. The bundle-level context reports a failed
-        # load against the bundle. A failure of the import step itself is a
-        # ``CommandException`` by the time it reaches that context, which
-        # re-raises it (a bare ``ForbiddenError`` is reported as a refusal).
+        # contexts have closed. Each load is reported by the context of the
+        # file that deferred it; the bundle-level context reports a load
+        # deferred outside any of them against the bundle. A failure of the
+        # import step itself is a ``CommandException`` by the time it reaches
+        # that context, which re-raises it (a bare ``ForbiddenError`` is
+        # reported as a refusal).
         with import_error_context(self._bundle_label()), deferred_data_loads():
             try:
                 self._import(self._configs, self.overwrite, self.contents)
