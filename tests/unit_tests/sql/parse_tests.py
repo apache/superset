@@ -12725,16 +12725,24 @@ def test_has_mutation_in_bigquery_script_blocks(sql: str) -> None:
     ],
 )
 def test_mutation_count_matches_has_mutation_in_bigquery_scripts(sql: str) -> None:
-    """``mutation_count`` must never contradict ``has_mutation``.
-
-    An opaque BigQuery scripting body (for example an ``INSERT`` inside
-    ``IF ... END IF``) reports no mutating statement individually, so the raw
-    per-statement sum is zero. ``has_mutation`` still flags it, and the two must
-    stay in step: the count is at least one.
-    """
+    """Opaque BigQuery scripts must count at least one mutation."""
     script = SQLScript(sql, "bigquery")
     assert script.has_mutation()
     assert script.mutation_count() >= 1
+
+
+def test_bigquery_mutation_count_preserves_opaque_source(mocker: MockerFixture) -> None:
+    """A rewritten AST with only reads cannot prove an opaque source is safe."""
+    script = SQLScript("BEGIN SELECT 1; END;", "bigquery")
+    mocker.patch.object(
+        SQLStatement, "optimize", return_value=SQLStatement("SELECT 1", "bigquery")
+    )
+
+    optimized = script.optimize()
+
+    assert not any(statement.is_mutating() for statement in optimized.statements)
+    assert optimized.has_mutation()
+    assert optimized.mutation_count() == 1
 
 
 @pytest.mark.parametrize(
