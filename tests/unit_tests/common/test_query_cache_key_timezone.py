@@ -50,6 +50,7 @@ class FakeDatasource:
         return resolve_temporal_semantics(
             dataset_zone_name=self._zone,
             deployment_default=self.default,
+            engine_supports_bucketing=True,
             feature_enabled=self.flag,
         )
 

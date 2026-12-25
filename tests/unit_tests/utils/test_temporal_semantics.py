@@ -129,17 +129,17 @@ def test_flag_off_resolves_no_zone_and_keeps_the_offset() -> None:
 
 
 @pytest.mark.parametrize(
-    "dataset,default,supported,refuses,keeps_utc",
+    "dataset,default,supported,refuses,zone",
     [
-        ("Asia/Tokyo", None, False, True, False),
-        ("Asia/Tokyo", "Europe/Paris", False, True, False),
-        (None, "Asia/Tokyo", False, False, True),
-        ("Asia/Tokyo", None, True, False, False),
-        (None, "Asia/Tokyo", True, False, False),
+        ("Asia/Tokyo", None, False, True, "Asia/Tokyo"),
+        ("Asia/Tokyo", "Europe/Paris", False, True, "Asia/Tokyo"),
+        (None, "Asia/Tokyo", False, False, None),
+        ("Asia/Tokyo", None, True, False, "Asia/Tokyo"),
+        (None, "Asia/Tokyo", True, False, "Asia/Tokyo"),
         # Every engine can bucket in UTC.
-        ("UTC", "Asia/Tokyo", False, False, False),
-        (None, "UTC", False, False, False),
-        (None, None, False, False, False),
+        ("UTC", "Asia/Tokyo", False, False, "UTC"),
+        (None, "UTC", False, False, "UTC"),
+        (None, None, False, False, None),
     ],
 )
 def test_an_engine_without_support_fails_only_a_zone_chosen_for_the_dataset(
@@ -147,7 +147,7 @@ def test_an_engine_without_support_fails_only_a_zone_chosen_for_the_dataset(
     default: str | None,
     supported: bool,
     refuses: bool,
-    keeps_utc: bool,
+    zone: str | None,
 ) -> None:
     semantics = _resolve(
         dataset_zone_name=dataset,
@@ -155,9 +155,8 @@ def test_an_engine_without_support_fails_only_a_zone_chosen_for_the_dataset(
         engine_supports_bucketing=supported,
     )
     assert semantics.refuses_buckets is refuses
-    assert semantics.keeps_utc_buckets is keeps_utc
-    # Relative dates and time range bounds use the zone on every engine.
-    assert semantics.zone_name == (dataset or default)
+    # An inherited zone would select local days there and group them by UTC days.
+    assert semantics.zone_name == zone
 
 
 def test_cache_key_differs_for_everything_that_changes_a_result() -> None:

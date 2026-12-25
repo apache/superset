@@ -177,13 +177,10 @@ def test_now_inside_the_repeated_hour_keeps_its_place_in_it() -> None:
     ):
         since, until = get_since_until("Last 2 hours", zone=LA)
     # Two elapsed hours back from 01:30 PST is 00:30 PDT, not 23:30.
-    assert (since, until) == (
-        datetime(2024, 11, 3, 0, 30),
-        datetime(2024, 11, 3, 1, 30),
+    assert (str(since), str(until)) == (
+        "2024-11-03 00:30:00-07:00",
+        "2024-11-03 01:30:00-08:00",
     )
-    assert until is not None
-    assert until.fold == 1
-    assert _elapsed(since, until, LA) == timedelta(hours=2)
 
 
 def test_a_range_may_cross_from_the_first_pass_of_an_hour_into_the_second() -> None:
@@ -195,11 +192,10 @@ def test_a_range_may_cross_from_the_first_pass_of_an_hour_into_the_second() -> N
         since, until = get_since_until("Last 30 minutes", zone=LA)
         with pytest.raises(ValueError, match="From date cannot be larger"):
             get_since_until("now : 30 minutes ago", zone=LA)
-    assert (since, until) == (
-        datetime(2024, 11, 3, 1, 45),
-        datetime(2024, 11, 3, 1, 15),
+    assert (str(since), str(until)) == (
+        "2024-11-03 01:45:00-07:00",
+        "2024-11-03 01:15:00-08:00",
     )
-    assert _elapsed(since, until, LA) == timedelta(minutes=30)
 
 
 @pytest.mark.parametrize("now", ["2024-03-10 20:00:00", "2024-11-03 20:00:00"])
@@ -236,7 +232,8 @@ def _bounds_at(now: str, **kwargs: Any) -> list[str]:
         mock.patch("superset.feature_flag_manager.is_feature_enabled"),
     ):
         bounds = get_since_until(zone=NEW_YORK, **kwargs)
-    return [f"{to_instant(b, NEW_YORK):%m-%d %H:%M}" for b in bounds if b]
+    instants = [to_instant(bound, NEW_YORK) for bound in bounds if bound]
+    return [f"{bound.astimezone(timezone.utc):%m-%d %H:%M}" for bound in instants]
 
 
 @pytest.mark.parametrize(
@@ -248,6 +245,18 @@ def _bounds_at(now: str, **kwargs: Any) -> list[str]:
         # The day before a day of 23 or 25 hours is a whole day too.
         ("2026-03-08T17:00", "Current day", ["03-07 05:00", "03-08 05:00"]),
         ("2026-11-01T17:00", "Current day", ["10-31 04:00", "11-01 04:00"]),
+        # Subtracting on the wall clock gives an empty period here.
+        (
+            "2026-03-09T00:00",
+            "2026-03-08T03:30:00 : 2026-03-08T04:30:00",
+            ["03-08 06:30", "03-08 07:30"],
+        ),
+        # A bound with an offset and a local one: 29 hours.
+        (
+            "2026-11-03T00:00",
+            "2026-11-01T00:00:00Z : 2026-11-02T00:00:00",
+            ["10-30 19:00", "11-01 00:00"],
+        ),
     ],
 )
 def test_the_inherited_comparison_is_the_period_before(
@@ -259,7 +268,10 @@ def test_the_inherited_comparison_is_the_period_before(
     )
 
 
-@pytest.mark.parametrize("time_shift", ["1 hour ago", "1 hour", "60 minutes ago"])
+@pytest.mark.parametrize(
+    "time_shift",
+    ["1 hour ago", "1 hour", "60 minutes ago", "an hour ago", "1 hr ago", "1h ago"],
+)
 def test_a_shift_by_hours_is_elapsed_time(time_shift: str) -> None:
     """The first hour after clocks go forward, compared with the hour before."""
     assert _bounds_at(
@@ -269,10 +281,34 @@ def test_a_shift_by_hours_is_elapsed_time(time_shift: str) -> None:
     ) == ["03-08 06:30", "03-08 07:30"]
 
 
-def test_a_shift_by_days_keeps_the_time_of_day() -> None:
+@pytest.mark.parametrize(
+    "time_shift,expected",
+    [
+        ("1 day ago", ["03-07 17:00", "03-07 18:00"]),
+        ("1 day 1 hour ago", ["03-07 16:00", "03-07 17:00"]),
+        ("24 hours ago", ["03-07 16:00", "03-07 17:00"]),
+        ("1.5 hours ago", ["03-08 14:30", "03-08 15:30"]),
+        # Names a time of day, whatever the bound is.
+        ("2 hours before noon", ["03-08 14:00", "03-08 14:00"]),
+    ],
+)
+def test_a_shift_moves_days_on_the_clock_and_hours_as_elapsed_time(
+    time_shift: str, expected: list[str]
+) -> None:
     noon = "2026-03-08T12:00:00 : 2026-03-08T13:00:00"
-    shifted = _bounds_at("2026-03-09T00:00", time_range=noon, time_shift="1 day ago")
-    assert shifted == ["03-07 17:00", "03-07 18:00"]
+    assert (
+        _bounds_at("2026-03-09T00:00", time_range=noon, time_shift=time_shift)
+        == expected
+    )
+
+
+@pytest.mark.parametrize("since", ["1 hour ago", "1 hr ago", "an hour ago"])
+def test_a_phrase_for_a_bound_is_elapsed_time_too(since: str) -> None:
+    spring = _bounds_at("2026-03-08T07:30", time_range=f"{since} : now")
+    assert spring == ["03-08 06:30", "03-08 07:30"]
+    # From the second 01:15 to the first.
+    autumn = _bounds_at("2026-11-01T06:15", time_range=f"{since} : now")
+    assert autumn == ["11-01 05:15", "11-01 06:15"]
 
 
 def test_hours_are_elapsed_when_a_name_is_the_zone_of_the_server(
@@ -281,7 +317,7 @@ def test_hours_are_elapsed_when_a_name_is_the_zone_of_the_server(
     monkeypatch.setenv("TZ", "America/New_York")
     time.tzset()
     until = " : DATEADD(DATETIME('2026-11-01 00:30 EDT'), 2, HOUR)"
-    assert _bounds_at("2026-11-02T00:00", time_range=until) == ["11-01 01:30"]
+    assert _bounds_at("2026-11-02T00:00", time_range=until) == ["11-01 06:30"]
 
 
 def test_a_bound_with_an_offset_is_ordered_with_a_local_one() -> None:
@@ -315,9 +351,7 @@ def test_truncating_a_second_pass_gives_the_first_midnight() -> None:
         "superset.utils.date_parser._now", return_value=real_now.replace(tzinfo=None)
     ):
         since, _ = get_since_until("datetrunc(datetime('now'), day) : now", zone=HAVANA)
-    assert since == datetime(2024, 11, 3)
-    assert since is not None
-    assert since.fold == 0
+    assert str(since) == "2024-11-03 00:00:00-04:00"
 
 
 def test_a_repeated_midnight_is_its_first_occurrence() -> None:

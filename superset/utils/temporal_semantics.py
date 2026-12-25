@@ -27,7 +27,8 @@ Resolution order, first match wins:
 1. feature flag off: no zone; the Hours offset applies as before
 2. the dataset's own zone. An empty string is a choice of no zone, and an unusable
    name is no zone either. Neither inherits the deployment default.
-3. the deployment default
+3. the deployment default, when the engine can bucket in it. Elsewhere it would
+   select days in one zone and group them in another, so it has no effect.
 4. no zone; the Hours offset applies as before
 
 A resolved zone replaces the Hours offset. The two are never added together.
@@ -204,7 +205,7 @@ class TemporalSemantics:
     offset_hours: float = 0
 
     #: Whether a zone resolved and the engine has a verified SQL path. When this
-    #: is False, see :attr:`refuses_buckets` and :attr:`keeps_utc_buckets`.
+    #: is False, see :attr:`refuses_buckets`.
     sql_bucketing: bool = False
 
     @property
@@ -229,21 +230,6 @@ class TemporalSemantics:
         True when grouping by time must fail: somebody chose this zone for the
         dataset, and the engine cannot bucket in it.
         """
-        return self._lacks_engine and self.source is ZoneSource.DATASET
-
-    @property
-    def keeps_utc_buckets(self) -> bool:
-        """
-        True when time buckets, and their labels, stay in UTC: the engine cannot
-        bucket in the zone, and the dataset only inherited it.
-
-        The zone still applies to relative dates and time range bounds, which need
-        no engine support.
-        """
-        return self._lacks_engine and self.source is ZoneSource.DEPLOYMENT
-
-    @property
-    def _lacks_engine(self) -> bool:
         return (
             self.zone is not None
             and not self.sql_bucketing
@@ -298,6 +284,10 @@ def resolve_temporal_semantics(
             if name is None:
                 continue
             if (zone := parse_zone(name)) is not None:
+                if source is ZoneSource.DEPLOYMENT and not (
+                    engine_supports_bucketing or zone_needs_no_conversion(name)
+                ):
+                    break
                 return TemporalSemantics(
                     zone=zone,
                     zone_name=name,
