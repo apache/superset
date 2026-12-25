@@ -236,7 +236,11 @@ export function WidgetMenu({
   if (onEdit) {
     items.push({
       key: EDIT_WIDGET,
-      label: <span data-test="edit-widget-menu-item">{t('Edit title and format')}</span>,
+      label: (
+        <span data-test="edit-widget-menu-item">
+          {t('Edit title and format')}
+        </span>
+      ),
     });
   }
   if (query) {

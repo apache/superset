@@ -61,7 +61,9 @@ export function useWidgetEdit(
         return true;
       } catch (response) {
         const { message, error } = await getClientErrorObject(response);
-        addDangerToast(message || error || t('The widget could not be changed.'));
+        addDangerToast(
+          message || error || t('The widget could not be changed.'),
+        );
         return false;
       } finally {
         setSaving(false);

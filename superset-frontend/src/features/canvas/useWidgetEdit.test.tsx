@@ -39,9 +39,7 @@ test('an edit is sent as draft operations, and the canvas refetched', async () =
   fetchMock.patch(draftEndpoint, { result: { revision: 5 } });
   const adopt = jest.fn();
   const reload = jest.fn();
-  const { result } = renderHook(() =>
-    useWidgetEdit('tok-1', 4, adopt, reload),
-  );
+  const { result } = renderHook(() => useWidgetEdit('tok-1', 4, adopt, reload));
 
   let applied: boolean | undefined;
   await act(async () => {

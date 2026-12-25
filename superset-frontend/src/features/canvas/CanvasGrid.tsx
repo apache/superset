@@ -617,9 +617,7 @@ export default function CanvasGrid({
           widgetType={widgetType}
           container={Array.isArray(node.children)}
           contextKeys={menuContexts.keysOf(nodeId, widgetType)}
-          onEdit={
-            editableByHand(nodeId) ? () => setEditing(nodeId) : undefined
-          }
+          onEdit={editableByHand(nodeId) ? () => setEditing(nodeId) : undefined}
         >
           <MenuContextScope
             setMenuContext={menuContexts.setterOf(nodeId, widgetType)}
