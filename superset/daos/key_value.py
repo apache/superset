@@ -137,8 +137,23 @@ class KeyValueDAO(BaseDAO[KeyValueEntry]):
         replacing the same expired entry don't wait on each other's locks in the
         unique ``uuid`` index, which the following insert also needs. The delete
         checks the expiry again in case the row changed after the lookup.
+
+        SQLite skips the lookup and deletes by key. A transaction that has
+        already read can't wait for another connection's write: its own first
+        write fails at once with "database is locked". Starting with the delete
+        makes it wait. SQLite has one writer at a time and no index locks, so the
+        deadlock above can't happen there.
         """
         now = datetime.now()
+        if db.session.get_bind().dialect.name == "sqlite":
+            (
+                db.session.query(KeyValueEntry)
+                .filter_by(**get_filter(resource, key))
+                .filter(KeyValueEntry.expires_on <= now)
+                .delete(synchronize_session=False)
+            )
+            return
+
         entry_id = (
             db.session.query(KeyValueEntry.id)
             .filter_by(**get_filter(resource, key))

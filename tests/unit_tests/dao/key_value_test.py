@@ -20,7 +20,7 @@ from __future__ import annotations
 import pickle
 from datetime import datetime, timedelta
 from typing import Any, TYPE_CHECKING
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from uuid import UUID
 
 import pytest
@@ -440,22 +440,32 @@ def test_delete_entry_missing(
     assert KeyValueDAO.delete_entry(resource=RESOURCE, key=12345678) is False
 
 
+def _metadata_dialect(name: str) -> Any:
+    """Make the DAO see a ``name`` metadata database. Statements still run on the
+    test database, since the session itself doesn't bind through this proxy."""
+    bind = MagicMock()
+    bind.dialect.name = name
+    return patch.object(db.session, "get_bind", return_value=bind)
+
+
+@pytest.mark.parametrize("dialect", ["sqlite", "mysql", "postgresql"])
 @pytest.mark.parametrize("key", [ID_KEY, UUID_KEY])
 def test_delete_expired_entry_only_touches_its_own_key(
     app_context: AppContext,
     after_each: None,  # noqa: F811
     key: int | UUID,
+    dialect: str,
 ) -> None:
     from superset.daos.key_value import KeyValueDAO
     from superset.key_value.models import KeyValueEntry
 
     expired = datetime.now() - timedelta(days=1)
     other_key: int | UUID = (
-        ID_KEY + 1
+        ID_KEY - 1
         if isinstance(key, int)
         else UUID("00000000-0000-0000-0000-000000000001")
     )
-    for k in (key, other_key):
+    for k in (other_key, key):
         KeyValueDAO.create_entry(
             resource=RESOURCE,
             value=JSON_VALUE,
@@ -465,7 +475,8 @@ def test_delete_expired_entry_only_touches_its_own_key(
         )
     db.session.flush()
 
-    KeyValueDAO.delete_expired_entry(RESOURCE, key)
+    with _metadata_dialect(dialect):
+        KeyValueDAO.delete_expired_entry(RESOURCE, key)
 
     assert KeyValueDAO.get_entry(RESOURCE, key) is None
     # Another key's expired row is left for its own owner (or the prune task).
@@ -473,9 +484,11 @@ def test_delete_expired_entry_only_touches_its_own_key(
     assert db.session.query(KeyValueEntry).count() == 1
 
 
+@pytest.mark.parametrize("dialect", ["sqlite", "mysql", "postgresql"])
 def test_delete_expired_entry_keeps_an_unexpired_entry(
     app_context: AppContext,
     after_each: None,  # noqa: F811
+    dialect: str,
 ) -> None:
     from superset.daos.key_value import KeyValueDAO
 
@@ -495,17 +508,20 @@ def test_delete_expired_entry_keeps_an_unexpired_entry(
     )
     db.session.flush()
 
-    KeyValueDAO.delete_expired_entry(RESOURCE, UUID_KEY)
-    # Same id, different resource: not this entry.
-    KeyValueDAO.delete_expired_entry(RESOURCE, ID_KEY)
+    with _metadata_dialect(dialect):
+        KeyValueDAO.delete_expired_entry(RESOURCE, UUID_KEY)
+        # Same id, different resource: not this entry.
+        KeyValueDAO.delete_expired_entry(RESOURCE, ID_KEY)
 
     assert KeyValueDAO.get_entry(RESOURCE, UUID_KEY) is not None
     assert KeyValueDAO.get_entry(KeyValueResource.LOCK, ID_KEY) is not None
 
 
+@pytest.mark.parametrize("dialect", ["mysql", "postgresql"])
 def test_delete_expired_entry_deletes_by_primary_key(
     app_context: AppContext,
     after_each: None,  # noqa: F811
+    dialect: str,
 ) -> None:
     """The delete looks the row up by primary key, not by ``uuid``, and still
     checks the expiry. A missing or unexpired row gets no delete at all, so it
@@ -537,9 +553,10 @@ def test_delete_expired_entry_deletes_by_primary_key(
     engine = db.session.get_bind()
     event.listen(engine, "before_cursor_execute", record)
     try:
-        KeyValueDAO.delete_expired_entry(RESOURCE, UUID_KEY)
-        KeyValueDAO.delete_expired_entry(RESOURCE, UUID_KEY)
-        KeyValueDAO.delete_expired_entry(RESOURCE, ID_KEY)
+        with _metadata_dialect(dialect):
+            KeyValueDAO.delete_expired_entry(RESOURCE, UUID_KEY)
+            KeyValueDAO.delete_expired_entry(RESOURCE, UUID_KEY)
+            KeyValueDAO.delete_expired_entry(RESOURCE, ID_KEY)
     finally:
         event.remove(engine, "before_cursor_execute", record)
 

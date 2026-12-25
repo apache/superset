@@ -17,12 +17,16 @@
 
 # pylint: disable=invalid-name
 
+import sqlite3
+import threading
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 from uuid import UUID
 
 import pytest
 from freezegun import freeze_time
+from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from superset import db
@@ -200,6 +204,47 @@ def test_distributed_lock_kv_replaces_its_own_expired_row() -> None:
             assert value["token"] != "crashed-worker"  # noqa: S105
 
         assert not _lock_row_exists(MAIN_KEY)
+
+
+@pytest.mark.parametrize("stale_row", [False, True], ids=["no_row", "stale_row"])
+def test_distributed_lock_kv_waits_for_a_sqlite_writer(
+    app_context: None, tmp_path: Path, stale_row: bool
+) -> None:
+    """On SQLite an acquire waits while another connection is writing. If it read
+    before its first write, SQLite would fail that write at once with "database
+    is locked", whatever the timeout."""
+    from superset.commands.distributed_lock.acquire import AcquireDistributedLock
+    from superset.key_value.models import KeyValueEntry
+
+    path = tmp_path / "metadata.db"
+    engine = create_engine(f"sqlite:///{path}")
+    KeyValueEntry.__table__.create(engine)
+    session = sessionmaker(bind=engine)()
+    writer = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+    release = threading.Timer(0.5, writer.execute, args=("COMMIT",))
+
+    try:
+        with (
+            patch(BACKEND_DEFINED, return_value=False),
+            patch("superset.db.session", session),
+        ):
+            if stale_row:
+                _add_expired_lock_row(MAIN_KEY)
+
+            writer.execute("BEGIN IMMEDIATE")
+            release.start()
+            acquire = AcquireDistributedLock("ns", {"a": 1, "b": 2})
+            acquire.run()
+
+            value = _get_lock(MAIN_KEY, session)
+            assert _held(value)
+            assert value["token"] == acquire.token
+    finally:
+        if release.ident is not None:
+            release.join()
+        writer.close()
+        session.close()
+        engine.dispose()
 
 
 def test_distributed_lock_kv_expiry_is_naive_local() -> None:
