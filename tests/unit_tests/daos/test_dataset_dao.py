@@ -438,6 +438,8 @@ def test_is_iso_python_date_format_accepts_glibc_shorthands() -> None:
         pytest.skip("glibc/BSD strftime shorthands")
     assert is_iso_python_date_format("%F")
     assert is_iso_python_date_format("%FT%T")
+
+
 def _sqlite_error(columns: str) -> IntegrityError:
     """Build an IntegrityError with a SQLite uniqueness diagnostic."""
     return IntegrityError(
