@@ -1866,6 +1866,43 @@ test.each([undefined, 'ship_date'])(
   },
 );
 
+test.each([undefined, 'ship_date'])(
+  'legacy time axis cross-filters by the Time Column in effect (%s)',
+  timeColumn => {
+    const setDataMask = jest.fn();
+    render(
+      <EchartsTimeseries
+        {...defaultProps}
+        emitCrossFilters
+        setDataMask={setDataMask}
+        groupby={[]}
+        resolvedTimeGrain={TimeGranularity.MONTH}
+        formData={{
+          ...defaultFormData,
+          granularitySqla: 'order_date',
+          extraFormData: timeColumn ? { granularity_sqla: timeColumn } : {},
+        }}
+        xAxis={{ label: DTTM_ALIAS, type: AxisType.Time }}
+      />,
+    );
+
+    getLatestEchartProps()
+      .queryEventHandlers?.find(({ query }) => query === 'xAxis')
+      ?.handler({
+        targetType: 'axisLabel',
+        value: '2024-02-01',
+      } as unknown as ECElementEvent);
+
+    expect(setDataMask).toHaveBeenCalledTimes(1);
+    expect(setDataMask.mock.calls[0][0].extraFormData.filters).toEqual([
+      expect.objectContaining({
+        col: timeColumn ?? 'order_date',
+        op: 'TEMPORAL_RANGE',
+      }),
+    ]);
+  },
+);
+
 const makeVerticalLegend = (orientation: LegendOrientation) =>
   ({
     grid: { bottom: 20, top: 20 },

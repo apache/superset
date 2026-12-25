@@ -18,6 +18,8 @@
  */
 import { render } from '@testing-library/react';
 import {
+  AnnotationStyle,
+  AnnotationType,
   ChartDataResponseResult,
   DTTM_ALIAS,
   DataRecord,
@@ -731,6 +733,36 @@ test('each query filters by its dimensions, or by the x-axis when it has none', 
       op: 'TEMPORAL_RANGE',
       val: '2024-01-01T00:00:00 : 2024-01-02T00:00:00',
     },
+  ]);
+});
+
+test('a click on query A picks its dimensions when annotations are shown', () => {
+  const { eventHandlers, setDataMask } = setup({
+    groupbyB: [],
+    timeGrainSqla: TimeGranularity.DAY,
+    annotationLayers: [
+      {
+        name: 'My Formula',
+        annotationType: AnnotationType.Formula,
+        value: 'x*2',
+        style: AnnotationStyle.Solid,
+        show: true,
+        showLabel: false,
+      },
+    ],
+  });
+
+  // The annotation comes first, so query A's "girl" series is at index 2.
+  eventHandlers.click({
+    ...seriesClick,
+    seriesName: 'sum__num, girl',
+    seriesIndex: 2,
+    data: [ts1, 2],
+  });
+
+  const [[dataMask]] = setDataMask.mock.calls;
+  expect(dataMask.extraFormData.filters).toEqual([
+    { col: 'gender', op: 'IN', val: ['girl'] },
   ]);
 });
 

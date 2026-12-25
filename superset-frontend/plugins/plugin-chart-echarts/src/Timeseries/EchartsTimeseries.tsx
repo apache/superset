@@ -508,11 +508,20 @@ export default function EchartsTimeseries({
     (clickedTimestamp: number) =>
       getTimeAxisCrossFilter(
         clickedTimestamp,
-        xAxisColumn === DTTM_ALIAS ? formData.granularitySqla : xAxisColumn,
+        xAxisColumn === DTTM_ALIAS
+          ? (formData.extraFormData?.granularity_sqla ??
+              formData.granularitySqla)
+          : xAxisColumn,
         resolvedTimeGrain as TimeGranularity | undefined,
         Object.values(selectedValues),
       ),
-    [formData.granularitySqla, resolvedTimeGrain, selectedValues, xAxisColumn],
+    [
+      formData.extraFormData?.granularity_sqla,
+      formData.granularitySqla,
+      resolvedTimeGrain,
+      selectedValues,
+      xAxisColumn,
+    ],
   );
 
   const handleChange = useCallback(
