@@ -641,7 +641,12 @@ class ChartRangesChartSchema(Schema):
 
 
 class ChartRangesResponseSchema(Schema):
-    now = fields.String(metadata={"description": "The server clock, naive ISO."})
+    now = fields.String(
+        metadata={
+            "description": "The server clock, naive ISO. A chart on a dataset "
+            "with a timezone is judged on that zone's clock instead."
+        }
+    )
     today = fields.String(metadata={"description": "Midnight of now, naive ISO."})
     timezone = fields.String()
     charts = fields.List(fields.Nested(ChartRangesChartSchema))
