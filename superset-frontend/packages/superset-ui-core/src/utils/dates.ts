@@ -82,9 +82,21 @@ export const fDuration = function (
   t2: number,
   format = 'HH:mm:ss.SSS',
 ): string {
-  const diffSec = t2 - t1;
-  const duration = dayjs(new Date(diffSec));
-  return duration.utc().format(format);
+  const diffMs = t2 - t1;
+  const duration = dayjs.duration(Math.abs(diffMs));
+  const totalHours = Math.floor(duration.asHours());
+
+  const durationFormat = format.replace(
+    /(\[[^\]]*\])|(HH?)/g,
+    (match, literal: string | undefined, hourToken: string | undefined) =>
+      literal || !hourToken
+        ? match
+        : String(totalHours).padStart(hourToken.length, '0'),
+  );
+
+  const formattedDuration = duration.format(durationFormat);
+
+  return diffMs < 0 ? `-${formattedDuration}` : formattedDuration;
 };
 
 export const now = function (): number {

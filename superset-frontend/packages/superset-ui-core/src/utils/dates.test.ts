@@ -56,6 +56,36 @@ test('fDuration returns the expected output', () => {
   expect(output).toBe('00:00:14.509');
 });
 
+test('fDuration handles exactly 24 hours', () => {
+  const output = fDuration(0, 24 * 60 * 60 * 1000);
+  expect(output).toBe('24:00:00.000');
+});
+
+test('fDuration handles durations longer than 24 hours', () => {
+  const output = fDuration(0, 25 * 60 * 60 * 1000);
+  expect(output).toBe('25:00:00.000');
+});
+
+test('fDuration handles durations spanning multiple days', () => {
+  const output = fDuration(0, 49 * 60 * 60 * 1000);
+  expect(output).toBe('49:00:00.000');
+});
+
+test('fDuration preserves custom formatting', () => {
+  const output = fDuration(0, 25 * 60 * 60 * 1000, 'HH:mm');
+  expect(output).toBe('25:00');
+});
+
+test('fDuration preserves bracketed hour literals', () => {
+  const output = fDuration(0, 25 * 60 * 60 * 1000, '[HH] HH:mm');
+  expect(output).toBe('HH 25:00');
+});
+
+test('fDuration handles negative durations', () => {
+  const output = fDuration(25 * 60 * 60 * 1000, 0);
+  expect(output).toBe('-25:00:00.000');
+});
+
 test('now is a function', () => {
   expect(typeof now).toBe('function');
 });
