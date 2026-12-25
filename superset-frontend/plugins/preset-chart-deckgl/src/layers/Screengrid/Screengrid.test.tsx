@@ -74,7 +74,20 @@ test('a categorical palette keeps the deck.gl layer and its own colors', () => {
   expect(layer.props.colorScaleType).toBe('quantize');
 });
 
-test('ZeroBasedScreenGridLayer starts the color domain at zero', () => {
+test.each([
+  [
+    [40, 100],
+    [0, 100],
+  ],
+  [
+    [0, 0],
+    [0, 1],
+  ],
+  [
+    [-5, -1],
+    [0, 1],
+  ],
+])('ZeroBasedScreenGridLayer maps the weights %j to %j', (weights, domain) => {
   const clone = jest.fn();
   const renderLayers = jest
     .spyOn(ScreenGridLayer.prototype, 'renderLayers')
@@ -83,11 +96,11 @@ test('ZeroBasedScreenGridLayer starts the color domain at zero', () => {
     >);
   const layer = new ZeroBasedScreenGridLayer({ id: 'grid', data: [] });
   layer.state = {
-    aggregator: { getResultDomain: () => [40, 100] },
+    aggregator: { getResultDomain: () => weights },
   } as unknown as typeof layer.state;
 
   layer.renderLayers();
 
-  expect(clone.mock.calls[0][0].colorDomain()).toEqual([0, 100]);
+  expect(clone.mock.calls[0][0].colorDomain()).toEqual(domain);
   renderLayers.mockRestore();
 });

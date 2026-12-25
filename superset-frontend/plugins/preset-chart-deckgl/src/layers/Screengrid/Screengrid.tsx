@@ -86,7 +86,11 @@ export class ZeroBasedScreenGridLayer<
     }>;
     const { aggregator } = this.state;
     return cellLayer.clone({
-      colorDomain: () => [0, aggregator.getResultDomain(0)[1]],
+      colorDomain: () => {
+        const [, max] = aggregator.getResultDomain(0);
+        // An empty or reversed domain can't be sampled
+        return [0, max > 0 ? max : 1];
+      },
     });
   }
 }
