@@ -133,8 +133,8 @@ def _insert_baseline_row(
     tx_table = versioning_manager.transaction_cls.__table__
     # ``action_kind='baseline'`` marks this transaction as writer-minted:
     # it is what lets the activity view's synthetic creation row label a
-    # pre-tracking baseline "Original version" instead of "Created"
-    # (sc-120488) — both are op=0 rows; only the transaction provenance
+    # pre-tracking baseline "Original version" instead of "Created":
+    # both are op=0 rows; only the transaction provenance
     # differs. Deferred import: changes.listener sits on the other side
     # of the init graph.
     # pylint: disable=import-outside-toplevel

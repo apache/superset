@@ -252,8 +252,7 @@ def test_csv_export_rejects_mutating_scripts_without_stored_results(
     query.limiting_factor = limiting_factor
     query.database.db_engine_spec.engine = "bigquery"
     command = SqlResultExportCommand("client_id")
-    mocker.patch.object(command, "validate")
-    command._query = query
+    mocker.patch.object(command, "_load_query", return_value=query)
 
     with pytest.raises(SupersetErrorException, match="modify data or schema") as exc:
         command.run()
@@ -328,8 +327,7 @@ def test_csv_export_never_reruns_bigquery_script_blocks(
     query.limiting_factor = limiting_factor
     query.database.db_engine_spec.engine = "bigquery"
     command = SqlResultExportCommand("client_id")
-    mocker.patch.object(command, "validate")
-    command._query = query
+    mocker.patch.object(command, "_load_query", return_value=query)
 
     if stored_results:
         assert command.run()["data"] == b"n\n1\n"
@@ -385,8 +383,7 @@ def test_csv_export_reruns_non_bigquery_metadata_and_kql_reads(
     query.database.db_engine_spec.engine = engine
     query.database.get_df.return_value = pd.DataFrame({"n": [1, 2]})
     command = SqlResultExportCommand("client_id")
-    mocker.patch.object(command, "validate")
-    command._query = query
+    mocker.patch.object(command, "_load_query", return_value=query)
 
     result = command.run()
 
@@ -425,8 +422,7 @@ def test_csv_export_bigquery_unparseable_script_uses_stored_rows(
     query.limiting_factor = LimitingFactor.MEMORY
     query.database.db_engine_spec.engine = "bigquery"
     command = SqlResultExportCommand("client_id")
-    mocker.patch.object(command, "validate")
-    command._query = query
+    mocker.patch.object(command, "_load_query", return_value=query)
 
     assert command.run()["data"] == b"n\n1\n"
     backend.get.assert_called_once_with("key")
@@ -446,7 +442,7 @@ def test_csv_export_bigquery_unparseable_script_uses_stored_rows(
         (
             "mysql",
             "IF TRUE THEN INSERT INTO log VALUES (1); END IF; SELECT n FROM t",
-            False,
+            True,  # END IF parses as a keyword-only command.
         ),
     ],
 )
@@ -492,8 +488,7 @@ def test_csv_export_never_reruns_opaque_blocks(
     query.limiting_factor = limiting_factor
     query.database.db_engine_spec.engine = engine
     command = SqlResultExportCommand("client_id")
-    mocker.patch.object(command, "validate")
-    command._query = query
+    mocker.patch.object(command, "_load_query", return_value=query)
 
     if missing_results:
         with pytest.raises(
@@ -576,7 +571,8 @@ def test_csv_export_read_only_opaque_blocks_require_stored_results(
         if streaming
         else SqlResultExportCommand("client_id")
     )
-    command._query = query
+    if isinstance(command, StreamingSqlResultExportCommand):
+        command._query = query
 
     if missing_results:
         with pytest.raises(

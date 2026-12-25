@@ -27,3 +27,15 @@ and link to the originating PR and regression tests.
 ## ECharts
 
 - [Time-series category axis ordering](echarts-category-axis-ordering.md)
+
+## Chart persistence
+
+- [Chart query-definition writes](chart-query-write-consistency.md)
+
+## Dashboard persistence
+
+- [Dashboard metadata merge locking](dashboard-metadata-merge-locking.md)
+
+## MCP
+
+- [Responses after a chart or dashboard write](mcp-post-commit-responses.md)

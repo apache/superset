@@ -78,123 +78,121 @@ const mockExtraFormData = {
   time_range: 'new and cool range from extra form data',
 };
 
-describe('getComparisonInfo', () => {
-  test('Keeps the original adhoc_filters since no extra data was passed', () => {
-    const resultFormData = getComparisonInfo(
-      form_data,
-      ComparisonTimeRangeType.Year,
-      {},
-    );
-    expect(resultFormData).toEqual(form_data);
-  });
+test('getComparisonInfo Keeps the original adhoc_filters since no extra data was passed', () => {
+  const resultFormData = getComparisonInfo(
+    form_data,
+    ComparisonTimeRangeType.Year,
+    {},
+  );
+  expect(resultFormData).toEqual(form_data);
+});
 
-  test('Updates the time_range of the adhoc_filters when extra form data is passed', () => {
-    const resultFormData = getComparisonInfo(
-      form_data,
-      ComparisonTimeRangeType.Month,
-      mockExtraFormData,
-    );
+test('getComparisonInfo Updates the time_range of the adhoc_filters when extra form data is passed', () => {
+  const resultFormData = getComparisonInfo(
+    form_data,
+    ComparisonTimeRangeType.Month,
+    mockExtraFormData,
+  );
 
-    const expectedFilters = [
-      {
-        clause: 'WHERE',
-        comparator: 'new and cool range from extra form data',
-        datasourceWarning: false,
-        expressionType: 'SIMPLE',
-        filterOptionName: 'filter_8274fo9pogn_ihi8x28o7a',
-        isExtra: false,
-        isNew: false,
-        operator: 'TEMPORAL_RANGE',
-        sqlExpression: null,
-        subject: 'order_date',
-      } as any,
-    ];
+  const expectedFilters = [
+    {
+      clause: 'WHERE',
+      comparator: 'new and cool range from extra form data',
+      datasourceWarning: false,
+      expressionType: 'SIMPLE',
+      filterOptionName: 'filter_8274fo9pogn_ihi8x28o7a',
+      isExtra: false,
+      isNew: false,
+      operator: 'TEMPORAL_RANGE',
+      sqlExpression: null,
+      subject: 'order_date',
+    } as any,
+  ];
 
-    expect(resultFormData.adhoc_filters?.length).toEqual(1);
-    expect(resultFormData.adhoc_filters).toEqual(expectedFilters);
-  });
+  expect(resultFormData.adhoc_filters?.length).toEqual(1);
+  expect(resultFormData.adhoc_filters).toEqual(expectedFilters);
+});
 
-  test('handles no time range filters', () => {
-    const resultFormData = getComparisonInfo(
-      {
-        ...form_data,
-        adhoc_filters: [
-          {
-            expressionType: 'SIMPLE',
-            subject: 'address_line1',
-            operator: 'IN',
-            comparator: ['7734 Strong St.'],
-            clause: 'WHERE',
-            isExtra: false,
-          },
-        ],
-      },
-      ComparisonTimeRangeType.Week,
-      {},
-    );
+test('getComparisonInfo handles no time range filters', () => {
+  const resultFormData = getComparisonInfo(
+    {
+      ...form_data,
+      adhoc_filters: [
+        {
+          expressionType: 'SIMPLE',
+          subject: 'address_line1',
+          operator: 'IN',
+          comparator: ['7734 Strong St.'],
+          clause: 'WHERE',
+          isExtra: false,
+        },
+      ],
+    },
+    ComparisonTimeRangeType.Week,
+    {},
+  );
 
-    const expectedFilters = [
-      {
-        expressionType: 'SIMPLE',
-        subject: 'address_line1',
-        operator: 'IN',
-        comparator: ['7734 Strong St.'],
-        clause: 'WHERE',
-        isExtra: false,
-      },
-    ];
-    expect(resultFormData.adhoc_filters?.length).toEqual(1);
-    expect(resultFormData.adhoc_filters?.[0]).toEqual(expectedFilters[0]);
-  });
+  const expectedFilters = [
+    {
+      expressionType: 'SIMPLE',
+      subject: 'address_line1',
+      operator: 'IN',
+      comparator: ['7734 Strong St.'],
+      clause: 'WHERE',
+      isExtra: false,
+    },
+  ];
+  expect(resultFormData.adhoc_filters?.length).toEqual(1);
+  expect(resultFormData.adhoc_filters?.[0]).toEqual(expectedFilters[0]);
+});
 
-  test('If adhoc_filter is undefined the code wont break', () => {
-    const resultFormData = getComparisonInfo(
-      {
-        ...form_data,
-        adhoc_filters: undefined,
-      },
-      ComparisonTimeRangeType.InheritedRange,
-      {},
-    );
+test('getComparisonInfo If adhoc_filter is undefined the code wont break', () => {
+  const resultFormData = getComparisonInfo(
+    {
+      ...form_data,
+      adhoc_filters: undefined,
+    },
+    ComparisonTimeRangeType.InheritedRange,
+    {},
+  );
 
-    expect(resultFormData.adhoc_filters?.length).toEqual(0);
-    expect(resultFormData.adhoc_filters).toEqual([]);
-  });
+  expect(resultFormData.adhoc_filters?.length).toEqual(0);
+  expect(resultFormData.adhoc_filters).toEqual([]);
+});
 
-  test('Handles the custom time filters and return the correct time shift text', () => {
-    const resultFormData = getComparisonInfo(
-      form_data,
-      ComparisonTimeRangeType.Custom,
-      {},
-    );
+test('getComparisonInfo Handles the custom time filters and return the correct time shift text', () => {
+  const resultFormData = getComparisonInfo(
+    form_data,
+    ComparisonTimeRangeType.Custom,
+    {},
+  );
 
-    const expectedFilters = [
-      {
-        clause: 'WHERE',
-        comparator: 'No filter',
-        expressionType: 'SIMPLE',
-        operator: 'TEMPORAL_RANGE',
-        subject: 'order_date',
-      },
-    ];
-    expect(resultFormData.adhoc_filters?.length).toEqual(1);
-    expect(resultFormData.adhoc_filters).toEqual(expectedFilters);
-  });
+  const expectedFilters = [
+    {
+      clause: 'WHERE',
+      comparator: 'No filter',
+      expressionType: 'SIMPLE',
+      operator: 'TEMPORAL_RANGE',
+      subject: 'order_date',
+    },
+  ];
+  expect(resultFormData.adhoc_filters?.length).toEqual(1);
+  expect(resultFormData.adhoc_filters).toEqual(expectedFilters);
+});
 
-  test('Updates comparison display values when toggled', () => {
-    const resultFormData = getComparisonInfo(
-      {
-        ...form_data,
-        column_config: {
-          name: {
-            visible: false,
-          },
+test('getComparisonInfo Updates comparison display values when toggled', () => {
+  const resultFormData = getComparisonInfo(
+    {
+      ...form_data,
+      column_config: {
+        name: {
+          visible: false,
         },
       },
-      ComparisonTimeRangeType.Year,
-      {},
-    );
+    },
+    ComparisonTimeRangeType.Year,
+    {},
+  );
 
-    expect(resultFormData.column_config.name.visible).toEqual(false);
-  });
+  expect(resultFormData.column_config.name.visible).toEqual(false);
 });

@@ -83,6 +83,15 @@ export class Tabs {
   }
 
   /**
+   * Gets a tab button by 0-based index, scoped to this component's nav bar.
+   * Useful when multiple tabs share the same label.
+   * @param index - Zero-based index of the tab
+   */
+  getTabByIndex(index: number): Locator {
+    return this.nav.locator('.ant-tabs-tab-btn').nth(index);
+  }
+
+  /**
    * Clicks a tab by name
    * @param tabName - The name/label of the tab to click
    */

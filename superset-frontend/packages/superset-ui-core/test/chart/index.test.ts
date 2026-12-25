@@ -31,20 +31,18 @@ import {
   reactify,
 } from '@superset-ui/core';
 
-describe('index', () => {
-  test('exports modules', () => {
-    [
-      ChartClient,
-      ChartMetadata,
-      ChartPlugin,
-      ChartProps,
-      createLoadableRenderer,
-      getChartBuildQueryRegistry,
-      getChartComponentRegistry,
-      getChartControlPanelRegistry,
-      getChartMetadataRegistry,
-      getChartTransformPropsRegistry,
-      reactify,
-    ].forEach(x => expect(x).toBeDefined());
-  });
+test('index exports modules', () => {
+  [
+    ChartClient,
+    ChartMetadata,
+    ChartPlugin,
+    ChartProps,
+    createLoadableRenderer,
+    getChartBuildQueryRegistry,
+    getChartComponentRegistry,
+    getChartControlPanelRegistry,
+    getChartMetadataRegistry,
+    getChartTransformPropsRegistry,
+    reactify,
+  ].forEach(x => expect(x).toBeDefined());
 });

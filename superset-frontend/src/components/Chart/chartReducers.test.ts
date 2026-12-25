@@ -19,6 +19,7 @@
 import { JsonObject } from '@superset-ui/core';
 import chartReducer, { chart } from 'src/components/Chart/chartReducer';
 import * as actions from 'src/components/Chart/chartAction';
+import { HYDRATE_DASHBOARD } from 'src/dashboard/actions/hydrate';
 import { ChartState } from 'src/explore/types';
 
 const chartKey = 1;
@@ -59,6 +60,43 @@ test('chartUpdateStopped sets state correctly', () => {
   // Verify the chart status and alert are set
   expect(newState[chartKey].chartStatus).toEqual('stopped');
   expect(newState[chartKey].chartAlert).toContain('Updating chart was stopped');
+});
+
+test('a stop for a run the chart no longer holds is ignored', () => {
+  const abortedRun = new AbortController();
+  const running = chartReducer(
+    charts,
+    actions.chartUpdateStarted(abortedRun, {}, chartKey, 'aborted-run'),
+  );
+  const lateStop = actions.chartUpdateStopped(chartKey, abortedRun);
+
+  // Leaving a dashboard aborts its runs, and the next dashboard, holding the
+  // same chart, can hydrate before the abort is reported.
+  const hydrated = chartReducer(running, {
+    type: HYDRATE_DASHBOARD,
+    data: { charts: { [chartKey]: testChart } },
+  });
+  expect(chartReducer(hydrated, lateStop)[chartKey]).toEqual(testChart);
+
+  // A newer run replaced it.
+  const replaced = chartReducer(
+    running,
+    actions.chartUpdateStarted(
+      new AbortController(),
+      {},
+      chartKey,
+      'newer-run',
+    ),
+  );
+  expect(chartReducer(replaced, lateStop)[chartKey]).toEqual(
+    replaced[chartKey],
+  );
+
+  // The run the chart does hold still stops, once.
+  const stopped = chartReducer(running, lateStop);
+  expect(stopped[chartKey].chartStatus).toEqual('stopped');
+  expect(stopped[chartKey].queryController).toBeNull();
+  expect(chartReducer(stopped, lateStop)[chartKey]).toEqual(stopped[chartKey]);
 });
 
 test('chartUpdateStarted stores latestQueryId in state', () => {

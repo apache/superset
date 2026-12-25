@@ -48,6 +48,10 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from superset.constants import SHOW_VALUES_AS_PERCENT_MODES
 from superset.utils.excel_display import (
+    _header_aliases,
+    _sheet_headers_for_column,
+    detected_currency_from_frame,
+    ExcelColumnDisplay,
     refresh_sheet_bounds,
     stamp_column_display,
     styles_from_pivot_form_data,
@@ -59,6 +63,12 @@ logger = logging.getLogger(__name__)
 # Above this row count the download keeps xlsxwriter formats and data bars
 # and does not reload the workbook in openpyxl.
 OPENPYXL_POLISH_MAX_ROWS = 50_000
+
+# Table charts that share the same form-data keys (column_config,
+# conditional_formatting, show_cell_bars, color_pn): the legacy Table and the
+# AG Grid table.
+TABLE_VIZ_TYPES = frozenset({"table", "ag-grid-table"})
+STYLED_VIZ_TYPES = TABLE_VIZ_TYPES | {"pivot_table_v2"}
 
 # Theme tokens used by Table / Pivot Table v2 pickers, plus CSS names.
 _NAMED_COLORS = {
@@ -246,17 +256,8 @@ def _header_matches(sheet_header: str, column: str) -> bool:
 def _rule_column_aliases(
     column: str, verbose_map: Optional[Mapping[str, Any]]
 ) -> list[str]:
-    """Raw and verbose names so rules still match after datasource rename."""
-    aliases = [column]
-    if not verbose_map:
-        return aliases
-    verbose = verbose_map.get(column)
-    if verbose is not None and str(verbose) not in aliases:
-        aliases.append(str(verbose))
-    for raw, label in verbose_map.items():
-        if str(label) == column and str(raw) not in aliases:
-            aliases.append(str(raw))
-    return aliases
+    """Sheet headers owned by a rule column, using the same alias order as formats."""
+    return _sheet_headers_for_column(column, verbose_map)
 
 
 def _header_at(sheet: Worksheet, header_row: int, col_idx: int) -> str:
@@ -301,9 +302,10 @@ def _column_config_for_header(
     """Resolve Table ``column_config`` for a sheet header, including aliases."""
     if not header or not isinstance(column_config, dict):
         return {}
-    direct = column_config.get(header)
-    if isinstance(direct, dict):
-        return direct
+    for name in _header_aliases(header, verbose_map):
+        candidate = column_config.get(name)
+        if isinstance(candidate, dict):
+            return candidate
     for key, candidate in column_config.items():
         if not isinstance(candidate, dict):
             continue
@@ -1070,6 +1072,45 @@ def _series_is_bar_numeric(series: pd.Series) -> bool:
     return False
 
 
+def _series_is_temporal(series: pd.Series) -> bool:
+    """True when Table treats the column as a date and aligns it left."""
+    if pd.api.types.is_datetime64_any_dtype(series) or isinstance(
+        series.dtype, pd.DatetimeTZDtype
+    ):
+        return True
+    if not (
+        pd.api.types.is_object_dtype(series) or pd.api.types.is_string_dtype(series)
+    ):
+        return False
+    for value in series:
+        if value is None or value is pd.NaT:
+            continue
+        return isinstance(value, (datetime, date)) and not isinstance(value, bool)
+    return False
+
+
+def _with_chart_date_alignment(
+    df: pd.DataFrame, styles: dict[str, Any]
+) -> dict[str, Any]:
+    """Match Table: dates align left unless ``horizontalAlign`` says otherwise.
+
+    Excel's own date format is right-aligned. The column control shows left as
+    the temporal default without writing it into ``column_config``.
+    """
+    for offset, column in enumerate(df.columns):
+        if not _series_is_temporal(df.iloc[:, offset]):
+            continue
+        header = str(column)
+        style = styles.get(header)
+        if style is not None and style.alignment:
+            continue
+        number_format = style.number_format if style is not None else None
+        styles[header] = ExcelColumnDisplay(
+            number_format=number_format, alignment="left"
+        )
+    return styles
+
+
 def _display_styles(
     df: pd.DataFrame,
     form_data: Mapping[str, Any],
@@ -1077,9 +1118,16 @@ def _display_styles(
 ) -> dict[str, Any]:
     """Number formats and alignment keyed by column header."""
     headers = [str(column) for column in df.columns]
-    if form_data.get("viz_type") == "table":
-        return styles_from_table_form_data(headers, form_data, verbose_map=verbose_map)
-    return styles_from_pivot_form_data(headers, form_data)
+    detected = detected_currency_from_frame(df, form_data, verbose_map)
+    if form_data.get("viz_type") in TABLE_VIZ_TYPES:
+        styles = styles_from_table_form_data(
+            headers,
+            form_data,
+            verbose_map=verbose_map,
+            detected_currency=detected,
+        )
+        return _with_chart_date_alignment(df, styles)
+    return styles_from_pivot_form_data(headers, form_data, detected_currency=detected)
 
 
 def _writer_column_formats(
@@ -1106,7 +1154,7 @@ def xlsxwriter_explore_decorations(
     written by xlsxwriter and openpyxl is skipped.
     """
     viz_type = form_data.get("viz_type")
-    if viz_type not in ("table", "pivot_table_v2"):
+    if viz_type not in STYLED_VIZ_TYPES:
         return {}, {}
     if _form_rules(form_data) and len(df) <= OPENPYXL_POLISH_MAX_ROWS:
         return None
@@ -1119,10 +1167,10 @@ def xlsxwriter_explore_decorations(
 
     show_cell_bars = form_data.get("show_cell_bars")
     if show_cell_bars is None:
-        show_cell_bars = viz_type == "table"
+        show_cell_bars = viz_type in TABLE_VIZ_TYPES
     color_pn = form_data.get("color_pn")
     if color_pn is None:
-        color_pn = viz_type == "table"
+        color_pn = viz_type in TABLE_VIZ_TYPES
     column_config = form_data.get("column_config")
     if not isinstance(column_config, dict):
         column_config = None
@@ -1221,7 +1269,7 @@ def _polish_explore_xlsx(
 ) -> bytes:
     """One openpyxl load/save for display styles, rules, and default bars."""
     viz_type = form_data.get("viz_type")
-    if viz_type not in ("table", "pivot_table_v2"):
+    if viz_type not in STYLED_VIZ_TYPES:
         return workbook_bytes
     if len(df) > OPENPYXL_POLISH_MAX_ROWS:
         if _form_rules(form_data):
@@ -1242,14 +1290,14 @@ def _polish_explore_xlsx(
     styles = {} if skip_display else _display_styles(df, form_data, verbose_map)
     rules = _form_rules(form_data)
     show_cell_bars = form_data.get("show_cell_bars")
-    if show_cell_bars is None and viz_type == "table":
+    if show_cell_bars is None and viz_type in TABLE_VIZ_TYPES:
         # Table control defaults to on; omitted keys still get bars.
         show_cell_bars = True
     column_config = form_data.get("column_config")
     if not isinstance(column_config, dict):
         column_config = None
     color_pn = form_data.get("color_pn")
-    if color_pn is None and viz_type == "table":
+    if color_pn is None and viz_type in TABLE_VIZ_TYPES:
         # Table Color +/- defaults to on; omitted keys keep the green bars.
         color_pn = True
     if (

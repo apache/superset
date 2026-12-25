@@ -22,6 +22,7 @@ import { matchPath } from 'react-router-dom';
 // earlier `jest.resetModules()` has since replaced.
 import { PAGE_LOCATION, registerView } from 'src/core/views';
 import { isFrontendRoute, routes } from './routes';
+import { RoutePaths } from './routePaths';
 
 jest.mock('src/pages/Home', () => () => <div data-test="mock-home" />);
 
@@ -30,6 +31,7 @@ jest.mock('src/pages/Home', () => () => <div data-test="mock-home" />);
 // test. The statically imported bindings above are unaffected by either.
 afterEach(() => {
   jest.dontMock('@superset-ui/core');
+  jest.dontMock('src/utils/getBootstrapData');
   jest.resetModules();
 });
 
@@ -99,6 +101,48 @@ test('password recovery pages are matched before the /login/ prefix route', () =
     const firstMatch = routes.find(r => matchPath(pathname, { path: r.path }));
     expect(firstMatch?.path).toBe(pathname);
   });
+});
+
+test.each([
+  ['Admin', true, true],
+  ['Admin', false, false],
+  ['Alpha', true, false],
+])(
+  'has the time range limits route for %s with the flag %s: %s',
+  (role, flag, expected) => {
+    const { featureFlags } = window;
+    window.featureFlags = { TIME_RANGE_LIMITS: flag };
+    let paths: string[] = [];
+    try {
+      jest.isolateModules(() => {
+        jest.doMock('src/utils/getBootstrapData', () => ({
+          __esModule: true,
+          default: () => ({
+            user: { username: 'user', permissions: {}, roles: { [role]: [] } },
+            common: { conf: {} },
+          }),
+        }));
+        // eslint-disable-next-line global-require
+        paths = require('./routes').routes.map(
+          ({ path }: { path: string }) => path,
+        );
+      });
+    } finally {
+      window.featureFlags = featureFlags;
+    }
+    expect(paths.includes('/timerangelimits/list/')).toBe(expected);
+  },
+);
+
+test('matches the alert execution history route', () => {
+  expect(
+    matchPath('/alert/123/log/history/', {
+      path: RoutePaths.ALERT_LOG_HISTORY,
+    }),
+  ).toBeTruthy();
+  expect(
+    routes.some(route => route.path === RoutePaths.ALERT_LOG_HISTORY),
+  ).toBe(true);
 });
 
 /**

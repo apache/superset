@@ -50,7 +50,7 @@ from superset.mcp_service.chart.schemas import (
                 "bins": 8,
             },
             ["region", "revenue"],
-            [],
+            None,
             1,
         ),
         (
@@ -111,7 +111,7 @@ from superset.mcp_service.chart.schemas import (
                 "order_by_cols": ['["revenue", false]'],
             },
             ["region", "revenue"],
-            [],
+            None,
             1,
         ),
         (
@@ -166,7 +166,7 @@ from superset.mcp_service.chart.schemas import (
 def test_product_query_context_uses_registered_frontend_adapters(
     form_data: dict[str, object],
     expected_columns: list[object],
-    expected_metrics: list[object],
+    expected_metrics: list[object] | None,
     expected_queries: int,
 ) -> None:
     """Exercise production QueryObject dictionaries at the factory boundary."""
@@ -204,7 +204,8 @@ def test_product_query_context_uses_registered_frontend_adapters(
             for column in expected_columns
         ]
     assert queries[0]["columns"] == expected_columns
-    assert queries[0]["metrics"] == expected_metrics
+    # ``None``: unaggregated queries leave metrics unset, as the frontend does.
+    assert queries[0].get("metrics") == expected_metrics
 
     if form_data["viz_type"] == "histogram_v2":
         assert queries[0]["post_processing"][0]["operation"] == "histogram"

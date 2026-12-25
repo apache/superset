@@ -298,7 +298,7 @@ def test_get_columns_description_retries_with_comment_safe_sql_when_empty(
     mocker: MockerFixture,
 ) -> None:
     """
-    Regression test for SC-114843: when the mutated query comes back with an
+    Regression test: when the mutated query comes back with an
     empty cursor.description (e.g. clickhouse-connect 0.14.1 failing to
     backfill metadata for a comment-prefixed, zero-row query), and the engine
     spec provides a comment-safe retry query via
@@ -469,7 +469,8 @@ def test_get_virtual_table_metadata_drops_reserved_template_params(
 
     get_virtual_table_metadata(dataset)
 
-    process_template.assert_called_once_with(dataset.sql, t="x")
+    # ``table`` is an ordinary template variable at execution, so it is kept.
+    process_template.assert_called_once_with(dataset.sql, table=1, t="x")
 
 
 def test_get_virtual_table_metadata_mutating(mocker: MockerFixture) -> None:

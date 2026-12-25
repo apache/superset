@@ -312,7 +312,6 @@ def test_init_command_output_messages(cli_runner, isolated_filesystem, cli_input
     assert result.exit_code == 0
     output = result.output
 
-    # Check for expected success messages
     assert "Created extension.json" in output
     assert "Created .gitignore" in output
     assert "Created frontend folder structure" in output
@@ -335,7 +334,6 @@ def test_gitignore_content_is_correct(cli_runner, isolated_filesystem, cli_input
 
     content = gitignore_path.read_text()
 
-    # Verify key patterns are present
     assert "node_modules/" in content
     assert "dist/" in content
     assert "*.supx" in content
@@ -376,7 +374,6 @@ def test_full_init_workflow_integration(cli_runner, isolated_filesystem):
     cli_input = "Awesome Charts\n\nawesome-org\n1.0.0\nApache-2.0\ny\ny\n"
     result = cli_runner.invoke(app, ["init"], input=cli_input)
 
-    # Verify success
     assert result.exit_code == 0
 
     # Verify complete directory structure

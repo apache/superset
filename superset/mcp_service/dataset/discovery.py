@@ -107,12 +107,19 @@ def discover_dataset(
         model = SqlMetric
         name = model.metric_name
         members = db.session.query(
-            model.metric_name, model.verbose_name, model.description, model.d3format
+            model.metric_name,
+            model.verbose_name,
+            model.description,
+            model.d3format,
+            model.currency,
         )
     members = members.filter(model.table_id == row.id)
-    if discovery.search:
+    search = (discovery.search or "").lower()
+    # SQL lower() follows the database's Unicode rules, unlike Python casefold()
+    # used by saved-metric resolution; discovery keeps filtering/paging in SQL.
+    search = search.strip() if discovery.section == "metrics" else search
+    if search:
         # Escape LIKE wildcards: search means a literal substring, not a pattern.
-        search = discovery.search.lower()
         members = members.filter(
             or_(
                 func.lower(name).contains(search, autoescape=True),
