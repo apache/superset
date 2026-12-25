@@ -1254,6 +1254,9 @@ msgstr ""
 msgid "A Big Number"
 msgstr ""
 
+msgid "A JSON file is required."
+msgstr ""
+
 #, python-brace-format
 msgid "A JavaScript object that adheres to the ECharts options specification, overriding other control options with higher precedence. (i.e. { title: { text: \"My Chart\" }, tooltip: { trigger: \"item\" } }). Details: https://echarts.apache.org/en/option.html. "
 msgstr ""
@@ -1438,6 +1441,9 @@ msgid "A report named \"%(name)s\" already exists"
 msgstr ""
 
 msgid "A reusable dataset will be saved with your chart."
+msgstr ""
+
+msgid "A role, permission, or view menu in the file conflicts with an existing one."
 msgstr ""
 
 msgid "A rule with this name already exists."
@@ -2515,6 +2521,10 @@ msgstr ""
 msgid "An error occurred while importing CSS templates: %s"
 msgstr ""
 
+#, python-format
+msgid "An error occurred while importing roles: %s"
+msgstr ""
+
 msgid "An error occurred while loading SQL Lab. This may be caused by a corrupted query state."
 msgstr ""
 
@@ -2985,6 +2995,21 @@ msgid "Asynchronous query execution"
 msgstr ""
 
 msgid "At least one editor is required"
+msgstr ""
+
+msgid "At least one role must be provided."
+msgstr ""
+
+#, python-format
+msgid "At most %(max)s permission entries can be imported at once."
+msgstr ""
+
+#, python-format
+msgid "At most %(max)s role IDs can be exported at once."
+msgstr ""
+
+#, python-format
+msgid "At most %(max)s roles can be imported at once."
 msgstr ""
 
 msgid "Athena work group to run queries against"
@@ -7003,6 +7028,15 @@ msgstr ""
 msgid "Each metric's own"
 msgstr ""
 
+msgid "Each permission must include a permission name and a view menu name."
+msgstr ""
+
+msgid "Each role must have a list of permissions."
+msgstr ""
+
+msgid "Each role must have a name."
+msgstr ""
+
 msgid "Earliest start"
 msgstr ""
 
@@ -7851,6 +7885,9 @@ msgstr ""
 msgid "Export YAML"
 msgstr ""
 
+msgid "Export all"
+msgstr ""
+
 msgid "Export as Example"
 msgstr ""
 
@@ -7921,6 +7958,12 @@ msgstr ""
 
 msgid "Export to pivoted .CSV"
 msgstr ""
+
+#, python-format
+msgid "Exported %s role(s)"
+msgid_plural "Exported %s role(s)"
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "Exporting images to Excel requires background exports. Ask an administrator to enable them, or export the dashboard's data instead."
 msgstr ""
@@ -9166,6 +9209,9 @@ msgstr ""
 msgid "Import queries"
 msgstr ""
 
+msgid "Import roles"
+msgstr ""
+
 msgid "Import saved query failed for an unknown reason."
 msgstr ""
 
@@ -9180,6 +9226,10 @@ msgid "Imported %(num)d CSS template"
 msgid_plural "Imported %(num)d CSS templates"
 msgstr[0] ""
 msgstr[1] ""
+
+#, python-format
+msgid "Imported %(roles_created)s new role(s), updated %(roles_updated)s role(s), added %(permissions_added)s permission(s), and skipped %(roles_skipped)s built-in role(s)."
+msgstr ""
 
 #, python-format
 msgid "Imported, but skipped fields not recognized by this version of Superset: %s"
@@ -9511,8 +9561,14 @@ msgstr ""
 msgid "Invalid resample rule: %(rule)s"
 msgstr ""
 
+msgid "Invalid response from the server"
+msgstr ""
+
 #, python-format
 msgid "Invalid result type: %(result_type)s"
+msgstr ""
+
+msgid "Invalid role IDs."
 msgstr ""
 
 #, python-format
@@ -11133,6 +11189,9 @@ msgstr ""
 msgid "Named instances can't be entered as the host. Enter only the host and the port the instance listens on, or connect with a SQLAlchemy URI instead."
 msgstr ""
 
+msgid "Names must not contain control or format characters."
+msgstr ""
+
 msgid "Native"
 msgstr ""
 
@@ -11432,6 +11491,9 @@ msgid "No results were returned for this query"
 msgstr ""
 
 msgid "No results were returned for this query. If you expected results to be returned, ensure any filters are configured properly and the datasource contains data for the selected time range."
+msgstr ""
+
+msgid "No role IDs were provided."
 msgstr ""
 
 msgid "No roles"
@@ -11869,6 +11931,9 @@ msgid "One or more parameters specified in the query are malformed."
 msgstr ""
 
 msgid "One or more parameters specified in the query are missing."
+msgstr ""
+
+msgid "One or more roles were not found."
 msgstr ""
 
 msgid "Only Total"
@@ -12419,6 +12484,9 @@ msgid "Periods must not exceed %(max)s"
 msgstr ""
 
 msgid "Permissions"
+msgstr ""
+
+msgid "Permissions are added to existing custom roles; existing permissions are not removed. Permissions and view menus missing from this instance are created. Built-in roles (Admin, Alpha, Gamma, Public, sql_lab) and roles defined in FAB_ROLES are skipped. User and group memberships are not imported."
 msgstr ""
 
 #, python-format
@@ -13510,6 +13578,9 @@ msgstr ""
 msgid "Request Access"
 msgstr ""
 
+msgid "Request MIME type is not 'multipart/form-data'"
+msgstr ""
+
 msgid "Request a new link"
 msgstr ""
 
@@ -13812,6 +13883,9 @@ msgstr ""
 msgid "Role"
 msgstr ""
 
+msgid "Role IDs must be comma-separated integers."
+msgstr ""
+
 msgid "Role Name"
 msgstr ""
 
@@ -13819,6 +13893,9 @@ msgid "Role name is required"
 msgstr ""
 
 msgid "Roles"
+msgstr ""
+
+msgid "Roles imported"
 msgstr ""
 
 msgid "Rolling Function"
@@ -14526,6 +14603,9 @@ msgid "Select a %s"
 msgstr ""
 
 msgid "Select a CSS template"
+msgstr ""
+
+msgid "Select a JSON file"
 msgstr ""
 
 msgid "Select a column"
@@ -16870,6 +16950,9 @@ msgstr ""
 msgid "The exponent to compute all sizes from. \"EXP\" only"
 msgstr ""
 
+msgid "The exported roles exceed the import limits. Export fewer roles."
+msgstr ""
+
 #, python-format
 msgid "The extension %(id)s could not be loaded."
 msgstr ""
@@ -17500,6 +17583,18 @@ msgstr ""
 msgid "The unit of measure for the specified point radius"
 msgstr ""
 
+msgid "The uploaded file contains no roles."
+msgstr ""
+
+msgid "The uploaded file is not valid JSON."
+msgstr ""
+
+msgid "The uploaded file is too large (maximum 10 MB)."
+msgstr ""
+
+msgid "The uploaded file must contain a JSON array of roles. Use the array under `result` from an export response."
+msgstr ""
+
 msgid "The upper limit of the threshold range of the Isoband"
 msgstr ""
 
@@ -17844,6 +17939,10 @@ msgstr ""
 
 #, python-format
 msgid "There was an issue duplicating the selected %s: %s"
+msgstr ""
+
+#, python-format
+msgid "There was an issue exporting roles: %s"
 msgstr ""
 
 #, python-format

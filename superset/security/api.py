@@ -16,6 +16,7 @@
 # under the License.
 import logging
 import threading
+import unicodedata
 from typing import Any, Callable
 
 from flask import after_this_request, current_app, request, Response
@@ -50,6 +51,13 @@ from superset.commands.exceptions import ForbiddenError
 from superset.commands.security.exceptions import (
     PasswordRecoveryFailedError,
     PasswordRecoveryInvalidTokenError,
+    RolesNotFoundError,
+)
+from superset.commands.security.export_roles import ExportRolesCommand, RoleExport
+from superset.commands.security.import_roles import (
+    ImportRolesCommand,
+    MAX_PERMISSION_PAIRS_PER_IMPORT,
+    MAX_ROLES_PER_IMPORT,
 )
 from superset.commands.security.password_recovery import (
     RequestPasswordRecoveryCommand,
@@ -64,8 +72,14 @@ from superset.security.guest_token import (
     GuestTokenIdentityError,
     GuestTokenResourceType,
 )
+from superset.security.manager import _log_audit_event
 from superset.utils.core import get_user_id
 from superset.utils.filters import BaseAllTextFilter
+from superset.utils.json import (
+    dumps as json_dumps,
+    JSONDecodeError,
+    loads as json_loads,
+)
 from superset.views.base_api import (
     BaseSupersetApi,
     BaseSupersetModelRestApi,
@@ -184,6 +198,155 @@ class RolesResponseSchema(PermissiveSchema):
     count = fields.Integer()
     ids = fields.List(fields.Integer())
     result = fields.List(fields.Nested(RoleResponseSchema))
+
+
+# Names are stored verbatim and reach the metadata database driver. Control
+# characters (including NUL) and lone surrogates are not storable on every
+# backend and would surface as a server error. Format characters are invisible
+# and can hide or reorder part of a name, so they are rejected too, except for
+# the zero-width non-joiner and joiner: scripts such as Persian and several
+# Indic scripts use those in ordinary words, so they must remain importable.
+_UNSUPPORTED_NAME_CATEGORIES = frozenset({"Cc", "Cs"})
+_SUPPORTED_FORMAT_CHARACTERS = frozenset({"\u200c", "\u200d"})
+
+
+def _validate_name_characters(value: str) -> None:
+    """Reject characters that cannot be stored or that hide part of a name."""
+    for character in value:
+        category = unicodedata.category(character)
+        if category in _UNSUPPORTED_NAME_CATEGORIES or (
+            category == "Cf" and character not in _SUPPORTED_FORMAT_CHARACTERS
+        ):
+            raise ValidationError(
+                _("Names must not contain control or format characters.")
+            )
+
+
+class PermissionNameSchema(PermissiveSchema):
+    name = fields.String(
+        required=True,
+        validate=[validate.Length(min=1, max=100), _validate_name_characters],
+    )
+
+
+class ViewMenuNameSchema(PermissiveSchema):
+    name = fields.String(
+        required=True,
+        validate=[validate.Length(min=1, max=255), _validate_name_characters],
+    )
+
+
+class RolePermissionExportSchema(PermissiveSchema):
+    permission = fields.Nested(PermissionNameSchema, required=True)
+    view_menu = fields.Nested(ViewMenuNameSchema, required=True)
+
+
+class RoleExportSchema(PermissiveSchema):
+    name = fields.String(
+        required=True,
+        validate=[validate.Length(min=1, max=64), _validate_name_characters],
+    )
+    permissions = fields.List(
+        fields.Nested(RolePermissionExportSchema),
+        required=True,
+    )
+
+
+class RolesExportResponseSchema(PermissiveSchema):
+    result = fields.List(fields.Nested(RoleExportSchema))
+
+
+# A real export of a large installation is far below this; the cap only keeps
+# an accidental or malicious upload from being read into a worker's memory.
+MAX_ROLE_IMPORT_BYTES = 10 * 1024 * 1024
+
+# Bound on the role IDs a single export request can select. "Export all" needs
+# none, and the selected role list comes from the Roles page, where it can only
+# hold as many roles as one page shows. The cap also keeps the single ``IN``
+# lookup below the 999 bound parameters older SQLite builds allow.
+MAX_ROLE_EXPORT_IDS = 500
+
+# Role IDs are primary keys. A value outside the signed 64-bit range cannot
+# exist and makes the database driver raise ``OverflowError`` while binding it,
+# which would surface as a 500 instead of a validation error.
+MAX_ROLE_ID = 2**63 - 1
+
+
+def _validate_import_payload_size(payload: Any) -> None:
+    """Reject entry counts the import command would refuse anyway.
+
+    The byte cap bounds the body, not the work: a 10 MB array of tiny role
+    objects describes far more entries than an import accepts, and schema
+    validation would allocate an object per entry before the command's own
+    caps ran.
+    """
+    if not isinstance(payload, list):
+        return
+    if len(payload) > MAX_ROLES_PER_IMPORT:
+        raise ValidationError(
+            _(
+                "At most %(max)s roles can be imported at once.",
+                max=MAX_ROLES_PER_IMPORT,
+            )
+        )
+    permission_entry_count = sum(
+        len(role["permissions"])
+        for role in payload
+        if isinstance(role, dict) and isinstance(role.get("permissions"), list)
+    )
+    if permission_entry_count > MAX_PERMISSION_PAIRS_PER_IMPORT:
+        raise ValidationError(
+            _(
+                "At most %(max)s permission entries can be imported at once.",
+                max=MAX_PERMISSION_PAIRS_PER_IMPORT,
+            )
+        )
+
+
+def _export_exceeds_import_limits(roles: list[RoleExport]) -> bool:
+    """Return whether an export would be refused by the import endpoint."""
+    if len(roles) > MAX_ROLES_PER_IMPORT:
+        return True
+    permission_entry_count = sum(len(role["permissions"]) for role in roles)
+    if permission_entry_count > MAX_PERMISSION_PAIRS_PER_IMPORT:
+        return True
+    return len(json_dumps(roles, indent=2).encode("utf-8")) > MAX_ROLE_IMPORT_BYTES
+
+
+def _read_roles_from_import_request() -> list[dict[str, Any]]:
+    """Parse and validate the roles file attached to an import request."""
+    if request.mimetype != "multipart/form-data":
+        raise ValidationError(_("Request MIME type is not 'multipart/form-data'"))
+
+    uploaded_file = request.files.get("file")
+    if not uploaded_file:
+        raise ValidationError(_("A JSON file is required."))
+
+    contents = uploaded_file.read(MAX_ROLE_IMPORT_BYTES + 1)
+    if len(contents) > MAX_ROLE_IMPORT_BYTES:
+        raise ValidationError(_("The uploaded file is too large (maximum 10 MB)."))
+
+    try:
+        payload = json_loads(contents)
+    except (UnicodeDecodeError, JSONDecodeError, RecursionError, ValueError) as ex:
+        # Deeply nested JSON exhausts the parser's recursion limit, and an
+        # integer literal beyond Python's digit limit raises a plain ValueError;
+        # treat both as malformed input rather than a server fault.
+        raise ValidationError(_("The uploaded file is not valid JSON.")) from ex
+
+    if not isinstance(payload, list):
+        raise ValidationError(
+            _(
+                "The uploaded file must contain a JSON array of roles. Use the "
+                "array under `result` from an export response."
+            )
+        )
+
+    _validate_import_payload_size(payload)
+    roles = RoleExportSchema(many=True).load(payload)
+    if not roles:
+        raise ValidationError(_("The uploaded file contains no roles."))
+    return roles
 
 
 guest_token_create_schema = GuestTokenCreateSchema()
@@ -319,15 +482,22 @@ class SecurityRestApi(BaseSupersetApi):
 
 class RoleRestAPI(BaseSupersetApi):
     """
-    APIs for listing roles with usersIds and permissionsIds and possibility to update
-    users of roles
+    APIs for listing roles with usersIds and permissionsIds, and for importing
+    and exporting roles with their permissions.
     """
 
     resource_name = "security/roles"
     allow_browser_login = True
     openapi_spec_tag = "Security Roles"
+    # Only the schemas an endpoint references by name belong here. Nested
+    # schemas (RolePermissionExportSchema, PermissionNameSchema,
+    # ViewMenuNameSchema) are registered when apispec resolves the fields that
+    # reference them; listing them as well registers each twice, once under its
+    # class name and once under the name the name resolver derives.
     openapi_spec_component_schemas = (
+        RoleExportSchema,
         RoleResponseSchema,
+        RolesExportResponseSchema,
         RolesResponseSchema,
     )
 
@@ -470,6 +640,243 @@ class RoleRestAPI(BaseSupersetApi):
             # fragments, schema names) are not echoed back to the caller.
             logger.exception("Unexpected error in RoleRestAPI.get_list")
             return self.response_500(message="An unexpected error occurred")
+
+    @expose("/export/", methods=["GET"])
+    @event_logger.log_this
+    @protect()
+    @safe
+    @statsd_metrics
+    @permission_name("export_roles")
+    def export_roles(self) -> Response:  # noqa: C901
+        """Export roles and their permissions.
+
+        ---
+        get:
+          summary: Export roles
+          description: >-
+            Return roles with their permission/view-menu pairs. The array under
+            `result` uses the same JSON format written by
+            `superset fab export-roles`; saved on its own, it can be imported
+            through the CLI or the import endpoint.
+          parameters:
+            - in: query
+              name: ids
+              schema:
+                type: string
+              description: >-
+                Comma-separated role IDs to export. When omitted, every role is
+                exported.
+          responses:
+            200:
+              description: Successfully exported roles
+              content:
+                application/json:
+                  schema:
+                    $ref: '#/components/schemas/RolesExportResponseSchema'
+            400:
+              description: Invalid role IDs or export exceeds the import limits
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              description: One or more roles were not found
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+        """
+        role_ids: list[int] | None = None
+        if (ids := request.args.get("ids")) is not None:
+            # Build the set incrementally so the cap bounds the work: a request
+            # with many repeated IDs still costs one entry because it selects
+            # nothing new, and the set never exceeds the cap before it is
+            # sorted.
+            role_id_set: set[int] = set()
+            for role_id in ids.split(","):
+                if not role_id:
+                    continue
+                try:
+                    role_id_set.add(int(role_id))
+                except ValueError:
+                    return self.response_400(
+                        message=_("Role IDs must be comma-separated integers.")
+                    )
+                if len(role_id_set) > MAX_ROLE_EXPORT_IDS:
+                    return self.response_400(
+                        message=_(
+                            "At most %(max)s role IDs can be exported at once.",
+                            max=MAX_ROLE_EXPORT_IDS,
+                        )
+                    )
+            role_ids = sorted(role_id_set)
+            if not role_ids:
+                return self.response_400(message=_("No role IDs were provided."))
+            if role_ids[0] < 1 or role_ids[-1] > MAX_ROLE_ID:
+                return self.response_400(message=_("Invalid role IDs."))
+
+        try:
+            exported_roles = ExportRolesCommand(role_ids).run()
+        except RolesNotFoundError as ex:
+            # The exception carries the status the API responds with, so a not
+            # found role is a 404 here and for the app-wide handler alike.
+            return self.response(ex.status, message=ex.message)
+        except Exception:
+            logger.exception("Unexpected error in RoleRestAPI.export_roles")
+            return self.response_500(message="An unexpected error occurred")
+
+        # A file produced by export must stay importable: refuse an export that
+        # would exceed any of the import endpoint's limits instead of handing
+        # the user a file the import endpoint rejects.
+        if _export_exceeds_import_limits(exported_roles):
+            return self.response_400(
+                message=_(
+                    "The exported roles exceed the import limits. Export fewer roles."
+                )
+            )
+
+        # The export is a complete map of the instance's RBAC configuration, so
+        # keep it out of browser and intermediary caches.
+        response = self.response(200, result=exported_roles)
+        response.cache_control.no_store = True
+        response.cache_control.no_cache = True
+        response.cache_control.must_revalidate = True
+        response.cache_control.private = True
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+
+        _log_audit_event(
+            "RolesExported",
+            {
+                "role_count": len(exported_roles),
+                "role_names": [role["name"] for role in exported_roles],
+            },
+        )
+        return response
+
+    @expose("/import/", methods=["POST"])
+    @protect()
+    @safe
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.import_roles",
+        log_to_statsd=False,
+        include_request_data=False,
+    )
+    @permission_name("import_roles")
+    def import_roles(self) -> Response:
+        """Import roles and their permissions.
+
+        ---
+        post:
+          summary: Import roles
+          description: >-
+            Create roles and add their permission/view-menu pairs from a JSON
+            file in the `superset fab export-roles` format. Importing is
+            additive: existing roles keep their permissions and missing
+            permissions and view menus are created. Superset-managed roles
+            (Admin, Alpha, Gamma, Public, sql_lab and any `FAB_ROLES` role) are
+            skipped. User and group memberships are not imported.
+          requestBody:
+            required: true
+            content:
+              multipart/form-data:
+                schema:
+                  type: object
+                  properties:
+                    file:
+                      description: JSON file in the `superset fab export-roles` format
+                      type: string
+                      format: binary
+          responses:
+            200:
+              description: Roles imported
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+                      result:
+                        type: object
+                        properties:
+                          roles_created:
+                            type: integer
+                          roles_updated:
+                            type: integer
+                          permissions_added:
+                            type: integer
+                          roles_skipped:
+                            type: integer
+                          skipped_role_names:
+                            type: array
+                            items:
+                              type: string
+                          created_role_names:
+                            type: array
+                            items:
+                              type: string
+                          updated_role_names:
+                            type: array
+                            items:
+                              type: string
+            400:
+              description: Invalid file or payload
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      message:
+                        oneOf:
+                          - type: object
+                          - type: array
+                            items:
+                              type: string
+                          - type: string
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+        """
+        try:
+            roles = _read_roles_from_import_request()
+        except ValidationError as ex:
+            return self.response_400(message=ex.messages)
+
+        try:
+            result = ImportRolesCommand(roles).run()
+        except ValidationError as ex:
+            return self.response_400(message=ex.messages)
+        except Exception:
+            logger.exception("Unexpected error in RoleRestAPI.import_roles")
+            return self.response_500(message="An unexpected error occurred")
+
+        # Imported roles bypass the FAB RoleApi hooks, so record the change
+        # explicitly for audit purposes.
+        _log_audit_event("RolesImported", {**result})
+
+        return self.response(
+            200,
+            message=_(
+                "Imported %(roles_created)s new role(s), updated "
+                "%(roles_updated)s role(s), added %(permissions_added)s "
+                "permission(s), and skipped %(roles_skipped)s built-in role(s).",
+                **result,
+            ),
+            result=result,
+        )
 
 
 class UserRegistrationAllTextFilter(BaseAllTextFilter):  # pylint: disable=too-few-public-methods

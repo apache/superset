@@ -3101,6 +3101,8 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         "update_roles_users",
         "list_roles",
         "can_update_role",
+        "can_export_roles",
+        "can_import_roles",
         "all_query_access",
         "can_grant_guest_token",
         "can_set_embedded",

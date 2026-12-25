@@ -78,6 +78,11 @@ assists people when migrating to a new version.
   format applies. Positive KPI decimals and explicit ECharts templates retain
   precedence; nonempty KPI affixes suppress the entire inherited format. No deployment
   currency default or database migration is introduced (CANVAS remains opt-in).
+- Role export and import are new Admin-only permissions, `can_export_roles` and
+  `can_import_roles`, added to the role export and import endpoints. Run
+  `superset init` after upgrading to register them; grant them to a custom role
+  only where an RBAC-write capability is intended, since an import can change
+  the permissions of any non-built-in role.
 - The MCP `get_table` tool, given a time range but no `time_column` on a
   semantic view, applies the range to the one temporal dimension in
   `dimensions`, else the view's default time dimension, else the only temporal
