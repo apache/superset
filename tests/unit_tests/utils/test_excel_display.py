@@ -17,8 +17,10 @@
 
 import io
 from datetime import datetime
+from typing import Any
 
 import pandas as pd
+import pytest
 from openpyxl import load_workbook, Workbook
 
 from superset.utils.excel_display import (
@@ -28,6 +30,7 @@ from superset.utils.excel_display import (
     d3_time_to_excel,
     detected_currency_from_frame,
     ExcelColumnDisplay,
+    metric_currency_formats,
     styles_from_pivot_form_data,
     styles_from_table_form_data,
 )
@@ -218,6 +221,24 @@ def test_attach_datasource_formats_metric_currency_wins_over_map() -> None:
         "refunds": {"symbol": "GBP"},
         "tax": {"symbol": "USD"},
     }
+
+
+@pytest.mark.parametrize(
+    "datasource_data",
+    [
+        {"metrics": ["sales"]},
+        {"metrics": [{"currency": {"symbol": "USD"}}]},
+        {"metrics": [{"metric_name": "sales", "currency": "USD"}]},
+        {"currency_formats": ["sales"]},
+        {"currency_formats": {"sales": "USD"}},
+        {"currency_formats": {1: {"symbol": "USD"}}},
+    ],
+)
+def test_metric_currency_formats_skips_malformed_entries(
+    datasource_data: dict[str, Any],
+) -> None:
+    """A malformed metric or currency is left out instead of raising."""
+    assert metric_currency_formats(datasource_data) == {}
 
 
 def test_styles_from_pivot_form_data_matches_flattened_metric() -> None:
