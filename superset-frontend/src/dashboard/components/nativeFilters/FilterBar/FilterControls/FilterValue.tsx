@@ -334,11 +334,6 @@ const FilterValue: FC<FilterValueProps> = ({
   const hasDataSource = !!datasetId;
   const [isLoading, setIsLoading] = useState<boolean>(hasDataSource);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const retryFilter = useCallback(() => {
-    setError(undefined);
-    setIsLoading(true);
-    setRetryRequested(true);
-  }, []);
   const dispatch = useDispatch<AppDispatch>();
 
   // When a Date Range parent filter is active and the filter has no
@@ -574,6 +569,15 @@ const FilterValue: FC<FilterValueProps> = ({
   const optionsScopeRef = useRef(optionsScope);
   optionsScopeRef.current = optionsScope;
 
+  // Set when a failed request settled the required-first filter on null.
+  const settledOnErrorRef = useRef(false);
+
+  const retryFilter = useCallback(() => {
+    setError(undefined);
+    setIsLoading(true);
+    setRetryRequested(true);
+  }, []);
+
   useEffect(() => {
     if (!inViewFirstTime) {
       return;
@@ -670,6 +674,19 @@ const FilterValue: FC<FilterValueProps> = ({
           // may mistake those for the current ones.
           setLoadedFor({ formData: newFormData, ownState: filterOwnState });
           setError(undefined);
+          // The options loaded: unset the null a failed request settled on, so
+          // the first value is picked however the reload came about.
+          const selection = selectionRef.current;
+          if (
+            settledOnErrorRef.current &&
+            selection.filterState?.value === null
+          ) {
+            selection.setDataMask({
+              extraFormData: {},
+              filterState: { ...selection.filterState, value: undefined },
+            });
+          }
+          settledOnErrorRef.current = false;
           handleFilterLoadFinish();
         })
         .catch((error: Response) => {
@@ -707,6 +724,23 @@ const FilterValue: FC<FilterValueProps> = ({
                   autoSelectPending: undefined,
                   autoSelectEvaluated: true,
                 },
+              });
+            } else if (
+              isRequiredFirst &&
+              currentFilterState?.value === undefined
+            ) {
+              // The dashboard renders only once every required-first filter has
+              // a value, and no first value can come from a failed query.
+              // Settle on null, as when the query returns no rows.
+              settledOnErrorRef.current = true;
+              selectionRef.current.setDataMask({
+                extraFormData: getSelectExtraFormData(
+                  groupby ?? '',
+                  null,
+                  !!filter.controlValues?.enableEmptyFilter &&
+                    !filter.controlValues?.inverseSelection,
+                ),
+                filterState: { ...currentFilterState, value: null },
               });
             }
             // Raw error details stay in devtools; they are not rendered.
