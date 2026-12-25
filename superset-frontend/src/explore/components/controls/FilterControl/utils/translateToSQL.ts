@@ -60,8 +60,8 @@ export const OPERATORS_TO_SQL = {
   LENGTH_GREATER_THAN_OR_EQUALS: 'LENGTH >=',
   LENGTH_LESS_THAN_OR_EQUALS: 'LENGTH <=',
   'LATEST PARTITION': ({ datasource }: LatestPartitionAdhocFilter) => {
-    if (!datasource) {
-      throw new Error('LATEST PARTITION filter requires datasource');
+    if (!datasource?.schema || !datasource?.datasource_name) {
+      return 'LATEST PARTITION';
     }
     return `= '{{ presto.latest_partition('${datasource.schema}.${datasource.datasource_name}') }}'`;
   },

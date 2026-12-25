@@ -67,7 +67,7 @@ test('translates LATEST PARTITION filter using datasource metadata', () => {
   );
 });
 
-test('throws when LATEST PARTITION filter is missing datasource', () => {
+test('falls back to operator label when LATEST PARTITION filter is missing datasource', () => {
   const latestPartitionFilter = {
     clause: 'WHERE',
     expressionType: 'SIMPLE',
@@ -75,9 +75,7 @@ test('throws when LATEST PARTITION filter is missing datasource', () => {
     operator: 'LATEST PARTITION',
   } as unknown as AdhocFilter;
 
-  expect(() => translateToSql(latestPartitionFilter)).toThrow(
-    'LATEST PARTITION filter requires datasource',
-  );
+  expect(translateToSql(latestPartitionFilter)).toBe('ds LATEST PARTITION');
 });
 
 test('uses verbose column name when columns metadata is provided', () => {
