@@ -760,7 +760,11 @@ const RightMenu = ({
       {uploadFormat && canUploadData && (
         <UploadDataModal
           key={uploadFormat.id}
-          onHide={() => setUploadFormat(undefined)}
+          onHide={() =>
+            setUploadFormat(current =>
+              current === uploadFormat ? undefined : current,
+            )
+          }
           show
           allowedExtensions={uploadFormat.extensions}
           type={uploadFormat.id}

@@ -275,6 +275,21 @@ def test_importer_parser_errors_return_upload_failure(
 
 
 @with_feature_flags(ENABLE_EXTENSIONS=True)
+def test_file_import_error_message_reaches_the_client(
+    client: FlaskClient,
+    full_api_access: None,
+    sample_importer: None,
+) -> None:
+    """Importers can explain why a file is unreadable."""
+    response = client.post(
+        "/api/v1/database/upload_metadata/",
+        data={"type": SAMPLE_FORMAT, "file": (BytesIO(b"not json"), "x.sample")},
+    )
+    assert response.status_code == 422
+    assert "Invalid sample file" in response.get_data(as_text=True)
+
+
+@with_feature_flags(ENABLE_EXTENSIONS=True)
 def test_rejects_ambiguous_source_ids(
     client: FlaskClient,
     full_api_access: None,

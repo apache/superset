@@ -60,7 +60,9 @@ class ExtensionDataReader(BaseDataReader):
             try:
                 yield
             except FileImportError as ex:
-                raise DatabaseUploadFailed(exception=ex) from ex
+                raise DatabaseUploadFailed(
+                    message=_("Parsing error: %(error)s", error=str(ex))
+                ) from ex
             except Exception as ex:  # pylint: disable=broad-except
                 logger.exception(
                     "Unexpected file importer error in extension %s",

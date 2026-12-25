@@ -1237,7 +1237,11 @@ function DatabaseList({
           key={uploadFormat.id}
           addDangerToast={addDangerToast}
           addSuccessToast={addSuccessToast}
-          onHide={() => setUploadFormat(undefined)}
+          onHide={() =>
+            setUploadFormat(current =>
+              current === uploadFormat ? undefined : current,
+            )
+          }
           show
           allowedExtensions={uploadFormat.extensions}
           type={uploadFormat.id}
