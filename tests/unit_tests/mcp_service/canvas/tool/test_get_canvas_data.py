@@ -26,7 +26,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from superset_core.canvas import StoredWidget
 
-from superset.canvas.data import PlacementData
+from superset.canvas.data import PlacementData, RuntimeFilter
+from superset.canvas.definition.registry import get_widget_types
 from superset.mcp_service.canvas.tool.canvas_draft_common import NOT_FOUND
 from superset.mcp_service.canvas.tool.canvas_ops_common import UNREAD_REASON
 from superset.mcp_service.canvas.tool.get_canvas_data import (
@@ -261,3 +262,36 @@ def test_a_draft_reads_only_the_canvas_it_belongs_to() -> None:
 
     assert result == {"error": NOT_FOUND}
     run.assert_not_called()
+
+
+def _scoped_canvas() -> dict[str, Any]:
+    widget_types = get_widget_types()
+    definition = _canvas()
+    definition["nodes"]["inner"]["schemaVersion"] = widget_types[
+        "echarts"
+    ].schema_version
+    definition["root"]["children"].append("region")
+    definition["nodes"]["region"] = {
+        "widgetType": "filter.select",
+        "schemaVersion": widget_types["filter.select"].schema_version,
+        "props": {"datasetId": 13, "column": "region"},
+    }
+    definition["interactions"] = {
+        "filters": {"region": {"mode": "custom", "targets": ["kpi"]}}
+    }
+    return definition
+
+
+def test_a_filter_matching_a_canvas_filter_reaches_only_its_scope() -> None:
+    region = RuntimeFilter(datasetId=13, column="region", values=["EU"])
+    result, run = _run(definition=_scoped_canvas(), runtime_filters=[region])
+
+    assert [w["placement_id"] for w in result["widgets"]] == ["inner", "kpi"]
+    assert [call.args[1] for call in run.call_args_list] == [[], [region]]
+
+
+def test_a_filter_matching_no_canvas_filter_reaches_every_widget() -> None:
+    other = RuntimeFilter(datasetId=13, column="country", values=["FR"])
+    _, run = _run(definition=_scoped_canvas(), runtime_filters=[other])
+
+    assert [call.args[1] for call in run.call_args_list] == [[other], [other]]

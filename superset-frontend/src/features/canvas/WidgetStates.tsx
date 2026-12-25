@@ -86,17 +86,25 @@ const Details = styled(Typography.Paragraph)`
   `}
 `;
 
-/** A query that failed, said plainly, with the raw message on request. */
+/**
+ * A query that failed, said plainly, with the raw message on request. A
+ * refused one says so up front: retrying can't change the viewer's access.
+ */
 export function WidgetError({
-  title = t("This widget's data couldn't be loaded."),
+  forbidden = false,
+  title = forbidden
+    ? t("You don't have access to this widget's data.")
+    : t("This widget's data couldn't be loaded."),
   message,
-  onRetry,
+  onRetry: retry,
 }: {
+  forbidden?: boolean;
   title?: string;
   message?: string;
   onRetry?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const onRetry = forbidden ? undefined : retry;
   return (
     <Fill data-test="canvas-widget-error" role="alert">
       <EmptyState size="small" image={null} title={title} description={null}>

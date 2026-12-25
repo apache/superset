@@ -48,6 +48,8 @@ export const CanvasVersionContext = createContext<string | undefined>(
 export interface WidgetRows extends PlacementData {
   loading: boolean;
   error?: string;
+  /** The server refused the query for the viewer's access. */
+  forbidden?: boolean;
   /** The binding's dataset as `<id>__table`, for opening it elsewhere. */
   datasource?: string;
   /** Runs the query again, as after a failure. */
@@ -181,7 +183,12 @@ export function useWidgetRows(
         if (!cancelled) {
           setState({
             key,
-            value: { rows: [], loading: false, error: message },
+            value: {
+              rows: [],
+              loading: false,
+              error: message,
+              forbidden: status === 403,
+            },
           });
           // The backend counts these too, but only the client knows which
           // placement was on screen. The message is deliberately not sent.

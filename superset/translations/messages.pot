@@ -18584,6 +18584,9 @@ msgstr ""
 msgid "This widget names no chart."
 msgstr ""
 
+msgid "This widget's chart doesn't exist, or you don't have access to it."
+msgstr ""
+
 msgid "This widget's data couldn't be loaded."
 msgstr ""
 
@@ -19954,6 +19957,9 @@ msgstr ""
 msgid "View in SQL Lab"
 msgstr ""
 
+msgid "View only"
+msgstr ""
+
 msgid "View query"
 msgstr ""
 
@@ -20740,6 +20746,9 @@ msgstr ""
 msgid "You can preview the list of dashboards in the chart settings dropdown."
 msgstr ""
 
+msgid "You can view this canvas but not edit it."
+msgstr ""
+
 msgid "You can't apply cross-filter on this data point."
 msgstr ""
 
@@ -20837,6 +20846,9 @@ msgid "You don't have access to this semantic layer."
 msgstr ""
 
 msgid "You don't have access to this semantic view."
+msgstr ""
+
+msgid "You don't have access to this widget's data."
 msgstr ""
 
 msgid "You don't have permission to access this resource."
