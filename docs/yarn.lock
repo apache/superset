@@ -8398,7 +8398,7 @@ es-set-tostringtag@^2.1.0:
     has-tostringtag "^1.0.2"
     hasown "^2.0.2"
 
-es-toolkit@^1.39.6, es-toolkit@^1.45.1:
+es-toolkit@^1.45.1:
   version "1.54.0"
   resolved "https://registry.yarnpkg.com/es-toolkit/-/es-toolkit-1.54.0.tgz#3fb54618ee821544711d431a62907b990cb917bd"
   integrity sha512-FJGi3boRWj37yPXkjLxSJnz0NZoDrBZbmWFz1EBu4bi57oeiOubUrucPwm4TEF4z5G4RIfD28utqMrXa/evTNQ==
@@ -13076,12 +13076,12 @@ react-redux@^9.2.0, react-redux@^9.3.0:
     "@types/use-sync-external-store" "^0.0.6"
     use-sync-external-store "^1.4.0"
 
-react-resize-detector@^12.3.0:
-  version "12.3.0"
-  resolved "https://registry.yarnpkg.com/react-resize-detector/-/react-resize-detector-12.3.0.tgz#f273586fccef9da5282909a160ce1ff44c7d5669"
-  integrity sha512-mIDOVrTHKGnKe6qEUWi8dFdfHM5CPyTOpqoHctdMQf89Ljm/0qqDIzkP3vTRZZJi9/raaMiRxDEOqO4you5x+A==
+react-resize-detector@^12.3.1:
+  version "12.3.1"
+  resolved "https://registry.yarnpkg.com/react-resize-detector/-/react-resize-detector-12.3.1.tgz#0eb49dc5f8757a11e0d9defaee11d0f92b1cb4dd"
+  integrity sha512-FeOO1D+6/UkMFGaHu1x592FzUhgyYgTfAnENJvf40SbMUOIfPRRQtq0XJROeTc/g9Wcjzr9svVslFL1nu19Vxg==
   dependencies:
-    es-toolkit "^1.39.6"
+    es-toolkit "^1.45.1"
 
 react-router-config@^5.1.1:
   version "5.1.1"
