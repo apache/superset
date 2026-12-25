@@ -21,6 +21,9 @@ Chart prompts for visualization guidance
 
 from superset_core.mcp.decorators import prompt
 
+from superset.mcp_service.chart.guidance import SELECTION_STEPS
+from superset.mcp_service.chart.registry import get_registry
+
 
 @prompt("create_chart_guided")
 async def create_chart_guided_prompt(
@@ -30,36 +33,10 @@ async def create_chart_guided_prompt(
     Guided chart creation with step-by-step workflow.
 
     Args:
-        chart_type (str): Preferred chart type (auto, line, bar, table, scatter, area)
+        chart_type (str): Preferred chart type: auto, line, bar, area, scatter, or
+            any chart_type returned by list_chart_types
         business_goal (str): Purpose (exploration, reporting, monitoring, presentation)
     """
-
-    chart_intelligence = {
-        "line": {
-            "description": "Time series trends",
-            "data_requirements": "Temporal column + continuous metrics",
-        },
-        "bar": {
-            "description": "Category comparison",
-            "data_requirements": "Categorical dimensions + aggregatable metrics",
-        },
-        "scatter": {
-            "description": "Correlation analysis",
-            "data_requirements": "Two continuous variables, optional grouping",
-        },
-        "table": {
-            "description": "Detailed data view",
-            "data_requirements": "Any combination of dimensions and metrics",
-        },
-        "area": {
-            "description": "Volume over time",
-            "data_requirements": "Temporal dimension + stackable metrics",
-        },
-        "auto": {
-            "description": "Recommend based on data",
-            "data_requirements": "Any - will analyze columns to determine best type",
-        },
-    }
 
     goal_context = {
         "exploration": "interactive discovery with filters and drill-downs",
@@ -68,15 +45,24 @@ async def create_chart_guided_prompt(
         "presentation": "compelling visual storytelling for stakeholders",
     }
 
-    selected_chart = chart_intelligence.get(chart_type, chart_intelligence["auto"])
     selected_goal = goal_context.get(business_goal, goal_context["exploration"])
     valid_kinds = ("line", "bar", "area", "scatter")
     kind = chart_type if chart_type in valid_kinds else "line"
+    plugin = get_registry().get("xy" if chart_type in valid_kinds else chart_type)
+    if plugin and plugin.guidance:
+        chart_guidance = (
+            f"Answers: {plugin.guidance.question}\n"
+            f"Data needs: {plugin.guidance.data}\n"
+            f"Avoid: {plugin.guidance.avoid}"
+        )
+    else:
+        chart_guidance = "Choose the type from the question and the data in Step 3."
+    selection_steps = "\n".join(f"- {step}" for step in SELECTION_STEPS)
 
     return f"""**Guided Chart Creation**
 
-Chart type: {chart_type} - {selected_chart["description"]}
-Data needs: {selected_chart["data_requirements"]}
+Chart type: {chart_type}
+{chart_guidance}
 Goal: {business_goal} - {selected_goal}
 
 ---
@@ -92,11 +78,11 @@ Call `list_datasets` to see available datasets.
 Call `get_dataset_info(dataset_id)` to see columns, types, and metrics.
 
 ### Step 3: Choose Chart Configuration
-Based on column types:
-- Temporal x-axis + numeric y -> line or area chart
-- Categorical x-axis + numeric y -> bar chart
-- Two numeric columns -> scatter plot
-- Any columns for detail -> table
+Call `list_chart_types` to see every available type, then:
+{selection_steps}
+
+Call `get_chart_type_schema(chart_type)` for the fields and examples of the
+type you chose.
 
 ### Step 4: Create the Chart
 Use `generate_explore_link` for interactive preview (preferred), or
@@ -134,7 +120,8 @@ Example table config:
 - If you get a column validation error, call `get_dataset_info` to check
   the exact column names available
 - If data is empty, check if filters are too restrictive
-- If the chart type doesn't suit the data, try a different kind
+- If the chart type doesn't suit the data, try one of the `alternatives` in its
+  guidance
 
 ## Available Aggregations
 SUM, COUNT, AVG, MIN, MAX, COUNT_DISTINCT, STDDEV_SAMP, VAR_SAMP, MEDIAN

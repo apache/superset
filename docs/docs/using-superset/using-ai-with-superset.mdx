@@ -79,8 +79,8 @@ To skip the preview and save immediately, include "and save it" in your prompt.
 :::
 
 :::info Deployment-specific chart types
-Use `get_chart_type_schema` before generating a chart to discover the types
-available on your Superset instance. Some deployments expose additional
+Use `list_chart_types` before generating a chart to discover the types available
+on your Superset instance and when to use each one. Some deployments expose additional
 feature-gated visualizations. For example, a deployment with an AG Grid pivot
 extension enabled can expose `interactive_pivot`, which supports interactive
 row groups, pivot columns, totals, and period-over-period comparisons. Pair
@@ -391,6 +391,7 @@ to see which columns are calculated.
 | `get_chart_data`        | Retrieve chart data (JSON, CSV, or Excel)                                                                                                         |
 | `get_chart_preview`     | Generate a chart preview (URL, ASCII, table, or Vega-Lite)                                                                                        |
 | `get_chart_sql`         | Get the rendered SQL query for a chart without executing it (requires SQL Lab access, like `execute_sql`)                                         |
+| `list_chart_types`      | List the chart types you can create, with the question each answers, the data it needs and when to avoid it                                       |
 | `get_chart_type_schema` | Get the configuration schema for a chart type                                                                                                     |
 | `duplicate_chart`       | Copy a saved chart with its settings and optional overrides; returns a preview unless `save_chart=True` (requires write access)                  |
 | `generate_chart`        | Create a new chart from a specification (defaults to preview mode — review before saving)                                                        |

@@ -28,6 +28,7 @@ from superset.mcp_service.chart.chart_utils import (
     _table_chart_what,
     map_table_config,
 )
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.plugin import BaseChartPlugin
 from superset.mcp_service.chart.schemas import ColumnRef, TableChartConfig
 from superset.mcp_service.chart.validation.dataset_validator import DatasetValidator
@@ -68,6 +69,31 @@ class TableChartPlugin(BaseChartPlugin):
     query_role_keys = BaseChartPlugin.query_role_keys | {"percent_metrics"}
     chart_type = "table"
     display_name = "Table"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=("lookup",),
+        question=("What are the exact values, or which individual records match?"),
+        data=(
+            "Any mix of `columns`. Use `query_mode` 'raw' for records and "
+            "'aggregate' for grouped metrics. Suits several metrics with different "
+            "units, or text that has to be read."
+        ),
+        method=(
+            "Nothing is encoded visually, so values are exact but patterns are "
+            "hard to see. In raw mode set `sort_by` together with `row_limit`, "
+            "because a limited result without an order is an arbitrary subset. "
+            "With metrics the rendered table ranks by the first metric, "
+            "descending, so put the ranking metric first."
+        ),
+        avoid=(
+            "The answer is a trend, a shape or a relative size; large results that "
+            "nobody will read row by row."
+        ),
+        alternatives={
+            "pivot_table": ("values are cross-tabulated by two or more dimensions"),
+            "xy": ("the pattern matters more than the exact values"),
+            "big_number": ("there is only one value"),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "table": "Table",
         "ag-grid-table": "Interactive Table",

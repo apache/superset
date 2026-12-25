@@ -27,6 +27,7 @@ from superset.mcp_service.chart.chart_utils import (
     _treemap_chart_what,
     map_treemap_config,
 )
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.plugin import BaseChartPlugin, capped_compile_row_limit
 from superset.mcp_service.chart.schemas import (
     ChartError,
@@ -45,6 +46,31 @@ class TreemapChartPlugin(BaseChartPlugin):
     chart_type = "treemap_v2"
     allows_empty_result = True
     display_name = "Treemap"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=("part_to_whole",),
+        question=("Which items dominate a total, among many items or nested groups?"),
+        data=(
+            "One or more `groupby` levels, broadest first, and one additive, "
+            "nonnegative `metric`. Works from about 10 to 200 leaves; raise "
+            "`row_limit` to keep more than the default of 100. The smallest ones "
+            "may lose their labels."
+        ),
+        method=(
+            "Tile area is proportional to the metric, and a parent is the sum of "
+            "its children. Areas of rectangles with different shapes are hard to "
+            "compare precisely, so the chart shows dominance rather than small "
+            "differences. `row_limit` drops the remaining leaves from the total."
+        ),
+        avoid=(
+            "Negative values; non-additive metrics; comparing similar values; "
+            "change over time."
+        ),
+        alternatives={
+            "xy": ("values have to be ranked precisely (kind='bar')"),
+            "pie": ("there are only a few categories"),
+            "sunburst": ("the depth of the hierarchy matters more than leaf size"),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "treemap_v2": "Treemap",
     }

@@ -1951,7 +1951,7 @@ def map_gauge_config(config: GaugeChartConfig) -> Dict[str, Any]:
     """Map gauge config to Superset form_data (viz_type ``gauge_chart``).
 
     Matches the frontend Gauge buildQuery contract: a single ``metric`` and an
-    optional ``groupby`` list (one dial per row). ``min_val``/``max_val`` fix
+    optional ``groupby`` list (one pointer per row). ``min_val``/``max_val`` fix
     the dial scale; both default to ``None`` (auto), mirroring the frontend
     defaults.
     """

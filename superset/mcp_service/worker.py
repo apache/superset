@@ -81,6 +81,7 @@ METADATA_ONLY_TOOLS = frozenset(
         "get_chart_info",
         "get_chart_performance",
         "get_chart_type_schema",
+        "list_chart_types",
         "get_dashboard_info",
         "get_database_info",
         "get_dataset_info",

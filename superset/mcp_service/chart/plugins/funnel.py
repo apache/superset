@@ -27,6 +27,7 @@ from superset.mcp_service.chart.chart_utils import (
     _summarize_filters,
     map_funnel_config,
 )
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.plugin import BaseChartPlugin
 from superset.mcp_service.chart.schemas import (
     ChartError,
@@ -43,6 +44,35 @@ class FunnelChartPlugin(BaseChartPlugin):
 
     chart_type = "funnel"
     display_name = "Funnel Chart"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=("flow",),
+        question=(
+            "How many remain at each step of an ordered process, and where is the "
+            "largest drop?"
+        ),
+        data=(
+            "A `dimension` holding about 3 to 8 ordered stages and one additive "
+            "`metric`, usually a count of entities. Each stage should be a subset "
+            "of the one before it."
+        ),
+        method=(
+            "Percentages divide each stage by the first returned row. Overall "
+            "conversion is the product of the step-to-step conversions. Stages are "
+            "always drawn from largest to smallest, not in process order. Keep "
+            "`sort_by_metric` true, or the row used as the base for percentages is "
+            "arbitrary. Counts taken from the same calendar period are not a "
+            "cohort: late entrants have not had time to convert."
+        ),
+        avoid=(
+            "Categories without an order; stages that can grow or be skipped; "
+            "branching paths."
+        ),
+        alternatives={
+            "sankey_v2": ("paths branch, merge or skip stages"),
+            "waterfall": ("both gains and losses change a running total"),
+            "xy": ("the categories have no sequence (kind='bar')"),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "funnel": "Funnel Chart",
     }

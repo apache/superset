@@ -27,6 +27,7 @@ from superset.mcp_service.chart.chart_utils import (
     _summarize_filters,
     map_pivot_table_config,
 )
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.plugin import BaseChartPlugin
 from superset.mcp_service.chart.schemas import ColumnRef, PivotTableChartConfig
 from superset.mcp_service.chart.validation.dataset_validator import DatasetValidator
@@ -38,6 +39,41 @@ class PivotTableChartPlugin(BaseChartPlugin):
 
     chart_type = "pivot_table"
     display_name = "Pivot Table"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=(
+            "lookup",
+            "comparison",
+        ),
+        question=(
+            "What are the exact values for each combination of two or more dimensions?"
+        ),
+        data=(
+            "`rows`, optional `columns` and one or more `metrics`. Keep the "
+            "`columns` dimension to about 12 values so that the table fits on "
+            "screen."
+        ),
+        method=(
+            "Totals use `aggregate_function`. With 'Metric', if every metric is a "
+            "sum, count, minimum or maximum, totals come from the returned cells, "
+            "without those beyond `row_limit`. Otherwise the database computes "
+            "each level for all metrics, which is correct for ratios, averages and "
+            "distinct counts. 'Sum' or 'Average' combine the displayed cells: a "
+            "sum of averages is meaningless, and an average of averages ignores "
+            "group sizes. The 'Sum as Fraction of' options give row, column or "
+            "total shares."
+        ),
+        avoid=(
+            "Finding a pattern in many cells; a high-cardinality `columns` "
+            "dimension; a single dimension."
+        ),
+        alternatives={
+            "heatmap_v2": ("the pattern across cells matters more than the values"),
+            "table": ("there is one dimension, or individual records are needed"),
+            "interactive_pivot": (
+                "readers regroup the data themselves and the type is available"
+            ),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "pivot_table_v2": "Pivot Table",
     }

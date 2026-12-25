@@ -1496,7 +1496,7 @@ class GaugeChartConfig(BaseChartConfig):
 
     Matches the frontend Gauge buildQuery contract: a single ``metric`` whose
     value the dial displays, plus an optional multi ``groupby`` — with no
-    groupby the chart is one dial; with a groupby it renders one dial per row
+    groupby the dial has one pointer; with a groupby it has one pointer per row
     (capped at the frontend's 10). ``min_val``/``max_val`` fix the dial scale
     (both default to auto).
     """
@@ -1513,15 +1513,15 @@ class GaugeChartConfig(BaseChartConfig):
     )
     groupby: List[ColumnRef] | None = Field(
         None,
-        description="Optional category columns; each row becomes one dial. "
+        description="Optional category columns; each row adds a pointer to the dial. "
         "Omit for a single-value gauge.",
     )
     sort_by_metric: bool = Field(
         True,
-        description="Order the dials by the metric descending, so a row_limit "
-        "keeps the top-N dials deterministically rather than an arbitrary set",
+        description="Order the pointers by the metric descending, so a row_limit "
+        "keeps the top-N pointers deterministically rather than an arbitrary set",
     )
-    row_limit: int = Field(10, description="Max dials", ge=1, le=10)
+    row_limit: int = Field(10, description="Max pointers", ge=1, le=10)
     min_val: float | None = Field(
         None, description="Minimum value of the dial scale (default: auto)"
     )
@@ -2937,7 +2937,7 @@ class BubbleChartConfig(BaseChartConfig):
     )
     size: ColumnRef = Field(
         ...,
-        description="Metric for the bubble's area",
+        description="Metric for the bubble's size (diameter)",
     )
     series: ColumnRef | None = Field(
         None,
