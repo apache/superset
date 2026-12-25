@@ -8080,6 +8080,10 @@ msgstr ""
 msgid "Failed to fetch API keys"
 msgstr ""
 
+#, python-format
+msgid "Failed to fetch user info: %s"
+msgstr ""
+
 msgid "Failed to generate chart edit URL"
 msgstr ""
 
