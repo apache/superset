@@ -24,7 +24,7 @@ Nullable with no backfill: an untagged annotation matches every filter, which
 keeps existing annotations showing everywhere.
 
 Revision ID: 5e8c1f3a9b27
-Revises: 5a779852c303
+Revises: 2b6281b2a760
 Create Date: 2026-12-02 12:00:00.000000
 
 """
@@ -35,7 +35,7 @@ from sqlalchemy.types import JSON
 from superset.migrations.shared.utils import add_columns, drop_columns
 
 revision = "5e8c1f3a9b27"
-down_revision = "5a779852c303"
+down_revision = "2b6281b2a760"
 
 TABLE = "annotation"
 COLUMN = "dimensions"
