@@ -16,34 +16,38 @@
 # specific language governing permissions and limitations
 # under the License.
 """
-Keep SIP (Superset Improvement Proposal) issues in step with the dev@ list.
+Keep SIP (Superset Improvement Proposal) discussions in step with the dev@ list.
 
-Run daily by ``.github/workflows/sip-steward.yml``. Each run:
+Since SIP-248, SIPs are GitHub Discussions, and their stage is the discussion
+category in the "SIPs" section (Stage 01: Draft SIPs through Stage 06:
+Completed, plus Stage 0X: Discarded). Run by
+``.github/workflows/sip-steward.yml``, each run:
 
-1. Numbers open issues titled ``[SIP] ...`` with the next free SIP number,
-   and adds the ``sip`` label to any open SIP-titled issue missing it.
+1. Adds the ``sip`` label to any open SIP-titled discussion missing it, and
+   numbers ``[SIP] ...`` drafts that a committer accepted by moving them to
+   Stage 02 with the next free SIP number (counting SIP issues too). Drafts
+   still in Stage 01 are listed for committers.
 2. Reads ``[DISCUSS]``, ``[VOTE]`` and ``[RESULT][VOTE]`` threads from the
-   dev@ archive (lists.apache.org), matches each one to its SIP issue, and
-   moves the issue forward through the stage labels ``sip:in-discussion``,
-   ``sip:voting`` and ``sip:approved``. Stages only ever move forward. An
-   approved SIP is closed with a congratulatory comment.
-3. Labels approved SIPs that a pull request references with
-   ``sip:in-development``.
+   dev@ archive (lists.apache.org), matches each one to its SIP discussion,
+   and moves the discussion forward to Stage 03 (In [DISCUSS]), Stage 04
+   (In [VOTE]) or Stage 05 (Approved and In-Progress). Stages only ever move
+   forward, and each move posts a stock comment.
+3. Closes open discussions that a human moved to Stage 06 (as resolved) or
+   Stage 0X (as outdated).
 4. Writes a report of everything it did (or would do, in dry-run mode) and of
    everything that needs a human: duplicate numbers, threads it could not
-   match confidently, failed votes, and project board moves (the workflow
-   token cannot edit the org-level project board, so cards are moved by
-   hand using the stage labels).
+   match confidently, failed votes, SIPs outside the stage categories, and
+   SIP issues still waiting to be converted to discussions.
 
-Matching a thread to an issue is deterministic where possible: a link to the
-issue in the email, or the SIP number in the subject together with a similar
-title. Only threads with a single weak signal go to a language model (Apache
-LLMAO), whose answer is used only when it is confident and the evidence it
-quotes appears verbatim in the email. Anything uncertain is reported, never
-acted on.
+Matching a thread to a SIP is deterministic where possible: a link to the
+discussion (or the issue it was converted from) in the email, or the SIP
+number in the subject together with a similar title. Only threads with a
+single weak signal go to a language model (Apache LLMAO), whose answer is used
+only when it is confident and the evidence it quotes appears verbatim in the
+email. Anything uncertain is reported, never acted on.
 
 Environment:
-  GITHUB_TOKEN        token with issues:write (read-only is enough in dry-run)
+  GITHUB_TOKEN        token with discussions:write (read-only is enough in dry-run)
   GITHUB_REPOSITORY   owner/repo (default apache/superset)
   SIP_STEWARD_LIVE    "true" to make changes; anything else is a dry run
   LLMAO_KEY           Apache LLMAO key; without it, ambiguous cases are skipped
@@ -71,7 +75,6 @@ LIST_NAME = "dev"
 LIST_DOMAIN = "superset.apache.org"
 LLMAO_URL = "https://llm.apache.org"
 DEFAULT_MODEL = "gemma4-26b"
-BOARD_URL = "https://github.com/orgs/apache/projects/170"
 SIP0_URL = "https://github.com/apache/superset/issues/5602"
 COMMENTS_PATH = (
     Path(__file__).resolve().parents[1] / ".github" / "sip-steward" / ("comments.md")
@@ -90,31 +93,37 @@ CANDIDATE_SIMILARITY = 0.3
 SIP_LABEL = "sip"
 MAX_NUMBER_GAP = 1000
 STAGES = ["in-discussion", "voting", "approved"]
-STAGE_LABELS = {stage: f"sip:{stage}" for stage in STAGES}
-DEV_LABEL = "sip:in-development"
-LABEL_COLORS = {
-    "sip:in-discussion": ("fbca04", "SIP has a [DISCUSS] thread on dev@"),
-    "sip:voting": ("d93f0b", "SIP has a [VOTE] thread on dev@"),
-    "sip:approved": ("0e8a16", "SIP vote passed on dev@"),
-    "sip:in-development": ("1d76db", "Approved SIP with pull requests in flight"),
+#: Discussion category slugs of the SIPs section, by stage.
+DRAFT_CATEGORY = "stage-01-draft-sips"
+NUMBERED_CATEGORY = "stage-02-accepted-numbered-pre-discussion"
+STAGE_CATEGORIES = {
+    "in-discussion": "stage-03-in-discuss",
+    "voting": "stage-04-in-vote",
+    "approved": "stage-05-approved-and-in-progress",
 }
-BOARD_COLUMNS = {
-    "numbered": "Pre-discussion",
-    "in-discussion": "[DISCUSS] Thread opened",
-    "voting": "[VOTE] Thread opened",
-    "approved": "[RESULT][VOTE] Approved",
-    "in-development": "In Development",
+COMPLETED_CATEGORY = "stage-06-completed"
+DISCARDED_CATEGORY = "stage-0x-discarded"
+#: Open discussions in these categories are closed with this reason.
+CLOSE_REASONS = {COMPLETED_CATEGORY: "RESOLVED", DISCARDED_CATEGORY: "OUTDATED"}
+SIP_CATEGORIES = {
+    DRAFT_CATEGORY,
+    NUMBERED_CATEGORY,
+    *STAGE_CATEGORIES.values(),
+    *CLOSE_REASONS,
 }
+BOT_LOGINS = {"github-actions", "github-actions[bot]"}
 COMMENT_MARKER = "<!-- sip-steward:stage={stage} -->"
 
 TITLE_RE = re.compile(
-    r"^\s*\[\s*SIP(?:[-\s]*(?P<num>\d+)(?P<suffix>v\d+)?|[-\s]*[X#?]+)?\s*\]\s*",
+    r"^\s*\[\s*SIP(?:[-\s]*(?P<num>\d+)(?P<suffix>v\d+|[a-z])?|[-\s]*[X#?]+)?\s*\]\s*",
     re.IGNORECASE,
 )
-SUBJECT_SIP_RE = re.compile(r"\bSIP[-\s]?(\d+)(v\d+)?\b", re.IGNORECASE)
+SUBJECT_SIP_RE = re.compile(r"\bSIP[-\s]?(\d+)(v\d+|[a-z])?\b", re.IGNORECASE)
 REPLY_RE = re.compile(r"^\s*(re|aw|fwd?|sv)\s*:", re.IGNORECASE)
+#: Converted issues keep their number, so an old issue link still names the SIP.
 ISSUE_URL_RE = re.compile(
-    r"github\.com/apache/(?:incubator-)?superset/issues/(\d+)", re.IGNORECASE
+    r"github\.com/apache/(?:incubator-)?superset/(?:issues|discussions)/(\d+)",
+    re.IGNORECASE,
 )
 THREAD_URL_RE = re.compile(
     r"lists\.apache\.org/thread(?:\.html)?/([a-z0-9]{20,})", re.IGNORECASE
@@ -140,18 +149,33 @@ STOPWORDS = {
 
 
 @dataclass
-class Issue:
+class Discussion:
+    id: str  # GraphQL node id
     number: int
     title: str
-    state: str
+    closed: bool
+    category: str  # category slug
     labels: set[str]
     body: str
     created_at: str
-    html_url: str
+    url: str
 
     @property
     def is_open(self) -> bool:
-        return self.state.lower() == "open"
+        return not self.closed
+
+
+@dataclass
+class LegacyIssue:
+    """A SIP still filed as an issue (not yet converted to a discussion)."""
+
+    number: int
+    title: str
+    closed: bool
+
+    @property
+    def is_open(self) -> bool:
+        return not self.closed
 
 
 @dataclass
@@ -177,7 +201,6 @@ class Match:
 class Report:
     live: bool
     actions: list[str] = field(default_factory=list)
-    board_moves: list[str] = field(default_factory=list)
     attention: list[str] = field(default_factory=list)
     matched: list[str] = field(default_factory=list)
 
@@ -187,7 +210,6 @@ class Report:
         out = [f"# SIP steward report: {mode}", ""]
         for heading, items in (
             (verb, self.actions),
-            ("Project board moves to make by hand", self.board_moves),
             ("Needs a human", self.attention),
             ("Thread matches", self.matched),
         ):
@@ -203,7 +225,7 @@ class Report:
 
 
 def parse_title(title: str) -> tuple[bool, Optional[str]]:
-    """Return (is_sip_title, number key such as "180" or "116v2", or None)."""
+    """Return (is_sip_title, number key such as "180", "116v2" or "99c", or None)."""
     match = TITLE_RE.match(title)
     if not match:
         return False, None
@@ -244,9 +266,11 @@ def max_sip_number(titles: Iterable[str]) -> int:
     return numbers[-1] if numbers else 0
 
 
-def duplicate_numbers(issues: Iterable[Issue]) -> dict[str, list[int]]:
-    """Number keys used by more than one issue, where at least one is open."""
-    by_key: dict[str, list[Issue]] = {}
+def duplicate_numbers(
+    issues: Iterable[Discussion | LegacyIssue],
+) -> dict[str, list[int]]:
+    """Number keys used by more than one SIP, where at least one is open."""
+    by_key: dict[str, list[Discussion | LegacyIssue]] = {}
     for issue in issues:
         _, key = parse_title(issue.title)
         if key:
@@ -325,12 +349,16 @@ def result_regex(body: str) -> Optional[str]:
     return None
 
 
-def current_stage(labels: set[str]) -> int:
-    """Index of the furthest stage label on an issue, or -1."""
-    return max(
-        (i for i, stage in enumerate(STAGES) if STAGE_LABELS[stage] in labels),
-        default=-1,
-    )
+def current_stage(category: str) -> int:
+    """Index in ``STAGES`` of a discussion's category.
+
+    -1 before Stage 03 (or outside the SIPs section); past the last index for
+    completed and discarded SIPs, which the steward never moves.
+    """
+    for i, stage in enumerate(STAGES):
+        if STAGE_CATEGORIES[stage] == category:
+            return i
+    return len(STAGES) if category in CLOSE_REASONS else -1
 
 
 def parse_comments(text: str) -> dict[str, str]:
@@ -352,12 +380,41 @@ def render_comment(template: str, values: dict[str, Optional[str]]) -> str:
     )
 
 
+def legacy_link_match(
+    email: Email, issues: dict[int, Discussion], legacy: Iterable[LegacyIssue]
+) -> Optional[Match]:
+    """An unmatched result if the email is about a SIP that is still an issue.
+
+    Mid-migration, a thread that links or names (by number and title) an
+    unconverted SIP issue may be about that issue rather than a discussion it
+    also links, so it isn't matched.
+    """
+    _, _, key, core = classify_subject(email.subject)
+    links = {int(n) for n in ISSUE_URL_RE.findall(email.body)}
+    named = {
+        i.number
+        for i in legacy
+        if key
+        and parse_title(i.title)[1] == key
+        and similarity(core, strip_title(i.title)) >= STRONG_SIMILARITY
+    }
+    legacy_hit = sorted(((links & {i.number for i in legacy}) | named) - set(issues))
+    if not legacy_hit:
+        return None
+    refs = ", ".join(f"#{n}" for n in legacy_hit)
+    return Match(
+        None,
+        f"about SIP issue {refs}, not yet a discussion",
+        sorted((links & set(issues)) | set(legacy_hit)),
+    )
+
+
 def match_email(
     email: Email,
-    issues: dict[int, Issue],
-    ask_model: Optional[Callable[[Email, list[Issue]], Optional[int]]],
+    issues: dict[int, Discussion],
+    ask_model: Optional[Callable[[Email, list[Discussion]], Optional[int]]],
 ) -> Match:
-    """Find the SIP issue a DISCUSS/VOTE/RESULT email is about."""
+    """Find the SIP discussion a DISCUSS/VOTE/RESULT email is about."""
     _, _, key, core = classify_subject(email.subject)
     linked = sorted({int(n) for n in ISSUE_URL_RE.findall(email.body)} & set(issues))
     by_number = [n for n, i in issues.items() if key and parse_title(i.title)[1] == key]
@@ -437,49 +494,66 @@ def _http(
     raise RuntimeError("unreachable")
 
 
+DISCUSSION_FIELDS = """
+id number title closed body createdAt url
+category { slug }
+labels(first: 20) { nodes { name } }
+"""
+PAGE_INFO = "pageInfo { hasNextPage endCursor }"
+
+
 class GitHub:
+    """A small GraphQL client; the steward only reads and writes discussions."""
+
     def __init__(self, token: str, repo: str) -> None:
         self.repo = repo
         self.headers = {
             "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
+            "Content-Type": "application/json",
             "User-Agent": "superset-sip-steward",
         }
         if token:
             self.headers["Authorization"] = f"Bearer {token}"
 
-    def call(
-        self, method: str, path: str, data: Optional[dict[str, Any]] = None
-    ) -> Any:
-        url = path if path.startswith("http") else f"{GITHUB_API}{path}"
-        return _http(
-            method, url, {**self.headers, "Content-Type": "application/json"}, data
-        )[0]
-
-    def paginate(self, path: str) -> list[Any]:
-        url: Optional[str] = f"{GITHUB_API}{path}"
-        out: list[Any] = []
-        while url:
-            body, headers = _http("GET", url, self.headers)
-            out.extend(body["items"] if isinstance(body, dict) else body)
-            nxt = re.search(r'<([^>]+)>;\s*rel="next"', headers.get("Link", ""))
-            url = nxt.group(1) if nxt else None
-        return out
-
-    def search_issues(self, query: str) -> list[dict[str, Any]]:
-        q = urllib.parse.quote(f"repo:{self.repo} is:issue {query}")
-        return self.paginate(f"/search/issues?q={q}&per_page=100")
+    def graphql(self, query: str, variables: Optional[dict[str, Any]] = None) -> Any:
+        body, _ = _http(
+            "POST",
+            f"{GITHUB_API}/graphql",
+            self.headers,
+            {"query": query, "variables": variables or {}},
+        )
+        if not isinstance(body, dict) or body.get("errors"):
+            raise RuntimeError(f"GraphQL error: {(body or {}).get('errors')}")
+        return body["data"]
 
 
-def to_issue(raw: dict[str, Any]) -> Issue:
-    return Issue(
+def paginate(
+    gh: GitHub, query: str, variables: dict[str, Any], path: list[str]
+) -> list[Any]:
+    """Follow ``after`` cursors on the connection found at ``path``."""
+    out: list[Any] = []
+    after: Optional[str] = None
+    while True:
+        data = gh.graphql(query, {**variables, "after": after})
+        for key in path:
+            data = data[key]
+        out.extend(node for node in data["nodes"] if node)
+        if not data["pageInfo"]["hasNextPage"]:
+            return out
+        after = data["pageInfo"]["endCursor"]
+
+
+def to_discussion(raw: dict[str, Any]) -> Discussion:
+    return Discussion(
+        id=raw["id"],
         number=raw["number"],
         title=raw["title"],
-        state=raw["state"],
-        labels={label["name"] for label in raw.get("labels", [])},
+        closed=bool(raw["closed"]),
+        category=(raw.get("category") or {}).get("slug", ""),
+        labels={label["name"] for label in (raw.get("labels") or {}).get("nodes", [])},
         body=raw.get("body") or "",
-        created_at=raw["created_at"],
-        html_url=raw["html_url"],
+        created_at=raw["createdAt"],
+        url=raw["url"],
     )
 
 
@@ -547,20 +621,21 @@ class Model:
             print(f"::warning::LLMAO request failed: {ex}", file=sys.stderr)
             return None
 
-    def pick_issue(self, email: Email, candidates: list[Issue]) -> Optional[int]:
+    def pick_issue(self, email: Email, candidates: list[Discussion]) -> Optional[int]:
         listing = "\n\n".join(
-            f"Issue #{i.number}: {i.title}\n{i.body[:600]}" for i in candidates
+            f"SIP #{i.number}: {i.title}\n{i.body[:600]}" for i in candidates
         )
         answer = self.ask(
-            "You match Apache Superset mailing list threads to the GitHub issue "
-            "of the Superset Improvement Proposal (SIP) they discuss. SIP numbers "
-            "were sometimes reused or changed, so judge by the proposal's "
-            "content, not the number alone. Answer with JSON only: "
+            "You match Apache Superset mailing list threads to the GitHub "
+            "discussion of the Superset Improvement Proposal (SIP) they "
+            "discuss. SIP numbers were sometimes reused or changed, so judge "
+            "by the proposal's content, not the number alone. Answer with "
+            "JSON only: "
             '{"issue": <number or null>, "confidence": "high"|"medium"|"low", '
             '"evidence": "<an exact quote from the EMAIL BODY that identifies the '
-            'proposal>"}. Use null unless one issue is clearly the same proposal.',
+            'proposal>"}. Use null unless one SIP is clearly the same proposal.',
             f"EMAIL SUBJECT: {email.subject}\n\nEMAIL BODY:\n{email.body[:3000]}"
-            f"\n\nCANDIDATE ISSUES:\n{listing}",
+            f"\n\nCANDIDATE SIPS:\n{listing}",
         )
         if not answer or answer.get("confidence") != "high":
             return None
@@ -587,6 +662,76 @@ class Model:
 # --------------------------------------------------------------------------
 
 
+SETUP_QUERY = """
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    label(name: "sip") { id }
+    discussionCategories(first: 50) { nodes { id slug } }
+  }
+}
+"""
+CATEGORY_QUERY = f"""
+query($owner: String!, $name: String!, $category: ID!, $after: String) {{
+  repository(owner: $owner, name: $name) {{
+    discussions(first: 100, after: $after, categoryId: $category) {{
+      {PAGE_INFO} nodes {{ {DISCUSSION_FIELDS} }}
+    }}
+  }}
+}}
+"""
+SEARCH_QUERY = f"""
+query($q: String!, $type: SearchType!, $after: String) {{
+  search(query: $q, type: $type, first: 100, after: $after) {{
+    {PAGE_INFO}
+    nodes {{
+      ... on Discussion {{ {DISCUSSION_FIELDS} }}
+      ... on Issue {{
+        number title url closed labels(first: 20) {{ nodes {{ name }} }}
+      }}
+    }}
+  }}
+}}
+"""
+COMMENTS_QUERY = f"""
+query($owner: String!, $name: String!, $number: Int!, $after: String) {{
+  repository(owner: $owner, name: $name) {{
+    discussion(number: $number) {{
+      comments(first: 100, after: $after) {{
+        {PAGE_INFO} nodes {{ body author {{ login }} }}
+      }}
+    }}
+  }}
+}}
+"""
+REFRESH_QUERY = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    discussion(number: $number) { closed category { slug } title }
+  }
+}
+"""
+UPDATE_MUTATION = """
+mutation($input: UpdateDiscussionInput!) {
+  updateDiscussion(input: $input) { discussion { id } }
+}
+"""
+COMMENT_MUTATION = """
+mutation($input: AddDiscussionCommentInput!) {
+  addDiscussionComment(input: $input) { comment { id } }
+}
+"""
+LABEL_MUTATION = """
+mutation($input: AddLabelsToLabelableInput!) {
+  addLabelsToLabelable(input: $input) { clientMutationId }
+}
+"""
+CLOSE_MUTATION = """
+mutation($input: CloseDiscussionInput!) {
+  closeDiscussion(input: $input) { discussion { id } }
+}
+"""
+
+
 class Steward:
     def __init__(
         self, gh: GitHub, model: Optional[Model], live: bool, comments: dict[str, str]
@@ -599,130 +744,267 @@ class Steward:
         self.now = time.time()
         # VOTE thread ids that some RESULT email reported as failed.
         self.failed_votes: set[str] = set()
+        # Filled in by setup(): category slug -> node id, and the sip label id.
+        self.category_ids: dict[str, str] = {}
+        self.sip_label_id: Optional[str] = None
+        # SIPs still filed as issues; filled in by issue_titles().
+        self.legacy_issues: list[LegacyIssue] = []
 
-    # -- GitHub writes, all gated on live mode ------------------------------
+    # -- GitHub access ------------------------------------------------------
 
-    def _write(
-        self, method: str, path: str, data: Optional[dict[str, Any]] = None
-    ) -> None:
+    def _repo_vars(self) -> dict[str, Any]:
+        owner, name = self.gh.repo.split("/", 1)
+        return {"owner": owner, "name": name}
+
+    def _write(self, mutation: str, data: dict[str, Any]) -> None:
+        """Run a mutation, only in live mode."""
         if self.live:
-            self.gh.call(method, f"/repos/{self.gh.repo}{path}", data)
+            self.gh.graphql(mutation, {"input": data})
 
-    def ensure_labels(self) -> None:
-        existing = {
-            label["name"]
-            for label in self.gh.paginate(f"/repos/{self.gh.repo}/labels?per_page=100")
+    def setup(self) -> None:
+        data = self.gh.graphql(SETUP_QUERY, self._repo_vars())["repository"]
+        self.category_ids = {
+            node["slug"]: node["id"] for node in data["discussionCategories"]["nodes"]
         }
-        for name, (color, description) in LABEL_COLORS.items():
-            if name not in existing:
-                self.report.actions.append(f"create label `{name}`")
-                self._write(
-                    "POST", "/labels",
-                    {"name": name, "color": color, "description": description},
-                )  # fmt: skip
+        self.sip_label_id = (data.get("label") or {}).get("id")
+        if missing := sorted(SIP_CATEGORIES - set(self.category_ids)):
+            raise RuntimeError(f"missing SIP discussion categories: {missing}")
+        if not self.sip_label_id:
+            self.report.attention.append(
+                f"the `{SIP_LABEL}` label doesn't exist, so none was added"
+            )
 
-    def has_marker(self, issue: Issue, stage: str) -> bool:
+    def search(self, query: str, kind: str) -> list[dict[str, Any]]:
+        return paginate(
+            self.gh,
+            SEARCH_QUERY,
+            {"q": f"repo:{self.gh.repo} {query}", "type": kind},
+            ["search"],
+        )
+
+    def has_marker(self, sip: Discussion, stage: str) -> bool:
         marker = COMMENT_MARKER.format(stage=stage)
-        comments = self.gh.paginate(
-            f"/repos/{self.gh.repo}/issues/{issue.number}/comments?per_page=100"
+        comments = paginate(
+            self.gh,
+            COMMENTS_QUERY,
+            {**self._repo_vars(), "number": sip.number},
+            ["repository", "discussion", "comments"],
         )
         return any(
             marker in (c.get("body") or "")
-            and (c.get("user") or {}).get("login") == "github-actions[bot]"
+            and (c.get("author") or {}).get("login") in BOT_LOGINS
             for c in comments
         )
 
-    def closed_before(self, issue: Issue) -> bool:
-        """Whether the steward already closed this issue as approved once.
-
-        Covers both orders of a close and its comment: the marker comment, or
-        a close event by the workflow's bot, means a later reopen is deliberate.
-        """
-        if self.has_marker(issue, "approved"):
-            return True
-        events = self.gh.paginate(
-            f"/repos/{self.gh.repo}/issues/{issue.number}/events?per_page=100"
-        )
-        return any(
-            e.get("event") == "closed"
-            and (e.get("actor") or {}).get("login") == "github-actions[bot]"
-            for e in events
-        )
-
     def comment(
-        self, issue: Issue, stage: str, values: dict[str, Optional[str]]
+        self, sip: Discussion, stage: str, values: dict[str, Optional[str]]
     ) -> None:
         template = self.comments.get(stage)
-        if not template or self.has_marker(issue, stage):
+        if not template or self.has_marker(sip, stage):
             return
         body = (
             render_comment(template, values)
             + "\n\n"
             + COMMENT_MARKER.format(stage=stage)
         )
-        self.report.actions.append(f"#{issue.number}: post the `{stage}` comment")
-        self._write("POST", f"/issues/{issue.number}/comments", {"body": body})
+        self.report.actions.append(f"#{sip.number}: post the `{stage}` comment")
+        self._write(COMMENT_MUTATION, {"discussionId": sip.id, "body": body})
+
+    def move_to(self, sip: Discussion, category: str) -> None:
+        """Move a discussion to another category."""
+        self._write(
+            UPDATE_MUTATION,
+            {"discussionId": sip.id, "categoryId": self.category_ids[category]},
+        )
+        sip.category = category
 
     # -- Steps --------------------------------------------------------------
 
-    def collect_issues(self) -> dict[int, Issue]:
-        found: dict[int, Issue] = {}
+    def collect_sips(self) -> dict[int, Discussion]:
+        """Every SIP-titled discussion: the stage categories, plus any strays."""
+        found: dict[int, Discussion] = {}
+        for slug in sorted(SIP_CATEGORIES):
+            for raw in paginate(
+                self.gh,
+                CATEGORY_QUERY,
+                {**self._repo_vars(), "category": self.category_ids[slug]},
+                ["repository", "discussions"],
+            ):
+                found[raw["number"]] = to_discussion(raw)
         for query in (f"label:{SIP_LABEL}", "in:title SIP"):
-            for raw in self.gh.search_issues(query):
-                if "pull_request" not in raw:
-                    found[raw["number"]] = to_issue(raw)
-        return {n: i for n, i in found.items() if parse_title(i.title)[0]}
+            for raw in self.search(query, "DISCUSSION"):
+                if "id" in raw:
+                    found.setdefault(raw["number"], to_discussion(raw))
+        for sip in found.values():
+            if sip.category in SIP_CATEGORIES and not parse_title(sip.title)[0]:
+                if sip.is_open:
+                    self.report.attention.append(
+                        f"#{sip.number} is in a SIP category but isn't titled "
+                        f"`[SIP] ...` or `[SIP-N] ...`: {sip.title}"
+                    )
+        return {n: d for n, d in found.items() if parse_title(d.title)[0]}
 
-    def number_and_label(self, issues: dict[int, Issue]) -> None:
-        next_number = max_sip_number(i.title for i in issues.values()) + 1
-        for issue in sorted(issues.values(), key=lambda i: i.created_at):
-            if not issue.is_open:
+    def issue_titles(self) -> Optional[list[str]]:
+        """Titles of SIP issues, open or closed, so their numbers stay taken.
+
+        None if the search fails, in which case nothing gets numbered.
+        """
+        try:
+            raws = self.search("is:issue in:title SIP", "ISSUE")
+        except (RuntimeError, urllib.error.URLError) as ex:
+            self.report.attention.append(
+                f"couldn't list SIP issues ({ex}), so no SIP was numbered"
+            )
+            return None
+        # Label only, as in report_strays(): SIP-titled issues without it are
+        # work items for an approved SIP, not proposals.
+        self.legacy_issues = [
+            LegacyIssue(int(raw["number"]), raw["title"], bool(raw.get("closed")))
+            for raw in raws
+            if parse_title(raw.get("title", ""))[0]
+            and SIP_LABEL
+            in {label["name"] for label in (raw.get("labels") or {}).get("nodes", [])}
+        ]
+        return [raw.get("title", "") for raw in raws]
+
+    def number_and_label(
+        self,
+        sips: dict[int, Discussion],
+        reserved_titles: Optional[Iterable[str]] = (),
+    ) -> None:
+        """Label SIPs, and number the ones a committer accepted into Stage 02.
+
+        ``reserved_titles`` are other titles whose SIP numbers are taken (SIP
+        issues); None means they couldn't be read, so nothing is numbered.
+        """
+        titles = [d.title for d in sips.values()] + list(reserved_titles or [])
+        next_number = max_sip_number(titles) + 1
+        stopped = False
+        for sip in sorted(sips.values(), key=lambda d: d.created_at):
+            if not sip.is_open:
                 continue
-            if SIP_LABEL not in issue.labels:
-                self.report.actions.append(f"#{issue.number}: add the `sip` label")
-                self._write(
-                    "POST", f"/issues/{issue.number}/labels", {"labels": [SIP_LABEL]}
+            if sip.category not in SIP_CATEGORIES:
+                self.report.attention.append(
+                    f"#{sip.number} is titled as a SIP but sits in the "
+                    f"`{sip.category}` category; move it to a stage category "
+                    f"(Stage 01 for a new proposal): {sip.title}"
                 )
-                issue.labels.add(SIP_LABEL)
-            _, key = parse_title(issue.title)
-            if key or is_placeholder_title(issue.title):
                 continue
-            title = numbered_title(issue.title, next_number)
-            self.report.actions.append(f"#{issue.number}: retitle to `{title}`")
-            self.report.board_moves.append(
-                f"#{issue.number} (SIP-{next_number}): add to the board in "
-                f"**{BOARD_COLUMNS['numbered']}** if it isn't there yet"
-            )
-            self._write("PATCH", f"/issues/{issue.number}", {"title": title})
-            self.comment(
-                issue,
-                "numbered",
-                {
-                    "number": str(next_number),
-                    "title": strip_title(issue.title),
-                    "issue_url": issue.html_url,
-                    "board_url": BOARD_URL,
-                },
-            )
-            issue.title = title
-            next_number += 1
+            if SIP_LABEL not in sip.labels and self.sip_label_id:
+                self.report.actions.append(f"#{sip.number}: add the `sip` label")
+                self._write(
+                    LABEL_MUTATION,
+                    {"labelableId": sip.id, "labelIds": [self.sip_label_id]},
+                )
+                sip.labels.add(SIP_LABEL)
+            _, key = parse_title(sip.title)
+            if key or is_placeholder_title(sip.title):
+                continue
+            if sip.category == DRAFT_CATEGORY:
+                # Committers decide whether a draft needs the SIP process, and
+                # accept it by moving it to Stage 02; then it gets a number.
+                self.report.attention.append(
+                    f"#{sip.number} is a draft waiting for a committer to accept "
+                    f"it (move it to Stage 02) or point it elsewhere: {sip.title}"
+                )
+                continue
+            if sip.category != NUMBERED_CATEGORY:
+                self.report.attention.append(
+                    f"#{sip.number} has no SIP number but is already past "
+                    f"Stage 02; number it by hand: {sip.title}"
+                )
+                continue
+            # Unknown SIP issue numbers (None) are reported in issue_titles();
+            # after a mid-run retitle the numbers may be stale, so stop.
+            if reserved_titles is None or stopped:
+                continue
+            numbered = self._number(sip, next_number)
+            stopped = numbered is None
+            next_number += bool(numbered)
 
-        for key, numbers in sorted(duplicate_numbers(issues.values()).items()):
+        self._report_duplicates(sips)
+
+    def _report_duplicates(self, sips: dict[int, Discussion]) -> None:
+        """SIP numbers used more than once, across discussions and SIP issues."""
+        everything: list[Discussion | LegacyIssue] = [
+            *sips.values(),
+            *self.legacy_issues,
+        ]
+        for key, numbers in sorted(duplicate_numbers(everything).items()):
             refs = ", ".join(f"#{n}" for n in numbers)
             self.report.attention.append(
-                f"SIP-{key} is used by more than one issue: {refs}"
+                f"SIP-{key} is used by more than one SIP: {refs}"
             )
 
-    def report_unlabeled_templates(self, issues: dict[int, Issue]) -> None:
-        query = (
+    def _number(self, sip: Discussion, number: int) -> Optional[bool]:
+        """Give an accepted Stage 02 draft its number, if it's still one.
+
+        True if numbered, False if skipped, None if its title changed during
+        the run (possibly numbered by hand), so no more SIPs should be
+        numbered on stale numbers.
+        """
+        # A committer may have sent it back, closed or retitled it since.
+        closed, category, current_title = self.refresh(sip)
+        if current_title != sip.title:
+            self.report.attention.append(
+                f"#{sip.number} was retitled during the run; numbering stopped "
+                "until the next run"
+            )
+            return None
+        if closed or category != NUMBERED_CATEGORY:
+            self.report.attention.append(
+                f"#{sip.number} changed during the run; not numbered"
+            )
+            return False
+        title = numbered_title(sip.title, number)
+        self.report.actions.append(f"#{sip.number}: retitle to `{title}`")
+        self._write(UPDATE_MUTATION, {"discussionId": sip.id, "title": title})
+        self.comment(
+            sip,
+            "numbered",
+            {
+                "number": str(number),
+                "title": strip_title(sip.title),
+                "discussion_url": sip.url,
+            },
+        )
+        sip.title = title
+        return True
+
+    def search_or_report(self, query: str, kind: str) -> list[dict[str, Any]]:
+        """A search for the report only: a failure is noted, not fatal."""
+        try:
+            return self.search(query, kind)
+        except (RuntimeError, urllib.error.URLError) as ex:
+            self.report.attention.append(f"search `{query}` failed: {ex}")
+            return []
+
+    def report_strays(self, sips: dict[int, Discussion]) -> None:
+        """SIP issues waiting for conversion, and SIP-shaped posts without a label."""
+        seen: set[int] = set()
+        # Label only: SIP-titled issues without it are work items for an
+        # approved SIP (such as the `[SIP-99C] ...` tasks), not proposals.
+        query = f"is:issue is:open label:{SIP_LABEL}"
+        for raw in self.search_or_report(query, "ISSUE"):
+            number = int(raw["number"])
+            seen.add(number)
+            self.report.attention.append(
+                f"#{number} is a SIP issue; convert it to a discussion in "
+                f"its stage category: {raw['title']}"
+            )
+        template = (
             'is:open "Rejected Alternatives" "Migration Plan and Compatibility" '
             f"-label:{SIP_LABEL}"
         )
-        for raw in self.gh.search_issues(query):
-            if "pull_request" not in raw and raw["number"] not in issues:
+        for kind in ("ISSUE", "DISCUSSION"):
+            prefix = "is:issue " if kind == "ISSUE" else ""
+            for raw in self.search_or_report(prefix + template, kind):
+                number = int(raw["number"])
+                if number in sips or number in seen:
+                    continue
                 self.report.attention.append(
-                    f"#{raw['number']} looks like a SIP (template sections) but "
-                    f"isn't titled `[SIP] ...`: {raw['title']}"
+                    f"#{number} looks like a SIP (template sections) but "
+                    f"isn't titled `[SIP] ...`: {raw.get('title')}"
                 )
 
     @staticmethod
@@ -751,7 +1033,8 @@ class Steward:
         if outcome == "failed" or confirmed == "failed":
             self.failed_votes.add(vote_id)
             self.report.attention.append(
-                f"#{number}: the vote looks like it failed, per {label}"
+                f"#{number}: the vote looks like it failed, per {label}; if so, "
+                "move it to Stage 0X"
             )
         else:
             self.report.attention.append(
@@ -759,39 +1042,69 @@ class Steward:
             )
         return False
 
-    def advance_stages(self, issues: dict[int, Issue], emails: list[Email]) -> None:
-        evidence = self._collect_evidence(issues, emails)
+    def advance_stages(self, sips: dict[int, Discussion], emails: list[Email]) -> None:
+        evidence = self._collect_evidence(sips, emails)
         for number, stages in sorted(evidence.items()):
-            issue = issues[number]
+            sip = sips[number]
             target = max(stages)
-            if not issue.is_open:
+            if not sip.is_open or sip.category not in SIP_CATEGORIES:
                 continue
-            have = current_stage(issue.labels)
+            if sip.category == DRAFT_CATEGORY:
+                # Only a committer's move to Stage 02 accepts (and numbers) a
+                # draft, so a dev@ thread alone must not skip that step.
+                self.report.attention.append(
+                    f"#{number} matched a dev@ thread but is still a Stage 01 "
+                    "draft; move it to Stage 02 first"
+                )
+                continue
+            if sip.category == NUMBERED_CATEGORY and not parse_title(sip.title)[1]:
+                # Numbering happens only in Stage 02; leave it for a later run.
+                self.report.attention.append(
+                    f"#{number} matched a dev@ thread but has no SIP number yet; "
+                    "left in Stage 02"
+                )
+                continue
+            have = current_stage(sip.category)
             if target < have:
+                continue  # stages only move forward
+            if target > have and not self.still_movable(sip, target):
                 continue
-            if target == have:
-                # An open SIP already labelled approved means an earlier run
-                # failed after labelling; retry the comment and the close
-                # unless the approved comment is already there.
-                if STAGES[target] != "approved":
-                    continue
-                if self.closed_before(issue):
-                    continue  # already closed once; a reopen is deliberate
-                self.move(issue, target, stages, relabel=False)
-                continue
-            if STAGES[target] == "approved" and self.closed_before(issue):
-                continue  # closed as approved once; a reopen is deliberate
-            self.move(issue, target, stages)
+            have = current_stage(sip.category)
+            # Already there: only post the stage comment if an earlier run
+            # moved the SIP but failed before commenting.
+            self.move(sip, target, stages, relocate=target > have)
+
+    def refresh(self, sip: Discussion) -> tuple[bool, str, str]:
+        """(closed, category slug, title) as GitHub has them now."""
+        current = self.gh.graphql(
+            REFRESH_QUERY, {**self._repo_vars(), "number": sip.number}
+        )["repository"]["discussion"]
+        category = (current.get("category") or {}).get("slug", "")
+        return bool(current["closed"]), category, current.get("title") or ""
+
+    def still_movable(self, sip: Discussion, target: int) -> bool:
+        """Re-read a SIP right before moving it: a human may have moved it since
+        the run started, and stages only move forward."""
+        closed, category, _ = self.refresh(sip)
+        if closed or category == sip.category:
+            return not closed
+        sip.category = category
+        if category not in SIP_CATEGORIES or category == DRAFT_CATEGORY:
+            self.report.attention.append(
+                f"#{sip.number} moved to `{category}` during the run; left alone"
+            )
+            return False
+        return target >= current_stage(category)
 
     @staticmethod
     def _unrelated_thread(
-        email: Email, number: Optional[int], issues: dict[int, Issue]
+        email: Email, number: Optional[int], issues: dict[int, Discussion]
     ) -> bool:
-        """A non-SIP thread that merely links an issue or is not about the match."""
+        """A non-SIP thread that merely links a SIP or is not about the match."""
         if "SIP" in email.subject.upper():
             return False
         if number is None:
-            return True  # a non-SIP thread that links no SIP issue
+            return True  # a non-SIP thread that links no SIP
         return (
             similarity(
                 classify_subject(email.subject)[3], strip_title(issues[number].title)
@@ -814,17 +1127,57 @@ class Steward:
                 if not stages:
                     del evidence[number]
 
+    def _links_legacy_sip(
+        self,
+        email: Email,
+        label: str,
+        issues: dict[int, Discussion],
+        legacy: list[LegacyIssue],
+    ) -> bool:
+        """Report a SIP thread that links a SIP still filed as an issue."""
+        conflict = legacy_link_match(email, issues, legacy)
+        if conflict and "SIP" in email.subject.upper():
+            cands = ", ".join(f"#{n}" for n in conflict.candidates)
+            self.report.attention.append(
+                f"{label}: not matched ({conflict.how}; candidates: {cands})"
+            )
+        return conflict is not None
+
+    def _stage_for(
+        self,
+        kind: Optional[str],
+        number: int,
+        email: Email,
+        label: str,
+        vote: Optional[tuple[Email, int]],
+    ) -> Optional[int]:
+        """The stage a matched email is evidence for, or None."""
+        if kind != "RESULT":
+            return STAGES.index("voting" if kind == "VOTE" else "in-discussion")
+        if vote is None:
+            self.report.attention.append(
+                f"#{number}: {label} has no matching VOTE thread; not approved"
+            )
+            return None
+        if not self._vote_passed(number, email, label, vote[0].id):
+            return None
+        return STAGES.index("approved")
+
     def _collect_evidence(
-        self, issues: dict[int, Issue], emails: list[Email]
+        self, issues: dict[int, Discussion], emails: list[Email]
     ) -> dict[int, dict[int, tuple[Email, Optional[Email]]]]:
         ask = self.model.pick_issue if self.model else None
-        # issue number -> stage index -> (email, vote email for results)
+        # discussion number -> stage index -> (email, vote email for results)
         evidence: dict[int, dict[int, tuple[Email, Optional[Email]]]] = {}
         vote_by_thread: dict[str, tuple[Email, int]] = {}
+        legacy = self.legacy_issues
 
         for email in emails:
             kind = classify_subject(email.subject)[0]
             label = f"`{email.subject}` ({email.url})"
+            # Checked before any fallback to a RESULT's vote thread.
+            if self._links_legacy_sip(email, label, issues, legacy):
+                continue
             vote = self._find_vote(email, vote_by_thread) if kind == "RESULT" else None
             match = match_email(email, issues, ask)
             if vote and match.issue not in (None, vote[1]):
@@ -850,17 +1203,9 @@ class Steward:
                 vote_by_thread[email.id] = (email, number)
             if not issues[number].is_open:
                 continue  # nothing left to change on a closed SIP
-            if kind == "RESULT":
-                if vote is None:
-                    self.report.attention.append(
-                        f"#{number}: {label} has no matching VOTE thread; not approved"
-                    )
-                    continue
-                if not self._vote_passed(number, email, label, vote[0].id):
-                    continue
-                stage = STAGES.index("approved")
-            else:
-                stage = STAGES.index("voting" if kind == "VOTE" else "in-discussion")
+            stage = self._stage_for(kind, number, email, label, vote)
+            if stage is None:
+                continue
             evidence.setdefault(number, {})[stage] = (email, vote[0] if vote else None)
 
         self._drop_failed_approvals(evidence)
@@ -868,89 +1213,61 @@ class Steward:
 
     def move(
         self,
-        issue: Issue,
+        sip: Discussion,
         target: int,
         stages: dict[int, tuple[Email, Optional[Email]]],
-        relabel: bool = True,
+        relocate: bool = True,
     ) -> None:
         stage = STAGES[target]
         email, vote = stages[target]
         discuss = stages.get(0, (None, None))[0]
         vote_email = vote or stages.get(1, (None, None))[0]
-        label = STAGE_LABELS[stage]
-        if relabel:
-            self.report.actions.append(f"#{issue.number}: label `{label}`")
-            for other in STAGE_LABELS.values():
-                if other != label and other in issue.labels:
-                    self.report.actions.append(f"#{issue.number}: remove `{other}`")
-                    self._write(
-                        "DELETE",
-                        f"/issues/{issue.number}/labels/{urllib.parse.quote(other)}",
-                    )
-            self._write("POST", f"/issues/{issue.number}/labels", {"labels": [label]})
-            self.report.board_moves.append(
-                f"#{issue.number}: move to **{BOARD_COLUMNS[stage]}**"
-            )
+        category = STAGE_CATEGORIES[stage]
+        if relocate:
+            self.report.actions.append(f"#{sip.number}: move to `{category}`")
+            self.move_to(sip, category)
         values = {
-            "number": parse_title(issue.title)[1],
-            "title": strip_title(issue.title),
-            "issue_url": issue.html_url,
-            "board_url": BOARD_URL,
+            "number": parse_title(sip.title)[1],
+            "title": strip_title(sip.title),
+            "discussion_url": sip.url,
             "discuss_url": discuss.url if discuss else None,
             "vote_url": vote_email.url if vote_email else None,
             "result_url": email.url if stage == "approved" else None,
         }
-        recent = self.now - email.epoch < COMMENT_WINDOW_DAYS * 86400
-        if stage == "approved":
-            self.report.actions.append(f"#{issue.number}: close as completed")
-            self._write(
-                "PATCH",
-                f"/issues/{issue.number}",
-                {"state": "closed", "state_reason": "completed"},
-            )
-            self.comment(issue, stage, values)
-        elif recent:
-            self.comment(issue, stage, values)
+        # Moves triggered by old emails (the first run after a gap, or SIPs
+        # converted from issues) go quietly.
+        if self.now - email.epoch < COMMENT_WINDOW_DAYS * 86400:
+            self.comment(sip, stage, values)
 
-    def label_in_development(self) -> None:
-        for raw in self.gh.search_issues(f'label:"{STAGE_LABELS["approved"]}"'):
-            issue = to_issue(raw)
-            if DEV_LABEL in issue.labels:
+    def close_finished(self, sips: dict[int, Discussion]) -> None:
+        """Close open SIPs a human moved to Stage 06 or Stage 0X."""
+        for sip in sorted(sips.values(), key=lambda d: d.number):
+            reason = CLOSE_REASONS.get(sip.category)
+            if not sip.is_open or not reason:
                 continue
-            events = self.gh.paginate(
-                f"/repos/{self.gh.repo}/issues/{issue.number}/timeline?per_page=100"
-            )
-            prs = sorted(
-                {
-                    e["source"]["issue"]["number"]
-                    for e in events
-                    if e.get("event") == "cross-referenced"
-                    and e.get("source", {}).get("issue", {}).get("pull_request")
-                    and e["source"]["issue"]
-                    .get("repository_url", "")
-                    .endswith(f"/{self.gh.repo}")
-                }
-            )
-            if not prs:
+            # Someone may have moved it back since the run started.
+            closed, category, _ = self.refresh(sip)
+            if closed or category != sip.category:
                 continue
-            refs = ", ".join(f"#{n}" for n in prs)
-            self.report.actions.append(
-                f"#{issue.number}: label `{DEV_LABEL}` (referenced by {refs})"
-            )
-            self.report.board_moves.append(
-                f"#{issue.number}: move to **{BOARD_COLUMNS['in-development']}**"
-            )
-            self._write(
-                "POST", f"/issues/{issue.number}/labels", {"labels": [DEV_LABEL]}
-            )
+            self.report.actions.append(f"#{sip.number}: close as {reason.lower()}")
+            self._write(CLOSE_MUTATION, {"discussionId": sip.id, "reason": reason})
+            sip.closed = True
 
     def run(self) -> str:
-        self.ensure_labels()
-        issues = self.collect_issues()
-        self.number_and_label(issues)
-        self.report_unlabeled_templates(issues)
-        self.advance_stages(issues, fetch_archive())
-        self.label_in_development()
+        self.setup()
+        sips = self.collect_sips()
+        issue_titles = self.issue_titles()
+        self.number_and_label(sips, issue_titles)
+        self.report_strays(sips)
+        if issue_titles is None:
+            # Without the unconverted SIP issues, a thread about one of them
+            # could be matched to a discussion it also links.
+            self.report.attention.append(
+                "couldn't list SIP issues, so no SIP was moved between stages"
+            )
+        else:
+            self.advance_stages(sips, fetch_archive())
+        self.close_finished(sips)
         if not self.model:
             self.report.attention.append(
                 "LLMAO_KEY is not set: ambiguous threads and vote results were "
