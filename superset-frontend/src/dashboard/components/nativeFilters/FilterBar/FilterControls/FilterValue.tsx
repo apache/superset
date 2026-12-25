@@ -683,6 +683,8 @@ const FilterValue: FC<FilterValueProps> = ({
           // may mistake those for the current ones.
           setLoadedFor({ formData: newFormData, ownState: filterOwnState });
           setError(undefined);
+          // The options loaded, so a null from now on is the user's own.
+          settledOnErrorRef.current = false;
           handleFilterLoadFinish();
         })
         .catch((error: Response) => {

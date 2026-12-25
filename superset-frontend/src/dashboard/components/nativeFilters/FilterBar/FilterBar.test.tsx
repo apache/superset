@@ -5383,10 +5383,12 @@ async function renderRequiredFirstFilter({
   rows = [{ report_date: '2026-12-08' }, { report_date: '2026-12-07' }],
   onInactiveTab = false,
   failWithStatus,
+  enableEmptyFilter = true,
 }: {
   rows?: Record<string, string>[];
   onInactiveTab?: boolean;
   failWithStatus?: number;
+  enableEmptyFilter?: boolean;
 } = {}) {
   // Drop chart/data routes left by earlier tests so this response wins.
   fetchMock.removeRoutes();
@@ -5404,7 +5406,7 @@ async function renderRequiredFirstFilter({
     chartsInScope: [onInactiveTab ? 19 : 18],
     targets: [{ datasetId: 7, column: { name: 'report_date' } }],
     controlValues: {
-      enableEmptyFilter: true,
+      enableEmptyFilter,
       defaultToFirstItem: true,
       multiSelect: false,
     },
@@ -5457,6 +5459,47 @@ async function renderRequiredFirstFilter({
 
   return { appliedValue, resetAppliedValue };
 }
+
+test.each([false, true])(
+  'picks the first value of a requiredFirst filter after a successful Retry (required: %s)',
+  async required => {
+    const { appliedValue } = await renderRequiredFirstFilter({
+      failWithStatus: 403,
+      enableEmptyFilter: required,
+    });
+    const retry = await screen.findByRole('button', { name: 'Retry filter' });
+    expect(appliedValue()).toBeNull();
+
+    fetchMock.removeRoute('required-first-reset-chart-data');
+    fetchMock.post(
+      'glob:*/api/v1/chart/data',
+      {
+        result: [
+          {
+            data: [{ report_date: '2026-12-08' }],
+            colnames: ['report_date'],
+            coltypes: [1],
+          },
+        ],
+      },
+      { name: 'required-first-reset-chart-data' },
+    );
+    await userEvent.click(retry, { delay: null });
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    // A required filter only stages its value until Apply is clicked.
+    if (required) {
+      expect(appliedValue()).toBeNull();
+      await userEvent.click(screen.getByTestId(getTestId('apply-button')), {
+        delay: null,
+      });
+    }
+    await waitFor(() => expect(appliedValue()).toEqual(['2026-12-08']));
+    fetchMock.removeRoute('required-first-reset-chart-data');
+  },
+);
 
 test('re-applies the first value of a requiredFirst filter after its applied value is reset', async () => {
   // A requiredFirst filter must select and apply its first value again after
