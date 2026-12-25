@@ -1569,8 +1569,14 @@ def test_pivot_aggregate_name_taken_by_input_column() -> None:
 def test_pivot_std_var_use_numpy_population_statistics() -> None:
     """Pivot shares the aggregate operator handling, so 'std'/'var' there must
     also give the np.std/np.var (ddof=0) result for [1, 3], not the pandas
-    sample statistic (ddof=1)."""
-    df = DataFrame({"g": ["a", "a"], "c": ["x", "x"], "v": [1.0, 3.0]})
+    sample statistic (ddof=1).
+
+    The single observation at ("b", "y") matters just as much: under
+    ddof=1 it is NaN, which leaves row "b" and column "y" entirely NaN
+    and pivot drops both, so a whole group silently disappears from
+    the chart. Under ddof=0 it is 0.0 and the row and column stay.
+    """
+    df = DataFrame({"g": ["a", "a", "b"], "c": ["x", "x", "y"], "v": [1.0, 3.0, 5.0]})
     result = pivot(
         df=df,
         index=["g"],
@@ -1580,5 +1586,14 @@ def test_pivot_std_var_use_numpy_population_statistics() -> None:
             "v_var": {"column": "v", "operator": "var"},
         },
     )
+    assert result.index.tolist() == ["a", "b"]
+    assert result.columns.tolist() == [
+        ("v_std", "x"),
+        ("v_std", "y"),
+        ("v_var", "x"),
+        ("v_var", "y"),
+    ]
     assert result.loc["a", ("v_std", "x")] == 1.0
     assert result.loc["a", ("v_var", "x")] == 1.0
+    assert result.loc["b", ("v_std", "y")] == 0.0
+    assert result.loc["b", ("v_var", "y")] == 0.0
