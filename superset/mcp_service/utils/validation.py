@@ -48,6 +48,12 @@ _REASONS = {
     "bullet_label_comma": (
         "Bullet labels cannot contain commas; use labels without commas"
     ),
+    "table_sort_metric": (
+        "A table with metrics can only be sorted by one of its metrics: give "
+        "sort_by exactly one entry naming a metric by its unique label, or set "
+        "saved_metric=true on the entry to use a saved metric's name; use "
+        "query_mode='raw' to sort rows by other columns"
+    ),
     "missing_argument": "Field required",
     "missing_keyword_only_argument": "Field required",
     "unexpected_keyword_argument": "Unexpected argument",
