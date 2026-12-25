@@ -54,6 +54,7 @@ from superset.models.slice import Slice
 from superset.sql.parse import SQLScript, Table
 from superset.utils.class_utils import _Unset
 from superset.utils.core import DatasourceType
+from superset.utils.database import is_unique_constraint_violation
 from superset.utils.dates import is_valid_python_date_format
 from superset.views.base import DatasourceFilter
 
@@ -809,6 +810,15 @@ class DatasetDAO(BaseDAO[SqlaTable]):
                 )
                 db.session.flush()
             except IntegrityError as ex:
+                if not is_unique_constraint_violation(
+                    ex,
+                    constraint_names={"uq_table_columns_column_name"},
+                    sqlite_columns={
+                        "table_columns.table_id",
+                        "table_columns.column_name",
+                    },
+                ):
+                    raise
                 raise DatasetColumnUniqueConstraintError() from ex
             force_update = True
 
@@ -821,6 +831,15 @@ class DatasetDAO(BaseDAO[SqlaTable]):
                     cls.update_metrics(item, metrics)
                 db.session.flush()
             except IntegrityError as ex:
+                if not is_unique_constraint_violation(
+                    ex,
+                    constraint_names={"uq_sql_metrics_metric_name"},
+                    sqlite_columns={
+                        "sql_metrics.table_id",
+                        "sql_metrics.metric_name",
+                    },
+                ):
+                    raise
                 raise DatasetMetricUniqueConstraintError() from ex
             force_update = True
 

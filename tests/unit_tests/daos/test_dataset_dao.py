@@ -26,7 +26,6 @@ from sqlalchemy.orm import Session
 from superset.connectors.sqla.models import SqlaTable
 from superset.daos.base import ColumnOperator
 from superset.daos.dataset import (
-    _is_unique_constraint_violation,
     DatasetDAO,
     find_invalid_date_format_column,
 )
@@ -35,6 +34,7 @@ from superset.daos.exceptions import (
     DatasetMetricUniqueConstraintError,
 )
 from superset.models.core import Database
+from superset.utils.database import is_unique_constraint_violation
 
 
 @pytest.mark.parametrize(
@@ -537,9 +537,9 @@ def test_is_unique_constraint_violation(
 ) -> None:
     """Only diagnostics naming the requested constraint match."""
     assert (
-        _is_unique_constraint_violation(
+        is_unique_constraint_violation(
             error,
-            constraint_name=constraint_name,
+            constraint_names={constraint_name},
             sqlite_columns=sqlite_columns,
         )
         is expected
