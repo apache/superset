@@ -21,14 +21,16 @@ import { DTTM_ALIAS } from '@superset-ui/core';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEKDAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
 const FREQ_PATTERN = /^\d*(AS|YS|A|Y|QS|Q|MS|M|W(?:-([A-Z]{3}))?|D|H|T|MIN)$/i;
-// calendar frequencies, and whether their periods are anchored to month ends
+// calendar frequencies, and whether shifting them has to keep month ends on
+// month ends. A and Y are anchored to Dec 31, but a shift by whole years only
+// changes the length of February, so their anchor lines up without it.
 const CALENDAR_UNITS: Record<string, { alignEnd: boolean }> = {
   AS: { alignEnd: false },
   YS: { alignEnd: false },
   QS: { alignEnd: false },
   MS: { alignEnd: false },
-  A: { alignEnd: true },
-  Y: { alignEnd: true },
+  A: { alignEnd: false },
+  Y: { alignEnd: false },
   Q: { alignEnd: true },
   M: { alignEnd: true },
 };
@@ -113,8 +115,10 @@ const monthIndex = (timestamp: number): number => {
  * Days the target month lacks (Feb 29, the 31st) are squeezed into its
  * last day (or, with alignEnd, its second-to-last day so the source's last
  * day lands on the target's last day), so distinct inputs never collide.
- * With alignEnd a short month stretches the same way, keeping month ends
- * on month ends for the end-anchored A, Q and M frequencies.
+ * The squeeze is scaled to a 31-day month whatever the source's length, so
+ * the same day of a 30-day and a 31-day month lands on the same spot.
+ * With alignEnd the end of a short month also stretches onto a longer one,
+ * keeping month ends on month ends for the end-anchored Q and M frequencies.
  */
 export const shiftByMonths = (
   timestamp: number,
@@ -142,11 +146,11 @@ export const shiftByMonths = (
       return targetStart + (targetDays - sourceDays) * DAY_MS + offset;
     }
     fixedEnd = (Math.min(sourceDays, targetDays) - 2) * DAY_MS;
-    sourceEnd = (sourceDays - 1) * DAY_MS;
+    sourceEnd = (sourceDays > targetDays ? 30 : sourceDays - 1) * DAY_MS;
     targetEnd = (targetDays - 1) * DAY_MS;
   } else {
     fixedEnd = Math.min(sourceDays, targetDays - 1) * DAY_MS;
-    sourceEnd = sourceDays * DAY_MS;
+    sourceEnd = (sourceDays > targetDays ? 31 : sourceDays) * DAY_MS;
     targetEnd = targetDays * DAY_MS;
   }
   if (offset < fixedEnd) {

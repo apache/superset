@@ -260,20 +260,81 @@ test('shiftByMonths with alignEnd keeps month ends and times of day on month end
   expect(isStrictlyIncreasing(xs)).toBe(true);
 });
 
-test('end-anchored yearly frequency stretches a short February onto a leap one', () => {
-  // freq A, periods end Dec 31: Feb 2023 (28 days) shifts onto Feb 2024 (29)
-  const records = [
-    { __timestamp: Date.UTC(2023, 1, 1), m: 1 },
-    { __timestamp: Date.UTC(2023, 1, 27), m: 2 },
-    { __timestamp: Date.UTC(2023, 1, 28, 6), m: 3 },
-    { __timestamp: Date.UTC(2024, 1, 1), m: 4 },
-  ];
-  const data = transformData(records, 'm', 'A');
-  const xs = data.find(s => s.key === '-1')!.values.map(({ x }) => x);
-  expect(xs[0]).toEqual(Date.UTC(2024, 1, 1));
-  expect(xs[1]).toEqual(Date.UTC(2024, 1, 27));
-  expect(xs[2]).toEqual(Date.UTC(2024, 1, 29, 6));
+test('shiftByMonths with alignEnd stretches a short month onto a longer one', () => {
+  // the end of February 2023 (28 days) shifts onto March (31 days)
+  const xs = [
+    Date.UTC(2023, 1, 26, 12),
+    Date.UTC(2023, 1, 27),
+    Date.UTC(2023, 1, 27, 12),
+    Date.UTC(2023, 1, 28, 12),
+  ].map(timestamp => shiftByMonths(timestamp, 1, true));
+  expect(xs).toEqual([
+    Date.UTC(2023, 2, 26, 12),
+    Date.UTC(2023, 2, 27),
+    Date.UTC(2023, 2, 29), // halfway from Mar 27 to Mar 31
+    Date.UTC(2023, 2, 31, 12),
+  ]);
 });
+
+const dailyRecords = (from: number, to: number) =>
+  Array.from({ length: (to - from) / DAY + 1 }, (_, i) => ({
+    __timestamp: from + i * DAY,
+    m: i,
+  }));
+
+// M starts a new period on each month's last day, so its rows stop on Feb 27
+// and the 30th only belongs to the same period in 31 day months
+test.each([
+  ['MS', Date.UTC(2025, 1, 28), [28, 29, 30]],
+  ['M', Date.UTC(2025, 1, 27), [28, 29]],
+])(
+  'daily data by %s lines up month-end days of 30 and 31 day months on February',
+  (freq, to, days) => {
+    const from = Date.UTC(2024, 8, 1); // September
+    const data = transformData(dailyRecords(from, to), 'm', freq);
+    // m counts the days since September 1, so it identifies the source date
+    const xsByDay = new Map<number, number[]>();
+    data.forEach(({ values }) => {
+      expect(isStrictlyIncreasing(values.map(({ x }) => x))).toBe(true);
+      values.forEach(({ x, y }) => {
+        const source = new Date(from + y! * DAY);
+        if (source.getUTCMonth() !== 1) {
+          const day = source.getUTCDate();
+          xsByDay.set(day, [...(xsByDay.get(day) ?? []), x]);
+        }
+      });
+    });
+    days.forEach(day => {
+      const xs = xsByDay.get(day)!;
+      expect(xs).toHaveLength(5); // September to January
+      expect(new Set(xs).size).toBe(1);
+    });
+  },
+);
+
+test.each(['A', 'Y'])(
+  'yearly frequency %s keeps February days in place across leap years',
+  freq => {
+    const xsOf = (sourceYear: number, targetYear: number) => {
+      const records = [
+        { __timestamp: Date.UTC(sourceYear - 1, 11, 31), m: 1 },
+        { __timestamp: Date.UTC(sourceYear, 1, 27), m: 2 },
+        { __timestamp: Date.UTC(sourceYear, 1, 28), m: 3 },
+        { __timestamp: Date.UTC(targetYear, 1, 28), m: 4 },
+      ];
+      return transformData(records, 'm', freq)
+        .find(s => s.key === '-1')!
+        .values.map(({ x }) => x);
+    };
+    const expected = (year: number) => [
+      Date.UTC(year - 1, 11, 31),
+      Date.UTC(year, 1, 27),
+      Date.UTC(year, 1, 28),
+    ];
+    expect(xsOf(2023, 2024)).toEqual(expected(2024)); // onto a leap year
+    expect(xsOf(2024, 2025)).toEqual(expected(2025)); // onto a common year
+  },
+);
 
 test('sorts each line by x and drops a period with only nulls', () => {
   const records = [
