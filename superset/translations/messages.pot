@@ -6811,6 +6811,9 @@ msgstr ""
 msgid "Drag to reorder"
 msgstr ""
 
+msgid "Draw a dashed line at the average of all bars not hidden from the legend. Stacked bars count as their total. Not available with a forecast."
+msgstr ""
+
 msgid "Draw a marker on data points. Only applicable for line types."
 msgstr ""
 
@@ -15285,6 +15288,9 @@ msgid "Show all"
 msgstr ""
 
 msgid "Show all columns"
+msgstr ""
+
+msgid "Show average line"
 msgstr ""
 
 msgid "Show axis labels"

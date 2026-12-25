@@ -66,8 +66,14 @@ import {
 } from '../../constants';
 import { StackControlsValue } from '../../../constants';
 
-const { logAxis, minorSplitLine, truncateYAxis, yAxisBounds, orientation } =
-  DEFAULT_FORM_DATA;
+const {
+  logAxis,
+  minorSplitLine,
+  truncateYAxis,
+  yAxisBounds,
+  orientation,
+  showAverageLine,
+} = DEFAULT_FORM_DATA;
 
 // Every series of this chart is a bar, so the opt-out only depends on the
 // x-axis type.
@@ -412,6 +418,20 @@ const config: ControlPanelConfig = {
         ['color_scheme'],
         ['time_shift_color'],
         ...showValueSectionWithoutStream,
+        [
+          {
+            name: 'show_average_line',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Show average line'),
+              renderTrigger: true,
+              default: showAverageLine,
+              description: t(
+                'Draw a dashed line at the average of all bars not hidden from the legend. Stacked bars count as their total. Not available with a forecast.',
+              ),
+            },
+          },
+        ],
         ...colorByPrimaryAxisSection,
         [
           {

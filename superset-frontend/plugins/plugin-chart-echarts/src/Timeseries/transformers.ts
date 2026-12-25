@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { clamp, max, mean, min } from 'lodash-es';
 import {
   AnnotationData,
   AnnotationOpacity,
@@ -988,6 +989,69 @@ export function transformEventAnnotation(
   });
 
   return series;
+}
+
+/**
+ * Mean height of the bars. Series sharing a key are stacked on each other, so
+ * their values add up to a single bar per category.
+ */
+export function getBarsAverage(
+  bars: { key: string; data: SeriesOption['data'] }[],
+  isHorizontal: boolean,
+): number | undefined {
+  const heightsByKey = new Map<string, number[]>();
+  bars.forEach(({ key, data }) => {
+    const heights = heightsByKey.get(key) ?? [];
+    heightsByKey.set(key, heights);
+    (data as [unknown, unknown][]).forEach((datum, index) => {
+      const value = datum[isHorizontal ? 0 : 1];
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        heights[index] = (heights[index] ?? 0) + value;
+      }
+    });
+  });
+  // flat() skips the holes left by missing values
+  const heights = Array.from(heightsByKey.values()).flat();
+  // floating point can push the mean of equal bars just past their height
+  return heights.length
+    ? clamp(mean(heights), min(heights)!, max(heights)!)
+    : undefined;
+}
+
+/**
+ * Dashed line across the bars at their average: horizontal for vertical bars,
+ * vertical for horizontal bars.
+ */
+export function transformAverageLine(
+  average: number,
+  isHorizontal: boolean,
+  theme: SupersetTheme,
+  label: { text: string; show: boolean; isBesidePlot: boolean },
+): SeriesOption {
+  return {
+    id: 'average-line',
+    type: 'line',
+    animation: false,
+    markLine: {
+      silent: true,
+      symbol: 'none',
+      // the default rounds the position to 2 decimals
+      precision: -1,
+      lineStyle: { type: 'dashed', width: 2, color: theme.colorText },
+      label: {
+        show: label.show,
+        // inside a vertical line the text would be rotated and cover the bars
+        position: isHorizontal || label.isBesidePlot ? 'end' : 'insideEndTop',
+        color: theme.colorText,
+        fontSize: theme.fontSizeSM,
+        backgroundColor: theme.colorBgContainer,
+        padding: [2, 4],
+        fontWeight: 'bold',
+        formatter: label.text,
+      },
+      data: [isHorizontal ? { xAxis: average } : { yAxis: average }],
+    },
+  };
 }
 
 export function transformTimeseriesAnnotation(

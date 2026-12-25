@@ -126,10 +126,12 @@ import {
 import { convertInteger } from '../utils/convertInteger';
 import { defaultGrid, defaultLegendPadding, defaultYAxis } from '../defaults';
 import {
+  getBarsAverage,
   getBaselineSeriesForStream,
   getPadding,
   getTimeseriesLegendMaxWidth,
   getViableTimeseriesEchartOptions,
+  transformAverageLine,
   transformEventAnnotation,
   transformFormulaAnnotation,
   transformIntervalAnnotation,
@@ -494,6 +496,7 @@ export default function transformProps(
     seriesType,
     showLegend,
     showSelectorLegend,
+    showAverageLine,
     showValue,
     valueLabelPosition,
     size,
@@ -1065,24 +1068,35 @@ export default function transformProps(
   const xAxisSortSeries = resolveXAxisSortSeries();
 
   const fillStackedGaps = Boolean(stack) && !forecastEnabled;
+  const extractSeriesOptions = {
+    fillNeighborValue: fillStackedGaps ? 0 : undefined,
+    xAxis: xAxisLabel,
+    extraMetricLabels,
+    stack,
+    totalStackedValues,
+    isHorizontal,
+    sortSeriesType,
+    sortSeriesAscending,
+    xAxisSortSeries,
+    xAxisSortSeriesAscending: isDefined(xAxisSortSeries)
+      ? xAxisSortAsc
+      : undefined,
+    xAxisType,
+  };
   const [allRawSeries, sortedTotalValues, minPositiveValue] = extractSeries(
     rebasedData,
-    {
-      fillNeighborValue: fillStackedGaps ? 0 : undefined,
-      xAxis: xAxisLabel,
-      extraMetricLabels,
-      stack,
-      totalStackedValues,
-      isHorizontal,
-      sortSeriesType,
-      sortSeriesAscending,
-      xAxisSortSeries,
-      xAxisSortSeriesAscending: isDefined(xAxisSortSeries)
-        ? xAxisSortAsc
-        : undefined,
-      xAxisType,
-    },
+    extractSeriesOptions,
   );
+  // Stacking fills some missing values with 0, which would count as bars.
+  const unfilledData =
+    showAverageLine && stack
+      ? new Map(
+          extractSeries(rebasedData, {
+            ...extractSeriesOptions,
+            fillNeighborValue: undefined,
+          })[0].map(({ name, data: values }) => [name, values]),
+        )
+      : undefined;
   // thresholdValues was computed from the pre-sort row order above; once
   // xAxisSortSeries reorders the rows (sortedTotalValues carries that same
   // permutation), a percentage-threshold label would otherwise be checked
@@ -1539,6 +1553,7 @@ export default function transformProps(
   // renames. Formatters, comparison lookups and `labelMap` stay keyed by the
   // data key.
   const dataKeyByDisplayName = new Map<string, string>();
+  const averagedBars: { key: string; data: SeriesOption['data'] }[] = [];
   rawSeries.forEach((entry, seriesIdx) => {
     const entryName = String(entry.name || '');
     const seriesName = inverted[entryName] || entryName;
@@ -1698,6 +1713,24 @@ export default function transformProps(
         labelPosition,
       },
     );
+    // with a forecast the bars are predictions, not the data
+    if (
+      showAverageLine &&
+      !forecastEnabled &&
+      transformedSeries?.type === 'bar' &&
+      !derivedSeries &&
+      legendState?.[displayName] !== false
+    ) {
+      // each time offset is stacked on its own unless a dimension splits the stack
+      const stackId =
+        idxSelectedDimension >= 0
+          ? seriesStackIds[seriesIdx]
+          : String(transformedSeries.stack);
+      averagedBars.push({
+        key: stack ? stackId : entryName,
+        data: unfilledData?.get(entry.name) ?? entry.data,
+      });
+    }
     if (transformedSeries) {
       if (stack === StackControlsValue.Stream) {
         // bug in Echarts - `stackStrategy: 'all'` doesn't work with nulls, so we cast them to 0
@@ -1792,6 +1825,34 @@ export default function transformProps(
     },
     {},
   );
+
+  const average = getBarsAverage(averagedBars, isHorizontal);
+  // a logarithmic axis has no position for zero or negative values
+  const hasAverageLine = average !== undefined && !(logAxis && average <= 0);
+  // small charts draw the line without its label, so it needs no room there
+  const isAverageLabelVisible =
+    hasAverageLine && height > TIMESERIES_CONSTANTS.compactChartHeight;
+  // beside the plot the label does not cover the value of the last bar
+  const isAverageLabelBesidePlot =
+    isAverageLabelVisible && Boolean(showValue) && !isHorizontal;
+  let averageLabelLines: string[] = [];
+  if (hasAverageLine) {
+    const averageFormatter = forcePercentFormatter
+      ? percentFormatter
+      : (rawSeries
+          .map(({ name }) => getComparisonFormatter(String(name)))
+          .find(Boolean) ??
+        getCustomFormatter(customFormatters, metrics) ??
+        defaultFormatter);
+    averageLabelLines = [`${t('Average')}:`, averageFormatter(average)];
+    series.push(
+      transformAverageLine(average, isHorizontal, theme, {
+        text: averageLabelLines.join(isAverageLabelBesidePlot ? '\n' : ' '),
+        show: isAverageLabelVisible,
+        isBesidePlot: isAverageLabelBesidePlot,
+      }),
+    );
+  }
 
   annotationLayers
     .filter((layer: AnnotationLayer) => layer.show)
@@ -2477,13 +2538,20 @@ export default function transformProps(
   if (isHorizontal) {
     [xAxis, yAxis] = [yAxis, xAxis];
     [padding.bottom, padding.left] = [padding.left, padding.bottom];
-    // Increase right padding for horizontal bar charts to ensure value labels are visible
-    if (seriesType === EchartsTimeseriesSeriesType.Bar && showValue) {
+    // Increase right padding for horizontal bar charts to ensure value and average labels are visible
+    if (
+      seriesType === EchartsTimeseriesSeriesType.Bar &&
+      (showValue || isAverageLabelVisible)
+    ) {
       padding.right = Math.max(
         padding.right || 0,
         TIMESERIES_CONSTANTS.horizontalBarLabelRightPadding,
       );
     }
+  } else if (isAverageLabelBesidePlot) {
+    padding.right =
+      (padding.right || 0) +
+      Math.max(...averageLabelLines.map(line => measureTextWidth(line, theme)));
   }
 
   // Looked up per tooltip row; built once since the formatter runs on every mousemove.
