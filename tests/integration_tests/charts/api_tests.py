@@ -47,6 +47,7 @@ from superset.semantic_layers.models import SemanticLayer, SemanticView
 from superset.subjects.models import Subject
 from superset.subjects.types import SubjectType
 from superset.tags.models import ObjectType, Tag, TaggedObject, TagType
+from superset.thumbnails.digest import prefetch_chart_digest_rls
 from superset.utils import json
 from superset.utils.core import get_example_default_schema, override_user
 from superset.utils.database import get_example_database
@@ -2374,6 +2375,91 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
                 for chart in charts:
                     g.pop("_rls_filter_cache", None)
                     assert digests[chart.id] == chart.digest
+        finally:
+            for chart in charts:
+                db.session.delete(chart)
+            for table in tables:
+                db.session.delete(table)
+            db.session.delete(database)
+            db.session.commit()
+
+    def test_get_list_chart_rls_prefetch_follows_response_columns(self) -> None:
+        """
+        Chart API: Test get list fetches row level filters only for a response
+        that carries ``thumbnail_url``
+        """
+        admin = self.get_user("admin")
+        database = Database(
+            database_name="response_columns_database", sqlalchemy_uri="sqlite://"
+        )
+        db.session.add(database)
+        db.session.flush()
+        tables = [
+            SqlaTable(table_name=f"response_columns_table{cx}", database=database)
+            for cx in range(3)
+        ]
+        db.session.add_all(tables)
+        db.session.commit()
+        charts = [
+            self.insert_chart(f"response_columns{cx}", [admin.id], table.id)
+            for cx, table in enumerate(tables)
+        ]
+        datasource_columns = ["datasource_id", "datasource_type"]
+        # (column arguments, status, whether the rows carry ``thumbnail_url``)
+        cases: list[tuple[dict[str, list[str]], int, bool]] = [
+            ({}, 200, True),
+            ({"columns": ["id", "slice_name", "viz_type"]}, 200, False),
+            ({"columns": ["id", "thumbnail_url"]}, 200, True),
+            # ``select_columns`` keeps the columns loading a chart needs
+            ({"select_columns": ["id", *datasource_columns]}, 200, False),
+            (
+                {"select_columns": ["id", "thumbnail_url", *datasource_columns]},
+                200,
+                True,
+            ),
+            # Nothing left after pruning: the default list schema is served
+            ({"columns": ["not_a_column"]}, 200, True),
+            ({"select_columns": ["not_a_column"]}, 200, True),
+            ({"columns": ["id"], "select_columns": ["thumbnail_url"]}, 400, False),
+        ]
+
+        try:
+            self.login(ADMIN_USERNAME)
+            for column_args, status, has_thumbnail_url in cases:
+                query = {
+                    "filters": [
+                        {"col": "slice_name", "opr": "sw", "value": "response_columns"}
+                    ],
+                    **column_args,
+                }
+                # The test's app context outlives each request, and so would
+                # the filters it cached: start every request without them.
+                g.pop("_rls_filter_cache", None)
+                with (
+                    patch(
+                        "superset.charts.api.prefetch_chart_digest_rls",
+                        wraps=prefetch_chart_digest_rls,
+                    ) as prefetch,
+                    capture_statements() as statements,
+                ):
+                    rv = self.client.get(f"api/v1/chart/?q={rison.dumps(query)}")
+                assert rv.status_code == status, column_args
+                if status == 200:
+                    result = json.loads(rv.data.decode("utf-8"))["result"]
+                    assert len(result) == len(charts), column_args
+                    assert all(
+                        ("thumbnail_url" in chart) is has_thumbnail_url
+                        for chart in result
+                    ), column_args
+                rls_statements = [
+                    statement
+                    for statement in statements
+                    if "rls_filter_tables" in statement
+                ]
+                # One statement for the whole page when the digests are
+                # computed, none when no digest is.
+                assert prefetch.call_count == int(has_thumbnail_url), column_args
+                assert len(rls_statements) == int(has_thumbnail_url), column_args
         finally:
             for chart in charts:
                 db.session.delete(chart)

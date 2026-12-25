@@ -204,6 +204,12 @@ _include_archived_dashboards: ContextVar[frozenset[str] | None] = ContextVar(
 )
 _ARCHIVED_DASHBOARD_FIELDS = ("id", "dashboard_title")
 
+# Whether the list request being served serializes ``thumbnail_url``. Set by
+# ``ChartRestApi.get_list_headless``; false for any other use of the datamodel.
+_serializes_thumbnail_url: ContextVar[bool] = ContextVar(
+    "chart_serializes_thumbnail_url", default=False
+)
+
 
 class ChartSQLAInterface(SQLAInterface):
     """Chart model interface with request-scoped display viz type ordering."""
@@ -261,7 +267,10 @@ class ChartSQLAInterface(SQLAInterface):
         )
         # ``thumbnail_url`` computes a digest per chart, which reads the RLS
         # filters of the chart's dataset: fetch them for the whole page at once.
-        if select_columns and "thumbnail_url" in select_columns:
+        # ``select_columns`` cannot tell whether the response carries it: a
+        # request that narrows the response with ``columns`` leaves it at the
+        # default, which includes ``thumbnail_url``.
+        if _serializes_thumbnail_url.get():
             prefetch_chart_digest_rls(
                 chart for chart in charts if isinstance(chart, Slice)
             )
@@ -577,8 +586,8 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         if fields and is_feature_enabled("SOFT_DELETE"):
             self._append_archived_dashboards(data, fields)
 
-    def _requested_dashboard_fields(self, args: dict[str, Any]) -> frozenset[str]:
-        """Nested ``dashboards`` fields FAB will serialize for this request.
+    def _response_columns(self, args: dict[str, Any]) -> list[str]:
+        """List columns FAB will serialize for this request.
 
         Mirrors FAB's ``_handle_columns_args`` + ``get_list_headless``: the
         explicit selection (``select_columns`` or ``columns``; both nonempty
@@ -591,9 +600,13 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             or []
         )
         pruned = [column for column in requested if column in self.list_columns]
+        return pruned or self.list_columns
+
+    def _requested_dashboard_fields(self, args: dict[str, Any]) -> frozenset[str]:
+        """Nested ``dashboards`` fields FAB will serialize for this request."""
         return frozenset(
             column.split(".", 1)[1]
-            for column in pruned or self.list_columns
+            for column in self._response_columns(args)
             if column.startswith("dashboards.")
         )
 
@@ -742,13 +755,17 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         return self.get_list_headless(**kwargs)
 
     def get_list_headless(self, **kwargs: Any) -> Response:
-        """Scope dashboard expansion and display ordering to this list request."""
+        """Scope dashboard expansion, digest prefetch and display ordering to
+        this list request."""
         args = kwargs.get("rison", {})
-        archived_token = _include_archived_dashboards.set(
+        archived_fields = (
             self._requested_dashboard_fields(args)
             if args.get("include_archived_dashboards", False)
             else None
         )
+        serializes_thumbnail_url = "thumbnail_url" in self._response_columns(args)
+        archived_token = _include_archived_dashboards.set(archived_fields)
+        thumbnail_token = _serializes_thumbnail_url.set(serializes_thumbnail_url)
         try:
             viz_types = args.get("viz_type_order")
             if args.get("order_column") != "viz_type" or not viz_types:
@@ -762,6 +779,7 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             finally:
                 _viz_type_order.reset(token)
         finally:
+            _serializes_thumbnail_url.reset(thumbnail_token)
             _include_archived_dashboards.reset(archived_token)
 
     @expose("/<pk>/deck_layers/", methods=("GET",))
