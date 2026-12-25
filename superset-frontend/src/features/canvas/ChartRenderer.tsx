@@ -145,12 +145,14 @@ export function chartFormData(
   } as QueryFormData;
 }
 
-const describe = async (error: unknown): Promise<string> => {
-  if (error instanceof Error) return error.message;
-  const { error: message } = await getClientErrorObject(
+const describe = async (
+  error: unknown,
+): Promise<{ message: string; status?: number }> => {
+  if (error instanceof Error) return { message: error.message };
+  const { error: message, status } = await getClientErrorObject(
     error as Parameters<typeof getClientErrorObject>[0],
   );
-  return message ?? t('Unknown error');
+  return { message: message ?? t('Unknown error'), status };
 };
 
 /**
@@ -169,6 +171,7 @@ export default function ChartRenderer(widget: CanvasRendererProps) {
     chartId?: number;
     chart?: SavedChart;
     error?: string;
+    status?: number;
   }>({});
 
   useEffect(() => {
@@ -180,8 +183,8 @@ export default function ChartRenderer(widget: CanvasRendererProps) {
         if (!cancelled) setState({ chartId, chart });
       })
       .catch(async error => {
-        const message = await describe(error);
-        if (!cancelled) setState({ chartId, error: message });
+        const { message, status } = await describe(error);
+        if (!cancelled) setState({ chartId, error: message, status });
       });
     return () => {
       cancelled = true;
@@ -212,6 +215,18 @@ export default function ChartRenderer(widget: CanvasRendererProps) {
     return <WidgetError title={t('This widget names no chart.')} />;
   }
   if (state.chartId === chartId && state.error) {
+    // The chart API hides a chart the viewer can't read behind a 404.
+    if (state.status === 403 || state.status === 404) {
+      return (
+        <WidgetError
+          forbidden
+          title={t(
+            "This widget's chart doesn't exist, or you don't have access to it.",
+          )}
+          message={state.error}
+        />
+      );
+    }
     return (
       <WidgetError
         message={state.error}

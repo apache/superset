@@ -24,6 +24,7 @@ import {
   ConfirmModal,
   Dropdown,
   Icons,
+  Label,
   Tooltip,
 } from '@superset-ui/core/components';
 import { Menu, MenuItem } from '@superset-ui/core/components/Menu';
@@ -202,6 +203,11 @@ export default function CanvasToolbar({
           >
             {openDraft ? t('Resume editing') : t('Edit')}
           </Button>
+        )}
+        {!canEdit && (
+          <Tooltip title={t('You can view this canvas but not edit it.')}>
+            <Label data-test="canvas-view-only">{t('View only')}</Label>
+          </Tooltip>
         )}
         {registeredChat && (!chatOpen || canEdit) && (
           <Button

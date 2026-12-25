@@ -28,6 +28,7 @@ from superset_core.mcp.decorators import tool, ToolAnnotations
 from superset.canvas.data import run_binding, RuntimeFilter, source_of
 from superset.canvas.definition.registry import get_widget_resolver
 from superset.canvas.definition.render import render_context
+from superset.canvas.definition.scopes import resolve_scopes
 from superset.canvas.definition.versions import DefinitionVersionError
 from superset.commands.canvas.draft import load_draft
 from superset.commands.canvas.exceptions import (
@@ -104,6 +105,30 @@ def _load(
     return definition, get_widget_resolver(), about
 
 
+def _filter_reach(
+    definition: dict[str, Any],
+    resolver: WidgetResolver,
+    props_of: dict[str, dict[str, Any]],
+    runtime_filters: list[RuntimeFilter],
+) -> list[set[str] | None]:
+    """
+    The placements each runtime filter may narrow, as the canvas's own filters
+    would: one matching a filter on the canvas (same source and column) reaches
+    only what that filter drives, and ``None`` -- every placement -- otherwise.
+    """
+    scopes = resolve_scopes(definition, resolver=resolver, events=False)["filterScopes"]
+    reach: list[set[str] | None] = []
+    for runtime in runtime_filters:
+        matching = [
+            targets
+            for filter_id, targets in scopes.items()
+            if source_of(props := props_of.get(filter_id) or {}) == runtime.source
+            and props.get("column") == runtime.column
+        ]
+        reach.append(set().union(*matching) if matching else None)
+    return reach
+
+
 def _widget_data(
     placement_id: str,
     widget_type: str | None,
@@ -161,6 +186,20 @@ def _get_canvas_data_impl(
     widgets = resolver.widgets(
         {node["widgetId"] for node in nodes.values() if node.get("widgetId")}
     )
+    props_of = {
+        node_id: (
+            widget.props
+            if node.get("widgetId")
+            and (widget := widgets.get(node["widgetId"])) is not None
+            else node.get("props") or {}
+        )
+        for node_id, node in nodes.items()
+    }
+    reach = (
+        _filter_reach(definition, resolver, props_of, runtime_filters)
+        if runtime_filters
+        else []
+    )
     entries: list[dict[str, Any]] = []
     skipped: list[str] = []
     unread: list[dict[str, Any]] = []
@@ -187,7 +226,13 @@ def _get_canvas_data_impl(
                 props,
                 titles.get(node_id),
                 max_rows,
-                runtime_filters,
+                [
+                    runtime
+                    for runtime, targets in zip(
+                        runtime_filters or [], reach, strict=True
+                    )
+                    if targets is None or node_id in targets
+                ],
             )
         )
     result["widgets"] = entries
@@ -267,7 +312,8 @@ def get_canvas_data(
     ``{datasetId, column, values}`` per select filter or
     ``{datasetId, column, timeRange}`` per time range filter (``semanticViewId``
     and its ``semanticSelectionVersion`` for a semantic view); filters on other
-    sources don't apply. For one widget's rendered output, use
+    sources don't apply, and one matching a filter on the canvas reaches only
+    the widgets that filter drives. For one widget's rendered output, use
     ``preview_widget``.
     """
     return GetCanvasDataResponse.model_validate(

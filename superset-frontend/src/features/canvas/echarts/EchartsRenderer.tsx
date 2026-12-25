@@ -218,7 +218,13 @@ export default function EchartsRenderer(widget: CanvasRendererProps) {
     return <WidgetSkeleton shape="chart" />;
   }
   if (data.error) {
-    return <WidgetError message={data.error} onRetry={data.retry} />;
+    return (
+      <WidgetError
+        message={data.error}
+        forbidden={data.forbidden}
+        onRetry={data.retry}
+      />
+    );
   }
   return (
     <WithQuery

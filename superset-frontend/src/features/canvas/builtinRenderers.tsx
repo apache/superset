@@ -209,8 +209,16 @@ const htmlPolicy = () => {
 const MarkdownRenderer = (widget: Props) => {
   const { props, filters, refreshKey } = widget;
   const binding = props?.dataBinding as DataBinding | undefined;
-  const { rows, loading, error, query, language, datasource, retry } =
-    useWidgetRows(widget, filters, refreshKey);
+  const {
+    rows,
+    loading,
+    error,
+    forbidden,
+    query,
+    language,
+    datasource,
+    retry,
+  } = useWidgetRows(widget, filters, refreshKey);
 
   const content = text(props?.content);
   // The operator's HTML policy, the one dashboard markdown renders under.
@@ -218,7 +226,11 @@ const MarkdownRenderer = (widget: Props) => {
   if (datasource && loading && rows.length === 0) {
     return <WidgetSkeleton shape="text" />;
   }
-  if (error) return <WidgetError message={error} onRetry={retry} />;
+  if (error) {
+    return (
+      <WidgetError message={error} forbidden={forbidden} onRetry={retry} />
+    );
+  }
   return (
     <WithQuery query={query} language={language} datasource={datasource}>
       <Markdown>
