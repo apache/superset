@@ -2399,19 +2399,24 @@ def _epoch_value(dttm: datetime, units_per_second: int) -> int:
     Computed from the timedelta components rather than
     ``int(dttm.timestamp()) * units_per_second``: truncating to whole
     seconds first threw away the sub-second part of every epoch_ms /
-    epoch_us bound, and for pre-1970 instants it truncated toward zero,
-    so 1969-12-31 23:59:59.5 became 0 instead of -500 milliseconds.
-    ``timedelta`` normalises the sign into ``days`` and keeps ``seconds``
-    and ``microseconds`` non-negative, so this floors at the column's
-    resolution on both sides of the epoch. A naive ``dttm`` is read as
+    epoch_us bound, so a millisecond bound was always second-aligned.
+    The result rounds up (ceils) at the column's resolution: this
+    value is only ever a filter bound, compared as ``col >= bound``
+    and ``col < bound``, and the ceiling is the integer that keeps
+    both comparisons exact when the bound falls between two column
+    values -- flooring would let ``col >= bound`` admit the value
+    just below the bound and ``col < bound`` drop it. Bounds that
+    land exactly on the column's resolution are unchanged, so
+    1969-12-31 23:59:59.5 is still -500 epoch_ms (and 0 epoch_s, as
+    the old truncating conversion gave). A naive ``dttm`` is read as
     UTC, matching how Superset treats timezone-naive datetimes
     internally; ``timestamp()`` would apply the local timezone instead.
     """
     if dttm.tzinfo is None:
         dttm = dttm.replace(tzinfo=timezone.utc)
     delta = dttm - datetime(1970, 1, 1, tzinfo=timezone.utc)
-    return (delta.days * 86400 + delta.seconds) * units_per_second + (
-        delta.microseconds * units_per_second // 1_000_000
+    return (delta.days * 86400 + delta.seconds) * units_per_second - (
+        -delta.microseconds * units_per_second // 1_000_000
     )
 
 

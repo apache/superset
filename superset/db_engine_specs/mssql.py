@@ -277,26 +277,31 @@ class MssqlEngineSpec(BasicParametersMixin, BaseEngineSpec):
         # second. Adding the whole seconds and the signed remainder
         # separately reconstructs the value exactly: ``%`` keeps the
         # dividend's sign, so quotient and remainder agree for negative
-        # values too. A direct ``DATEADD(MILLISECOND, {col}, ...)`` is
-        # not an option either, as its number argument is an ``int`` and
-        # an epoch_ms value for a present-day date overflows it. The base
-        # is cast to DATETIME2 because a string literal resolves to
-        # ``datetime``, whose 1/300-second grid rounds milliseconds to
+        # values too. The column is cast to BIGINT in both places
+        # because T-SQL has no ``%`` for FLOAT (or REAL), so a float
+        # epoch column would error instead of converting. A direct
+        # ``DATEADD(MILLISECOND, {col}, ...)`` is not an option either,
+        # as its number argument is an ``int`` and an epoch_ms value
+        # for a present-day date overflows it. The base is cast to
+        # DATETIME2 because a string literal resolves to ``datetime``,
+        # whose 1/300-second grid rounds milliseconds to
         # .000/.003/.007.
         return (
-            "DATEADD(MILLISECOND, ({col}) % 1000, "
-            "DATEADD(SECOND, ({col}) / 1000, CAST('1970-01-01' AS DATETIME2(3))))"
+            "DATEADD(MILLISECOND, CAST({col} AS BIGINT) % 1000, "
+            "DATEADD(SECOND, CAST({col} AS BIGINT) / 1000, "
+            "CAST('1970-01-01' AS DATETIME2(3))))"
         )
 
     @classmethod
     def epoch_us_to_dttm(cls) -> str:
-        # Same quotient-plus-remainder split as ``epoch_ms_to_dttm``.
-        # DATETIME2(6) is required here rather than just preferred:
-        # DATEADD does not accept a microsecond datepart on a
-        # ``datetime`` value at all.
+        # Same quotient-plus-remainder split as ``epoch_ms_to_dttm``,
+        # including the BIGINT cast for float columns. DATETIME2(6) is
+        # required here rather than just preferred: DATEADD does not
+        # accept a microsecond datepart on a ``datetime`` value at all.
         return (
-            "DATEADD(MICROSECOND, ({col}) % 1000000, "
-            "DATEADD(SECOND, ({col}) / 1000000, CAST('1970-01-01' AS DATETIME2(6))))"
+            "DATEADD(MICROSECOND, CAST({col} AS BIGINT) % 1000000, "
+            "DATEADD(SECOND, CAST({col} AS BIGINT) / 1000000, "
+            "CAST('1970-01-01' AS DATETIME2(6))))"
         )
 
     @classmethod

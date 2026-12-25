@@ -4651,10 +4651,15 @@ def test_a_string_column_the_engine_parses_for_the_filter_is_not_mirrored(
 @pytest.mark.parametrize(
     "dttm,python_date_format,expected",
     [
-        (datetime(2023, 11, 14, 22, 13, 20, 123456), "epoch_ms", 1700000000123),
+        # 123.456ms ceils to 124 at millisecond resolution and is
+        # exact at microsecond resolution.
+        (datetime(2023, 11, 14, 22, 13, 20, 123456), "epoch_ms", 1700000000124),
         (datetime(2023, 11, 14, 22, 13, 20, 123456), "epoch_us", 1700000000123456),
+        (datetime(2023, 11, 14, 22, 13, 20, 123456), "epoch_s", 1700000001),
+        # Exact bounds are unchanged by the ceiling.
+        (datetime(2023, 11, 14, 22, 13, 20), "epoch_ms", 1700000000000),
         (datetime(1969, 12, 31, 23, 59, 59, 500000), "epoch_ms", -500),
-        (datetime(1969, 12, 31, 23, 59, 59, 500000), "epoch_s", -1),
+        (datetime(1969, 12, 31, 23, 59, 59, 500000), "epoch_s", 0),
     ],
 )
 def test_mirror_probe_value_keeps_subsecond_epoch_bounds(
@@ -4662,8 +4667,9 @@ def test_mirror_probe_value_keeps_subsecond_epoch_bounds(
 ) -> None:
     """
     The probe has to be handed the same value the real predicate compares,
-    so a fractional epoch bound keeps its sub-second part here too rather
-    than truncating to whole seconds (or toward zero before 1970).
+    so a fractional epoch bound keeps its sub-second part here too --
+    ceiled at the column's resolution, exactly as the predicate bound
+    is -- rather than truncating to whole seconds.
     """
     table = SqlaTable(database=Database(sqlalchemy_uri="sqlite://"))
     col = TableColumn(

@@ -237,11 +237,15 @@ def test_get_db_engine_spec(mocker: MockerFixture) -> None:
 @pytest.mark.parametrize(
     "dttm,col,database,result",
     [
+        # A fractional bound ceils at the column's resolution, so
+        # ``col >= bound`` and ``col < bound`` both stay exact: 45.6s
+        # against an epoch_s column is 46, not 45, while the same
+        # instant is exact at millisecond/microsecond resolution.
         (
             datetime(2023, 1, 1, 1, 23, 45, 600000),
             TableColumn(python_date_format="epoch_s"),
             Database(),
-            "1672536225",
+            "1672536226",
         ),
         (
             datetime(2023, 1, 1, 1, 23, 45, 600000),
@@ -255,14 +259,42 @@ def test_get_db_engine_spec(mocker: MockerFixture) -> None:
             Database(),
             "1672536225600000",
         ),
-        # Pre-1970 bounds floor at the column's resolution instead of
-        # truncating toward zero: 1969-12-31 23:59:59.5 is -500 epoch_ms,
-        # not 0, and -1 epoch_s.
+        # Sub-millisecond fractions ceil the same way for epoch_ms.
+        (
+            datetime(2023, 1, 1, 1, 23, 45, 600500),
+            TableColumn(python_date_format="epoch_ms"),
+            Database(),
+            "1672536225601",
+        ),
+        (
+            datetime(2023, 1, 1, 1, 23, 45, 600500),
+            TableColumn(python_date_format="epoch_us"),
+            Database(),
+            "1672536225600500",
+        ),
+        # Bounds landing exactly on the column's resolution are
+        # unchanged by the ceiling.
+        (
+            datetime(2023, 1, 1, 1, 23, 45),
+            TableColumn(python_date_format="epoch_s"),
+            Database(),
+            "1672536225",
+        ),
+        (
+            datetime(2023, 1, 1, 1, 23, 45),
+            TableColumn(python_date_format="epoch_ms"),
+            Database(),
+            "1672536225000",
+        ),
+        # Pre-1970 bounds keep their sub-second part instead of
+        # truncating to whole seconds: 1969-12-31 23:59:59.5 is -500
+        # epoch_ms, not 0. At epoch_s resolution the ceiling gives 0,
+        # the same answer the old truncating conversion gave.
         (
             datetime(1969, 12, 31, 23, 59, 59, 500000),
             TableColumn(python_date_format="epoch_s"),
             Database(),
-            "-1",
+            "0",
         ),
         (
             datetime(1969, 12, 31, 23, 59, 59, 500000),
@@ -275,6 +307,14 @@ def test_get_db_engine_spec(mocker: MockerFixture) -> None:
             TableColumn(python_date_format="epoch_us"),
             Database(),
             "-500000",
+        ),
+        # A pre-1970 bound between two milliseconds ceils toward the
+        # epoch: -499.5ms becomes -499, not -500.
+        (
+            datetime(1969, 12, 31, 23, 59, 59, 500500),
+            TableColumn(python_date_format="epoch_ms"),
+            Database(),
+            "-499",
         ),
         # A timezone-aware bound is converted, not read as wall clock.
         (
