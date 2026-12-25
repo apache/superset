@@ -1194,6 +1194,453 @@ def test_update_id_refs_handles_null_native_filter_lists() -> None:
     )
 
 
+MALFORMED_POSITION: dict[str, Any] = {
+    "DASHBOARD_VERSION_KEY": "v2",
+    "CHART-OK": {"type": "CHART", "meta": {"uuid": "uuid1", "chartId": 101}},
+    "CHART-NO-CHART-ID": {"type": "CHART", "meta": {"uuid": "uuid2"}},
+    "CHART-NO-META": {"type": "CHART"},
+    "CHART-NULL-META": {"type": "CHART", "meta": None},
+    "CHART-STRING-META": {"type": "CHART", "meta": "corrupt"},
+    "CHART-DICT-UUID": {"type": "CHART", "meta": {"uuid": {"a": 1}, "chartId": 7}},
+    "CHART-LIST-UUID": {"type": "CHART", "meta": {"uuid": ["x"], "chartId": 8}},
+    "CHART-LIST-CHART-ID": {"type": "CHART", "meta": {"uuid": "uuid3", "chartId": []}},
+    "NO-TYPE": {"meta": {"uuid": "uuid4", "chartId": 9}},
+    "ROW-1": {"type": "ROW", "meta": {}},
+}
+
+
+def test_build_uuid_to_id_map_skips_malformed_position_entries() -> None:
+    """
+    Malformed position entries (no ``type``, missing or non-dict ``meta``,
+    non-string ``uuid``, missing or unhashable ``chartId``) are skipped instead
+    of raising ``KeyError``/``TypeError``.
+    """
+    from superset.commands.dashboard.importers.v1.utils import build_uuid_to_id_map
+
+    assert build_uuid_to_id_map(MALFORMED_POSITION) == {"uuid1": 101}
+
+
+def test_build_uuid_to_id_map_keeps_integral_float_chart_ids() -> None:
+    """
+    An integral float ``chartId`` like ``101.0`` still maps, so legacy integer
+    references to it get remapped; non-integral floats and booleans don't.
+    """
+    from superset.commands.dashboard.importers.v1.utils import (
+        build_uuid_to_id_map,
+        update_id_refs,
+    )
+
+    position = {
+        "CHART-FLOAT": {"type": "CHART", "meta": {"uuid": "uuid1", "chartId": 101.0}},
+        "CHART-FRACTION": {
+            "type": "CHART",
+            "meta": {"uuid": "uuid2", "chartId": 102.5},
+        },
+        "CHART-BOOL": {"type": "CHART", "meta": {"uuid": "uuid3", "chartId": True}},
+    }
+    assert build_uuid_to_id_map(position) == {"uuid1": 101}
+
+    config = {
+        "position": position,
+        "metadata": {"timed_refresh_immune_slices": [101]},
+    }
+    fixed = update_id_refs(config, {"uuid1": 1}, {})
+    assert fixed["metadata"]["timed_refresh_immune_slices"] == [1]
+
+
+def test_find_chart_uuids_skips_malformed_position_entries() -> None:
+    """
+    Every well-formed chart UUID is found, including one without a ``chartId``,
+    and malformed entries are skipped.
+    """
+    from superset.commands.dashboard.importers.v1.utils import find_chart_uuids
+
+    assert find_chart_uuids(MALFORMED_POSITION) == {"uuid1", "uuid2", "uuid3"}
+
+
+def test_update_id_refs_skips_malformed_position_entries() -> None:
+    """
+    ``update_id_refs`` remaps the well-formed chart nodes and leaves malformed
+    ones untouched instead of failing the import.
+    """
+    import copy
+
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": copy.deepcopy(MALFORMED_POSITION),
+        "metadata": {"timed_refresh_immune_slices": [101, 7]},
+    }
+    fixed = update_id_refs(config, {"uuid1": 1, "uuid2": 2, "uuid3": 3}, {})
+
+    position = fixed["position"]
+    assert position["CHART-OK"]["meta"]["chartId"] == 1
+    assert position["CHART-NO-CHART-ID"]["meta"]["chartId"] == 2
+    assert position["CHART-LIST-CHART-ID"]["meta"]["chartId"] == 3
+    assert position["CHART-NO-META"] == {"type": "CHART"}
+    assert position["CHART-NULL-META"]["meta"] is None
+    assert position["CHART-DICT-UUID"]["meta"] == {"uuid": {"a": 1}, "chartId": 7}
+    assert position["NO-TYPE"]["meta"]["chartId"] == 9
+    assert fixed["metadata"]["timed_refresh_immune_slices"] == [1]
+
+
+@pytest.mark.parametrize(
+    "node",
+    [
+        pytest.param({"type": "CHART", "meta": {"uuid": "u"}}, id="missing-chart-id"),
+        pytest.param(
+            {"type": "CHART", "meta": {"uuid": {"a": 1}, "chartId": 7}},
+            id="dict-uuid",
+        ),
+        pytest.param(
+            {"type": "CHART", "meta": {"uuid": ["x"], "chartId": 8}},
+            id="list-uuid",
+        ),
+        pytest.param(
+            {"type": "CHART", "meta": {"uuid": "u", "chartId": []}},
+            id="unhashable-chart-id",
+        ),
+    ],
+)
+def test_update_id_refs_skips_single_malformed_position_node(
+    node: dict[str, Any],
+) -> None:
+    """
+    Each malformed-node guard on its own: a position holding only that node
+    imports instead of raising ``KeyError``/``TypeError``.
+    """
+    import copy
+
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": {"CHART-BAD": copy.deepcopy(node)},
+        "metadata": {"timed_refresh_immune_slices": [7, 8]},
+    }
+    fixed = update_id_refs(config, {"u": 99}, {})
+
+    assert fixed["metadata"]["timed_refresh_immune_slices"] == []
+    if node["meta"]["uuid"] == "u":
+        # the node itself still resolves by UUID
+        assert fixed["position"]["CHART-BAD"]["meta"]["chartId"] == 99
+
+
+@pytest.mark.parametrize(
+    "chart_id",
+    [
+        pytest.param(None, id="none"),
+        pytest.param(True, id="bool"),
+        pytest.param(1.5, id="non-integral-float"),
+        pytest.param([], id="unhashable"),
+    ],
+)
+def test_update_id_refs_keeps_uuid_scope_refs_for_unusable_chart_id(
+    chart_id: Any,
+) -> None:
+    """
+    A chart whose ``chartId`` can't key the old => new ID map still resolves
+    through UUID-keyed references (``chartsInScope``, ``scope.excluded`` and
+    UUID-keyed ``chart_configuration``).
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": {
+            "CHART-1": {"type": "CHART", "meta": {"uuid": "u", "chartId": chart_id}},
+        },
+        "metadata": {
+            "native_filter_configuration": [{"chartsInScope": ["u"], "targets": []}],
+            "global_chart_configuration": {
+                "scope": {"rootPath": ["ROOT_ID"], "excluded": ["u"]},
+            },
+            "chart_configuration": {"u": {"id": "u", "crossFilters": {}}},
+        },
+    }
+    fixed = update_id_refs(config, {"u": 99}, {})
+
+    metadata = fixed["metadata"]
+    assert metadata["native_filter_configuration"][0]["chartsInScope"] == [99]
+    assert metadata["global_chart_configuration"]["scope"]["excluded"] == [99]
+    assert metadata["chart_configuration"] == {"99": {"id": 99, "crossFilters": {}}}
+    assert fixed["position"]["CHART-1"]["meta"]["chartId"] == 99
+
+
+def test_update_id_refs_keeps_uuid_scope_refs_for_missing_chart_id() -> None:
+    """
+    A chart node with no ``chartId`` at all still resolves through UUID-keyed
+    scope references.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": {"CHART-1": {"type": "CHART", "meta": {"uuid": "u"}}},
+        "metadata": {
+            "native_filter_configuration": [{"chartsInScope": ["u"], "targets": []}],
+        },
+    }
+    fixed = update_id_refs(config, {"u": 99}, {})
+
+    native_filter = fixed["metadata"]["native_filter_configuration"][0]
+    assert native_filter["chartsInScope"] == [99]
+
+
+def test_update_id_refs_native_filter_scope_excluded_resolves_uuid() -> None:
+    """
+    ``scope.excluded`` on a native filter resolves UUID references (and a chart
+    node with no ``chartId``) like ``chartsInScope`` does.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": {"CHART-1": {"type": "CHART", "meta": {"uuid": "u"}}},
+        "metadata": {
+            "native_filter_configuration": [
+                {"scope": {"rootPath": ["ROOT_ID"], "excluded": ["u"]}, "targets": []}
+            ],
+        },
+    }
+    fixed = update_id_refs(config, {"u": 99}, {})
+
+    native_filter = fixed["metadata"]["native_filter_configuration"][0]
+    assert native_filter["scope"]["excluded"] == [99]
+
+
+@pytest.mark.parametrize(
+    "chart_id, excluded",
+    [
+        (101, [101.0]),
+        (101.0, [101]),
+        (101.0, [101.0]),
+        ("101", ["101"]),
+    ],
+)
+def test_update_id_refs_native_filter_scope_excluded_keeps_non_int_ids(
+    chart_id: Any, excluded: list[Any]
+) -> None:
+    """
+    ``scope.excluded`` on a native filter keeps an ID stored as an integral
+    float or as a string when it matches the position ``chartId``, since both
+    are valid keys of the old => new ID map.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": {
+            "CHART-1": {"type": "CHART", "meta": {"uuid": "u", "chartId": chart_id}}
+        },
+        "metadata": {
+            "native_filter_configuration": [
+                {
+                    "scope": {"rootPath": ["ROOT_ID"], "excluded": excluded},
+                    "targets": [],
+                }
+            ],
+        },
+    }
+    fixed = update_id_refs(config, {"u": 99}, {})
+
+    native_filter = fixed["metadata"]["native_filter_configuration"][0]
+    assert native_filter["scope"]["excluded"] == [99]
+
+
+def test_update_id_refs_native_filter_scope_excluded_drops_malformed_ids() -> None:
+    """
+    Unhashable, unknown and otherwise malformed ``scope.excluded`` entries are
+    dropped rather than failing the import, and the valid ones are kept.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": {
+            "CHART-1": {"type": "CHART", "meta": {"uuid": "u", "chartId": 101}}
+        },
+        "metadata": {
+            "native_filter_configuration": [
+                {
+                    "scope": {
+                        "rootPath": ["ROOT_ID"],
+                        "excluded": [
+                            [101],
+                            {"id": 101},
+                            None,
+                            "101",
+                            "not-a-chart",
+                            101.5,
+                            float("nan"),
+                            999,
+                            101,
+                        ],
+                    },
+                    "targets": [],
+                }
+            ],
+        },
+    }
+    fixed = update_id_refs(config, {"u": 99}, {})
+
+    native_filter = fixed["metadata"]["native_filter_configuration"][0]
+    assert native_filter["scope"]["excluded"] == [99]
+
+
+def test_remap_chart_ids_drops_booleans() -> None:
+    """
+    ``True`` and ``False`` hash and compare equal to ``1`` and ``0``, so a
+    boolean in a list of chart IDs must be dropped rather than read as chart 1
+    or chart 0.
+    """
+    from superset.commands.dashboard.importers.v1.utils import (
+        _remap_chart_ids,
+        update_id_refs,
+    )
+
+    assert _remap_chart_ids([True, False], {0: 10, 1: 11}) == []
+    assert _remap_chart_ids([True, 1, False, 0], {0: 10, 1: 11}) == [11, 10]
+
+    config = {
+        "position": {"CHART-1": {"type": "CHART", "meta": {"uuid": "u", "chartId": 1}}},
+        "metadata": {
+            "native_filter_configuration": [
+                {
+                    "scope": {"rootPath": ["ROOT_ID"], "excluded": [True, False]},
+                    "chartsInScope": [True, 1],
+                    "targets": [],
+                }
+            ],
+        },
+    }
+    fixed = update_id_refs(config, {"u": 99}, {})
+
+    native_filter = fixed["metadata"]["native_filter_configuration"][0]
+    assert native_filter["scope"]["excluded"] == []
+    assert native_filter["chartsInScope"] == [99]
+
+
+def test_update_id_refs_logs_malformed_chart_nodes_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """
+    A ``CHART`` node skipped for a malformed ``meta`` or ``uuid`` is logged once
+    per import with its position key. A node with no ``uuid`` or a ``None``
+    one is a shape Superset writes itself, so it is skipped without a log line.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": {
+            "CHART-OK": {"type": "CHART", "meta": {"uuid": "u", "chartId": 1}},
+            "CHART-NULL-META": {"type": "CHART", "meta": None},
+            "CHART-DICT-UUID": {"type": "CHART", "meta": {"uuid": {"a": 1}}},
+            "CHART-NO-UUID": {"type": "CHART", "meta": {"chartId": 2}},
+            "CHART-NULL-UUID": {"type": "CHART", "meta": {"uuid": None}},
+            "ROW-1": {"type": "ROW", "meta": {}},
+        },
+        "metadata": {},
+    }
+    with caplog.at_level("WARNING"):
+        update_id_refs(config, {"u": 99}, {})
+
+    assert caplog.text.count("CHART-NULL-META") == 1
+    assert caplog.text.count("CHART-DICT-UUID") == 1
+    assert "CHART-OK" not in caplog.text
+    assert "CHART-NO-UUID" not in caplog.text
+    assert "CHART-NULL-UUID" not in caplog.text
+    assert "ROW-1" not in caplog.text
+
+
+def test_find_chart_uuids_does_not_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """
+    ``find_chart_uuids`` also backs the dashboard export, where nothing is
+    skipped, so it stays quiet about the nodes it passes over.
+    """
+    from superset.commands.dashboard.importers.v1.utils import find_chart_uuids
+
+    position = {
+        "CHART-OK": {"type": "CHART", "meta": {"uuid": "u", "chartId": 1}},
+        "CHART-NULL-META": {"type": "CHART", "meta": None},
+        "CHART-DICT-UUID": {"type": "CHART", "meta": {"uuid": {"a": 1}}},
+        "CHART-NULL-UUID": {"type": "CHART", "meta": {"uuid": None}},
+    }
+    with caplog.at_level("WARNING"):
+        assert find_chart_uuids(position) == {"u"}
+
+    assert caplog.text == ""
+
+
+def _two_chart_position() -> dict[str, Any]:
+    return {
+        f"CHART{index}": {
+            "id": f"CHART{index}",
+            "meta": {"chartId": 100 + index, "uuid": f"uuid{index}"},
+            "type": "CHART",
+        }
+        for index in (1, 2)
+    }
+
+
+@pytest.mark.parametrize(
+    "config_key", ["native_filter_configuration", "chart_customization_config"]
+)
+def test_update_id_refs_remaps_selected_layers(config_key: str) -> None:
+    """
+    ``scope.selectedLayers`` embeds chart IDs in ``chart-<id>-layer-<index>``
+    keys. Left unmapped they match no chart in the destination environment, and
+    the filter silently widens from one deck.gl layer to the whole chart.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config: dict[str, Any] = {
+        "position": _two_chart_position(),
+        "metadata": {
+            config_key: [
+                {
+                    "id": "ITEM-1",
+                    "scope": {
+                        "rootPath": ["ROOT_ID"],
+                        "excluded": [102],
+                        "selectedLayers": [
+                            "chart-101-layer-0",
+                            "chart-101-layer-2",
+                            # not in the bundle
+                            "chart-103-layer-0",
+                        ],
+                    },
+                }
+            ],
+        },
+    }
+
+    fixed = update_id_refs(config, {"uuid1": 1, "uuid2": 2}, {})
+
+    scope = fixed["metadata"][config_key][0]["scope"]
+    assert scope["selectedLayers"] == ["chart-1-layer-0", "chart-1-layer-2"]
+
+
+def test_update_id_refs_remaps_cross_filter_selected_layers() -> None:
+    """Cross-filter scopes are edited in the same tree, so they hold layers too."""
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    def scope() -> dict[str, Any]:
+        return {"rootPath": ["ROOT_ID"], "selectedLayers": ["chart-101-layer-1"]}
+
+    config: dict[str, Any] = {
+        "position": _two_chart_position(),
+        "metadata": {
+            "global_chart_configuration": {"scope": scope()},
+            "chart_configuration": {
+                "102": {"id": 102, "crossFilters": {"scope": scope()}}
+            },
+        },
+    }
+
+    metadata = update_id_refs(config, {"uuid1": 1, "uuid2": 2}, {})["metadata"]
+
+    expected = {"rootPath": ["ROOT_ID"], "selectedLayers": ["chart-1-layer-1"]}
+    assert metadata["global_chart_configuration"]["scope"] == expected
+    assert metadata["chart_configuration"]["2"]["crossFilters"]["scope"] == expected
+
+
 @pytest.mark.parametrize(
     "native_filters",
     [

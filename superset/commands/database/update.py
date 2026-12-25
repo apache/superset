@@ -22,6 +22,7 @@ from functools import partial
 from typing import Any
 
 from flask_appbuilder.models.sqla import Model
+from sqlalchemy.exc import IntegrityError
 
 from superset import db, security_manager
 from superset.commands.base import BaseCommand
@@ -103,6 +104,22 @@ class UpdateDatabaseCommand(BaseCommand):
         # build new DB
         database = DatabaseDAO.update(self._model, self._properties)
         database.set_sqlalchemy_uri(database.sqlalchemy_uri)
+        try:
+            # Surface the UPDATE here rather than at the transaction decorator's
+            # commit, so a duplicate name can be reported as a validation error.
+            db.session.flush()
+        except IntegrityError as ex:
+            # Only a name collision becomes the validation error; anything else
+            # (e.g. a client-supplied ``uuid`` already in use) keeps its own path.
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            name = self._properties.get("database_name")
+            if name and not DatabaseDAO.validate_update_uniqueness(
+                self._model_id, name
+            ):
+                raise DatabaseInvalidError(
+                    exceptions=[DatabaseExistsValidationError()]
+                ) from ex
+            raise
 
         new_catalog = database.get_default_catalog()
 
@@ -280,13 +297,6 @@ class UpdateDatabaseCommand(BaseCommand):
             )
 
     def validate(self) -> None:
-        if database_name := self._properties.get("database_name"):
-            if not DatabaseDAO.validate_update_uniqueness(
-                self._model_id,
-                database_name,
-            ):
-                raise DatabaseInvalidError(exceptions=[DatabaseExistsValidationError()])
-
         if self._model:
             self._check_no_unsafe_secret_rebind()
 

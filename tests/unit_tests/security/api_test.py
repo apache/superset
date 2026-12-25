@@ -14,9 +14,12 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import inspect
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
+from flask import Flask
 from flask_appbuilder.security.sqla.models import User
 from marshmallow import ValidationError
 
@@ -164,6 +167,44 @@ def test_rls_rule_schema_requires_clause() -> None:
     with pytest.raises(ValidationError) as exc_info:
         RlsRuleSchema().load({"dataset": 41})
     assert "clause" in exc_info.value.messages
+
+
+@pytest.mark.parametrize("clause", ["", " ", "\t\n  "])
+def test_rls_rule_schema_rejects_blank_clause(clause: str) -> None:
+    """
+    An empty or whitespace-only ``clause`` would be rendered as ``WHERE ()``
+    and fail on the database, so it is rejected at load time.
+    """
+    with pytest.raises(ValidationError) as exc_info:
+        RlsRuleSchema().load({"dataset": 41, "clause": clause})
+    assert "clause" in exc_info.value.messages
+
+
+def test_rls_rule_schema_keeps_clause_with_surrounding_whitespace() -> None:
+    """A non-blank clause is loaded as sent, surrounding whitespace included."""
+    result = RlsRuleSchema().load({"clause": "  tenant_id = 1 "})
+    assert result == {"clause": "  tenant_id = 1 "}
+
+
+@pytest.mark.parametrize("clause", ["", "   "])
+def test_guest_token_endpoint_returns_400_for_blank_clause(clause: str) -> None:
+    """The guest token endpoint answers 400 and issues no token for a blank clause."""
+    from superset.security.api import SecurityRestApi
+
+    app = Flask(__name__)
+    api = MagicMock()
+    body = {
+        "user": {"username": "guest"},
+        "resources": [{"type": "dashboard", "id": "1"}],
+        "rls": [{"clause": clause}],
+    }
+    with app.test_request_context(json=body):
+        result = inspect.unwrap(SecurityRestApi.guest_token)(api)
+
+    assert result is api.response_400.return_value
+    message = api.response_400.call_args.kwargs["message"]
+    assert "clause" in message["rls"][0]
+    api.appbuilder.sm.create_guest_access_token.assert_not_called()
 
 
 @pytest.mark.parametrize("dataset", [0, -1, False])

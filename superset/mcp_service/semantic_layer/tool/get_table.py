@@ -83,9 +83,15 @@ from superset.semantic_layers.exceptions import (
     SemanticLayerConfigurationError,
 )
 from superset.utils import json
+from superset.utils.date_parser import is_no_time_range
 
 if TYPE_CHECKING:
     from superset.semantic_layers.models import SemanticView
+from superset.time_range_limits.policy import (
+    TimeRangeLimitError,
+    TimeRangeLimitsUnavailableError,
+)
+from superset.time_range_limits.telemetry import limit_path
 
 logger = logging.getLogger(__name__)
 
@@ -374,6 +380,88 @@ def _validate_explicit_grains(
     return None
 
 
+def _time_range_error(
+    problem: str, error_code: str = SemanticQueryErrorCode.INVALID_QUERY.value
+) -> SemanticLayerError:
+    return SemanticLayerError.create(
+        error=f"A time range (time_range or start_date/end_date) was {problem}",
+        error_type="ValidationError",
+        error_code=error_code,
+    )
+
+
+def _time_range_candidates(
+    request: GetTableRequest,
+    view: "SemanticView",
+    catalog: dict[str, Dimension],
+) -> set[str]:
+    """Names of the dimensions the time range could be placed on.
+
+    The query mapper narrows support by the grouped dimensions as well as the
+    metrics, so a date they rule out is not a candidate either.
+    """
+    if not request.dimensions:
+        return set(catalog)
+    return {
+        dimension.name
+        for dimension in view.get_compatible_dimension_metadata(
+            request.metrics, request.dimensions, request.dimension_grains
+        )
+    }
+
+
+def _default_time_column(
+    view: "SemanticView",
+    temporal: set[str],
+    supported: set[str],
+    selected: set[str],
+    metrics: list[str],
+    display_name: str,
+) -> str | SemanticLayerError:
+    """Choose the dimension a time range applies to when none was named.
+
+    A single selected temporal dimension comes first, as it does for
+    time_grain. Then the view's declared default, then the only temporal
+    dimension the selected metrics and dimensions can reach (``supported``).
+    Anything else is refused, so a range is never placed on a dimension the
+    metrics are not measured by.
+    """
+    if not temporal:
+        return _time_range_error(
+            f"provided but view '{display_name}' has no temporal dimension. "
+            "Omit the time range."
+        )
+    reachable: list[str] = sorted(temporal & supported)
+    grouped: list[str] = sorted(temporal & selected)
+    if len(grouped) == 1 and grouped[0] in reachable:
+        return grouped[0]
+    if len(grouped) == 1:
+        return _incompatible_dimensions_error(grouped, metrics, display_name)
+    selection: str = f"metric(s) {sorted(metrics)}" + (
+        f" and dimension(s) {sorted(selected)}" if selected else ""
+    )
+    declared: str | None = view.main_dttm_col
+    if declared is not None and declared in reachable:
+        return declared
+    if len(reachable) == 1:
+        return reachable[0]
+    if not reachable:
+        return _time_range_error(
+            f"provided, but no temporal dimension on view '{display_name}' "
+            f"can be reached from the selected {selection}. "
+            "Remove the time range, or call get_compatible_dimensions for "
+            "the valid combinations.",
+            # The code the query path reports for the same refusal.
+            error_code=UnrelatedFieldsError.code,
+        )
+    choices: str = ", ".join(f"'{name}'" for name in reachable)
+    return _time_range_error(
+        f"provided, but view '{display_name}' has more than one temporal "
+        f"dimension for the selected {selection}: {choices}. Set time_column "
+        "to the one the range applies to."
+    )
+
+
 def _resolve_external_view_metadata(
     request: GetTableRequest, view: "SemanticView"
 ) -> _ResolvedDatasource | SemanticLayerError:
@@ -385,20 +473,6 @@ def _resolve_external_view_metadata(
 
     warnings: list[str] = []
     time_col: str | None = request.time_column
-    if time_col is None and request.time_range:
-        dttm_cols: list[str] = [c.column_name for c in view.columns if c.is_dttm]
-        if dttm_cols:
-            time_col = dttm_cols[0]
-        else:
-            return SemanticLayerError.create(
-                error=(
-                    "A time range (time_range or start_date/end_date) was "
-                    f"provided but view '{display_name}' has no temporal "
-                    "dimension. Set time_column explicitly or omit the "
-                    "time range."
-                ),
-                error_type="ValidationError",
-            )
     if time_col is not None and time_col not in valid_dttm_columns:
         return SemanticLayerError.create(
             error=_time_column_error(time_col, valid_columns, display_name, "view"),
@@ -445,6 +519,32 @@ def _resolve_external_view_metadata(
             return error
         # time_column controls both filtering and the grain axis in the mapper.
         time_col = grain_column
+    # "No filter" restricts nothing, so it needs no time dimension.
+    if (
+        request.time_column is None
+        and request.time_range
+        and not is_no_time_range(request.time_range)
+        # Unknown names (metrics, dimensions, filters, order_by) are reported
+        # by _run_get_table_query, with their "Did you mean" hints.
+        and not _validate_request_names(request, valid_columns, valid_metrics)
+    ):
+        default_or_error: str | SemanticLayerError = time_col or (
+            _default_time_column(
+                view,
+                valid_dttm_columns,
+                _time_range_candidates(request, view, catalog),
+                set(request.dimensions),
+                request.metrics,
+                display_name,
+            )
+        )
+        if isinstance(default_or_error, SemanticLayerError):
+            return default_or_error
+        time_col = default_or_error
+        warnings.append(
+            f"time_range was applied to '{time_col}'. Set time_column to "
+            "filter on a different temporal dimension."
+        )
 
     return _ResolvedDatasource(
         display_name,
@@ -777,7 +877,7 @@ def _validate_datasource_selection(
     return None
 
 
-async def _get_table(
+async def _get_table(  # noqa: C901
     request: GetTableRequest,
     ctx: Context,
 ) -> GetTableResponse | SemanticLayerError:
@@ -904,6 +1004,13 @@ async def _get_table(
             error_code=error_code,
         )
 
+    except (TimeRangeLimitError, TimeRangeLimitsUnavailableError) as exc:
+        await ctx.error("Time range limits rejected the query")
+        return SemanticLayerError.create(
+            error=exc.error.message,
+            error_type=exc.error.error_type.value,
+        )
+
     except SemanticLayerConfigurationError:
         return SemanticLayerError.create(
             error=configuration_recovery_message(),
@@ -957,7 +1064,8 @@ async def _finalized_get_table(
 ) -> GetTableResponse | SemanticLayerError:
     """Contain and preflight one semantic-table producer invocation."""
     try:
-        response = await _get_table(request, ctx)
+        with limit_path("mcp"):
+            response = await _get_table(request, ctx)
     except Exception:
         _log_semantic_table_failure(
             "Unhandled exception while querying a semantic table"

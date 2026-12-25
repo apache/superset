@@ -221,6 +221,42 @@ def test_create_dataset_keeps_dropdown_schema_for_show_statement() -> None:
     assert command._properties["schema"] == "information_schema"
 
 
+def test_create_dataset_normalizes_catalog() -> None:
+    """A caller-supplied catalog is stored under the connection's name for it."""
+    mock_database = Mock(spec=Database)
+    mock_database.id = 1
+    mock_database.backend = "snowflake"
+    mock_database.db_engine_spec.engine = "snowflake"
+    mock_database.get_default_catalog.return_value = "SALES"
+    mock_database.allow_multi_catalog = False
+    mock_database.normalize_catalog.side_effect = lambda catalog: catalog.upper()
+
+    with (
+        patch(
+            "superset.commands.dataset.create.DatasetDAO.get_database_by_id",
+            return_value=mock_database,
+        ),
+        patch(
+            "superset.commands.dataset.create.DatasetDAO.validate_uniqueness",
+            return_value=True,
+        ) as validate_uniqueness,
+        patch("superset.commands.dataset.create.security_manager.raise_for_access"),
+        patch("superset.commands.dataset.create.populate_subjects"),
+    ):
+        command = CreateDatasetCommand(
+            {
+                "database": 1,
+                "catalog": "sales",
+                "schema": "public",
+                "table_name": "orders",
+            }
+        )
+        command.validate()
+
+    assert command._properties["catalog"] == "SALES"
+    assert validate_uniqueness.call_args.args[1].catalog == "SALES"
+
+
 def test_create_dataset_derives_catalog_and_schema() -> None:
     """A single three-part reference updates both catalog and schema."""
     command = _validate_virtual_dataset("select * from prod.sales.orders")
@@ -367,8 +403,8 @@ def test_create_dataset_passes_template_params() -> None:
 def test_create_dataset_auth_check_drops_reserved_params() -> None:
     """
     The SQL access check renders with the submitted params minus the names the
-    template processor consumes structurally, so the authorized render matches
-    execution (which never exposes them as Jinja variables).
+    template processor takes as its own keyword arguments, so the authorized
+    render matches execution (which never exposes them as Jinja variables).
     """
     mock_database = Mock(spec=Database)
     mock_database.id = 1

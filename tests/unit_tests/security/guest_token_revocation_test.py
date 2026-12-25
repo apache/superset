@@ -170,7 +170,7 @@ def _delete_revocation_entries() -> None:
     from superset.key_value.models import KeyValueEntry
 
     db.session.query(KeyValueEntry).filter(
-        KeyValueEntry.uuid.in_(_revocation_uuids())
+        KeyValueEntry.__table__.c.uuid.in_(_revocation_uuids())
     ).delete(synchronize_session=False)
     db.session.commit()  # pylint: disable=consider-using-transaction
 
@@ -354,10 +354,96 @@ def test_bump_raises_on_write_error_and_keeps_version(
     assert _stored_version() == 5
 
 
+def test_failed_first_bump_leaves_no_entry(
+    mocker: MockerFixture, clean_key_value_store: None
+) -> None:
+    """A first bump that fails after the placeholder insert leaves no row behind."""
+    # pylint: disable=import-outside-toplevel
+    from superset.daos.key_value import KeyValueDAO
+    from superset.key_value.models import KeyValueEntry
+
+    # On a SQLite metadata DB the savepoint around the placeholder insert is the
+    # first statement that writes, so releasing it must not commit. Other backends
+    # leave no row either, so the check holds whatever the test database is.
+    mocker.patch.object(
+        KeyValueDAO, "upsert_entry", side_effect=SQLAlchemyError("write failed")
+    )
+
+    with pytest.raises(GuestTokenRevocationVersionError):
+        bump_guest_token_revocation_version()
+
+    mocker.stopall()
+    db.session.rollback()  # pylint: disable=consider-using-transaction
+    assert (
+        db.session.query(KeyValueEntry)
+        .filter(KeyValueEntry.__table__.c.uuid.in_(_revocation_uuids()))
+        .count()
+        == 0
+    )
+
+
 def test_get_version_reads_stored_value(clean_key_value_store: None) -> None:
     """The validation-time getter returns the stored version."""
     _store_version(4)
     assert get_current_guest_token_revocation_version() == 4
+
+
+def test_get_version_reads_legacy_entry_when_current_entry_created_concurrently(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+    clean_key_value_store: None,
+) -> None:
+    """A read that migrates a legacy entry tolerates a concurrent first write."""
+    # pylint: disable=import-outside-toplevel
+    from superset.daos.key_value import KeyValueDAO
+    from superset.key_value.shared_entries import CODEC, RESOURCE
+
+    current_uuid, legacy_uuid, *_ = _revocation_uuids()
+    KeyValueDAO.create_entry(RESOURCE, 7, CODEC, legacy_uuid)
+    db.session.commit()  # pylint: disable=consider-using-transaction
+
+    get_value = KeyValueDAO.get_value
+    first_read = True
+
+    def get_value_then_concurrent_write(*args: Any, **kwargs: Any) -> Any:
+        # The read under the current key misses; the row then appears before
+        # the reader inserts its own copy of the legacy value.
+        nonlocal first_read
+        value = get_value(*args, **kwargs)
+        if first_read:
+            first_read = False
+            assert value is None
+            _store_version(8)
+            db.session.flush()
+        return value
+
+    mocker.patch.object(
+        KeyValueDAO, "get_value", side_effect=get_value_then_concurrent_write
+    )
+
+    with caplog.at_level("WARNING"):
+        assert get_current_guest_token_revocation_version() == 7
+    assert "Could not read guest token revocation version" not in caplog.text
+    mocker.stopall()
+    # The row written concurrently is kept, and later reads return it.
+    assert KeyValueDAO.get_value(RESOURCE, current_uuid, CODEC) == 8
+    assert get_current_guest_token_revocation_version() == 8
+
+
+def test_get_version_migrates_legacy_entry(clean_key_value_store: None) -> None:
+    """With only a legacy-algorithm entry, a read copies it to the current key."""
+    # pylint: disable=import-outside-toplevel
+    from superset.daos.key_value import KeyValueDAO
+    from superset.key_value.shared_entries import CODEC, RESOURCE
+
+    current_uuid, legacy_uuid, *_ = _revocation_uuids()
+    KeyValueDAO.create_entry(RESOURCE, 7, CODEC, legacy_uuid)
+    db.session.commit()  # pylint: disable=consider-using-transaction
+
+    assert get_current_guest_token_revocation_version() == 7
+    db.session.rollback()  # pylint: disable=consider-using-transaction
+    assert KeyValueDAO.get_value(RESOURCE, current_uuid, CODEC) == 7
+    assert KeyValueDAO.get_value(RESOURCE, legacy_uuid, CODEC) == 7
 
 
 def test_get_version_defaults_when_missing(mocker: MockerFixture) -> None:

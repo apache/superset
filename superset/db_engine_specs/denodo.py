@@ -99,7 +99,9 @@ class DenodoEngineSpec(BaseEngineSpec, BasicParametersMixin):
         "PT1M": "TRUNC({col},'MI')",
         "PT1H": "TRUNC({col},'HH')",
         "P1D": "TRUNC({col},'DDD')",
-        "P1W": "TRUNC({col},'W')",
+        # 'W' would align weeks to the weekday of the 1st of each month, so the
+        # last days of every month form a short week; 'IW' is always Monday
+        "P1W": "TRUNC({col},'IW')",
         "P1M": "TRUNC({col},'MONTH')",
         "P3M": "TRUNC({col},'Q')",
         "P1Y": "TRUNC({col},'YEAR')",

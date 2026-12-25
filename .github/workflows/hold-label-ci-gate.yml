@@ -18,15 +18,44 @@ name: Hold Label CI Gate
 
 on:
   pull_request:
-    types: [labeled, unlabeled]
+    # labeled/unlabeled drive the hold itself. synchronize, reopened and
+    # ready_for_review start fresh CI runs, so they get cancelled too while
+    # the PR already carries a hold label.
+    types: [labeled, unlabeled, synchronize, reopened, ready_for_review]
 
 permissions: {}
 
 jobs:
   cancel-on-hold:
     name: Cancel CI runs when hold label applied
-    if: github.event.action == 'labeled' && startsWith(github.event.label.name, 'hold')
+    # On a push (or reopen / ready for review) the job only starts when a
+    # label name starts with "hold", so a PR without one takes no runner.
+    # The leading comma makes `contains()` act as a prefix match.
+    # `contains()` ignores case; the script below makes the exact call.
+    #
+    # An expression can't say "a hold that isn't hold:audit-*", so a push to
+    # a PR whose only holds are hold:audit-* labels still starts this job.
+    # The script then finds nothing to do and ends: one short ubuntu-slim
+    # job per push, and most held PRs are of that kind.
+    if: >-
+      (github.event.action == 'labeled'
+        && startsWith(github.event.label.name, 'hold'))
+      || (github.event.action != 'labeled'
+        && github.event.action != 'unlabeled'
+        && contains(format(',{0}', join(github.event.pull_request.labels.*.name, ',')), ',hold'))
     runs-on: ubuntu-slim
+    # One at a time per PR and commit. Never cancel-in-progress, and
+    # rerun-on-unhold is outside this group, so an unhold is never held up
+    # behind a cancel. Each pass re-reads the PR's labels before cancelling
+    # anything, and on a push a run that was re-run is never cancelled, so
+    # the runs an unhold re-ran while this job was waiting stay.
+    concurrency:
+      group: hold-label-ci-gate-cancel-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+      cancel-in-progress: false
+    # A PR from a fork gets a read-only token on `pull_request` whatever is
+    # asked for here, so there the cancel is refused and the job only
+    # reports that. Both scripts in this file are tested in
+    # .github/scripts/hold-label-ci-gate.test.js.
     permissions:
       actions: write
       pull-requests: read
@@ -37,41 +66,213 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
             const { owner, repo } = context.repo;
-            const sha = context.payload.pull_request.head.sha;
+            const pr = context.payload.pull_request;
+            const sha = pr.head.sha;
+            const onPush = ['synchronize', 'reopened', 'ready_for_review']
+              .includes(context.payload.action);
 
-            const { data: { workflow_runs: runs } } =
-              await github.rest.actions.listWorkflowRunsForRepo({
+            // On a push this run starts alongside the CI runs it should
+            // cancel, and GitHub may not have created all of them yet. So
+            // it looks again every POLL_MS until two passes in a row find
+            // nothing, for at most MAX_PASSES passes. A run created after
+            // that is not cancelled: the next push has its own run of
+            // this job, for its own commit.
+            const POLL_MS = 15000;
+            const MAX_PASSES = 8;
+
+            // hold:audit-* labels are added by the wiki labeler, whose
+            // label events start no workflows, so CI keeps running on
+            // those PRs for the reviewer who clears the hold. A push to a
+            // PR whose only holds are audit holds keeps that behavior. A
+            // hold:audit-* label added by hand still cancels, as before.
+            const isGateHold = name =>
+              name.startsWith('hold') && !(onPush && name.startsWith('hold:audit-'));
+
+            // Read the labels live, not from the event payload: a hold
+            // removed since the event (and rerun-on-unhold already run)
+            // must not get its re-runs cancelled.
+            async function holds() {
+              const { data } = await github.rest.pulls.get({
                 owner,
                 repo,
-                head_sha: sha,
-                per_page: 100,
+                pull_number: pr.number,
               });
+              const names = data.labels.map(l => l.name);
+              // On a label event, act only while that label is still on
+              // the PR: a run that waited in the queue past its unhold must
+              // not cancel what the unhold re-ran.
+              if (!onPush && !names.includes(context.payload.label.name)) {
+                return [];
+              }
+              return names.filter(isGateHold);
+            }
 
             // The wiki labeler trigger starts the run that turns the
             // check-hold-label status into a failure for this hold, so
             // leave it running. (wiki-labeler.yml itself runs on
             // workflow_run with the default branch's head SHA, so it is
-            // never in this list.)
-            const keep = ['.github/workflows/wiki-labeler-trigger.yml'];
-            const active = runs.filter(r =>
-              ['in_progress', 'queued', 'waiting', 'requested', 'pending'].includes(r.status)
-              && !keep.includes(r.path)
-              && r.id !== context.runId
-            );
+            // never in this list.) This workflow's own runs are left
+            // alone too, so a rerun-on-unhold in flight is never cut off.
+            // The close and Showtime triggers are left alone as well:
+            // cancel-runs-on-pr-close.yml and showtime.yml only act when
+            // their trigger run succeeds.
+            const keep = [
+              '.github/workflows/wiki-labeler-trigger.yml',
+              '.github/workflows/hold-label-ci-gate.yml',
+              '.github/workflows/cancel-runs-on-pr-close-trigger.yml',
+              '.github/workflows/showtime-trigger.yml',
+            ];
+            // A run waiting for a maintainer's approval is not here: it is
+            // `completed` with the conclusion `action_required`, and holds
+            // no runner. Once approved it is `queued` like any other.
+            const activeStatuses = ['in_progress', 'queued', 'waiting', 'requested', 'pending'];
 
-            core.info(`Found ${active.length} active run(s) to cancel for SHA ${sha}`);
-
-            for (const run of active) {
-              try {
-                await github.rest.actions.cancelWorkflowRun({
+            // Runs are listed by head commit, and nothing on a run says
+            // which PR it belongs to. Another open PR can have the same
+            // branch and repository at this commit as its head (one branch
+            // opened against two bases), and its runs look the same as
+            // this PR's. Those are left alone, and so is a run whose head
+            // can't be checked. cancel-runs-on-pr-close.yml does the same.
+            // The answer is kept for one pass only (cancelActive clears
+            // it): such a PR can be opened between two passes.
+            const sharedWith = new Map();
+            const othersAt = async run => {
+              const key = `${run.head_repository.full_name}:${run.head_branch}`;
+              if (!sharedWith.has(key)) {
+                const open = await github.paginate(github.rest.pulls.list, {
                   owner,
                   repo,
-                  run_id: run.id,
+                  state: 'open',
+                  head: `${run.head_repository.owner.login}:${run.head_branch}`,
+                  per_page: 100,
                 });
-                core.info(`Cancelled run ${run.id} (${run.name})`);
-              } catch (err) {
-                core.warning(`Could not cancel run ${run.id}: ${err.message}`);
+                sharedWith.set(key, open
+                  .filter(other =>
+                    other.number !== pr.number
+                    && other.head.sha === sha
+                    && other.head.repo?.full_name === run.head_repository.full_name
+                  )
+                  .map(other => `#${other.number}`));
               }
+              return sharedWith.get(key);
+            };
+
+            // What a token without `actions: write` gets back. Other 403s
+            // (a rate limit) are failures like any other.
+            const isReadOnly = err =>
+              err.status === 403 && /not accessible/i.test(`${err.message}`);
+
+            const done = new Set(); // cancelled, or to be left alone
+            const failing = new Map(); // run id -> the last error
+            let cancelled = 0;
+            let readOnly = false;
+
+            // Returns how many runs this pass tried to cancel.
+            async function cancelActive() {
+              sharedWith.clear();
+              const runs = await github.paginate(
+                github.rest.actions.listWorkflowRunsForRepo,
+                { owner, repo, head_sha: sha, per_page: 100 },
+              );
+              const active = runs.filter(r =>
+                activeStatuses.includes(r.status)
+                && !keep.includes(r.path)
+                && r.id !== context.runId
+                && !done.has(r.id)
+                // A second attempt on a commit that was just pushed is a
+                // re-run, by rerun-on-unhold or by hand.
+                && !(onPush && r.run_attempt > 1)
+              );
+
+              core.info(`Found ${active.length} active run(s) to cancel for SHA ${sha}`);
+
+              let tried = 0;
+              for (const run of active) {
+                if (!run.head_repository || !run.head_branch) {
+                  done.add(run.id);
+                  core.info(`Left run ${run.id} (${run.name}): its head branch or repository is unknown.`);
+                  continue;
+                }
+                let others;
+                try {
+                  others = await othersAt(run);
+                } catch (err) {
+                  failing.set(run.id, err);
+                  core.warning(`Left run ${run.id} (${run.name}): could not check for other open PRs with the same head: ${err}`);
+                  continue;
+                }
+                if (others.length > 0) {
+                  done.add(run.id);
+                  core.info(`Left run ${run.id} (${run.name}): open PR(s) ${others.join(', ')} have the same head.`);
+                  continue;
+                }
+                tried += 1;
+                try {
+                  await github.rest.actions.cancelWorkflowRun({
+                    owner,
+                    repo,
+                    run_id: run.id,
+                  });
+                  // Only now: a cancel that failed is tried again on the
+                  // next pass.
+                  done.add(run.id);
+                  failing.delete(run.id);
+                  cancelled += 1;
+                  core.info(`Cancelled run ${run.id} (${run.name})`);
+                } catch (err) {
+                  if (err.status === 409) {
+                    // The run finished between the listing and the cancel.
+                    done.add(run.id);
+                    failing.delete(run.id);
+                    core.info(`Run ${run.id} (${run.name}) had already completed.`);
+                  } else if (isReadOnly(err)) {
+                    readOnly = true;
+                    return tried;
+                  } else {
+                    failing.set(run.id, err);
+                    core.warning(`Could not cancel run ${run.id} (${run.name}): ${err}`);
+                  }
+                }
+              }
+              return tried;
+            }
+
+            const held = await holds();
+            if (held.length === 0) {
+              core.info('No hold label on the PR that cancels CI; nothing to do.');
+              return;
+            }
+            core.info(`PR #${pr.number} is held by: ${held.join(', ')}`);
+            await cancelActive();
+
+            if (onPush) {
+              let quiet = 0;
+              let passes = 1;
+              while (!readOnly && quiet < 2 && passes < MAX_PASSES) {
+                await new Promise(resolve => setTimeout(resolve, POLL_MS));
+                if ((await holds()).length === 0) {
+                  core.info('Hold label removed meanwhile; stopping.');
+                  break;
+                }
+                passes += 1;
+                quiet = (await cancelActive()) === 0 ? quiet + 1 : 0;
+              }
+              if (!readOnly && quiet < 2 && passes >= MAX_PASSES) {
+                core.info(`Stopped looking after ${passes} passes; runs were still turning up.`);
+              }
+            }
+
+            if (readOnly) {
+              const why = 'This token is read-only (a PR from a fork gets one), so it could not cancel the runs of the held PR.';
+              core.warning(why);
+              await core.summary.addRaw(`${why}\n`).write();
+              return;
+            }
+            await core.summary
+              .addRaw(`Cancelled ${cancelled} run(s) for PR #${pr.number} at ${sha}, held by ${held.join(', ')}.\n`)
+              .write();
+            if (failing.size > 0) {
+              core.setFailed(`${failing.size} run(s) could not be cancelled; see the warnings above.`);
             }
 
   rerun-on-unhold:
@@ -88,34 +289,105 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
             const { owner, repo } = context.repo;
-            const sha = context.payload.pull_request.head.sha;
+            const pr = context.payload.pull_request;
+            const sha = pr.head.sha;
 
-            // Check that no other hold* labels remain on the PR
-            const labels = context.payload.pull_request.labels.map(l => l.name);
-            const stillHeld = labels.some(l => l.startsWith('hold'));
+            // Check that no other hold label keeps CI cancelled. Read
+            // live, like cancel-on-hold does: the event's labels are as
+            // old as this run's time in the queue.
+            const { data: live } = await github.rest.pulls.get({
+              owner,
+              repo,
+              pull_number: pr.number,
+            });
+            if (live.state === 'closed') {
+              core.info('PR is closed; skipping re-run.');
+              return;
+            }
+            // Taking off a hold that isn't hold:audit-* re-runs CI even if
+            // audit holds stay: cancel-on-hold ignores those on a push, so
+            // it was the other hold that cancelled the runs (or an audit
+            // hold added by hand, whose runs the next push would start
+            // again anyway). Taking off an audit hold waits for every hold
+            // to go.
+            const isAudit = name => name.startsWith('hold:audit-');
+            const auditRemoved = isAudit(context.payload.label.name);
+            const stillHeld = live.labels.some(({ name }) =>
+              name.startsWith('hold') && (auditRemoved || !isAudit(name))
+            );
             if (stillHeld) {
               core.info('PR still has a hold label — skipping re-run.');
               return;
             }
 
-            const { data: { workflow_runs: runs } } =
-              await github.rest.actions.listWorkflowRunsForRepo({
-                owner,
-                repo,
-                head_sha: sha,
-                per_page: 100,
-              });
+            // Every page, like cancel-on-hold: a run it cancelled must be
+            // in this list to be re-run.
+            const runs = await github.paginate(
+              github.rest.actions.listWorkflowRunsForRepo,
+              { owner, repo, head_sha: sha, per_page: 100 },
+            );
 
             // A re-run trigger would replay its original event, which can
             // be a full wiki labeling pass that puts back a cleared
             // hold:audit-* label. The unlabeled event already started a
             // trigger run of its own.
-            const cancelled = runs.filter(r =>
+            const skip = '.github/workflows/wiki-labeler-trigger.yml';
+
+            // Only the newest run of each workflow and event on this SHA
+            // is a candidate. A re-run replays its original payload, so an
+            // older run that a newer one superseded (e.g. a draft-time run
+            // cancelled when the PR was marked ready) would cancel the
+            // newer run's re-run (same concurrency group) and report skips.
+            //
+            // Nothing records why a run was cancelled, so this also
+            // re-runs runs that something else cancelled on this commit,
+            // such as cancel-runs-on-pr-close.yml on a PR that was closed
+            // and then reopened.
+            const newest = new Map();
+            for (const r of runs) {
+              if (r.path === skip) continue;
+              const key = `${r.path}:${r.event}`;
+              const seen = newest.get(key);
+              if (!seen || r.run_number > seen.run_number) newest.set(key, r);
+            }
+            const superseded = runs.filter(r =>
               r.conclusion === 'cancelled'
-              && r.path !== '.github/workflows/wiki-labeler-trigger.yml'
+              && r.path !== skip
+              && newest.get(`${r.path}:${r.event}`) !== r
+            );
+            const cancelled = [...newest.values()].filter(r =>
+              r.conclusion === 'cancelled'
             );
             core.info(`Found ${cancelled.length} cancelled run(s) to re-trigger for SHA ${sha}`);
+            for (const run of superseded) {
+              core.info(`Skipping run ${run.id} (${run.name}): superseded by a newer run`);
+            }
 
+            // What a token without `actions: write` gets back.
+            const isReadOnly = err =>
+              err.status === 403 && /not accessible/i.test(`${err.message}`);
+
+            // Two holds taken off together start two of these jobs. Both
+            // find no hold left and list the same cancelled runs, and the
+            // slower one's re-runs are refused. So after a refusal the run
+            // is read again: one that is no longer the cancelled attempt
+            // in the list was re-run by someone else, which is the result
+            // this job wanted.
+            const rerunElsewhere = async run => {
+              try {
+                const { data: now } = await github.rest.actions.getWorkflowRun({
+                  owner,
+                  repo,
+                  run_id: run.id,
+                });
+                return now.run_attempt > run.run_attempt
+                  || now.status !== 'completed';
+              } catch {
+                return false;
+              }
+            };
+
+            let failed = 0;
             for (const run of cancelled) {
               try {
                 await github.rest.actions.reRunWorkflow({
@@ -125,6 +397,20 @@ jobs:
                 });
                 core.info(`Re-triggered run ${run.id} (${run.name})`);
               } catch (err) {
-                core.warning(`Could not re-run ${run.id}: ${err.message}`);
+                if (isReadOnly(err)) {
+                  const why = 'This token is read-only (a PR from a fork gets one), so it could not re-run the cancelled runs.';
+                  core.warning(why);
+                  await core.summary.addRaw(`${why}\n`).write();
+                  return;
+                }
+                if (await rerunElsewhere(run)) {
+                  core.info(`Run ${run.id} (${run.name}) had already been re-run.`);
+                  continue;
+                }
+                failed += 1;
+                core.warning(`Could not re-run ${run.id} (${run.name}): ${err}`);
               }
+            }
+            if (failed > 0) {
+              core.setFailed(`${failed} of ${cancelled.length} cancelled run(s) could not be re-run; see the warnings above.`);
             }
