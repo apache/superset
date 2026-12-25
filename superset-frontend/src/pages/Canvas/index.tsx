@@ -35,7 +35,7 @@ import {
   Tag,
 } from '@superset-ui/core/components';
 import type { MenuItem } from '@superset-ui/core/components/Menu';
-import { chat, setActiveCanvas, useChat } from 'src/core';
+import { chat, setActiveCanvas, setWidgets, useChat } from 'src/core';
 import CrudThemeProvider from 'src/components/CrudThemeProvider';
 import injectCustomCss from 'src/dashboard/util/injectCustomCss';
 import { useApiV1Resource } from 'src/hooks/apiResources';
@@ -241,10 +241,27 @@ function CanvasContent({ id }: { id: number }) {
         }
       : undefined;
   const hasActive = active !== undefined;
+  // The canvas on screen is the live one or a version previewed in its place.
+  const isEmpty =
+    state.status === 'complete' &&
+    (history.preview?.rendered ?? state.result).definition.root.children
+      .length === 0;
   useEffect(() => {
     if (!hasActive) setActiveCanvas(undefined);
   }, [hasActive]);
-  useEffect(() => () => setActiveCanvas(undefined), [id]);
+  // The grid reports the widgets it draws but leaves them when it unmounts,
+  // as a version preview remounts it while the canvas stays open. So they go
+  // here: with the canvas, and while it draws no grid.
+  useEffect(() => {
+    if (!hasActive || isEmpty) setWidgets([]);
+  }, [hasActive, isEmpty]);
+  useEffect(
+    () => () => {
+      setActiveCanvas(undefined);
+      setWidgets([]);
+    },
+    [id],
+  );
 
   // Raised once the canvas is actually on screen -- both the metadata and the
   // definition have arrived -- rather than when the component first renders,
@@ -294,7 +311,6 @@ function CanvasContent({ id }: { id: number }) {
 
   const { preview } = history;
   const shown = preview?.rendered ?? state.result;
-  const isEmpty = shown.definition.root.children.length === 0;
   const restore = async (versionUuid: string) => {
     const result = await history.restore(versionUuid);
     await reload();

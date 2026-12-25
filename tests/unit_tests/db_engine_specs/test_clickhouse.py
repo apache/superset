@@ -1378,6 +1378,71 @@ def test_clickhouse_connect_resolves_clickhouse_disallowed_defaults() -> None:
     assert "remote" in connect
 
 
+# Columns of EXPLAIN ESTIMATE, from
+# https://clickhouse.com/docs/sql-reference/statements/explain
+@pytest.mark.parametrize(
+    "spec_name", ["ClickHouseEngineSpec", "ClickHouseConnectEngineSpec"]
+)
+def test_estimate_statement_cost(spec_name: str) -> None:
+    from superset.db_engine_specs import clickhouse
+
+    spec = getattr(clickhouse, spec_name)
+    cursor = Mock()
+    # The docs' single-table example, plus a second table joined to it.
+    cursor.fetchall.return_value = [
+        ("default", "ttt", 1, 128, 8),
+        ("default", "events", 12, 1048576, 128),
+    ]
+
+    result = spec.estimate_statement_cost(Mock(), "SELECT * FROM ttt", cursor)
+
+    cursor.execute.assert_called_once_with("EXPLAIN ESTIMATE SELECT * FROM ttt")
+    assert result == {
+        "parts_scanned": 13,
+        "rows_scanned": 1048704,
+        "marks_scanned": 136,
+    }
+
+
+def test_estimate_statement_cost_without_merge_tree_tables() -> None:
+    from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+
+    cursor = Mock()
+    cursor.fetchall.return_value = []
+
+    assert ClickHouseConnectEngineSpec.estimate_statement_cost(
+        Mock(), "SELECT 1", cursor
+    ) == {"parts_scanned": None, "rows_scanned": None, "marks_scanned": None}
+
+
+def test_query_cost_formatter() -> None:
+    from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+
+    assert ClickHouseConnectEngineSpec.query_cost_formatter(
+        [
+            {"parts_scanned": 13, "rows_scanned": 1048704, "marks_scanned": 136},
+            {"parts_scanned": None, "rows_scanned": None, "marks_scanned": None},
+        ]
+    ) == [
+        {
+            "Rows scanned": "1,048,704",
+            "Parts scanned": "13",
+            "Marks scanned": "136",
+        },
+        {
+            "Rows scanned": "",
+            "Parts scanned": "",
+            "Marks scanned": "",
+        },
+    ]
+
+
+def test_get_allow_cost_estimate() -> None:
+    from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+
+    assert ClickHouseConnectEngineSpec.get_allow_cost_estimate({}) is True
+
+
 def test_get_function_names_unreachable_database_logs_warning() -> None:
     """
     An unreachable database yields no function names and a warning, not an error.

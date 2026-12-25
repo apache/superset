@@ -993,21 +993,27 @@ def test_import_charts_command_names_failing_database(
     mocker: MockerFixture, session: Session
 ) -> None:
     """A recognized database failure is a 400 that names the file, not a 500."""
+    from types import SimpleNamespace
+
     from sqlalchemy.exc import OperationalError
 
     from superset.commands.chart.importers.v1 import ImportChartsCommand
     from superset.commands.importers.v1.errors import ImportAssetError
+    from superset.databases.error_provenance import mark_database_engine_error
 
     Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
     configs = _chart_bundle_configs()
     configs["databases/examples.yaml"]["sqlalchemy_uri"] = "postgresql://user@host/db"
+    error = OperationalError(
+        None,
+        None,
+        Exception('password authentication failed for user "hidden-user"'),
+    )
+    # Raised by the imported connection's engine, which marks its errors.
+    mark_database_engine_error(SimpleNamespace(sqlalchemy_exception=error))
     mocker.patch(
-        "superset.commands.chart.importers.v1.import_database",
-        side_effect=OperationalError(
-            None,
-            None,
-            Exception('password authentication failed for user "hidden-user"'),
-        ),
+        "superset.commands.database.importers.v1.utils.import_database",
+        side_effect=error,
     )
 
     with pytest.raises(ImportAssetError) as caught:
@@ -1033,7 +1039,7 @@ def test_import_charts_command_security_failure_is_403(
     configs = _chart_bundle_configs()
     database = mocker.MagicMock(uuid=configs["databases/examples.yaml"]["uuid"], id=1)
     mocker.patch(
-        "superset.commands.chart.importers.v1.import_database",
+        "superset.commands.database.importers.v1.utils.import_database",
         return_value=database,
     )
     mocker.patch(
@@ -1065,7 +1071,7 @@ def test_import_charts_command_unexpected_chart_failure_has_reference(
     Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
     configs = _chart_bundle_configs()
     mocker.patch(
-        "superset.commands.chart.importers.v1.import_database",
+        "superset.commands.database.importers.v1.utils.import_database",
         return_value=mocker.MagicMock(
             uuid=configs["databases/examples.yaml"]["uuid"], id=1
         ),
@@ -1090,6 +1096,41 @@ def test_import_charts_command_unexpected_chart_failure_has_reference(
     assert "chart bundle" in caught.value.message
     assert "Reference:" in caught.value.message
     assert "internal-secret" not in caught.value.message
+
+
+def test_import_charts_command_never_overwrites_databases(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """A chart bundle imported with ``overwrite=True`` still reuses its
+    databases: only the charts are overwritten."""
+    from superset.commands.chart.importers.v1 import ImportChartsCommand
+
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    configs = _chart_bundle_configs()
+    database_config = copy.deepcopy(configs["databases/examples.yaml"])
+    import_database = mocker.patch(
+        "superset.commands.database.importers.v1.utils.import_database",
+        return_value=mocker.MagicMock(uuid=database_config["uuid"], id=1),
+    )
+    mocker.patch(
+        "superset.commands.chart.importers.v1.import_dataset",
+        return_value=mocker.MagicMock(id=1, table_name="video_game_sales"),
+    )
+    mocker.patch(
+        "superset.commands.chart.importers.v1.get_default_viewers_for_current_user",
+        return_value=[],
+    )
+    import_charts = mocker.patch(
+        "superset.commands.chart.importers.v1.import_charts", return_value=[]
+    )
+
+    ImportChartsCommand._import(configs, overwrite=True)
+
+    import_database.assert_called_once_with(
+        database_config, overwrite=False, partial_secure_extra=False
+    )
+    # the flag still reaches the charts themselves
+    assert import_charts.call_args.kwargs["overwrite"] is True
 
 
 DATASET_FILE = "datasets/imported_dataset.yaml"
@@ -1232,3 +1273,54 @@ def test_dataset_import_still_checks_policies_it_writes(
             ]
         }
     }
+
+
+def test_import_command_reports_failed_deferred_data_load(
+    mocker: MockerFixture, session_with_schema: Session
+) -> None:
+    """
+    A data load that fails after the bundle's files are imported is reported
+    against the bundle with a reference, like a failure during the import step.
+    """
+    from types import SimpleNamespace
+
+    from sqlalchemy.exc import OperationalError
+
+    from superset.commands.chart.importers.v1 import ImportChartsCommand
+    from superset.commands.dataset.importers.v1 import utils
+    from superset.commands.importers.v1.errors import ImportAssetError
+    from superset.databases.error_provenance import mark_database_engine_error
+    from tests.integration_tests.fixtures.importexport import (
+        database_config,
+        dataset_config,
+        metadata_files,
+    )
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+
+    dataset = copy.deepcopy(dataset_config)
+    dataset["data"] = "https://example.com/data.csv"
+    contents = {
+        "metadata.yaml": yaml.safe_dump(metadata_files["chart"]),
+        "databases/imported_database.yaml": yaml.safe_dump(database_config),
+        DATASET_FILE: yaml.safe_dump(dataset),
+        "charts/imported_chart.yaml": yaml.safe_dump(chart_config),
+    }
+    mocker.patch.object(Database, "has_table", return_value=False)
+    mocker.patch.object(utils, "_loads_inside_transaction", return_value=False)
+    mocker.patch.object(utils, "_drop_table")
+    error = OperationalError(None, None, Exception("secret-driver-text"))
+    # Raised by the destination connection's engine, which marks its errors.
+    mark_database_engine_error(SimpleNamespace(sqlalchemy_exception=error))
+    load_data = mocker.patch.object(utils, "load_data", side_effect=error)
+
+    with pytest.raises(ImportAssetError) as excinfo:
+        ImportChartsCommand(contents).run()
+
+    load_data.assert_called_once()
+    assert excinfo.value.__cause__ is error
+    assert excinfo.value.status == 500
+    assert "Could not import chart bundle." in excinfo.value.message
+    assert "Reference: " in excinfo.value.message
+    assert "secret-driver-text" not in excinfo.value.message
