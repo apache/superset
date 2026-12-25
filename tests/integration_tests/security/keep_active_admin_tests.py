@@ -89,9 +89,11 @@ class KeepActiveAdminTestCase(SupersetTestCase):
         self.user_ids.append(user.id)
         return user.id
 
-    def make_group(self, user_ids: list[int], admin: bool = True) -> int:
+    def make_group(
+        self, user_ids: list[int], admin: bool = True, name: str = GROUP
+    ) -> int:
         group = Group(
-            name=GROUP,
+            name=name,
             roles=[db.session.get(Role, self.role_id)] if admin else [],
             users=[
                 db.session.get(security_manager.user_model, user_id)
@@ -213,6 +215,120 @@ class TestKeepActiveAdminApi(KeepActiveAdminTestCase):
         )
         assert response.status_code == 200, response.json
         assert self.active_admin_ids() == {gamma_id}
+
+    def save_as_the_role_editor(
+        self, current_user_ids: list[int], user_ids: list[int], group_ids: list[int]
+    ) -> list[Any]:
+        """
+        Send what the role editor (``RoleListEditModal``) sends for the users
+        and groups of the role, in its order: the users with the added ones,
+        then the groups, then the users without the removed ones. Stops at a
+        request that is not answered 200, as the editor does.
+        """
+        adds = bool(set(user_ids) - set(current_user_ids))
+        removes = bool(set(current_user_ids) - set(user_ids))
+        requests: list[tuple[str, dict[str, list[int]]]] = []
+        if adds:
+            first = sorted({*current_user_ids, *user_ids}) if removes else user_ids
+            requests.append(("users", {"user_ids": first}))
+        requests.append(("groups", {"group_ids": group_ids}))
+        if removes or not adds:
+            requests.append(("users", {"user_ids": user_ids}))
+        responses = []
+        for members, payload in requests:
+            response = self.client.put(
+                f"/api/v1/security/roles/{self.role_id}/{members}", json=payload
+            )
+            responses.append(response)
+            if response.status_code != 200:
+                break
+        return responses
+
+    def assert_all_saved(self, responses: list[Any]) -> None:
+        assert [r.status_code for r in responses] == [200] * len(responses), [
+            r.json for r in responses
+        ]
+
+    def test_role_editor_moves_the_only_admin_from_the_role_to_a_group(self) -> None:
+        admin_id = self.make_user("only")
+        group_id = self.make_group([admin_id], admin=False)
+
+        responses = self.save_as_the_role_editor([admin_id], [], [group_id])
+
+        self.assert_all_saved(responses)
+        assert self.active_admin_ids() == {admin_id}
+        # Sent the other way round, the users request is the one refused.
+        response = self.client.put(
+            f"/api/v1/security/roles/{self.role_id}/groups", json={"group_ids": []}
+        )
+        self.assert_refused(response, admin_id)
+
+    def test_role_editor_moves_the_only_admin_from_a_group_to_the_role(self) -> None:
+        admin_id = self.make_user("via_group", admin=False)
+        self.make_group([admin_id])
+
+        responses = self.save_as_the_role_editor([], [admin_id], [])
+
+        self.assert_all_saved(responses)
+        assert self.active_admin_ids() == {admin_id}
+        user = db.session.get(security_manager.user_model, admin_id)
+        assert ADMIN_ROLE in {role.name for role in user.roles}
+
+    def test_role_editor_adds_and_removes_in_both_lists_at_once(self) -> None:
+        # The only active administrator moves from the role to a new group,
+        # while an inactive user joins the role and an empty group leaves it.
+        admin_id = self.make_user("only")
+        inactive_id = self.make_user("inactive", admin=False, active=False)
+        leaving_group_id = self.make_group([])
+        joining_group_id = self.make_group(
+            [admin_id], admin=False, name=f"{GROUP}_joining"
+        )
+
+        responses = self.save_as_the_role_editor(
+            [admin_id], [inactive_id], [joining_group_id]
+        )
+
+        self.assert_all_saved(responses)
+        assert len(responses) == 3
+        assert self.active_admin_ids() == {admin_id}
+        role = db.session.get(Role, self.role_id)
+        assert {user.id for user in role.user} == {inactive_id}
+        assert {group.id for group in role.groups} == {joining_group_id}
+        assert leaving_group_id not in {group.id for group in role.groups}
+
+    def test_role_editor_adds_and_removes_in_both_lists_the_other_way(self) -> None:
+        # The only active administrator has the role through a group that
+        # leaves it, while another active user joins the role directly, an
+        # inactive user leaves it and an empty group joins it.
+        admin_id = self.make_user("via_group", admin=False)
+        inactive_id = self.make_user("inactive", active=False)
+        next_id = self.make_user("next", admin=False)
+        self.make_group([admin_id])
+        joining_group_id = self.make_group([], admin=False, name=f"{GROUP}_joining")
+
+        responses = self.save_as_the_role_editor(
+            [inactive_id], [next_id], [joining_group_id]
+        )
+
+        self.assert_all_saved(responses)
+        assert len(responses) == 3
+        assert self.active_admin_ids() == {next_id}
+
+    def test_role_editor_is_refused_when_the_result_has_no_active_admin(self) -> None:
+        # The edit as a whole leaves nobody active with the role, so its last
+        # request is refused. The requests before it are already saved.
+        admin_id = self.make_user("only")
+        inactive_id = self.make_user("inactive", admin=False, active=False)
+        group_id = self.make_group([], admin=False)
+
+        responses = self.save_as_the_role_editor([admin_id], [inactive_id], [group_id])
+
+        assert [r.status_code for r in responses] == [200, 200, 422]
+        assert responses[-1].json["message"] == MESSAGE
+        assert self.active_admin_ids() == {admin_id}
+        role = db.session.get(Role, self.role_id)
+        assert {user.id for user in role.user} == {admin_id, inactive_id}
+        assert {group.id for group in role.groups} == {group_id}
 
     def test_refuses_to_take_the_admin_role_from_the_last_group(self) -> None:
         admin_id = self.make_user("via_group", admin=False)

@@ -202,21 +202,28 @@ class UserDAO(BaseDAO[User]):
                         setting=setting,
                     )
                 )
-        admin_role_name = current_app.config["AUTH_ROLE_ADMIN"]
-        # Roles can come from the user's groups as well as directly.
-        user_roles = security_manager.get_user_roles(user)
-        if admin_role_name not in {role.name for role in user_roles}:
-            return
+        # Every delete takes the role lock, whoever is deleted, and only then
+        # reads who the administrators are, from the membership tables rather
+        # than from the loaded object. A change that makes this user an
+        # administrator (a grant to the user or to one of its groups) has then
+        # either been committed, and is read here, or waits for this delete to
+        # finish. Taking the lock on every delete also makes them take turns:
+        # concurrent deletes of users who reference each other would otherwise
+        # deadlock.
         cls._lock_admin_role()
-        if not user.active:
-            # Inactive administrators still take the role lock above, so their
-            # deletes take turns too: concurrent deletes of users who reference
-            # each other would otherwise deadlock. They skip the count, though,
-            # because deleting an inactive user does not change how many
-            # active administrators there are.
-            return
         leaving = {u.id for u in together_with or ()} | {user.id}
-        if not cls._active_admin_exists(excluding=leaving):
+        # Looking for another administrator comes first, for every user. It is
+        # a locking read, so under REPEATABLE READ on PostgreSQL, where a grant
+        # committed since the snapshot cannot be seen, it fails with a
+        # serialization error if that administrator has been removed since.
+        if cls._active_admin_exists(excluding=leaving):
+            return
+        if not user.active:
+            # Deleting an inactive user does not change how many active
+            # administrators there are. ``release_references`` reads the flag
+            # again under the row lock.
+            return
+        if cls._holds_admin_role(user.id):
             raise UserDeletionBlockedError(
                 _(
                     "Superset needs at least one active administrator, and "
@@ -239,6 +246,45 @@ class UserDAO(BaseDAO[User]):
         db.session.query(Role).filter_by(
             name=current_app.config["AUTH_ROLE_ADMIN"]
         ).with_for_update(key_share=True).one_or_none()
+
+    @staticmethod
+    def _holds_admin_role(user_id: int) -> bool:
+        """
+        Whether the user holds the administrator role, directly or through a
+        group, according to the membership tables. Call with the role locked
+        (``_lock_admin_role``).
+
+        The user table is left out of the read, so the user row is not locked
+        here; ``release_references`` locks it later.
+        """
+        admin_role_name = current_app.config["AUTH_ROLE_ADMIN"]
+
+        # A locking read, for the reasons given in ``_active_admin_exists``:
+        # on MySQL under REPEATABLE READ a plain read would not see a grant
+        # committed while this transaction waited for the role lock.
+        def exists(query: Query) -> bool:
+            return (
+                query.filter(Role.name == admin_role_name)
+                .with_for_update(read=True)
+                .first()
+                is not None
+            )
+
+        directly = (
+            db.session.query(assoc_user_role.c.user_id)
+            .join(Role, Role.id == assoc_user_role.c.role_id)
+            .filter(assoc_user_role.c.user_id == user_id)
+        )
+        through_a_group = (
+            db.session.query(assoc_user_group.c.user_id)
+            .join(
+                assoc_group_role,
+                assoc_group_role.c.group_id == assoc_user_group.c.group_id,
+            )
+            .join(Role, Role.id == assoc_group_role.c.role_id)
+            .filter(assoc_user_group.c.user_id == user_id)
+        )
+        return exists(directly) or exists(through_a_group)
 
     @staticmethod
     def _active_admin_exists(excluding: set[int] | None = None) -> bool:
@@ -475,11 +521,12 @@ class UserDAO(BaseDAO[User]):
             .one()
             .active
         )
-        # ``check_can_delete`` skips the administrator count for a user loaded
-        # as inactive. If the account has been reactivated since, that skip was
-        # based on old data: another administrator may have been deleted in
-        # the meantime on the strength of this one being active. The row is
-        # locked now, so its flag can no longer change under this delete.
+        # ``check_can_delete`` lets a user loaded as inactive through without
+        # asking whether it is an administrator. If the account has been
+        # reactivated since, that was based on old data: another administrator
+        # may have been deleted in the meantime on the strength of this one
+        # being active. The row is locked now, so its flag can no longer
+        # change under this delete.
         # A reactivated user who is not an administrator is refused as well, on
         # purpose: the flag the earlier checks went by was stale either way.
         if active_now and not user.active:

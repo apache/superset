@@ -319,6 +319,27 @@ function RoleListEditModal({
     loadingRoleUsers || loadingRolePermissions || loadingRoleGroups;
   const saveDisabled = hydrationPending || !usersHydrated;
 
+  // Each request replaces a whole list, and the server refuses one that would
+  // leave no active administrator. So the two lists are saved one after the
+  // other, and nobody loses the role through the users list before both lists
+  // have granted it: first the users with the added ones (nobody removed
+  // yet), then the groups, then the users without the removed ones. Moving
+  // the only administrator from direct membership to a group, or the other
+  // way round, then goes through. A step that fails stops the ones after it.
+  const saveRoleMembers = async (userIds: number[], groupIds: number[]) => {
+    const currentUserIds = roleUsers.map(user => user.id);
+    const adds = userIds.some(userId => !currentUserIds.includes(userId));
+    const removes = currentUserIds.some(userId => !userIds.includes(userId));
+    if (adds) {
+      await updateRoleUsers(
+        id,
+        removes ? [...new Set([...currentUserIds, ...userIds])] : userIds,
+      );
+    }
+    await updateRoleGroups(id, groupIds);
+    if (removes || !adds) await updateRoleUsers(id, userIds);
+  };
+
   const handleFormSubmit = async (values: RoleForm) => {
     if (saveDisabled) throw new Error('Role is not ready to save');
     try {
@@ -328,8 +349,7 @@ function RoleListEditModal({
       const results = await Promise.allSettled([
         updateRoleName(id, values.roleName),
         updateRolePermissions(id, permissionIds),
-        updateRoleUsers(id, userIds),
-        updateRoleGroups(id, groupIds),
+        saveRoleMembers(userIds, groupIds),
       ]);
       const failure = results.find(result => result.status === 'rejected');
       if (failure?.status === 'rejected') throw failure.reason;
