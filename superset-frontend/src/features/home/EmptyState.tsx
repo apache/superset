@@ -77,12 +77,16 @@ export interface EmptyStateProps {
   /** Whether the user may open SQL Lab; without it the saved queries
    * empty state has no "SQL query" action to offer. */
   canSqlLab?: boolean;
+  /** Whether the user may create the listed charts or dashboards; without
+   * it their empty state has no create action to offer. */
+  canCreate?: boolean;
 }
 
 export default function EmptyState({
   tableName,
   tab,
   canSqlLab = true,
+  canCreate = true,
 }: EmptyStateProps) {
   const isMobile = useIsMobile();
   const getActionButton = () => {
@@ -93,6 +97,10 @@ export default function EmptyState({
     const isFavorite = tab === TableTab.Favorite;
 
     if (!isFavorite && tableName === WelcomeTable.SavedQueries && !canSqlLab) {
+      return null;
+    }
+
+    if (!isFavorite && !canCreate) {
       return null;
     }
 
