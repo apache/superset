@@ -478,6 +478,25 @@ AUTH_RATE_LIMIT = "5 per second"
 # Off by default.
 ENABLE_FORCE_PASSWORD_CHANGE = False
 
+# Roles whose members must pass a second sign-in factor. Factors come from
+# extensions (see "Authentication: second factor" in the extension docs); a
+# member of a listed role is refused sign-in when no installed factor can
+# verify them, so a missing extension cannot silently drop the factor. That
+# includes members who have not enrolled yet, so list a role once its members
+# have enrolled. API keys, guest tokens and machine logins are not affected:
+# give service accounts API keys or a role that is not listed. Empty by default.
+AUTH_SECOND_FACTOR_REQUIRED_ROLES: list[str] = []
+
+# Built-in authenticator app (TOTP, RFC 6238) second sign-in factor. When on,
+# users can enroll from their user info page; an enrolled user is asked for a
+# 6-digit code, or one of 10 single-use recovery codes, after their primary
+# sign-in. Secrets are stored encrypted with SECRET_KEY (prefer
+# SQLALCHEMY_ENCRYPTED_FIELD_ENGINE = "aes-gcm"). Admins can reset a user's
+# enrollment. Enrolling needs a signed-in session, so list a role in
+# AUTH_SECOND_FACTOR_REQUIRED_ROLES only once its members have enrolled. Run
+# `superset init` after turning it on to create its permissions. Off by default.
+AUTH_SECOND_FACTOR_TOTP = False
+
 # Password complexity policy, enforced (via Flask-AppBuilder) across
 # self-registration, the user edit/reset forms, and the User REST API.
 # The Superset validator requires a minimum length and rejects common

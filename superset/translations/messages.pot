@@ -1376,6 +1376,9 @@ msgstr ""
 msgid "A new chart will be created."
 msgstr ""
 
+msgid "A new code has been sent."
+msgstr ""
+
 msgid "A new dashboard will be created."
 msgstr ""
 
@@ -1444,6 +1447,9 @@ msgid "A rule with this name already exists."
 msgstr ""
 
 msgid "A saved query with this name already exists"
+msgstr ""
+
+msgid "A second sign-in factor is required."
 msgstr ""
 
 msgid "A semantic layer cannot be deleted while it contains semantic views. Its semantic views could not be listed."
@@ -2256,6 +2262,12 @@ msgstr ""
 msgid "Already at this version"
 msgstr ""
 
+msgid "Already enrolled."
+msgstr ""
+
+msgid "Already enrolled. Disable it first."
+msgstr ""
+
 msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
 msgstr ""
 
@@ -2972,6 +2984,9 @@ msgstr ""
 msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
 msgstr ""
 
+msgid "Ask for a code from an authenticator app at every sign-in."
+msgstr ""
+
 msgid "Assign a set of parameters as"
 msgstr ""
 
@@ -3000,6 +3015,9 @@ msgid "August"
 msgstr ""
 
 msgid "Authentication method"
+msgstr ""
+
+msgid "Authenticator app"
 msgstr ""
 
 msgid "Authorization Request URI"
@@ -6602,6 +6620,9 @@ msgstr ""
 msgid "Directional"
 msgstr ""
 
+msgid "Disable"
+msgstr ""
+
 msgid "Disable SQL Lab data preview queries"
 msgstr ""
 
@@ -7324,6 +7345,12 @@ msgstr ""
 msgid "Enable the Highlight button in the legend."
 msgstr ""
 
+#, python-format
+msgid "Enabled. %s recovery code left."
+msgid_plural "Enabled. %s recovery codes left."
+msgstr[0] ""
+msgstr[1] ""
+
 msgid "Enables rendering of icons for GeoJSON points"
 msgstr ""
 
@@ -7394,6 +7421,9 @@ msgstr ""
 msgid "Enter Primary Credentials"
 msgstr ""
 
+msgid "Enter a code."
+msgstr ""
+
 msgid "Enter a name for this sheet"
 msgstr ""
 
@@ -7444,6 +7474,9 @@ msgid "Enter report name"
 msgstr ""
 
 msgid "Enter stored epoch partition keys, not timestamps"
+msgstr ""
+
+msgid "Enter the code from your authenticator app, or a recovery code"
 msgstr ""
 
 msgid "Enter the database passwords to import them."
@@ -9498,6 +9531,9 @@ msgstr ""
 
 #, python-format
 msgid "Invalid options for %(rolling_type)s: %(options)s"
+msgstr ""
+
+msgid "Invalid or expired code."
 msgstr ""
 
 msgid "Invalid permalink key"
@@ -11620,6 +11656,9 @@ msgstr ""
 msgid "Not defined"
 msgstr ""
 
+msgid "Not enrolled."
+msgstr ""
+
 msgid "Not equal to (≠)"
 msgstr ""
 
@@ -12578,6 +12617,9 @@ msgid "Please enter a valid email"
 msgstr ""
 
 msgid "Please enter a valid email address"
+msgstr ""
+
+msgid "Please enter the code"
 msgstr ""
 
 msgid "Please enter valid text. Spaces alone are not permitted."
@@ -14195,6 +14237,9 @@ msgstr ""
 msgid "Save the dataset to preview this mapping. The preview runs against the saved columns, and this mapping uses one that has not been saved yet."
 msgstr ""
 
+msgid "Save these recovery codes now. Each works once, and they are not shown again."
+msgstr ""
+
 msgid "Save this API key securely"
 msgstr ""
 
@@ -14250,6 +14295,9 @@ msgid "Scale factor applied to metric-driven line widths"
 msgstr ""
 
 msgid "Scale only"
+msgstr ""
+
+msgid "Scan this code with your authenticator app, or enter the key by hand."
 msgstr ""
 
 msgid "Scatter"
@@ -14997,6 +15045,9 @@ msgstr ""
 msgid "Send Failed Reports"
 msgstr ""
 
+msgid "Send a new code"
+msgstr ""
+
 msgid "Send as CSV"
 msgstr ""
 
@@ -15129,6 +15180,9 @@ msgid "Set the automatic refresh frequency for this dashboard."
 msgstr ""
 
 msgid "Set the automatic refresh frequency for this dashboard. The dashboard will reload its data at the specified interval."
+msgstr ""
+
+msgid "Set up"
 msgstr ""
 
 msgid "Set up an email report"
@@ -15465,10 +15519,16 @@ msgstr ""
 msgid "Sign in"
 msgstr ""
 
+msgid "Sign in again."
+msgstr ""
+
 msgid "Sign in with"
 msgstr ""
 
 msgid "Sign in with your new password."
+msgstr ""
+
+msgid "Sign-in is unavailable right now. Try again later or contact an administrator."
 msgstr ""
 
 msgid "Significance Level"
@@ -16642,6 +16702,9 @@ msgid ""
 "        Pie charts can be difficult to interpret precisely. If clarity of relative proportion is important, consider using a bar or other chart type instead."
 msgstr ""
 
+msgid "The code is not valid."
+msgstr ""
+
 msgid "The color for points and clusters in RGB"
 msgstr ""
 
@@ -17628,6 +17691,9 @@ msgstr ""
 msgid "Themes could not be deleted."
 msgstr ""
 
+msgid "Then enter the code the app shows."
+msgstr ""
+
 msgid "There are associated alerts or reports"
 msgstr ""
 
@@ -18240,6 +18306,9 @@ msgstr ""
 
 #, python-format
 msgid "This export was requested on %(when)s UTC."
+msgstr ""
+
+msgid "This factor cannot resend."
 msgstr ""
 
 msgid "This feature is experimental and may change or have limitations"
@@ -18888,6 +18957,9 @@ msgid_plural "To request access, reach out to the chart owners: %s."
 msgstr[0] ""
 msgstr[1] ""
 
+msgid "To turn it off, enter a code from your app or a recovery code."
+msgstr ""
+
 msgid "Today"
 msgstr ""
 
@@ -18900,7 +18972,16 @@ msgstr ""
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many attempts. Sign in again."
+msgstr ""
+
+msgid "Too many codes were sent. Try again later."
+msgstr ""
+
 msgid "Too many custom time presets"
+msgstr ""
+
+msgid "Too many invalid codes. Try again later."
 msgstr ""
 
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
@@ -19399,6 +19480,9 @@ msgstr ""
 msgid "Unknown error"
 msgstr ""
 
+msgid "Unknown factor."
+msgstr ""
+
 msgid "Unknown input format"
 msgstr ""
 
@@ -19877,6 +19961,12 @@ msgstr ""
 msgid "Values selected in other filters will affect the filter options to only show relevant values"
 msgstr ""
 
+msgid "Verify"
+msgstr ""
+
+msgid "Verify your sign-in"
+msgstr ""
+
 msgid "Version"
 msgstr ""
 
@@ -20053,6 +20143,9 @@ msgstr ""
 
 #. do-not-translate
 msgid "WMS"
+msgstr ""
+
+msgid "Wait a moment before asking for another code."
 msgstr ""
 
 msgid "Waiting for a valid time range"
@@ -21065,7 +21158,20 @@ msgstr ""
 msgid "Your role does not have access to the profile page needed to change your password. Contact an administrator."
 msgstr ""
 
+#, python-format
+msgid "Your role requires a second sign-in factor and you are not enrolled. Ask an administrator to let you sign in once without it, then enroll at %(page)s."
+msgstr ""
+
+msgid "Your role requires a second sign-in factor and you are not enrolled. Ask an administrator to let you sign in once without it, then enroll."
+msgstr ""
+
+msgid "Your role requires a second sign-in factor, but none is available. Contact an administrator."
+msgstr ""
+
 msgid "Your session has ended. Please sign in again."
+msgstr ""
+
+msgid "Your sign-in has expired. Sign in again."
 msgstr ""
 
 msgid "Your user information"

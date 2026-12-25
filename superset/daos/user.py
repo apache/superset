@@ -75,6 +75,7 @@ _PERSONAL_STATE_TABLE_COLUMNS = frozenset(
         ("tab_state", "user_id"),
         ("user_attribute", "user_id"),
         ("user_favorite_tag", "user_id"),
+        ("user_totp", "user_id"),
     }
 )
 _SELF_REFERENCE_COLUMNS = ("created_by_fk", "changed_by_fk")
