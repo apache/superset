@@ -516,6 +516,18 @@ def test_time_range_intersection() -> None:
         )
 
 
+def test_time_range_intersection_resolves_on_the_given_clock() -> None:
+    """Relative ranges resolve on ``now``, the destination dataset's clock."""
+    from datetime import datetime
+
+    assert (
+        intersect_time_ranges(
+            "Last month", "Last week", now=datetime(2026, 7, 1, 19, 30)
+        )
+        == "2026-06-24T00:00:00 : 2026-07-01T00:00:00"
+    )
+
+
 def _dataset_query(
     constraints: DashboardConstraints, **overrides: Any
 ) -> tuple[list[dict[str, Any]], str | None, str | None]:
@@ -1188,6 +1200,35 @@ def test_query_dataset_receives_the_dashboard_constraints() -> None:
     assert [f.model_dump() for f in rewritten.filters] == [REGION_EU, CLIENT_A]
     assert rewritten.time_range == "Last week"
     assert rewritten.time_column == "ds"
+
+
+def test_query_dataset_intersects_on_the_dataset_clock() -> None:
+    """
+    At 00:30 UTC on July 2 it is still July 1 in Chicago, so the dashboard's
+    "Last week" and the model's "Last month" meet on Chicago's last week.
+    """
+    from freezegun import freeze_time
+
+    dataset = _dataset()
+    dataset.get_dataset_timezone.return_value = "America/Chicago"
+    dataset.adjust_time_bounds.side_effect = lambda since, until, column: (
+        since,
+        until,
+    )
+    request = QueryDatasetRequest(
+        dataset_id=3, metrics=["count"], time_range="Last month"
+    )
+    with (
+        freeze_time("2026-07-02T00:30:00"),
+        scope_header(encode(CHART_SCOPE)),
+        dashboard([11]),
+        patch(
+            "superset.mcp_service.dataset.dataset_utils.resolve_dataset",
+            return_value=dataset,
+        ),
+    ):
+        rewritten = _rewrite("query_dataset", request)
+    assert rewritten.time_range == "2026-06-24T00:00:00 : 2026-07-01T00:00:00"
 
 
 def test_get_table_receives_the_dashboard_constraints() -> None:

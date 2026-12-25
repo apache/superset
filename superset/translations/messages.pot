@@ -3607,6 +3607,10 @@ msgstr ""
 msgid "Cannot find the table (%s) metadata."
 msgstr ""
 
+#, python-format
+msgid "Cannot flatten the result: the column(s) %(names)s are present both as an index level and as a column. Rename or remove the duplicate column or dimension."
+msgstr ""
+
 msgid "Cannot have multiple credentials for the SSH Tunnel"
 msgstr ""
 
@@ -16578,6 +16582,9 @@ msgstr ""
 msgid "The canvas was replaced since this draft started, so all your changes were reapplied to it without checking what they overwrite. Review them, then save."
 msgstr ""
 
+msgid "The canvas was saved after its history loaded, so the restore was cancelled to keep that save. Reload the history and choose the version to restore again."
+msgstr ""
+
 #, python-format
 msgid "The canvas will be restored to %s."
 msgstr ""
@@ -17539,6 +17546,9 @@ msgid "The value transform on %(mapped)s is not mirroring filters, so queries wi
 msgstr ""
 
 msgid "The values overlap other breakpoint values"
+msgstr ""
+
+msgid "The version list could not be reloaded, so Restore is unavailable."
 msgstr ""
 
 msgid "The version of the service"
