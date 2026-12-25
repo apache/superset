@@ -21,6 +21,17 @@ specific language governing permissions and limitations
 under the License.
 */}
 
+## Opening a connection form
+
+With the `SEMANTIC_LAYERS` feature flag on (it is off by default and still in development),
+users with `can_read` and `can_write` on Semantic Layer get one picker for databases and semantic
+layers. Open it from **+ > Data > Connect data** in the top menu, or with the **+ Data
+connection** button on the **Data Connections** list, in the **Settings** menu. Pick a
+provider there to open its form.
+
+To link straight to one provider's form, add `?connect=<type>` to the connections list URL, for
+example `/databaseview/list/?connect=<type>`, where `<type>` is the provider's semantic layer type.
+
 ## Provider-defined connection forms
 
 Installed semantic-layer extensions supply their connection fields and help text.

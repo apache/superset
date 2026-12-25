@@ -23,14 +23,27 @@ import type { CanvasVersionSnapshot } from '../types';
 const versionsEndpoint = (canvasUuid: string) =>
   `/api/v1/canvas/${encodeURIComponent(canvasUuid)}/versions/`;
 
-/** A canvas' saves, oldest first. Only its editors can read them. */
+export interface CanvasVersionList {
+  /** Oldest first. */
+  versions: VersionMeta[];
+  /**
+   * The canvas' live version when the list was read, from the `ETag`.
+   * Replayed as `If-Match` on restore; absent with version capture off.
+   */
+  etag?: string;
+}
+
+/** A canvas' saves. Only its editors can read them. */
 export async function fetchCanvasVersions(
   canvasUuid: string,
-): Promise<VersionMeta[]> {
-  const { json } = await SupersetClient.get({
+): Promise<CanvasVersionList> {
+  const { json, response } = await SupersetClient.get({
     endpoint: versionsEndpoint(canvasUuid),
   });
-  return json.result;
+  return {
+    versions: json.result,
+    etag: response.headers.get('ETag') ?? undefined,
+  };
 }
 
 export async function fetchCanvasVersion(
@@ -49,12 +62,18 @@ export interface RestoreResult {
   skippedPlacements: string[];
 }
 
+/**
+ * Restores a version. With `etag` the server refuses with 412 when the canvas
+ * was saved after the history was read, instead of overwriting that save.
+ */
 export async function restoreCanvasVersion(
   canvasUuid: string,
   versionUuid: string,
+  etag?: string,
 ): Promise<RestoreResult> {
   const { json } = await SupersetClient.post({
     endpoint: `${versionsEndpoint(canvasUuid)}${encodeURIComponent(versionUuid)}/restore`,
+    ...(etag ? { headers: { 'If-Match': etag } } : {}),
   });
   return json.result;
 }

@@ -407,6 +407,12 @@ current schema version: widgets saved before saved metric formats were inherited
 carry `inheritMetricFormats: false`, and like the canvas page, a renderer must not
 apply these hints to them.
 
+New monthly Canvas category axes display `Jan 2003` (`%b %Y`); row values remain
+`YYYY-MM` for templates and `orderBy`, and binding filters compare the raw date
+column. Slider zoom handles on such an axis show the same labels. Use `{value}` to retain canonical
+axis labels, or `{{axisValueLabel}}` in axis-trigger tooltip templates to match the
+tick. Item tooltips stay raw; table `columnDefs[].dateFormat` is opt-in (temporal columns only).
+
 ### Response Format
 
 Use consistent response structures:
