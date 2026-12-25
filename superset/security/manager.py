@@ -2516,7 +2516,8 @@ _STORED_METRIC_PARAMS: tuple[str, ...] = (
 #: Chart params keys that hold the columns/group-bys a chart renders, across
 #: the control names chart types use for them (``entity``/``series`` for
 #: bubble and world map, ``granularity_sqla`` for the temporal axis,
-#: ``groupbyRows``/``groupbyColumns`` for pivot tables, etc.).
+#: ``groupbyRows``/``groupbyColumns`` for pivot tables, ``q1_column`` and the
+#: like for precomputed box plots, etc.).
 _STORED_COLUMN_PARAMS: tuple[str, ...] = (
     "columns",
     "groupby",
@@ -2528,6 +2529,14 @@ _STORED_COLUMN_PARAMS: tuple[str, ...] = (
     "granularity_sqla",
     "groupbyRows",
     "groupbyColumns",
+    "lower_whisker_column",
+    "q1_column",
+    "median_column",
+    "q3_column",
+    "upper_whisker_column",
+    "mean_column",
+    "count_column",
+    "outliers_column",
 )
 
 
