@@ -21,7 +21,7 @@ Field aliases are the camelCase names the frontend reads from ``node.props``
 (e.g. ``datasetId``); Pydantic emits JSON Schema by alias by default, so the
 served schema's property names match what widgets and ``fetchQueryData`` use.
 
-Genuinely-required controls (``datasetId``, ``metrics``, ``dataBinding``) carry
+Genuinely-required controls (``metrics``, ``dataBinding``) carry
 no default so they land in the schema's ``required`` array. That is what makes
 the MCP "minimum viable object" view meaningful: it surfaces exactly those
 mandatory leaves, leaving optional/styling fields behind a drill-in.
@@ -42,9 +42,28 @@ from pydantic import (
     Tag,
     TypeAdapter,
     ValidationError,
+    ValidationInfo,
     ValidatorFunctionWrapHandler,
+    WithJsonSchema,
 )
+from pydantic_core import PydanticCustomError
 from superset_core.widgets import MetricControl
+from superset_core.widgets.base import PARTIAL_VALUES
+
+from superset.utils.number_format import (
+    D3_FORMAT_RE,
+    is_valid_d3_format,
+    LEGACY_FORMAT_SHIMS,
+)
+from superset.utils.time_format import is_valid_d3_time_format
+from superset.widgets.format_validation import (
+    format_rules_apply,
+    markdown_bound,
+    previous_value,
+    validate_markdown_formats,
+    validate_native_formats,
+    validate_template_formats,
+)
 
 FilterScalar = str | int | float | bool
 
@@ -120,6 +139,30 @@ def javascript_functions(value: Any, path: str = "", key: str = "") -> list[str]
             for found in javascript_functions(item, f"{path}[{index}]")
         ]
     return []
+
+
+# Optional in the model, which checks that one source is set, but served as a
+# plain type: an agent reads ``{"type": "integer"}`` more reliably than a
+# nullable union.
+SourceId = Annotated[int | None, WithJsonSchema({"type": "integer"})]
+
+
+def _no_default(schema: dict[str, Any]) -> None:
+    """The model's ``None`` marks a source unset; served with the plain type,
+    ``default: null`` would contradict it."""
+    schema.pop("default", None)
+
+
+def _dynamic_no_default(schema: dict[str, Any]) -> None:
+    _no_default(schema)
+    schema["x-dynamic"] = True
+
+
+def _dynamic_selection_version(schema: dict[str, Any]) -> None:
+    """Enriched with the chosen semantic view's current version."""
+    _no_default(schema)
+    schema["x-dynamic"] = True
+    schema["x-dependsOn"] = ["semanticViewId"]
 
 
 ColumnOperator = Literal[
@@ -245,10 +288,71 @@ class SortKey(BaseModel):
     descending: bool = False
 
 
-class DataBinding(MetricControl):
+class SourceControls(BaseModel):
+    """What a binding or filter queries: a dataset or a semantic view."""
+
+    model_config = ConfigDict(
+        populate_by_name=True,
+        json_schema_extra={
+            "oneOf": [{"required": ["datasetId"]}, {"required": ["semanticViewId"]}]
+        },
+    )
+
+    dataset_id: SourceId = Field(
+        default=None,
+        alias="datasetId",
+        title="Dataset ID",
+        description="Numeric id of the dataset to query. Set this or semanticViewId.",
+        json_schema_extra=_no_default,
+    )
+    semantic_view_id: SourceId = Field(
+        default=None,
+        alias="semanticViewId",
+        title="Semantic view ID",
+        description=(
+            "Numeric id of the semantic view to query, from list_semantic_views. "
+            "Set this or datasetId."
+        ),
+        json_schema_extra=_no_default,
+    )
+    semantic_selection_version: Annotated[
+        str | None, WithJsonSchema({"type": "string"})
+    ] = Field(
+        default=None,
+        alias="semanticSelectionVersion",
+        title="Semantic selection version",
+        description=(
+            "For a semantic view: the selection version list_metrics returned "
+            "with the metrics and dimensions used. Required by versioned views. "
+            "Left out, the version stored for the same view is kept; a new "
+            "source, or one stored without a version whose column changes, "
+            "gets the view's current version."
+        ),
+        json_schema_extra=_dynamic_selection_version,
+    )
+
+    @model_validator(mode="after")
+    def _one_source(self, info: ValidationInfo) -> SourceControls:
+        # The control panel posts the values as the author fills them in, so
+        # between sources there is a moment with neither or both; the choice
+        # is checked when the widget is saved.
+        if info.context and info.context.get(PARTIAL_VALUES):
+            return self
+        if (self.dataset_id is None) == (self.semantic_view_id is None):
+            raise ValueError("Set exactly one of datasetId or semanticViewId")
+        if self.semantic_selection_version is not None and self.dataset_id:
+            raise ValueError("semanticSelectionVersion only applies to a semantic view")
+        return self
+
+
+# The grains a binding offers, as ISO 8601 durations (``TimeGrain`` values).
+TimeGrainName = Literal["PT1H", "P1D", "P1W", "P1M", "P3M", "P1Y"]
+
+
+class DataBinding(SourceControls, MetricControl):
     """Query binding for a data-backed widget (mirrors the frontend
-    ``DataBindingSpec``). ``datasetId`` and ``metrics`` are mandatory; the rest
-    are optional."""
+    ``DataBindingSpec``). One source, ``datasetId`` or ``semanticViewId``, and
+    ``metrics`` are mandatory; the rest are optional."""
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -256,25 +360,56 @@ class DataBinding(MetricControl):
     # ahead of this class's own fields in ``model_fields`` regardless of
     # declaration order, so the rendered field order needs to be pinned
     # explicitly to match what this class served before composing MetricControl.
+    # Enriched like the filters' field, but gated by the enricher itself: the
+    # gate reads the top-level controls, where a binding's source isn't.
+    semantic_selection_version: Annotated[
+        str | None, WithJsonSchema({"type": "string"})
+    ] = Field(
+        default=None,
+        alias="semanticSelectionVersion",
+        title="Semantic selection version",
+        description=(
+            "For a semantic view: the selection version list_metrics returned "
+            "with the metrics and dimensions used. Required by versioned views. "
+            "Left out, the version stored for the same view is kept; a new "
+            "binding, or one stored without a version whose metrics, "
+            "dimensions, filters or sorting change, gets the view's current "
+            "version."
+        ),
+        json_schema_extra=_dynamic_no_default,
+    )
+
     field_order: ClassVar[list[str]] = [
         "datasetId",
+        "semanticViewId",
+        "semanticSelectionVersion",
         "metrics",
         "dimensions",
+        "timeGrain",
         "filters",
         "orderBy",
         "rowLimit",
     ]
 
-    dataset_id: int = Field(
-        alias="datasetId",
-        title="Dataset ID",
-        description="Numeric id of the dataset to query.",
-    )
     dimensions: list[str] = Field(
         default_factory=list,
         title="Dimensions",
         description="Columns to group by (the categories / series).",
         json_schema_extra={"x-control": "column-multi"},
+    )
+    time_grain: TimeGrainName | None = Field(
+        default=None,
+        alias="timeGrain",
+        title="Time grain",
+        description=(
+            "Groups the first dimension, which must be a temporal column, by "
+            "this period: a monthly trend is `P1M` on a date dimension. "
+            "`PT1H` hour, `P1D` day, `P1W` week, `P1M` month, `P3M` quarter, "
+            "`P1Y` year; without `orderBy` the rows sort by period. Unset groups "
+            "by the raw values. Row values stay in the query's form: a monthly "
+            "period is `YYYY-MM` in templates and orderBy. A binding filter "
+            "compares the raw column, so filter dates with a range, not a period."
+        ),
     )
     filters: list[BindingFilter] = Field(
         default_factory=list,
@@ -304,6 +439,18 @@ class DataBinding(MetricControl):
         ),
     )
 
+    @model_validator(mode="after")
+    def _no_sql_filters_on_semantic_view(self, info: ValidationInfo) -> DataBinding:
+        if info.context and info.context.get(PARTIAL_VALUES):
+            return self
+        if self.semantic_view_id is not None and any(
+            isinstance(item, SqlFilter) for item in self.filters
+        ):
+            raise ValueError(
+                "A semantic view takes column filters only, not SQL filters"
+            )
+        return self
+
     @field_validator("filters", mode="wrap")
     @classmethod
     def _filters_without_union_tags(
@@ -323,10 +470,146 @@ class DataBinding(MetricControl):
             ) from None
 
 
-class MetricTileControls(BaseModel):
+class MetricFormatInheritanceControls(BaseModel):
+    """Compatibility state for widgets created before saved-format inheritance."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    inherit_metric_formats: bool = Field(
+        default=True,
+        alias="inheritMetricFormats",
+        title="Saved metric format inheritance",
+        description=(
+            "Compatibility state: schema-version upgrades set false to preserve "
+            "legacy number displays. New widgets inherit saved metric formats."
+        ),
+        json_schema_extra={"x-hidden": True, "x-preserve-on-omit": True},
+    )
+
+
+class DisplayCurrency(BaseModel):
+    """Classic currency shape; an explicit control never looks up a dataset symbol."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+    symbol: str = Field(
+        min_length=1,
+        max_length=128,
+        description=(
+            'Explicit currency symbol/code, e.g. "USD" or "EUR". Required when '
+            "currencyFormat is set; no default currency or dataset lookup. "
+            '"AUTO" has no currency-code data in Canvas and displays a plain number.'
+        ),
+    )
+    symbol_position: Literal["prefix", "suffix"] | None = Field(
+        default=None,
+        alias="symbolPosition",
+        description="Symbol placement; omit to follow the deployment locale.",
+    )
+
+    @field_validator("symbol")
+    @classmethod
+    def _configured_symbol(cls, value: str) -> str:
+        """Reject whitespace-only currency without changing configured symbols."""
+        if not value.strip():
+            raise ValueError("currencyFormat requires an explicit nonempty symbol")
+        return value
+
+
+class NumberDisplayControls(BaseModel):
+    """Optional classic formats, shared by metric tiles and table columns."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    number_format: str | None = Field(
+        default=None,
+        alias="numberFormat",
+        max_length=128,
+        title="Number format",
+        description=(
+            "Classic d3-format specifier or registered number format. "
+            "Examples: ',.2f' for grouped decimals, '.2s' for 10M, '$.2s' for "
+            "$10M, '.1%' for percentages. Omit/null/empty to follow the existing "
+            "fallback/inheritance policy. currencyFormat takes precedence over a "
+            "dollar directive in numberFormat."
+        ),
+    )
+    currency_format: DisplayCurrency | None = Field(
+        default=None,
+        alias="currencyFormat",
+        title="Currency format",
+        description=(
+            'Classic currency object, e.g. {"symbol":"USD","symbolPosition":"prefix"}. '
+            "Requires an explicit symbol. Omit to inherit at render time. "
+            "On a column, explicit null disables table/saved currency objects; "
+            "at widget level null follows the existing fallback policy. "
+            "Uses classic symbol spacing; for a compact literal dollar with no "
+            "currency metadata use numberFormat '$.2s'."
+        ),
+    )
+
+    @field_validator("number_format")
+    @classmethod
+    def _valid_number_format(cls, value: str | None) -> str | None:
+        """Use the same number-format grammar as other Superset write boundaries."""
+        if not is_valid_d3_format(value):
+            raise ValueError("Invalid d3 number format; use ',.2f', '.2s' or '$.2s'")
+        return value or None
+
+
+class TableColumnDisplayControls(NumberDisplayControls):
+    """Validate known display controls while preserving legacy AG Grid options."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+    date_format: str | None = Field(
+        default=None,
+        alias="dateFormat",
+        max_length=128,
+        title="Date format",
+        description=(
+            "Optional d3-time-format for this column only, e.g. '%b %Y' renders "
+            "a monthly bucket as Jan 2003; '%Y-%m-%d' renders a date. "
+            "Use percent directives or a registered name such as 'smart_date', "
+            "not Moment tokens (MMM YYYY) or ECharts time templates. "
+            "Applies only to temporal result columns: canonical query dates or "
+            "epoch milliseconds are parsed as UTC. On temporal columns it "
+            "takes precedence over number/currency formats for this column. "
+            "Omit/null/empty to keep the original display, including YYYY-MM "
+            "monthly buckets. Never changes row values or sorting."
+        ),
+    )
+
+    @field_validator("date_format")
+    @classmethod
+    def _valid_date_format(cls, value: str | None) -> str | None:
+        """Reject wrong-dialect and unsupported directives at the column path."""
+        value = value.strip() if value is not None else None
+        if not is_valid_d3_time_format(value):
+            raise ValueError(
+                "Invalid d3 date format; use '%b %Y', '%Y-%m-%d' or 'smart_date'; "
+                "Moment tokens and directives %D, %F, %h are unsupported"
+            )
+        return value or None
+
+
+# Pydantic serves inherited fields first; these pin the required Data control
+# first and the hidden compatibility flag last, as ``DataBinding`` does.
+class MetricTileControls(NumberDisplayControls, MetricFormatInheritanceControls):
     """Controls for the ``metric-tile`` widget (a single "big number")."""
 
     model_config = ConfigDict(populate_by_name=True)
+
+    field_order: ClassVar[list[str]] = [
+        "dataBinding",
+        "numberFormat",
+        "currencyFormat",
+        "decimals",
+        "prefix",
+        "suffix",
+        "label",
+        "inheritMetricFormats",
+    ]
 
     data_binding: DataBinding = Field(
         alias="dataBinding",
@@ -341,17 +624,27 @@ class MetricTileControls(BaseModel):
         ge=0,
         le=10,
         title="Decimal places",
-        description="How many decimal places to show.",
+        description=(
+            "Legacy full-value decimal places; positive values override saved "
+            "numeric precision, but explicit numberFormat wins. Zero keeps "
+            "the saved format or compact default."
+        ),
     )
     prefix: str = Field(
         default="",
         title="Prefix",
-        description='Text shown before the value (e.g. "$").',
+        description=(
+            'Text before the value (e.g. "$"); suppresses all inherited formats. '
+            "Do not combine with an explicit currencyFormat."
+        ),
     )
     suffix: str = Field(
         default="",
         title="Suffix",
-        description='Text shown after the value (e.g. "%").',
+        description=(
+            'Text after the value (e.g. "%"); suppresses all inherited formats. '
+            "Do not combine with an explicit currencyFormat."
+        ),
     )
     label: str = Field(
         default="",
@@ -359,26 +652,102 @@ class MetricTileControls(BaseModel):
         description="Caption under the number. Defaults to the column name.",
     )
 
+    @model_validator(mode="after")
+    def _no_duplicate_currency(self) -> MetricTileControls:
+        """Reject conflicting affixes and currency, including registered aliases."""
+        affix = self.prefix + self.suffix
+        canonical = LEGACY_FORMAT_SHIMS.get(
+            self.number_format or "", self.number_format or ""
+        )
+        spec = D3_FORMAT_RE.fullmatch(canonical)
+        currency_directive = spec is not None and spec[4] == "$"
+        # Name only keys the payload carries, at the key that conflicts.
+        if affix and self.currency_format is not None:
+            path = "currencyFormat"
+            message = (
+                "prefix/suffix and currencyFormat both add currency text; "
+                "remove the affix or currencyFormat"
+            )
+        elif "$" in affix and currency_directive:
+            path = "numberFormat"
+            message = (
+                "A '$' in prefix/suffix and numberFormat's currency directive "
+                "both add a dollar sign; remove the '$' affix or use a "
+                "numberFormat without a currency directive"
+            )
+        else:
+            return self
+        raise ValidationError.from_exception_data(
+            "Metric tile display formats",
+            [
+                {
+                    "type": PydanticCustomError("duplicate_currency", message),
+                    "loc": (path,),
+                }
+            ],
+        )
 
-class AgGridTableControls(BaseModel):
+
+class AgGridTableControls(NumberDisplayControls, MetricFormatInheritanceControls):
     """Controls for the ``ag-grid-table`` widget (query results as a table)."""
 
     model_config = ConfigDict(populate_by_name=True)
+
+    field_order: ClassVar[list[str]] = [
+        "dataBinding",
+        "numberFormat",
+        "currencyFormat",
+        "columnDefs",
+        "inheritMetricFormats",
+    ]
 
     data_binding: DataBinding = Field(
         alias="dataBinding",
         title="Data",
         description="The query whose rows fill the table.",
     )
-    column_defs: list[dict[str, Any]] = Field(
+    column_defs: list[TableColumnDisplayControls] = Field(
         default_factory=list,
         alias="columnDefs",
         title="Column definitions",
         description=(
             "Optional AG Grid column definitions. When empty, columns are "
-            "derived one-to-one from the query result columns."
+            "derived one-to-one from the query result columns. Each object names "
+            "a field and optional headerName. The table's own numberFormat and "
+            "currencyFormat are the defaults for its metric columns; set "
+            "numberFormat/currencyFormat on a column object to override one "
+            "numeric column, including a numeric dimension. Per-column formats "
+            "beat table defaults, then saved metric "
+            "metadata. Set currencyFormat to null on a column to opt out of "
+            "table and saved currency objects; numberFormat remains independent. "
+            "Set dateFormat on a temporal column for an opt-in d3 date display "
+            "such as '%b %Y'; omit it to keep the original values. "
+            "Other AG Grid options are preserved."
         ),
         json_schema_extra={"x-control": "code", "x-language": "json"},
+    )
+
+
+class ChartControls(BaseModel):
+    """
+    Controls for the ``chart`` widget (a saved Explore chart).
+
+    Props are stored as written and the renderer reads a numeric ``chartId``,
+    so only that exact key and type are accepted: no ``chart_id`` alias and no
+    numeric strings.
+    """
+
+    chart_id: int = Field(
+        alias="chartId",
+        ge=1,
+        strict=True,
+        title="Chart",
+        description=(
+            "Numeric id of the saved chart to show. The chart's own query and "
+            "visualization settings are used; filters on the canvas that "
+            "target its dataset narrow it as dashboard filters would."
+        ),
+        json_schema_extra={"x-dynamic": True},
     )
 
 
@@ -386,6 +755,24 @@ class MarkdownControls(BaseModel):
     """Controls for the ``markdown`` widget (rich text)."""
 
     model_config = ConfigDict(populate_by_name=True)
+
+    @model_validator(mode="after")
+    def _valid_number_formats(self, info: ValidationInfo) -> MarkdownControls:
+        """Validate only active, changed numeric placeholders."""
+        if not format_rules_apply(info):
+            return self
+        old = previous_value(info)
+        if (
+            self.data_binding
+            and (self.data_binding.dataset_id or self.data_binding.semantic_view_id)
+            and not (
+                isinstance(old, dict)
+                and markdown_bound(old)
+                and old.get("content") == self.content
+            )
+        ):
+            validate_markdown_formats(self.content)
+        return self
 
     content: str = Field(
         title="Text",
@@ -473,6 +860,25 @@ class EchartsChrome(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True)
 
+    @field_validator("tooltip_template")
+    @classmethod
+    def _valid_template_formats(cls, value: str, info: ValidationInfo) -> str:
+        """Apply the raw-template format rules to structured tooltips."""
+        if format_rules_apply(info):
+            validate_template_formats(
+                value, previous_value(info, "chrome", "tooltipTemplate")
+            )
+        return value
+
+    @field_validator("x_axis_format", "y_axis_format")
+    @classmethod
+    def _valid_axis_formats(cls, value: str, info: ValidationInfo) -> str:
+        """Apply the native-template rules to the structured axis formats."""
+        if format_rules_apply(info) and info.field_name:
+            alias = cls.model_fields[info.field_name].alias or info.field_name
+            validate_native_formats(value, previous_value(info, "chrome", alias))
+        return value
+
     title_text: str = Field(
         default="",
         alias="titleText",
@@ -523,7 +929,8 @@ class EchartsChrome(BaseModel):
             '`{{marker}} {{seriesName}}: {{formatNumber value ",.2f"}}` or '
             "`{{name}}\\n{{#each items}}{{marker}} {{seriesName}}: {{value}}\\n"
             "{{/each}}`. Helpers: `formatNumber value d3-format`, "
-            "`formatDate value d3-time-format`, `default value fallback`. Plain "
+            "`formatDate value d3-time-format` (e.g. `%b %Y`, not `MMM YYYY`), "
+            "`default value fallback`. Plain "
             "text, not HTML. Empty leaves the tooltip's own `formatter` (or "
             "none) untouched."
         ),
@@ -541,7 +948,11 @@ class EchartsChrome(BaseModel):
         le=90,
         alias="xAxisRotate",
         title="X axis label rotation (°)",
-        description="0 leaves the axis's own `axisLabel.rotate` (or none) untouched.",
+        description=(
+            "0 keeps the axis's own `axisLabel.rotate`; without one, Canvas may "
+            "wrap, rotate or truncate category labels to fit. A non-zero value "
+            "sets the rotation and turns that automatic layout off."
+        ),
     )
     x_axis_format: str = Field(
         default="",
@@ -564,7 +975,11 @@ class EchartsChrome(BaseModel):
         le=90,
         alias="yAxisRotate",
         title="Y axis label rotation (°)",
-        description="0 leaves the axis's own `axisLabel.rotate` (or none) untouched.",
+        description=(
+            "0 keeps the axis's own `axisLabel.rotate`; without one, Canvas may "
+            "wrap, rotate or truncate category labels to fit. A non-zero value "
+            "sets the rotation and turns that automatic layout off."
+        ),
     )
     y_axis_format: str = Field(
         default="",
@@ -577,7 +992,7 @@ class EchartsChrome(BaseModel):
     )
 
 
-class EchartsControls(BaseModel):
+class EchartsControls(MetricFormatInheritanceControls):
     """Controls for the ``echarts`` widget (a chart from a raw ECharts option).
 
     Not modeled field-by-field: ``echartsOptions`` is a near-raw ECharts
@@ -599,20 +1014,40 @@ class EchartsControls(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True)
 
+    field_order: ClassVar[list[str]] = [
+        "dataBinding",
+        "echartsOptions",
+        "chartType",
+        "customize",
+        "chrome",
+        "inheritMetricFormats",
+    ]
+
     @field_validator("echarts_options")
     @classmethod
-    def _no_javascript(cls, options: dict[str, Any]) -> dict[str, Any]:
+    def _no_javascript(
+        cls, options: dict[str, Any], info: ValidationInfo
+    ) -> dict[str, Any]:
         if found := javascript_functions(options):
             raise ValueError(
                 f"{found[0]} is a JavaScript function, which a JSON option "
                 f"cannot carry; {FUNCTION_ALTERNATIVES}"
             )
+        if format_rules_apply(info):
+            previous = previous_value(info, "echartsOptions")
+            validate_template_formats(options, previous)
+            validate_native_formats(options, previous)
         return options
 
     data_binding: DataBinding = Field(
         alias="dataBinding",
         title="Data",
-        description="The query whose rows the ECharts option's $bind markers read.",
+        description=(
+            "The query whose rows the ECharts option's $bind markers read. "
+            "With `timeGrain` `P1M`, new category axes display months as "
+            "`Jan 2003` by default, while row values for templates and orderBy "
+            "remain `YYYY-MM`. Do not add an axis formatter just to name months."
+        ),
     )
     echarts_options: dict[str, Any] = Field(
         default_factory=dict,
@@ -637,7 +1072,13 @@ class EchartsControls(BaseModel):
             "options are not allowed; where ECharts takes a formatter function "
             '(`formatter`, `valueFormatter`) use {"$template": "<Handlebars>"} '
             "(see `chrome.tooltipTemplate` for the syntax) or an ECharts "
-            "template string. Features new in ECharts 6 are available: a "
+            "template string. Numbers in series labels, tooltips and value "
+            "axis labels show in the saved format of the metric a series is "
+            "bound to, when it has one, and otherwise in Superset's default "
+            "number format (e.g. `3.92M`); `{c}` in a template string and "
+            "`{value}` in an axis label template always use the default. For "
+            "another format use a `$template` with `formatNumber`. Features "
+            "new in ECharts 6 are available: a "
             "beeswarm is a scatter on a category axis with `jitter` and "
             "`jitterOverlap: false`, and an axis takes `breaks` to skip a "
             "value range."
@@ -683,32 +1124,43 @@ class EchartsControls(BaseModel):
     )
 
 
-class FilterSelectControls(BaseModel):
+class FilterSelectControls(SourceControls):
     """Controls for the ``filter.select`` widget (a value/multi-select
     dashboard filter).
 
     Deliberately not a ``dataBinding`` — a filter has no metrics, just a
-    target column. ``datasetId``'s enum (every dataset the caller can view)
-    and ``column``'s enum (that dataset's own columns, populated once
-    ``datasetId`` is set) are both populated dynamically — see
-    ``FilterSelect.enrichers``.
+    target column on one dataset or semantic view. The source enums (every
+    dataset or semantic view the caller can view) and ``column``'s enum (the
+    source's own columns or dimensions, populated once a source is set) are
+    populated dynamically — see ``FilterSelect.enrichers``.
     """
 
-    model_config = ConfigDict(populate_by_name=True)
-
-    dataset_id: int = Field(
+    dataset_id: SourceId = Field(
+        default=None,
         alias="datasetId",
         title="Dataset ID",
-        description="Numeric id of the dataset this filter targets.",
-        json_schema_extra={"x-dynamic": True},
+        description=(
+            "Numeric id of the dataset this filter targets. Set this or semanticViewId."
+        ),
+        json_schema_extra=_dynamic_no_default,
     )
-    # Defaulted (unlike `dataset_id`) even though a real filter needs one:
+    semantic_view_id: SourceId = Field(
+        default=None,
+        alias="semanticViewId",
+        title="Semantic view ID",
+        description=(
+            "Numeric id of the semantic view this filter targets, from "
+            "list_semantic_views. Set this or datasetId."
+        ),
+        json_schema_extra=_dynamic_no_default,
+    )
+    # Defaulted even though a real filter needs one:
     # the control panel posts control_values as the author fills fields in,
     # and until a dataset is chosen there's no `column` value to send at
     # all. Without a default, validating that partial payload would raise
     # on the *missing* field, `Widget.get_control_schema` would swallow that
     # and fall back to `parsed=None`, and the column enricher would never
-    # see the `dataset_id` it needs to populate this very field's `enum` —
+    # see the source it needs to populate this very field's `enum` —
     # i.e. picking a dataset would never turn `column` into a working
     # dropdown. `min_length=1` keeps an explicit empty value invalid at
     # commit time (`validate_control_values`), since Pydantic only checks
@@ -718,8 +1170,11 @@ class FilterSelectControls(BaseModel):
         default="",
         min_length=1,
         title="Column",
-        description="The column this filter constrains.",
-        json_schema_extra={"x-dynamic": True, "x-dependsOn": ["datasetId"]},
+        description="The column (or semantic dimension) this filter constrains.",
+        json_schema_extra={
+            "x-dynamic": True,
+            "x-dependsOn": ["datasetId", "semanticViewId"],
+        },
     )
     # Both hidden from the generated Form (see `x-hidden` in `buildUiSchema`):
     # a raw string-list "Add one at a time" control is more clutter than help
@@ -759,8 +1214,13 @@ def parse_time_range(value: str) -> str:
     from superset.utils.date_parser import get_since_until
 
     try:
-        get_since_until(time_range=value)
-    # Mixed naive/aware datetimes raise TypeError, years past 9999 OverflowError.
+        since, until = get_since_until(time_range=value)
+        if (
+            since is not None
+            and until is not None
+            and (since.utcoffset() is None) != (until.utcoffset() is None)
+        ):
+            raise ValueError("Time range bounds must both include or omit an offset")
     except (MarshmallowValidationError, ValueError, TypeError, OverflowError) as ex:
         detail = (
             " ".join(str(message) for message in ex.messages)
@@ -772,26 +1232,49 @@ def parse_time_range(value: str) -> str:
     return value
 
 
-class FilterTimeRangeControls(BaseModel):
+class FilterTimeRangeControls(SourceControls):
     """Controls for the ``filter.time_range`` widget, a time range filter on
-    one temporal column. ``datasetId`` and ``column`` are enriched as for
-    ``filter.select``, with only the dataset's temporal columns offered."""
+    one temporal column of a dataset or semantic view, or on every saved
+    chart's own time column when no source and column are set, as a
+    dashboard's time range filter works. The source and ``column`` are
+    enriched as for ``filter.select``, with only the source's temporal
+    columns or dimensions offered."""
 
-    model_config = ConfigDict(populate_by_name=True)
+    # No source is the global form, so the one-source schema does not apply.
+    model_config = ConfigDict(populate_by_name=True, json_schema_extra=None)
 
-    dataset_id: int = Field(
+    dataset_id: SourceId = Field(
+        default=None,
         alias="datasetId",
         title="Dataset ID",
-        description="Numeric id of the dataset this filter targets.",
-        json_schema_extra={"x-dynamic": True},
+        description=(
+            "Numeric id of the dataset this filter targets. Set this or "
+            "semanticViewId, or leave both and `column` out for a range that "
+            "reaches every saved chart's own time column instead."
+        ),
+        json_schema_extra=_dynamic_no_default,
+    )
+    semantic_view_id: SourceId = Field(
+        default=None,
+        alias="semanticViewId",
+        title="Semantic view ID",
+        description=(
+            "Numeric id of the semantic view this filter targets, from "
+            "list_semantic_views. Set this or datasetId."
+        ),
+        json_schema_extra=_dynamic_no_default,
     )
     # Defaulted for the same reason as `FilterSelectControls.column`.
     column: str = Field(
         default="",
-        min_length=1,
         title="Column",
-        description="The temporal column this filter constrains.",
-        json_schema_extra={"x-dynamic": True, "x-dependsOn": ["datasetId"]},
+        description=(
+            "The temporal column (or semantic dimension) this filter constrains."
+        ),
+        json_schema_extra={
+            "x-dynamic": True,
+            "x-dependsOn": ["datasetId", "semanticViewId"],
+        },
     )
     default_time_range: str = Field(
         default="",
@@ -810,10 +1293,22 @@ class FilterTimeRangeControls(BaseModel):
     def _resolvable_default(cls, value: str) -> str:
         return parse_time_range(value) if value else value
 
+    @model_validator(mode="after")
+    def _one_source(self, info: ValidationInfo) -> FilterTimeRangeControls:
+        # Overrides the parent's check, so it repeats the rest of it.
+        if info.context and info.context.get(PARTIAL_VALUES):
+            return self
+        if self.dataset_id is not None and self.semantic_view_id is not None:
+            raise ValueError("Set at most one of datasetId or semanticViewId")
+        if self.semantic_selection_version is not None and self.dataset_id:
+            raise ValueError("semanticSelectionVersion only applies to a semantic view")
+        return self
+
 
 class FilterBarControls(BaseModel):
-    """Controls for the ``filter.bar`` widget — a plain arranging container
-    for ``filter.*`` children; it holds no data of its own."""
+    """Controls for the ``filter.bar`` widget — an arranging container for
+    ``filter.*`` children, with markdown for section titles; it holds no data
+    of its own."""
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -821,6 +1316,18 @@ class FilterBarControls(BaseModel):
         default="horizontal",
         title="Orientation",
         description="Whether filters lay out side by side or stacked.",
+    )
+    apply_mode: Literal["immediate", "manual"] = Field(
+        default="immediate",
+        alias="applyMode",
+        title="Apply",
+        description=(
+            "`immediate` applies each filter as it changes. `manual` shows "
+            "Apply and Clear all buttons and applies the bar's filters "
+            "together when Apply is pressed, as a dashboard's filter bar does; "
+            "default values still apply when the canvas opens. Leave a row of "
+            "the bar free for the buttons."
+        ),
     )
 
 

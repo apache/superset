@@ -37,6 +37,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.engine.url import URL
+from sqlalchemy.exc import NoResultFound
 from sqlalchemy.sql.expression import ColumnClause, Select
 
 from superset import db
@@ -148,6 +149,9 @@ class HiveEngineSpec(PrestoEngineSpec):
     # verified against this query pattern, so fall back to one query per
     # rollup level instead of assuming native support.
     supports_grouping_sets: bool = False
+    # Hive/Spark name unaliased projections differently (``_c0``, ``count(1)``)
+    # from Presto/Trino's ``_col0``, so don't inherit the alias rewrite.
+    unnamed_projection_prefix = None
 
     metadata = {
         "description": (
@@ -200,6 +204,17 @@ class HiveEngineSpec(PrestoEngineSpec):
         r"map = (?P<map_progress>[0-9]+)%.*"
         r"reduce = (?P<reduce_progress>[0-9]+)%.*"
     )
+
+    @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # Hive's ``from_unixtime`` takes whole seconds (BIGINT), so the
+        # DOUBLE-based ``PrestoBaseEngineSpec`` templates don't apply; keep
+        # the generic ones.
+        return cls.epoch_to_dttm().replace("{col}", "(({col})/1000)")
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        return cls.epoch_ms_to_dttm().replace("{col}", "(({col})/1000)")
 
     @classmethod
     def patch(cls) -> None:
@@ -544,10 +559,19 @@ class HiveEngineSpec(PrestoEngineSpec):
         query_id = query.id
         while polled.operationState in unfinished_states:
             # Queries don't terminate when user clicks the STOP button on SQL LAB.
-            # Refresh session so that the `query.status` modified in stop_query in
-            # views/core.py is reflected here.
-            db.session.refresh(query)
-            query = db.session.query(type(query)).filter_by(id=query_id).one()
+            # Expire the row so the reload below reflects the `query.status` that
+            # QueryDAO.stop_query recorded.
+            db.session.expire(query)
+            try:
+                query = db.session.query(type(query)).filter_by(id=query_id).one()
+            except NoResultFound:
+                # Removing a running query from SQL Lab stops it, then deletes
+                # the row. If the delete lands first, the missing row is the
+                # only stop signal left. Raise rather than leave the loop, so
+                # the run always ends through ``_execute_query``'s handler,
+                # which treats the missing row as a stop.
+                cursor.cancel()
+                raise
             if query.status == QueryStatus.STOPPED:
                 cursor.cancel()
                 break

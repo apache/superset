@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import builtins
 import logging
-import re
 from collections import defaultdict
 from collections.abc import Hashable
 from dataclasses import dataclass, field
@@ -41,6 +40,7 @@ from sqlalchemy import (
     Column,
     DateTime,
     Enum,
+    Float,
     ForeignKey,
     inspect,
     Integer,
@@ -64,7 +64,7 @@ from sqlalchemy.orm import (
 from sqlalchemy.orm.mapper import Mapper
 from sqlalchemy.schema import UniqueConstraint
 from sqlalchemy.sql import column, ColumnElement, literal_column, quoted_name, table
-from sqlalchemy.sql.elements import ColumnClause, Grouping, TextClause
+from sqlalchemy.sql.elements import ColumnClause, TextClause
 from sqlalchemy.sql.expression import Label
 from sqlalchemy.sql.selectable import Alias, TableClause
 from sqlalchemy.types import JSON
@@ -89,6 +89,7 @@ from superset.connectors.sqla.partition_mapping import (
     value_round_trips,
 )
 from superset.connectors.sqla.utils import (
+    _has_jinja_markers,
     get_columns_description,
     get_physical_table_metadata,
     get_virtual_table_metadata,
@@ -112,10 +113,19 @@ from superset.exceptions import (
     SupersetTemplateException,
 )
 from superset.explorables.base import TimeGrainDict
+from superset.explorables.capabilities import (
+    declared_capabilities,
+    ExplorableCapabilities,
+    project_operation_flags,
+    sql_capabilities,
+)
 from superset.jinja_context import (
     BaseTemplateProcessor,
+    DEFAULT_PROCESSORS,
     ExtraCache,
     get_template_processor,
+    get_template_processors,
+    JinjaTemplateProcessor,
 )
 from superset.models.annotations import Annotation
 from superset.models.core import Database
@@ -125,6 +135,7 @@ from superset.models.helpers import (
     CertificationMixin,
     ExploreMixin,
     get_effective_hours_offset,
+    grouped_literal_column,
     ImportExportMixin,
     QueryResult,
     SoftDeleteMixin,
@@ -147,9 +158,11 @@ from superset.superset_typing import (
     Metric,
     QueryObjectDict,
     ResultSetColumnType,
+    TimeWindow,
 )
 from superset.utils import core as utils, json
 from superset.utils.backports import StrEnum
+from superset.utils.jinja_blocks import strip_jinja_blocks
 from superset.utils.sqlalchemy_events import (
     DeleteListenerDeclaration,
     DeleteListenerEffect,
@@ -424,7 +437,7 @@ class BaseDatasource(
     default_endpoint = Column(Text)
     is_featured = Column(Boolean, default=False)  # TODO deprecating
     filter_select_enabled = Column(Boolean, default=True)
-    offset = Column(Integer, default=0)
+    offset = Column(Float, default=0)
     _cache_timeout = Column("cache_timeout", Integer)
     params = Column(String(1000))
     perm = Column(String(1000))
@@ -672,14 +685,20 @@ class BaseDatasource(
     @property
     def data(self) -> ExplorableData:
         """Data representation of the datasource sent to the frontend"""
+        flags: dict[str, Any] = {
+            "supports_samples": self.supports_samples,
+            "supports_drill_to_detail": self.supports_drill_to_detail,
+        }
+        project_operation_flags(flags, declared_capabilities(self))
+        database_data = self.database.data  # pylint: disable=no-member
         return {
             # simple fields
             "id": self.id,
             "uid": self.uid,
             "column_formats": self.column_formats,
             "description": self.description,
-            "database": self.database.data,  # pylint: disable=no-member
-            "parent": {"name": self.database.data["name"]},  # pylint: disable=no-member
+            "database": database_data,
+            "parent": {"name": database_data["name"]},
             "default_endpoint": self.default_endpoint,
             "filter_select": self.filter_select_enabled,  # TODO deprecate
             "filter_select_enabled": self.filter_select_enabled,
@@ -704,8 +723,8 @@ class BaseDatasource(
             "order_by_choices": self.order_by_choices,
             "verbose_map": self.verbose_map,
             "select_star": self.select_star,
-            "supports_samples": self.supports_samples,
-            "supports_drill_to_detail": self.supports_drill_to_detail,
+            "supports_samples": flags["supports_samples"],
+            "supports_drill_to_detail": flags["supports_drill_to_detail"],
         }
 
     @staticmethod
@@ -959,7 +978,7 @@ class BaseDatasource(
             # pull out all required metrics from the form_data
             for metric_param in METRIC_FORM_DATA_PARAMS:
                 for metric in utils.as_list(form_data.get(metric_param) or []):
-                    metric_names.add(utils.get_metric_name(metric, self.verbose_map))
+                    metric_names.add(utils.get_metric_name(metric, data["verbose_map"]))
                     if utils.is_adhoc_metric(metric):
                         column_ = metric.get("column") or {}
                         if column_name := column_.get("column_name"):
@@ -1204,6 +1223,20 @@ class BaseDatasource(
         """
         return []
 
+    def filter_value_order_may_matter(
+        self,
+        query_obj: QueryObjectDict,  # pylint: disable=unused-argument
+    ) -> bool:
+        """Whether the order of IN filter values could reach the executed SQL.
+
+        True unless a datasource can rule it out, so a datasource that does
+        not override this keeps the value order in its cache keys.
+
+        :param query_obj: The dict representation of a query object
+        :return: True if the value order must stay in the cache key
+        """
+        return True
+
     def __hash__(self) -> int:
         return hash(self.uid)
 
@@ -1231,7 +1264,7 @@ class BaseDatasource(
     ) -> BaseDatasource | None:
         raise NotImplementedError()
 
-    def get_template_processor(self, **kwargs: Any) -> BaseTemplateProcessor:
+    def get_template_processor(self, /, **kwargs: Any) -> BaseTemplateProcessor:
         raise NotImplementedError()
 
     def text(self, clause: str) -> TextClause:
@@ -1346,14 +1379,9 @@ class AnnotationDatasource(BaseDatasource):
         denormalize_column: bool = False,
         array_elements: bool = False,
         search: str | None = None,
+        time_window: TimeWindow | None = None,
     ) -> list[Any]:
         raise NotImplementedError()
-
-
-_JINJA_BLOCK_RE = re.compile(
-    r"\{\{.*?\}\}|\{%.*?%\}|\{#.*?#\}",
-    re.DOTALL,
-)
 
 
 def validate_stored_expression(
@@ -1380,7 +1408,7 @@ def validate_stored_expression(
     """
     if not expression:
         return
-    skeleton = _JINJA_BLOCK_RE.sub(" NULL ", expression)
+    skeleton = strip_jinja_blocks(expression, " NULL ")
     contains_jinja = skeleton != expression
     engine = database.backend
     wrapped = f"SELECT {skeleton}"
@@ -1652,15 +1680,10 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
                         self.table.schema if self.table else None,
                     )
             expression = self._validate_stored_expression(expression)
-            if "--" in expression or "#" in expression:
-                # A trailing single-line comment (``--``/``#``) would otherwise
-                # let Grouping's closing paren be swallowed by the comment
-                # (``(... -- x)`` -> unclosed paren); emit it on a new line.
-                expression = f"{expression}\n"
             # Parenthesize calculated-column expressions so a bare boolean
             # operator (e.g. OR) inside the expression cannot leak into the
             # surrounding operator precedence (e.g. COUNT(DISTINCT ...)).
-            col = Grouping(literal_column(expression, type_=type_))
+            col = grouped_literal_column(expression, type_=type_)
         else:
             col = column(
                 db_engine_spec.prepare_identifier(
@@ -1747,7 +1770,16 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
                         self.table.schema if self.table else None,
                     )
             expression = self._validate_stored_expression(expression)
-            col = literal_column(expression, type_=type_)
+            # Parenthesized for the same reason as in ``get_sqla_col``: the
+            # time-range and time-grain filters, the time-grain and epoch
+            # templates and the dataset offset shift all embed the expression.
+            # A single operand (bare column, one function call) is left as is.
+            col = grouped_literal_column(
+                expression,
+                type_=type_,
+                unwrap_atomic=True,
+                engine=self.db_engine_spec.engine,
+            )
         else:
             col = column(
                 db_engine_spec.prepare_identifier(
@@ -1949,6 +1981,12 @@ class SqlMetric(AuditMixinNullable, ImportExportMixin, CertificationMixin, Model
         return {s: getattr(self, s) for s in attrs}
 
 
+# Key in `SqlaTable.extra` set when an owner explicitly clears the default
+# datetime column, so metadata syncs don't pick a new one. Setting a column
+# again removes it.
+MAIN_DTTM_COL_CLEARED_KEY = "main_dttm_col_cleared"
+
+
 class SqlaTable(
     CoreDataset,
     SoftDeleteMixin,
@@ -2097,6 +2135,14 @@ class SqlaTable(
         "MIN": sa.func.MIN,
         "MAX": sa.func.MAX,
     }
+
+    @property
+    def explorable_capabilities(self) -> ExplorableCapabilities:
+        """Describe operations without changing source-owned access checks."""
+        return sql_capabilities(
+            samples=self.supports_samples,
+            drill_to_detail=self.supports_drill_to_detail,
+        )
 
     def __repr__(self) -> str:  # pylint: disable=invalid-repr-returned
         return self.name
@@ -2542,8 +2588,8 @@ class SqlaTable(
                 )
             ) from ex
 
-    def get_template_processor(self, **kwargs: Any) -> BaseTemplateProcessor:
-        return get_template_processor(table=self, database=self.database, **kwargs)
+    def get_template_processor(self, /, **kwargs: Any) -> BaseTemplateProcessor:
+        return get_template_processor(self.database, self, None, **kwargs)
 
     def get_sqla_table(self) -> TableClause:
         # For databases that support cross-catalog queries (like BigQuery),
@@ -2713,7 +2759,7 @@ class SqlaTable(
     def _shift_temporal_column_if_needed(
         self,
         sqla_column: ColumnClause,
-        effective_offset_hours: int,
+        effective_offset_hours: float,
     ) -> ColumnClause:
         """Apply a nonzero effective dataset offset to a temporal expression."""
         if not effective_offset_hours:
@@ -2754,6 +2800,22 @@ class SqlaTable(
                 level=ErrorLevel.WARNING,
                 extra=ex.error.extra,
             ) from ex
+
+    def _type_probed_adhoc_expression(
+        self, expression: str | None, native_type: str | None
+    ) -> ColumnElement:
+        """
+        Build the column for an adhoc expression whose type came from the probe.
+
+        A probed TIME expression reports a STRING generic type, but engines such
+        as PostgreSQL reject LIKE/ILIKE on it without a string cast. The TIME
+        type is carried on the expression, which is what the filter loop checks
+        for that cast. Other types keep an untyped column.
+        """
+        spec = self.db_engine_spec.get_column_spec(native_type) if native_type else None
+        if spec and isinstance(spec.sqla_type, sa.types.Time):
+            return literal_column(expression, type_=spec.sqla_type)
+        return literal_column(expression)
 
     def adhoc_column_to_sqla(  # pylint: disable=too-many-locals
         self,
@@ -2863,6 +2925,9 @@ class SqlaTable(
                 generic_type = col_desc[0].get("type_generic")
                 probed_type = col_desc[0].get("type")
                 native_type = str(probed_type) if probed_type is not None else None
+                sqla_column = self._type_probed_adhoc_expression(
+                    expression, native_type
+                )
 
         if is_dttm and has_timegrain:
             if (
@@ -2916,28 +2981,6 @@ class SqlaTable(
                 _("Metric '%(metric)s' does not exist", metric=series_limit_metric)
             )
         return ob
-
-    def _get_top_groups(
-        self,
-        df: pd.DataFrame,
-        dimensions: list[str],
-        groupby_exprs: dict[str, Any],
-        columns_by_name: dict[str, TableColumn],
-    ) -> ColumnElement:
-        groups = []
-        for _unused, row in df.iterrows():
-            group = []
-            for dimension in dimensions:
-                value = self._normalize_prequery_result_type(
-                    row,
-                    dimension,
-                    columns_by_name,
-                )
-
-                group.append(groupby_exprs[dimension] == value)
-            groups.append(and_(*group))
-
-        return or_(*groups)
 
     def query(self, query_obj: QueryObjectDict) -> QueryResult:
         """
@@ -3009,12 +3052,9 @@ class SqlaTable(
             col.column_name: col for col in old_columns
         }
         new_columns = _without_shadowed_nested_fields(new_columns, old_columns_by_name)
+        new_column_names = {col["column_name"] for col in new_columns}
         results = MetadataResult(
-            removed=[
-                col
-                for col in old_columns_by_name
-                if col not in {col["column_name"] for col in new_columns}
-            ]
+            removed=[col for col in old_columns_by_name if col not in new_column_names]
         )
 
         # clear old columns before adding modified columns back
@@ -3085,7 +3125,13 @@ class SqlaTable(
         columns.extend(col for col in leftover_columns if _is_calculated_column(col))
         self.columns = columns
 
-        if not self.main_dttm_col:
+        # A default the owner cleared stays cleared: NULL alone can't tell
+        # "cleared" from "never set", so the dataset update marks the clear
+        # in `extra`.
+        extra = self.extra_dict
+        if not self.main_dttm_col and not (
+            isinstance(extra, dict) and extra.get(MAIN_DTTM_COL_CLEARED_KEY)
+        ):
             self.main_dttm_col = any_date_col
         self.add_missing_metrics(metrics)
 
@@ -3175,7 +3221,7 @@ class SqlaTable(
     def default_query(qry: Query) -> Query:
         return qry.filter_by(is_sqllab_view=False)
 
-    def has_extra_cache_key_calls(self, query_obj: QueryObjectDict) -> bool:  # noqa: C901
+    def has_extra_cache_key_calls(self, query_obj: QueryObjectDict) -> bool:
         """
         Detects the presence of calls to `ExtraCache` methods in items in query_obj that
         can be templated. If any are present, the query must be evaluated to extract
@@ -3185,6 +3231,49 @@ class SqlaTable(
 
         :param query_obj: query object to analyze (QueryObjectDict structure expected)
         :return: True if there are call(s) to an `ExtraCache` method, False otherwise
+        """
+        return any(
+            ExtraCache.regex.search(statement)
+            for statement in self.get_templatable_statements(query_obj)
+        )
+
+    def filter_value_order_may_matter(self, query_obj: QueryObjectDict) -> bool:
+        """
+        Whether the rendered SQL of query_obj could depend on the order of a
+        filter's values, e.g. ``{{ filter_values('country')[0] }}``. Only a
+        template can read that order, so this is False when templating is off
+        or when no templatable statement contains a Jinja tag. A custom
+        template processor may use its own syntax, so it is always True there.
+
+        :param query_obj: query object to analyze (QueryObjectDict structure expected)
+        :return: True unless the value order provably cannot reach the SQL
+        """
+        if not is_feature_enabled("ENABLE_TEMPLATE_PROCESSING"):
+            return False
+        processor = get_template_processors().get(
+            self.database.backend, JinjaTemplateProcessor
+        )
+        if processor not in (JinjaTemplateProcessor, *DEFAULT_PROCESSORS.values()):
+            return True
+        return any(
+            _has_jinja_markers(statement)
+            for statement in self.get_templatable_statements(query_obj)
+        )
+
+    def get_templatable_statements(  # noqa: C901
+        self, query_obj: QueryObjectDict
+    ) -> list[str]:
+        """
+        The SQL snippets of query_obj that the template processor renders.
+
+        Both cache-key checks rely on this list being complete:
+        ``has_extra_cache_key_calls`` (per-user macros) and
+        ``filter_value_order_may_matter`` (whether IN values may be keyed in
+        sorted order). Any new templated site must be added here, otherwise
+        two requests that render different SQL can share a cache entry.
+
+        :param query_obj: query object to analyze (QueryObjectDict structure expected)
+        :return: the templatable statements
         """
         templatable_statements: list[str] = []
         if self.sql:
@@ -3208,6 +3297,8 @@ class SqlaTable(
             m.metric_name: m.expression for m in self.metrics
         }
 
+        templated_column_lookup: list[str] = []
+
         def column_expression(column_: Any) -> Any:
             """The templatable expression behind an adhoc or calculated column."""
             if utils.is_adhoc_column(column_):
@@ -3217,6 +3308,11 @@ class SqlaTable(
                 # column's expression instead of this string. The frontend
                 # builds that shape for an ``x_axis`` column reference.
                 expression = column_["sqlExpression"] or ""
+                if _has_jinja_markers(expression) or "{#" in expression:
+                    # The lookup runs on the rendered expression, so a template
+                    # can resolve to any calculated column and render its
+                    # expression in place of this string.
+                    templated_column_lookup.append(expression)
                 return calculated_columns.get(expression.strip(), expression)
             if isinstance(column_, str):
                 return calculated_columns.get(column_)
@@ -3323,6 +3419,9 @@ class SqlaTable(
                     and (expression := calculated_columns.get(self.main_dttm_col))
                 ):
                     templatable_statements.append(expression)
+        if templated_column_lookup:
+            templatable_statements += templated_column_lookup
+            templatable_statements += list(calculated_columns.values())
         if self.is_rls_supported:
             templatable_statements += [
                 f.clause for f in security_manager.get_rls_filters(self)
@@ -3332,10 +3431,7 @@ class SqlaTable(
             # macros they contain (e.g. get_guest_user_attribute) must also
             # trigger extra cache key extraction.
             templatable_statements += security_manager.get_guest_rls_filters_str(self)
-        for statement in templatable_statements:
-            if ExtraCache.regex.search(statement):
-                return True
-        return False
+        return templatable_statements
 
     @reuse_discovered_default_schema()
     def get_extra_cache_keys(self, query_obj: QueryObjectDict) -> list[Hashable]:
@@ -3377,7 +3473,9 @@ class SqlaTable(
         resolve_schema = cache(self._get_rls_schema)
         extra_cache_keys.extend(
             self.get_inner_rls_cache_key(
-                resolve_catalog=resolve_catalog, resolve_schema=resolve_schema
+                resolve_catalog=resolve_catalog,
+                resolve_schema=resolve_schema,
+                query_obj=query_obj,
             )
         )
         extra_cache_keys.extend(
@@ -3430,19 +3528,63 @@ class SqlaTable(
             for clause in self.get_sqla_row_level_filters()
         )
 
+    def _reads_request_resolved_tables(self, sql: str) -> bool:
+        """Whether ``sql`` reads a table that only a request value names.
+
+        Mirrors ``_authorize_request_resolved_tables``: tables in ``sql`` that
+        the dataset SQL does not declare without request values. True when
+        either side cannot be parsed. Both sides are qualified with the stored
+        catalog and schema only, and the declared side renders with macros
+        stubbed, so no connection is opened before the cache lookup.
+        """
+        raw_sql = self.sql or ""
+        if "{{" not in raw_sql and "{%" not in raw_sql:
+            return False
+        if not any(
+            macro in raw_sql
+            for macro in JinjaTemplateProcessor.REQUEST_CONTROLLABLE_MACROS
+        ):
+            return False
+        catalog, schema = self.catalog, self.schema or None
+        tables = self._parse_qualified_tables(sql, catalog, schema)
+        declared_tables = self._declared_tables(
+            raw_sql, catalog, schema, discovery=True
+        )
+        if tables is None or declared_tables is None:
+            return True
+        return bool(tables - declared_tables)
+
     def get_inner_rls_cache_key(
         self,
         *,
         resolve_catalog: Callable[[], str | None] | None = None,
         resolve_schema: Callable[[], RLSSchema] | None = None,
+        query_obj: QueryObjectDict | None = None,
     ) -> list[str]:
         """Key caches on table-bound inner RLS, with viewer isolation on failure."""
-        from superset.utils.rls import collect_rls_predicates_for_sql
+        from superset.utils.rls import (
+            _get_cache_identity,
+            collect_rls_predicates_for_sql,
+        )
 
         if not (self.is_virtual and self.sql):
             return []
+        sql = self.sql
+        if query_obj is not None:
+            try:
+                sql = self._get_cache_key_template_processor(
+                    query_obj, []
+                ).render_for_discovery(sql.strip("\t\r\n; "))
+            except Exception:  # pylint: disable=broad-except  # noqa: BLE001, S110
+                # Keep the stored SQL; a parse failure keys per viewer.
+                pass
+        if self._reads_request_resolved_tables(sql):
+            # Tables named by a request value are access-checked only when the
+            # query is built, so entries reading them stay in a per-viewer
+            # cache partition.
+            return [f"rls-predicate-parse-failed-for-user-{_get_cache_identity()}"]
         return collect_rls_predicates_for_sql(
-            self.sql,
+            sql,
             self.database,
             self.catalog,
             self.schema,

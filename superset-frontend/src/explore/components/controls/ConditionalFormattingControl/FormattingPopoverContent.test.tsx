@@ -24,11 +24,12 @@ import {
   userEvent,
   within,
 } from 'spec/helpers/testing-library';
-import tinycolor from 'tinycolor2';
+import { colord } from 'colord';
 import {
   BoundUnit,
   ColorSchemeEnum,
   Comparator,
+  ConditionJoin,
   ObjectFormattingEnum,
   PercentDenominator,
 } from '@superset-ui/chart-controls';
@@ -109,7 +110,6 @@ test('renders FormattingPopoverContent component', () => {
     />,
   );
 
-  // Assert that the component renders correctly
   expect(screen.getByLabelText('Column')).toBeInTheDocument();
   expect(screen.getByLabelText('Color scheme')).toBeInTheDocument();
   expect(screen.getByLabelText('Operator')).toBeInTheDocument();
@@ -151,7 +151,6 @@ test('renders the correct input fields based on the selected operator', async ()
   });
   fireEvent.click(await screen.findByTitle('< x <'));
 
-  // Assert that the left and right value inputs are rendered
   expect(await screen.findByLabelText('Left value')).toBeInTheDocument();
   expect(await screen.findByLabelText('Right value')).toBeInTheDocument();
 });
@@ -286,7 +285,6 @@ test('Use gradient checkbox can be toggled', async () => {
   fireEvent.click(checkbox);
   expect(checkbox).not.toBeChecked();
 
-  // Check the checkbox again
   fireEvent.click(checkbox);
   expect(checkbox).toBeChecked();
 });
@@ -949,7 +947,7 @@ test('validates Center value against Min bound and Max bound when both are set',
 
 // Opens the given ColorPickerControl's popover, clicks the preset swatch at
 // `presetIndex`, and returns the hex color that swatch actually represents
-// (read from its own inline `style.background`, normalized via `tinycolor`
+// (read from its own inline `style.background`, normalized via `colord`
 // so it's comparable to the hex string ColorPickerControl's
 // `outputFormat="hex"` produces). Returning the *actual* clicked color
 // (rather than just asserting "some string came back") lets the caller
@@ -994,7 +992,7 @@ const pickPresetColorAt = async (label: string, presetIndex: number) => {
     '.ant-color-picker-color-block-inner',
   ) as HTMLElement;
   expect(swatch).toBeInTheDocument();
-  const clickedColor = tinycolor(swatch.style.background).toHexString();
+  const clickedColor = colord(swatch.style.background).toHex();
 
   await userEvent.click(preset);
   return clickedColor;
@@ -1029,9 +1027,9 @@ test('selecting Low/Mid/High colors submits the exact colors clicked to onChange
   });
 
   const [[payload]] = onChange.mock.calls;
-  expect(tinycolor(payload.lowColor).toHexString()).toEqual(lowExpected);
-  expect(tinycolor(payload.midColor).toHexString()).toEqual(midExpected);
-  expect(tinycolor(payload.highColor).toHexString()).toEqual(highExpected);
+  expect(colord(payload.lowColor).toHex()).toEqual(lowExpected);
+  expect(colord(payload.midColor).toHex()).toEqual(midExpected);
+  expect(colord(payload.highColor).toHex()).toEqual(highExpected);
 });
 
 test('keeps Use gradient available for complete diverging configs', async () => {
@@ -1328,4 +1326,190 @@ test('opens a saved rule with the stored operator, target value, bound unit, and
         ?.querySelector('.ant-select-content'),
     ).toHaveTextContent('Column sum');
   });
+});
+
+test('does not show Add condition without allowAdditionalCondition', () => {
+  render(
+    <FormattingPopoverContent
+      config={{
+        column: 'column1',
+        operator: Comparator.GreaterThan,
+        targetValue: 5,
+      }}
+      columns={columns}
+      onChange={mockOnChange}
+    />,
+  );
+
+  expect(screen.getByText('Apply')).toBeInTheDocument();
+  expect(screen.queryByText('Add condition')).not.toBeInTheDocument();
+});
+
+test('does not show Add condition when the main operator is None', () => {
+  render(
+    <FormattingPopoverContent
+      config={{
+        column: 'column1',
+        operator: Comparator.None,
+      }}
+      columns={columns}
+      onChange={mockOnChange}
+      allowAdditionalCondition
+    />,
+  );
+
+  expect(screen.getByText('Apply')).toBeInTheDocument();
+  expect(screen.queryByText('Add condition')).not.toBeInTheDocument();
+});
+
+test('shows Add condition for a comparison operator, and clicking it shows the second condition and hides Use gradient', async () => {
+  render(
+    <FormattingPopoverContent
+      config={{
+        column: 'column1',
+        operator: Comparator.GreaterThan,
+        targetValue: 5,
+      }}
+      columns={columns}
+      allColumns={columns}
+      onChange={mockOnChange}
+      allowAdditionalCondition
+    />,
+  );
+
+  expect(await screen.findByText('Use gradient')).toBeInTheDocument();
+  const addButton = screen.getByText('Add condition');
+  expect(addButton).toBeInTheDocument();
+  expect(screen.queryByLabelText('Join')).not.toBeInTheDocument();
+
+  await userEvent.click(addButton);
+
+  expect(await screen.findByLabelText('Join')).toBeInTheDocument();
+  expect(screen.getByLabelText('Second column')).toBeInTheDocument();
+  expect(screen.getByLabelText('Second operator')).toBeInTheDocument();
+  expect(screen.getByText('Remove condition')).toBeInTheDocument();
+  expect(screen.queryByText('Add condition')).not.toBeInTheDocument();
+  expect(screen.queryByText('Use gradient')).not.toBeInTheDocument();
+});
+
+test('hides the bound fields once a second condition is added', async () => {
+  render(
+    <FormattingPopoverContent
+      config={{
+        column: 'column1',
+        operator: Comparator.GreaterThan,
+        targetValue: 5,
+      }}
+      columns={columns}
+      allColumns={columns}
+      onChange={mockOnChange}
+      allowAdditionalCondition
+    />,
+  );
+
+  expect(await screen.findByLabelText('Bound unit')).toBeInTheDocument();
+
+  await userEvent.click(screen.getByText('Add condition'));
+
+  expect(await screen.findByLabelText('Join')).toBeInTheDocument();
+  expect(screen.queryByLabelText('Bound unit')).not.toBeInTheDocument();
+});
+
+test('drops the bounds from a rule that has a second condition', async () => {
+  const onChange = jest.fn();
+  render(
+    <FormattingPopoverContent
+      config={{
+        column: 'column1',
+        operator: Comparator.GreaterThan,
+        targetValue: 5,
+        maxBound: 50,
+      }}
+      columns={columns}
+      allColumns={columns}
+      onChange={onChange}
+      allowAdditionalCondition
+    />,
+  );
+
+  await userEvent.click(await screen.findByText('Add condition'));
+  await screen.findByLabelText('Join');
+  const [, secondTarget] = screen.getAllByLabelText('Target value');
+  await userEvent.type(secondTarget, '3');
+
+  fireEvent.click(screen.getByText('Apply'));
+
+  await waitFor(() => {
+    expect(onChange).toHaveBeenCalled();
+  });
+
+  const [[payload]] = onChange.mock.calls;
+  expect(payload.additionalCondition).toBeDefined();
+  expect(payload.maxBound).toBeUndefined();
+});
+
+test('rejects a second between condition whose left value is not smaller than the right', async () => {
+  const onChange = jest.fn();
+  render(
+    <FormattingPopoverContent
+      config={{
+        column: 'column1',
+        operator: Comparator.GreaterThan,
+        targetValue: 5,
+      }}
+      columns={columns}
+      allColumns={columns}
+      onChange={onChange}
+      allowAdditionalCondition
+    />,
+  );
+
+  await userEvent.click(await screen.findByText('Add condition'));
+  await selectFieldOption('< x <', 'Second operator');
+  await userEvent.type(await screen.findByLabelText('Left value'), '50');
+  await userEvent.type(screen.getByLabelText('Right value'), '10');
+
+  fireEvent.click(screen.getByText('Apply'));
+
+  expect(
+    await screen.findByText(
+      'This value should be smaller than the right target value',
+    ),
+  ).toBeInTheDocument();
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test('keeps the second condition when saved where the second condition UI is off', async () => {
+  const onChange = jest.fn();
+  render(
+    <FormattingPopoverContent
+      config={{
+        column: 'column1',
+        operator: Comparator.GreaterThan,
+        targetValue: 5,
+        additionalCondition: {
+          column: 'column2',
+          operator: Comparator.LessThan,
+          targetValue: 3,
+        },
+        conditionJoin: ConditionJoin.Or,
+      }}
+      columns={columns}
+      onChange={onChange}
+    />,
+  );
+
+  fireEvent.click(await screen.findByText('Apply'));
+
+  await waitFor(() => {
+    expect(onChange).toHaveBeenCalled();
+  });
+
+  const [[payload]] = onChange.mock.calls;
+  expect(payload.additionalCondition).toEqual({
+    column: 'column2',
+    operator: Comparator.LessThan,
+    targetValue: 3,
+  });
+  expect(payload.conditionJoin).toBe(ConditionJoin.Or);
 });

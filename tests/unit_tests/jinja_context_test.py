@@ -65,6 +65,7 @@ from superset.jinja_context import (
 )
 from superset.models.core import Database
 from superset.models.slice import Slice
+from superset.sql.parse import Table
 from superset.utils import json
 from tests.unit_tests.conftest import with_feature_flags
 
@@ -263,6 +264,154 @@ def test_get_filters_is_null_operator() -> None:
         ]
         assert cache.removed_filters == ["name"]
         assert cache.applied_filters == ["name"]
+
+
+@pytest.mark.parametrize(
+    "operator",
+    ["IS TRUE", "IS FALSE", "IS_EMPTY", "IS_NOT_EMPTY", "LATEST PARTITION"],
+)
+def test_get_filters_no_value_operators(operator: str) -> None:
+    """
+    No-value operators other than IS NULL / IS NOT NULL are returned too.
+    """
+    with current_app.test_request_context(
+        data={
+            "form_data": json.dumps(
+                {
+                    "adhoc_filters": [
+                        {
+                            "clause": "WHERE",
+                            "expressionType": "SIMPLE",
+                            "operator": operator,
+                            "subject": "name",
+                            "comparator": None,
+                        }
+                    ],
+                }
+            )
+        }
+    ):
+        cache = ExtraCache()
+        assert cache.get_filters("name", remove_filter=True) == [
+            {"op": operator, "col": "name", "val": None}
+        ]
+        assert cache.removed_filters == ["name"]
+
+
+@pytest.mark.parametrize(
+    "operator",
+    ["IS_TRUE", "IS_FALSE", "IS_EMPTY", "IS_NOT_EMPTY", "LATEST_PARTITION"],
+)
+def test_get_filters_query_context_no_value_operators(operator: str) -> None:
+    cache = ExtraCache(query_context_filters=[{"col": "name", "op": operator}])
+    assert cache.get_filters("name") == [{"op": operator, "col": "name", "val": None}]
+
+
+@pytest.mark.parametrize(
+    "operator",
+    ["IS TRUE", "IS FALSE", "IS_EMPTY", "IS_NOT_EMPTY", "LATEST PARTITION"],
+)
+def test_filter_values_keeps_no_value_filters(operator: str) -> None:
+    """
+    ``filter_values`` has no value to return for these operators, so
+    ``remove_filter`` leaves the filter on the outer query.
+    """
+    with current_app.test_request_context(
+        data={
+            "form_data": json.dumps(
+                {
+                    "adhoc_filters": [
+                        {
+                            "clause": "WHERE",
+                            "expressionType": "SIMPLE",
+                            "operator": operator,
+                            "subject": "name",
+                            "comparator": None,
+                        }
+                    ],
+                }
+            )
+        }
+    ):
+        cache = ExtraCache()
+        assert cache.filter_values("name", remove_filter=True) == []
+        assert cache.removed_filters == []
+        assert cache.applied_filters == []
+
+
+@pytest.mark.parametrize(
+    "operator",
+    ["IS_TRUE", "IS_FALSE", "IS_EMPTY", "IS_NOT_EMPTY", "LATEST_PARTITION"],
+)
+def test_filter_values_query_context_keeps_no_value_filters(operator: str) -> None:
+    """
+    Same as above for native query-context filters.
+    """
+    cache = ExtraCache(query_context_filters=[{"col": "name", "op": operator}])
+    assert cache.filter_values("name", remove_filter=True) == []
+    assert cache.removed_filters == []
+    assert cache.applied_filters == []
+
+
+def test_filter_values_no_value_filter_alongside_value_filter() -> None:
+    """
+    A value-bearing filter on the same column still triggers removal,
+    as it did before no-value operators were returned by ``get_filters``.
+    """
+    with current_app.test_request_context(
+        data={
+            "form_data": json.dumps(
+                {
+                    "adhoc_filters": [
+                        {
+                            "clause": "WHERE",
+                            "expressionType": "SIMPLE",
+                            "operator": "IS TRUE",
+                            "subject": "name",
+                            "comparator": None,
+                        },
+                        {
+                            "clause": "WHERE",
+                            "expressionType": "SIMPLE",
+                            "operator": "IN",
+                            "subject": "name",
+                            "comparator": ["foo"],
+                        },
+                    ],
+                }
+            )
+        }
+    ):
+        cache = ExtraCache()
+        assert cache.filter_values("name", remove_filter=True) == ["foo"]
+        assert cache.removed_filters == ["name"]
+
+
+def test_filter_values_is_null_still_removes_filter() -> None:
+    """
+    ``IS NULL`` was already returned by ``get_filters`` before this change,
+    so ``filter_values`` removing it is unchanged.
+    """
+    with current_app.test_request_context(
+        data={
+            "form_data": json.dumps(
+                {
+                    "adhoc_filters": [
+                        {
+                            "clause": "WHERE",
+                            "expressionType": "SIMPLE",
+                            "operator": "IS NULL",
+                            "subject": "name",
+                            "comparator": None,
+                        }
+                    ],
+                }
+            )
+        }
+    ):
+        cache = ExtraCache()
+        assert cache.filter_values("name", remove_filter=True) == []
+        assert cache.removed_filters == ["name"]
 
 
 def test_get_filters_remove_not_present() -> None:
@@ -1409,6 +1558,7 @@ def test_where_in_postgres_backslash_preserved() -> None:
     [
         ("2025-03-20 15:55:00", None, datetime(2025, 3, 20, 15, 55)),
         (None, None, None),
+        ("", None, None),
         ("2025-03-20", "%Y-%m-%d", datetime(2025, 3, 20)),
         ("'2025-03-20'", "%Y-%m-%d", datetime(2025, 3, 20)),
     ],
@@ -1439,9 +1589,11 @@ def test_to_datetime(
             "%Y-%m-%d",
             "unconverted data remains:  15:55:00",
         ),
+        (5, None, "to_datetime expects a string, got int"),
+        (0, None, "to_datetime expects a string, got int"),
     ],
 )
-def test_to_datetime_raises(value: str, format: str | None, match: str) -> None:
+def test_to_datetime_raises(value: Any, format: str | None, match: str) -> None:
     """
     Test the ``to_datetime`` custom filter raises with an incorrect
     format.
@@ -1599,6 +1751,42 @@ FROM my_schema.old_dataset GROUP BY ds
     assert str(excinfo.value) == "Dataset 1 not found!"
 
 
+@pytest.mark.parametrize(
+    "sqlalchemy_uri, alias, expected_suffix",
+    [
+        ("oracle://user:pass@host/db", None, ") dataset_1"),
+        ("oracle+oracledb://user:pass@host/db", "my_alias", ") my_alias"),
+        ("postgresql://user:pass@host/db", None, ") AS dataset_1"),
+        ("postgresql://user:pass@host/db", "my_alias", ") AS my_alias"),
+    ],
+)
+def test_dataset_macro_alias_follows_dialect(
+    mocker: MockerFixture,
+    sqlalchemy_uri: str,
+    alias: str | None,
+    expected_suffix: str,
+) -> None:
+    """
+    ``dataset_macro`` renders the subquery alias the way the dataset's database
+    dialect does: Oracle rejects ``AS`` before a table alias, so it is omitted
+    there and kept everywhere else.
+    """
+    dataset = SqlaTable(
+        id=1,
+        table_name="old_dataset",
+        database=Database(database_name="my_database", sqlalchemy_uri=sqlalchemy_uri),
+    )
+    mocker.patch.object(
+        dataset,
+        "get_query_str_extended",
+        return_value=mocker.MagicMock(sql="SELECT 1 FROM dual"),
+    )
+    DatasetDAO = mocker.patch("superset.daos.dataset.DatasetDAO")  # noqa: N806
+    DatasetDAO.find_by_id.return_value = dataset
+
+    assert dataset_macro(1, alias=alias) == f"(\nSELECT 1 FROM dual\n{expected_suffix}"
+
+
 def test_dataset_macro_mutator_with_comments(mocker: MockerFixture) -> None:
     """
     Test ``dataset_macro`` when the mutator adds comment.
@@ -1700,7 +1888,7 @@ def test_metric_macro_recursive(mocker: MockerFixture) -> None:
     DatasetDAO = mocker.patch("superset.daos.dataset.DatasetDAO")  # noqa: N806
     DatasetDAO.find_by_id.return_value = dataset
 
-    processor = get_template_processor(database=database)
+    processor = get_template_processor(database)
     assert processor.process_template("{{ metric('c', 1) }}") == "COUNT(*)"
 
 
@@ -1728,7 +1916,7 @@ def test_metric_macro_expansion(mocker: MockerFixture) -> None:
     DatasetDAO = mocker.patch("superset.daos.dataset.DatasetDAO")  # noqa: N806
     DatasetDAO.find_by_id.return_value = dataset
 
-    processor = get_template_processor(database=database)
+    processor = get_template_processor(database)
     assert processor.process_template("{{ metric('c') }}") == "42"
 
 
@@ -1740,7 +1928,7 @@ def test_metric_macro_does_not_expose_environment(mocker: MockerFixture) -> None
     database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
     mock_g = mocker.patch("superset.jinja_context.g")
     mock_g.form_data = {"datasource": {"id": 1}}
-    processor = get_template_processor(database=database)
+    processor = get_template_processor(database)
     # Attribute access on the macro's partial is denied, so a reference to its
     # bound args resolves to an undefined and any further use raises instead of
     # yielding the environment object.
@@ -1792,7 +1980,7 @@ def test_metric_macro_recursive_compound(mocker: MockerFixture) -> None:
     DatasetDAO = mocker.patch("superset.daos.dataset.DatasetDAO")  # noqa: N806
     DatasetDAO.find_by_id.return_value = dataset
 
-    processor = get_template_processor(database=database)
+    processor = get_template_processor(database)
     assert processor.process_template("{{ metric('c') }}") == "SUM(*) / COUNT(*)"
 
 
@@ -1821,7 +2009,7 @@ def test_metric_macro_recursive_cyclic(mocker: MockerFixture) -> None:
     DatasetDAO = mocker.patch("superset.daos.dataset.DatasetDAO")  # noqa: N806
     DatasetDAO.find_by_id.return_value = dataset
 
-    processor = get_template_processor(database=database)
+    processor = get_template_processor(database)
     with pytest.raises(SupersetTemplateException) as excinfo:
         processor.process_template("{{ metric('c') }}")
     assert str(excinfo.value) == "Infinite recursion detected in template"
@@ -1850,7 +2038,7 @@ def test_metric_macro_recursive_infinite(mocker: MockerFixture) -> None:
     DatasetDAO = mocker.patch("superset.daos.dataset.DatasetDAO")  # noqa: N806
     DatasetDAO.find_by_id.return_value = dataset
 
-    processor = get_template_processor(database=database)
+    processor = get_template_processor(database)
     with pytest.raises(SupersetTemplateException) as excinfo:
         processor.process_template("{{ metric('a') }}")
     assert str(excinfo.value) == "Infinite recursion detected in template"
@@ -1873,6 +2061,14 @@ def test_metric_macro_recursive_infinite(mocker: MockerFixture) -> None:
             ValueError,
             id="a-filter-given-a-value-it-cannot-read",
         ),
+        pytest.param(
+            "{{ 5|to_datetime }}", ValueError, id="a-filter-given-a-non-string"
+        ),
+        pytest.param("{{ 0|to_datetime }}", ValueError, id="a-filter-given-zero"),
+        pytest.param('{{ "{a}".format() }}', KeyError, id="a-missing-format-key"),
+        pytest.param('{{ {"a": 1}.pop("b") }}', KeyError, id="a-missing-dict-key"),
+        pytest.param("{{ [].pop() }}", IndexError, id="an-empty-list"),
+        pytest.param("{{ 'a'.encode('nope') }}", LookupError, id="an-unknown-codec"),
     ],
 )
 def test_process_template_reports_an_expression_it_cannot_evaluate(
@@ -1889,7 +2085,7 @@ def test_process_template_reports_an_expression_it_cannot_evaluate(
     Python exception, which left every caller passing on a 500.
     """
     database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
-    processor = get_template_processor(database=database)
+    processor = get_template_processor(database)
 
     with pytest.raises(SupersetTemplateException) as excinfo:
         processor.process_template(template)
@@ -1919,7 +2115,7 @@ def test_process_template_keeps_a_macros_own_error(mocker: MockerFixture) -> Non
     mock_g.form_data = {"datasource": {"id": 1}}
     DatasetDAO = mocker.patch("superset.daos.dataset.DatasetDAO")  # noqa: N806
     DatasetDAO.find_by_id.return_value = dataset
-    processor = get_template_processor(database=database)
+    processor = get_template_processor(database)
 
     with pytest.raises(SupersetTemplateException) as excinfo:
         processor.process_template("{{ metric('blah') }}")
@@ -1940,7 +2136,7 @@ def test_process_template_keeps_a_missing_dataset_error(
     DatasetDAO = mocker.patch("superset.daos.dataset.DatasetDAO")  # noqa: N806
     DatasetDAO.find_by_id.return_value = None
     database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
-    processor = get_template_processor(database=database)
+    processor = get_template_processor(database)
 
     with pytest.raises(DatasetNotFoundError) as excinfo:
         processor.process_template("{{ dataset(42) }}")
@@ -1965,7 +2161,7 @@ def test_process_template_keeps_the_workers_time_limit(
         side_effect=SoftTimeLimitExceeded("soft time limit"),
     )
     database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
-    processor = get_template_processor(database=database)
+    processor = get_template_processor(database)
 
     with pytest.raises(SoftTimeLimitExceeded):
         processor.process_template("{{ filter_values('a') }}")
@@ -1980,10 +2176,28 @@ def test_process_template_still_re_raises_an_undefined_reference() -> None:
     branch above has to keep winning over the expression branch.
     """
     database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
-    processor = get_template_processor(database=database)
+    processor = get_template_processor(database)
 
     with pytest.raises(UndefinedError):
         processor.process_template("SELECT {{ nope.column }}")
+
+
+@pytest.mark.parametrize("name", ["sql", "self"])
+def test_process_template_accepts_any_parameter_name(name: str) -> None:
+    """
+    A template parameter may share a name with ``process_template``'s own
+    arguments, because the template text is taken positionally.
+    """
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    processor = get_template_processor(database)
+
+    params = {name: "x", "other": "y"}
+
+    assert processor.process_template("SELECT '{{ other }}'", **params) == "SELECT 'y'"
+    assert (
+        NoOpTemplateProcessor(database).process_template("SELECT 1", **params)
+        == "SELECT 1"
+    )
 
 
 def test_metric_macro_with_dataset_id_invalid_key(mocker: MockerFixture) -> None:
@@ -2769,20 +2983,35 @@ def test_get_time_filter_deeply_nested_default_raises_template_error() -> None:
 
 def test_get_time_filter_unparseable_default_raises_template_error() -> None:
     """
-    A ``default`` that the date parser can't resolve into a range (e.g. a
-    bare string with no "since : until" separator) must surface as a
-    ``SupersetTemplateException``, not escape as an unhandled error when
-    ``strftime`` later calls ``.strftime()`` on a non-datetime value.
+    A ``default`` the date parser cannot read raises ``TimeRangeParseFailError``;
+    it must surface as a handled ``SupersetTemplateException``, not escape the
+    render as a 500.
     """
-    columns = [
-        TableColumn(column_name="dt", is_dttm=1, type="DATE"),
-        TableColumn(column_name="dttm", is_dttm=1, type="TIMESTAMP"),
-    ]
-
     database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
     table = SqlaTable(
         table_name="my_dataset",
-        columns=columns,
+        columns=[TableColumn(column_name="dt", is_dttm=1, type="DATE")],
+        main_dttm_col="dt",
+        database=database,
+    )
+
+    with current_app.test_request_context(json={"queries": None}):
+        cache = ExtraCache(database=database, table=table)
+        with pytest.raises(SupersetTemplateException, match="Cannot parse time"):
+            cache.get_time_filter(default="not a date : also not a date")
+
+
+def test_get_time_filter_unparseable_default_with_strftime_raises_template_error() -> (
+    None
+):
+    """
+    An unparseable ``default`` combined with ``strftime`` surfaces as a
+    ``SupersetTemplateException`` rather than an unhandled error.
+    """
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(
+        table_name="my_dataset",
+        columns=[TableColumn(column_name="dt", is_dttm=1, type="DATE")],
         main_dttm_col="dt",
         database=database,
     )
@@ -2791,10 +3020,7 @@ def test_get_time_filter_unparseable_default_raises_template_error() -> None:
         freeze_time("2024-09-03"),
         current_app.test_request_context(json={"queries": None}),
     ):
-        cache = ExtraCache(
-            database=database,
-            table=table,
-        )
+        cache = ExtraCache(database=database, table=table)
         with pytest.raises(SupersetTemplateException):
             cache.get_time_filter(strftime="%Y-%m-%d", default="not a time range")
 
@@ -2809,7 +3035,7 @@ def test_jinja2_template_syntax_error_handling(mocker: MockerFixture) -> None:
 
     from superset.jinja_context import BaseTemplateProcessor
 
-    processor = BaseTemplateProcessor(database=database)
+    processor = BaseTemplateProcessor(database)
 
     # Test with invalid Jinja2 syntax
     template = "SELECT * WHERE column = {{ variable such as 'default' }}"
@@ -2821,16 +3047,13 @@ def test_jinja2_template_syntax_error_handling(mocker: MockerFixture) -> None:
     assert len(exception.errors) == 1
     error = exception.errors[0]
 
-    # Verify error message contains helpful guidance
     assert "Jinja2 template error" in error.message
     assert "TemplateSyntaxError" in error.message
     assert "expected token" in error.message
 
-    # Verify error type and status
     assert error.error_type == SupersetErrorType.GENERIC_COMMAND_ERROR
     assert exception.status == 422
 
-    # Verify extra data includes template snippet
     assert "template" in error.extra
     assert error.extra["template"][:50] == template[:50]
 
@@ -2848,7 +3071,7 @@ def test_jinja2_undefined_error_handling(mocker: MockerFixture) -> None:
 
     from superset.jinja_context import BaseTemplateProcessor
 
-    processor = BaseTemplateProcessor(database=database)
+    processor = BaseTemplateProcessor(database)
     template = "SELECT * FROM table"
 
     # Mock the Environment.from_string to raise UndefinedError
@@ -2881,7 +3104,7 @@ def test_jinja2_security_error_handling(mocker: MockerFixture) -> None:
 
     from superset.jinja_context import BaseTemplateProcessor
 
-    processor = BaseTemplateProcessor(database=database)
+    processor = BaseTemplateProcessor(database)
     template = "SELECT * FROM table"
 
     # Mock the Environment.from_string to raise SecurityError
@@ -2912,7 +3135,7 @@ def test_jinja2_server_error_handling(mocker: MockerFixture) -> None:
 
     from superset.jinja_context import BaseTemplateProcessor
 
-    processor = BaseTemplateProcessor(database=database)
+    processor = BaseTemplateProcessor(database)
     template = "SELECT * FROM table"
 
     # Mock the Environment.from_string to raise MemoryError (server error)
@@ -2940,7 +3163,7 @@ def test_undefined_template_function_exception(mocker: MockerFixture) -> None:
     database = mocker.MagicMock()
     database.db_engine_spec = mocker.MagicMock()
 
-    processor = BaseTemplateProcessor(database=database)
+    processor = BaseTemplateProcessor(database)
 
     template = "SELECT {{ undefined_function() }}"
     with pytest.raises(UndefinedTemplateFunctionException) as exc_info:
@@ -2962,7 +3185,7 @@ def test_undefined_template_function_exception_with_namespace(
     database = mocker.MagicMock()
     database.db_engine_spec = mocker.MagicMock()
 
-    processor = BaseTemplateProcessor(database=database)
+    processor = BaseTemplateProcessor(database)
     template = "SELECT {{ namespace.undefined_function() }}"
     with pytest.raises(UndefinedError):
         processor.process_template(template)
@@ -2977,7 +3200,7 @@ def test_undefined_template_variable_not_function(mocker: MockerFixture) -> None
     database = mocker.MagicMock()
     database.db_engine_spec = mocker.MagicMock()
 
-    processor = BaseTemplateProcessor(database=database)
+    processor = BaseTemplateProcessor(database)
 
     template = "SELECT {{ undefined_variable.some_method() }}"
     with pytest.raises(UndefinedError):
@@ -4129,7 +4352,7 @@ def test_get_rendered_sql_filter_values_index_error_on_empty_list() -> None:
             """{{ "'" + filter_values('col')[0] + "'" }}"""
         ),
     )
-    processor = get_template_processor(database=database, table=table)
+    processor = get_template_processor(database, table)
 
     with pytest.raises(
         QueryObjectValidationError,
@@ -4210,7 +4433,7 @@ def test_render_for_discovery_stubs_macros(
     )
     mocker.patch.object(PrestoTemplateProcessor, "latest_partitions", probe)
     mocker.patch.object(PrestoTemplateProcessor, "latest_sub_partition", probe)
-    processor = TrinoTemplateProcessor(database=database)
+    processor = TrinoTemplateProcessor(database)
     processor.env.filters["custom_probe"] = probe
     processor.env.tests["custom_test"] = probe
     with pytest.raises(OpaqueTemplateError):
@@ -4222,7 +4445,7 @@ def test_render_for_discovery_matches_execution_for_data() -> None:
     """Plain parameters, built-ins and structure render exactly as execution."""
     database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
     processor = PrestoTemplateProcessor(
-        database=database,
+        database,
         p="(FROM t) + LENGTH('",
         q=[1],
         d={"k": "v"},
@@ -4258,7 +4481,7 @@ def test_render_for_discovery_matches_execution_for_data() -> None:
 def test_render_for_discovery_stubs_to_datetime_results(template: str) -> None:
     """A ``to_datetime`` result exposes clock methods, so discovery stubs it."""
     database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
-    processor = JinjaTemplateProcessor(database=database)
+    processor = JinjaTemplateProcessor(database)
     with pytest.raises(OpaqueTemplateError):
         processor.render_for_discovery(template)
 
@@ -4282,7 +4505,7 @@ def test_render_for_discovery_runs_request_filter_readers(
     }
     mocker.patch("superset.views.utils.get_form_data", return_value=(form_data, None))
     removed: list[str] = []
-    processor = JinjaTemplateProcessor(database=database, removed_filters=removed)
+    processor = JinjaTemplateProcessor(database, removed_filters=removed)
     template = (
         "{{ filter_values('name', remove_filter=True) }}"
         "{{ get_filters('name')[0].op }}{{ url_param('p') }}"
@@ -4298,35 +4521,34 @@ def test_render_for_discovery_custom_processors(mocker: MockerFixture) -> None:
     database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
 
     class CustomProcessor(JinjaTemplateProcessor):
-        def process_template(self, sql: str, **kwargs: Any) -> str:
+        def process_template(self, sql: str, /, **kwargs: Any) -> str:
             return sql.replace("$X", "(SELECT 1 FROM t)")
 
     class CustomNoOp(NoOpTemplateProcessor):
-        def process_template(self, sql: str, **kwargs: Any) -> str:
+        def process_template(self, sql: str, /, **kwargs: Any) -> str:
             return sql.replace("$X", "(SELECT 1 FROM t)")
 
     for processor_class in (CustomProcessor, CustomNoOp):
         with pytest.raises(OpaqueTemplateError):
-            processor_class(database=database).render_for_discovery("$X")
+            processor_class(database).render_for_discovery("$X")
     assert (
-        NoOpTemplateProcessor(database=database).render_for_discovery("{{ $X }}")
-        == "{{ $X }}"
+        NoOpTemplateProcessor(database).render_for_discovery("{{ $X }}") == "{{ $X }}"
     )
 
-    processor = JinjaTemplateProcessor(database=database)
+    processor = JinjaTemplateProcessor(database)
     processor.env.finalize = str
     with pytest.raises(OpaqueTemplateError):
         processor.render_for_discovery("1")
-    processor = JinjaTemplateProcessor(database=database)
+    processor = JinjaTemplateProcessor(database)
     processor.env.add_extension("jinja2.ext.do")
     with pytest.raises(OpaqueTemplateError):
         processor.render_for_discovery("1")
     # Unknown context values and globals are stubbed rather than evaluated.
-    processor = JinjaTemplateProcessor(database=database)
+    processor = JinjaTemplateProcessor(database)
     processor.env.globals["probe"] = mocker.MagicMock()
     with pytest.raises(OpaqueTemplateError):
         processor.render_for_discovery("{{ probe() }}")
-    processor = JinjaTemplateProcessor(database=database, value=datetime(2020, 1, 1))
+    processor = JinjaTemplateProcessor(database, value=datetime(2020, 1, 1))
     mocker.patch(
         "superset.jinja_context.validate_template_context",
         side_effect=lambda engine, context: context,
@@ -4347,9 +4569,7 @@ def test_i18n_macro_adds_an_extra_cache_key(mocker: MockerFixture) -> None:
     )
     database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
     extra_cache_keys: list[Any] = []
-    processor = get_template_processor(
-        database=database, extra_cache_keys=extra_cache_keys
-    )
+    processor = get_template_processor(database, extra_cache_keys=extra_cache_keys)
 
     assert processor.process_template("{{ i18n('Sales') }}") == "Ventes"
     assert extra_cache_keys == ["Ventes"]
@@ -4371,7 +4591,7 @@ def test_jinja_context_addon_keeps_the_i18n_name(mocker: MockerFixture) -> None:
         return_value={"i18n": lambda text: f"addon:{text}"},
     )
     database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
-    processor = get_template_processor(database=database)
+    processor = get_template_processor(database)
 
     assert processor.process_template("{{ i18n('Sales') }}") == "addon:Sales"
 
@@ -4388,7 +4608,181 @@ def test_template_param_does_not_unbind_the_i18n_macro(mocker: MockerFixture) ->
         side_effect=lambda text: f"translated:{text}",
     )
     database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
-    processor = get_template_processor(database=database)
+    processor = get_template_processor(database)
     processor.set_context(i18n="a template param, not a function")
 
     assert processor.process_template("{{ i18n('Sales') }}") == "translated:Sales"
+
+
+@pytest.mark.parametrize(
+    "template, method, table",
+    [
+        (
+            "{{ presto.latest_partition('t') }}",
+            "latest_partition",
+            Table("t", "selected", "warehouse"),
+        ),
+        (
+            "{{ presto.latest_partitions('t') }}",
+            "latest_partition",
+            Table("t", "selected", "warehouse"),
+        ),
+        (
+            "{{ presto.latest_sub_partition('t', ds='x') }}",
+            "latest_sub_partition",
+            Table("t", "selected", "warehouse"),
+        ),
+        (
+            "{{ presto.latest_partition('other.t') }}",
+            "latest_partition",
+            Table("t", "other", "warehouse"),
+        ),
+        (
+            "{{ presto.latest_partition('other. \"t\" ') }}",
+            "latest_partition",
+            Table("t", "other", "warehouse"),
+        ),
+        (
+            "{{ presto.latest_sub_partition(' other .`t`', ds='x') }}",
+            "latest_sub_partition",
+            Table("t", "other", "warehouse"),
+        ),
+    ],
+)
+def test_partition_macros_read_the_default_location(
+    mocker: MockerFixture, template: str, method: str, table: Table
+) -> None:
+    """
+    Partition macros resolve a table name against the catalog and schema set
+    with ``set_default_location``, not the connection's default schema.
+    """
+    database = mocker.MagicMock()
+    database.db_engine_spec.latest_partition.return_value = (["ds"], ["2024-01-01"])
+    database.db_engine_spec.latest_sub_partition.return_value = "2024-01-01"
+    processor = PrestoTemplateProcessor(database)
+    processor.set_default_location("warehouse", "selected")
+
+    processor.process_template(template)
+
+    getattr(database.db_engine_spec, method).assert_called_once()
+    assert getattr(database.db_engine_spec, method).call_args.kwargs["table"] == table
+
+
+@pytest.mark.parametrize("engine", ["presto", "hive", "spark", "trino"])
+def test_partition_macros_take_schema_and_table_only(
+    mocker: MockerFixture, engine: str
+) -> None:
+    """
+    A partition macro takes ``schema.table`` or ``table``; a name with a
+    catalog is refused before any partition lookup.
+    """
+    from superset.jinja_context import (
+        HiveTemplateProcessor,
+        SparkTemplateProcessor,
+        TrinoTemplateProcessor,
+    )
+
+    processors = {
+        "presto": PrestoTemplateProcessor,
+        "hive": HiveTemplateProcessor,
+        "spark": SparkTemplateProcessor,
+        "trino": TrinoTemplateProcessor,
+    }
+    database = mocker.MagicMock()
+    processor = processors[engine](database)
+
+    with pytest.raises(SupersetTemplateException):
+        processor.process_template(
+            "{{ " + engine + ".latest_partition('lake.other.t') }}"
+        )
+
+    database.db_engine_spec.latest_partition.assert_not_called()
+
+
+def test_partition_macros_read_the_query_location(mocker: MockerFixture) -> None:
+    """A SQL Lab query's catalog and schema are the default location."""
+    database = mocker.MagicMock()
+    database.db_engine_spec.latest_partition.return_value = (["ds"], ["2024-01-01"])
+    query = mocker.MagicMock(catalog="warehouse", schema="selected")
+    processor = PrestoTemplateProcessor(database, query)
+
+    processor.process_template("{{ presto.latest_partition('t') }}")
+
+    assert database.db_engine_spec.latest_partition.call_args.kwargs["table"] == Table(
+        "t", "selected", "warehouse"
+    )
+
+
+def test_partition_macros_read_the_dataset_location(mocker: MockerFixture) -> None:
+    """
+    A dataset's catalog and schema are the default location, since its query
+    runs there.
+    """
+    database = mocker.MagicMock()
+    database.db_engine_spec.latest_partition.return_value = (["ds"], ["2024-01-01"])
+    table = SqlaTable(table_name="dataset", catalog="warehouse", schema="selected")
+    processor = PrestoTemplateProcessor(database, None, table)
+
+    processor.process_template("{{ presto.latest_partition('t') }}")
+
+    assert database.db_engine_spec.latest_partition.call_args.kwargs["table"] == Table(
+        "t", "selected", "warehouse"
+    )
+
+
+def _assert_template_param_rendered(processor: Any, name: str) -> None:
+    """
+    The template param reaches the context and renders. Jinja binds ``self``
+    to the template itself, so that name is only checked in the context.
+    """
+    assert processor._context[name] == "value"
+    if name != "self":
+        assert processor.process_template(f"{{{{ {name} }}}}") == "value"
+
+
+@pytest.mark.parametrize("name", ["database", "table", "query", "self"])
+def test_get_template_processor_accepts_any_template_param_name(name: str) -> None:
+    """
+    Keyword arguments to ``get_template_processor`` are template variables, so
+    one named like an internal argument renders instead of colliding with it.
+    """
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(table_name="my_table", schema="my_schema", database=database)
+
+    processor = get_template_processor(database, table, None, **{name: "value"})
+
+    _assert_template_param_rendered(processor, name)
+    assert processor._database is database
+    assert processor._table is table
+
+
+@pytest.mark.parametrize("name", ["database", "table", "query", "self"])
+def test_template_processor_init_accepts_any_template_param_name(name: str) -> None:
+    """
+    ``BaseTemplateProcessor.__init__`` takes its internal arguments
+    positionally, so a template variable of any name lands in the context.
+    """
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+
+    params: dict[str, Any] = {name: "value"}
+    processor = JinjaTemplateProcessor(database, **params)
+
+    _assert_template_param_rendered(processor, name)
+    assert processor._database is database
+
+
+@pytest.mark.parametrize("name", ["database", "table", "query", "self"])
+def test_dataset_get_template_processor_accepts_any_template_param_name(
+    name: str,
+) -> None:
+    """
+    ``SqlaTable.get_template_processor`` forwards a template variable of any
+    name to the processor without colliding with its own arguments.
+    """
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(table_name="my_table", schema="my_schema", database=database)
+
+    processor = table.get_template_processor(**{name: "value"})
+
+    _assert_template_param_rendered(processor, name)
+    assert processor._table is table

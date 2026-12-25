@@ -18,6 +18,8 @@
 
 from __future__ import annotations
 
+import logging
+import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone as dt_timezone
@@ -27,6 +29,7 @@ from unittest.mock import MagicMock
 import pandas as pd
 import pytest
 from flask import Flask
+from freezegun import freeze_time
 from pytest_mock import MockerFixture
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
@@ -37,6 +40,8 @@ from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.models.core import Database
 from superset.superset_typing import AdhocColumn
 from superset.utils import json
+from superset.utils.date_parser import get_since_until
+from tests.unit_tests.conftest import with_feature_flags
 
 
 def _table(extra: str | None) -> tuple[SqlaTable, TableColumn]:
@@ -87,6 +92,139 @@ def test_get_time_filter_without_timezone_keeps_boundaries(app: Flask) -> None:
     sql = str(clause)
     assert "2026-01-09 00:00:00" in sql
     assert "2026-01-10 00:00:00" in sql
+
+
+@pytest.mark.parametrize("extra", [None, '{"timezone": "Invalid/Zone"}'])
+@pytest.mark.parametrize("offset", [0, 4])
+def test_aware_filter_queries_sqlite_text_rows(
+    app: Flask, extra: str | None, offset: int
+) -> None:
+    """An explicit offset is converted to naive UTC before SQLite compares text."""
+    table, time_col = _table(extra)
+    table.offset = offset
+    start, end = get_since_until(
+        "2024-04-01T00:00:00+08:00 : DATETIME('2024-07-01T00:00:00+08:00')"
+    )
+    with app.app_context():
+        clause = table.get_time_filter(time_col, start, end)
+    boundary = "2024-03-31 16:00:00"
+    end_boundary = "2024-06-30 16:00:00"
+    with sqlite3.connect(":memory:") as connection:
+        connection.execute("CREATE TABLE events (last_modified TEXT)")
+        connection.executemany(
+            "INSERT INTO events VALUES (?)",
+            [
+                ("2024-03-31 11:59:59",),
+                (boundary,),
+                ("2024-04-01 00:00:00",),
+                (end_boundary,),
+            ],
+        )
+        rows = connection.execute(
+            # The clause is generated exclusively from the fixed test inputs.
+            f"SELECT last_modified FROM events WHERE {clause} ORDER BY last_modified"  # noqa: S608
+        ).fetchall()
+    assert rows == [(boundary,), ("2024-04-01 00:00:00",)]
+
+
+@pytest.mark.parametrize(
+    "start_offset,end_offset,offset,expected",
+    [
+        ("+08:00", "", "inherit", "5270400 seconds ago"),
+        ("", "+08:00", "inherit", "5270400 seconds ago"),
+        ("+08:00", "+00:00", "inherit", "5299200 seconds ago"),
+        ("+08:00", "", "2024-03-01", "31 days ago"),
+    ],
+)
+def test_comparison_offsets_accept_mixed_bounds(
+    start_offset: str, end_offset: str, offset: str, expected: str
+) -> None:
+    """Real datasource comparison offsets accept parsed offset-aware bounds."""
+    table, _ = _table(None)
+    start, end = get_since_until(
+        f"2024-04-01T00:00:00{start_offset} : "
+        f"DATETIME('2024-06-01T00:00:00{end_offset}')"
+    )
+    assert start is not None
+    assert end is not None
+    assert table.get_offset_custom_or_inherit(offset, start, end) == expected
+
+
+@with_feature_flags(CHART_PLUGINS_EXPERIMENTAL=True)
+@pytest.mark.parametrize(
+    "comparison,expected_start,expected_end",
+    [
+        ("y", "2023-04-01T00:00:00+08:00", "2023-07-01T00:00:00+08:00"),
+        ("m", "2024-03-01T00:00:00+08:00", "2024-06-01T00:00:00+08:00"),
+        ("w", "2024-03-25T00:00:00+08:00", "2024-06-24T00:00:00+08:00"),
+        ("r", "2023-12-31T16:00:00+00:00", "2024-03-31T16:00:00+00:00"),
+    ],
+)
+def test_instant_comparison_preserves_offsets_through_sql(
+    app: Flask, comparison: str, expected_start: str, expected_end: str
+) -> None:
+    """Comparison periods retain offsets through expression rebuilding and SQL."""
+    table, time_col = _table('{"timezone": "Europe/Berlin"}')
+    start, end = get_since_until(
+        "2024-04-01T00:00:00+08:00 : DATETIME('2024-07-01T00:00:00+08:00')",
+        instant_time_comparison_range=comparison,
+    )
+    assert start is not None
+    assert end is not None
+    assert start.isoformat() == expected_start
+    assert end.isoformat() == expected_end
+    with app.app_context():
+        clause = table.get_time_filter(time_col, start, end)
+    for value in (expected_start, expected_end):
+        utc_value = datetime.fromisoformat(value).astimezone(dt_timezone.utc)
+        assert utc_value.strftime("%Y-%m-%d %H:%M:%S") in str(clause)
+
+
+@pytest.mark.parametrize(
+    "start,end,expected_start,expected_end",
+    [
+        (
+            "2024-04-01T00:00:00+08:00",
+            "2024-07-01T00:00:00+08:00",
+            "2024-03-31 16:00:00",
+            "2024-06-30 16:00:00",
+        ),
+        (
+            "2024-01-01T00:00:00-05:30",
+            "2024-04-01T00:00:00+00:00",
+            "2024-01-01 05:30:00",
+            "2024-04-01 00:00:00",
+        ),
+        (
+            "2024-04-01T00:00:00+08:00",
+            "2024-07-01T00:00:00",
+            "2024-03-31 16:00:00",
+            "2024-06-30 22:00:00",
+        ),
+        (
+            "2024-04-01T00:00:00",
+            "2024-07-01T00:00:00+08:00",
+            "2024-03-31 22:00:00",
+            "2024-06-30 16:00:00",
+        ),
+    ],
+)
+def test_get_time_filter_preserves_explicit_offsets(
+    app: Flask, start: str, end: str, expected_start: str, expected_end: str
+) -> None:
+    """Explicit offsets survive parsing and dataset timezone conversion."""
+    table, time_col = _table('{"timezone": "Europe/Berlin"}')
+    table.offset = 4
+    start_dttm, end_dttm = get_since_until(f"DATETIME('{start}') : DATETIME('{end}')")
+
+    with app.app_context():
+        clause = table.get_time_filter(
+            time_col=time_col, start_dttm=start_dttm, end_dttm=end_dttm
+        )
+
+    sql = str(clause)
+    assert expected_start in sql
+    assert expected_end in sql
 
 
 def test_get_time_filter_offset_only_shifts_bounds(app: Flask) -> None:
@@ -521,6 +659,166 @@ def test_timestamp_column_query_still_uses_dataset_timezone(
     ]
 
 
+# 2026-07-02 00:30 UTC is still July 1, 19:30 in Chicago.
+@freeze_time("2026-07-02T00:30:00Z")
+@pytest.mark.parametrize(
+    ("dataset_timezone", "time_range", "since", "until"),
+    [
+        (
+            "America/Chicago",
+            "Current day",
+            "2026-07-01 05:00:00",
+            "2026-07-02 05:00:00",
+        ),
+        (
+            "America/Chicago",
+            'DATEADD(DATETIME("now"), -1, hour) : now',
+            "2026-07-01 23:30:00",
+            "2026-07-02 00:30:00",
+        ),
+        (
+            "America/Chicago",
+            "Last week",
+            "2026-06-24 05:00:00",
+            "2026-07-01 05:00:00",
+        ),
+        # A timezone that does not resolve keeps using the server clock.
+        ("Invalid/Zone", "Current day", "2026-07-02 00:00:00", "2026-07-03 00:00:00"),
+        # A directory of the tz database raises IsADirectoryError, not
+        # ZoneInfoNotFoundError.
+        ("America", "Current day", "2026-07-02 00:00:00", "2026-07-03 00:00:00"),
+    ],
+)
+def test_relative_range_resolves_in_dataset_timezone(
+    mocker: MockerFixture,
+    request: pytest.FixtureRequest,
+    dataset_timezone: str,
+    time_range: str,
+    since: str,
+    until: str,
+) -> None:
+    """
+    "today" and "now" are read on the dataset timezone's clock before the bounds
+    are converted to UTC, so a relative range covers the dataset's current day
+    and the last hour really ends now, whatever the server clock says.
+    """
+    table = _sqlite_dataset(
+        mocker, request, "TIMESTAMP", ["2026-07-01 12:00:00"], dataset_timezone
+    )
+    query = QueryObject(
+        datasource=table,
+        metrics=[{"expressionType": "SQL", "sqlExpression": "COUNT(*)", "label": "ct"}],
+        columns=[],
+        filters=[{"col": "day", "op": "TEMPORAL_RANGE", "val": time_range}],
+        is_timeseries=False,
+        row_limit=100,
+    )
+
+    result = table.get_query_result(query)
+
+    assert f"day >= '{since}'" in result.query, result.query
+    assert f"day < '{until}'" in result.query, result.query
+
+
+@freeze_time("2026-07-02T00:30:00Z")
+def test_relative_range_on_a_date_column_uses_dataset_day(
+    mocker: MockerFixture,
+    request: pytest.FixtureRequest,
+) -> None:
+    """A DATE column keeps its calendar bounds, but "today" is the dataset's day."""
+    table = _sqlite_dataset(
+        mocker,
+        request,
+        "DATE",
+        ["2026-06-30", "2026-07-01", "2026-07-01", "2026-07-02"],
+        "America/Chicago",
+    )
+    query = QueryObject(
+        datasource=table,
+        metrics=[{"expressionType": "SQL", "sqlExpression": "COUNT(*)", "label": "ct"}],
+        columns=[],
+        filters=[{"col": "day", "op": "TEMPORAL_RANGE", "val": "Current day"}],
+        is_timeseries=False,
+        row_limit=100,
+    )
+
+    result = table.get_query_result(query)
+
+    assert result.df["ct"].tolist() == [2]
+
+
+# Sub-day arithmetic runs on naive wall time, so it is off by the DST change.
+@pytest.mark.xfail(strict=True, reason="sub-day ranges across a DST change")
+@pytest.mark.parametrize(
+    ("utc_now", "since", "until"),
+    [
+        # 01:30 CST, the second 01:30 of the day the clocks go back.
+        ("2026-11-01T07:30:00Z", "2026-11-01 06:30:00", "2026-11-01 07:30:00"),
+        # 03:30 CDT, an hour after the clocks skipped 02:00 to 03:00.
+        ("2026-03-08T08:30:00Z", "2026-03-08 07:30:00", "2026-03-08 08:30:00"),
+    ],
+)
+def test_last_hour_across_a_dst_change(
+    mocker: MockerFixture,
+    request: pytest.FixtureRequest,
+    utc_now: str,
+    since: str,
+    until: str,
+) -> None:
+    table = _sqlite_dataset(
+        mocker, request, "TIMESTAMP", ["2026-07-01 12:00:00"], "America/Chicago"
+    )
+    query = QueryObject(
+        datasource=table,
+        metrics=[{"expressionType": "SQL", "sqlExpression": "COUNT(*)", "label": "ct"}],
+        columns=[],
+        filters=[
+            {
+                "col": "day",
+                "op": "TEMPORAL_RANGE",
+                "val": 'DATEADD(DATETIME("now"), -1, hour) : now',
+            }
+        ],
+        is_timeseries=False,
+        row_limit=100,
+    )
+
+    with freeze_time(utc_now):
+        result = table.get_query_result(query)
+
+    assert f"day >= '{since}'" in result.query, result.query
+    assert f"day < '{until}'" in result.query, result.query
+
+
+@freeze_time("2026-07-02T00:30:00Z")
+def test_relative_comparison_resolves_in_dataset_timezone(
+    mocker: MockerFixture,
+    request: pytest.FixtureRequest,
+) -> None:
+    """A "1 day ago" comparison covers the dataset's previous day."""
+    table = _sqlite_dataset(
+        mocker,
+        request,
+        "TIMESTAMP",
+        ["2026-06-30 12:00:00", "2026-07-01 12:00:00", "2026-07-01 13:00:00"],
+        "America/Chicago",
+    )
+    query = QueryObject(
+        datasource=table,
+        metrics=[{"expressionType": "SQL", "sqlExpression": "COUNT(*)", "label": "ct"}],
+        columns=["val"],
+        filters=[{"col": "day", "op": "TEMPORAL_RANGE", "val": "Current day"}],
+        time_offsets=["1 day ago"],
+        is_timeseries=False,
+        row_limit=100,
+    )
+
+    result = table.get_query_result(query)
+
+    assert result.df["ct"].tolist() == [2]
+    assert result.df["ct__1 day ago"].tolist() == [1]
+
+
 @pytest.mark.parametrize(
     ("column", "expected"),
     [
@@ -542,3 +840,13 @@ def test_is_date_only_column(column: object, expected: bool) -> None:
     datasource.get_column = lambda name: column if name == "day" else None
 
     assert ExploreMixin._is_date_only_column(datasource, "day") is expected
+
+
+def test_an_unreadable_zone_name_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    """A tz database directory reads as no zone, with a warning to find it by."""
+    from superset.utils.dates import get_zone
+
+    with caplog.at_level(logging.WARNING, logger="superset.utils.dates"):
+        assert get_zone("America") is None
+
+    assert "Time zone 'America' could not be read" in caplog.text

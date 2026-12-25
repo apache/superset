@@ -76,6 +76,7 @@ The tables below (generated via `python superset/db_engine_specs/lib.py`) summar
 | Aurora PostgreSQL (Data API) | 94 | Supported | Partial | Supported | Partial | Partial | Partial |
 | CockroachDB | 94 | Supported | Partial | Supported | Partial | Partial | Partial |
 | RisingWave | 94 | Supported | Partial | Supported | Partial | Partial | Partial |
+| ClickHouse | 85 | Supported | Partial | Supported | Partial | Partial | Partial |
 | Google BigQuery | 83 | Supported | Partial | Supported | Partial | Partial | Partial |
 | Apache Doris | 79 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | Snowflake | 72 | Supported | Partial | Supported | Partial | Partial | Not supported |
@@ -83,19 +84,18 @@ The tables below (generated via `python superset/db_engine_specs/lib.py`) summar
 | Databricks (legacy) | 70 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | StarRocks | 69 | Supported | Partial | Supported | Partial | Partial | Partial |
 | SingleStore | 68 | Supported | Partial | Supported | Not supported | Partial | Not supported |
-| ClickHouse Connect (Superset) | 62 | Supported | Partial | Supported | Partial | Partial | Not supported |
+| ClickHouse (sqlalchemy) | 65 | Supported | Partial | Supported | Partial | Partial | Partial |
 | Google Sheets | 61 | Supported | Partial | Supported | Supported | Partial | Partial |
 | Aurora MySQL (Data API) | 59 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | MariaDB | 59 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | MySQL | 59 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | OceanBase | 59 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | MotherDuck | 58 | Supported | Partial | Supported | Not supported | Partial | Not supported |
+| Amazon Redshift | 54 | Supported | Partial | Supported | Partial | Partial | Partial |
 | KustoSQL | 54 | Supported | Partial | Supported | Partial | Partial | Not supported |
-| ClickHouse | 52 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | Databend | 51 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | Apache Drill | 50 | Supported | Partial | Supported | Partial | Partial | Partial |
 | Apache Druid | 47 | Partial | Partial | Supported | Partial | Partial | Not supported |
-| Amazon Redshift | 44 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | Azure Synapse | 44 | Partial | Partial | Supported | Partial | Partial | Not supported |
 | Microsoft SQL Server | 44 | Partial | Partial | Supported | Partial | Partial | Not supported |
 | SQLite | 41 | Supported | Partial | Supported | Supported | Not supported | Not supported |
@@ -152,7 +152,7 @@ The tables below (generated via `python superset/db_engine_specs/lib.py`) summar
 | Aurora PostgreSQL (Data API) | superset.db_engine_specs.aurora | FORCE_LIMIT | True | 63 |
 | Azure Synapse | superset.db_engine_specs.mssql | FORCE_LIMIT | True | 128 |
 | ClickHouse | superset.db_engine_specs.clickhouse | FORCE_LIMIT | True | None |
-| ClickHouse Connect (Superset) | superset.db_engine_specs.clickhouse | FORCE_LIMIT | True | None |
+| ClickHouse (sqlalchemy) | superset.db_engine_specs.clickhouse | FORCE_LIMIT | True | None |
 | CockroachDB | superset.db_engine_specs.cockroachdb | FORCE_LIMIT | True | 63 |
 | Couchbase | superset.db_engine_specs.couchbase | FORCE_LIMIT | True | None |
 | CrateDB | superset.db_engine_specs.crate | FORCE_LIMIT | True | None |
@@ -221,7 +221,7 @@ The tables below (generated via `python superset/db_engine_specs/lib.py`) summar
 | Aurora PostgreSQL (Data API) | True | True | True | True | True | True | True | False | False | True | False |
 | Azure Synapse | True | True | True | True | False | True | True | False | False | True | False |
 | ClickHouse | True | True | True | True | True | True | True | True | False | True | False |
-| ClickHouse Connect (Superset) | True | True | True | True | True | True | True | True | False | True | False |
+| ClickHouse (sqlalchemy) | True | True | True | True | True | True | True | True | False | True | False |
 | CockroachDB | True | True | True | True | True | True | True | False | False | True | False |
 | Couchbase | False | False | True | True | True | True | True | False | False | True | False |
 | CrateDB | True | True | True | True | True | True | True | False | False | True | False |
@@ -290,7 +290,7 @@ The tables below (generated via `python superset/db_engine_specs/lib.py`) summar
 | Aurora PostgreSQL (Data API) | True | True | True | True | True | True | True | True |
 | Azure Synapse | True | True | True | True | True | True | True | True |
 | ClickHouse | True | True | True | True | True | True | True | True |
-| ClickHouse Connect (Superset) | True | True | True | True | True | True | True | True |
+| ClickHouse (sqlalchemy) | True | True | True | True | True | True | True | True |
 | CockroachDB | True | True | True | True | True | True | True | True |
 | Couchbase | True | True | True | True | False | True | True | True |
 | CrateDB | True | True | True | True | True | True | True | True |
@@ -358,8 +358,8 @@ The tables below (generated via `python superset/db_engine_specs/lib.py`) summar
 | Aurora MySQL (Data API) | False | False | False | False | False | False | False | False | False | True | False | False | False |
 | Aurora PostgreSQL (Data API) | True | True | True | True | True | True | False | False | False | False | False | False | False |
 | Azure Synapse | False | False | True | True | True | True | False | False | True | True | False | False | False |
-| ClickHouse | False | False | True | True | True | True | False | False | False | False | False | False | False |
-| ClickHouse Connect (Superset) | False | False | True | True | True | True | False | False | False | False | False | False | False |
+| ClickHouse | True | True | True | True | True | True | False | True | False | False | False | False | False |
+| ClickHouse (sqlalchemy) | True | True | True | True | True | True | False | True | False | False | False | False | False |
 | CockroachDB | True | True | True | True | True | True | False | False | False | False | False | False | False |
 | Couchbase | False | False | False | False | False | False | False | False | False | False | False | False | False |
 | CrateDB | False | False | False | False | False | False | False | False | False | False | False | False | False |
@@ -430,8 +430,8 @@ Integration with platform features and metadata handling.
 | Aurora MySQL (Data API) | False | True | False | True | True | False | False | True | False | True | False | False | False | False |
 | Aurora PostgreSQL (Data API) | False | True | False | True | True | True | True | True | False | True | False | False | False | False |
 | Azure Synapse | False | True | False | True | False | False | False | True | False | False | False | False | False | False |
-| ClickHouse | False | True | True | False | False | False | False | True | False | False | False | False | True | False |
-| ClickHouse Connect (Superset) | False | True | True | False | True | False | False | True | False | False | False | False | True | False |
+| ClickHouse | False | True | True | False | True | False | False | True | False | True | False | False | True | False |
+| ClickHouse (sqlalchemy) | False | True | True | False | False | False | False | True | False | False | False | False | True | False |
 | CockroachDB | False | True | False | True | True | True | True | True | False | True | False | False | False | False |
 | Couchbase | False | False | False | True | False | False | False | True | False | False | False | False | False | False |
 | CrateDB | False | False | False | True | False | False | False | True | False | False | False | False | False | False |
@@ -486,7 +486,7 @@ Integration with platform features and metadata handling.
 | --- | --- | --- | --- | --- |
 | Amazon Athena | False | False | False | False |
 | Amazon DynamoDB | False | False | False | False |
-| Amazon Redshift | False | False | False | False |
+| Amazon Redshift | False | False | True | False |
 | Apache Doris | False | False | False | False |
 | Apache Drill | True | False | False | False |
 | Apache Druid | False | False | False | False |
@@ -499,8 +499,8 @@ Integration with platform features and metadata handling.
 | Aurora MySQL (Data API) | False | False | False | False |
 | Aurora PostgreSQL (Data API) | False | False | True | False |
 | Azure Synapse | False | False | False | False |
-| ClickHouse | False | False | False | False |
-| ClickHouse Connect (Superset) | False | False | False | False |
+| ClickHouse | False | False | True | False |
+| ClickHouse (sqlalchemy) | False | False | True | False |
 | CockroachDB | False | False | True | False |
 | Couchbase | False | False | False | False |
 | CrateDB | False | False | False | False |

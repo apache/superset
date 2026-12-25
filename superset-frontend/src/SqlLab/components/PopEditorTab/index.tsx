@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { useAppDispatch } from 'src/SqlLab/hooks/useAppDispatch';
 import URI from 'urijs';
@@ -49,12 +49,15 @@ const PopEditorTab: React.FC<{ children?: React.ReactNode }> = ({
   const activeQueryEditorId = useSelector<SqlLabRootState, string>(
     ({ sqlLab: { tabHistory } }) => tabHistory.slice(-1)[0],
   );
-  const [updatedUrl, setUpdatedUrl] = useState<string>(SQL_LAB_URL);
+  // A ref rather than state: the URL is set in the same tick as the dispatch
+  // that adds the tab, and react-redux renders store updates synchronously,
+  // so the effect below can run before a state update here would commit.
+  const updatedUrlRef = useRef<string>(SQL_LAB_URL);
   const dispatch = useAppDispatch();
   useComponentDidUpdate(() => {
     setQueryEditorId(assigned => assigned ?? activeQueryEditorId);
     if (activeQueryEditorId) {
-      navigateWithState(updatedUrl, {}, { replace: true });
+      navigateWithState(updatedUrlRef.current, {}, { replace: true });
     }
   }, [activeQueryEditorId]);
 
@@ -71,6 +74,7 @@ const PopEditorTab: React.FC<{ children?: React.ReactNode }> = ({
       catalog = undefined,
       schema = undefined,
       autorun = false,
+      isDataset = false,
       permalink = undefined,
       new: isNewQuery = undefined,
       ...restUrlParams
@@ -83,7 +87,7 @@ const PopEditorTab: React.FC<{ children?: React.ReactNode }> = ({
     if (permalink || id || sql || savedQueryId || datasourceKey || queryId) {
       setIsLoading(true);
       const targetUrl = `${URI(SQL_LAB_URL).query(pick(requestedQuery, Object.keys(restUrlParams)))}`;
-      setUpdatedUrl(targetUrl);
+      updatedUrlRef.current = targetUrl;
       try {
         if (permalink) {
           await dispatch(popPermalink(permalink));
@@ -103,6 +107,8 @@ const PopEditorTab: React.FC<{ children?: React.ReactNode }> = ({
             schema,
             autorun,
             sql,
+            // Querystring values arrive as strings, POSTed `form_data` as booleans.
+            isDataset: String(isDataset) === 'true',
           };
           dispatch(addQueryEditor(newQueryEditor));
         }

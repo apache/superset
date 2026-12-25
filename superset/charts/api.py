@@ -89,6 +89,7 @@ from superset.commands.chart.exceptions import (
     ChartForbiddenError,
     ChartInvalidError,
     ChartNotFoundError,
+    ChartQueryContextBasisChangedError,
     ChartRestoreFailedError,
     ChartUpdateFailedError,
     DashboardsForbiddenError,
@@ -170,7 +171,10 @@ from superset.views.base_api import (
     statsd_metrics,
     validate_feature_flags,
 )
-from superset.views.error_handling import command_exception_response
+from superset.views.error_handling import (
+    command_exception_response,
+    handle_metadata_db_error,
+)
 from superset.views.filters import (
     BaseFilterRelatedUsers,
     FilterRelatedUsers,
@@ -357,14 +361,21 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "tags.type",
         "uuid",
     ]
-    list_select_columns = list_columns + ["changed_by_fk", "changed_on"]
+    list_select_columns = list_columns + [
+        "changed_by_fk",
+        "changed_on",
+        "created_on",
+        "table.schema",
+        "table.database_id",
+        "table.catalog",
+    ]
     order_columns = [
         "changed_by.first_name",
         "changed_on_delta_humanized",
         "datasource_id",
         "datasource_name",
         # Exposed so the Recently-Deleted view can sort archived charts by
-        # deletion time (sc-111760).
+        # deletion time.
         "deleted_at",
         "last_saved_at",
         "last_saved_by.id",
@@ -382,7 +393,7 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "datasource_name",
         "datasource_type",
         # Exposed so the Recently-Deleted view can filter archived charts by a
-        # deletion-time cutoff (e.g. ``deleted_at`` ``gt`` cutoff) — sc-111760.
+        # deletion-time cutoff (e.g. ``deleted_at`` ``gt`` cutoff).
         "deleted_at",
         "description",
         "id",
@@ -483,6 +494,7 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.get",
         log_to_statsd=False,
     )
+    @handle_metadata_db_error
     def get(self, id_or_uuid: str) -> Response:
         """Gets a chart
         ---
@@ -1038,6 +1050,13 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             response = self.response(403, message=str(ex))
         except ChartInvalidError as ex:
             response = self.response_422(message=ex.normalized_messages())
+        except ChartQueryContextBasisChangedError as ex:
+            # Expected when sessions race to save a chart's query context, so it
+            # isn't logged as an error. ``reason`` tells the client which 422 it is.
+            logger.info("Refused a query context built from an older chart %s", pk)
+            response = self.response(
+                422, message=str(ex), reason="query_context_basis_changed"
+            )
         except ChartUpdateFailedError as ex:
             logger.error(
                 "Error updating model %s: %s",
@@ -1341,6 +1360,18 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             "ChartRestApi.screenshot", pk=chart.id, digest=cache_key
         )
 
+        # The screenshot endpoint only serves an entry whose stored digest
+        # matches the chart's current digest, and entries written before the
+        # digest was recorded have none. Re-render such a finished entry instead
+        # of returning an image_url that cannot be served. In-progress entries
+        # are not forced, so polling does not restart a render that is already
+        # running; the worker stamps the current digest when it renders.
+        if (
+            not cache_payload.is_in_progress()
+            and cache_payload.get_digest() != screenshot_obj.digest
+        ):
+            force = True
+
         def build_response(status_code: int) -> WerkzeugResponse:
             return self.response(
                 status_code,
@@ -1432,6 +1463,13 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             # without this check any cache_key learned for one chart would
             # serve its image under a different, merely-accessible `pk`.
             if cache_payload.get_scope() != f"chart:{chart.id}":
+                return self.response_404()
+            # Bind the served entry to the current request's render key. The
+            # cache key is caller-supplied and a chart's digest captures the
+            # rendering context (see superset.thumbnails.digest), so recompute
+            # the digest for the current request and refuse a mismatch,
+            # mirroring the thumbnail endpoint's digest binding.
+            if cache_payload.get_digest() != chart.digest:
                 return self.response_404()
             # Serve whenever a valid image is present instead of gating on
             # status == UPDATED. A failed retry leaves the entry in an
@@ -2183,6 +2221,17 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             description: >-
               Version UUID as returned by the list-versions endpoint.
               Stable across retention pruning.
+          - in: header
+            schema:
+              type: string
+            name: If-Match
+            required: false
+            description: >-
+              Optional optimistic-concurrency guard. Pass the ``ETag``
+              returned by a prior read of this chart (or of its version
+              list); the restore is refused with 412 if the chart has
+              changed since. Without the header the restore runs
+              unconditionally.
           responses:
             200:
               description: Chart was restored
@@ -2201,6 +2250,20 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
               $ref: '#/components/responses/403'
             404:
               $ref: '#/components/responses/404'
+            412:
+              description: >-
+                The chart changed since the version identified by the
+                request's ``If-Match`` header; nothing was restored. The
+                response's ``ETag`` carries the live version: refetch the
+                chart before retrying, since the same request will fail
+                again.
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      message:
+                        type: string
             422:
               $ref: '#/components/responses/422'
         """

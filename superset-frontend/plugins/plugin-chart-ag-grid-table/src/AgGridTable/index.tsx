@@ -44,13 +44,14 @@ import {
   CellKeyDownEvent,
   SelectionChangedEvent,
 } from '@superset-ui/core/components/ThemedAgGridReact';
-import { t } from '@apache-superset/core/translation';
+import { t, tn } from '@apache-superset/core/translation';
 import { useTheme } from '@apache-superset/core/theme';
 import {
   AgGridChartState,
   DataRecordValue,
   DataRecord,
   JsonObject,
+  stringifyWithBigInt,
 } from '@superset-ui/core';
 import { SearchOutlined } from '@ant-design/icons';
 import { debounce, isEqual } from 'lodash-es';
@@ -240,6 +241,12 @@ const AgGridDataTable: FunctionComponent<AgGridTableProps> = memo(
     const gridRef = useRef<AgGridReact>(null);
     const inputRef = useRef<HTMLInputElement>(null);
     const rowData = useMemo(() => data, [data]);
+    // Like the legacy table, the search box shows how many records it
+    // searches: the full result count under server pagination, else the
+    // rows loaded into the grid.
+    const searchRecordCount = serverPagination
+      ? (rowCount ?? 0)
+      : rowData.length;
     const containerRef = useRef<HTMLDivElement>(null);
     const lastCapturedStateRef = useRef<string | null>(null);
     const hasCapturedInitialGridStateRef = useRef(false);
@@ -624,7 +631,7 @@ const AgGridDataTable: FunctionComponent<AgGridTableProps> = memo(
         // already has to visit to build `rows`) is what actually detects
         // both value changes (e.g. a refresh with the same row count) and
         // order changes (e.g. a pure sort), not just count/column changes.
-        const signature = `${JSON.stringify(rows)}|${columns.map(c => c.key).join(',')}`;
+        const signature = `${stringifyWithBigInt(rows)}|${columns.map(c => c.key).join(',')}`;
 
         if (signature === lastClientViewSignatureRef.current) {
           return;
@@ -785,7 +792,18 @@ const AgGridDataTable: FunctionComponent<AgGridTableProps> = memo(
                     }
                     type="text"
                     id="filter-text-box"
-                    placeholder={t('Search')}
+                    placeholder={tn(
+                      '%s record...',
+                      '%s records...',
+                      searchRecordCount,
+                      searchRecordCount,
+                    )}
+                    aria-label={tn(
+                      'Search %s record',
+                      'Search %s records',
+                      searchRecordCount,
+                      searchRecordCount,
+                    )}
                     onInput={onFilterTextBoxChanged}
                     onFocus={handleSearchFocus}
                     onBlur={handleSearchBlur}

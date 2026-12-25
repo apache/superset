@@ -15,10 +15,12 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import os
 import time
 from collections.abc import Iterator
-from datetime import datetime, timedelta
-from typing import cast
+from datetime import datetime, timedelta, tzinfo
+from typing import cast, Self
+from unittest.mock import patch
 from uuid import UUID
 
 import pytest
@@ -32,6 +34,7 @@ from superset.tasks.utils import (
     get_active_dedup_key,
     get_finished_dedup_key,
     naive_utcnow,
+    STATUS_CURSOR_LAG,
 )
 
 # Test constants
@@ -97,6 +100,27 @@ def session_with_task(session: Session) -> Iterator[Session]:
 
     yield session
     session.rollback()
+
+
+@pytest.fixture
+def non_utc_host(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Run the test on a host west of UTC, where local time and UTC differ.
+
+    CI runners are on UTC, where a host-local ``changed_on`` or cursor looks the
+    same as a UTC one.
+    """
+    if not hasattr(time, "tzset"):
+        pytest.skip("Changing the process timezone requires tzset")
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TZ", "America/New_York")
+            time.tzset()
+            # ``tzset`` falls back to UTC silently when the zone is unknown.
+            assert time.localtime().tm_gmtoff != 0
+            yield
+    finally:
+        # The context has put ``TZ`` back by here; make the process re-read it.
+        time.tzset()
 
 
 def test_find_by_task_key_active(session_with_task: Session) -> None:
@@ -709,6 +733,49 @@ def test_conditional_status_update_terminal_state_updates_dedup_key(
     )
 
 
+def test_conditional_status_update_set_heartbeat_stamps_only_on_success(
+    session_with_task: Session,
+) -> None:
+    """Only a successful claim can write the first heartbeat."""
+    from superset.daos.tasks import TaskDAO
+
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="heartbeat-claim-task",
+        status=TaskStatus.PENDING,
+    )
+    assert task.last_heartbeat is None
+
+    assert TaskDAO.conditional_status_update(
+        task_uuid=TASK_UUID,
+        new_status=TaskStatus.IN_PROGRESS,
+        expected_status=TaskStatus.PENDING,
+        set_started_at=True,
+        set_heartbeat=True,
+    )
+    session_with_task.refresh(task)
+    assert task.status == TaskStatus.IN_PROGRESS.value
+    first_heartbeat = task.last_heartbeat
+    assert first_heartbeat is not None
+
+    # Give the owner a stale heartbeat so a late refresh is visible even when
+    # both claims run in the same second of the database clock.
+    stale_heartbeat = first_heartbeat - timedelta(minutes=5)
+    task.last_heartbeat = stale_heartbeat
+    session_with_task.flush()
+
+    assert not TaskDAO.conditional_status_update(
+        task_uuid=TASK_UUID,
+        new_status=TaskStatus.IN_PROGRESS,
+        expected_status=TaskStatus.PENDING,
+        set_started_at=True,
+        set_heartbeat=True,
+    )
+    session_with_task.refresh(task)
+    assert task.last_heartbeat == stale_heartbeat
+
+
 def test_add_dependencies_bulk_inserts_edges(session_with_task: Session) -> None:
     """add_dependencies bulk-inserts edges; Task.depends_on resolves them."""
     from superset.daos.tasks import TaskDAO
@@ -736,6 +803,7 @@ def test_add_dependencies_empty_is_noop(session_with_task: Session) -> None:
     assert task.depends_on == []
 
 
+@pytest.mark.usefixtures("non_utc_host")
 def test_get_statuses_changed_since_baseline_returns_no_statuses(
     session_with_task: Session, mocker: MockerFixture
 ) -> None:
@@ -746,15 +814,17 @@ def test_get_statuses_changed_since_baseline_returns_no_statuses(
     mocker.patch("superset.tasks.filters.get_user_id", return_value=TEST_USER_ID)
 
     create_task(session_with_task, task_key="baseline-task")
-    before = datetime.now()
+    before = naive_utcnow()
 
     statuses, cursor = TaskDAO.get_statuses_changed_since(None)
 
     assert statuses == {}
     # The cursor is floored to whole seconds (metastore datetime precision, e.g.
-    # MySQL DATETIME), so compare against a floored baseline.
+    # MySQL DATETIME) and lags by one second, so compare against a baseline
+    # adjusted the same way.
     assert cursor.microsecond == 0
-    assert cursor >= before.replace(microsecond=0)
+    assert cursor >= before.replace(microsecond=0) - STATUS_CURSOR_LAG
+    assert cursor <= naive_utcnow()
 
 
 def test_get_statuses_changed_since_redelivers_task_on_the_cursor_boundary(
@@ -1060,6 +1130,20 @@ def test_chart_policy_join_during_execution_survives_executor_write(
     assert policy.on_unsubscribe(fresh, principal="user:1", client_ref="tabA") is False
 
 
+def test_find_by_uuids_share_locks_prerequisites(mocker: MockerFixture) -> None:
+    """Prerequisites are share-locked so the prune job cannot delete them mid-submit"""
+    from superset.daos.tasks import TaskDAO
+
+    query = mocker.patch.object(TaskDAO, "_query").return_value
+    query.filter.return_value.with_for_update.return_value.all.return_value = []
+
+    assert TaskDAO.find_by_uuids([TASK_UUID]) == []
+
+    query.filter.return_value.with_for_update.assert_called_once_with(
+        read=True, key_share=True
+    )
+
+
 def test_find_unclaimed_returns_only_old_pending_tasks_no_worker_picked_up(
     session_with_task: Session,
 ) -> None:
@@ -1191,3 +1275,597 @@ def test_conditional_status_update_require_unclaimed_skips_claimed_task(
     session_with_task.expire_all()
     assert unclaimed.status == TaskStatus.FAILURE.value
     assert claimed.status == TaskStatus.PENDING.value
+
+
+class _WebTierClockAhead(datetime):
+    """``datetime`` whose ``now()`` runs ahead of the database/worker clock."""
+
+    skew = timedelta(minutes=5)
+
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> Self:
+        ahead = datetime.now(tz) + cls.skew
+        return cls.combine(ahead.date(), ahead.timetz())
+
+
+@pytest.mark.usefixtures("non_utc_host")
+def test_poll_sees_completion_when_web_tier_clock_runs_ahead(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """A web tier whose clock leads the worker's must not make a poll skip a
+    completion: the cursor and ``changed_on`` share the database clock."""
+    from superset.daos.tasks import TaskDAO
+
+    mocker.patch("superset.security_manager.is_admin", return_value=True)
+    mocker.patch("superset.tasks.filters.get_user_id", return_value=TEST_USER_ID)
+
+    create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="skewed-clock-task",
+        status=TaskStatus.IN_PROGRESS,
+    )
+
+    # Web tier: capture the poll cursor with a clock five minutes ahead.
+    with patch("superset.tasks.utils.datetime", _WebTierClockAhead):
+        _, cursor = TaskDAO.get_statuses_changed_since(None)
+
+    # Worker (clock in step with the database) completes the task.
+    assert TaskDAO.conditional_status_update(
+        task_uuid=TASK_UUID,
+        new_status=TaskStatus.SUCCESS,
+        expected_status=TaskStatus.IN_PROGRESS,
+        set_ended_at=True,
+    )
+
+    with patch("superset.tasks.utils.datetime", _WebTierClockAhead):
+        statuses, _ = TaskDAO.get_statuses_changed_since(cursor)
+
+    assert statuses == {
+        str(TASK_UUID): {"status": TaskStatus.SUCCESS.value, "progress": None}
+    }
+
+
+DB_CLOCK_UTC = datetime(2026, 8, 26, 12, 0, 0)
+
+
+@pytest.mark.usefixtures("non_utc_host")
+def test_status_cursor_comes_from_database_clock(mocker: MockerFixture) -> None:
+    """The poll cursor is the database clock in naive UTC, floored to the second
+    and lagged by one."""
+    from superset.tasks.utils import floored_status_cursor
+
+    mocker.patch(
+        "superset.tasks.utils.db_utcnow",
+        return_value=DB_CLOCK_UTC.replace(microsecond=750_000),
+    )
+
+    assert floored_status_cursor() == DB_CLOCK_UTC - STATUS_CURSOR_LAG
+
+
+@pytest.mark.usefixtures("non_utc_host")
+def test_poll_sees_change_committed_after_a_later_cursor_was_read(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """A change stamped just before a poll reads its cursor, but committed after
+    that poll's query, is delivered by the next poll. The stamp and the cursor
+    read sit on either side of a whole second, so flooring alone misses it."""
+    from superset.daos.tasks import TaskDAO
+
+    mocker.patch("superset.security_manager.is_admin", return_value=True)
+    mocker.patch("superset.tasks.filters.get_user_id", return_value=TEST_USER_ID)
+    clock = mocker.patch(
+        "superset.tasks.utils.db_utcnow",
+        return_value=DB_CLOCK_UTC - timedelta(minutes=1),
+    )
+    create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="late-commit-task",
+        status=TaskStatus.IN_PROGRESS,
+    )
+
+    # The poll reads its next cursor on the second, and can't see the worker's
+    # transition, which isn't committed yet.
+    clock.return_value = DB_CLOCK_UTC
+    statuses, cursor = TaskDAO.get_statuses_changed_since(
+        DB_CLOCK_UTC - timedelta(seconds=30)
+    )
+    assert statuses == {}
+
+    # The transition becomes visible, stamped half a second before that cursor
+    # was read.
+    clock.return_value = DB_CLOCK_UTC - timedelta(milliseconds=500)
+    assert TaskDAO.conditional_status_update(
+        task_uuid=TASK_UUID,
+        new_status=TaskStatus.SUCCESS,
+        expected_status=TaskStatus.IN_PROGRESS,
+        set_ended_at=True,
+    )
+
+    clock.return_value = DB_CLOCK_UTC + timedelta(seconds=5)
+    statuses, _ = TaskDAO.get_statuses_changed_since(cursor)
+    assert statuses == {
+        str(TASK_UUID): {"status": TaskStatus.SUCCESS.value, "progress": None}
+    }
+
+
+@pytest.mark.usefixtures("non_utc_host")
+def test_conditional_status_update_stamps_changed_on_from_database_clock(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """A worker's status transition stamps ``changed_on`` from the database
+    clock, not the worker's host clock."""
+    from superset.daos.tasks import TaskDAO
+
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="db-clock-terminal-task",
+        status=TaskStatus.IN_PROGRESS,
+    )
+    mocker.patch("superset.tasks.utils.db_utcnow", return_value=DB_CLOCK_UTC)
+
+    assert TaskDAO.conditional_status_update(
+        task_uuid=TASK_UUID,
+        new_status=TaskStatus.SUCCESS,
+        expected_status=TaskStatus.IN_PROGRESS,
+        set_ended_at=True,
+    )
+
+    session_with_task.refresh(task)
+    assert task.changed_on == DB_CLOCK_UTC
+
+
+@pytest.mark.usefixtures("non_utc_host")
+def test_abort_pending_task_stamps_changed_on_from_database_clock(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """``Task.set_status`` (the web-tier abort path) stamps ``changed_on`` from
+    the database clock too."""
+    from superset.daos.tasks import TaskDAO
+
+    mocker.patch("superset.security_manager.is_admin", return_value=True)
+    mocker.patch("superset.tasks.filters.get_user_id", return_value=TEST_USER_ID)
+
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="db-clock-abort-task",
+        status=TaskStatus.PENDING,
+    )
+    mocker.patch("superset.tasks.utils.db_utcnow", return_value=DB_CLOCK_UTC)
+
+    assert TaskDAO.abort_task(TASK_UUID, skip_base_filter=True) is not None
+    session_with_task.flush()
+
+    session_with_task.refresh(task)
+    assert task.status == TaskStatus.ABORTED.value
+    assert task.changed_on == DB_CLOCK_UTC
+
+
+@pytest.mark.usefixtures("non_utc_host")
+def test_set_properties_and_payload_stamps_changed_on_from_database_clock(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """A progress write is delivered by the poll too, so it shares the database
+    clock with the cursor."""
+    from superset.daos.tasks import TaskDAO
+
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="db-clock-progress-task",
+        status=TaskStatus.IN_PROGRESS,
+    )
+    mocker.patch("superset.tasks.utils.db_utcnow", return_value=DB_CLOCK_UTC)
+
+    assert TaskDAO.set_properties_and_payload(
+        TASK_UUID, properties={"progress_percent": 0.5}
+    )
+
+    session_with_task.refresh(task)
+    assert task.changed_on == DB_CLOCK_UTC
+
+
+@pytest.mark.usefixtures("non_utc_host")
+def test_set_status_writes_changed_on_equal_to_the_loaded_value(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """A transition in the same database second as the last one still writes
+    ``changed_on`` rather than letting the host-clock ``onupdate`` fire."""
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="db-clock-same-second-task",
+        status=TaskStatus.PENDING,
+    )
+    task.changed_on = DB_CLOCK_UTC
+    session_with_task.flush()
+    session_with_task.refresh(task)
+    mocker.patch("superset.tasks.utils.db_utcnow", return_value=DB_CLOCK_UTC)
+
+    task.set_status(TaskStatus.ABORTED)
+    session_with_task.flush()
+
+    session_with_task.refresh(task)
+    assert task.status == TaskStatus.ABORTED.value
+    assert task.changed_on == DB_CLOCK_UTC
+
+
+@pytest.mark.parametrize("write", ["status", "payload"])
+def test_changed_on_is_stamped_after_the_row_lock(
+    session_with_task: Session, mocker: MockerFixture, write: str
+) -> None:
+    """A write without properties locks the row before reading the clock, so a
+    lock wait can't leave ``changed_on`` behind a poll cursor."""
+    from superset.daos.tasks import TaskDAO
+
+    create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="lock-before-stamp-task",
+        status=TaskStatus.IN_PROGRESS,
+    )
+    calls: list[str] = []
+    mocker.patch.object(TaskDAO, "lock_row", side_effect=lambda _: calls.append("lock"))
+
+    def read_clock() -> datetime:
+        calls.append("clock")
+        return DB_CLOCK_UTC
+
+    mocker.patch("superset.tasks.utils.db_utcnow", side_effect=read_clock)
+
+    if write == "status":
+        TaskDAO.conditional_status_update(
+            task_uuid=TASK_UUID,
+            new_status=TaskStatus.SUCCESS,
+            expected_status=TaskStatus.IN_PROGRESS,
+        )
+    else:
+        TaskDAO.set_properties_and_payload(TASK_UUID, payload={"key": "value"})
+
+    assert calls == ["lock", "clock"]
+
+
+def _db_clock_ahead_of_host(*_: object) -> datetime:
+    """A database clock five minutes ahead of this (web) host's clock."""
+    return naive_utcnow() + timedelta(minutes=5)
+
+
+@pytest.mark.usefixtures("non_utc_host")
+def test_subscription_merge_keeps_completion_above_the_cursor(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """An ORM write from a web host whose clock trails the database (here
+    ``merge_subscription_state``, which an unsubscribe on a finished shared task
+    reaches) must not move a delivered-later completion back under the cursor."""
+    from superset.daos.tasks import TaskDAO
+    from superset.tasks.utils import floored_status_cursor
+
+    mocker.patch("superset.security_manager.is_admin", return_value=True)
+    mocker.patch("superset.tasks.filters.get_user_id", return_value=TEST_USER_ID)
+    mocker.patch("superset.tasks.utils.db_utcnow", side_effect=_db_clock_ahead_of_host)
+
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="merge-after-completion-task",
+        status=TaskStatus.IN_PROGRESS,
+    )
+    cursor = floored_status_cursor()
+    assert TaskDAO.conditional_status_update(
+        task_uuid=TASK_UUID,
+        new_status=TaskStatus.SUCCESS,
+        expected_status=TaskStatus.IN_PROGRESS,
+        set_ended_at=True,
+    )
+    session_with_task.refresh(task)
+
+    TaskDAO.merge_subscription_state(task, {"consumers": []})
+    session_with_task.flush()
+
+    statuses, _ = TaskDAO.get_statuses_changed_since(cursor)
+    assert statuses == {
+        str(TASK_UUID): {"status": TaskStatus.SUCCESS.value, "progress": None}
+    }
+
+
+@pytest.mark.usefixtures("non_utc_host")
+@pytest.mark.parametrize(
+    "write",
+    [
+        "update_properties",
+        "set_payload",
+        "merge_subscription_state",
+        "command_properties",
+        "command_payload",
+    ],
+)
+def test_orm_task_writes_stamp_changed_on_from_database_clock(
+    session_with_task: Session, mocker: MockerFixture, write: str
+) -> None:
+    """Every ORM write to a task (the submit dedupe count, subscription merges,
+    UpdateTaskCommand's payload and properties branches) stamps ``changed_on``
+    from the database clock rather than the AuditMixin's host-clock
+    ``onupdate``."""
+    from superset.commands.tasks.update import UpdateTaskCommand
+    from superset.daos.tasks import TaskDAO
+
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="orm-write-task",
+        status=TaskStatus.IN_PROGRESS,
+    )
+    mocker.patch("superset.tasks.utils.db_utcnow", return_value=DB_CLOCK_UTC)
+
+    if write == "update_properties":
+        task.update_properties({"dedupe_count": 1})
+    elif write == "set_payload":
+        task.set_payload({"key": "value"})
+    elif write == "merge_subscription_state":
+        TaskDAO.merge_subscription_state(task, {"consumers": ["user:1:tabA"]})
+    elif write == "command_properties":
+        UpdateTaskCommand(
+            TASK_UUID, properties={"progress_percent": 0.5}, skip_security_check=True
+        )._execute_update()
+    else:
+        UpdateTaskCommand(
+            TASK_UUID, payload={"key": "value"}, skip_security_check=True
+        )._execute_update()
+    session_with_task.flush()
+
+    session_with_task.refresh(task)
+    assert task.changed_on == DB_CLOCK_UTC
+
+
+def test_orm_task_write_locks_the_row_before_reading_the_clock(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """The flush-time stamp locks the row first, so waiting on a concurrent
+    writer can't leave ``changed_on`` behind a poll cursor."""
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="orm-lock-task",
+        status=TaskStatus.IN_PROGRESS,
+    )
+    calls: list[str] = []
+    mocker.patch(
+        "superset.models.tasks._lock_task_row",
+        side_effect=lambda *_: calls.append("lock"),
+    )
+
+    def read_clock(*_: object) -> datetime:
+        calls.append("clock")
+        return DB_CLOCK_UTC
+
+    mocker.patch("superset.tasks.utils.db_utcnow", side_effect=read_clock)
+
+    task.update_properties({"dedupe_count": 1})
+    session_with_task.flush()
+
+    assert calls == ["lock", "clock"]
+
+
+def test_update_command_locks_the_row_before_a_status_change(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """UpdateTaskCommand takes the row lock before ``set_status`` reads the
+    clock that stamps ``changed_on``."""
+    from superset.commands.tasks.update import UpdateTaskCommand
+    from superset.daos.tasks import TaskDAO
+
+    create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="command-lock-task",
+        status=TaskStatus.IN_PROGRESS,
+    )
+    calls: list[str] = []
+    mocker.patch.object(TaskDAO, "lock_row", side_effect=lambda _: calls.append("lock"))
+
+    def read_clock(*_: object) -> datetime:
+        calls.append("clock")
+        return DB_CLOCK_UTC
+
+    mocker.patch("superset.tasks.utils.db_utcnow", side_effect=read_clock)
+
+    UpdateTaskCommand(
+        TASK_UUID, status=TaskStatus.SUCCESS.value, skip_security_check=True
+    )._execute_update()
+
+    assert calls[:2] == ["lock", "clock"]
+
+
+def test_mariadb_reads_the_database_clock(mocker: MockerFixture) -> None:
+    """A ``mariadb://`` metastore reports its own dialect name and still gets
+    the database clock rather than the app-clock fallback."""
+    from superset.extensions import db
+    from superset.tasks.utils import db_utcnow_sql
+
+    session = mocker.patch.object(db, "session")
+    session.get_bind.return_value.dialect.name = "mariadb"
+
+    assert db_utcnow_sql() == "UTC_TIMESTAMP()"
+
+
+def test_task_row_lock_does_not_wait_on_key_share_holders() -> None:
+    """The listener's row lock is ``FOR NO KEY UPDATE`` on PostgreSQL, so a
+    properties or payload write doesn't queue behind the ``FOR KEY SHARE``
+    locks that prerequisite lookups and subscriber inserts take."""
+    from unittest.mock import MagicMock
+
+    from sqlalchemy.dialects import mysql, postgresql
+
+    from superset.models.tasks import _lock_task_row
+
+    connection = MagicMock()
+    _lock_task_row(connection, 1)
+    statement = connection.execute.call_args.args[0]
+
+    assert "FOR NO KEY UPDATE" in str(statement.compile(dialect=postgresql.dialect()))
+    assert str(statement.compile(dialect=mysql.dialect())).endswith("FOR UPDATE")
+
+
+@pytest.mark.usefixtures("non_utc_host")
+def test_second_orm_write_under_the_same_clock_value_keeps_the_database_stamp(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """Two ORM writes under one database clock value (the normal case on
+    MySQL's whole-second clock) both stamp from the database: the second stamp
+    equals the loaded value, and must still go into the UPDATE so the
+    host-clock ``onupdate`` doesn't fire instead."""
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="same-second-task",
+        status=TaskStatus.IN_PROGRESS,
+    )
+    mocker.patch("superset.tasks.utils.db_utcnow", return_value=DB_CLOCK_UTC)
+
+    task.update_properties({"dedupe_count": 1})
+    session_with_task.flush()
+    session_with_task.refresh(task)
+    assert task.changed_on == DB_CLOCK_UTC
+
+    task.update_properties({"dedupe_count": 2})
+    session_with_task.flush()
+    session_with_task.refresh(task)
+    assert task.changed_on == DB_CLOCK_UTC
+
+
+def test_collection_only_change_does_not_move_changed_on(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """Adding a subscriber through the relationship changes no column on the
+    task row, so it leaves ``changed_on`` where it was."""
+    from superset.models.task_subscribers import TaskSubscriber
+
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="collection-only-task",
+        status=TaskStatus.IN_PROGRESS,
+    )
+    session_with_task.refresh(task)
+    before = task.changed_on
+    mocker.patch("superset.tasks.utils.db_utcnow", return_value=DB_CLOCK_UTC)
+
+    task.subscribers.append(TaskSubscriber(user_id=TEST_USER_ID))
+    session_with_task.flush()
+    session_with_task.refresh(task)
+
+    assert task.changed_on == before
+
+
+@pytest.mark.usefixtures("non_utc_host")
+def test_new_task_stamps_changed_on_from_the_database_clock(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """A new task gets ``changed_on`` from the poll cursor's clock, so one created
+    after a cursor was handed out can't land under it."""
+    mocker.patch("superset.tasks.utils.db_utcnow", return_value=DB_CLOCK_UTC)
+
+    task = create_task(session_with_task, task_uuid=TASK_UUID, task_key="new-task")
+    session_with_task.flush()
+    session_with_task.refresh(task)
+
+    assert task.changed_on == DB_CLOCK_UTC
+
+
+@pytest.mark.usefixtures("non_utc_host")
+def test_orm_task_write_stores_a_current_timestamp(
+    session_with_task: Session,
+) -> None:
+    """Unpatched, the listener reads the database clock during the flush and
+    stores a current timestamp."""
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="unmocked-clock-task",
+        status=TaskStatus.IN_PROGRESS,
+    )
+    before = naive_utcnow().replace(microsecond=0)
+
+    task.update_properties({"dedupe_count": 1})
+    session_with_task.flush()
+    session_with_task.refresh(task)
+
+    assert before - timedelta(seconds=1) <= task.changed_on
+    assert task.changed_on <= naive_utcnow() + timedelta(seconds=1)
+
+
+@pytest.mark.parametrize(
+    ("web_tz", "worker_tz"),
+    [
+        ("UTC", "UTC"),
+        ("UTC", "America/New_York"),
+        ("Asia/Tokyo", "UTC"),
+    ],
+)
+def test_poll_sees_completion_across_host_time_zones(
+    session_with_task: Session,
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    web_tz: str,
+    worker_tz: str,
+) -> None:
+    """A web host and a worker in different time zones must agree on the poll:
+    the cursor is stamped on the web host, ``changed_on`` on the worker, and a
+    completion after the cursor is delivered exactly once."""
+    from superset.daos.tasks import TaskDAO
+
+    if not hasattr(time, "tzset"):
+        pytest.skip("Changing the process timezone requires tzset")
+    mocker.patch("superset.security_manager.is_admin", return_value=True)
+    mocker.patch("superset.tasks.filters.get_user_id", return_value=TEST_USER_ID)
+
+    # One database clock, advancing a minute per read.
+    ticks = iter(DB_CLOCK_UTC + timedelta(minutes=n) for n in range(100))
+    mocker.patch("superset.tasks.utils.db_utcnow", side_effect=lambda *_: next(ticks))
+
+    original_tz = os.environ.get("TZ")
+
+    def on_host(tz_name: str) -> None:
+        monkeypatch.setenv("TZ", tz_name)
+        time.tzset()
+
+    try:
+        on_host(worker_tz)
+        create_task(
+            session_with_task,
+            task_uuid=TASK_UUID,
+            task_key="cross-zone-task",
+            status=TaskStatus.IN_PROGRESS,
+        )
+        session_with_task.flush()
+
+        on_host(web_tz)
+        _, cursor = TaskDAO.get_statuses_changed_since(None)
+
+        on_host(worker_tz)
+        assert TaskDAO.conditional_status_update(
+            task_uuid=TASK_UUID,
+            new_status=TaskStatus.SUCCESS,
+            expected_status=TaskStatus.IN_PROGRESS,
+            set_ended_at=True,
+        )
+
+        on_host(web_tz)
+        statuses, cursor = TaskDAO.get_statuses_changed_since(cursor)
+        assert statuses == {
+            str(TASK_UUID): {"status": TaskStatus.SUCCESS.value, "progress": None}
+        }
+        # Delivered once: the next poll has nothing new.
+        statuses, _ = TaskDAO.get_statuses_changed_since(cursor)
+        assert statuses == {}
+    finally:
+        # Put the original zone back before re-reading it: monkeypatch restores
+        # ``TZ`` at teardown but doesn't call ``tzset``.
+        if original_tz is None:
+            monkeypatch.delenv("TZ", raising=False)
+        else:
+            monkeypatch.setenv("TZ", original_tz)
+        time.tzset()
