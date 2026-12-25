@@ -52,7 +52,7 @@ def test_normalize_date_trunc_units_preserves_unparseable_expression() -> None:
         ),
         (
             "SUM(x) -- ratio /* see notes\n+ SUM(y)",
-            "SUM(x) /* ratio / * see notes */ + SUM(y)",
+            "SUM(x) /* ratio / * see notes */\n+ SUM(y)",
             False,
         ),
         (
@@ -62,6 +62,7 @@ def test_normalize_date_trunc_units_preserves_unparseable_expression() -> None:
         ),
     ],
 )
+
 def test_comment_conversion_fallback(
     expression: str,
     expected: str,
@@ -98,7 +99,7 @@ def test_postgres_alias_uses_postgres_dialect_for_fallback() -> None:
     )
 
     assert normalized_metric.expression == (
-        "TIMESTAMP_TRUNC(created_at, QUARTER) /* contains * / */"
+        "DATE_TRUNC('quarter', created_at) /* contains * / */"
     )
     assert not normalized_metric.may_preserve_source
 
