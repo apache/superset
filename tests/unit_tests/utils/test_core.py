@@ -27,8 +27,11 @@ from flask import current_app, g, session
 from pandas.api.types import is_datetime64_dtype
 from pytest_mock import MockerFixture
 
+from superset.db_engine_specs import BaseEngineSpec
 from superset.exceptions import QueryObjectValidationError, SupersetException
 from superset.models.sql_lab import Query
+from superset.result_set import SupersetResultSet
+from superset.superset_typing import DbapiDescription
 from superset.utils import json
 from superset.utils.core import (
     build_email_attachment,
@@ -366,6 +369,116 @@ def test_normalize_dttm_col_decimal_epoch(
         pd.NaT,
         pd.Timestamp("2022-01-01"),
     ]
+
+
+@pytest.mark.parametrize(
+    "timestamp_format,first,last,expected_first,expected_last",
+    [
+        (
+            "epoch_s",
+            1577836800,
+            1640995200,
+            pd.Timestamp("2020-01-01"),
+            pd.Timestamp("2022-01-01"),
+        ),
+        (
+            "epoch_ms",
+            1577836800500,
+            1640995200000,
+            pd.Timestamp("2020-01-01 00:00:00.5"),
+            pd.Timestamp("2022-01-01"),
+        ),
+        (
+            "epoch_us",
+            1577836800500123,
+            1640995200000000,
+            pd.Timestamp("2020-01-01 00:00:00.500123"),
+            pd.Timestamp("2022-01-01"),
+        ),
+    ],
+)
+def test_normalize_dttm_col_nullable_integer_epoch(
+    timestamp_format: str,
+    first: int,
+    last: int,
+    expected_first: pd.Timestamp,
+    expected_last: pd.Timestamp,
+) -> None:
+    """
+    Nullable integer columns from ``SupersetResultSet`` arrive as Python ``int``
+    objects in an object column and must be converted using the epoch unit.
+    """
+    description: DbapiDescription = [
+        ("epoch_col", "BIGINT", None, None, None, None, True)
+    ]
+    result_set = SupersetResultSet(
+        [(first,), (None,), (last,)],
+        description,
+        BaseEngineSpec,
+    )
+    df = result_set.to_pandas_df()
+    assert df["epoch_col"].dtype == object
+
+    normalize_dttm_col(
+        df,
+        (DateColumn(col_label="epoch_col", timestamp_format=timestamp_format),),
+    )
+
+    assert is_datetime64_dtype(df["epoch_col"])
+    assert df["epoch_col"].tolist() == [expected_first, pd.NaT, expected_last]
+
+
+def test_normalize_dttm_col_object_mixed_numeric_epoch() -> None:
+    """Object-dtype float, int, Decimal, and negative epoch values convert with unit."""
+    df = pd.DataFrame(
+        {
+            "epoch_col": pd.Series(
+                [-86400, 1577836800.5, None, Decimal("1640995200")],
+                dtype=object,
+            )
+        }
+    )
+    normalize_dttm_col(
+        df,
+        (DateColumn(col_label="epoch_col", timestamp_format="epoch_s"),),
+    )
+
+    assert is_datetime64_dtype(df["epoch_col"])
+    assert df["epoch_col"].tolist() == [
+        pd.Timestamp("1969-12-31"),
+        pd.Timestamp("2020-01-01 00:00:00.5"),
+        pd.NaT,
+        pd.Timestamp("2022-01-01"),
+    ]
+
+
+def test_normalize_dttm_col_epoch_all_null_object() -> None:
+    """All-null nullable integer columns normalize cleanly to NaT."""
+    description: DbapiDescription = [
+        ("epoch_col", "BIGINT", None, None, None, None, True)
+    ]
+    result_set = SupersetResultSet(
+        [(None,), (None,)],
+        description,
+        BaseEngineSpec,
+    )
+    df = result_set.to_pandas_df()
+    normalize_dttm_col(
+        df,
+        (DateColumn(col_label="epoch_col", timestamp_format="epoch_s"),),
+    )
+    assert is_datetime64_dtype(df["epoch_col"])
+    assert df["epoch_col"].isna().all()
+
+
+def test_normalize_dttm_col_epoch_does_not_coerce_booleans() -> None:
+    """Booleans in an object column must not be treated as numeric epoch values."""
+    df = pd.DataFrame({"epoch_col": pd.Series([True, False, None], dtype=object)})
+    with pytest.raises(TypeError):
+        normalize_dttm_col(
+            df,
+            (DateColumn(col_label="epoch_col", timestamp_format="epoch_s"),),
+        )
 
 
 def test_normalize_dttm_col_formatted_date() -> None:

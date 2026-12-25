@@ -23,6 +23,7 @@ import _thread
 import collections
 import errno
 import logging
+import numbers
 import os
 import platform
 import re
@@ -2227,6 +2228,27 @@ class DateColumn:
         )
 
 
+def _is_numeric_object_series(series: pd.Series) -> bool:
+    """Return whether an object-dtype series contains only numeric (non-bool) values."""
+    inferred = infer_dtype(series, skipna=True)
+    if inferred in ("integer", "floating", "mixed-integer-float", "decimal"):
+        return True
+    if inferred not in ("mixed", "mixed-integer"):
+        return False
+    saw_numeric = False
+    for value in series:
+        if isinstance(value, bool):
+            return False
+        if isinstance(value, (numbers.Real, Decimal)):
+            saw_numeric = True
+            continue
+        is_null = pd.isna(value)
+        if is_null is True:
+            continue
+        return False
+    return saw_numeric
+
+
 def _process_datetime_column(
     df: pd.DataFrame,
     col: DateColumn,
@@ -2234,11 +2256,11 @@ def _process_datetime_column(
     """Process a single datetime column with format detection."""
     if col.timestamp_format in EPOCH_FORMATS:
         dttm_series = df[col.col_label]
-        # A DECIMAL or NUMERIC column arrives as ``Decimal`` objects, which pandas
-        # keeps in an object column and ``pd.Timestamp`` rejects.
-        if is_object_dtype(dttm_series) and any(
-            isinstance(value, Decimal) for value in dttm_series
-        ):
+        # Nullable integer columns from Arrow (``integer_object_nulls=True``),
+        # DECIMAL/NUMERIC columns (``Decimal``), and mixed numeric object series
+        # arrive with ``object`` dtype; ``is_numeric_dtype`` is False for them,
+        # so coerce numeric object series before epoch unit conversion.
+        if is_object_dtype(dttm_series) and _is_numeric_object_series(dttm_series):
             dttm_series = pd.to_numeric(dttm_series)
         if is_numeric_dtype(dttm_series):
             # Column is formatted as a numeric value
