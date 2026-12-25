@@ -1943,7 +1943,7 @@ test('a widget is offered a chrome node beside its content', () => {
   // offers a node beside that box, as a sibling of the handles.
   const onPlace = renderSurface({ renderNode: () => <PortalProbe /> });
 
-  // Hidden while editing: in a plan the top right belongs to the remove button.
+  // Shown on hover, as the handles are.
   const [probe] = screen.getAllByRole('button', {
     name: 'probe',
     hidden: true,
@@ -1961,6 +1961,26 @@ test('a widget is offered a chrome node beside its content', () => {
     '[data-node-id="kpi"] .canvas-interactive > div',
   ) as HTMLElement;
   expect(content.contains(probe)).toBe(false);
+});
+
+test("while editing, a widget's menu sits left of its handles", () => {
+  const MenuProbe = () => {
+    const chrome = useContext(CanvasWidgetChromeContext);
+    return chrome
+      ? createPortal(
+          <button type="button" className="canvas-widget-controls">
+            menu
+          </button>,
+          chrome,
+        )
+      : null;
+  };
+  renderSurface({ renderNode: () => <MenuProbe /> });
+
+  const [menu] = screen.getAllByRole('button', { name: 'menu', hidden: true });
+  // The remove button 4 units in, the grip a unit left of it, both 6 wide,
+  // then a unit's gap: the top right is the handles'.
+  expect(getComputedStyle(menu).right).toBe('72px');
 });
 
 test('scrolling under a held pointer does not arm a drag', () => {
