@@ -3607,6 +3607,10 @@ msgstr ""
 msgid "Cannot find the table (%s) metadata."
 msgstr ""
 
+#, python-format
+msgid "Cannot flatten the result: the column(s) %(names)s are present both as an index level and as a column. Rename or remove the duplicate column or dimension."
+msgstr ""
+
 msgid "Cannot have multiple credentials for the SSH Tunnel"
 msgstr ""
 
@@ -17542,6 +17546,9 @@ msgid "The value transform on %(mapped)s is not mirroring filters, so queries wi
 msgstr ""
 
 msgid "The values overlap other breakpoint values"
+msgstr ""
+
+msgid "The version list could not be reloaded, so Restore is unavailable."
 msgstr ""
 
 msgid "The version of the service"

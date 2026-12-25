@@ -3699,3 +3699,41 @@ def test_get_templatable_statements_covers_every_rendered_snippet(
     ):
         assert any(snippet in sql for sql in rendered), snippet
         assert snippet in statements, snippet
+
+
+def test_data_for_slices_builds_verbose_map_once(mocker: MockerFixture) -> None:
+    """Test the dataset labels are not rebuilt for every metric of every chart."""
+    database = mocker.MagicMock()
+    database.id = 1
+
+    table = SqlaTable(
+        table_name="test_table",
+        database=database,
+        columns=[TableColumn(column_name="state")],
+        metrics=[
+            SqlMetric(metric_name="cnt", verbose_name="Count", expression="COUNT(*)"),
+            SqlMetric(metric_name="total", expression="SUM(1)"),
+        ],
+    )
+    mock_slice = mocker.MagicMock()
+    mock_slice.form_data = {
+        "metrics": [
+            "cnt",
+            "total",
+            {"expressionType": "SQL", "sqlExpression": "1", "label": "adhoc"},
+        ],
+        "percent_metrics": ["cnt"],
+    }
+    mock_slice.query_context = None
+    build = BaseDatasource.__dict__["verbose_map"].fget
+    reads = mocker.patch.object(
+        SqlaTable,
+        "verbose_map",
+        new_callable=PropertyMock,
+        side_effect=lambda: build(table),
+    )
+
+    result = table.data_for_slices([mock_slice, mock_slice])
+
+    assert reads.call_count == 1
+    assert [metric["metric_name"] for metric in result["metrics"]] == ["cnt", "total"]
