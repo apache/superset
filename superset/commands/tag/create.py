@@ -138,18 +138,17 @@ class CreateCustomTagWithRelationshipsCommand(CreateMixin, BaseCommand):
     def __init__(self, data: dict[str, Any], bulk_create: bool = False):
         self._properties = data.copy()
         self._bulk_create = bulk_create
-        self._skipped_tagged_objects: set[tuple[str, int]] = set()
 
     @transaction(on_error=partial(on_tag_error, reraise=TagCreateFailedError))
     def run(self) -> tuple[set[tuple[str, int]], set[tuple[str, int]]]:
-        self.validate()
+        objects_to_tag, skipped_tagged_objects = self._validate()
 
         tag_name = self._properties["name"].strip()
         # The get-or-create step itself says whether it inserted the tag, so
         # a tag that another request created first counts as reused.
         tag, is_new_tag = TagDAO.get_or_create_by_name(tag_name, TagType.custom)
         TagDAO.create_tag_relationship(
-            objects_to_tag=self._properties.get("objects_to_tag", []),
+            objects_to_tag=list(objects_to_tag),
             tag=tag,
             bulk_create=self._bulk_create,
         )
@@ -165,11 +164,19 @@ class CreateCustomTagWithRelationshipsCommand(CreateMixin, BaseCommand):
             current_user_can_change_tag_details(tag)
         ):
             tag.description = self._properties["description"]
-        return set(self._properties["objects_to_tag"]), self._skipped_tagged_objects
+        return objects_to_tag, skipped_tagged_objects
 
     def validate(self) -> None:
+        self._validate()
+
+    def _validate(self) -> tuple[set[Any], set[tuple[str, int]]]:
+        """Return the objects to tag and the objects to skip without changing state.
+
+        Skip missing and archived objects and those the user cannot modify.
+        """
         exceptions = []
         objects_to_tag = set(self._properties.get("objects_to_tag", []))
+        skipped_tagged_objects: set[tuple[str, int]] = set()
 
         for obj_type, obj_id in objects_to_tag:
             object_type = to_object_type(obj_type)
@@ -192,13 +199,11 @@ class CreateCustomTagWithRelationshipsCommand(CreateMixin, BaseCommand):
                 # object's tags. The DAO keeps an archived object's existing
                 # association, so a restored object still has its tags.
                 if model is None or not current_user_can_modify_object(model):
-                    self._skipped_tagged_objects.add((obj_type, obj_id))
+                    skipped_tagged_objects.add((obj_type, obj_id))
             except Exception as e:
                 exceptions.append(TagInvalidError(str(e)))
 
-        self._properties["objects_to_tag"] = (
-            set(objects_to_tag) - self._skipped_tagged_objects
-        )
-
         if exceptions:
             raise TagInvalidError(exceptions=exceptions)
+
+        return objects_to_tag - skipped_tagged_objects, skipped_tagged_objects

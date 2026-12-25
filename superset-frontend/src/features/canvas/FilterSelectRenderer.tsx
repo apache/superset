@@ -23,6 +23,7 @@ import { getClientErrorObject, SupersetClient } from '@superset-ui/core';
 import { Select, Typography } from '@superset-ui/core/components';
 import {
   datasourceOf,
+  filterSourceOf,
   type DataSource,
   type SelectFilterValue,
 } from './echarts/chartData';
@@ -131,13 +132,7 @@ function FilterSelect({
   );
   const publish = (values: string[]) => {
     const value: SelectFilterValue | null = values.length
-      ? {
-          ...(source.datasetId
-            ? { datasetId: source.datasetId }
-            : { semanticViewId: source.semanticViewId }),
-          column,
-          values,
-        }
+      ? { ...source, column, values }
       : null;
     publishValue(value);
   };
@@ -191,25 +186,13 @@ function FilterSelect({
       />
       {unavailable && (
         <Typography.Text type="warning">
-          {t('Options unavailable: the semantic view has changed')}
+          {t(
+            "This filter's semantic view changed; an editor has to update the filter.",
+          )}
         </Typography.Text>
       )}
     </FilterField>
   );
-}
-
-/** The filter's source, with only the id it queries. */
-function sourceOf(props: Record<string, unknown> | undefined): DataSource {
-  const datasetId = Number(props?.datasetId);
-  if (datasetId > 0) return { datasetId };
-  const semanticViewId = Number(props?.semanticViewId);
-  const version = props?.semanticSelectionVersion;
-  return {
-    semanticViewId,
-    ...(typeof version === 'string'
-      ? { semanticSelectionVersion: version }
-      : {}),
-  };
 }
 
 /**
@@ -218,7 +201,7 @@ function sourceOf(props: Record<string, unknown> | undefined): DataSource {
  * (`semanticViewId` for a semantic view), or clears when nothing is selected.
  */
 export default function FilterSelectRenderer(widget: CanvasRendererProps) {
-  const source = sourceOf(widget.props);
+  const source = filterSourceOf(widget.props);
   const column =
     typeof widget.props?.column === 'string' ? widget.props.column : '';
   const sourceKey = JSON.stringify([

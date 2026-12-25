@@ -99,9 +99,9 @@ from superset.mcp_service.utils.response_utils import (
     format_data_quality,
 )
 from superset.mcp_service.utils.tool_errors import (
-    bounded_message,
     contains_provider_fault,
     internal_error_response,
+    invalid_input_detail,
     report_tool_error,
     safe_error,
 )
@@ -117,10 +117,7 @@ from superset.time_range_limits.policy import (
 from superset.time_range_limits.telemetry import limit_path
 from superset.utils.core import DatasourceType, GenericDataType
 from superset.utils.date_parser import DateArithmeticOutOfRangeError
-from superset.utils.error_sanitization import (
-    GENERIC_ERROR_MESSAGE,
-    sanitize_error_message,
-)
+from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
 from superset.utils.json import JSONDecodeError
 
 logger = logging.getLogger(__name__)
@@ -223,14 +220,9 @@ def _query_context_validation_error(
             else safe_error(exc, query=True, semantic=True).message,
             error_type="DataError",
         )
-    text: str = (
-        str(exc.normalized_messages())
-        if isinstance(exc, MarshmallowValidationError)
-        else str(exc)
-    )
-    detail: str = bounded_message(sanitize_error_message(text))
     return ChartError(
-        error=f"Invalid chart query data: {detail}", error_type="ValidationError"
+        error=f"Invalid chart query data: {invalid_input_detail(exc)}",
+        error_type="ValidationError",
     )
 
 

@@ -44,6 +44,10 @@ class ImportSavedQueriesCommand(ImportModelsCommand):
     }
     import_error = SavedQueryImportError
 
+    def _bundle_label(self) -> str:
+        """The name a failure outside the per-file imports is reported under."""
+        return "saved query bundle"
+
     @staticmethod
     def _import(
         configs: dict[str, Any],
