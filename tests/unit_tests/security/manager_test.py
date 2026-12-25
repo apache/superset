@@ -7452,6 +7452,14 @@ def test_gamma_receives_no_semantic_write_pvm() -> None:
     assert sm._is_gamma_pvm(_pvm("can_read", "SemanticView"))
 
 
+def test_admin_password_recovery_is_admin_only() -> None:
+    sm = _classifier()
+    pvm = _pvm("can_admin_request_password_recovery", "PasswordRecoveryRestApi")
+    assert sm._is_admin_only(pvm)
+    assert not sm._is_alpha_pvm(pvm)
+    assert not sm._is_gamma_pvm(pvm)
+
+
 def test_export_as_example_is_admin_only() -> None:
     """``can_export_as_example on Dashboard`` stays off Alpha and Gamma.
 

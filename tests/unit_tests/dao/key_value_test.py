@@ -437,3 +437,34 @@ def test_delete_entry_missing(
     from superset.daos.key_value import KeyValueDAO
 
     assert KeyValueDAO.delete_entry(resource=RESOURCE, key=12345678) is False
+
+
+def test_delete_entry_if_value_matches_only_deletes_that_generation(
+    app_context: AppContext,
+    key_value_entry: KeyValueEntry,
+    after_each: None,  # noqa: F811
+) -> None:
+    from superset.daos.key_value import KeyValueDAO
+
+    # A stale generation's cleanup must not remove the row now stored
+    # under the same key.
+    assert (
+        KeyValueDAO.delete_entry_if_value_matches(
+            resource=RESOURCE,
+            key=UUID_KEY,
+            expected_value=JSON_CODEC.encode(NEW_VALUE),
+        )
+        is False
+    )
+    assert KeyValueDAO.get_entry(resource=RESOURCE, key=UUID_KEY) is not None
+
+    assert (
+        KeyValueDAO.delete_entry_if_value_matches(
+            resource=RESOURCE,
+            key=UUID_KEY,
+            expected_value=JSON_CODEC.encode(JSON_VALUE),
+        )
+        is True
+    )
+    db.session.expire_all()
+    assert KeyValueDAO.get_entry(resource=RESOURCE, key=UUID_KEY) is None

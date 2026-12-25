@@ -76,6 +76,29 @@ class KeyValueDAO(BaseDAO[KeyValueEntry]):
         return False
 
     @staticmethod
+    def delete_entry_if_value_matches(
+        resource: KeyValueResource, key: Key, expected_value: bytes
+    ) -> bool:
+        """
+        Atomically delete an entry only while it still holds ``expected_value``.
+
+        For keys that are reused by successive generations of a value (an
+        expired entry swept and replaced under the same key), a plain
+        read-then-delete cleanup can remove a newer generation it never saw.
+        Matching the stored bytes in the ``DELETE`` itself makes the removal
+        generation-scoped on every backend, the same way
+        :meth:`consume_entry` makes single-use consumption atomic.
+        """
+        filter_ = get_filter(resource, key)
+        deleted = (
+            db.session.query(KeyValueEntry)
+            .filter_by(**filter_)
+            .filter(KeyValueEntry.value == expected_value)
+            .delete(synchronize_session=False)
+        )
+        return deleted == 1
+
+    @staticmethod
     def consume_entry(resource: KeyValueResource, key: Key) -> bool:
         """
         Atomically delete an unexpired entry, returning whether this call removed it.
