@@ -142,9 +142,9 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
     ): "access-denied message written by security_manager.raise_for_access",
     (
         "dashboard/tool/get_dashboard_data.py",
-        "get_dashboard_data",
+        "collect_dashboard_data",
         "ValidationError",
-        3,
+        1,
     ): "GetChartDataRequest validator messages about the caller's applied_filters",
     (
         "dashboard_scope.py",
