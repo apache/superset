@@ -51,7 +51,9 @@ class TreemapChartPlugin(BaseChartPlugin):
         question=("Which items dominate a total, among many items or nested groups?"),
         data=(
             "One or more `groupby` levels, broadest first, and one additive, "
-            "nonnegative `metric`. Works from about 10 to 100 leaves."
+            "nonnegative `metric`. Works from about 10 to 200 leaves; raise "
+            "`row_limit` to keep more than the default of 100. The smallest ones "
+            "may lose their labels."
         ),
         method=(
             "Tile area is proportional to the metric, and a parent is the sum of "

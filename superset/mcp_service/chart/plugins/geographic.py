@@ -521,19 +521,21 @@ class CountryMapChartPlugin(GeographicChartPlugin):
         question=("How does a rate or value vary between the regions of one country?"),
         data=(
             "An `entity` column with region names or codes that match "
-            "`region_format`, a supported `country` and one `metric`, at best a "
-            "rate such as sales per resident."
+            "`region_format`, a supported `country` and one `metric`, which can be "
+            "a rate such as sales per resident, an average or a total. State which "
+            "in the chart name."
         ),
         method=(
             "Color shows the metric for each region. Totals mostly reproduce "
-            "population, so divide by an exposure such as residents or stores. "
-            "Large regions draw attention whatever their value, and results depend "
-            "on where borders are drawn (the modifiable areal unit problem)."
+            "population, so a rate per resident or store compares regions better "
+            "when that number is available. Large regions draw attention whatever "
+            "their value, and results depend on where borders are drawn (the "
+            "modifiable areal unit problem)."
         ),
         avoid=(
-            "Raw totals presented as intensity; precise ranking; regions with few "
-            "observations, whose rates vary widely by chance; countries that are "
-            "not supported."
+            "Reading a total as a rate, because totals tend to follow population; "
+            "precise ranking; rates from very few observations, which vary widely "
+            "by chance; countries that are not supported."
         ),
         alternatives={
             "xy": ("regions have to be ranked precisely (kind='bar')"),
@@ -595,18 +597,21 @@ class WorldMapChartPlugin(GeographicChartPlugin):
         question=("How does a rate or value vary between countries?"),
         data=(
             "An `entity` column with country names or codes that match "
-            "`country_format`, and a `metric`, at best a rate. `secondary_metric` "
-            "with `show_bubbles` adds a nonnegative volume."
+            "`country_format`, and a `metric`, which can be a rate, an average or "
+            "a total. State which in the chart name. `secondary_metric` with "
+            "`show_bubbles` adds a nonnegative volume."
         ),
         method=(
             "Color shows the metric. Bubble radius follows the square root of the "
             "volume but starts from the smallest value on the map, so the smallest "
             "country always gets the smallest bubble and sizes are not strictly "
-            "proportional. Large countries draw attention whatever their value."
+            "proportional. Large countries draw attention whatever their value, "
+            "and totals tend to follow population or economic size."
         ),
         avoid=(
-            "Raw totals presented as intensity; precise ranking; small countries, "
-            "which are hard to see; locations inside one country."
+            "Reading a total as a rate; precise ranking; an answer that depends on "
+            "very small countries, which are hard to see; locations inside one "
+            "country."
         ),
         alternatives={
             "xy": ("countries have to be ranked precisely (kind='bar')"),

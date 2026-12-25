@@ -46,7 +46,8 @@ class RadarChartPlugin(BaseChartPlugin):
         ),
         data=(
             "3 to about 8 `metrics` on the same scale (for example scores from 0 "
-            "to 100), and an optional `groupby` with up to about 4 entities."
+            "to 100), and an optional `groupby` with up to about 6 entities; fewer "
+            "are easier to tell apart."
         ),
         method=(
             "Each polygon is divided by its own largest value, so only its shape "
@@ -57,7 +58,8 @@ class RadarChartPlugin(BaseChartPlugin):
         ),
         avoid=(
             "Metrics in different units that are not rescaled first; comparing "
-            "absolute levels; more than about 4 polygons; fewer than 3 metrics."
+            "absolute levels; many polygons, whose outlines overlap and are hard "
+            "to tell apart; fewer than 3 metrics."
         ),
         alternatives={
             "xy": ("absolute values are compared (kind='bar' with `group_by`)"),
