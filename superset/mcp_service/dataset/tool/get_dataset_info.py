@@ -99,8 +99,8 @@ async def get_dataset_info(
 
     The select_columns parameter controls which top-level fields are returned.
     Default fields: 'id', 'table_name', 'schema', 'database_name', 'database_id',
-    'uuid', 'is_virtual', 'description', 'main_dttm_col', 'sql', 'url',
-    'columns', 'metrics'.
+    'uuid', 'is_virtual', 'description', 'main_dttm_col',
+    'currency_code_column', 'sql', 'url', 'columns', 'metrics'.
     Additional fields available on request: 'certified_by', 'certification_details',
     'changed_on', 'changed_on_humanized', 'created_on', 'created_on_humanized',
     'tags', 'schema_perm', 'offset', 'cache_timeout', 'params', 'template_params',

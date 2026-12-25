@@ -155,9 +155,27 @@ async def create_virtual_dataset(  # noqa: C901
 
             dataset = CreateDatasetCommand(properties).run()
 
-            if request.metrics or request.calculated_columns:
-                update_props = _build_update_props(request, dataset)
+            update_props = _build_update_props(request, dataset)
+            warnings: list[str] = []
+            if (currency_column := request.currency_code_column) is not None:
+                if currency_column in {
+                    column.column_name
+                    for column in [
+                        *dataset.columns,
+                        *(request.calculated_columns or []),
+                    ]
+                }:
+                    update_props["currency_code_column"] = currency_column
+                else:
+                    # Deleting the dataset instead could leave it in the trash,
+                    # where it blocks a retry under the same name.
+                    warnings.append(
+                        f"currency_code_column was not set: '{currency_column}' "
+                        "is not a column of the dataset. Set it with "
+                        "update_dataset."
+                    )
 
+            if update_props:
                 with event_logger.log_context(
                     action="mcp.create_virtual_dataset.update"
                 ):
@@ -182,6 +200,7 @@ async def create_virtual_dataset(  # noqa: C901
             database_id=request.database_id,
             columns=columns,
             url=dataset_url,
+            warnings=warnings,
         )
 
     except DatasetSoftDeletedTwinExistsError as exc:
