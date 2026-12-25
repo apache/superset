@@ -49,6 +49,7 @@ from superset.superset_typing import TimeWindow
 from superset.time_range_limits.policy import (
     datasource_now,
     datasource_timezone,
+    datasource_zone,
     date_range_failure,
     FEATURE_FLAG,
     get_effective_time_range_limits,
@@ -808,7 +809,8 @@ def _combine(
 
 
 def _time_offset_ranges(
-    query_object: QueryObject, filters: list[tuple[str, dict[str, Any]]]
+    query_object: QueryObject,
+    filters: list[tuple[str, dict[str, Any]]],
 ) -> list[ColumnRange]:
     outer_since, outer_until = get_since_until_from_query_object(query_object)
     if not outer_since or not outer_until:
@@ -1726,6 +1728,7 @@ def _check_limits(
                 dashboard_id=dashboard_id,
                 filter_preview=filter_preview,
                 timezone=timezone,
+                zone=datasource_zone(datasource),
             )
 
 
@@ -2341,7 +2344,7 @@ def _resolves_to(
     value: str,
     since: datetime | None,
     until: datetime | None,
-    datasource: Explorable | None,
+    datasource: object | None,
 ) -> bool:
     try:
         resolved = get_since_until_from_time_range(
@@ -2358,12 +2361,14 @@ def _resolves_to(
 def chart_range_label(
     chart: Slice,
     failing: tuple[datetime | None, datetime | None] | None = None,
+    datasource: object | None = None,
 ) -> str | None:
     """
     The saved time range of ``chart`` to show, read from its ``params``: the
     ``TEMPORAL_RANGE`` filter value, or else the ``time_range``, that resolves
     to the ``failing`` range, else the first ``TEMPORAL_RANGE`` filter value,
     else ``time_range``. ``None`` when there is none or it is "No filter".
+    Relative values resolve on the clock of ``datasource``, as ``failing`` was.
     """
     try:
         params = json.loads(chart.params or "{}")
@@ -2390,7 +2395,7 @@ def chart_range_label(
             (
                 value
                 for value in candidates
-                if _resolves_to(value, *failing, chart.datasource)
+                if _resolves_to(value, *failing, datasource)
             ),
             label,
         )

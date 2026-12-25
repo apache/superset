@@ -501,7 +501,7 @@ def _apply_time_range(
             time_range,
             query_object.time_shift,
             query_object.extras,
-            datasource=query_context.datasource,
+            datasource=query_object.datasource,
         )
 
 

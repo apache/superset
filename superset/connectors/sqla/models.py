@@ -2627,7 +2627,7 @@ class SqlaTable(
         """``extra`` parsed as a JSON object, or ``{}`` when it is not one."""
         try:
             parsed = json.loads(self.extra)
-        except (TypeError, json.JSONDecodeError):
+        except (TypeError, ValueError, RecursionError):
             return {}
         return parsed if isinstance(parsed, dict) else {}
 

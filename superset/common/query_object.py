@@ -23,7 +23,6 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pprint import pformat
 from typing import Any, cast, NamedTuple, TYPE_CHECKING
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import current_app
 from flask_babel import gettext as _
@@ -59,6 +58,7 @@ from superset.utils.core import (
 )
 from superset.utils.hashing import hash_from_dict
 from superset.utils.json import json_int_dttm_ser
+from superset.utils.temporal_semantics import parse_zone
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import BaseDatasource
@@ -1029,11 +1029,8 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             self.datasource, "_effective_timezone_name", None
         ) or getattr(self.datasource, "get_dataset_timezone", None)
         dataset_timezone = get_timezone() if callable(get_timezone) else None
-        if isinstance(dataset_timezone, str) and dataset_timezone:
-            try:
-                return bound.astimezone(ZoneInfo(dataset_timezone)).replace(tzinfo=None)
-            except ZoneInfoNotFoundError:
-                pass
+        if (zone := parse_zone(dataset_timezone)) is not None:
+            return bound.astimezone(zone).replace(tzinfo=None)
         # normalize_dttm_col applies the legacy display offset after reading
         # UTC timestamps. Padding must use that same frame, exactly once.
         offset = getattr(self.datasource, "offset", 0) or 0

@@ -432,8 +432,8 @@ def test_the_chart_ranges_api_passes_the_dataset_on(mocker: MockerFixture) -> No
     mocker.patch.object(limits_api.security_manager, "raise_for_access")
     found = SimpleNamespace(ranges=[], dashboard=None, dashboard_unreadable=False)
     mocker.patch.object(limits_api, "request_date_ranges", return_value=found)
-    answer = limits_api._modern_ranges("chart", {})
-    assert answer["datasource"] is context.datasource
+    _answer, datasource = limits_api._modern_ranges("chart", {})
+    assert datasource is context.datasource
 
 
 def test_a_time_range_filter_reads_today_in_the_dataset_zone(

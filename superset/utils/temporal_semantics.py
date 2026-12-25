@@ -80,7 +80,11 @@ _NOT_A_REAL_ZONE = frozenset({"Factory"})
 @lru_cache(maxsize=1)
 def _zone_names() -> frozenset[str]:
     """The names in the tz database. Cached, because each call reads the disk."""
-    return frozenset(available_timezones()) - _NOT_A_REAL_ZONE
+    names = frozenset(available_timezones()) - _NOT_A_REAL_ZONE
+    if not names:
+        # Every dataset would silently go back to the server clock.
+        logger.warning("The time zone database could not be read")
+    return names
 
 
 def parse_zone(name: Any) -> ZoneInfo | None:

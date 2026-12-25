@@ -34,7 +34,10 @@ from flask import current_app
 from flask_babel import gettext as _, ngettext
 from marshmallow import ValidationError
 
-from superset.common.utils.time_range_utils import get_zone_from_datasource
+from superset.common.utils.time_range_utils import (
+    get_dataset_zone,
+    get_zone_from_datasource,
+)
 from superset.constants import NO_TIME_RANGE
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
@@ -48,6 +51,8 @@ from superset.utils.date_parser import move_elapsed, name_instants, to_instant
 from superset.utils.dates import normalize_time_bound
 
 if TYPE_CHECKING:
+    from zoneinfo import ZoneInfo
+
     from superset.connectors.sqla.models import SqlaTable
     from superset.explorables.base import Explorable
     from superset.models.dashboard import Dashboard
@@ -1532,10 +1537,18 @@ def _describe_end(bound: Bound) -> str:
     return f"{_format_bound(value, limit)} ({from_now})"
 
 
-def _iso(value: datetime | None) -> str | None:
-    """A naive server-local datetime as ISO 8601 with the server's UTC offset."""
+def _iso(value: datetime | None, zone: ZoneInfo | None = None) -> str | None:
+    """
+    A naive local datetime as ISO 8601 with its UTC offset: in ``zone`` when
+    given, else in the server's.
+    """
     if value is None:
         return None
+    if zone is not None:
+        try:
+            return value.replace(tzinfo=zone).isoformat()
+        except (ValueError, OverflowError):
+            return value.isoformat()
     try:
         aware = value.astimezone()
         if aware.replace(tzinfo=None) != value:
@@ -1550,19 +1563,24 @@ def _iso(value: datetime | None) -> str | None:
         return value.isoformat()
 
 
+def datasource_zone(datasource: object | None) -> ZoneInfo | None:
+    """
+    The time zone the relative ranges of ``datasource`` are resolved in, or ``None``
+    for the server's. With the feature flag off that is still its own time zone.
+    """
+    return get_zone_from_datasource(datasource) or get_dataset_zone(datasource)
+
+
 def datasource_now(datasource: object | None, now: datetime) -> datetime:
-    """
-    ``now``, a naive server time, on the clock the ranges of ``datasource`` are
-    resolved on: its time zone when one is in effect, else the server's.
-    """
-    if (zone := get_zone_from_datasource(datasource)) is None:
+    """``now``, a naive server time, on the clock of ``datasource_zone``."""
+    if (zone := datasource_zone(datasource)) is None:
         return now
     return now.astimezone(zone).replace(tzinfo=None)
 
 
 def datasource_timezone(datasource: object | None, now: datetime) -> str:
     """The time zone of ``datasource_now``, as a label to show."""
-    zone = get_zone_from_datasource(datasource)
+    zone = datasource_zone(datasource)
     return zone.key if zone else server_timezone(now)
 
 
@@ -1790,6 +1808,7 @@ def validate_date_range(
     dashboard_id: int | None = None,
     filter_preview: bool = False,
     timezone: str | None,
+    zone: ZoneInfo | None = None,
 ) -> None:
     """
     Check one time range against resolved limits. Never reads the clock.
@@ -1803,7 +1822,9 @@ def validate_date_range(
     Sub-day bounds allow one more second either way.
     ``time_offset`` names a time comparison range, for the message and ``extra``
     only. ``dashboard_id`` is the request's verified dashboard, for the message
-    and ``extra``; ``timezone`` is the server's, for ``extra`` only.
+    and ``extra``; ``timezone`` is the time zone the range is in, for ``extra``
+    only, and ``zone`` the dataset's zone when it has one, for the offsets of
+    ``extra``'s bounds (the server's otherwise).
     ``filter_preview`` is as in ``date_range_failure``, for the message only.
     """
     failure = date_range_failure(
@@ -1823,7 +1844,7 @@ def validate_date_range(
             "rule": failure.rule,
             "source": failure.source,
             "limit": failure.limit.as_dict() if failure.limit is not None else None,
-            "actual": {"start": _iso(since), "end": _iso(until)},
+            "actual": {"start": _iso(since, zone), "end": _iso(until, zone)},
             "timezone": timezone,
             "dashboard_id": dashboard_id,
             "filter_id": None,

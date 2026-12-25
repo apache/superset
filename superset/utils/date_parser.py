@@ -69,6 +69,28 @@ class DateArithmeticOutOfRangeError(ValueError):
     """Date arithmetic left the range the datetime type can represent."""
 
 
+# The naive wall-clock time that "today" and "now" resolve against. Unset means
+# the server clock; a dataset with its own timezone sets it so a relative range
+# covers that zone's current day rather than the server's.
+_reference_now: ContextVar[datetime | None] = ContextVar("reference_now", default=None)
+
+
+@contextmanager
+def reference_now(now: datetime | None) -> Iterator[None]:
+    """
+    Resolve relative expressions against ``now`` instead of the server clock.
+
+    ``now=None`` restores the server clock for the block, even inside an outer
+    ``reference_now``, so a caller that does not pass the dataset's ``now`` gets
+    the server clock rather than whatever an outer caller set.
+    """
+    token = _reference_now.set(now)
+    try:
+        yield
+    finally:
+        _reference_now.reset(token)
+
+
 # Source times used by ``is_constant_human_timedelta`` to tell a delta from an
 # anchor. The first two share a date and differ only in the hour, detecting
 # sensitivity to time of day. The third changes the date and weekday, detecting
@@ -84,8 +106,9 @@ _SHIFT_PROBE_TIMES: tuple[datetime, ...] = (
 
 
 # The zone "now" is evaluated in. A context variable, because the parse actions
-# that need it are built once and cached by ``datetime_parser``. ``None`` means
-# the server clock.
+# that need it are built once and cached by ``datetime_parser``. It wins over
+# ``_reference_now``, which has no zone to tell a repeated hour apart or to measure
+# elapsed time in. ``None`` leaves the clock to ``_reference_now``.
 _ANCHOR_ZONE: ContextVar[ZoneInfo | None] = ContextVar("anchor_zone", default=None)
 
 # Units that are a fixed span of elapsed time. Every other unit is calendar
@@ -106,12 +129,12 @@ def _anchor_context(zone: ZoneInfo | None) -> Iterator[None]:
 
 def _now(zone: ZoneInfo | None = None) -> datetime:
     """
-    Naive wall-clock ``now``: the server clock when no zone applies (unchanged
-    behaviour), otherwise the wall clock in ``zone``. ``fold`` is preserved so
+    Naive wall-clock ``now``: the wall clock in ``zone``, or without one the
+    ``reference_now`` of the block, or the server clock. ``fold`` is preserved so
     the second pass through a repeated hour is not mistaken for the first.
     """
     if zone is None:
-        return datetime.now()
+        return _reference_now.get() or datetime.now()
     return datetime.now(zone).replace(tzinfo=None)
 
 
@@ -448,7 +471,7 @@ def parse_human_datetime(human_readable: str, zone: ZoneInfo | None = None) -> d
             return _now(zone).replace(microsecond=0)
         cal = parsedatetime.Calendar()
         parsed_dttm, parsed_flags = (
-            cal.parseDT(human_readable)
+            cal.parseDT(human_readable, sourceTime=_reference_now.get())
             if zone is None
             else cal.parseDT(human_readable, sourceTime=_now(zone))
         )

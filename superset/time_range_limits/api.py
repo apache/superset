@@ -253,11 +253,12 @@ def _error_answer(key: Any, status: int, body: dict[str, Any]) -> dict[str, Any]
     return {"key": key, "status": "error", "error": {"status": status, "body": body}}
 
 
-def _modern_ranges(key: Any, body: Any) -> dict[str, Any]:
+def _modern_ranges(key: Any, body: Any) -> tuple[dict[str, Any], Explorable | None]:
     """
     One modern chart's answer: its query context built and its access checked
     as ``POST /api/v1/chart/data`` does (``QueryContextProcessor.raise_for_access``
-    up to the time range limits check), then its ranges.
+    up to the time range limits check), then its ranges. With the answer, the
+    datasource the ranges were read on, ``None`` when it couldn't be read.
     """
     try:
         try:
@@ -279,11 +280,8 @@ def _modern_ranges(key: Any, body: Any) -> dict[str, Any]:
         )
     except Exception as ex:  # pylint: disable=broad-except
         logger.info("Chart ranges of %s not read", key, exc_info=True)
-        return _error_answer(key, *_chart_data_error(ex))
-    answer = _answer(key, found, datasource, non_temporal=non_temporal)
-    # Taken out again before the response; the ranges are judged on its clock.
-    answer["datasource"] = datasource
-    return answer
+        return _error_answer(key, *_chart_data_error(ex)), None
+    return _answer(key, found, datasource, non_temporal=non_temporal), datasource
 
 
 _OPEN_TIME_FILTER_RANGE: dict[str, Any] = {
@@ -456,23 +454,22 @@ class ChartRangesRestApi(BaseSupersetApi):
         except ValidationError as error:
             return self.response_400(message=error.messages)
         entries = [entry if isinstance(entry, dict) else {} for entry in data["charts"]]
-        answers = [
+        read = [
             _modern_ranges(entry.get("key"), entry.get("query_context"))
             for entry in entries
         ]
+        answers = [answer for answer, _datasource in read]
         # Read after every range is built, as the query check reads it after its
         # ranges, so the call's own run time never breaks a look-forward bound.
         now = datetime.now()
-        datasources = [answer.pop("datasource", None) for answer in answers]
         if (levels := data.get("levels")) is not None:
-            for entry, answer, datasource in zip(
-                entries, answers, datasources, strict=True
-            ):
+            for entry, (answer, datasource) in zip(entries, read, strict=True):
                 if answer["status"] == "ok":
                     answer.update(
                         _judge(
                             answer,
                             levels,
+                            # Judged on the clock its ranges are on.
                             datasource_now(datasource, now),
                             get_zone_from_datasource(datasource),
                             open_time_filter=entry.get("open_time_filter") is True,

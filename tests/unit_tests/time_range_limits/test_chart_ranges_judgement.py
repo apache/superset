@@ -74,17 +74,18 @@ def answers(mocker: MockerFixture, full_api_access: None) -> dict[str, Any]:
     """The answer the chart data route reading gives each key."""
     canned: dict[str, Any] = {}
 
-    def modern_ranges(key: str, body: Any) -> dict[str, Any]:
-        answer = canned[key]
+    def modern_ranges(key: str, body: Any) -> tuple[dict[str, Any], Any]:
+        answer = dict(canned[key])
+        datasource = answer.pop("datasource", None)
         if answer.get("status") == "error":
-            return {"key": key, **answer}
+            return {"key": key, **answer}, None
         return {
             "key": key,
             "status": "ok",
             "dataset_id": 7,
             "dashboard_id": None,
             **answer,
-        }
+        }, datasource
 
     mocker.patch(
         "superset.time_range_limits.api._modern_ranges", side_effect=modern_ranges
@@ -306,6 +307,42 @@ def test_the_server_clock_decides(
         charts = post(client, [{"key": "c"}], {"global": payload(back=rule(10, "P1D"))})
 
     assert charts["c"]["judgement"]["status"] == status
+
+
+@with_feature_flags(**FLAG_ON)
+@pytest.mark.parametrize(
+    "timezone, status",
+    [(None, "invalid"), ("America/Chicago", "valid")],
+)
+def test_a_dataset_timezone_clock_decides(
+    client: Any, answers: dict[str, Any], timezone: str | None, status: str
+) -> None:
+    """
+    "Last week" on a Chicago dataset at 00:30 UTC on July 2 is June 24 to July 1,
+    Chicago's last week, which a 7-day look-back allows from Chicago's July 1.
+    """
+    datasource = dataset_in(timezone)
+    answers["c"] = {
+        "ranges": [chart_range("2026-06-24T00:00:00", "2026-07-01T00:00:00")],
+        "datasource": datasource,
+    }
+
+    with freeze_time("2026-07-02T00:30:00"):
+        charts = post(
+            client,
+            [{"key": "c"}],
+            {"global": payload(back=rule(7, "P1D"), forward=rule(0, "P1D"))},
+        )
+
+    assert charts["c"]["judgement"]["status"] == status
+
+
+def dataset_in(timezone: str | None) -> Any:
+    class Datasource:
+        def get_dataset_timezone(self) -> str | None:
+            return timezone
+
+    return Datasource()
 
 
 @freeze_time(NOW)

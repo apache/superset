@@ -291,7 +291,11 @@ def _check_chart(
     result["charts"].append(
         {
             **_chart_entry(chart),
-            "range": chart_range_label(chart, (since, until)),
+            "range": chart_range_label(
+                chart,
+                (since, until),
+                chart.resolved_datasource,
+            ),
             "time_offset": offset,
             **_failure_fields(failure),
         }
@@ -633,7 +637,8 @@ def dashboard_save_check(
     The charts of ``dashboard`` (or only ``charts``, when given) and its Time
     Range filter defaults that the ``proposed`` dashboard policy would refuse,
     with the stored global and dataset ``levels``, judged as the query check
-    judges them at ``now``.
+    judges them at ``now``, or on the clock of a chart's dataset when it has a
+    timezone.
 
     A chart in scope of a time range filter with a default isn't listed for the
     range that default gives it: the filter's own line covers it. A chart whose
@@ -717,7 +722,8 @@ def dataset_save_check(
     """
     The charts on ``dataset`` the user may list that the ``proposed`` dataset
     policy would refuse, with the stored global level, judged as the query check
-    judges them at ``now`` outside any dashboard. Only the first
+    judges them at ``now``, or on the dataset's clock when it has a timezone,
+    outside any dashboard. Only the first
     ``DATASET_SAVE_CHECK_MAX_CHARTS`` charts are checked; ``truncated`` says the dataset
     has more. A dataset with no temporal column has nothing to check.
     """

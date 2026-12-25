@@ -19,7 +19,8 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from functools import partial
-from typing import Any, cast, TYPE_CHECKING
+from typing import Any, cast
+from zoneinfo import ZoneInfo
 
 from flask import current_app
 from flask_babel import gettext as _
@@ -39,11 +40,9 @@ from superset.utils.date_parser import (
     get_past_or_future,
     get_since_until,
     is_parseable_human_timedelta,
+    reference_now,
 )
-from superset.utils.temporal_semantics import TemporalSemantics
-
-if TYPE_CHECKING:
-    from zoneinfo import ZoneInfo
+from superset.utils.temporal_semantics import parse_zone, TemporalSemantics
 
 
 def get_zone_from_datasource(datasource: object | None) -> ZoneInfo | None:
@@ -52,9 +51,9 @@ def get_zone_from_datasource(datasource: object | None) -> ZoneInfo | None:
 
     Reads ``datasource.temporal_semantics`` -- the single resolved answer -- and
     never re-derives the zone, the deployment default or the feature flag. It is
-    ``None`` (the server clock, exactly as before) when the datasource is
-    absent, has no ``temporal_semantics`` (a semantic view, a SQL Lab query), or
-    the feature flag is off.
+    ``None`` when the datasource is absent, has no ``temporal_semantics`` (a
+    semantic view, a SQL Lab query), or the feature flag is off. Its
+    ``get_dataset_now`` is the clock then.
     """
     semantics = getattr(datasource, "temporal_semantics", None)
     return semantics.zone if isinstance(semantics, TemporalSemantics) else None
@@ -80,6 +79,29 @@ def get_time_range_normalizer(
             time_column = filter_column
     time_col = next((col for col in columns if col.column_name == time_column), None)
     return partial(normalize, time_col=time_col)
+
+
+def get_dataset_now(datasource: Any) -> datetime | None:
+    """
+    The current wall-clock time in the dataset's timezone, or ``None`` to use
+    the server clock when the dataset has no timezone or it does not resolve.
+
+    Time filters read naive bounds as wall time in the dataset timezone, so
+    "today" and "now" have to be read on that same clock.
+
+    Arithmetic on the result happens on naive wall time, which is exact for days
+    and longer but not for a sub-day range such as "Last hour" across a DST
+    change: the repeated hour loses its ``fold`` and the skipped hour does not
+    exist.
+    """
+    zone = get_dataset_zone(datasource)
+    return datetime.now(zone).replace(tzinfo=None) if zone is not None else None
+
+
+def get_dataset_zone(datasource: Any) -> ZoneInfo | None:
+    """The dataset's timezone, or ``None`` when it has none or it does not resolve."""
+    get_timezone = getattr(datasource, "get_dataset_timezone", None)
+    return parse_zone(get_timezone() if callable(get_timezone) else None)
 
 
 def get_time_range_from_filters(
@@ -127,31 +149,30 @@ def get_since_until_from_time_range(
     """
     Evaluate ``time_range`` to concrete bounds.
 
-    :param datasource: when given, the zone is read from its
-        ``temporal_semantics`` so "today"/"now" are evaluated in the dataset's
-        zone. Ignored when ``zone`` is passed.
+    :param datasource: when given, "today" and "now" are read on its clock: in the
+        zone of its ``temporal_semantics``, else at its ``get_dataset_now``
     :param zone: an already-resolved zone; wins over ``datasource``.
 
-    With neither a zone nor a datasource with a zone in effect, the result is
-    exactly what it was before these parameters existed.
+    With neither a zone nor a datasource that has one, the server's clock is used.
     """
     if zone is None:
         zone = get_zone_from_datasource(datasource)
-    return get_since_until(
-        relative_start=(extras or {}).get(
-            "relative_start", current_app.config["DEFAULT_RELATIVE_START_TIME"]
-        ),
-        relative_end=(extras or {}).get(
-            "relative_end", current_app.config["DEFAULT_RELATIVE_END_TIME"]
-        ),
-        time_range=time_range,
-        time_shift=time_shift,
-        instant_time_comparison_range=(extras or {}).get(
-            "instant_time_comparison_range"
-        ),
-        zone=zone,
-        time_range_normalizer=time_range_normalizer,
-    )
+    with reference_now(get_dataset_now(datasource)):
+        return get_since_until(
+            relative_start=(extras or {}).get(
+                "relative_start", current_app.config["DEFAULT_RELATIVE_START_TIME"]
+            ),
+            relative_end=(extras or {}).get(
+                "relative_end", current_app.config["DEFAULT_RELATIVE_END_TIME"]
+            ),
+            time_range=time_range,
+            time_shift=time_shift,
+            instant_time_comparison_range=(extras or {}).get(
+                "instant_time_comparison_range"
+            ),
+            zone=zone,
+            time_range_normalizer=time_range_normalizer,
+        )
 
 
 def is_valid_date(date_string: str) -> bool:
