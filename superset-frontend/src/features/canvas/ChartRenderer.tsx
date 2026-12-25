@@ -146,16 +146,16 @@ export function chartFormData(
       : {};
   const labelColors = colors?.labelColors ?? {};
   const timeColumn = timeColumnOf(chart.params);
+  const onTimeColumn = (clause: QueryObjectFilterClause) =>
+    clause.op === 'TEMPORAL_RANGE' && clause.col === timeColumn;
   const ownRange = filters
-    .filter(({ op, col }) => op === 'TEMPORAL_RANGE' && col === timeColumn)
-    .map(({ val }) => val)
+    .filter(onTimeColumn)
+    .map(clause => ('val' in clause ? clause.val : undefined))
     .pop();
   const queryFilters =
     ownRange === undefined
       ? filters
-      : filters.filter(
-          ({ op, col }) => !(op === 'TEMPORAL_RANGE' && col === timeColumn),
-        );
+      : filters.filter(clause => !onTimeColumn(clause));
   const range = typeof ownRange === 'string' ? ownRange : timeRange;
   return {
     ...saved,
