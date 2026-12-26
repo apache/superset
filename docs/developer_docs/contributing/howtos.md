@@ -374,13 +374,18 @@ Check its limits before you use it:
 
 Do not put a `t()` or `tn()` call inside the arguments of another one. The
 extraction reads only the outer call, so the inner string never reaches
-`messages.pot` and cannot be translated. Assign the inner string first:
+`messages.pot` and cannot be translated.
+
+❌ **Wrong:** the extraction misses `DB engine`.
 
 ```tsx
-// The extraction misses 'DB engine'
 t('%s Error', name || t('DB engine'));
+```
 
-// The extraction finds both strings
+✅ **Right:** assign the inner string first, so the extraction finds both
+strings.
+
+```tsx
 const engineName = name || t('DB engine');
 t('%s Error', engineName);
 ```
