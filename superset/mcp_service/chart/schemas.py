@@ -1117,6 +1117,8 @@ class CurrencyFormat(UnknownFieldCheckMixin):
             "Currency code or symbol established by user instructions "
             "or verified source metadata. Do not infer currency from "
             "CPC, sales, revenue or other metric names. "
+            "'AUTO' uses the currency found in the data; it needs the dataset's "
+            "currency_code_column. "
             "Omit currency_format when unknown."
         ),
         max_length=20,

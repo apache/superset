@@ -96,6 +96,7 @@ def create_mock_dataset(
     dataset.database.database_name = database_name
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -257,6 +258,7 @@ async def test_list_datasets_basic(mock_list, mcp_server):
     dataset.database.database_name = "examples"
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -412,6 +414,7 @@ async def test_list_datasets_custom_uuid_columns(mock_list, mcp_server):
     dataset.database.database_name = "test_db"
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -494,6 +497,7 @@ async def test_list_datasets_with_filters(mock_list, mcp_server):
     dataset.database.database_name = "examples"
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -599,6 +603,7 @@ async def test_list_datasets_with_string_filters(mock_list, mcp_server):
     dataset.database.database_name = "examples"
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -681,6 +686,7 @@ async def test_list_datasets_with_search(mock_list, mcp_server):
     dataset.url = None
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -776,6 +782,7 @@ async def test_list_datasets_simple_with_search(mock_list, mcp_server):
     dataset.url = None
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -869,6 +876,7 @@ async def test_list_datasets_simple_basic(mock_list, mcp_server):
     dataset.database.database_name = "examples"
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -968,6 +976,7 @@ async def test_list_datasets_simple_with_filters(mock_list, mcp_server):
     dataset.database.database_name = "examples"
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -1086,6 +1095,7 @@ async def test_get_dataset_info_success(mock_info, mock_base_url, mcp_server):
     dataset.database.database_name = "examples"
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -1225,6 +1235,7 @@ async def test_get_dataset_info_includes_columns_and_metrics(mock_info, mcp_serv
     dataset.url = "/explore/?datasource_type=table&datasource_id=10"
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -1336,6 +1347,7 @@ async def test_list_datasets_includes_columns_and_metrics(mock_list, mcp_server)
     dataset.url = "/explore/?datasource_type=table&datasource_id=11"
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -1417,6 +1429,7 @@ async def test_get_dataset_info_by_uuid(mock_find_object, mcp_server):
     dataset.database.database_name = "examples"
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -2095,6 +2108,51 @@ async def test_create_virtual_dataset_success(mcp_server: object) -> None:
     assert "datasource_type=table" in data["url"]
     assert "datasource_id=21" in data["url"]
     assert data["error"] is None
+
+
+@pytest.mark.asyncio
+async def test_create_virtual_dataset_currency_calculated_column(
+    mcp_server: object,
+) -> None:
+    """A calculated column from the same request can hold the currency."""
+    dataset = _make_mock_virtual_dataset(
+        id=22, table_name="Payments", column_names=["amount"]
+    )
+    command = MagicMock()
+    command.run.return_value = dataset
+
+    with (
+        patch(
+            "superset.commands.dataset.create.CreateDatasetCommand",
+            return_value=command,
+        ),
+        patch(
+            "superset.commands.dataset.update.UpdateDatasetCommand",
+            return_value=command,
+        ) as update_cls,
+        patch(
+            "superset.mcp_service.utils.url_utils.get_superset_base_url",
+            return_value="http://localhost:8088",
+        ),
+    ):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "create_virtual_dataset",
+                {
+                    "request": {
+                        "database_id": 1,
+                        "sql": "SELECT amount FROM payments",
+                        "dataset_name": "Payments",
+                        "currency_code_column": "currency",
+                        "calculated_columns": [
+                            {"column_name": "currency", "expression": "'USD'"}
+                        ],
+                    }
+                },
+            )
+
+    assert json.loads(result.content[0].text)["warnings"] == []
+    assert update_cls.call_args.args[1]["currency_code_column"] == "currency"
 
 
 @pytest.mark.asyncio
