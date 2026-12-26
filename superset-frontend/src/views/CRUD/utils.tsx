@@ -228,7 +228,7 @@ export const getUserEditableObjects = (
   }).then(res => res.json?.result);
 
 export const getFilteredChartsandDashboards = (
-  addDangerToast: (arg1: string, arg2: any) => any,
+  addDangerToast: (message: string) => void,
   filters: Filter[],
   dashboardSelectColumns?: string[],
   chartSelectColumns?: string[],
@@ -248,11 +248,12 @@ export const getFilteredChartsandDashboards = (
     .then(([chartRes, dashboardRes]) => ({
       other: [...chartRes.json.result, ...dashboardRes.json.result],
     }))
-    .catch(errMsg => {
-      addDangerToast(
-        t('There was an error fetching the filtered charts and dashboards:'),
-        errMsg,
+    .catch(async response => {
+      const { error } = await getClientErrorObject(response);
+      const message = t(
+        'There was an error fetching the filtered charts and dashboards:',
       );
+      addDangerToast(`${message} ${error}`);
       return { other: [] };
     });
 };
@@ -260,7 +261,7 @@ export const getFilteredChartsandDashboards = (
 export const getRecentActivityObjs = (
   userId: string | number,
   recent: string,
-  addDangerToast: (arg1: string, arg2: any) => any,
+  addDangerToast: (message: string) => void,
   filters: Filter[],
 ) =>
   SupersetClient.get({ endpoint: recent }).then(recentsRes => {

@@ -22,7 +22,7 @@ Pydantic schemas for tag-related responses
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any, Dict, List, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -58,7 +58,7 @@ class TagFilter(ColumnOperator):
         description="Operator to use. Common operators: 'eq' (equals), "
         "'ct' (contains), 'sw' (starts with), 'ew' (ends with).",
     )
-    value: str | int | float | bool | List[str | int | float | bool] = Field(
+    value: str | int | float | bool | list[str | int | float | bool] = Field(
         ..., description="Value to filter by (type depends on col and opr)"
     )
 
@@ -83,9 +83,9 @@ class TagInfo(BaseTagInfo):
     )
 
     @model_serializer(mode="wrap")
-    def _filter_fields_by_context(self, serializer: Any, info: Any) -> Dict[str, Any]:
+    def _filter_fields_by_context(self, serializer: Any, info: Any) -> dict[str, Any]:
         """Filter serialized fields to those requested via select_columns context."""
-        data: Dict[str, Any] = serializer(self)
+        data: dict[str, Any] = serializer(self)
         if info.context and isinstance(info.context, dict):
             select_columns = info.context.get("select_columns")
             if select_columns:
@@ -95,7 +95,7 @@ class TagInfo(BaseTagInfo):
 
 
 class TagList(PaginatedResponse[TagFilter]):
-    tags: List[TagInfo]
+    tags: list[TagInfo]
 
 
 class ListTagsRequest(PaginatedListRequest[TagFilter]):

@@ -26,8 +26,9 @@ Reusable across caching middleware, OAuth providers, EventStore, etc.
 
 import logging
 import ssl
+from collections.abc import Callable
 from importlib import import_module
-from typing import Any, Callable, Dict
+from typing import Any
 from urllib.parse import urlparse
 
 from redis.asyncio import Redis
@@ -42,7 +43,7 @@ DEFAULT_REDIS_SOCKET_CONNECT_TIMEOUT = 5.0
 _VALID_SSL_CERT_REQS = frozenset({"required", "optional", "none"})
 
 
-def _ssl_kwargs(store_config: Dict[str, Any]) -> dict[str, Any]:
+def _ssl_kwargs(store_config: dict[str, Any]) -> dict[str, Any]:
     """
     Build the TLS keyword arguments for a rediss:// connection.
 
@@ -137,7 +138,7 @@ def get_mcp_store(
 
 
 def _create_redis_store(
-    store_config: Dict[str, Any],
+    store_config: dict[str, Any],
     prefix: str | Callable[[], str] | None = None,
     wrap: bool = True,
 ) -> Any | None:

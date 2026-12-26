@@ -16,9 +16,10 @@
 # under the License.
 import logging
 import sys
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Optional
 from zipfile import is_zipfile, ZipFile
 
 import click
@@ -446,14 +447,33 @@ def import_datasources(
     default=False,
     help="Print JSON to stdout",
 )
+@click.option(
+    "--strict",
+    is_flag=True,
+    default=False,
+    help="Exit with an error, writing nothing, if part of a dashboard is left out",
+)
 def legacy_export_dashboards(
-    dashboard_file: Optional[str], print_stdout: bool = False
+    dashboard_file: Optional[str], print_stdout: bool = False, strict: bool = False
 ) -> None:
     """Export dashboards to JSON"""
     # pylint: disable=import-outside-toplevel
     from superset.utils import dashboard_import_export
 
-    data = dashboard_import_export.export_dashboards()
+    skipped: list[str] = []
+    data = dashboard_import_export.export_dashboards(skipped)
+    if skipped:
+        # stderr, as stdout may carry the export itself
+        parts = "1 part was" if len(skipped) == 1 else f"{len(skipped)} parts were"
+        click.secho(
+            f"The export is incomplete: {parts} left out",
+            fg="red" if strict else "yellow",
+            err=True,
+        )
+        for line in skipped:
+            click.echo(f"  {line}", err=True)
+        if strict:
+            sys.exit(1)
     if print_stdout or not dashboard_file:
         print(data)
     if dashboard_file:

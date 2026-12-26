@@ -116,8 +116,8 @@ def as_caller() -> Iterator[Callable[[frozenset[tuple[str, str]]], None]]:
                 "superset.security_manager",
             ):
                 manager = stack.enter_context(patch(target))
-                manager.can_access = (
-                    lambda permission, view: (
+                manager.can_access = lambda permission, view: (
+                    (
                         permission,
                         view,
                     )

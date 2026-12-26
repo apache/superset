@@ -86,10 +86,12 @@ def geohash_encode(
         encode_df = df[[latitude, longitude]]
         encode_df.columns = ["latitude", "longitude"]
         encode_df["geohash"] = encode_df.apply(
-            lambda row: None
-            if _is_missing(row["latitude"]) or _is_missing(row["longitude"])
-            else geohash_lib.encode(
-                latitude=row["latitude"], longitude=row["longitude"]
+            lambda row: (
+                None
+                if _is_missing(row["latitude"]) or _is_missing(row["longitude"])
+                else geohash_lib.encode(
+                    latitude=row["latitude"], longitude=row["longitude"]
+                )
             ),
             axis=1,
         )

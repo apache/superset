@@ -249,8 +249,8 @@ async def test_widget_discovery_requires_canvas_read(app, name, resource) -> Non
     tool = await mcp.get_tool(name)
     assert tool is not None
     security_manager = Mock()
-    security_manager.can_access.side_effect = (
-        lambda permission, view: permission == "can_read" and view == resource
+    security_manager.can_access.side_effect = lambda permission, view: (
+        permission == "can_read" and view == resource
     )
     with (
         app.test_request_context(),

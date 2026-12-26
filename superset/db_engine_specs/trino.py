@@ -22,9 +22,9 @@ import math
 import re
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from decimal import Decimal
-from typing import Any, Callable, TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 
 import requests
 from flask import copy_current_request_context, current_app as app, Flask, g
@@ -925,8 +925,16 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
 
         return _CustomMapping()
 
+    # ROW levels expanded below a top-level column. Anything deeper is returned
+    # as its unexpanded ROW column, which bounds both the recursion and the
+    # number of columns listed. A type too deep for the dialect to parse never
+    # gets this far; `get_columns` handles that.
+    _MAX_ROW_EXPANSION_DEPTH = 100
+
     @classmethod
-    def _expand_columns(cls, col: ResultSetColumnType) -> list[ResultSetColumnType]:
+    def _expand_columns(
+        cls, col: ResultSetColumnType, depth: int = 0
+    ) -> list[ResultSetColumnType]:
         """
         Expand the given column out to one or more columns by analysing their types,
         descending into ROWS and expanding out their inner fields recursively.
@@ -944,6 +952,9 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
         alias), so that a physical `TableColumn` created from this metadata selects
         the column correctly instead of quoting the whole dotted name as a single
         (invalid) identifier.
+
+        Expansion stops after ``_MAX_ROW_EXPANSION_DEPTH`` levels: the column at
+        that level is kept, unexpanded, and its inner fields are not listed.
         """
         # pylint: disable=import-outside-toplevel
         from trino.sqlalchemy import datatype
@@ -951,7 +962,10 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
         cols = [col]
         col_type = col.get("type")
 
-        if not isinstance(col_type, datatype.ROW):
+        if (
+            not isinstance(col_type, datatype.ROW)
+            or depth >= cls._MAX_ROW_EXPANSION_DEPTH
+        ):
             return cols
 
         for inner_name, inner_type in col_type.attr_types:
@@ -969,7 +983,7 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
                 expression=query_name,
                 query_as=f'{query_name} AS "{name}"',
             )
-            cols.extend(cls._expand_columns(inner_col))
+            cols.extend(cls._expand_columns(inner_col, depth + 1))
 
         return cols
 
@@ -995,6 +1009,16 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
         except NoSuchTableError:
             # `SHOW COLUMNS FROM ...`
             base_cols = super().get_columns(inspector, table, options)
+        except RecursionError:
+            # The dialect parses each type recursively, so one deeply nested type
+            # fails the whole table. List the columns with `SHOW COLUMNS` instead,
+            # keeping ROWs opaque even when `PRESTO_EXPAND_DATA` is on.
+            logger.warning(
+                "A column type in %s is nested too deeply to parse; "
+                "listing its columns without expanding ROWs",
+                table,
+            )
+            base_cols = cls._get_columns_from_show(inspector, table, expand=False)
 
         if not (options or {}).get("expand_rows"):
             return base_cols

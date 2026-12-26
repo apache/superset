@@ -87,6 +87,7 @@ with _temp_app.app_context():
 
 app = _temp_app
 
+
 def get_flask_app() -> Flask:
     """Get the Flask app instance."""
     return app
@@ -324,9 +325,9 @@ The MCP service uses SQLAlchemy's connection pooling with configuration inherite
 
 ```python
 # superset_config.py
-SQLALCHEMY_POOL_SIZE = 5        # Max connections per worker
-SQLALCHEMY_POOL_TIMEOUT = 30    # Seconds to wait for connection
-SQLALCHEMY_MAX_OVERFLOW = 10    # Extra connections beyond pool_size
+SQLALCHEMY_POOL_SIZE = 5  # Max connections per worker
+SQLALCHEMY_POOL_TIMEOUT = 30  # Seconds to wait for connection
+SQLALCHEMY_MAX_OVERFLOW = 10  # Extra connections beyond pool_size
 SQLALCHEMY_POOL_RECYCLE = 3600  # Recycle connections after 1 hour
 ```
 
@@ -487,9 +488,7 @@ The MCP service provides a health check tool:
 @mcp.tool
 def health_check() -> HealthCheckResponse:
     return HealthCheckResponse(
-        status="healthy",
-        timestamp=datetime.now(timezone.utc),
-        database_connection="ok"
+        status="healthy", timestamp=datetime.now(timezone.utc), database_connection="ok"
     )
 ```
 

@@ -18,9 +18,10 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from re import Pattern
-from typing import Any, Callable, cast, Literal, TYPE_CHECKING, TypedDict
+from typing import Any, cast, Literal, TYPE_CHECKING, TypedDict
 
 import sqlalchemy as sa
 from apispec import APISpec

@@ -26,8 +26,8 @@ import inspect
 import logging
 import os
 import re
-from collections.abc import Sequence
-from typing import Annotated, Any, Callable
+from collections.abc import Callable, Sequence
+from typing import Annotated, Any
 
 import uvicorn
 from fastmcp.exceptions import ToolError
