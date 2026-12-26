@@ -18,8 +18,9 @@ from __future__ import annotations
 
 import logging
 from collections import Counter, deque
+from dataclasses import dataclass
 from functools import partial
-from typing import Any, cast, Optional
+from typing import Any, Optional
 from uuid import UUID
 
 from flask_appbuilder.models.sqla import Model
@@ -130,6 +131,22 @@ def _template_params_differ(requested: str | None, stored: str | None) -> bool:
     return not template_params_equivalent(requested, stored)
 
 
+@dataclass
+class _DatasetUpdate:
+    """
+    Loaded dataset and the payload a validation helper normalizes.
+
+    Helpers take this object. They do not read or write the command's
+    ``_model`` or ``_properties``. ``location_changed`` is the source move
+    detected from the request as sent, before catalog normalization writes
+    derived values into the payload.
+    """
+
+    model: SqlaTable
+    properties: dict[str, Any]
+    location_changed: bool | None = None
+
+
 class UpdateDatasetCommand(UpdateMixin, BaseCommand):
     def __init__(
         self,
@@ -147,10 +164,6 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         self.override_columns = override_columns
         self._delete_metric_ids = delete_metric_ids
         self._preserve_existing_metrics = preserve_existing_metrics
-        # Whether the request moves the dataset to another database, catalog or
-        # schema. Set by `_validate_dataset_source` from the request as sent,
-        # before catalog normalization writes derived values into it.
-        self._location_changed: bool | None = None
         self._preserve_existing_columns = preserve_existing_columns
         self._properties["override_columns"] = override_columns
 
@@ -165,43 +178,59 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         )
     )
     def run(self) -> Model:
-        self.validate()
-        assert self._model
+        model, properties = self._validated_model_and_properties()
         return DatasetDAO.update(
-            self._model,
-            attributes=self._properties,
+            model,
+            attributes=properties,
             preserve_existing_metrics=self._preserve_existing_metrics,
             delete_metric_ids=self._delete_metric_ids,
         )
 
     def validate(self) -> None:
-        exceptions: list[ValidationError] = []
+        self._validated_model_and_properties()
 
-        # Validate/populate model exists
-        self._model = DatasetDAO.find_by_id(self._model_id)
-        if not self._model:
+    def _validated_model_and_properties(self) -> tuple[SqlaTable, dict[str, Any]]:
+        """
+        Load the dataset and normalize a copy of the submitted payload.
+
+        The loaded model and the copy travel together as ``_DatasetUpdate``.
+        Helpers read and write that object, so the attributes set in
+        ``__init__`` stay as the caller left them.
+        """
+        model = DatasetDAO.find_by_id(self._model_id)
+        if not model:
             raise DatasetNotFoundError()
+        update = _DatasetUpdate(
+            model=model,
+            properties=dict(self._properties),
+        )
+        self._validate_update(update)
+        return update.model, update.properties
+
+    def _validate_update(self, update: _DatasetUpdate) -> None:
+        exceptions: list[ValidationError] = []
+        model = update.model
 
         # Check permission to update the dataset
         try:
-            security_manager.raise_for_editorship(self._model)
+            security_manager.raise_for_editorship(model)
         except SupersetSecurityException as ex:
             raise DatasetForbiddenError() from ex
 
-        raise_if_managed_externally(self._model, DatasetForbiddenError)
+        raise_if_managed_externally(model, DatasetForbiddenError)
 
-        if self._preserve_existing_columns and "columns" in self._properties:
-            self._properties["columns"] = self._with_existing_columns(
-                self._properties["columns"]
+        if self._preserve_existing_columns and "columns" in update.properties:
+            update.properties["columns"] = self._with_existing_columns(
+                update, update.properties["columns"]
             )
 
         # Validate/Populate editors
-        compute_subjects(self._model, self._properties, exceptions)
+        compute_subjects(model, update.properties, exceptions)
 
-        self._validate_dataset_source(exceptions)
-        self._validate_semantics(exceptions)
-        self._validate_date_formats(exceptions)
-        self._validate_default_time_filter(exceptions)
+        self._validate_dataset_source(update, exceptions)
+        self._validate_semantics(update, exceptions)
+        self._validate_date_formats(update, exceptions)
+        self._validate_default_time_filter(update, exceptions)
         if (
             self._delete_metric_ids is not None
             and not DatasetDAO.validate_metrics_exist(
@@ -209,14 +238,14 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             )
         ):
             exceptions.append(DatasetMetricsNotFoundValidationError())
-        self._validate_time_range_limits(exceptions)
+        self._validate_time_range_limits(update, exceptions)
 
         if exceptions:
             raise DatasetInvalidError(exceptions=exceptions)
 
-        self._mark_cleared_main_dttm_col()
+        self._mark_cleared_main_dttm_col(update)
 
-    def _mark_cleared_main_dttm_col(self) -> None:
+    def _mark_cleared_main_dttm_col(self, update: _DatasetUpdate) -> None:
         """
         Record an explicit clear of the default datetime column in ``extra``.
 
@@ -234,23 +263,25 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         while the column is still empty has no effect, since the next save
         that carries ``extra`` writes it back.
         """
-        assert self._model
-        if "main_dttm_col" not in self._properties and "extra" not in self._properties:
+        if (
+            "main_dttm_col" not in update.properties
+            and "extra" not in update.properties
+        ):
             return
-        stored_extra = self._model.extra_dict
+        stored_extra = update.model.extra_dict
         if not isinstance(stored_extra, dict):
             stored_extra = {}
         # A request without main_dttm_col keeps the stored one.
-        cleared = not self._properties.get("main_dttm_col", self._model.main_dttm_col)
-        if cleared and not self._model.main_dttm_col:
+        cleared = not update.properties.get("main_dttm_col", update.model.main_dttm_col)
+        if cleared and not update.model.main_dttm_col:
             # Already cleared (or never set): only carry an existing marker
             # into an `extra` the request replaces.
-            if "extra" not in self._properties or not stored_extra.get(
+            if "extra" not in update.properties or not stored_extra.get(
                 MAIN_DTTM_COL_CLEARED_KEY
             ):
                 return
 
-        extra = self._extra_to_store(stored_extra)
+        extra = self._extra_to_store(update, stored_extra)
         if not isinstance(extra, dict):
             if cleared:
                 logger.warning(
@@ -265,28 +296,31 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             extra[MAIN_DTTM_COL_CLEARED_KEY] = True
         elif extra.pop(MAIN_DTTM_COL_CLEARED_KEY, None) is None:
             return
-        self._properties["extra"] = json.dumps(extra)
+        update.properties["extra"] = json.dumps(extra)
 
-    def _extra_to_store(self, stored_extra: dict[str, Any]) -> Any:
+    def _extra_to_store(
+        self, update: _DatasetUpdate, stored_extra: dict[str, Any]
+    ) -> Any:
         """
         The ``extra`` the dataset has after this request: the parsed one it sends
         (None if that isn't valid JSON), or a copy of the stored one.
         """
-        if "extra" not in self._properties:
+        if "extra" not in update.properties:
             return dict(stored_extra)
         try:
-            return json.loads(self._properties["extra"] or "{}")
+            return json.loads(update.properties["extra"] or "{}")
         except (TypeError, json.JSONDecodeError):
             return None
 
-    def _validate_time_range_limits(self, exceptions: list[ValidationError]) -> None:
-        if "extra" not in self._properties:
+    def _validate_time_range_limits(
+        self, update: _DatasetUpdate, exceptions: list[ValidationError]
+    ) -> None:
+        if "extra" not in update.properties:
             return
-        assert self._model
         prefix = f"extra.{TIME_RANGE_LIMITS_KEY}"
-        stored = stored_limits(self._model.extra)
+        stored = stored_limits(update.model.extra)
         shape, errors, _policy = policy_errors(
-            lambda: validate_extra_time_range_limits(self._properties["extra"]),
+            lambda: validate_extra_time_range_limits(update.properties["extra"]),
             stored,
             "dataset",
             prefix,
@@ -295,7 +329,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             exceptions.append(ValidationError(shape or errors))
 
     def _with_existing_columns(
-        self, columns: list[dict[str, Any]]
+        self, update: _DatasetUpdate, columns: list[dict[str, Any]]
     ) -> list[dict[str, Any]]:
         """
         Complete an additive ``columns`` payload with the stored columns it omits.
@@ -311,7 +345,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         Payload entries that carry an ``id`` but no ``column_name`` take the
         stored name, since validation keys on it.
         """
-        model = cast(SqlaTable, self._model)
+        model = update.model
         names_by_id = {column.id: column.column_name for column in model.columns}
         completed: list[dict[str, Any]] = []
         for column in columns:
@@ -333,21 +367,23 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             completed.append(stub)
         return completed
 
-    def _validate_dataset_source(self, exceptions: list[ValidationError]) -> None:
-        # we know we have a valid model
-        self._model = cast(SqlaTable, self._model)
-        database_id = self._properties.pop("database_id", None)
-        new_db_connection = self._get_new_database_connection(database_id, exceptions)
-        db = new_db_connection or self._model.database
+    def _validate_dataset_source(
+        self, update: _DatasetUpdate, exceptions: list[ValidationError]
+    ) -> None:
+        database_id = update.properties.pop("database_id", None)
+        new_db_connection = self._get_new_database_connection(
+            update, database_id, exceptions
+        )
+        db = new_db_connection or update.model.database
         database_changed = new_db_connection is not None
         # Fold before deriving from the SQL: derivation keeps a case-only match
         # of the submitted catalog, so an unfolded spelling would be kept and
         # then refused as non-default, skipping the derived schema.
-        if self._properties.get("catalog"):
-            self._properties["catalog"] = db.normalize_catalog(
-                self._properties["catalog"]
+        if update.properties.get("catalog"):
+            update.properties["catalog"] = db.normalize_catalog(
+                update.properties["catalog"]
             )
-        self._derive_location_from_sql(db, database_changed)
+        self._derive_location_from_sql(update, db, database_changed)
 
         # Detect a caller-supplied change to the source binding, inspected
         # before the catalog normalization below injects derived values. The
@@ -356,21 +392,23 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         # dataset reads (for a virtual one it is a label). An empty catalog or
         # schema means "none", as in ``/datasource/save/``: the editor can send
         # ``None`` back for a stored ``""``, which is not a move.
-        location_changed = self._location_changed = self._moves_location(
-            database_changed
+        location_changed = update.location_changed = self._moves_location(
+            update, database_changed
         )
         source_changed = location_changed or (
-            "table_name" in self._properties
-            and self._properties["table_name"] != self._model.table_name
+            "table_name" in update.properties
+            and update.properties["table_name"] != update.model.table_name
         )
 
-        catalog, schema, table = self._resolve_catalog_schema_table(db, exceptions)
+        catalog, schema, table = self._resolve_catalog_schema_table(
+            update, db, exceptions
+        )
 
         # Repointing to a different database connection requires access to
         # that connection, independent of the caller's editorship of this
         # dataset -- only persist the change once that's confirmed.
         if new_db_connection:
-            self._apply_database_repoint(new_db_connection, table, exceptions)
+            self._apply_database_repoint(update, new_db_connection, table, exceptions)
 
         # Validate uniqueness
         if not DatasetDAO.validate_update_uniqueness(
@@ -392,17 +430,21 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         # Skip it when the database connection itself changed: that case is
         # already covered by the repoint check above, against the same
         # (db, table) pair.
-        sql = self._properties.get("sql", self._model.sql)
+        sql = update.properties.get("sql", update.model.sql)
         if (
             not new_db_connection
             and not sql
-            and (source_changed or ("sql" in self._properties and self._model.sql))
+            and (source_changed or ("sql" in update.properties and update.model.sql))
         ):
             self._validate_table_access(db, table, exceptions)
 
-        self._validate_sql_access(db, catalog, schema, location_changed, exceptions)
+        self._validate_sql_access(
+            update, db, catalog, schema, location_changed, exceptions
+        )
 
-    def _derive_location_from_sql(self, db: Database, database_changed: bool) -> None:
+    def _derive_location_from_sql(
+        self, update: _DatasetUpdate, db: Database, database_changed: bool
+    ) -> None:
         """
         Reconcile a virtual dataset's catalog and schema with its SQL.
 
@@ -415,23 +457,25 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         Runs before the move detection, so a derived schema that differs from
         the stored one counts as a move.
         """
-        model = cast(SqlaTable, self._model)
-        sql = self._properties.get("sql", model.sql)
+        model = update.model
+        sql = update.properties.get("sql", model.sql)
         if not sql:
             return  # physical dataset
 
-        sql_changed = "sql" in self._properties and self._properties["sql"] != model.sql
-        schema_changed = "schema" in self._properties and (
-            (self._properties["schema"] or None) != (model.schema or None)
+        sql_changed = (
+            "sql" in update.properties and update.properties["sql"] != model.sql
+        )
+        schema_changed = "schema" in update.properties and (
+            (update.properties["schema"] or None) != (model.schema or None)
         )
         # A repoint can carry a stored schema the SQL doesn't read from.
-        catalog_changed = "catalog" in self._properties and (
-            (self._properties["catalog"] or None) != (model.catalog or None)
+        catalog_changed = "catalog" in update.properties and (
+            (update.properties["catalog"] or None) != (model.catalog or None)
         )
         # A params-only edit can repoint a templated table reference.
-        params_changed = "template_params" in self._properties and (
+        params_changed = "template_params" in update.properties and (
             _template_params_differ(
-                self._properties["template_params"], model.template_params
+                update.properties["template_params"], model.template_params
             )
         )
         if not (
@@ -445,7 +489,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
 
         try:
             template_params = parse_template_params(
-                self._properties.get("template_params", model.template_params)
+                update.properties.get("template_params", model.template_params)
             )
         except ValueError:
             return  # reported by the access check, which fails closed on it
@@ -459,12 +503,12 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         # so an edit doesn't rebind the dataset and its permissions.
         derived_catalog = _keep_case_only_match(
             derived_catalog,
-            self._properties.get("catalog"),
+            update.properties.get("catalog"),
             db.get_default_catalog(),
             model.catalog,
         )
         derived_schema = _keep_case_only_match(
-            derived_schema, self._properties.get("schema"), model.schema
+            derived_schema, update.properties.get("schema"), model.schema
         )
         if (
             derived_catalog is not None
@@ -478,49 +522,48 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
                 "non-default catalog on a single-catalog connection"
             )
             return
-        self._properties["schema"] = derived_schema
+        update.properties["schema"] = derived_schema
         if derived_catalog is not None and not (
             # A legacy row stored without a catalog already lives in the
             # connection's default one; writing it in would read as a move.
             not model.catalog
-            and not self._properties.get("catalog")
+            and not update.properties.get("catalog")
             and db.id == model.database.id
             and derived_catalog == db.get_default_catalog()
         ):
-            self._properties["catalog"] = derived_catalog
+            update.properties["catalog"] = derived_catalog
 
-    def _moves_location(self, database_changed: bool) -> bool:
+    def _moves_location(self, update: _DatasetUpdate, database_changed: bool) -> bool:
         """Whether the request moves the dataset to another database or location."""
-        model = cast(SqlaTable, self._model)
+        model = update.model
         return database_changed or any(
-            field in self._properties
-            and (self._properties[field] or None) != (getattr(model, field) or None)
+            field in update.properties
+            and (update.properties[field] or None) != (getattr(model, field) or None)
             for field in ("catalog", "schema")
         )
 
     def _get_new_database_connection(
-        self, database_id: int | None, exceptions: list[ValidationError]
+        self,
+        update: _DatasetUpdate,
+        database_id: int | None,
+        exceptions: list[ValidationError],
     ) -> Database | None:
-        # we know we have a valid model
-        self._model = cast(SqlaTable, self._model)
-        if database_id and database_id != self._model.database.id:
+        if database_id and database_id != update.model.database.id:
             if new_db_connection := DatasetDAO.get_database_by_id(database_id):
                 return new_db_connection
             exceptions.append(DatabaseNotFoundValidationError())
         return None
 
     def _resolve_catalog_schema_table(
-        self, db: Database, exceptions: list[ValidationError]
+        self, update: _DatasetUpdate, db: Database, exceptions: list[ValidationError]
     ) -> tuple[str | None, str | None, Table]:
-        # we know we have a valid model
-        self._model = cast(SqlaTable, self._model)
-        catalog = self._properties.get("catalog")
+        catalog = update.properties.get("catalog")
         default_catalog = db.get_default_catalog()
 
         # If multi-catalog is disabled, and catalog provided is not
         # the default one, fail
         if (
-            "catalog" in self._properties
+            "catalog" in update.properties
             and db.normalize_catalog(catalog) != default_catalog
             and not db.allow_multi_catalog
         ):
@@ -530,20 +573,20 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         # use the default catalog
         elif not db.allow_multi_catalog:
             # A submitted spelling of the default was folded above.
-            catalog = self._properties["catalog"] = catalog or default_catalog
+            catalog = update.properties["catalog"] = catalog or default_catalog
 
         # Fallback to using the previous value if not provided
-        elif "catalog" not in self._properties:
-            catalog = self._model.catalog
+        elif "catalog" not in update.properties:
+            catalog = update.model.catalog
 
         schema = (
-            self._properties["schema"]
-            if "schema" in self._properties
-            else self._model.schema
+            update.properties["schema"]
+            if "schema" in update.properties
+            else update.model.schema
         )
 
         table = Table(
-            self._properties.get("table_name", self._model.table_name),
+            update.properties.get("table_name", update.model.table_name),
             schema,
             catalog,
         )
@@ -551,6 +594,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
 
     def _apply_database_repoint(
         self,
+        update: _DatasetUpdate,
         new_db_connection: Database,
         table: Table,
         exceptions: list[ValidationError],
@@ -562,7 +606,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         except SupersetSecurityException as ex:
             exceptions.append(DatasetDataAccessIsNotAllowed(ex.error.message))
         else:
-            self._properties["database"] = new_db_connection
+            update.properties["database"] = new_db_connection
 
     def _validate_table_access(
         self, db: Database, table: Table, exceptions: list[ValidationError]
@@ -576,6 +620,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
 
     def _validate_sql_access(  # pylint: disable=too-many-arguments
         self,
+        update: _DatasetUpdate,
         db: Database,
         catalog: str | None,
         schema: str | None,
@@ -591,19 +636,16 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         ``FROM`` and a schema-only edit can repoint ``SELECT * FROM t``. The
         check uses the effective (post-update) values so it matches execution.
         """
-        # we know we have a valid model
-        self._model = cast(SqlaTable, self._model)
-
-        effective_sql = self._properties.get("sql", self._model.sql)
+        effective_sql = update.properties.get("sql", update.model.sql)
         if not effective_sql:
             return  # physical dataset; the table binding is gated elsewhere
 
-        sql_changed = "sql" in self._properties and (
-            self._properties["sql"] != self._model.sql
+        sql_changed = "sql" in update.properties and (
+            update.properties["sql"] != update.model.sql
         )
-        params_changed = "template_params" in self._properties and (
+        params_changed = "template_params" in update.properties and (
             _template_params_differ(
-                self._properties["template_params"], self._model.template_params
+                update.properties["template_params"], update.model.template_params
             )
         )
         if not (sql_changed or params_changed or location_changed):
@@ -611,7 +653,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
 
         try:
             template_params = parse_template_params(
-                self._properties.get("template_params", self._model.template_params)
+                update.properties.get("template_params", update.model.template_params)
             )
         except ValueError:
             # Fail closed: params execution would read differently can't be
@@ -639,47 +681,49 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         except TEMPLATE_RENDER_ERRORS as ex:
             exceptions.append(DatasetSqlRenderValidationError(ex))
 
-    def _validate_semantics(self, exceptions: list[ValidationError]) -> None:
-        # we know we have a valid model
-        self._model = cast(SqlaTable, self._model)
-        if columns := self._properties.get("columns"):
+    def _validate_semantics(
+        self, update: _DatasetUpdate, exceptions: list[ValidationError]
+    ) -> None:
+        if columns := update.properties.get("columns"):
             self._validate_columns(columns, exceptions)
-            self._validate_expressions(columns, "columns", exceptions)
+            self._validate_expressions(update, columns, "columns", exceptions)
 
-        if metrics := self._properties.get("metrics"):
+        if metrics := update.properties.get("metrics"):
             self._validate_metrics(metrics, exceptions)
-            self._validate_expressions(metrics, "metrics", exceptions)
+            self._validate_expressions(update, metrics, "metrics", exceptions)
 
-        if predicate := self._properties.get("fetch_values_predicate"):
-            self._validate_fetch_values_predicate(predicate, exceptions)
+        if predicate := update.properties.get("fetch_values_predicate"):
+            self._validate_fetch_values_predicate(update, predicate, exceptions)
 
-        self._validate_partition_mapping(exceptions)
+        self._validate_partition_mapping(update, exceptions)
 
-        if folders := self._properties.get("folders"):
+        if folders := update.properties.get("folders"):
             valid_uuids: set[UUID] = set()
             if metrics:
                 valid_uuids.update(
                     metric["uuid"] for metric in metrics if "uuid" in metric
                 )
             else:
-                valid_uuids.update(metric.uuid for metric in self._model.metrics)
+                valid_uuids.update(metric.uuid for metric in update.model.metrics)
 
             if columns:
                 valid_uuids.update(
                     column["uuid"] for column in columns if "uuid" in column
                 )
             else:
-                valid_uuids.update(column.uuid for column in self._model.columns)
+                valid_uuids.update(column.uuid for column in update.model.columns)
 
             schema = FolderSchema(many=True)
             try:
                 loaded_folders = schema.load(folders)
                 validate_folders(loaded_folders, valid_uuids)
-                self._properties["folders"] = schema.dump(loaded_folders)
+                update.properties["folders"] = schema.dump(loaded_folders)
             except ValidationError as ex:
                 exceptions.append(ex)
 
-    def _validate_date_formats(self, exceptions: list[ValidationError]) -> None:
+    def _validate_date_formats(
+        self, update: _DatasetUpdate, exceptions: list[ValidationError]
+    ) -> None:
         """
         Check column date formats against the dataset's database.
 
@@ -690,14 +734,14 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         ones, which then move with it and are checked too; a ``columns`` list
         replaces them.
         """
-        model = cast(SqlaTable, self._model)
-        new_database = self._properties.get("database")
-        has_columns = "columns" in self._properties
+        model = update.model
+        new_database = update.properties.get("database")
+        has_columns = "columns" in update.properties
         if not has_columns and new_database is None:
             return
         if name := find_invalid_date_format_column(
             model,
-            self._properties.get("columns") or [],
+            update.properties.get("columns") or [],
             new_database or model.database,
             include_stored=not has_columns,
             match_by_id=not self.override_columns,
@@ -749,6 +793,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
 
     def _validate_expressions(
         self,
+        update: _DatasetUpdate,
         items: list[dict[str, Any]],
         label: str,
         exceptions: list[ValidationError],
@@ -759,17 +804,14 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         expressions cannot smuggle sub-queries, set operations, or
         multi-statement SQL into chart queries.
         """
-        self._model = cast(SqlaTable, self._model)
         # `_validate_dataset_source` runs first and rebinds
-        # `self._properties["database"]` from the request's `database_id`
+        # `update.properties["database"]` from the request's `database_id`
         # to the resolved `Database` model when the user is repointing the
         # dataset; otherwise the key is absent and we fall back to the
         # currently-bound database on the model.
-        database = (
-            self._properties.get("database") or cast(SqlaTable, self._model).database
-        )
-        catalog = self._properties.get("catalog", self._model.catalog)
-        schema = self._properties.get("schema", self._model.schema)
+        database = update.properties.get("database") or update.model.database
+        catalog = update.properties.get("catalog", update.model.catalog)
+        schema = update.properties.get("schema", update.model.schema)
 
         for idx, item in enumerate(items):
             expression = item.get("expression")
@@ -790,7 +832,9 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
                     )
                 )
 
-    def _validate_partition_mapping(self, exceptions: list[ValidationError]) -> None:
+    def _validate_partition_mapping(
+        self, update: _DatasetUpdate, exceptions: list[ValidationError]
+    ) -> None:
         """
         Validate the dataset's partition filter mapping.
 
@@ -835,28 +879,29 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         never turns the flag on: an editor that echoes the stored mapping back
         unchanged never trips it.
         """
-        self._model = cast(SqlaTable, self._model)
 
         # Before anything below reads the names: a rename the mapping has not
         # followed reads as a reference to a column that is gone.
-        self._properties = follow_partition_column_renames(
-            self._model, self._properties
+        update.properties = follow_partition_column_renames(
+            update.model, update.properties
         )
 
-        columns = self._properties.get("columns")
+        columns = update.properties.get("columns")
         column_names = (
             {column["column_name"] for column in columns}
             if columns is not None
-            else {column.column_name for column in self._model.columns}
+            else {column.column_name for column in update.model.columns}
         )
 
-        partition_column = self._properties.get(
-            "partition_column", self._model.partition_column
+        partition_column = update.properties.get(
+            "partition_column", update.model.partition_column
         )
-        partition_mapped_column = self._properties.get(
-            "partition_mapped_column", self._model.partition_mapped_column
+        partition_mapped_column = update.properties.get(
+            "partition_mapped_column", update.model.partition_mapped_column
         )
-        main_dttm_col = self._properties.get("main_dttm_col", self._model.main_dttm_col)
+        main_dttm_col = update.properties.get(
+            "main_dttm_col", update.model.main_dttm_col
+        )
         if not partition_column:
             return
 
@@ -873,37 +918,37 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         # reporting, not something to quietly clean up.
         if columns is not None:
             if (
-                "partition_column" not in self._properties
+                "partition_column" not in update.properties
                 and partition_column not in column_names
             ):
                 return
             if (
-                "partition_mapped_column" not in self._properties
+                "partition_mapped_column" not in update.properties
                 and partition_mapped_column
                 and partition_mapped_column not in column_names
             ):
                 partition_mapped_column = None
 
-        database = (
-            self._properties.get("database") or cast(SqlaTable, self._model).database
-        )
-        catalog = self._properties.get("catalog", self._model.catalog)
-        schema = self._properties.get("schema", self._model.schema)
+        database = update.properties.get("database") or update.model.database
+        catalog = update.properties.get("catalog", update.model.catalog)
+        schema = update.properties.get("schema", update.model.schema)
 
         effective_mapped_column = partition_mapped_column or main_dttm_col
         transform = self._effective_column_attribute(
-            columns, effective_mapped_column, "partition_value_transform"
+            update, columns, effective_mapped_column, "partition_value_transform"
         )
 
         unchanged_fields = self._unchanged_mapping_fields(
+            update,
             self._mapping_inputs(
+                update,
                 columns,
                 partition_column,
                 partition_mapped_column,
                 effective_mapped_column,
                 transform,
                 database.backend,
-            )
+            ),
         )
         issues = (
             validate_partition_mapping(
@@ -914,7 +959,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
                 transform=transform,
                 engine=database.backend,
                 partition_expression=self._effective_column_attribute(
-                    columns, partition_column, "expression"
+                    update, columns, partition_column, "expression"
                 ),
             )
             if database.db_engine_spec.supports_partition_filter_mapping
@@ -935,7 +980,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         if (
             transform
             and not self._is_stored_transform(
-                transform, columns, effective_mapped_column, database
+                update, transform, columns, effective_mapped_column, database
             )
             and not is_unfinished(transform, database.backend)
         ):
@@ -953,6 +998,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
 
     def _mapping_inputs(  # pylint: disable=too-many-arguments
         self,
+        update: _DatasetUpdate,
         columns: list[dict[str, Any]] | None,
         partition_column: str | None,
         partition_mapped_column: str | None,
@@ -973,7 +1019,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         transform sits on as well as its text, so the same text moved to another
         column is not mistaken for the stored transform.
         """
-        model = cast(SqlaTable, self._model)
+        model = update.model
         stored_expressions = {column.id: column.expression for column in model.columns}
         if columns is None:
             ids_by_name = {column.column_name: column.id for column in model.columns}
@@ -1013,7 +1059,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         }
 
     def _unchanged_mapping_fields(
-        self, requested: dict[str, tuple[Any, ...]]
+        self, update: _DatasetUpdate, requested: dict[str, tuple[Any, ...]]
     ) -> set[str]:
         """
         The mapping fields whose blocking issues `_validate_partition_mapping`
@@ -1026,17 +1072,18 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         a different invalid input that happens to render the same message from
         reading as the stored one.
         """
-        model = cast(SqlaTable, self._model)
+        model = update.model
         if not model.partition_column:
             return set()
         stored_transform_column = model.partition_mapped_column or model.main_dttm_col
         stored = self._mapping_inputs(
+            update,
             None,
             model.partition_column,
             model.partition_mapped_column,
             stored_transform_column,
             self._effective_column_attribute(
-                None, stored_transform_column, "partition_value_transform"
+                update, None, stored_transform_column, "partition_value_transform"
             ),
             model.database.backend,
         )
@@ -1044,6 +1091,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
 
     def _is_stored_transform(
         self,
+        update: _DatasetUpdate,
         transform: str,
         columns: list[dict[str, Any]] | None,
         mapped_column: str | None,
@@ -1063,7 +1111,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         `_moves_location`): by now catalog normalization may have written the
         database's default catalog into it, which is not a move.
         """
-        model = cast(SqlaTable, self._model)
+        model = update.model
         stored_name = model.partition_mapped_column or model.main_dttm_col
         stored_ids = {
             column.id for column in model.columns if column.column_name == stored_name
@@ -1085,17 +1133,18 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             and requested_ids == stored_ids
             and transform
             == self._effective_column_attribute(
-                None, stored_name, "partition_value_transform"
+                update, None, stored_name, "partition_value_transform"
             )
             and not (
-                self._location_changed
-                if self._location_changed is not None
-                else self._moves_location(database.id != model.database_id)
+                update.location_changed
+                if update.location_changed is not None
+                else self._moves_location(update, database.id != model.database_id)
             )
         )
 
     def _effective_column_attribute(
         self,
+        update: _DatasetUpdate,
         columns: list[dict[str, Any]] | None,
         column_name: str | None,
         attribute: str,
@@ -1116,7 +1165,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         """
         if not column_name:
             return None
-        model = cast(SqlaTable, self._model)
+        model = update.model
         stored_key, stored_value = "column_name", column_name
         if columns is not None:
             entry = next(
@@ -1138,6 +1187,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
 
     def _validate_fetch_values_predicate(
         self,
+        update: _DatasetUpdate,
         predicate: str,
         exceptions: list[ValidationError],
     ) -> None:
@@ -1145,12 +1195,9 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         Validate ``fetch_values_predicate`` with the same parser-based
         validator used for stored column and metric expressions.
         """
-        self._model = cast(SqlaTable, self._model)
-        database = (
-            self._properties.get("database") or cast(SqlaTable, self._model).database
-        )
-        catalog = self._properties.get("catalog", self._model.catalog)
-        schema = self._properties.get("schema", self._model.schema)
+        database = update.properties.get("database") or update.model.database
+        catalog = update.properties.get("catalog", update.model.catalog)
+        schema = update.properties.get("schema", update.model.schema)
         try:
             validate_stored_expression(database, catalog, schema, predicate)
         except (SupersetSecurityException, QueryClauseValidationException) as ex:
@@ -1166,15 +1213,17 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
                 )
             )
 
-    def _validate_default_time_filter(self, exceptions: list[ValidationError]) -> None:
+    def _validate_default_time_filter(
+        self, update: _DatasetUpdate, exceptions: list[ValidationError]
+    ) -> None:
         """
         Validate a new or changed ``extra.default_time_filter``. An unchanged value
         is not checked again, so it never blocks an unrelated edit.
         """
-        if "extra" not in self._properties:
+        if "extra" not in update.properties:
             return
-        model = cast(SqlaTable, self._model)
-        time_range = get_default_time_filter(self._properties["extra"])
+        model = update.model
+        time_range = get_default_time_filter(update.properties["extra"])
         if time_range and time_range != get_default_time_filter(model.extra):
             try:
                 validate_default_time_filter(time_range)

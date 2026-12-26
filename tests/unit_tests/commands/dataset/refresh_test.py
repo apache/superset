@@ -56,7 +56,7 @@ from superset.commands.dataset.exceptions import (
     DatasetNotFoundError,
 )
 from superset.commands.dataset.refresh import RefreshDatasetCommand
-from superset.commands.dataset.update import UpdateDatasetCommand
+from superset.commands.dataset.update import _DatasetUpdate, UpdateDatasetCommand
 from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.daos.dataset import DatasetDAO
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -335,7 +335,10 @@ def test_a_description_only_put_survives_a_refresh_that_dropped_the_column(
     command = UpdateDatasetCommand(dataset.id, {"description": "just a note"})
     command._model = dataset
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(
+        _DatasetUpdate(model=dataset, properties=command._properties),
+        exceptions,
+    )
 
     assert exceptions == []
 

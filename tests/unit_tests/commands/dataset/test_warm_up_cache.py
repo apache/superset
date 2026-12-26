@@ -89,8 +89,8 @@ def test_warm_up_cache_raises_access_denied_when_no_permission() -> None:
                 command.validate()
 
 
-def test_warm_up_cache_populates_charts_when_access_granted() -> None:
-    """validate() must populate _charts when the caller has access."""
+def test_warm_up_cache_loads_charts_without_storing_them() -> None:
+    """Charts are returned to ``run``; ``validate`` does not keep them."""
     from superset.commands.dataset.warm_up_cache import DatasetWarmUpCacheCommand
 
     mock_table = _mock_table()
@@ -111,5 +111,7 @@ def test_warm_up_cache_populates_charts_when_access_granted() -> None:
                 dashboard_id=None,
                 extra_filters=None,
             )
+            before = dict(command.__dict__)
+            assert command._load_charts() == mock_charts  # noqa: SLF001
             command.validate()
-            assert command._charts == mock_charts
+            assert command.__dict__ == before
