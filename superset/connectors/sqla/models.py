@@ -62,7 +62,7 @@ from sqlalchemy.orm import (
     RelationshipProperty,
 )
 from sqlalchemy.orm.mapper import Mapper
-from sqlalchemy.schema import UniqueConstraint
+from sqlalchemy.schema import Index, UniqueConstraint
 from sqlalchemy.sql import column, ColumnElement, literal_column, quoted_name, table
 from sqlalchemy.sql.elements import ColumnClause, TextClause
 from sqlalchemy.sql.expression import Label
@@ -1451,7 +1451,12 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
     """ORM object for table columns, each table can have multiple columns"""
 
     __tablename__ = "table_columns"
-    __table_args__ = (UniqueConstraint("table_id", "column_name"),)
+    __table_args__ = (
+        UniqueConstraint("table_id", "column_name"),
+        # The migrated unique constraint is (column_name, table_id), which
+        # can't serve lookups on table_id alone.
+        Index("ix_table_columns_table_id", "table_id"),
+    )
     # SPIKE (full-Continuum): Continuum-versioned
     # again, with audit-field exclusions to suppress the per-column-per-save
     # noise rows that ADR-004 flagged as Failure 3. ``changed_on`` refreshes
@@ -1843,7 +1848,12 @@ class SqlMetric(AuditMixinNullable, ImportExportMixin, CertificationMixin, Model
     """ORM object for metrics, each table can have multiple metrics"""
 
     __tablename__ = "sql_metrics"
-    __table_args__ = (UniqueConstraint("table_id", "metric_name"),)
+    __table_args__ = (
+        UniqueConstraint("table_id", "metric_name"),
+        # The migrated unique constraint is (metric_name, table_id), which
+        # can't serve lookups on table_id alone.
+        Index("ix_sql_metrics_table_id", "table_id"),
+    )
     # SPIKE: same audit-field exclusions as TableColumn (see above).
     __versioned__: dict[str, Any] = {
         "exclude": ["changed_on", "created_on", "changed_by_fk", "created_by_fk"]
