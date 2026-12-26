@@ -680,6 +680,35 @@ async def preview_through_auth_hook() -> Any:
         return await mcp_auth_hook(preview)()
 
 
+# The worker enforces the tool deadline from WorkerCall.deadline; only capture
+# budgeting reads WorkerCall.remaining(). Tests that pit the capture's Timeout
+# against the tool deadline give the call this much real time, so a loaded
+# runner cannot turn the race the other way.
+TOOL_DEADLINE_SECONDS = 10
+
+
+@contextmanager
+def capture_sees_seconds_left(seconds: float) -> Iterator[None]:
+    """Make every tool call look at most ``seconds`` from its deadline.
+
+    Capture budgeting reads ``WorkerCall.remaining()``, so the capture and its
+    teardown grace are each cut to fit this shorter view, while the worker still
+    enforces the call's real deadline from ``WorkerCall.deadline``. The capture's
+    own Timeout reply then has seconds of margin instead of a fraction of one.
+    The view is a cap, not a countdown from the call's creation, so a stall
+    before the capture starts does not use it up.
+    """
+    from superset.mcp_service.worker import WorkerCall
+
+    real_remaining = WorkerCall.remaining
+
+    def remaining(call: WorkerCall) -> float:
+        return min(real_remaining(call), seconds)
+
+    with patch.object(WorkerCall, "remaining", remaining):
+        yield
+
+
 async def first_browser() -> subprocess.Popen[bytes]:
     await wait_until(
         lambda: bool(ChromiumStandIn.instances)
@@ -744,8 +773,12 @@ async def test_capture_timeout_is_cut_to_fit_the_tool_deadline(
     with (
         patch.dict(
             png_preview_enabled.config,
-            {"MCP_PNG_PREVIEW_TIMEOUT_SECONDS": 30, "SQLLAB_TIMEOUT": 5},
+            {
+                "MCP_PNG_PREVIEW_TIMEOUT_SECONDS": 30,
+                "SQLLAB_TIMEOUT": TOOL_DEADLINE_SECONDS,
+            },
         ),
+        capture_sees_seconds_left(0.5),
         capture_environment(hang_in_browser, browser_manager=ChromiumStandIn),
     ):
         started = time.monotonic()
@@ -754,8 +787,26 @@ async def test_capture_timeout_is_cut_to_fit_the_tool_deadline(
         process = await first_browser()
         assert isinstance(result, ChartError)
         assert result.error_type == "Timeout"
-        assert elapsed < 5
+        assert elapsed < TOOL_DEADLINE_SECONDS
         await wait_until(lambda: process.poll() is not None)
+
+
+@pytest.mark.parametrize(
+    ("timeout", "remaining", "budget"),
+    [
+        pytest.param(30, None, 30, id="no tool deadline"),
+        pytest.param(30, 10, 9, id="large budget keeps back one second"),
+        pytest.param(5, 10, 5, id="capture timeout already fits"),
+        pytest.param(30, 0.5, 0.4, id="small budget keeps back a fifth"),
+        pytest.param(30, 0, 0, id="deadline reached"),
+        pytest.param(30, -1, -1, id="deadline passed"),
+    ],
+)
+def test_capture_budget_keeps_time_to_reply(
+    timeout: float, remaining: float | None, budget: float
+) -> None:
+    """The capture ends early enough to report its own Timeout."""
+    assert png_capture.capture_budget(timeout, remaining) == pytest.approx(budget)
 
 
 @pytest.mark.asyncio
@@ -1563,14 +1614,18 @@ async def test_stuck_user_lookup_returns_png_timeout_before_tool_deadline(
         assert release.wait(timeout=10)
         return SimpleNamespace(id=user_id, is_active=True)
 
-    # The capture and then its teardown grace each keep 80% of the remaining
-    # tool budget, so the Timeout reply has only ~4% of it to reach the caller.
-    # Three seconds leaves ~0.1s, enough for a loaded CI worker.
+    # The capture and then its teardown grace are each cut to fit the 0.5 seconds
+    # the capture sees (0.4 seconds apiece), so the Timeout reply comes about
+    # 9 seconds before the real tool deadline.
     with (
         patch.dict(
             png_preview_enabled.config,
-            {"MCP_PNG_PREVIEW_TIMEOUT_SECONDS": 30, "SQLLAB_TIMEOUT": 3},
+            {
+                "MCP_PNG_PREVIEW_TIMEOUT_SECONDS": 30,
+                "SQLLAB_TIMEOUT": TOOL_DEADLINE_SECONDS,
+            },
         ),
+        capture_sees_seconds_left(0.5),
         capture_environment(lambda manager: PNG.getvalue()),
         patch.object(yield_manager[-1], "get_user_by_id", side_effect=lookup),
     ):
