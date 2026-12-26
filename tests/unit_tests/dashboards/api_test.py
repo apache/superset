@@ -1552,3 +1552,51 @@ def test_get_etag_tracks_the_callers_chart_access(
         "chart A",
         "chart B",
     ]
+
+
+def test_get_etag_varies_with_the_callers_locale(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    from superset.models.dashboard import Dashboard
+
+    Dashboard.metadata.create_all(db.session.get_bind())
+    dashboard = Dashboard(
+        dashboard_title="etag locale",
+        json_metadata="{}",
+        position_json="{}",
+        css="x" * 1000,
+    )
+    db.session.add(dashboard)
+    db.session.flush()
+
+    mocker.patch.object(security_manager, "is_admin", return_value=True)
+    mocker.patch.object(security_manager, "raise_for_access")
+    mocker.patch.object(
+        security_manager, "has_promiscuous_dashboard_access", return_value=False
+    )
+    mocker.patch("superset.dashboards.api.current_entity_etag_uuid", return_value="v1")
+    locale = mocker.patch("superset.dashboards.api.get_locale", return_value="en")
+
+    def get(etag: str | None = None) -> Any:
+        headers = {"Accept-Encoding": "gzip"}
+        if etag:
+            headers["If-None-Match"] = etag
+        return client.get(f"/api/v1/dashboard/{dashboard.id}", headers=headers)
+
+    first = get()
+    assert first.status_code == 200
+    etag = first.headers["ETag"]
+
+    assert get(etag).status_code == 304
+
+    locale.return_value = "fr"
+    after_switch = get(etag)
+
+    assert after_switch.status_code == 200
+    assert after_switch.headers["ETag"] != etag
+
+    locale.return_value = "en"
+    assert get(etag).status_code == 304
