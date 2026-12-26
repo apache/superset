@@ -3690,8 +3690,63 @@ def test_tsql_nested_prefix_chain_parses_tail_once(
 
     assert not SQLScript(f"BEGIN {body} END", engine).has_mutation()
 
-    assert parse.call_count == 3
+    assert parse.call_count == 2
     assert parse.call_args_list[-1].args[0] == tail
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize("depth", [5, 30])
+@pytest.mark.parametrize(
+    "opening, closing",
+    [
+        ("BEGIN ", " END"),
+        ("SET NOCOUNT ON BEGIN ", " END"),
+        ("BEGIN TRY ", " END TRY BEGIN CATCH SELECT 1 END CATCH"),
+    ],
+)
+def test_tsql_nested_read_blocks_parse_volume_is_linear(
+    mocker: MockerFixture, engine: str, depth: int, opening: str, closing: str
+) -> None:
+    """Each nesting level must not parse everything inside it again."""
+    tail = "SELECT " + ", ".join(f"{i} AS col_{i}" for i in range(3000))
+    sql = opening * depth + tail + closing * depth
+    parse = mocker.spy(sqlglot, "parse")
+
+    assert not SQLScript(sql, engine).has_mutation()
+
+    assert sum(len(call.args[0]) for call in parse.call_args_list) <= len(sql) * 2
+    assert sum(call.args[0] == tail for call in parse.call_args_list) == 1
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        ("BEGIN BEGIN SELECT 1 END END", False),
+        ("BEGIN BEGIN SET NOCOUNT ON END END", False),
+        ("BEGIN SET NOCOUNT ON BEGIN UPDATE t SET a = 1 END END", True),
+        ("BEGIN BEGIN SELECT 1 INTO t END END", True),
+        ("BEGIN BEGIN TRAN SELECT 1 END END", True),
+        ("BEGIN BEGIN EXEC p END END", True),
+        (
+            "BEGIN TRY BEGIN SELECT 1 END END TRY "
+            "BEGIN CATCH BEGIN SELECT 2 END END CATCH",
+            False,
+        ),
+        (
+            "BEGIN TRY BEGIN SELECT 1 END END TRY "
+            "BEGIN CATCH BEGIN DELETE FROM t END END CATCH",
+            True,
+        ),
+        ("BEGIN BEGIN SELECT 1 /* END */ END END", False),
+        ("BEGIN BEGIN SELECT 1 -- END\n END", True),
+    ],
+)
+def test_tsql_nested_read_blocks_classify_innermost_body(
+    engine: str, sql: str, expected: bool
+) -> None:
+    """Peeling nested wrappers keeps the classification of the bodies."""
+    assert SQLScript(sql, engine).has_mutation() is expected
 
 
 @pytest.mark.parametrize("engine", ["mssql", "sybase"])
@@ -3706,6 +3761,23 @@ def test_tsql_long_mixed_prefix_chain_parses_each_segment_once(
     assert not SQLScript(sql, engine).has_mutation()
     assert sum(len(call.args[0]) for call in parse.call_args_list) <= len(sql) * 2
     assert sum(call.args[0] == tail for call in parse.call_args_list) == 1
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase", "sybase_sqlany"])
+@pytest.mark.parametrize("prefix_count", [30, 300])
+@pytest.mark.parametrize("separator", ["\n", "\r\n", "\t", ";\n"])
+def test_tsql_set_prefix_chain_parse_volume_is_linear(
+    mocker: MockerFixture, engine: str, prefix_count: int, separator: str
+) -> None:
+    """Line, tab and statement separators must not reparse the tail per prefix."""
+    tail = "SELECT " + ", ".join(f"{i} AS col_{i}" for i in range(3000))
+    sql = ("SET NOCOUNT ON" + separator) * prefix_count + tail
+    parse = mocker.spy(sqlglot, "parse")
+
+    assert not SQLScript(sql, engine).has_mutation()
+
+    assert parse.call_count <= 2
+    assert sum(len(call.args[0]) for call in parse.call_args_list) <= len(sql) * 2
 
 
 @pytest.mark.parametrize("engine", ["mssql", "sybase"])

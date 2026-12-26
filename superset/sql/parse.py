@@ -2931,6 +2931,20 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         except SupersetParseError:
             return False
 
+    # Words after BEGIN that start something other than a plain statement block.
+    _TSQL_BLOCK_QUALIFIERS: frozenset[str] = frozenset(
+        {
+            "TRY",
+            "CATCH",
+            "TRAN",
+            "TRANSACTION",
+            "DISTRIBUTED",
+            "DIALOG",
+            "CONVERSATION",
+            "ATOMIC",
+        }
+    )
+
     def _tsql_read_prefix_end(self, sql: str) -> int:
         """Consume SET and scalar DECLARE prefixes without re-parsing their tails.
 
@@ -2939,12 +2953,25 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         Unknown or incomplete prefixes remain opaque and fail closed.
         """
         tokens = _TSQLStatementTokenizer().tokenize(sql)
-        if not tokens or tokens[0].text.upper() not in {"SET", "DECLARE"}:
+        stop = self._tsql_read_prefix_stop(sql, tokens, 0, len(tokens))
+        if stop == 0:
             return 0
+        return len(sql) if stop == len(tokens) else tokens[stop].start
 
-        start = 0
+    def _tsql_read_prefix_stop(
+        self, sql: str, tokens: list[Token], low: int, high: int
+    ) -> int:
+        """Return the index after the read prefixes of ``tokens[low:high]``.
+
+        ``low`` means no complete prefix; ``high`` means only prefixes remain.
+        """
+        if low >= high or tokens[low].text.upper() not in {"SET", "DECLARE"}:
+            return low
+
+        start = low
         depth = 0
-        for index, token in enumerate(tokens):
+        for index in range(low, high):
+            token = tokens[index]
             if (
                 index > start
                 and depth == 0
@@ -2966,15 +2993,85 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 not in {TokenType.PARAMETER, TokenType.DOT}
             ):
                 if not self._is_tsql_read_prefix(sql, tokens[start:index]):
-                    return 0
+                    return low
                 if token.text.upper() not in {"SET", "DECLARE"}:
-                    return token.start
+                    return index
                 start = index
             if token.token_type == TokenType.L_PAREN:
                 depth += 1
             elif token.token_type == TokenType.R_PAREN:
                 depth -= 1
-        return len(sql) if self._is_tsql_read_prefix(sql, tokens[start:]) else 0
+        return high if self._is_tsql_read_prefix(sql, tokens[start:high]) else low
+
+    def _tsql_unwrap_block(
+        self, tokens: list[Token], words: list[str], low: int, high: int
+    ) -> tuple[int, int, tuple[int, int] | None] | None:
+        """Return the window inside one BEGIN wrapper and any CATCH window.
+
+        The TRY/CATCH split takes the last ``END TRY BEGIN CATCH``, as the
+        greedy wrapper pattern of ``_is_classified_read_only_command`` does.
+        """
+        if high - low < 3 or tokens[low].token_type != TokenType.BEGIN:
+            return None
+        if (
+            words[low + 1] not in self._TSQL_BLOCK_QUALIFIERS
+            and tokens[high - 1].token_type == TokenType.END
+        ):
+            return low + 1, high - 1, None
+        if words[low + 1] != "TRY" or words[high - 2 : high] != ["END", "CATCH"]:
+            return None
+        split = next(
+            (
+                index
+                for index in range(high - 7, low + 2, -1)
+                if words[index : index + 4] == ["END", "TRY", "BEGIN", "CATCH"]
+            ),
+            None,
+        )
+        return None if split is None else (low + 2, split, (split + 4, high - 2))
+
+    def _tsql_read_body_leaves(self, sql: str) -> list[str]:
+        """Split nested read wrappers into the bodies that still need a parse.
+
+        Plain ``BEGIN … END`` blocks, ``BEGIN TRY … END TRY BEGIN CATCH …
+        END CATCH`` blocks and SET/DECLARE read prefixes are peeled on one token
+        stream, so each nesting level does not parse everything inside it
+        again. The split matches the greedy wrapper patterns of
+        ``_is_classified_read_only_command``. An empty list means only read
+        prefixes remain. Batches with a semicolon keep the statement split of
+        ``SQLScript`` and are returned whole.
+        """
+        try:
+            tokens = _TSQLStatementTokenizer().tokenize(sql)
+        except sqlglot.errors.TokenError:
+            return [sql]
+        if not tokens or any(
+            token.token_type == TokenType.SEMICOLON for token in tokens
+        ):
+            return [sql]
+        words = [
+            ""
+            if token.token_type in self._TSQL_LITERAL_TOKEN_TYPES
+            else token.text.upper()
+            for token in tokens
+        ]
+        leaves: list[str] = []
+        pending = [(0, len(tokens))]
+        while pending:
+            low, high = pending.pop()
+            while low < high:
+                if inner := self._tsql_unwrap_block(tokens, words, low, high):
+                    low, high, catch = inner
+                    if catch:
+                        pending.append(catch)
+                    continue
+                stop = self._tsql_read_prefix_stop(sql, tokens, low, high)
+                if stop == low:
+                    break
+                low = stop
+            if low < high:
+                leaves.append(sql[tokens[low].start : tokens[high - 1].end + 1])
+        return leaves
 
     def _is_classified_read_only_command(self, command: exp.Command) -> bool:  # noqa: C901
         """Recognize complete T-SQL reads, not merely the absence of writes."""
@@ -2982,6 +3079,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
 
         def is_read(body: str) -> bool:
             """Require a nonempty, fully classified body."""
+            return all(is_read_leaf(leaf) for leaf in self._tsql_read_body_leaves(body))
+
+        def is_read_leaf(body: str) -> bool:
+            """Classify one body left after peeling nested read wrappers."""
             # A literal RAISERROR message without LOG only returns a message.
             # Require complete arguments and classify any following SELECT.
             if match := re.fullmatch(
