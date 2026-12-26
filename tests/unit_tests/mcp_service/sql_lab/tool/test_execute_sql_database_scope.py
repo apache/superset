@@ -183,11 +183,14 @@ def test_resolver_counts_grants_on_a_dotted_database_name(
 @pytest.mark.parametrize(
     "permission", ["datasource_access", "schema_access", "catalog_access"]
 )
+@pytest.mark.parametrize(
+    "database_name", ["warehouse", "warehouse [prod].eu", "warehouse [prod].[eu]"]
+)
 def test_resolver_preserves_bracket_dot_database_name(
-    as_caller: None, session: Session, permission: str
+    as_caller: None, session: Session, permission: str, database_name: str
 ) -> None:
     """A bracket-dot inside a database name must not redirect its grants."""
-    database = Database(database_name="warehouse [prod].eu", sqlalchemy_uri="sqlite://")
+    database = Database(database_name=database_name, sqlalchemy_uri="sqlite://")
     truncated = Database(database_name="warehouse [prod", sqlalchemy_uri="sqlite://")
     session.add_all([database, truncated])
     session.commit()

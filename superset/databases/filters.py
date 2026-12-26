@@ -32,13 +32,25 @@ def can_access_databases(view_menu_name: str) -> set[str]:
     """
     Return names of databases available in `view_menu_name`.
     """
-    # Match the permission boundary, not a bracket-dot inside a database name.
-    separator = "].(id:" if view_menu_name == "database_access" else "].["
-    return {
-        vm.split(separator, 1)[0][1:]
-        for vm in security_manager.user_view_menu_names(view_menu_name)
-        if vm.startswith("[") and separator in vm
-    }
+    database_names: set[str] = set()
+    for vm in security_manager.user_view_menu_names(view_menu_name):
+        if not vm.startswith("["):
+            continue
+        # Inner brackets belong to the name, even when followed by a dot.
+        depth = 0
+        for index, character in enumerate(vm):
+            if character == "[":
+                depth += 1
+            elif character == "]":
+                depth -= 1
+                if depth == 0:
+                    separator = (
+                        "].(id:" if view_menu_name == "database_access" else "].["
+                    )
+                    if vm.startswith(separator, index):
+                        database_names.add(vm[1:index])
+                    break
+    return database_names
 
 
 class DatabaseFilter(BaseFilter):

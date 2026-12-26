@@ -62,16 +62,19 @@ def test_can_access_databases(mocker: MockerFixture) -> None:
         ("datasource_access", "[catalog].[schema].[table](id:1)"),
     ],
 )
+@pytest.mark.parametrize(
+    "database_name", ["warehouse", "warehouse [prod].eu", "warehouse [prod].[eu]"]
+)
 def test_can_access_databases_preserves_bracket_dot(
-    mocker: MockerFixture, permission: str, suffix: str
+    mocker: MockerFixture, permission: str, suffix: str, database_name: str
 ) -> None:
     """Parse the permission boundary without truncating bracket-dot names."""
     mocker.patch.object(
         security_manager,
         "user_view_menu_names",
-        return_value={f"[warehouse [prod].eu].{suffix}"},
+        return_value={f"[{database_name}].{suffix}"},
     )
-    assert can_access_databases(permission) == {"warehouse [prod].eu"}
+    assert can_access_databases(permission) == {database_name}
 
 
 def test_database_filter_full_db_access(mocker: MockerFixture) -> None:
