@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-26 14:19-0500\n"
 "PO-Revision-Date: 2026-06-14 13:20+0200\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: sr\n"
@@ -1899,6 +1899,11 @@ msgid ""
 msgstr ""
 "Множилац примењен на полупречник тачке. Користите ово за равномерно "
 "скалирање свих тачака."
+
+msgid ""
+"A new canvas is created with the same charts, filters and layout. This "
+"dashboard is not changed."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, ru, sk, sl, uk]
 msgid "A new chart and dashboard will be created."
@@ -4573,6 +4578,12 @@ msgstr "Стубичасти графикони се користе за при�
 msgid "Bar orientation"
 msgstr "Оријентација стубова"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk]
 msgid "Base"
 msgstr "Основа"
@@ -5259,6 +5270,13 @@ msgstr ""
 msgid "Cannot find the table (%s) metadata."
 msgstr "Није могуће пронаћи метаподатке табеле (%s)."
 
+#, python-format
+msgid ""
+"Cannot flatten the result: the column(s) %(names)s are present both as an"
+" index level and as a column. Rename or remove the duplicate column or "
+"dimension."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 msgid "Cannot have multiple credentials for the SSH Tunnel"
 msgstr "Није могуће имати више акредитива за SSH тунел"
@@ -5299,6 +5317,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -7189,6 +7210,9 @@ msgstr "Настави"
 msgid "Continuous"
 msgstr "Непрекидно"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, ru, sk, sl, uk]
 msgid "Contours"
 msgstr "Контуре"
@@ -7645,6 +7669,12 @@ msgstr ""
 # ru, uk]
 msgid "Create and explore dataset"
 msgstr "Креирај и истражи скуп података"
+
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
 msgid "Create chart"
@@ -8717,9 +8747,6 @@ msgstr "Извори података"
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Date Time Format"
 msgstr "Формат датума и времена"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -9961,6 +9988,9 @@ msgstr ""
 "информација. Редослед је важан - ставке ће се приказати истим редоследом "
 "у приказу информација. Кликните на дугме да ручно изаберете колоне и "
 "метрике."
+
+msgid "Drag to move"
+msgstr ""
 
 msgid "Drag to reorder"
 msgstr "Повуците за промену редоследа"
@@ -11535,6 +11565,9 @@ msgstr "Извези у оригинални .CSV"
 msgid "Export to pivoted .CSV"
 msgstr "Извези у укрштени .CSV"
 
+msgid "Exporting data is forbidden"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -11596,6 +11629,12 @@ msgid ""
 msgstr ""
 "Проширење '%(extension_id)s' премашило је своју квоту трајног складишта "
 "од %(quota)d бајтова."
+
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
 
 # uk]
 msgid "Extensions"
@@ -12422,8 +12461,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Величина фонта за најмању вредност на листи"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk, zh, zh_TW]
@@ -15265,6 +15304,9 @@ msgstr ""
 "Означава графиконе креиране путем MCP географског уговора како би Explore"
 " задржао њихове провере валидације."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -16245,6 +16287,9 @@ msgstr "Mrežna propusnost u bajtovima/s izražena u bitovima (1000000 => 8 Mbps
 # ru, sk, uk]
 msgid "New"
 msgstr "Ново"
+
+msgid "New canvas"
+msgstr ""
 
 # de, es, fa, fr, it, ja, ko, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk,
 # zh, zh_TW]
@@ -17418,6 +17463,9 @@ msgstr "Отвори као нови графикон"
 msgid "Open as new dashboard"
 msgstr "Отвори као нову контролну таблу"
 
+msgid "Open canvas"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid "Open chart in new tab"
@@ -17596,9 +17644,6 @@ msgid "Options"
 msgstr "Опције"
 
 msgid "Options outside the time range limit are disabled."
-msgstr ""
-
-msgid "Options unavailable: the semantic view has changed"
 msgstr ""
 
 msgid "Or choose from all databases"
@@ -17959,6 +18004,9 @@ msgid ""
 msgstr ""
 "Поделе чији је однос висине према висини родитеља испод ове вредности се "
 "уклањају"
+
+msgid "Parts scanned"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Password"
@@ -20289,6 +20337,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "Редова по страници, 0 значи без страничења"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -24318,10 +24369,31 @@ msgstr ""
 msgid "The canvas changed too much since your revision; reload it."
 msgstr ""
 
+msgid "The canvas could not be created."
+msgstr ""
+
+#, python-format
+msgid "The canvas could not be renamed: %s"
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid ""
+"The canvas is ready. These parts of the dashboard have no canvas "
+"equivalent and were left out:"
+msgstr ""
+
 msgid ""
 "The canvas was replaced since this draft started, so all your changes "
 "were reapplied to it without checking what they overwrite. Review them, "
 "then save."
+msgstr ""
+
+msgid ""
+"The canvas was saved after its history loaded, so the restore was "
+"cancelled to keep that save. Reload the history and choose the version to"
+" restore again."
 msgstr ""
 
 #, python-format
@@ -26082,6 +26154,9 @@ msgstr ""
 msgid "The values overlap other breakpoint values"
 msgstr "Вредности се преклапају са другим вредностима прекидних тачака"
 
+msgid "The version list could not be reloaded, so Restore is unavailable."
+msgstr ""
+
 # ja, lv, mi, ru, sk, uk]
 msgid "The version of the service"
 msgstr "Верзија сервиса"
@@ -27278,6 +27353,9 @@ msgid_plural "These filters need a value before the changes can be applied: %s"
 msgstr[0] ""
 msgstr[1] ""
 msgstr[2] ""
+
+msgid "This filter's semantic view changed; an editor has to update the filter."
+msgstr ""
 
 # ru, sk, uk]
 msgid "This folder is currently empty"
@@ -31560,6 +31638,12 @@ msgid ""
 msgstr ""
 "Променили сте скупове података. Сви контролни елементи са подацима "
 "(колоне, метрике) који одговарају овом новом скупу података су задржани."
+
+msgid ""
+"Your Snowflake trial has expired and your warehouses are suspended. The "
+"Snowflake account owner needs to add billing information in the Snowflake"
+" web UI to re-enable access."
+msgstr ""
 
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr "Ваш налог је активиран. Можете се пријавити користећи своје акредитиве."
