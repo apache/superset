@@ -270,6 +270,41 @@ class MssqlEngineSpec(BasicParametersMixin, BaseEngineSpec):
         return "dateadd(S, {col}, '1970-01-01')"
 
     @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # The generic template divides by 1000 first, and T-SQL integer
+        # division truncates toward zero, so every row lost its
+        # milliseconds and pre-1970 values rounded up into the next
+        # second. Adding the whole seconds and the signed remainder
+        # separately reconstructs the value exactly: ``%`` keeps the
+        # dividend's sign, so quotient and remainder agree for negative
+        # values too. The column is cast to BIGINT in both places
+        # because T-SQL has no ``%`` for FLOAT (or REAL), so a float
+        # epoch column would error instead of converting. A direct
+        # ``DATEADD(MILLISECOND, {col}, ...)`` is not an option either,
+        # as its number argument is an ``int`` and an epoch_ms value
+        # for a present-day date overflows it. The base is cast to
+        # DATETIME2 because a string literal resolves to ``datetime``,
+        # whose 1/300-second grid rounds milliseconds to
+        # .000/.003/.007.
+        return (
+            "DATEADD(MILLISECOND, CAST({col} AS BIGINT) % 1000, "
+            "DATEADD(SECOND, CAST({col} AS BIGINT) / 1000, "
+            "CAST('1970-01-01' AS DATETIME2(3))))"
+        )
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        # Same quotient-plus-remainder split as ``epoch_ms_to_dttm``,
+        # including the BIGINT cast for float columns. DATETIME2(6) is
+        # required here rather than just preferred: DATEADD does not
+        # accept a microsecond datepart on a ``datetime`` value at all.
+        return (
+            "DATEADD(MICROSECOND, CAST({col} AS BIGINT) % 1000000, "
+            "DATEADD(SECOND, CAST({col} AS BIGINT) / 1000000, "
+            "CAST('1970-01-01' AS DATETIME2(6))))"
+        )
+
+    @classmethod
     def convert_dttm(
         cls, target_type: str, dttm: datetime, db_extra: Optional[dict[str, Any]] = None
     ) -> Optional[str]:

@@ -2394,6 +2394,34 @@ WEEK_GRAINS = (
 )
 
 
+def _epoch_value(dttm: datetime, units_per_second: int) -> int:
+    """
+    ``dttm`` as an integer epoch count at ``units_per_second`` resolution.
+
+    Computed from the timedelta components rather than
+    ``int(dttm.timestamp()) * units_per_second``: truncating to whole
+    seconds first threw away the sub-second part of every epoch_ms /
+    epoch_us bound, so a millisecond bound was always second-aligned.
+    The result rounds up (ceils) at the column's resolution: this
+    value is only ever a filter bound, compared as ``col >= bound``
+    and ``col < bound``, and the ceiling is the integer that keeps
+    both comparisons exact when the bound falls between two column
+    values -- flooring would let ``col >= bound`` admit the value
+    just below the bound and ``col < bound`` drop it. Bounds that
+    land exactly on the column's resolution are unchanged, so
+    1969-12-31 23:59:59.5 is still -500 epoch_ms (and 0 epoch_s, as
+    the old truncating conversion gave). A naive ``dttm`` is read as
+    UTC, matching how Superset treats timezone-naive datetimes
+    internally; ``timestamp()`` would apply the local timezone instead.
+    """
+    if dttm.tzinfo is None:
+        dttm = dttm.replace(tzinfo=timezone.utc)
+    delta = dttm - datetime(1970, 1, 1, tzinfo=timezone.utc)
+    return (delta.days * 86400 + delta.seconds) * units_per_second - (
+        -delta.microseconds * units_per_second // 1_000_000
+    )
+
+
 class ExploreMixin:  # pylint: disable=too-many-public-methods
     """
     Allows any flask_appbuilder.Model (Query, Table, etc.)
@@ -6307,16 +6335,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
         if tf:
             if tf in EPOCH_FORMATS:
-                # In general, Superset works with timezone-naive datetime objects
-                # internally. However, timestamp() applies local timezone to
-                # timezone-naive datetime objects. Therefore, we have to be explicit
-                # about UTC before calling timestamp().
-                dttm_tz_aware = dttm
-                if dttm_tz_aware.tzinfo is None:
-                    dttm_tz_aware = dttm_tz_aware.replace(tzinfo=timezone.utc)
-
-                seconds_since_epoch = int(dttm_tz_aware.timestamp())
-                return str(seconds_since_epoch * EPOCH_FORMATS[tf])
+                return str(_epoch_value(dttm, EPOCH_FORMATS[tf]))
             return f"'{dttm.strftime(tf)}'"
 
         return f"""'{dttm.strftime("%Y-%m-%d %H:%M:%S.%f")}'"""
@@ -6383,10 +6402,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             return dttm
 
         if tf in EPOCH_FORMATS:
-            dttm_tz_aware = dttm
-            if dttm_tz_aware.tzinfo is None:
-                dttm_tz_aware = dttm_tz_aware.replace(tzinfo=timezone.utc)
-            return int(dttm_tz_aware.timestamp()) * EPOCH_FORMATS[tf]
+            return _epoch_value(dttm, EPOCH_FORMATS[tf])
         return dttm.strftime(tf)
 
     def _engine_literal_resolution(
