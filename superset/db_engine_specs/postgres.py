@@ -90,6 +90,17 @@ COLUMN_DOES_NOT_EXIST_REGEX = re.compile(
     r"does not exist\s+LINE (?P<location>\d+?)"
 )
 
+# Raised (SQLSTATE 42883, UndefinedFunction) when a virtual dataset's own SQL
+# calls a function the database doesn't have -- most commonly a text function
+# (e.g. ``upper()``/``lower()``) applied to a column whose type doesn't
+# support it, such as a Postgres enum. The DBAPI exception class this arrives
+# as varies by driver, so this is matched by message like the other
+# ``custom_errors`` entries, rather than relying on ``ProgrammingError``/
+# ``DataError`` being in the exception's MRO.
+FUNCTION_DOES_NOT_EXIST_REGEX = re.compile(
+    r"function (?P<function_name>.+?) does not exist"
+)
+
 SYNTAX_ERROR_REGEX = re.compile('syntax error at or near "(?P<syntax_error>.*?)"')
 
 
@@ -409,6 +420,15 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
                 'near "%(syntax_error)s". Then, try running your query again.'
             ),
             SupersetErrorType.SYNTAX_ERROR,
+            {},
+        ),
+        FUNCTION_DOES_NOT_EXIST_REGEX: (
+            __(
+                'We can\'t seem to resolve the function "%(function_name)s". '
+                "Please check that it's spelled correctly and that it's "
+                "supported for the argument types you're passing it."
+            ),
+            SupersetErrorType.OBJECT_DOES_NOT_EXIST_ERROR,
             {},
         ),
     }
