@@ -241,8 +241,8 @@ def decode_cursor(
         or after_id < 0
     ):
         raise MCPValidationError(
-            "Invalid cursor: it does not match this asset_type and search. "
-            "Restart without a cursor."
+            "Invalid cursor for this combination of asset_type, search and "
+            "search_metadata. Restart without a cursor."
         )
     return after_id
 

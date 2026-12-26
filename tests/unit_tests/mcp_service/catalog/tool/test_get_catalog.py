@@ -819,9 +819,9 @@ def test_response_size_is_bounded(
 def test_cursor_is_bound_to_asset_type_and_search() -> None:
     cursor = encode_cursor("datasets", "sales", 42)
     assert decode_cursor(cursor, "datasets", "sales") == 42
-    with pytest.raises(ValueError, match="Invalid cursor"):
+    with pytest.raises(ValueError, match="Invalid cursor.*asset_type"):
         decode_cursor(cursor, "charts", "sales")
-    with pytest.raises(ValueError, match="Invalid cursor"):
+    with pytest.raises(ValueError, match=r"Invalid cursor.*\bsearch\b"):
         decode_cursor(cursor, "datasets", None)
     for garbage in ("not-a-cursor", "!!!", "eyJ2IjoxfQ", encode_cursor("x", None, 1)):
         with pytest.raises(ValueError, match="Invalid cursor"):
@@ -1230,7 +1230,7 @@ def test_metadata_search_cursor(catalog_fixtures: SimpleNamespace, act_as: Any) 
     for enabled in (False, True):
         page = _page("datasets", search="table", page_size=1, search_metadata=enabled)
         assert page.next_cursor
-        with pytest.raises(ValueError, match="Invalid cursor"):
+        with pytest.raises(ValueError, match="Invalid cursor.*search_metadata"):
             _page(
                 "datasets",
                 search="table",
