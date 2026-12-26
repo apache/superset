@@ -2005,6 +2005,20 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
 
         return script.format()
 
+    def get_zero_row_probe_sql(self, sql: str) -> str:
+        """
+        Wrap SQL so that it describes its columns but returns no rows.
+
+        Databases name a column without an alias after its text. The query is
+        formatted before it is wrapped, so that a multi-line expression keeps the
+        indentation, and thus the name, that it has in `apply_limit_to_sql`.
+        """
+        script = SQLScript(sql, self.db_engine_spec.engine)
+        return (
+            f"SELECT * FROM (\n{script.format()}\n) "  # noqa: S608
+            "AS __superset_probe WHERE 1 = 0"
+        )
+
     def get_column_description_limit_size(self) -> int:
         return self.db_engine_spec.get_column_description_limit_size()
 

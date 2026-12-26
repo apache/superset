@@ -430,6 +430,12 @@ class DorisEngineSpec(MySQLEngineSpec):
     }
 
     @classmethod
+    def get_column_description_limit_size(cls) -> int:
+        # The zero-row probe is verified against MySQL and MariaDB only, so keep
+        # the one-row probe until it is confirmed on Doris.
+        return 1
+
+    @classmethod
     def epoch_ms_to_dttm(cls) -> str:
         # ``MySQLEngineSpec``'s millisecond template is verified against
         # MySQL only, so keep the generic one until it is confirmed on

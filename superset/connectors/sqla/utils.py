@@ -49,6 +49,8 @@ from superset.sql.parse import SQLScript, Table
 from superset.superset_typing import ResultSetColumnType
 
 if TYPE_CHECKING:
+    from sqlalchemy.engine import Connection
+
     from superset.connectors.sqla.models import SqlaTable
 
 
@@ -204,49 +206,20 @@ def get_columns_description(
     schema: str | None,
     query: str,
 ) -> list[ResultSetColumnType]:
-    # TODO(villebro): refactor to use same code that's used by
-    #  sql_lab.py:execute_sql_statements
-    db_engine_spec = database.db_engine_spec
+    """
+    Run a query as a probe and return the columns it describes.
+    """
+    limit = database.get_column_description_limit_size()
     try:
+        # Both probes run on the same connection, so that a database that is down
+        # or that stops answering is waited on once.
         with database.get_raw_connection(catalog=catalog, schema=schema) as conn:
-            cursor = conn.cursor()
-            limit = database.get_column_description_limit_size()
-            query = database.apply_limit_to_sql(query, limit=limit)
-            mutated_query = database.mutate_sql_based_on_config(query)
-            # Callers validate the pre-mutation SQL is a single read-only
-            # statement, but the mutator runs afterwards. Re-assert both on the
-            # mutated text so a mutator that rewrites the query cannot turn it
-            # into several statements or a write. Fail open when the dialect's
-            # parser cannot read the mutated text, to avoid blocking a
-            # legitimate probe.
-            if mutated_query != query:
-                try:
-                    mutated_script = SQLScript(
-                        mutated_query, engine=db_engine_spec.engine
-                    )
-                except SupersetParseError:
-                    pass
-                else:
-                    _raise_for_unsafe_script(mutated_script)
-            db_engine_spec.execute(cursor, mutated_query, database)
-            result = db_engine_spec.fetch_data(cursor, limit=limit)
-            result_set = SupersetResultSet(result, cursor.description, db_engine_spec)
-            if not result_set.columns and (
-                retry_sql := db_engine_spec.get_column_description_retry_sql(
-                    mutated_query
-                )
-            ):
-                # Some drivers (e.g. clickhouse-connect) fail to populate
-                # cursor.description for a legitimate zero-row metadata probe
-                # once SQL_QUERY_MUTATOR has added leading comments. Retry
-                # once with a comment-safe wrapped query -- see
-                # get_column_description_retry_sql -- before giving up.
-                db_engine_spec.execute(cursor, retry_sql, database)
-                result = db_engine_spec.fetch_data(cursor, limit=limit)
-                result_set = SupersetResultSet(
-                    result, cursor.description, db_engine_spec
-                )
-            return db_engine_spec.expand_nested_columns(cursor, result_set.columns)
+            if limit == 0:
+                columns = _probe_columns_without_rows(database, conn, query)
+                if columns:
+                    return columns
+                limit = 1
+            return _probe_columns(database, conn, query, limit)
     except (SupersetErrorException, SupersetDBAPIError):
         # Preserve exceptions that already carry specific, actionable typing
         # (e.g. OAuth2RedirectError, or a driver connection/timeout error
@@ -256,6 +229,79 @@ def get_columns_description(
         raise
     except Exception as ex:
         raise SupersetGenericDBErrorException(message=str(ex)) from ex
+
+
+def _probe_columns_without_rows(
+    database: Database,
+    conn: Connection,
+    query: str,
+) -> list[ResultSetColumnType] | None:
+    """
+    Describe a query with the zero-row probe, or return None if it needs a row.
+    """
+    try:
+        columns = _probe_columns(database, conn, query, limit=0)
+    except (SupersetErrorException, SupersetDBAPIError):
+        raise
+    except Exception as ex:  # pylint: disable=broad-except
+        # A query can be valid on its own but not as a subquery, e.g. when two of
+        # its columns have the same name.
+        logger.debug("Zero-row column probe failed: %s", ex)
+        return None
+
+    # A driver can leave the types to be read from the rows, and mysqlclient can
+    # return a long name from a derived table with a NUL in it, depending on the
+    # client library that it is built with.
+    if all(
+        column["type"] and "\x00" not in column["column_name"] for column in columns
+    ):
+        return columns
+    return None
+
+
+def _probe_columns(
+    database: Database,
+    conn: Connection,
+    query: str,
+    limit: int,
+) -> list[ResultSetColumnType]:
+    # TODO(villebro): refactor to use same code that's used by
+    #  sql_lab.py:execute_sql_statements
+    db_engine_spec = database.db_engine_spec
+    cursor = conn.cursor()
+    if limit == 0:
+        query = database.get_zero_row_probe_sql(query)
+    else:
+        query = database.apply_limit_to_sql(query, limit=limit)
+    mutated_query = database.mutate_sql_based_on_config(query)
+    # Callers validate the pre-mutation SQL is a single read-only
+    # statement, but the mutator runs afterwards. Re-assert both on the
+    # mutated text so a mutator that rewrites the query cannot turn it
+    # into several statements or a write. Fail open when the dialect's
+    # parser cannot read the mutated text, to avoid blocking a
+    # legitimate probe.
+    if mutated_query != query:
+        try:
+            mutated_script = SQLScript(mutated_query, engine=db_engine_spec.engine)
+        except SupersetParseError:
+            pass
+        else:
+            _raise_for_unsafe_script(mutated_script)
+    db_engine_spec.execute(cursor, mutated_query, database)
+    result = db_engine_spec.fetch_data(cursor, limit=limit)
+    result_set = SupersetResultSet(result, cursor.description, db_engine_spec)
+    if not result_set.columns and (
+        retry_sql := db_engine_spec.get_column_description_retry_sql(mutated_query)
+    ):
+        # Some drivers (e.g. clickhouse-connect) fail to populate
+        # cursor.description for a legitimate zero-row metadata probe
+        # once SQL_QUERY_MUTATOR has added leading comments. Retry
+        # once with a comment-safe wrapped query -- see
+        # get_column_description_retry_sql -- before giving up.
+        db_engine_spec.execute(cursor, retry_sql, database)
+        result = db_engine_spec.fetch_data(cursor, limit=limit)
+        result_set = SupersetResultSet(result, cursor.description, db_engine_spec)
+    return db_engine_spec.expand_nested_columns(cursor, result_set.columns)
 
 
 @lru_cache(maxsize=LRU_CACHE_MAX_SIZE)

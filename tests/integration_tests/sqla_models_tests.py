@@ -58,7 +58,7 @@ from .conftest import only_postgresql
 
 VIRTUAL_TABLE_INT_TYPES: dict[str, Pattern[str]] = {
     "hive": re.compile(r"^INT_TYPE$"),
-    "mysql": re.compile("^LONGLONG$"),
+    "mysql": re.compile(r"^LONG$"),
     "postgresql": re.compile(r"^INTEGER$"),
     "presto": re.compile(r"^INTEGER$"),
     "sqlite": re.compile(r"^INT$"),
