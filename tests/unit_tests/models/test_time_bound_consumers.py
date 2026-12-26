@@ -383,11 +383,24 @@ def test_review_native_timestamp_precedes_date_string_format(app: Flask) -> None
 
 
 @pytest.mark.parametrize("from_db_extra", [False, True])
-@pytest.mark.parametrize("timezone_setting,offset", [("Asia/Shanghai", 0), (None, 8)])
+@pytest.mark.parametrize(
+    "timezone_setting,offset,expected_start,expected_end",
+    [
+        ("Asia/Shanghai", 0, "2024-04-30", "2024-05-31"),
+        (None, 8, "2024-05-01", "2024-06-01"),
+        (None, 32, "2024-04-30", "2024-05-31"),
+    ],
+)
 def test_review_naive_date_strings_keep_dataset_timezone(
-    app: Flask, from_db_extra: bool, timezone_setting: str | None, offset: int
+    app: Flask,
+    from_db_extra: bool,
+    timezone_setting: str | None,
+    offset: int,
+    expected_start: str,
+    expected_end: str,
 ) -> None:
-    """Naive date strings use the same dataset adjustments as naive timestamps."""
+    """Naive date strings follow the dataset timezone, and only the whole days of
+    an Hours offset, as a ``DATE`` column does."""
     extra = '{"timezone": "' + timezone_setting + '"}' if timezone_setting else None
     table, col = _dataset(
         extra, offset=offset, column_type="VARCHAR", uri="postgresql://"
@@ -402,8 +415,8 @@ def test_review_naive_date_strings_keep_dataset_timezone(
         sql = str(
             table.get_time_filter(col, datetime(2024, 5, 1), datetime(2024, 6, 1))
         )
-    assert "'2024-04-30'" in sql
-    assert "'2024-05-31'" in sql
+    assert f"'{expected_start}'" in sql
+    assert f"'{expected_end}'" in sql
 
 
 @pytest.mark.parametrize(

@@ -1858,6 +1858,16 @@ precedence over Hours offset. Columns that Superset reads as a date type are
 treated the same even if the database stores a time of day in them, such as
 Oracle `DATE`. `DATETIME` and `TIMESTAMP` columns are not affected.
 
+### Hours offset and date-only text columns
+
+On a text column whose `python_date_format` holds no time of day, such as
+`%Y-%m-%d` or `%d/%m/%Y`, only the whole days of a dataset's Hours offset apply
+to time range filters, as on a `DATE` column. An offset of 8 hours used to move
+such a range to the day before. Charts on these columns can return different rows
+if the dataset has an Hours offset that isn't a multiple of 24. Databases that
+compare text with a full timestamp, such as SQLite, are not affected, and neither
+are formats with a time of day.
+
 ### Table and AG Grid server pagination for semantic views
 
 Table and AG Grid Table charts backed by semantic views require the optional `ROW_OFFSET`
