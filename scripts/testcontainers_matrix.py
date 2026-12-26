@@ -38,8 +38,11 @@ Only ``import`` statements are followed. At run time the suites also load
 every engine spec module through ``load_engine_specs()``, which this cannot
 see: a change to a spec no suite imports that breaks that load, or changes
 which spec a backend resolves to, is not exercised against a database on
-the pull request. ``tests/unit_tests/db_engine_specs/test_init.py`` covers
-the load itself, and the nightly run covers every dialect.
+the pull request. ``test_spanner_engine_spec_exposes_time_grains`` in
+``tests/unit_tests/db_engine_specs/test_spanner.py`` runs that load unmocked,
+so it fails when a spec module cannot be imported, and it checks the spec the
+Spanner backend resolves to. It does not check which spec the other
+backends resolve to; the nightly run covers every dialect.
 
 Anything shared runs the full matrix: the workflow file, this script,
 ``pyproject.toml`` and ``requirements/`` (driver pins), and any file under
