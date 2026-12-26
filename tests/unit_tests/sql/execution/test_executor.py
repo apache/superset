@@ -5166,3 +5166,28 @@ def test_execute_select_does_not_commit_target(
 
     assert result.status == QueryStatus.SUCCESS
     commit.assert_not_called()
+
+
+def test_execute_mutator_added_dml_is_committed_to_target(
+    mocker: MockerFixture,
+    database_with_dml: Database,
+    transactional_target: Any,
+) -> None:
+    """A whole-script mutator's INSERT persists after the connection closes."""
+    path, count_rows, contextmanager = transactional_target
+    _patch_real_connection(mocker, database_with_dml, path, contextmanager)
+
+    def add_insert(sql: str, **kwargs: Any) -> str:
+        """Prepend a write to the original read-only query."""
+        return f"INSERT INTO t VALUES (1); {sql}"  # noqa: S608
+
+    mocker.patch.dict(
+        current_app.config,
+        {"MUTATE_AFTER_SPLIT": False, "SQL_QUERY_MUTATOR": add_insert},
+    )
+
+    result = database_with_dml.execute("SELECT COUNT(*) FROM t")
+
+    assert result.status == QueryStatus.SUCCESS
+    assert len(result.statements) == 2
+    assert count_rows() == 1

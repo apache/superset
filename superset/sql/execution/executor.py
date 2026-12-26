@@ -1156,7 +1156,7 @@ class SQLExecutor:
         # `MUTATE_AFTER_SPLIT=False` config, and ran as-one engines'
         # scripts as separate statements.
         db_engine_spec = self.database.db_engine_spec
-        _, blocks = build_statement_blocks(
+        execution_script, blocks = build_statement_blocks(
             transformed_script, db_engine_spec, self.database
         )
 
@@ -1192,7 +1192,7 @@ class SQLExecutor:
                 # declines the commit and discards the results.
                 if (
                     len(statement_results) == len(blocks)
-                    and transformed_script.has_mutation()
+                    and execution_script.has_mutation()
                     and not commit_target_transaction(query, conn.commit)
                 ):
                     return []
