@@ -1364,6 +1364,33 @@ def test_pivot_null_categorical_index_does_not_merge_with_literal() -> None:
     assert result.loc["r2", "sales"] == 10.0
 
 
+@pytest.mark.parametrize("categorical", [False, True])
+@pytest.mark.parametrize("fill_value", ["", None])
+def test_pivot_empty_column_fill_value(
+    categorical: bool, fill_value: str | None
+) -> None:
+    values = ["a", None]
+    df = DataFrame(
+        {
+            "row": ["r1", "r1"],
+            "col": pd.Categorical(values) if categorical else values,
+            "v": [10, 99],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["row"],
+        columns=["col"],
+        aggregates={"v": {"operator": "sum"}},
+        column_fill_value=fill_value,
+    )
+    assert result.loc["r1", ("v", "a")] == 10
+    if fill_value is None:
+        assert result.columns.tolist() == [("v", "a")]
+    else:
+        assert result.loc["r1", ("v", "")] == 99
+
+
 def test_pivot_custom_column_fill_does_not_merge_with_literal() -> None:
     """A custom column_fill_value has the same collision risk as the default
     '<NULL>': a literal value equal to the fill value must stay distinct
