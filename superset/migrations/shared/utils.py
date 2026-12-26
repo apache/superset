@@ -511,6 +511,63 @@ def create_index(
     )
 
 
+def create_index_concurrently(
+    table_name: str, index_name: str, expression: str
+) -> None:
+    """
+    Build a PostgreSQL index without blocking writes to the table.
+
+    Online, this runs ``CREATE INDEX CONCURRENTLY IF NOT EXISTS`` inside an
+    ``autocommit_block()``, since ``CONCURRENTLY`` can't run in a transaction.
+    A failed concurrent build leaves an INVALID index behind that
+    ``IF NOT EXISTS`` would keep forever, so an existing index of that name
+    with ``pg_index.indisvalid`` false is dropped (``DROP INDEX CONCURRENTLY``)
+    and built again. A valid index is left alone.
+
+    Offline (``--sql``) mode has no live database to probe for an INVALID
+    index, so a plain ``CREATE INDEX IF NOT EXISTS`` is emitted
+    instead. If a failed build left an INVALID index, drop it by hand first.
+
+    PostgreSQL only: callers pick other dialects' paths themselves, and any
+    other dialect raises ``ValueError``.
+
+    :param table_name: The table to index.
+    :param index_name: The name of the index to build.
+    :param expression: The indexed columns or expressions as SQL, without the
+        surrounding parentheses, e.g. ``"database_id"`` or ``"lower(username)"``.
+    :raises ValueError: If the migration is not running against PostgreSQL.
+    """
+    context = op.get_context()
+    if context.dialect.name != "postgresql":
+        raise ValueError(
+            f"create_index_concurrently is PostgreSQL only, not {context.dialect.name}"
+        )
+    if context.as_sql:
+        op.execute(
+            f"CREATE INDEX IF NOT EXISTS {index_name} ON {table_name} ({expression})"
+        )
+        return
+
+    with context.autocommit_block():
+        invalid = op.get_bind().scalar(
+            text(
+                "SELECT 1 FROM pg_index "
+                "WHERE indexrelid = to_regclass(:name) AND NOT indisvalid"
+            ),
+            {"name": index_name},
+        )
+        if invalid:
+            logger.warning(
+                "Rebuilding %s: an earlier concurrent build left it INVALID",
+                index_name,
+            )
+            op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {index_name}")
+        op.execute(
+            f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {index_name} "
+            f"ON {table_name} ({expression})"
+        )
+
+
 def drop_index(table_name: str, index_name: str) -> None:
     """
     Drops an index from an existing database table.

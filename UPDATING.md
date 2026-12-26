@@ -242,7 +242,12 @@ assists people when migrating to a new version.
   autocommit on, so turn off any client setting that opens a transaction
   automatically. If the metadata tables aren't on the default `search_path`,
   use the schema-qualified name the check prints in the `DROP`, and
-  `ON <schema>.ab_user` in the `CREATE`.
+  `ON <schema>.ab_user` in the `CREATE`. Installs that track `master` and are
+  already stamped at `f72b6e9c104a` can have the same problem with
+  `idx_oauth2_tokens_database_id`: if the check lists it, drop it the same way
+  and run
+  `CREATE INDEX CONCURRENTLY idx_oauth2_tokens_database_id ON database_user_oauth2_tokens (database_id)`
+  (`ON <schema>.database_user_oauth2_tokens` if the tables aren't on the default `search_path`).
 - **Breaking:** Import failures on the chart, dataset, database and saved-query
   `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
   one of those bundles, are reported the way dashboard imports have been since
