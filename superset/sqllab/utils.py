@@ -29,6 +29,7 @@ from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetErrorException, SupersetParseError
 from superset.models.sql_lab import TabState
 from superset.sql.parse import process_jinja_sql, SQLScript, Table
+from superset.utils import json
 
 if TYPE_CHECKING:
     from superset.models.core import Database
@@ -90,6 +91,30 @@ def write_ipc_buffer(table: pa.Table) -> pa.Buffer:
     return sink.getvalue()
 
 
+def _tab_position(extra_json: str | None) -> int | None:
+    try:
+        position = json.loads(extra_json or "{}").get("position")
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if isinstance(position, bool) or not isinstance(position, int):
+        return None
+    return position
+
+
+def _order_tab_states(rows: list[Any]) -> list[dict[str, Any]]:
+    """
+    Order tab states by the ``position`` saved in their ``extra_json`` when
+    tabs are dragged; tabs without one keep their id order, after the others.
+    ``rows`` must already be in id order (the sort is stable).
+    """
+    positions = [_tab_position(extra_json) for _id, _label, extra_json in rows]
+    ordered = sorted(
+        zip(rows, positions, strict=True),
+        key=lambda item: (item[1] is None, item[1] or 0),
+    )
+    return [{"id": row[0], "label": row[1]} for row, _position in ordered]
+
+
 def bootstrap_sqllab_data(user_id: int | None) -> dict[str, Any]:
     tabs_state: list[Any] = []
     active_tab: Any = None
@@ -106,10 +131,11 @@ def bootstrap_sqllab_data(user_id: int | None) -> dict[str, Any]:
 
     # These are unnecessary if sqllab backend persistence is disabled
     if is_feature_enabled("SQLLAB_BACKEND_PERSISTENCE"):
-        # send list of tab state ids
-        tabs_state = (
-            db.session.query(TabState.id, TabState.label)
+        # send list of tab state ids, in the order the user arranged them
+        tabs_state = _order_tab_states(
+            db.session.query(TabState.id, TabState.label, TabState.extra_json)
             .filter_by(user_id=user_id)
+            .order_by(TabState.id)
             .all()
         )
         # return first active tab, or fallback to another one if no tab is active

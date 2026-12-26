@@ -18,6 +18,7 @@ from typing import Any
 from unittest import mock
 
 import pytest
+from sqlalchemy.orm.session import Session
 
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
@@ -518,3 +519,48 @@ def test_render_and_authorize_sql_scans_partition_macros_once(
         render_and_authorize_sql(database, sql, {}, catalog=None, schema="main")
 
     spy_process.assert_called_once_with(sql, database, partition_macros_only=True)
+
+
+def test_bootstrap_sqllab_data_orders_tabs_by_saved_position(
+    session: Session,
+) -> None:
+    """
+    Tabs come back in the order the user dragged them into (``position`` in
+    each tab's ``extra_json``). Tabs without a position keep the old id order
+    after the positioned ones, so existing users see no change.
+    """
+    from superset.models.sql_lab import TabState
+
+    TabState.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    user_id = 1
+    tabs = [
+        TabState(user_id=user_id, label="first", extra_json='{"position": 2}'),
+        TabState(user_id=user_id, label="second", extra_json="{}"),
+        TabState(user_id=user_id, label="third", extra_json='{"position": 0}'),
+        TabState(user_id=user_id, label="fourth", extra_json='{"position": 1}'),
+        TabState(user_id=user_id, label="fifth"),
+        TabState(user_id=2, label="someone else's", extra_json='{"position": 0}'),
+    ]
+    session.add_all(tabs)
+    session.commit()
+
+    with (
+        mock.patch("superset.sqllab.utils.DatabaseDAO.find_all", return_value=[]),
+        mock.patch("superset.sqllab.utils.is_feature_enabled", return_value=True),
+    ):
+        result = bootstrap_sqllab_data(user_id=user_id)
+
+    assert [tab["label"] for tab in result["tab_state_ids"]] == [
+        "third",
+        "fourth",
+        "first",
+        "second",
+        "fifth",
+    ]
+    assert [tab["id"] for tab in result["tab_state_ids"]] == [
+        tabs[2].id,
+        tabs[3].id,
+        tabs[0].id,
+        tabs[1].id,
+        tabs[4].id,
+    ]

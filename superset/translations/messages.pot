@@ -2556,6 +2556,9 @@ msgstr ""
 msgid "An error occurred while saving the semantic view"
 msgstr ""
 
+msgid "An error occurred while saving the tab order. Please contact your administrator."
+msgstr ""
+
 msgid "An error occurred while starring this chart"
 msgstr ""
 

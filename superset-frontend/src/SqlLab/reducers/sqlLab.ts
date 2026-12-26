@@ -475,6 +475,20 @@ export default function sqlLabReducer(
       };
       return alterInObject(state, 'queries', action.query!, alts);
     },
+    [actions.REORDER_QUERY_EDITORS]() {
+      const order = new Map(
+        (action.queryEditorIds ?? []).map((id, index) => [id, index]),
+      );
+      const rank = (id: string) => order.get(id) ?? Number.MAX_SAFE_INTEGER;
+      return {
+        ...state,
+        queryEditors: [...state.queryEditors]
+          .sort((a, b) => rank(a.id) - rank(b.id))
+          .map((qe, position) =>
+            qe.inLocalStorage ? { ...qe, position } : qe,
+          ),
+      };
+    },
     [actions.SET_ACTIVE_QUERY_EDITOR]() {
       const qeIds = state.queryEditors.map(qe => qe.id);
       if (
