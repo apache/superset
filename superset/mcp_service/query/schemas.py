@@ -22,7 +22,7 @@ Pydantic schemas for query history-related responses
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any, Dict, List, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -89,7 +89,7 @@ class QueryFilter(ColumnOperator):
         ...,
         description="Operator to use.",
     )
-    value: str | int | float | bool | List[str | int | float | bool] = Field(
+    value: str | int | float | bool | list[str | int | float | bool] = Field(
         ...,
         description=(
             "Value to filter by (type depends on col and opr). For start_time, "
@@ -161,7 +161,7 @@ class QueryInfo(BaseModel):
     )
 
     @model_serializer(mode="wrap")
-    def _filter_fields_by_context(self, serializer: Any, info: Any) -> Dict[str, Any]:
+    def _filter_fields_by_context(self, serializer: Any, info: Any) -> dict[str, Any]:
         data = filter_user_directory_fields(serializer(self))
 
         if info.context and isinstance(info.context, dict):
@@ -174,7 +174,7 @@ class QueryInfo(BaseModel):
 
 
 class QueryList(PaginatedResponse[QueryFilter]):
-    queries: List[QueryInfo]
+    queries: list[QueryInfo]
 
 
 class ListQueriesRequest(PaginatedListRequest[QueryFilter]):
