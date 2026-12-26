@@ -2479,6 +2479,50 @@ async def test_create_virtual_dataset_retries_after_column_conflict(
             assert [metric.metric_name for metric in dataset.metrics] == ["count"]
 
 
+def test_create_virtual_dataset_rolls_back_unexpected_update_error(
+    session: Session,
+) -> None:
+    from contextlib import ExitStack
+
+    from superset import security_manager
+    from superset.commands.dataset.exceptions import DatasetUpdateFailedError
+    from superset.commands.dataset.update import UpdateDatasetCommand
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+    from superset.mcp_service.dataset.tool.create_virtual_dataset import _create_dataset
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    database = Database(database_name="sales", sqlalchemy_uri="sqlite://")
+    session.add(database)
+    session.commit()
+    request = CreateVirtualDatasetRequest(
+        database_id=database.id,
+        dataset_name="orders",
+        sql="SELECT 1 AS amount",
+        metrics=[{"metric_name": "total", "expression": "SUM(amount)"}],
+    )
+    properties = {
+        "database": database.id,
+        "table_name": request.dataset_name,
+        "sql": request.sql,
+    }
+    failure = RuntimeError("unexpected update failure")
+    with (
+        patch.object(security_manager, "can_access_all_datasources", return_value=True),
+        patch.object(security_manager, "is_admin", return_value=True),
+        patch.object(UpdateDatasetCommand, "run", side_effect=failure),
+        ExitStack() as events,
+        pytest.raises(DatasetUpdateFailedError) as exc,
+    ):
+        _create_dataset(properties, request, events)
+
+    assert exc.value.__cause__ is failure
+    assert tuple(
+        session.query(model.__table__).count()
+        for model in (SqlaTable, TableColumn, SqlMetric)
+    ) == (0, 0, 0)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "exception_to_raise",
