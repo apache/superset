@@ -31,15 +31,18 @@ logger = logging.getLogger(__name__)
 class DelFavoriteDashboardCommand(BaseCommand):
     def __init__(self, dashboard_id: int) -> None:
         self._dashboard_id = dashboard_id
-        self._dashboard: Dashboard | None = None
 
     @transaction(on_error=partial(on_error, reraise=DashboardUnfaveError))
     def run(self) -> None:
-        self.validate()
-        if self._dashboard:
-            return DashboardDAO.remove_favorite(self._dashboard)
+        dashboard = self.validate()
+        if dashboard is None:
+            dashboard = self._validated_dashboard()
+        return DashboardDAO.remove_favorite(dashboard)
 
-    def validate(self) -> None:
+    def validate(self) -> Dashboard:  # type: ignore[override]
+        return self._validated_dashboard()
+
+    def _validated_dashboard(self) -> Dashboard:
+        """Load the dashboard, raising when it is missing or inaccessible."""
         # Raises DashboardNotFoundError or DashboardAccessDeniedError
-        dashboard = DashboardDAO.get_by_id_or_slug(self._dashboard_id)
-        self._dashboard = dashboard
+        return DashboardDAO.get_by_id_or_slug(self._dashboard_id)

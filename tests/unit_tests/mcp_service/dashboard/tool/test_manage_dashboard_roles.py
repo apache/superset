@@ -86,18 +86,21 @@ class TestManageDashboardRoles:
         mock_get: Mock,
         mock_get_or_create: Mock,
         mock_flag: Mock,
-        mcp_server: object,
+        logging_client: tuple[Client, list[str]],
     ) -> None:
         new_subject = _mock_subject(200, 5, "Analyst")
         dash = _mock_dashboard(viewers=[])
         mock_get.return_value = dash
         mock_get_or_create.side_effect = _get_or_create_side_effect({5: new_subject})
 
-        async with Client(mcp_server) as client:
+        client, messages = logging_client
+        async with client:
             result = await client.call_tool(
                 "manage_dashboard_roles",
                 {"request": {"identifier": 42, "add_role_ids": [5]}},
             )
+
+        assert "Dashboard 42 roles updated: [5]" in messages
 
         mock_get_or_create.assert_called_once_with(5)
         assert dash.viewers == [new_subject]
@@ -582,7 +585,7 @@ class TestManageDashboardRoles:
         mock_session: Mock,
         mock_get: Mock,
         mock_flag: Mock,
-        mcp_server: object,
+        logging_client: tuple[Client, list[str]],
     ) -> None:
         """ "Adding" an already-assigned role is a no-op: no DB write, no
         added/removed deltas, and — mirroring manage_dashboard_owners — an
@@ -592,11 +595,14 @@ class TestManageDashboardRoles:
         dash = _mock_dashboard(viewers=[existing])
         mock_get.return_value = dash
 
-        async with Client(mcp_server) as client:
+        client, messages = logging_client
+        async with client:
             result = await client.call_tool(
                 "manage_dashboard_roles",
                 {"request": {"identifier": 42, "add_role_ids": [5]}},
             )
+
+        assert "Dashboard 42 roles unchanged; no-op request." in messages
 
         mock_session.commit.assert_not_called()
         payload = json.loads(result.content[0].text)

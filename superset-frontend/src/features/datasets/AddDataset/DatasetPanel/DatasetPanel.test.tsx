@@ -185,3 +185,20 @@ test('sorts the column list by type when sorting by Datatype', () => {
   const sorted = [...exampleColumns].sort(sorter);
   expect(sorted.map(c => c.type)).toEqual(['DATE', 'NUMBER', 'STRING']);
 });
+
+test('translates the column list headers', () => {
+  // The headers are resolved when the module loads, so the translations have to
+  // be registered in a fresh module registry before the panel is required.
+  jest.isolateModules(() => {
+    const { addTranslation } = require('@apache-superset/core/translation');
+    addTranslation('Column name', ['Nom de colonne']);
+    addTranslation('Data type', ['Type de données']);
+
+    const {
+      tableColumnDefinition: translatedColumns,
+    } = require('./DatasetPanel');
+    expect(
+      translatedColumns.map(({ title }: { title: string }) => title),
+    ).toEqual(['Nom de colonne', 'Type de données']);
+  });
+});

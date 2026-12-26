@@ -27,10 +27,69 @@ from flask import g
 from flask.cli import with_appcontext
 
 from superset import security_manager
-from superset.extensions import db
 from superset.utils.core import override_user, write_zip_entry
 
 logger = logging.getLogger(__name__)
+
+
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
+def _can_export_charts(charts: list[Any]) -> bool:
+    """
+    Whether a related export of ``charts`` finds everything it looks up for the
+    current user: the charts, the annotation source charts the user can read, and
+    the datasets of both.
+
+    An annotation source chart the user can't read doesn't count against the
+    charts: the export leaves that annotation layer out and logs a warning.
+
+    A chart can be shared with a user who can't read its dataset, so the datasets
+    are checked separately, with the lookup the dataset export makes.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.commands.chart.export import ExportChartsCommand, find_chart_dataset
+    from superset.daos.chart import ChartDAO
+    from superset.daos.dataset import DatasetDAO
+
+    chart_ids = ExportChartsCommand.chart_ids_with_annotation_sources(charts)
+    readable_charts = ChartDAO.find_by_ids(chart_ids)
+    if len(readable_charts) != len(chart_ids):
+        return False
+    dataset_ids = {
+        dataset.id
+        for chart in readable_charts
+        if (dataset := find_chart_dataset(chart))
+    }
+    readable_datasets = DatasetDAO.find_by_ids(
+        sorted(dataset_ids), skip_visibility_filter=True
+    )
+    return len(readable_datasets) == len(dataset_ids)
+
+
+def _exportable_dashboard_ids(dashboards: list[Any], username: str) -> list[int]:
+    """
+    Return the IDs of the dashboards whose charts and datasets the current user
+    can all read.
+
+    Exporting a dashboard exports its charts and their datasets too, and fails
+    when any of them is not found for the current user, which would end the whole
+    export. Those dashboards are left out and logged instead.
+    """
+    dashboard_ids = []
+    for dashboard in dashboards:
+        if not _can_export_charts(dashboard.slices):
+            logger.warning(
+                "Skipping dashboard %r (id %s): user %s can't access all of its "
+                "charts and their datasets",
+                dashboard.dashboard_title,
+                dashboard.id,
+                username,
+            )
+            continue
+        dashboard_ids.append(dashboard.id)
+    return dashboard_ids
 
 
 def _error_lines(errors: Any, path: str = "") -> Iterator[str]:
@@ -148,29 +207,60 @@ def import_directory(
     "-f",
     help="Specify the file to export to",
 )
-def export_dashboards(dashboard_file: Optional[str] = None) -> None:
+@click.option(
+    "--username",
+    "-u",
+    required=False,
+    default="admin",
+    help=(
+        "Specify the user name to export dashboards as. Only dashboards this user "
+        "can access, along with all of their charts and datasets, are exported"
+    ),
+)
+def export_dashboards(
+    dashboard_file: Optional[str] = None, username: str = "admin"
+) -> None:
     """Export dashboards to ZIP file"""
     # pylint: disable=import-outside-toplevel
     from superset.commands.dashboard.export import ExportDashboardsCommand
-    from superset.models.dashboard import Dashboard
+    from superset.daos.dashboard import DashboardDAO
 
-    g.user = security_manager.find_user(username="admin")
-
-    dashboard_ids = [id_ for (id_,) in db.session.query(Dashboard.id).all()]
-    timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-    root = f"dashboard_export_{timestamp}"
-    dashboard_file = dashboard_file or f"{root}.zip"
-
-    try:
-        with ZipFile(dashboard_file, "w") as bundle:
-            for file_name, file_content in ExportDashboardsCommand(dashboard_ids).run():
-                write_zip_entry(bundle, f"{root}/{file_name}", file_content().encode())
-    except Exception:  # pylint: disable=broad-except
-        logger.exception(
-            "There was an error when exporting the dashboards, please check "
-            "the exception traceback in the log"
+    user = security_manager.find_user(username=username)
+    if user is None:
+        raise click.BadParameter(
+            f"User '{username}' not found.", param_hint="'--username'"
         )
-        sys.exit(1)
+    with override_user(user=user):
+        dashboards = DashboardDAO.find_all()
+        dashboard_ids = _exportable_dashboard_ids(dashboards, username)
+        timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+        root = f"dashboard_export_{timestamp}"
+        dashboard_file = dashboard_file or f"{root}.zip"
+
+        try:
+            with ZipFile(dashboard_file, "w") as bundle:
+                for file_name, file_content in ExportDashboardsCommand(
+                    dashboard_ids
+                ).run():
+                    write_zip_entry(
+                        bundle, f"{root}/{file_name}", file_content().encode()
+                    )
+        except Exception:  # pylint: disable=broad-except
+            logger.exception(
+                "There was an error when exporting the dashboards, please check "
+                "the exception traceback in the log"
+            )
+            sys.exit(1)
+
+    click.echo(
+        f"Exported {_plural(len(dashboard_ids), 'dashboard')} as {username} "
+        f"to {dashboard_file}"
+    )
+    if skipped := len(dashboards) - len(dashboard_ids):
+        click.echo(
+            f"Skipped {_plural(skipped, 'dashboard')} {username} can see, but with "
+            f"charts or datasets {username} can't access"
+        )
 
 
 @click.command()
@@ -180,29 +270,52 @@ def export_dashboards(dashboard_file: Optional[str] = None) -> None:
     "-f",
     help="Specify the file to export to",
 )
-def export_datasources(datasource_file: Optional[str] = None) -> None:
+@click.option(
+    "--username",
+    "-u",
+    required=False,
+    default="admin",
+    help=(
+        "Specify the user name to export datasources as. Only datasources this user "
+        "can access are exported"
+    ),
+)
+def export_datasources(
+    datasource_file: Optional[str] = None, username: str = "admin"
+) -> None:
     """Export datasources to ZIP file"""
     # pylint: disable=import-outside-toplevel
     from superset.commands.dataset.export import ExportDatasetsCommand
-    from superset.connectors.sqla.models import SqlaTable
+    from superset.daos.dataset import DatasetDAO
 
-    g.user = security_manager.find_user(username="admin")
-
-    dataset_ids = [id_ for (id_,) in db.session.query(SqlaTable.id).all()]
-    timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-    root = f"dataset_export_{timestamp}"
-    datasource_file = datasource_file or f"{root}.zip"
-
-    try:
-        with ZipFile(datasource_file, "w") as bundle:
-            for file_name, file_content in ExportDatasetsCommand(dataset_ids).run():
-                write_zip_entry(bundle, f"{root}/{file_name}", file_content().encode())
-    except Exception:  # pylint: disable=broad-except
-        logger.exception(
-            "There was an error when exporting the datasets, please check "
-            "the exception traceback in the log"
+    user = security_manager.find_user(username=username)
+    if user is None:
+        raise click.BadParameter(
+            f"User '{username}' not found.", param_hint="'--username'"
         )
-        sys.exit(1)
+    with override_user(user=user):
+        dataset_ids = [dataset.id for dataset in DatasetDAO.find_all()]
+        timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+        root = f"dataset_export_{timestamp}"
+        datasource_file = datasource_file or f"{root}.zip"
+
+        try:
+            with ZipFile(datasource_file, "w") as bundle:
+                for file_name, file_content in ExportDatasetsCommand(dataset_ids).run():
+                    write_zip_entry(
+                        bundle, f"{root}/{file_name}", file_content().encode()
+                    )
+        except Exception:  # pylint: disable=broad-except
+            logger.exception(
+                "There was an error when exporting the datasets, please check "
+                "the exception traceback in the log"
+            )
+            sys.exit(1)
+
+    click.echo(
+        f"Exported {_plural(len(dataset_ids), 'dataset')} as {username} "
+        f"to {datasource_file}"
+    )
 
 
 @click.command()
@@ -226,12 +339,20 @@ def export_datasources(datasource_file: Optional[str] = None) -> None:
     help="Apply the changes the dashboards' time ranges need to fit the time "
     "range limits",
 )
+@click.option(
+    "--overwrite-all",
+    is_flag=True,
+    default=False,
+    help="Also overwrite the charts, datasets and databases the dashboards use, "
+    "not only the dashboards themselves",
+)
 @ignore_unknown_fields_option
 def import_dashboards(
     path: str,
     username: Optional[str],
     ignore_unknown_fields: bool,
     adjust_time_ranges: bool = False,
+    overwrite_all: bool = False,
 ) -> None:
     """Import dashboards from ZIP file"""
     # pylint: disable=import-outside-toplevel
@@ -249,6 +370,7 @@ def import_dashboards(
     command = ImportDashboardsCommand(
         contents,
         overwrite=True,
+        overwrite_all=overwrite_all,
         adjust_time_ranges=adjust_time_ranges,
         ignore_unknown_fields=ignore_unknown_fields,
     )
@@ -324,14 +446,33 @@ def import_datasources(
     default=False,
     help="Print JSON to stdout",
 )
+@click.option(
+    "--strict",
+    is_flag=True,
+    default=False,
+    help="Exit with an error, writing nothing, if part of a dashboard is left out",
+)
 def legacy_export_dashboards(
-    dashboard_file: Optional[str], print_stdout: bool = False
+    dashboard_file: Optional[str], print_stdout: bool = False, strict: bool = False
 ) -> None:
     """Export dashboards to JSON"""
     # pylint: disable=import-outside-toplevel
     from superset.utils import dashboard_import_export
 
-    data = dashboard_import_export.export_dashboards()
+    skipped: list[str] = []
+    data = dashboard_import_export.export_dashboards(skipped)
+    if skipped:
+        # stderr, as stdout may carry the export itself
+        parts = "1 part was" if len(skipped) == 1 else f"{len(skipped)} parts were"
+        click.secho(
+            f"The export is incomplete: {parts} left out",
+            fg="red" if strict else "yellow",
+            err=True,
+        )
+        for line in skipped:
+            click.echo(f"  {line}", err=True)
+        if strict:
+            sys.exit(1)
     if print_stdout or not dashboard_file:
         print(data)
     if dashboard_file:

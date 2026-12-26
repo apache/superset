@@ -76,6 +76,7 @@ This creates a complete project structure:
 
 ```
 hello-world/
+├── .gitignore               # Ignores build output and dependencies
 ├── extension.json           # Extension metadata and configuration
 ├── backend/                 # Backend Python code
 │   ├── src/

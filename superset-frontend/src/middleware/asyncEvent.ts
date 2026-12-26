@@ -199,10 +199,15 @@ const cancelTask = (taskId: string, tabId: string) => {
   // still watching the shared task, it keeps running and only aborts once its
   // last tab leaves. Reading getTabId() at cancel time could send a reassigned id
   // (a duplicate-tab collision) and orphan the original per-tab subscription.
+  //
+  // keepalive lets the cancel outlive the page when the abort comes from the
+  // tab being closed or reloaded (Explore aborts its running query on
+  // `pagehide`).
   SupersetClient.post({
     endpoint: `/api/v1/task/${taskId}/cancel`,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ tab_id: tabId }),
+    keepalive: true,
   }).catch(error => {
     logging.warn('Failed to cancel task', taskId, error);
   });
@@ -366,12 +371,17 @@ const loadStatusChanges = async (generation: number) => {
   if (stopIfStale(generation)) return;
   if (waitersByTaskId.size) {
     try {
+      const requestCursor = cursor;
       const { statuses, cursor: next } = await fetchStatusChanges({
-        cursor,
+        cursor: requestCursor,
         task_type: CHART_QUERY_TASK_TYPE,
       });
       if (stopIfStale(generation)) return;
-      cursor = next;
+      // A waiter registering mid-flight may have rewound the cursor (as in
+      // runCatchUp); keep that so the next poll doesn't skip its statuses.
+      if (cursor === requestCursor) {
+        cursor = next;
+      }
       // "Progress" = the batch carried a change for a task we're awaiting; check
       // membership before applyStatus, which deletes a settled task's waiters.
       let progressed = false;

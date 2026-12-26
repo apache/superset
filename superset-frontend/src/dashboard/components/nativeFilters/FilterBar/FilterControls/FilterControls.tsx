@@ -76,7 +76,10 @@ import { CrossFilterIndicator } from '../../selectors';
 import CrossFilter from '../CrossFilters/CrossFilter';
 import { useFilterOutlined } from '../useFilterOutlined';
 import { isRequiredFirst, useChartsVerboseMaps } from '../utils';
-import { isHiddenSemanticCustomization } from '../../utils';
+import {
+  getFilterDisplayName,
+  isHiddenSemanticCustomization,
+} from '../../utils';
 import FilterControl from './FilterControl';
 import FilterDivider from './FilterDivider';
 
@@ -97,7 +100,7 @@ type FilterControlsProps = {
     dataMask: DataMask,
   ) => void;
   chartCustomizationValues: (ChartCustomization | ChartCustomizationDivider)[];
-  clearAllTriggers?: Record<string, boolean>;
+  clearAllTriggers?: Record<string, boolean | DataMask>;
   onClearAllComplete?: (filterId: string) => void;
   cascadeReinitTriggers?: Record<string, number>;
   onCascadeReinitComplete?: (filterId: string) => void;
@@ -677,7 +680,7 @@ const FilterControls: FC<FilterControlsProps> = ({
               : t(
                   'Applied filters: %s',
                   activeOverflowedFiltersInScope
-                    .map(filter => filter.name)
+                    .map(filter => getFilterDisplayName(filter))
                     .join(', '),
                 )
           }

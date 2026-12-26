@@ -17,6 +17,7 @@
  * under the License.
  */
 import { isEmpty } from 'lodash-es';
+// oxlint-disable-next-line no-restricted-imports - lodash/fp usage is needed
 import { mapValues, flow, keyBy } from 'lodash/fp';
 import {
   JsonValue,

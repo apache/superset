@@ -18,6 +18,7 @@
  */
 import type { ReactNode } from 'react';
 import { Suspense } from 'react';
+import fetchMock from 'fetch-mock';
 import {
   act,
   createStore,
@@ -47,6 +48,10 @@ import {
   UPDATE_COMPONENTS,
 } from 'src/dashboard/actions/dashboardLayout';
 import { DASHBOARD_HEADER_ID } from 'src/dashboard/util/constants';
+import {
+  parseRisonFilters,
+  RISON_UNMATCHED_DATAMASK_ID,
+} from 'src/dashboard/util/risonFilters';
 import { getUrlParam, type UrlParam } from 'src/utils/urlUtils';
 import {
   fetchFilterValue,
@@ -214,6 +219,142 @@ beforeEach(() => {
     result: [],
     error: null,
     status: 'complete',
+  });
+});
+
+const STOP_URL = 'glob:*/api/v1/chart/data/stop';
+const stopCalls = () => fetchMock.callHistory.calls(STOP_URL);
+
+afterEach(() => {
+  fetchMock.removeRoute(STOP_URL);
+});
+
+async function renderDashboardWithChartQueries() {
+  fetchMock.clearHistory();
+  fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
+  const charts = {
+    1: {
+      id: 1,
+      triggerQuery: false,
+      chartStatus: 'loading',
+      chartUpdateEndTime: null,
+      latestQueryId: 'running-1',
+      queryController: new AbortController(),
+    },
+    2: {
+      id: 2,
+      triggerQuery: false,
+      chartStatus: 'loading',
+      chartUpdateEndTime: null,
+      latestQueryId: 'running-2',
+      queryController: new AbortController(),
+    },
+    3: {
+      id: 3,
+      triggerQuery: false,
+      chartStatus: 'success',
+      chartUpdateEndTime: 1700000000000,
+      latestQueryId: 'finished-3',
+      queryController: new AbortController(),
+    },
+  };
+  const store = createStore(
+    {
+      charts,
+      dashboardInfo: { id: 1, metadata: {} },
+      dashboardState: { sliceIds: [1, 2, 3] },
+      nativeFilters: { filters: {} },
+      dataMask: {},
+    },
+    reducerIndex,
+  );
+  const { rerender, unmount } = render(
+    <Suspense fallback="loading">
+      <DashboardPage idOrSlug="1" />
+    </Suspense>,
+    { store, useRouter: true },
+  );
+  await screen.findByText('DashboardBuilder');
+  expect(stopCalls()).toHaveLength(0);
+  return { charts, rerender, store, unmount };
+}
+
+async function expectOnlyRunningQueriesStopped(
+  charts: Record<number, { queryController: AbortController }>,
+) {
+  expect(charts[1].queryController.signal.aborted).toBe(true);
+  expect(charts[2].queryController.signal.aborted).toBe(true);
+  expect(charts[3].queryController.signal.aborted).toBe(false);
+  await waitFor(() => expect(stopCalls()).toHaveLength(2));
+  expect(
+    stopCalls().map(call => JSON.parse(call.options.body as string)),
+  ).toEqual(
+    expect.arrayContaining([
+      { client_id: 'running-1' },
+      { client_id: 'running-2' },
+    ]),
+  );
+  for (const call of stopCalls()) {
+    expect((call.options as RequestInit).keepalive).toBe(true);
+  }
+}
+
+test('unmounting the dashboard aborts and stops only its in-flight chart queries', async () => {
+  const { charts, unmount } = await renderDashboardWithChartQueries();
+  unmount();
+  await expectOnlyRunningQueriesStopped(charts);
+});
+
+test('pagehide stops in-flight dashboard queries once across a subsequent unmount', async () => {
+  const { charts, unmount } = await renderDashboardWithChartQueries();
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+  });
+  await expectOnlyRunningQueriesStopped(charts);
+
+  unmount();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(stopCalls()).toHaveLength(2);
+});
+
+test('changing idOrSlug stops in-flight chart queries from the previous dashboard', async () => {
+  const { charts, rerender } = await renderDashboardWithChartQueries();
+  rerender(
+    <Suspense fallback="loading">
+      <DashboardPage idOrSlug="2" />
+    </Suspense>,
+  );
+  await expectOnlyRunningQueriesStopped(charts);
+});
+
+test('only a persisted pageshow retriggers the dashboard queries stopped by pagehide', async () => {
+  const { charts, store } = await renderDashboardWithChartQueries();
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+  });
+  await expectOnlyRunningQueriesStopped(charts);
+
+  act(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: false }),
+    );
+  });
+  const chartState = () => (store.getState() as unknown as RootState).charts;
+  expect(chartState()).toMatchObject({
+    1: { triggerQuery: false },
+    2: { triggerQuery: false },
+    3: { triggerQuery: false },
+  });
+
+  act(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    );
+  });
+  expect(chartState()).toMatchObject({
+    1: { triggerQuery: true },
+    2: { triggerQuery: true },
+    3: { triggerQuery: false },
   });
 });
 
@@ -1807,6 +1948,72 @@ test('URL filters (?f=) skip saved selections instead of merging with them', asy
 
   await waitForHydration();
   expect(hydratedDataMask()[savedCountryMask.id]).toBeUndefined();
+});
+
+// Removing a URL Filters chip rebuilds the remaining filters from the URL, so
+// the URL has to carry the column name the routed clause was applied with.
+test('URL filters routed past a native filter are rewritten with its column name', async () => {
+  window.history.replaceState({}, '', '/?f=(NOT:(Country:USA))');
+  renderPersistingDashboard();
+
+  await waitForHydration();
+  expect(
+    hydratedDataMask()[RISON_UNMATCHED_DATAMASK_ID].extraFormData.filters,
+  ).toEqual([{ col: 'country', op: '!=', val: 'USA' }]);
+  expect(new URLSearchParams(window.location.search).get('f')).toBe(
+    '(NOT:(country:USA))',
+  );
+});
+
+const routedCountryClauses = [
+  { subject: 'country', operator: '!=', comparator: 'USA' },
+  { subject: 'country', operator: '!=', comparator: 'Canada' },
+];
+
+const urlClauses = () =>
+  parseRisonFilters(new URLSearchParams(window.location.search).get('f') ?? '');
+
+// Two routed clauses on one column both apply under the native column name, so
+// both are written back to the URL with that spelling.
+test('URL filters keep every routed clause on one column when rewritten', async () => {
+  window.history.replaceState({}, '', '/?f=(NOT:(Country:USA,country:Canada))');
+  renderPersistingDashboard();
+
+  await waitForHydration();
+  expect(
+    hydratedDataMask()[RISON_UNMATCHED_DATAMASK_ID].extraFormData.filters,
+  ).toHaveLength(2);
+  expect(urlClauses()).toHaveLength(2);
+  expect(urlClauses()).toEqual(expect.arrayContaining(routedCountryClauses));
+});
+
+// Both spellings become the native column name, which makes the clauses equal.
+test('URL filters that become the same clause are written to the URL once', async () => {
+  window.history.replaceState({}, '', '/?f=(NOT:(Country:USA,country:USA))');
+  renderPersistingDashboard();
+
+  await waitForHydration();
+  expect(urlClauses()).toEqual([
+    { subject: 'country', operator: '!=', comparator: 'USA' },
+  ]);
+});
+
+// With a clause injected into a native filter, the injected clause leaves the
+// URL and the routed clauses on the same column stay.
+test('URL filters keep routed clauses when a clause was injected', async () => {
+  window.history.replaceState(
+    {},
+    '',
+    '/?f=(Country:FR,NOT:(Country:USA,country:Canada))',
+  );
+  renderPersistingDashboard();
+
+  await waitForHydration();
+  expect(hydratedDataMask()[countryFilterConfig.id].filterState.value).toEqual([
+    'FR',
+  ]);
+  expect(urlClauses()).toHaveLength(2);
+  expect(urlClauses()).toEqual(expect.arrayContaining(routedCountryClauses));
 });
 
 test('does not save the loaded selections until the viewer changes a filter', async () => {
