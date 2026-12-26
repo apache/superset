@@ -63,7 +63,7 @@ from superset.exceptions import (
 )
 from superset.extensions import celery_app, event_logger
 from superset.models.sql_lab import Query
-from superset.result_set import SupersetResultSet
+from superset.result_set import fetch_arrow_result, SupersetResultSet
 from superset.sql.execution.executor import build_statement_blocks
 from superset.sql.execution.utils import (
     _discard_stored_results as _discard_unpublished_results,
@@ -382,6 +382,47 @@ def apply_limit(query: Query, parsed_statement: BaseSQLStatement[Any]) -> None:
             parsed_statement.cap_limit_value(cap, method)
 
 
+def _read_sqllab_payload(
+    query: Query,
+    cursor: Any,
+    db_engine_spec: type[BaseEngineSpec],
+) -> tuple[Any, Any, bool]:
+    """
+    Fetch one statement's result as ``(table, None, truncated)`` from Arrow, or
+    ``(None, rows, truncated)`` from ``fetch_data``, trimmed to ``query.limit``.
+
+    A limit of 0 means no limit, as on the row path.
+    """
+    table, truncated = fetch_arrow_result(db_engine_spec, cursor, query.limit or None)
+    if table is not None:
+        if not truncated:
+            query.limiting_factor = LimitingFactor.NOT_LIMITED
+        return table, None, truncated
+
+    increased_limit = query.limit + 1 if query.limit else None
+    data = db_engine_spec.fetch_data(cursor, increased_limit)
+    if query.limit and (
+        len(data) > query.limit
+        or (
+            len(data) == query.limit
+            and isinstance(data, FetchedRows)
+            and data.truncated
+        )
+    ):
+        # All rows up to the limit are present, even if the engine
+        # dropped the extra probe row to stay within its memory cap.
+        data = data[: query.limit]
+        truncated = True
+    elif isinstance(data, FetchedRows) and data.truncated:
+        # the engine dropped rows below the limit to save memory
+        query.limiting_factor = LimitingFactor.MEMORY
+        truncated = True
+    else:
+        query.limiting_factor = LimitingFactor.NOT_LIMITED
+        truncated = False
+    return None, data, truncated
+
+
 def execute_query(  # pylint: disable=too-many-statements, too-many-locals  # noqa: C901
     query: Query,
     cursor: Any,
@@ -401,6 +442,9 @@ def _execute_query(
     """Run a statement inside the engine's interruption-safe cursor scope."""
     database = query.database
     db_engine_spec = database.db_engine_spec
+    arrow_table = None
+    data = None
+    truncated = False
     # Read now: once the row is deleted, even `query.id` can't be loaded.
     query_id = query.id
     try:
@@ -438,24 +482,9 @@ def _execute_query(
                     query.id,
                     str(query.to_dict()),
                 )
-                increased_limit = query.limit + 1 if query.limit else None
-                data = db_engine_spec.fetch_data(cursor, increased_limit)
-                if query.limit and (
-                    len(data) > query.limit
-                    or (
-                        len(data) == query.limit
-                        and isinstance(data, FetchedRows)
-                        and data.truncated
-                    )
-                ):
-                    # All rows up to the limit are present, even if the engine
-                    # dropped the extra probe row to stay within its memory cap.
-                    data = data[: query.limit]
-                elif isinstance(data, FetchedRows) and data.truncated:
-                    # the engine dropped rows below the limit to save memory
-                    query.limiting_factor = LimitingFactor.MEMORY
-                else:
-                    query.limiting_factor = LimitingFactor.NOT_LIMITED
+                arrow_table, data, truncated = _read_sqllab_payload(
+                    query, cursor, db_engine_spec
+                )
     except SoftTimeLimitExceeded as ex:
         query.status = QueryStatus.TIMED_OUT
 
@@ -496,8 +525,14 @@ def _execute_query(
         raise SqlLabException(db_engine_spec.extract_error_message(ex)) from ex
 
     logger.debug("Query %d: Fetching cursor description", query.id)
+    if arrow_table is not None:
+        return SupersetResultSet.from_arrow(
+            arrow_table, db_engine_spec, truncated=truncated
+        )
     cursor_description = cursor.description
-    return SupersetResultSet(data, cursor_description, db_engine_spec)
+    return SupersetResultSet(
+        data, cursor_description, db_engine_spec, truncated=truncated
+    )
 
 
 def _serialize_payload(
