@@ -248,6 +248,22 @@ def test_date_only_string_column_bounds_round_outward(app: Flask, fmt: str) -> N
         ("%Y-%m", datetime(2024, 1, 1), datetime(2024, 2, 1), "2024-01", "2024-02"),
         ("%Y", datetime(2024, 1, 1), datetime(2024, 12, 31), "2024", "2024"),
         ("%Y", datetime(2024, 1, 1), datetime(2025, 1, 1), "2024", "2025"),
+        # Bounds carrying a time of day keep the old rendering too: an end
+        # bound inside December does not widen into the next month or year.
+        (
+            "%Y-%m",
+            datetime(2024, 12, 1, 12),
+            datetime(2024, 12, 31, 13, 30),
+            "2024-12",
+            "2024-12",
+        ),
+        (
+            "%Y",
+            datetime(2024, 1, 1, 12),
+            datetime(2024, 12, 31, 13, 30),
+            "2024",
+            "2024",
+        ),
     ],
 )
 def test_coarse_date_only_string_column_bounds_are_not_widened(
@@ -265,6 +281,20 @@ def test_coarse_date_only_string_column_bounds_are_not_widened(
         sql = str(table.get_time_filter(col, start, end))
     assert f">= '{expected_start}'" in sql
     assert f"< '{expected_end}'" in sql
+
+
+def test_date_column_with_coarse_format_still_rounds_outward(app: Flask) -> None:
+    """A native DATE column rounds whatever its python_date_format says."""
+    table, col = _dataset(column_type="DATE", uri="postgresql://")
+    col.python_date_format = "%Y-%m"
+    with app.app_context():
+        sql = str(
+            table.get_time_filter(
+                col, datetime(2024, 12, 1, 12), datetime(2024, 12, 31, 13, 30)
+            )
+        )
+    assert "TO_DATE('2024-12-01', 'YYYY-MM-DD')" in sql
+    assert "TO_DATE('2025-01-01', 'YYYY-MM-DD')" in sql
 
 
 def test_date_column_time_grain_bounds_round_outward(app: Flask) -> None:

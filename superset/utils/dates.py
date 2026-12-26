@@ -280,6 +280,18 @@ def has_time_of_day(value: datetime | None) -> bool:
     )
 
 
+def is_month_or_year_format(fmt: str | None) -> bool:
+    """Whether a date-only format holds nothing finer than a month.
+
+    Such a column compares at month or year resolution, so rounding an end
+    bound up to the next day would carry it into the next month or year.
+    """
+    directives = re.findall(
+        r"%[-_0^#:]*\d*[EO]?([a-zA-Z+])", (fmt or "").replace("%%", "")
+    )
+    return bool(directives) and set(directives) <= set("YyCmbBh")
+
+
 def round_date_bounds_outward(
     start: datetime | None,
     end: datetime | None,

@@ -216,6 +216,7 @@ from superset.utils.dates import (
     has_time_of_day,
     is_date_only_format,
     is_iso_python_date_format,
+    is_month_or_year_format,
     normalize_time_bound,
     round_date_bounds_outward,
 )
@@ -7252,11 +7253,19 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         end_had_time = has_time_of_day(end_dttm)
         start_dttm, end_dttm = self.adjust_time_bounds(start_dttm, end_dttm, time_col)
 
-        if self.is_calendar_date_column(time_col):
+        time_format = time_col.python_date_format or (self.db_extra or {}).get(
+            "python_date_format_by_column_name", {}
+        ).get(time_col.column_name)
+        if self.is_calendar_date_column(time_col) and (
+            self.is_calendar_date_column(None, target_type=time_col.type)
+            or not is_month_or_year_format(time_format)
+        ):
             # Calendar-date columns hold whole days, so round here, where each
             # bound's direction is known. Only bounds that carried a time of
             # day before adjust_time_bounds round, so a midnight bound the
-            # dataset shift moved renders as it did before.
+            # dataset shift moved renders as it did before. A string column
+            # stored as a month or a year compares at that resolution, so it
+            # keeps the bounds as given.
             start_dttm, end_dttm = round_date_bounds_outward(
                 start_dttm,
                 end_dttm,
