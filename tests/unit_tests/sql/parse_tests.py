@@ -3641,6 +3641,9 @@ def test_has_mutation_tsql_set_list_ends_after_comma() -> None:
 
 @pytest.mark.parametrize("engine", ["mssql", "sybase"])
 @pytest.mark.parametrize("prefix_count", [1, 30, 300])
+@pytest.mark.parametrize(
+    "prefix", ["SET NOCOUNT ON", "SET ANSI_NULLS OFF", "SET STATISTICS IO ON"]
+)
 @pytest.mark.parametrize("has_tail", [False, True])
 @pytest.mark.parametrize(
     "separator", [" ", " -- option\n", " /* outer /* nested */ comment */ "]
@@ -3649,17 +3652,18 @@ def test_tsql_set_prefix_chain_parses_tail_once(
     mocker: MockerFixture,
     engine: str,
     prefix_count: int,
+    prefix: str,
     has_tail: bool,
     separator: str,
 ) -> None:
     """Count parses rather than timing a batch whose query dwarfs its prefixes."""
     tail = (
-        "SELECT " + ", ".join(f"{i} AS col_{i}" for i in range(1000))
+        "SELECT " + ", ".join(f"{i} AS col_{i}" for i in range(3000))
         if has_tail
         else ""
     )
     parse = mocker.spy(sqlglot, "parse")
-    sql = ("SET NOCOUNT ON" + separator) * prefix_count + tail
+    sql = (prefix + separator) * prefix_count + tail
 
     assert not SQLScript(sql, engine).has_mutation()
 
