@@ -38,7 +38,6 @@ def test_sql_filter_relationship_mirrors_sql_metric() -> None:
     assert filter_rel.back_populates == "table"
     assert SqlFilter.table.property.back_populates == "filters"
     assert SqlMetric.table.property.back_populates == "metrics"
-    assert SqlaTable.filter_class is SqlFilter
     assert SqlaTable.metric_class is SqlMetric
 
 

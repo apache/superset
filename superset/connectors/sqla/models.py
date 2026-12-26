@@ -2089,7 +2089,6 @@ class SqlaTable(
     )
     metric_class = SqlMetric
     column_class = TableColumn
-    filter_class = SqlFilter
     __tablename__ = "tables"
     # Exclude M2M association relationships: Continuum only captures FK columns on
     # association INSERTs (not the auto-increment id), which breaks the NOT NULL PK.
