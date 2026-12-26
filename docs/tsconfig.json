@@ -40,7 +40,10 @@
       // Using /ui path matches the established pattern used throughout the Superset codebase
       "@apache-superset/core/components": ["./src/types/apache-superset-core"],
       "@site/*": ["./*"],
-      "*": ["./src/*", "./node_modules/*"]
+      // `@types/*` comes before `node_modules/*`: packages without bundled
+      // types, such as `react`, would otherwise resolve to their untyped JS
+      // entry point and every class component would fail to type as JSX.
+      "*": ["./src/*", "./node_modules/@types/*", "./node_modules/*"]
     }
   },
   "include": ["./src/**/*.ts", "./src/**/*.tsx", "./src/**/*.d.ts"],
