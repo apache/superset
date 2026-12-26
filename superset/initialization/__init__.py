@@ -229,6 +229,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         from superset.security.api import (
             PasswordRecoveryRestApi,
             RoleRestAPI,
+            SecondFactorRestApi,
             SecurityRestApi,
             UserRegistrationsRestAPI,
         )
@@ -250,6 +251,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         from superset.views.annotations import AnnotationLayerView
         from superset.views.api import Api
         from superset.views.archived_assets import ArchivedAssetsView
+        from superset.views.auth import SecondFactorView
         from superset.views.canvas import CanvasView
         from superset.views.chart.views import SliceModelView
         from superset.views.core import Superset
@@ -626,6 +628,8 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         )
         appbuilder.add_api(SecurityRestApi)
         appbuilder.add_api(PasswordRecoveryRestApi)
+        appbuilder.add_api(SecondFactorRestApi)
+        appbuilder.add_view_no_menu(SecondFactorView)
         #
         # Conditionally setup email views
         #
@@ -758,6 +762,13 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
             len(extensions) - failed,
             failed,
         )
+        if failed:
+            logger.warning(
+                "If an extension that failed to initialize provides a second "
+                "sign-in factor, users enrolled in it now sign in without it. "
+                "List their roles in AUTH_SECOND_FACTOR_REQUIRED_ROLES to refuse "
+                "those sign-ins instead."
+            )
 
     @staticmethod
     def _remove_continuum_write_listeners() -> None:
@@ -1394,6 +1405,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         from superset.security.password_change import (
             register_password_change_enforcement,
         )
+        from superset.security.second_factor import register_second_factor_hooks
 
         # Redirect users with a pending forced password change to the profile
         # page (no-op unless ENABLE_FORCE_PASSWORD_CHANGE is enabled).
@@ -1433,6 +1445,12 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
 
                 gc.collect()
             return response
+
+        # Hold a login until its second factor passes (no-op unless a factor
+        # provider is installed or AUTH_SECOND_FACTOR_REQUIRED_ROLES is set).
+        # Registered after the other app-level after_request hooks so that it
+        # runs before them, and they see and decorate the held response.
+        register_second_factor_hooks(self.superset_app)
 
         @self.superset_app.before_request
         def enforce_session_validity() -> Any:
