@@ -1178,33 +1178,22 @@ def assert_all_tools_protected(mcp_instance: FastMCP) -> None:
         )
 
 
-def _remove_disabled_tools(disabled_tools: set[str]) -> None:
-    """Remove tools listed in MCP_DISABLED_TOOLS from the global MCP instance.
-
-    Disabled tools are removed before the server starts serving requests so they
-    are never advertised to AI clients during tool discovery.  Users configure
-    this via MCP_DISABLED_TOOLS in superset_config.py.
-    """
-    for tool_name in disabled_tools:
+def _remove_disabled_tools(disabled_tools: dict[str, str]) -> None:
+    """Remove each tool once. Warn only for unknown operator-supplied names."""
+    for tool_name, reason in disabled_tools.items():
         try:
             mcp.local_provider.remove_tool(tool_name)
-            logger.info("Disabled MCP tool: %s (MCP_DISABLED_TOOLS)", tool_name)
+            logger.info("Disabled MCP tool: %s (%s)", tool_name, reason)
         except KeyError:
-            logger.warning(
-                "MCP_DISABLED_TOOLS: tool %r not found — "
-                "check the tool name is correct",
-                tool_name,
-            )
+            if reason == "MCP_DISABLED_TOOLS":
+                logger.warning(
+                    "MCP_DISABLED_TOOLS: tool %r not found — "
+                    "check the tool name is correct",
+                    tool_name,
+                )
 
 
-def _remove_tool_quietly(tool_name: str, reason: str) -> None:
-    """Remove a single tool from the global MCP instance, ignoring missing-tool errors."""
-    try:
-        mcp.local_provider.remove_tool(tool_name)
-        logger.info("Disabled MCP tool: %s (%s)", tool_name, reason)
-    except KeyError:
-        pass
-
+CANVAS_PUBLISH_TOOLS = ("commit_canvas_draft", "convert_dashboard_to_canvas")
 
 # Removed while the CANVAS feature flag is off.
 CANVAS_TOOLS = (
@@ -1212,11 +1201,10 @@ CANVAS_TOOLS = (
     "get_canvas",
     "create_canvas",
     "update_canvas",
-    "convert_dashboard_to_canvas",
     "create_canvas_draft",
     "get_canvas_draft",
     "apply_canvas_draft_ops",
-    "commit_canvas_draft",
+    *CANVAS_PUBLISH_TOOLS,
     "delete_canvas_draft",
     "preview_widget",
     "get_canvas_data",
@@ -1227,11 +1215,10 @@ CANVAS_TOOLS = (
 )
 
 
-def _apply_config_guards(flask_app: Any) -> set[str]:
-    """Remove tools whose backing features are administratively disabled.
+def get_disabled_tool_reasons(flask_app: Any) -> dict[str, str]:
+    """Return disabled tool names and reasons without changing the registry.
 
-    Returns the set of tool names that were removed so that callers can exclude
-    them from generated instructions.
+    In-process consumers can exclude these names before applying user permissions.
 
     - Task tools: mirrors TaskRestApi conditional registration which checks
       the GLOBAL_TASK_FRAMEWORK feature flag via feature_flag_manager so that
@@ -1243,25 +1230,23 @@ def _apply_config_guards(flask_app: Any) -> set[str]:
       while ``MCP_CANVAS_AGENT_PUBLISH`` is off, so agents leave publishing to
       people in the UI; a conversion publishes the canvas it creates.
     """
-    removed: set[str] = set()
-
     from superset.extensions import feature_flag_manager  # noqa: PLC0415
 
+    disabled: dict[str, str] = {}
     if not feature_flag_manager.is_feature_enabled("GLOBAL_TASK_FRAMEWORK"):
         for tool_name in ("list_tasks", "get_task_info"):
-            _remove_tool_quietly(tool_name, "GLOBAL_TASK_FRAMEWORK not enabled")
-            removed.add(tool_name)
+            disabled[tool_name] = "GLOBAL_TASK_FRAMEWORK not enabled"
 
     if not feature_flag_manager.is_feature_enabled("CANVAS"):
         for tool_name in CANVAS_TOOLS:
-            _remove_tool_quietly(tool_name, "CANVAS not enabled")
-            removed.add(tool_name)
+            disabled[tool_name] = "CANVAS not enabled"
     elif not flask_app.config.get("MCP_CANVAS_AGENT_PUBLISH", True):
-        for tool_name in ("commit_canvas_draft", "convert_dashboard_to_canvas"):
-            _remove_tool_quietly(tool_name, "MCP_CANVAS_AGENT_PUBLISH off")
-            removed.add(tool_name)
+        for tool_name in CANVAS_PUBLISH_TOOLS:
+            disabled[tool_name] = "MCP_CANVAS_AGENT_PUBLISH off"
 
-    return removed
+    for tool_name in flask_app.config.get("MCP_DISABLED_TOOLS", set()):
+        disabled[tool_name] = "MCP_DISABLED_TOOLS"
+    return disabled
 
 
 def init_fastmcp_server(
@@ -1314,15 +1299,11 @@ def init_fastmcp_server(
 
     # Remove disabled tools BEFORE generating instructions so that the
     # instructions never advertise tools that clients cannot actually call.
-    disabled_tools: set[str] = flask_app.config.get("MCP_DISABLED_TOOLS", set())
+    disabled_tools = get_disabled_tool_reasons(flask_app)
     _remove_disabled_tools(disabled_tools)
-    config_guard_removed = _apply_config_guards(flask_app)
 
     if instructions is None:
-        # Merge MCP_DISABLED_TOOLS with config-guard removals so the instructions
-        # never advertise tools that have been suppressed by either mechanism.
-        all_disabled = disabled_tools | config_guard_removed
-        instructions = get_default_instructions(branding, all_disabled)
+        instructions = get_default_instructions(branding, set(disabled_tools))
 
     # Configure the global mcp instance with provided settings.
     # Tools are already registered on this instance via @tool decorator imports above.

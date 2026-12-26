@@ -25,13 +25,19 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from fastmcp import Client, FastMCP
 
-from superset.mcp_service.app import get_default_instructions, init_fastmcp_server, mcp
+from superset.mcp_service.app import (
+    get_default_instructions,
+    get_disabled_tool_reasons,
+    init_fastmcp_server,
+    mcp,
+)
 from superset.mcp_service.utils.response_size_utils import COMMITTED_WRITE_SPECS
 from superset.mcp_service.utils.schema_utils import OmittedMeansUnchanged
 from superset.utils import json
 
-# Patch target for the feature_flag_manager imported inside _apply_config_guards
+# Patch target for the feature_flag_manager imported inside get_disabled_tool_reasons
 _FFM_PATH = "superset.extensions.feature_flag_manager"
 
 
@@ -793,6 +799,7 @@ def test_canvas_tools_removed_when_canvas_disabled(gtf_ffm: MagicMock) -> None:
         "get_canvas",
         "create_canvas",
         "update_canvas",
+        "convert_dashboard_to_canvas",
         "create_canvas_draft",
         "get_canvas_draft",
         "apply_canvas_draft_ops",
@@ -829,6 +836,42 @@ def test_commit_canvas_draft_removed_when_agents_may_not_publish(
     assert {"commit_canvas_draft", "convert_dashboard_to_canvas"} <= removed
     assert "apply_canvas_draft_ops" not in removed
     assert "create_canvas" not in removed
+
+
+@pytest.mark.asyncio
+async def test_disabled_tools_match_discovery_without_mutating_registry() -> None:
+    """A configured name can also be disabled by the publication flag."""
+    configured = {"commit_canvas_draft", "list_charts"}
+    flask_app = MagicMock(
+        config={"MCP_DISABLED_TOOLS": configured, "MCP_CANVAS_AGENT_PUBLISH": False}
+    )
+    server = FastMCP("isolated")
+    tools = await mcp.list_tools(run_middleware=False)
+    for tool in tools:
+        server.add_tool(tool)
+    original = {tool.name for tool in tools}
+    disabled = configured | {"convert_dashboard_to_canvas"}
+    assert disabled <= original
+    with (
+        patch("superset.mcp_service.flask_singleton.app", flask_app),
+        patch("superset.mcp_service.app.mcp", server),
+        patch.object(
+            server.local_provider,
+            "remove_tool",
+            wraps=server.local_provider.remove_tool,
+        ) as remove,
+    ):
+        assert set(get_disabled_tool_reasons(flask_app)) == disabled
+        remove.assert_not_called()
+        init_fastmcp_server()
+        assert remove.call_count == len(disabled)
+        async with Client(server) as client:
+            names = {tool.name for tool in (await client.list_tools_mcp()).tools}
+        assert names == original - disabled
+        assert "apply_canvas_draft_ops" in names
+        assert await server.get_tool("convert_dashboard_to_canvas") is None
+        assert server.instructions
+        assert not any(name in server.instructions for name in disabled)
 
 
 def test_config_guard_tools_excluded_from_instructions(
