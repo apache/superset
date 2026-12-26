@@ -20,15 +20,26 @@ import { useMemo } from 'react';
 import { useSelector } from 'react-redux';
 import { Filter, NativeFilterType } from '@superset-ui/core';
 import { TIME_FILTER_MAP } from 'src/explore/constants';
-import type { DynamicTitleConfig, RootState } from 'src/dashboard/types';
+import type {
+  DynamicTitleConfig,
+  LayoutItem,
+  RootState,
+} from 'src/dashboard/types';
 import { selectFilterConfiguration } from '../components/nativeFilters/state';
+import {
+  useDashboardInfoStore,
+  useDashboardLayoutStore,
+  useDashboardStateStore,
+  useNativeFiltersStore,
+} from '../stores';
+import { useDataMaskStore } from '../../dataMask/useDataMaskStore';
+import { CHART_TYPE } from './componentTypes';
 import { getExtraFormData } from '../components/nativeFilters/utils';
 import {
   getAppliedColumns,
   getRejectedColumns,
 } from '../components/nativeFilters/selectors';
 import { createChartLayoutItemMap } from './getChartIdsInFilterScope';
-import { chartLayoutItemsSelector } from './useChartLayoutItems';
 import {
   getIgnoredDashboardFilterIds,
   selectChartDatasources,
@@ -45,7 +56,7 @@ import {
 
 const EMPTY_FILTER_CONFIGURATION: ReturnType<typeof selectFilterConfiguration> =
   [];
-const EMPTY_LAYOUT_ITEMS: ReturnType<typeof chartLayoutItemsSelector> = [];
+const EMPTY_LAYOUT_ITEMS: LayoutItem[] = [];
 
 /**
  * Resolve a chart placement's dynamic title from the applied native filters,
@@ -60,26 +71,36 @@ export function useDynamicChartTitle(
   const enabled = Boolean(config);
   // Gate every subscription on `enabled`, so that layout and filter changes do
   // not re-render the charts that have no dynamic title.
-  const nativeFilters = useSelector((state: RootState) =>
-    enabled ? selectFilterConfiguration(state) : EMPTY_FILTER_CONFIGURATION,
+  const nativeFilterConfig = useDashboardInfoStore(s =>
+    enabled ? s.dashboardInfo.metadata?.native_filter_configuration : undefined,
   );
-  const dataMask = useSelector((state: RootState) =>
-    enabled ? state.dataMask : undefined,
+  const nativeFilters = useMemo(
+    () =>
+      enabled
+        ? selectFilterConfiguration(nativeFilterConfig)
+        : EMPTY_FILTER_CONFIGURATION,
+    [enabled, nativeFilterConfig],
   );
-  const nativeFilterState = useSelector((state: RootState) =>
-    enabled ? state.nativeFilters?.filters : undefined,
+  const dataMask = useDataMaskStore(s => (enabled ? s.dataMask : undefined));
+  const nativeFilterState = useNativeFiltersStore(s =>
+    enabled ? s.filters : undefined,
   );
-  const chartConfiguration = useSelector((state: RootState) =>
-    enabled ? state.dashboardInfo?.metadata?.chart_configuration : undefined,
+  const chartConfiguration = useDashboardInfoStore(s =>
+    enabled ? s.dashboardInfo.metadata?.chart_configuration : undefined,
   );
-  const sliceIds = useSelector((state: RootState) =>
-    enabled ? state.dashboardState?.sliceIds : undefined,
+  const sliceIds = useDashboardStateStore(s =>
+    enabled ? s.sliceIds : undefined,
   );
   const sourceDatasources = useSelector((state: RootState) =>
     enabled ? selectChartDatasources(state) : undefined,
   );
-  const layoutItems = useSelector((state: RootState) =>
-    enabled ? chartLayoutItemsSelector(state) : EMPTY_LAYOUT_ITEMS,
+  const layout = useDashboardLayoutStore(s => (enabled ? s.layout : undefined));
+  const layoutItems = useMemo(
+    () =>
+      layout
+        ? Object.values(layout).filter(item => item?.type === CHART_TYPE)
+        : EMPTY_LAYOUT_ITEMS,
+    [layout],
   );
   const chart = useSelector((state: RootState) =>
     enabled ? state.charts[chartId] : undefined,

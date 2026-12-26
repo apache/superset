@@ -21,11 +21,13 @@ import { act, render, waitFor } from 'spec/helpers/testing-library';
 import { stateWithoutNativeFilters } from 'spec/fixtures/mockStore';
 import { BrowserRouter, useHistory } from 'react-router-dom';
 import { FilterBarOrientation } from 'src/dashboard/types';
+import type { DashboardInfo } from 'src/dashboard/types';
+import { useDashboardInfoStore } from 'src/dashboard/stores';
+import { createFilterKey } from 'src/dashboard/queries/filterStateApi';
 import FilterBar from '.';
-import { createFilterKey } from './keyValue';
 
-jest.mock('./keyValue', () => ({
-  ...jest.requireActual('./keyValue'),
+jest.mock('src/dashboard/queries/filterStateApi', () => ({
+  ...jest.requireActual('src/dashboard/queries/filterStateApi'),
   createFilterKey: jest.fn(),
 }));
 
@@ -56,16 +58,19 @@ test.each(['TAB-b', null])(
         resolveKey = resolve;
       }),
     );
+    useDashboardInfoStore.setState({
+      dashboardInfo: {
+        ...stateWithoutNativeFilters.dashboardInfo,
+        id: 1,
+      } as unknown as DashboardInfo,
+    });
     const { unmount } = render(
       <BrowserRouter>
         <TestFilterBar />
       </BrowserRouter>,
       {
         useRedux: true,
-        initialState: {
-          ...stateWithoutNativeFilters,
-          dashboardInfo: { ...stateWithoutNativeFilters.dashboardInfo, id: 1 },
-        },
+        initialState: stateWithoutNativeFilters,
       },
     );
 

@@ -25,6 +25,7 @@ import {
   waitFor,
 } from 'spec/helpers/testing-library';
 import reducerIndex from 'spec/helpers/reducerIndex';
+import seedDashboardStores from 'spec/helpers/seedDashboardStores';
 import {
   cannedJudgement,
   judged,
@@ -139,10 +140,12 @@ function setup(
   overrideProps: Record<string, unknown> = {},
   overrideState: Record<string, unknown> = {},
 ) {
+  const initialState = { ...defaultState, ...overrideState };
+  seedDashboardStores(initialState);
   return render(<Chart {...props} {...overrideProps} />, {
     useRedux: true,
     useRouter: true,
-    initialState: { ...defaultState, ...overrideState },
+    initialState,
   });
 }
 
@@ -392,15 +395,14 @@ test('limits on, unbounded range on a temporal chart: "Waiting for a valid time 
 function setupWithStore(stateOverrides: Record<string, unknown> = {}) {
   window.featureFlags = { [FeatureFlag.TimeRangeLimits]: true };
   capturedChartContainerProps = {};
-  const store = createStore(
-    {
-      ...defaultState,
-      ...chartState(),
-      ...limitsState(),
-      ...stateOverrides,
-    },
-    reducerIndex,
-  );
+  const initialState = {
+    ...defaultState,
+    ...chartState(),
+    ...limitsState(),
+    ...stateOverrides,
+  };
+  seedDashboardStores(initialState);
+  const store = createStore(initialState, reducerIndex);
   return {
     store,
     ...render(<Chart {...props} />, { store, useRouter: true }),
@@ -415,7 +417,7 @@ test.each(['No filter', undefined])(
       RANGES_URL,
       answerWith({ status: 'ok', ranges: [LAST_WEEK] }),
     );
-    const { store, findByText, findByTestId } = setupWithStore({
+    const { findByText, findByTestId } = setupWithStore({
       nativeFilters: {
         filters: {
           [filterId]: {
@@ -447,12 +449,10 @@ test.each(['No filter', undefined])(
     expect(mockCapturedTriggerQueries).not.toContain(true);
 
     act(() => {
-      store.dispatch(
-        updateDataMask(filterId, {
-          extraFormData: { time_range: 'Last week' },
-          filterState: { value: 'Last week' },
-        }),
-      );
+      updateDataMask(filterId, {
+        extraFormData: { time_range: 'Last week' },
+        filterState: { value: 'Last week' },
+      });
     });
 
     expect(await findByTestId('chart-container')).toBeInTheDocument();
@@ -576,10 +576,13 @@ test.each([
     window.featureFlags = { [FeatureFlag.TimeRangeLimits]: true };
     capturedChartContainerProps = {};
     fetchMock.post(RANGES_URL, { status: 500, body: {} });
-    const store = createStore(
-      { ...defaultState, ...chartState(), ...limitsState() },
-      reducerIndex,
-    );
+    const initialState = {
+      ...defaultState,
+      ...chartState(),
+      ...limitsState(),
+    };
+    seedDashboardStores(initialState);
+    const store = createStore(initialState, reducerIndex);
     const { findByText, findByTestId, getByRole } = render(
       <>
         <TimeRangeLimitsAlert filterBarOpen={false} />
@@ -734,7 +737,7 @@ test('limits on, a dashboard version preview re-hydrates the charts and a held c
 
   const state = store.getState() as unknown as RootState;
   capturedChartContainerProps = {};
-  store.dispatch(clearDataMaskState());
+  clearDataMaskState();
   store.dispatch({
     type: HYDRATE_DASHBOARD,
     data: {

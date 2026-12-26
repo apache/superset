@@ -33,7 +33,6 @@ import {
   DashboardLayout,
   GLOBAL_SCOPE_POINTER,
   isCrossFilterScopeGlobal,
-  RootState,
 } from '../types';
 import { DEFAULT_CROSS_FILTER_SCOPING } from '../constants';
 
@@ -55,15 +54,6 @@ export const hasCrossFilterTargets = (
     chartConfiguration?.[chartId]?.crossFilters?.chartsInScope;
   return !chartsInScope || chartsInScope.some(id => id !== chartId);
 };
-
-export const selectHasCrossFilterTargets = (
-  state: RootState,
-  chartId: number,
-): boolean =>
-  hasCrossFilterTargets(
-    state.dashboardInfo?.metadata?.chart_configuration,
-    chartId,
-  );
 
 export const getCrossFiltersConfiguration = (
   dashboardLayout: DashboardLayout,

@@ -34,7 +34,13 @@ import { RootState } from 'src/dashboard/types';
 import { updateDataMask } from 'src/dataMask/actions';
 import { logEvent } from 'src/logger/actions';
 import { LOG_ACTIONS_CHANGE_DASHBOARD_FILTER } from 'src/logger/LogUtils';
-import { setDirectPathToChild } from 'src/dashboard/actions/dashboardState';
+import {
+  setDirectPathToChild,
+  useActiveTabs,
+  useDashboardId,
+  useFilterEntries,
+} from 'src/dashboard/stores';
+import { useDataMask } from 'src/dataMask/hooks';
 import { refreshChart } from 'src/components/Chart/chartAction';
 import {
   chartHoldMode,
@@ -189,8 +195,12 @@ export function lastRangeValue(check: LimitCheck): UseLast | null {
 const passes = (check: LimitCheck) =>
   check.status === 'checked' && !check.failures.length;
 
-const selectFilterLimits = (state: RootState): FilterLimits[] =>
-  Object.values(state.nativeFilters?.filters ?? {})
+const selectFilterLimits = (
+  state: RootState,
+  filters: ReturnType<typeof useFilterEntries>,
+  dataMask: ReturnType<typeof useDataMask>,
+): FilterLimits[] =>
+  Object.values(filters)
     .filter(
       (filter): filter is Filter =>
         (filter as Filter).filterType === 'filter_time',
@@ -201,8 +211,7 @@ const selectFilterLimits = (state: RootState): FilterLimits[] =>
         ? [
             {
               id: filter.id,
-              value:
-                state.dataMask[filter.id]?.filterState?.value || NO_TIME_RANGE,
+              value: dataMask[filter.id]?.filterState?.value || NO_TIME_RANGE,
               limits,
             },
           ]
@@ -269,16 +278,21 @@ export default function TimeRangeLimitsAlert({
   filterBarOpen: boolean;
 }) {
   const dispatch = useDispatch<AppDispatch>();
+  // Switching tabs, like a refresh, ends the attribution to the user's Apply.
+  const activeTabs = useActiveTabs();
+  useEffect(() => {
+    dispatch(setTimeRangeUserApply(null));
+  }, [activeTabs, dispatch]);
   const mode = useSelector<RootState, ChartHoldMode>(selectTimeRangeLimitsMode);
-  const dashboardId = useSelector<RootState, number>(
-    state => state.dashboardInfo.id,
-  );
+  const dashboardId = useDashboardId();
+  const filters = useFilterEntries();
+  const dataMask = useDataMask();
   const filterLimits = useSelector<RootState, FilterLimits[]>(
-    selectFilterLimits,
+    state => selectFilterLimits(state, filters, dataMask),
     isEqual,
   );
   const serverMarks = useSelector<RootState, Record<string, ServerMark>>(
-    selectServerMarks,
+    state => selectServerMarks(state, dataMask),
     isEqual,
   );
   const heldChart = useSelector<RootState, ChartHold | undefined>(
@@ -469,7 +483,7 @@ export default function TimeRangeLimitsAlert({
 
   const pickRange = (filterId: string) => {
     if (filterBarOpen) {
-      dispatch(setDirectPathToChild([filterId]));
+      setDirectPathToChild([filterId]);
     } else {
       focusAlert();
     }
@@ -509,7 +523,7 @@ export default function TimeRangeLimitsAlert({
     }
     dispatch(setTimeRangeUserApply(null));
     if (filterBarOpen) {
-      dispatch(setDirectPathToChild([target.id]));
+      setDirectPathToChild([target.id]);
     } else {
       focusAlert();
     }
@@ -544,7 +558,7 @@ export default function TimeRangeLimitsAlert({
       tries += 1;
       if (filterReachable(target)) {
         clearInterval(focusTimer.current);
-        dispatch(setDirectPathToChild([target]));
+        setDirectPathToChild([target]);
       } else if (tries >= FOCUS_TRIES) {
         clearInterval(focusTimer.current);
         focusAlert();
@@ -568,7 +582,7 @@ export default function TimeRangeLimitsAlert({
       return;
     }
     if (filterBarOpen && filterLimits.length) {
-      dispatch(setDirectPathToChild([filterLimits[0].id]));
+      setDirectPathToChild([filterLimits[0].id]);
     } else if (problem) {
       focusAlert();
     }
@@ -614,14 +628,12 @@ export default function TimeRangeLimitsAlert({
       ),
     );
     invalidFilters.forEach(({ id }) => {
-      dispatch(
-        updateDataMask(
-          id,
-          stripLimitFlags({
-            extraFormData: { time_range: value },
-            filterState: { value },
-          }),
-        ),
+      updateDataMask(
+        id,
+        stripLimitFlags({
+          extraFormData: { time_range: value },
+          filterState: { value },
+        }),
       );
     });
   };

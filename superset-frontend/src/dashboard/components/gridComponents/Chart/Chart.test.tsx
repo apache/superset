@@ -35,6 +35,8 @@ import { TreeTableOwnState } from '../../../../../plugins/plugin-chart-ag-grid-t
 import * as exploreUtils from 'src/explore/exploreUtils';
 import * as chartStateConverter from '../../../util/chartStateConverter';
 import { sliceEntitiesForChart as sliceEntities } from 'spec/fixtures/mockSliceEntities';
+import { useDashboardStateStore } from 'src/dashboard/stores';
+import seedDashboardStores from 'spec/helpers/seedDashboardStores';
 import mockDatasource from 'spec/fixtures/mockDatasource';
 import chartQueries, {
   sliceId as queryId,
@@ -121,11 +123,21 @@ const defaultState = {
   },
 };
 
+// The component reads dashboard state from the Zustand stores, so every render
+// helper has to seed them, not just Redux `initialState`.
+const seedStores = (state: object) =>
+  seedDashboardStores(state as Parameters<typeof seedDashboardStores>[0]);
+
 function setup(
   overrideProps: Record<string, unknown> = {},
   overrideState: Record<string, unknown> = {},
   currentDatasets: DashboardDatasetsContextValue | null = null,
 ) {
+  const initialState = {
+    ...defaultState,
+    ...overrideState,
+  };
+  seedStores(initialState);
   const chart = <Chart {...props} {...overrideProps} />;
   return render(
     currentDatasets ? (
@@ -138,7 +150,7 @@ function setup(
     {
       useRedux: true,
       useRouter: true,
-      initialState: { ...defaultState, ...overrideState },
+      initialState,
     },
   );
 }
@@ -156,6 +168,11 @@ function setupDuringUnrelatedAutoRefresh(
   overrideProps: Record<string, unknown> = {},
   overrideState: Record<string, unknown> = {},
 ) {
+  const initialState = {
+    ...defaultState,
+    ...overrideState,
+  };
+  seedStores(initialState);
   return render(
     <AutoRefreshProvider>
       <StartAutoRefreshFor chartIds={refreshingChartIds} />
@@ -164,7 +181,7 @@ function setupDuringUnrelatedAutoRefresh(
     {
       useRedux: true,
       useRouter: true,
-      initialState: { ...defaultState, ...overrideState },
+      initialState,
     },
   );
 }
@@ -1035,6 +1052,7 @@ test.each(['permalink', 'table_state'])(
           : {}),
       },
     };
+    seedStores(initial);
     const store = configureStore({
       reducer: reducerIndex,
       preloadedState: initial as never,
@@ -1056,18 +1074,16 @@ test.each(['permalink', 'table_state'])(
       )({});
     });
     expect(
-      store.getState().dashboardState.chartStates?.[queryId].state,
+      useDashboardStateStore.getState().chartStates?.[queryId].state,
     ).toEqual({});
     act(() => {
-      store.dispatch(
-        updateDataMask(queryId, {
-          ownState: {
-            pageSize: 20,
-            currentPage: 0,
-            sortBy: [{ id: 'value', key: 'value', desc: true }],
-          },
-        }),
-      );
+      updateDataMask(queryId, {
+        ownState: {
+          pageSize: 20,
+          currentPage: 0,
+          sortBy: [{ id: 'value', key: 'value', desc: true }],
+        },
+      });
     });
     const [query] = buildTreeQuery(formData, {
       ownState: capturedChartContainerProps.ownState as TreeTableOwnState,
@@ -1661,7 +1677,15 @@ test('reports cross-filter targets when the chart has no cross-filter configurat
 });
 
 test('does not emit cross-filters when cross-filtering is disabled on the dashboard', () => {
-  setup({}, defaultState);
+  setup(
+    {},
+    {
+      dashboardInfo: {
+        ...defaultState.dashboardInfo,
+        metadata: { cross_filters_enabled: false },
+      },
+    },
+  );
   expect(capturedChartContainerProps.emitCrossFilters).toBe(false);
 });
 

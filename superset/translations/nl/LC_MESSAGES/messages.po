@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  superset-ds\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-24 01:41-0300\n"
 "PO-Revision-Date: 2024-05-08 14:41+0000\n"
 "Last-Translator: \n"
 "Language: nl\n"
@@ -1764,6 +1764,11 @@ msgid ""
 msgstr ""
 "Een vermenigvuldiger die op de puntstraal wordt toegepast. Gebruik dit om"
 " alle punten uniform te schalen."
+
+msgid ""
+"A new canvas is created with the same charts, filters and layout. This "
+"dashboard is not changed."
+msgstr ""
 
 msgid "A new chart and dashboard will be created."
 msgstr "Een nieuwe grafiek en dashboard zullen worden aangemaakt."
@@ -4235,6 +4240,12 @@ msgstr ""
 msgid "Bar orientation"
 msgstr "Staaf oriëntatie"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "Basis"
 
@@ -4911,6 +4922,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -6642,6 +6656,9 @@ msgstr "Doorgaan"
 msgid "Continuous"
 msgstr "Doorlopend"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "Contours"
 
@@ -7075,6 +7092,12 @@ msgstr ""
 #, fuzzy
 msgid "Create and explore dataset"
 msgstr "Een dataset aanmaken"
+
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
 
 msgid "Create chart"
 msgstr "Grafiek aanmaken"
@@ -8040,9 +8063,6 @@ msgstr "Gegevensbron"
 
 msgid "Date Time Format"
 msgstr "Datum Tijd Opmaak"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -10692,6 +10712,12 @@ msgstr ""
 "De extensie '%(extension_id)s' heeft haar quotum voor permanente opslag "
 "van %(quota)d bytes overschreden."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 #, fuzzy
 msgid "Extensions"
 msgstr "Dimensies"
@@ -10889,6 +10915,9 @@ msgstr "Laden van grafiekgegevens mislukt."
 #, fuzzy, python-format
 msgid "Failed to load columns for %s %s"
 msgstr "Kolommen laden voor %s %s mislukt"
+
+msgid "Failed to load dashboard properties"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -11492,8 +11521,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Lettergrootte voor de kleinste waarde in de lijst"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -14139,6 +14168,9 @@ msgstr ""
 "Markeert grafieken die zijn gemaakt via het geografische MCP-contract, "
 "zodat Explore de validatiecontroles ervan behoudt."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -16130,6 +16162,9 @@ msgstr "Openen als nieuwe grafiek"
 msgid "Open as new dashboard"
 msgstr "Openen als nieuw dashboard"
 
+msgid "Open canvas"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid "Open chart in new tab"
@@ -16618,6 +16653,9 @@ msgid ""
 msgstr ""
 "Partities waarvan de hoogte ten opzichte van bovenliggende hoogte "
 "verhoudingen onder deze waarde liggen, worden verwijderd"
+
+msgid "Parts scanned"
+msgstr ""
 
 msgid "Password"
 msgstr "Wachtwoord"
@@ -18765,6 +18803,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "Rijen per pagina, 0 betekent geen paginering"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -21215,9 +21256,6 @@ msgstr ""
 "Sorry er is een fout opgetreden bij het ophalen van database informatie: "
 "%s"
 
-msgid "Sorry there was an error fetching saved charts: "
-msgstr "Sorry er was een fout bij het ophalen van de opgeslagen grafieken: "
-
 msgid "Sorry, An error occurred"
 msgstr "Sorry, er is een fout opgetreden"
 
@@ -22547,6 +22585,17 @@ msgid ""
 msgstr ""
 
 msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+msgid "The canvas could not be created."
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid ""
+"The canvas is ready. These parts of the dashboard have no canvas "
+"equivalent and were left out:"
 msgstr ""
 
 msgid ""
@@ -29502,6 +29551,9 @@ msgstr ""
 " niet automatisch bijgewerkt. Voer de query uit door op de knop 'Grafiek "
 "bijwerken' te klikken of"
 
+msgid "You will lose all changes since your last save. This cannot be undone."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy, python-format
@@ -29529,6 +29581,12 @@ msgstr ""
 "Je hebt datasets gewijzigd. Alle bedieningselementen met gegevens "
 "(kolommen, metrieken) die overeenkomen met deze nieuwe dataset zijn "
 "behouden gebleven."
+
+msgid ""
+"Your Snowflake trial has expired and your warehouses are suspended. The "
+"Snowflake account owner needs to add billing information in the Snowflake"
+" web UI to re-enable access."
+msgstr ""
 
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr ""

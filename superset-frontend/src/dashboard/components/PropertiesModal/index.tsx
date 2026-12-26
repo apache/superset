@@ -35,14 +35,12 @@ import {
 import { useTheme } from '@apache-superset/core/theme';
 import { useJsonValidation } from '@superset-ui/core/components/AsyncAceEditor';
 import { type TagType } from 'src/components';
-import rison from 'rison';
 import { t } from '@apache-superset/core/translation';
 import {
   ensureIsArray,
   isFeatureEnabled,
   FeatureFlag,
   getCategoricalSchemeRegistry,
-  SupersetClient,
   getClientErrorObject,
   type Policy,
 } from '@superset-ui/core';
@@ -63,13 +61,15 @@ import {
 import { useDispatch } from 'react-redux';
 import type { AppDispatch } from 'src/views/store';
 import {
-  setColorScheme,
-  setDashboardMetadata,
-} from 'src/dashboard/actions/dashboardState';
+  useDashboardQuery,
+  useThemes,
+  useSaveDashboardProperties,
+} from 'src/dashboard/queries';
 import {
-  dashboardInfoChanged,
-  dashboardSaveSucceeded,
-} from 'src/dashboard/actions/dashboardInfo';
+  setColorScheme,
+  setDashboardInfo as setStoreDashboardInfo,
+} from 'src/dashboard/stores';
+import { setDashboardMetadata } from 'src/dashboard/actions/dashboardState';
 import { refetchTimeRangeLimitsAfterSave } from 'src/dashboard/actions/timeRangeLimits';
 import { areObjectsEqual } from 'src/reduxUtils';
 import { AsyncModeOverride } from 'src/utils/asyncMode';
@@ -153,7 +153,21 @@ const PropertiesModal = ({
 }: PropertiesModalProps) => {
   const dispatch = useDispatch<AppDispatch>();
   const theme = useTheme();
+  const saveProperties = useSaveDashboardProperties(dashboardId);
   const [form] = Form.useForm();
+
+  // TanStack Query: only fetch when modal is open and the caller didn't pass dashboardInfo.
+  // Reads from cache if the dashboard was already hydrated by the page.
+  const { data: queryDashboard, error: queryError } = useDashboardQuery(
+    dashboardId,
+    {
+      enabled: show && !currentDashboardInfo,
+      staleTime: 60_000,
+      // A focus refetch while the modal is open would re-seed the form and
+      // wipe in-progress edits.
+      refetchOnWindowFocus: false,
+    },
+  );
 
   const [isLoading, setIsLoading] = useState(true);
   const [isApplying, setIsApplying] = useState(false);
@@ -186,13 +200,9 @@ const PropertiesModal = ({
   const [asyncMode, setAsyncMode] = useState<AsyncModeOverride>('default');
   const [selectedThemeId, setSelectedThemeId] = useState<number | null>(null);
   const [showChartTimestamps, setShowChartTimestamps] = useState(false);
-  const [themes, setThemes] = useState<
-    Array<{
-      id: number;
-      theme_name: string;
-      json_data?: string;
-    }>
-  >([]);
+  const { data: themes = [], error: themesError } = useThemes({
+    enabled: show,
+  });
   const categoricalSchemeRegistry = getCategoricalSchemeRegistry();
   const originalDashboardMetadata = useRef<Record<string, any>>({});
   const originalCss = useRef<string | null>(null);
@@ -343,27 +353,16 @@ const PropertiesModal = ({
     [form, limitsEnabled],
   );
 
-  const fetchDashboardDetails = useCallback(() => {
-    // We fetch the dashboard details because not all code
-    // that renders this component have all the values we need.
-    // At some point when we have a more consistent frontend
-    // datamodel, the dashboard could probably just be passed as a prop.
-    SupersetClient.get({
-      endpoint: `/api/v1/dashboard/${dashboardId}`,
-    }).then(response => {
-      const dashboard = response.json.result;
-      const jsonMetadataObj = dashboard.json_metadata?.length
-        ? JSON.parse(dashboard.json_metadata)
-        : {};
-
-      handleDashboardData({
-        ...dashboard,
-        metadata: jsonMetadataObj,
-      });
-
-      setIsLoading(false);
-    }, handleErrorResponse);
-  }, [dashboardId, handleDashboardData]);
+  // useDashboardQuery handles the fetch; surface errors via toast.
+  useEffect(() => {
+    if (queryError) {
+      addDangerToast(
+        queryError instanceof Error
+          ? queryError.message
+          : t('Failed to load dashboard properties'),
+      );
+    }
+  }, [queryError, addDangerToast]);
 
   // Returns undefined (rather than {}) when the editor holds invalid JSON,
   // so callers can distinguish "empty/no metadata yet" from "user is
@@ -392,10 +391,8 @@ const PropertiesModal = ({
       cssDebounceTimer.current = null;
     }
     if (originalCss.current !== null) {
-      dispatch(dashboardInfoChanged({ css: originalCss.current }));
-      dispatch(
-        setColorScheme(originalDashboardMetadata.current.color_scheme ?? ''),
-      );
+      setStoreDashboardInfo({ css: originalCss.current });
+      setColorScheme(originalDashboardMetadata.current.color_scheme ?? '');
     }
     onHide();
   };
@@ -419,7 +416,7 @@ const PropertiesModal = ({
     jsonMetadataObj.label_colors = jsonMetadataObj.label_colors || {};
 
     setCurrentColorScheme(colorScheme);
-    dispatch(setColorScheme(colorScheme));
+    setColorScheme(colorScheme);
 
     // update metadata to match selection
     if (updateMetadata) {
@@ -601,35 +598,30 @@ const PropertiesModal = ({
         savingLimits.current = true;
         setIsApplying(true);
       }
-      SupersetClient.put({
-        endpoint: `/api/v1/dashboard/${dashboardId}`,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(saveData),
-      })
-        .then(
-          response => {
-            if (announceIfDeferred(response, addSuccessToast)) {
-              onHide();
-              return;
-            }
-            if (proposedLimits) {
-              dispatch(
-                refetchTimeRangeLimitsAfterSave(dashboardId, proposedLimits),
-              );
-            }
-            dispatch(dashboardSaveSucceeded(dashboardId));
-            onSubmit(onSubmitProps);
+      saveProperties.mutate(saveData, {
+        onSuccess: response => {
+          if (announceIfDeferred(response, addSuccessToast)) {
             onHide();
-            addSuccessToast(t('The dashboard has been saved'));
-          },
-          response => handleErrorResponse(response, !!proposedLimits),
-        )
-        .finally(() => {
+            return;
+          }
+          if (proposedLimits) {
+            dispatch(
+              refetchTimeRangeLimitsAfterSave(dashboardId, proposedLimits),
+            );
+          }
+          onSubmit(onSubmitProps);
+          onHide();
+          addSuccessToast(t('The dashboard has been saved'));
+        },
+        onError: error =>
+          handleErrorResponse(error as unknown as Response, !!proposedLimits),
+        onSettled: () => {
           if (proposedLimits) {
             savingLimits.current = false;
             setIsApplying(false);
           }
-        });
+        },
+      });
     }
   };
 
@@ -646,38 +638,23 @@ const PropertiesModal = ({
       // Reset loading state when modal opens
       setIsLoading(true);
 
-      if (!currentDashboardInfo) {
-        fetchDashboardDetails();
-      } else {
+      if (currentDashboardInfo) {
         handleDashboardData(currentDashboardInfo);
-        // Data is immediately available, so we can stop loading
+        setIsLoading(false);
+      } else if (queryDashboard) {
+        // useDashboardQuery already parsed json_metadata into metadata
+        handleDashboardData(queryDashboard);
         setIsLoading(false);
       }
-
-      // Fetch all assignable themes, including the system default/dark
-      // themes (THEME_DEFAULT/THEME_DARK), so they can be pinned to a
-      // dashboard like any custom theme.
-      const themeQuery = rison.encode({
-        columns: ['id', 'theme_name', 'is_system', 'json_data'],
-      });
-      SupersetClient.get({ endpoint: `/api/v1/theme/?q=${themeQuery}` })
-        .then(({ json }) => {
-          const fetchedThemes = json.result;
-          setThemes(fetchedThemes);
-        })
-        .catch(() => {
-          addDangerToast(
-            t('An error occurred while fetching available themes'),
-          );
-        });
+      // Else: waiting on useDashboardQuery; isLoading stays true until it resolves.
     }
-  }, [
-    currentDashboardInfo,
-    fetchDashboardDetails,
-    handleDashboardData,
-    show,
-    addDangerToast,
-  ]);
+  }, [currentDashboardInfo, queryDashboard, handleDashboardData, show]);
+
+  useEffect(() => {
+    if (themesError) {
+      addDangerToast(t('An error occurred while fetching available themes'));
+    }
+  }, [themesError, addDangerToast]);
 
   useEffect(() => {
     // the title can be changed inline in the dashboard, this catches it
@@ -908,19 +885,16 @@ const PropertiesModal = ({
 
   // Debounced live CSS preview so changes are reflected on the dashboard
   // without clicking Apply. Called only on user edits, not on data load.
-  const handleCustomCssChange = useCallback(
-    (css: string) => {
-      setCustomCss(css);
-      if (cssDebounceTimer.current) {
-        clearTimeout(cssDebounceTimer.current);
-        cssDebounceTimer.current = null;
-      }
-      cssDebounceTimer.current = setTimeout(() => {
-        dispatch(dashboardInfoChanged({ css }));
-      }, 500);
-    },
-    [dispatch],
-  );
+  const handleCustomCssChange = useCallback((css: string) => {
+    setCustomCss(css);
+    if (cssDebounceTimer.current) {
+      clearTimeout(cssDebounceTimer.current);
+      cssDebounceTimer.current = null;
+    }
+    cssDebounceTimer.current = setTimeout(() => {
+      setStoreDashboardInfo({ css });
+    }, 500);
+  }, []);
 
   useEffect(
     () => () => {

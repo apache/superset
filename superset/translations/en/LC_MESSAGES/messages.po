@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-24 01:41-0300\n"
 "PO-Revision-Date: 2016-05-02 08:49-0700\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: en\n"
@@ -1450,6 +1450,11 @@ msgstr ""
 msgid ""
 "A multiplier applied to the point radius. Use this to uniformly scale all"
 " points."
+msgstr ""
+
+msgid ""
+"A new canvas is created with the same charts, filters and layout. This "
+"dashboard is not changed."
 msgstr ""
 
 msgid "A new chart and dashboard will be created."
@@ -3396,6 +3401,12 @@ msgstr ""
 msgid "Bar orientation"
 msgstr ""
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr ""
 
@@ -3936,6 +3947,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -5330,6 +5344,9 @@ msgstr ""
 msgid "Continuous"
 msgstr ""
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr ""
 
@@ -5661,6 +5678,12 @@ msgid ""
 msgstr ""
 
 msgid "Create and explore dataset"
+msgstr ""
+
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
 msgstr ""
 
 msgid "Create chart"
@@ -6454,9 +6477,6 @@ msgid "Datasources"
 msgstr ""
 
 msgid "Date Time Format"
-msgstr ""
-
-msgid "Date arithmetic out of range"
 msgstr ""
 
 #, python-format
@@ -8565,6 +8585,12 @@ msgid ""
 " %(quota)d bytes."
 msgstr ""
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr ""
 
@@ -8715,6 +8741,9 @@ msgstr ""
 
 #, python-format
 msgid "Failed to load columns for %s %s"
+msgstr ""
+
+msgid "Failed to load dashboard properties"
 msgstr ""
 
 msgid "Failed to load datasource metadata"
@@ -9162,8 +9191,8 @@ msgid "Font size for the smallest value in the list"
 msgstr ""
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -11281,6 +11310,9 @@ msgid ""
 " their validation guards."
 msgstr ""
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -12876,6 +12908,9 @@ msgstr ""
 msgid "Open as new dashboard"
 msgstr ""
 
+msgid "Open canvas"
+msgstr ""
+
 msgid "Open chart in new tab"
 msgstr ""
 
@@ -13265,6 +13300,9 @@ msgstr ""
 msgid ""
 "Partitions whose height to parent height proportions are below this value"
 " are pruned"
+msgstr ""
+
+msgid "Parts scanned"
 msgstr ""
 
 msgid "Password"
@@ -14986,6 +15024,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr ""
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -16855,9 +16896,6 @@ msgstr ""
 msgid "Sorry there was an error fetching database information: %s"
 msgstr ""
 
-msgid "Sorry there was an error fetching saved charts: "
-msgstr ""
-
 msgid "Sorry, An error occurred"
 msgstr ""
 
@@ -17921,6 +17959,17 @@ msgid ""
 msgstr ""
 
 msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+msgid "The canvas could not be created."
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid ""
+"The canvas is ready. These parts of the dashboard have no canvas "
+"equivalent and were left out:"
 msgstr ""
 
 msgid ""
@@ -23185,6 +23234,9 @@ msgid ""
 "button or"
 msgstr ""
 
+msgid "You will lose all changes since your last save. This cannot be undone."
+msgstr ""
+
 #, python-format
 msgid ""
 "You'll be removed from this task. It will continue running for %s other "
@@ -23204,6 +23256,12 @@ msgstr ""
 msgid ""
 "You've changed datasets. Any controls with data (columns, metrics) that "
 "match this new dataset have been retained."
+msgstr ""
+
+msgid ""
+"Your Snowflake trial has expired and your warehouses are suspended. The "
+"Snowflake account owner needs to add billing information in the Snowflake"
+" web UI to re-enable access."
 msgstr ""
 
 msgid "Your account is activated. You can sign in with your credentials."

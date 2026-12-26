@@ -17,16 +17,9 @@
  * under the License.
  */
 
-import {
-  AnyAction,
-  combineReducers,
-  createStore,
-  applyMiddleware,
-  compose,
-} from 'redux';
+import { combineReducers, createStore, applyMiddleware, compose } from 'redux';
 import { Provider } from 'react-redux';
-import thunk, { ThunkDispatch } from 'redux-thunk';
-import { ActionCreators } from 'redux-undo';
+import thunk from 'redux-thunk';
 import mockState from 'spec/fixtures/mockState';
 import reducerIndex from 'spec/helpers/reducerIndex';
 import { sliceId as chartId } from 'spec/fixtures/mockChartQueries';
@@ -40,19 +33,26 @@ import {
 } from 'spec/helpers/testing-library';
 import { createSelectNativeFilter } from 'spec/fixtures/mockNativeFilters';
 import { updateDataMask } from 'src/dataMask/actions';
-import { updateComponents } from 'src/dashboard/actions/dashboardLayout';
-import type {
-  LayoutItem,
-  LayoutItemMeta,
-  RootState,
-} from 'src/dashboard/types';
+import { useDataMaskStore } from 'src/dataMask/useDataMaskStore';
 import { nativeFiltersInfo } from 'src/dashboard/fixtures/mockNativeFilters';
 import newComponentFactory from 'src/dashboard/util/newComponentFactory';
 import { initialState } from 'src/SqlLab/fixtures';
 import {
-  SET_DIRECT_PATH,
+  useDashboardStateStore,
+  useDashboardSlicesStore,
+  useDashboardInfoStore,
+  useDashboardLayoutStore,
+  useNativeFiltersStore,
   setEditMode,
-} from 'src/dashboard/actions/dashboardState';
+  updateComponents,
+  undoLayout,
+  redoLayout,
+} from 'src/dashboard/stores';
+import type {
+  DashboardInfo,
+  LayoutItem,
+  LayoutItemMeta,
+} from 'src/dashboard/types';
 import {
   enableMobileConsumptionFlag,
   mockMobileMatchMedia,
@@ -120,12 +120,33 @@ afterAll(() => {
   window.HTMLElement.prototype.scrollIntoView = scrollViewBase;
 });
 
-const createMockStore = (customState: any = {}) =>
-  createStore(
+const createMockStore = (customState: any = {}) => {
+  const state = { ...mockState, ...(initialState as any), ...customState };
+  useDashboardSlicesStore
+    .getState()
+    .setSlices(state.sliceEntities?.slices ?? {});
+  useDashboardInfoStore.setState({
+    dashboardInfo: (state.dashboardInfo ?? {}) as DashboardInfo,
+  });
+  useDashboardStateStore.setState({
+    sliceIds: state.dashboardState?.sliceIds ?? [],
+    editMode: Boolean(state.dashboardState?.editMode),
+    hasUnsavedChanges: Boolean(state.dashboardState?.hasUnsavedChanges),
+  });
+  useDashboardLayoutStore.setState({
+    layout: state.dashboardLayout?.present ?? {},
+  });
+  useDashboardLayoutStore.temporal.getState().clear();
+  useNativeFiltersStore.setState({
+    filters: state.nativeFilters?.filters ?? {},
+  });
+  useDataMaskStore.setState({ dataMask: state.dataMask ?? {} });
+  return createStore(
     combineReducers(reducerIndex),
-    { ...mockState, ...(initialState as any), ...customState },
+    state,
     compose(applyMiddleware(thunk)),
   );
+};
 
 const renderWrapper = (store = createMockStore(), props: any = {}) =>
   render(<ChartHolder {...defaultProps} {...props} />, {
@@ -167,9 +188,7 @@ test('updates display titles from applied filters and preserves the editable bas
   const { rerender } = renderWrapper(store, { component, isInView: true });
   expect(screen.getByText('Revenue in Brazil')).toBeVisible();
   act(() =>
-    store.dispatch(
-      updateDataMask(filter.id, { filterState: { value: ['Portugal'] } }),
-    ),
+    updateDataMask(filter.id, { filterState: { value: ['Portugal'] } }),
   );
   expect(screen.getByText('Revenue in Portugal')).toBeVisible();
   rerender(
@@ -194,9 +213,7 @@ test('updates display titles from applied filters and preserves the editable bas
   expect(
     screen.getByText('Revenue in Portugal', { exact: true }),
   ).toBeVisible();
-  act(() =>
-    store.dispatch(updateDataMask(filter.id, { filterState: { value: [] } })),
-  );
+  act(() => updateDataMask(filter.id, { filterState: { value: [] } }));
   expect(screen.getByText('Revenue', { exact: true })).toBeVisible();
 });
 
@@ -212,16 +229,7 @@ test('applies a local title draft through the existing unsaved layout and undo h
       },
     },
   });
-  const dispatch = store.dispatch as ThunkDispatch<
-    RootState,
-    undefined,
-    AnyAction
-  >;
-  renderWrapper(store, {
-    editMode: true,
-    updateComponents: (components: Parameters<typeof updateComponents>[0]) =>
-      dispatch(updateComponents(components)),
-  });
+  renderWrapper(store, { editMode: true, updateComponents });
   await userEvent.click(
     screen.getByRole('button', { name: 'Configure chart title' }),
   );
@@ -235,19 +243,21 @@ test('applies a local title draft through the existing unsaved layout and undo h
     target: { value: '{{chart_title}} overview' },
   });
   await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
-  const changed = store.getState().dashboardLayout.present['CHART-ID'];
+  const changed = useDashboardLayoutStore.getState().layout['CHART-ID'];
   expect(changed.meta).toMatchObject({
     ...defaultProps.component.meta,
     sliceNameOverride: 'Revenue',
     dynamicTitle: { template: '{{chart_title}} overview', tokenMappings: {} },
   });
-  expect(store.getState().dashboardState.hasUnsavedChanges).toBe(true);
-  act(() => store.dispatch(ActionCreators.undo()));
-  expect(store.getState().dashboardLayout.present['CHART-ID']).toEqual(
+  expect(useDashboardStateStore.getState().hasUnsavedChanges).toBe(true);
+  act(() => undoLayout());
+  expect(useDashboardLayoutStore.getState().layout['CHART-ID']).toEqual(
     defaultProps.component,
   );
-  act(() => store.dispatch(ActionCreators.redo()));
-  expect(store.getState().dashboardLayout.present['CHART-ID']).toEqual(changed);
+  act(() => redoLayout());
+  expect(useDashboardLayoutStore.getState().layout['CHART-ID']).toEqual(
+    changed,
+  );
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
 
@@ -264,14 +274,7 @@ const renderEditableTitle = (meta: Partial<LayoutItemMeta> = {}) => {
       present: { 'CHART-ID': component },
     },
   });
-  const dispatch = store.dispatch as ThunkDispatch<
-    RootState,
-    undefined,
-    AnyAction
-  >;
-  const update = jest.fn((components: Parameters<typeof updateComponents>[0]) =>
-    dispatch(updateComponents(components)),
-  );
+  const update = jest.fn(updateComponents);
   const { rerender } = renderWrapper(store, {
     component,
     editMode: true,
@@ -347,7 +350,7 @@ test.each<{
       template: '{{chart_title}} overview',
       tokenMappings: {},
     };
-    const { component, store, rerenderChart } = renderEditableTitle({
+    const { component, rerenderChart } = renderEditableTitle({
       ...override,
       ...(action === 'enable' ? {} : { dynamicTitle: config }),
     });
@@ -373,7 +376,7 @@ test.each<{
       });
     }
     await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
-    const saved = store.getState().dashboardLayout.present['CHART-ID'];
+    const saved = useDashboardLayoutStore.getState().layout['CHART-ID'];
     expect(Object.hasOwn(saved.meta, 'sliceNameOverride')).toBe(
       Object.hasOwn(component.meta, 'sliceNameOverride'),
     );
@@ -408,14 +411,14 @@ test.each<{
     );
     await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
     expect(
-      store.getState().dashboardLayout.present['CHART-ID'].meta
+      useDashboardLayoutStore.getState().layout['CHART-ID'].meta
         .sliceNameOverride,
     ).toBe(override.sliceNameOverride);
   },
 );
 
 test('clearing an existing override keeps inheritance after reopening and applying', async () => {
-  const { store, rerenderChart } = renderEditableTitle({
+  const { rerenderChart } = renderEditableTitle({
     sliceNameOverride: 'Local revenue',
     dynamicTitle: { template: '{{chart_title}} overview', tokenMappings: {} },
   });
@@ -426,7 +429,7 @@ test('clearing an existing override keeps inheritance after reopening and applyi
     target: { value: '' },
   });
   await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
-  const saved = store.getState().dashboardLayout.present['CHART-ID'];
+  const saved = useDashboardLayoutStore.getState().layout['CHART-ID'];
   expect(saved.meta.sliceNameOverride).toBe('');
   const reloaded: LayoutItem = JSON.parse(JSON.stringify(saved));
   reloaded.meta.sliceName = 'Net revenue';
@@ -436,7 +439,7 @@ test('clearing an existing override keeps inheritance after reopening and applyi
   );
   expect(screen.getByLabelText('Base title')).toHaveValue('Net revenue');
   await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
-  const reapplied = store.getState().dashboardLayout.present['CHART-ID'];
+  const reapplied = useDashboardLayoutStore.getState().layout['CHART-ID'];
   expect(reapplied.meta.sliceNameOverride).toBe('');
   const renamedAgain: LayoutItem = JSON.parse(JSON.stringify(reapplied));
   renamedAgain.meta.sliceName = 'Gross revenue';
@@ -447,7 +450,7 @@ test('clearing an existing override keeps inheritance after reopening and applyi
 });
 
 test('canceling a title draft preserves inheritance, clean state, and history', async () => {
-  const { component, store, update } = renderEditableTitle({
+  const { component, update } = renderEditableTitle({
     dynamicTitle: { template: '{{chart_title}} overview', tokenMappings: {} },
   });
   await userEvent.click(
@@ -461,11 +464,13 @@ test('canceling a title draft preserves inheritance, clean state, and history', 
   });
   await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(update).not.toHaveBeenCalled();
-  expect(store.getState().dashboardLayout.present['CHART-ID']).toEqual(
+  expect(useDashboardLayoutStore.getState().layout['CHART-ID']).toEqual(
     component,
   );
-  expect(store.getState().dashboardState.hasUnsavedChanges).toBe(false);
-  expect(store.getState().dashboardLayout.past).toHaveLength(0);
+  expect(useDashboardStateStore.getState().hasUnsavedChanges).toBe(false);
+  expect(useDashboardLayoutStore.temporal.getState().pastStates).toHaveLength(
+    0,
+  );
 });
 
 test('falls back when the backend rejects a filter in the chart scope', () => {
@@ -564,7 +569,7 @@ test.each([
     expect(screen.getByText(viewTitle, { exact: true })).toBeVisible();
     // Chart reads edit mode from the store, so switch both, as the app does.
     act(() => {
-      store.dispatch(setEditMode(true));
+      setEditMode(true);
     });
     rerender(
       <Provider store={store}>
@@ -685,6 +690,12 @@ test('should render anchor link when not editing', async () => {
 });
 
 test('should highlight when path matches', async () => {
+  // Set initial Zustand state with directPathToChild but directPathLastUpdated=0
+  // so the highlight effect does not trigger on mount
+  useDashboardStateStore.setState({
+    directPathToChild: ['CHART-ID'],
+    directPathLastUpdated: 0,
+  });
   const store = createMockStore({
     dashboardState: {
       ...mockState.dashboardState,
@@ -703,7 +714,13 @@ test('should highlight when path matches', async () => {
     screen.getByTestId('dashboard-component-chart-holder'),
   ).not.toHaveClass('fade-in');
 
-  store.dispatch({ type: SET_DIRECT_PATH, path: ['CHART-ID'] });
+  // Update Zustand store to simulate a new navigation (directPathLastUpdated changes)
+  act(() => {
+    useDashboardStateStore.setState({
+      directPathToChild: ['CHART-ID'],
+      directPathLastUpdated: Date.now(),
+    });
+  });
 
   await waitFor(() => {
     expect(

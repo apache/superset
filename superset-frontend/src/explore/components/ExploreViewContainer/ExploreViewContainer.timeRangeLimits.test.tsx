@@ -776,11 +776,11 @@ test('save effect: blocked while invalid, runs once when the saved request is va
 });
 
 test('ownState effect: the new request is checked first, then runs once', async () => {
-  const { store } = renderExplore();
+  renderExplore();
   await checked();
   await waitFor(() => expect(chartDataCalls()).toBe(1));
   act(() => {
-    store.dispatch(updateDataMask(1, { ownState: { pageIndex: 2 } }));
+    updateDataMask(1, { ownState: { pageIndex: 2 } });
   });
   expect(chartDataCalls()).toBe(1);
   await checked(2);
@@ -790,7 +790,7 @@ test('ownState effect: the new request is checked first, then runs once', async 
 
   server.answer = LAST_45_DAYS;
   act(() => {
-    store.dispatch(updateDataMask(1, { ownState: { pageIndex: 3 } }));
+    updateDataMask(1, { ownState: { pageIndex: 3 } });
   });
   await checked(3);
   expect(chartDataCalls()).toBe(2);
@@ -827,7 +827,7 @@ test('a user run held for the check goes out once, with its history entry, after
 
   // a table page change while the chart loads: the run waits for its check
   act(() => {
-    store.dispatch(updateDataMask(1, { ownState: { pageIndex: 2 } }));
+    updateDataMask(1, { ownState: { pageIndex: 2 } });
   });
   await waitFor(() => expect(held).toHaveLength(2));
   expect(store.getState().explore.timeRangeRunOnValid).toBe('query');
@@ -904,9 +904,7 @@ const renderPagedTable = ({
     server_pagination: { value: true },
     server_page_length: { value: 10 },
   } as never;
-  initial.dataMask = {
-    1: { ownState: { currentPage: 2, pageSize: 10 } },
-  } as never;
+  updateDataMask(1, { ownState: { currentPage: 2, pageSize: 10 } });
   return renderExplore(initial);
 };
 

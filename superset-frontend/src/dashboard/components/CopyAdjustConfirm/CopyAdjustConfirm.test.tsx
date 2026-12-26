@@ -16,18 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { fireEvent, render, screen } from 'spec/helpers/testing-library';
+import { saveDashboardRequest } from 'src/dashboard/actions/dashboardState';
 import {
-  createStore,
-  fireEvent,
-  render,
-  screen,
-} from 'spec/helpers/testing-library';
-import reducerIndex from 'spec/helpers/reducerIndex';
-import {
-  saveDashboardRequest,
   setCopyAdjustConfirm,
-} from 'src/dashboard/actions/dashboardState';
-import type { RootState } from 'src/dashboard/types';
+  useDashboardStateStore,
+} from 'src/dashboard/stores';
 import { SAVE_TYPE_NEWDASHBOARD_ADJUSTED } from 'src/dashboard/util/constants';
 import CopyAdjustConfirm from '.';
 
@@ -59,34 +53,24 @@ const setup = (
   changed = false,
   adjustments = copyAdjustConfirmMetadata.adjustments,
 ) => {
-  const store = createStore(
-    {
-      dashboardState: {
-        copyAdjustConfirmMetadata: {
-          ...copyAdjustConfirmMetadata,
-          changed,
-          adjustments,
-        },
-      },
-    },
-    reducerIndex,
-  );
-  render(<CopyAdjustConfirm />, { store });
+  setCopyAdjustConfirm({
+    ...copyAdjustConfirmMetadata,
+    changed,
+    adjustments,
+  });
+  render(<CopyAdjustConfirm />, { useRedux: true });
   const pending = () =>
-    (store.getState() as unknown as RootState).dashboardState
-      .copyAdjustConfirmMetadata;
+    useDashboardStateStore.getState().copyAdjustConfirmMetadata;
   return { pending };
 };
 
 afterEach(() => {
   jest.clearAllMocks();
+  setCopyAdjustConfirm(undefined);
 });
 
 test('renders nothing until a copy needs the time ranges adjusted', () => {
-  render(<CopyAdjustConfirm />, {
-    useRedux: true,
-    initialState: { dashboardState: {} },
-  });
+  render(<CopyAdjustConfirm />, { useRedux: true });
   expect(
     screen.queryByRole('button', { name: 'Adjust and copy' }),
   ).not.toBeInTheDocument();
@@ -155,11 +139,4 @@ test('copies nothing on cancel', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
   expect(saveDashboardRequest).not.toHaveBeenCalled();
   expect(pending()).toBeUndefined();
-});
-
-test('clears the confirmation through its action', () => {
-  expect(setCopyAdjustConfirm(undefined)).toEqual({
-    type: 'SET_COPY_ADJUST_CONFIRM',
-    copyAdjustConfirmMetadata: undefined,
-  });
 });

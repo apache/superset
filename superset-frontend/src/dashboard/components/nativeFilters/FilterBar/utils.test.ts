@@ -26,8 +26,9 @@ import {
 } from '@superset-ui/core';
 import { renderHook } from '@testing-library/react';
 import { createWrapper } from 'spec/helpers/testing-library';
-import type { RootState } from 'src/dashboard/types';
+import type { RootState, Slice } from 'src/dashboard/types';
 import type { ChartRange } from 'src/utils/timeRangeLimits';
+import { useDashboardSlicesStore } from 'src/dashboard/stores';
 import {
   useChartsVerboseMaps,
   checkIsApplyDisabled,
@@ -1193,28 +1194,31 @@ test('cross-filter verbose maps use each chart own labels on a shared datasource
       '13': { sum__num: 'Population' },
     },
   };
-  const { result } = renderHook(() => useChartsVerboseMaps(), {
-    wrapper: createWrapper({
-      useRedux: true,
-      initialState: {
-        datasources: { '7__table': datasource },
-        sliceEntities: {
-          slices: {
-            12: { form_data: { datasource: '7__table' } },
-            13: { form_data: { datasource: '7__table' } },
-            14: { form_data: { datasource: 'missing__table' } },
-          },
+  // Slices live in the Zustand slices store; datasources stay in Redux.
+  useDashboardSlicesStore.getState().setSlices({
+    12: { form_data: { datasource: '7__table' } },
+    13: { form_data: { datasource: '7__table' } },
+    14: { form_data: { datasource: 'missing__table' } },
+  } as unknown as Record<number, Slice>);
+  try {
+    const { result } = renderHook(() => useChartsVerboseMaps(), {
+      wrapper: createWrapper({
+        useRedux: true,
+        initialState: {
+          datasources: { '7__table': datasource },
         },
-      },
-    }),
-  });
+      }),
+    });
 
-  expect(result.current).toEqual({
-    '12': { country_name: 'Country', shared_column: 'Dataset label' },
-    '13': { sum__num: 'Population', shared_column: 'Dataset label' },
-    '14': {},
-  });
-  expect(datasource.verbose_map).toEqual({ shared_column: 'Dataset label' });
+    expect(result.current).toEqual({
+      '12': { country_name: 'Country', shared_column: 'Dataset label' },
+      '13': { sum__num: 'Population', shared_column: 'Dataset label' },
+      '14': {},
+    });
+    expect(datasource.verbose_map).toEqual({ shared_column: 'Dataset label' });
+  } finally {
+    useDashboardSlicesStore.getState().setSlices({});
+  }
 });
 
 test('isRequiredFirst is true only for requiredFirst === true', () => {
@@ -1258,13 +1262,6 @@ const limitsState = (overrides: Record<string, unknown> = {}) =>
     charts: {
       1: { form_data: { datasource: '7__table' } },
       2: { form_data: { datasource: '8__table' } },
-    },
-    dataMask: {
-      'NATIVE_FILTER-1': {
-        id: 'NATIVE_FILTER-1',
-        filterState: { value: 'Last year' },
-        extraFormData: { time_range: 'Last year' },
-      },
     },
     timeRangeLimits: {
       status: 'loaded',
@@ -1409,23 +1406,26 @@ test('the filter picker gets no limits on the first load, after a failed load, o
   expect(selectFilterTimeRangeLimits(limitsState(), [1])).toBe(undefined);
 });
 
+const appliedTimeRange = (value: string): DataMaskStateWithId => ({
+  'NATIVE_FILTER-1': {
+    id: 'NATIVE_FILTER-1',
+    filterState: { value },
+    extraFormData: { time_range: value },
+  },
+});
+
 test('a held chart marks the filter its failing range came from, for the applied value', () => {
-  expect(selectServerMarks(limitsState())).toEqual({
+  expect(
+    selectServerMarks(limitsState(), appliedTimeRange('Last year')),
+  ).toEqual({
     'NATIVE_FILTER-1': { value: 'Last year', failure: SPAN_FAILURE },
   });
 });
 
 test('no mark once the applied value differs from the one the chart was checked with', () => {
-  const state = limitsState({
-    dataMask: {
-      'NATIVE_FILTER-1': {
-        id: 'NATIVE_FILTER-1',
-        filterState: { value: 'Last week' },
-        extraFormData: { time_range: 'Last week' },
-      },
-    },
-  });
-  expect(selectServerMarks(state)).toEqual({});
+  expect(
+    selectServerMarks(limitsState(), appliedTimeRange('Last week')),
+  ).toEqual({});
 });
 
 test('a range from the chart itself marks no filter', () => {
@@ -1441,5 +1441,5 @@ test('a range from the chart itself marks no filter', () => {
       },
     },
   });
-  expect(selectServerMarks(state)).toEqual({});
+  expect(selectServerMarks(state, appliedTimeRange('Last year'))).toEqual({});
 });

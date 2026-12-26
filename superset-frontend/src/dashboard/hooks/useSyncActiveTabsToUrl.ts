@@ -18,12 +18,15 @@
  */
 import { useEffect, useRef } from 'react';
 import { matchPath, useHistory } from 'react-router-dom';
-import { useSelector } from 'react-redux';
 import { URL_PARAMS } from 'src/constants';
 import { RoutePaths } from 'src/views/routePaths';
 import { navigateWithState } from 'src/utils/navigationUtils';
 import { TAB_TYPE } from 'src/dashboard/util/componentTypes';
-import type { RootState } from 'src/dashboard/types';
+import {
+  useActiveTabs,
+  useDashboardLayout,
+  useEditMode,
+} from 'src/dashboard/stores';
 import {
   buildActiveTabsParam,
   setReadableSearchParam,
@@ -52,15 +55,9 @@ export function parseActiveTabsParam(value: string | null): string[] {
  */
 export default function useSyncActiveTabsToUrl(enabled: boolean): void {
   const history = useHistory();
-  const activeTabs = useSelector(
-    (state: RootState) => state.dashboardState.activeTabs,
-  );
-  const layout = useSelector(
-    (state: RootState) => state.dashboardLayout?.present ?? {},
-  );
-  const editMode = useSelector(
-    (state: RootState) => state.dashboardState.editMode,
-  );
+  const activeTabs = useActiveTabs();
+  const layout = useDashboardLayout();
+  const editMode = useEditMode();
 
   const reconciledHash = useRef<string>();
 

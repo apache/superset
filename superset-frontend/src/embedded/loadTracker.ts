@@ -17,14 +17,16 @@
  * under the License.
  */
 
-import { NativeFilterType } from '@superset-ui/core';
+import { NativeFilterType, type DataMaskStateWithId } from '@superset-ui/core';
 import type {
   ActiveTabs,
   Chart,
   DashboardLayout,
   LayoutItem,
   RootState,
+  Slice,
 } from 'src/dashboard/types';
+import type { FilterEntry } from 'src/dashboard/stores';
 import {
   CHART_TYPE,
   TAB_TYPE,
@@ -55,17 +57,17 @@ export interface ChartFailure {
   errorMessage: string;
 }
 
-/** The parts of the Redux store the tracker reads to determine the dashboard's load state. */
-export type LoadTrackerInput = Pick<
-  RootState,
-  | 'charts'
-  | 'dashboardLayout'
-  | 'dashboardState'
-  | 'dashboardInfo'
-  | 'sliceEntities'
-  | 'nativeFilters'
-  | 'dataMask'
-> & {
+/** What the tracker reads from the chart store and the dashboard stores to determine the load state. */
+export type LoadTrackerInput = {
+  charts: RootState['charts'];
+  layout: DashboardLayout;
+  activeTabs: ActiveTabs;
+  directPathToChild: string[];
+  /** Unset until the dashboard has hydrated. */
+  dashboardId: number | undefined;
+  slices: Record<number, Pick<Slice, 'slice_name'>>;
+  filters: Record<string, FilterEntry>;
+  dataMask: DataMaskStateWithId;
   /** Set when the dashboard itself failed to load; that is not in the store. */
   dashboardLoadFailed?: boolean;
   /**
@@ -151,10 +153,10 @@ export function getVisibleChartIds(
  * dashboard shows: the one on the deep-link path, else the first.
  */
 function getOpenTabs(state: LoadTrackerInput): string[] {
-  const layout = state.dashboardLayout?.present ?? {};
-  const activeTabs = state.dashboardState?.activeTabs ?? [];
+  const { layout } = state;
+  const { activeTabs } = state;
   const active = new Set(activeTabs);
-  const onPath = new Set(state.dashboardState?.directPathToChild ?? []);
+  const onPath = new Set(state.directPathToChild);
   const fallbacks = Object.values(layout).flatMap(item => {
     const tabIds = item?.type === TABS_TYPE ? (item.children ?? []) : [];
     if (!tabIds.length || tabIds.some(id => active.has(id))) return [];
@@ -171,7 +173,7 @@ function getOpenTabs(state: LoadTrackerInput): string[] {
  * forever.
  */
 function getVisibleCharts(state: LoadTrackerInput): number[] {
-  const layout = state.dashboardLayout?.present ?? {};
+  const { layout } = state;
   return getVisibleChartIds(layout, getOpenTabs(state)).filter(
     chartId => state.charts?.[chartId] !== undefined,
   );
@@ -195,7 +197,7 @@ function hasPendingNativeFilters(state: LoadTrackerInput): boolean {
   // cannot change the visible charts, so it is not waited for. Until
   // `chartsInScope` is computed after the first render, wait on every filter.
   const visibleChartIds = new Set(getVisibleCharts(state));
-  return Object.values(state.nativeFilters?.filters ?? {}).some(filter => {
+  return Object.values(state.filters).some(filter => {
     if (filter?.type !== NativeFilterType.NativeFilter) return false;
     if (state.failedNativeFilterIds?.has(filter.id)) return false;
     if (
@@ -233,7 +235,7 @@ function hasBlockingFailedFilter(state: LoadTrackerInput): boolean {
   if (!state.failedNativeFilterIds?.size && !state.filterBarHidden) {
     return false;
   }
-  return Object.values(state.nativeFilters?.filters ?? {}).some(
+  return Object.values(state.filters).some(
     filter =>
       filter?.type === NativeFilterType.NativeFilter &&
       filter.requiredFirst === true &&
@@ -261,11 +263,11 @@ export function summarizeLoadState(
   // Likewise, a dashboard with tabs but no open tab yet (a deep link, or a
   // permalink saved with no active tabs) is waiting for the Tabs component
   // to pick one; until then every chart looks hidden.
-  const hasTabs = Object.values(state.dashboardLayout?.present ?? {}).some(
+  const hasTabs = Object.values(state.layout).some(
     item => item?.type === TAB_TYPE,
   );
   const noOpenTab = !getOpenTabs(state).length;
-  if (!state.dashboardInfo?.id || (hasTabs && noOpenTab)) {
+  if (!state.dashboardId || (hasTabs && noOpenTab)) {
     return {
       status: 'loading',
       totalCharts: 0,
@@ -316,7 +318,7 @@ export function summarizeLoadState(
 function getChartName(state: LoadTrackerInput, chartId: number): string {
   // A chart placed more than once can have a different name on each copy,
   // so use the copy that isn't inside a closed tab.
-  const layout = state.dashboardLayout.present;
+  const { layout } = state;
   const openTabs = new Set(getOpenTabs(state));
   const chartItem = Object.values(layout).find(
     item =>
@@ -329,7 +331,7 @@ function getChartName(state: LoadTrackerInput, chartId: number): string {
   // for when the layout has no name.
   const dashboardName = chartItem?.meta.sliceNameOverride;
   const layoutName = chartItem?.meta.sliceName;
-  const savedName = state.sliceEntities.slices[chartId]?.slice_name;
+  const savedName = state.slices[chartId]?.slice_name;
   return dashboardName || layoutName || savedName || `Chart ${chartId}`;
 }
 
@@ -369,7 +371,7 @@ export function advanceTracker(
   // reported again, while one that simply stays failed (e.g. while the user
   // switches tabs) is not.
   const failures: ChartFailure[] = [];
-  if (state.dashboardInfo?.id) {
+  if (state.dashboardId) {
     getVisibleCharts(state).forEach(chartId => {
       const chart = state.charts[chartId];
       const hasFailed = getChartGroup(chart) === 'failed';

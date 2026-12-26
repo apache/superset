@@ -29,6 +29,8 @@ import { GenericDataType } from '@apache-superset/core/common';
 import TableChartPlugin from '@superset-ui/plugin-chart-table';
 import reducerIndex from 'spec/helpers/reducerIndex';
 import mockDatasource from 'spec/fixtures/mockDatasource';
+import seedDashboardStores from 'spec/helpers/seedDashboardStores';
+import { useDashboardStateStore } from 'src/dashboard/stores/dashboardState/useDashboardStateStore';
 import { hasStatefulCharts } from 'src/dashboard/util/chartStateConverter';
 import { refreshChart } from 'src/components/Chart/chartAction';
 import setupPlugins from 'src/setup/setupPlugins';
@@ -71,39 +73,41 @@ const createStore = ({
   triggerQuery = false,
 } = {}) => {
   const chartFormData = { ...formData, server_pagination: serverPagination };
+  const preloadedState = {
+    charts: {
+      [CHART_ID]: {
+        id: CHART_ID,
+        chartAlert: null,
+        chartStatus: 'rendered',
+        triggerQuery,
+        form_data: chartFormData,
+        latestQueryFormData: chartFormData,
+        queriesResponse: [
+          {
+            colnames: ['game', 'sales'],
+            coltypes: [GenericDataType.String, GenericDataType.Numeric],
+            data: [
+              { game: 'Chess', sales: 30 },
+              { game: 'Go', sales: 20 },
+              { game: 'Backgammon', sales: 10 },
+            ],
+          },
+          { data: [{ rowcount: 3 }] },
+        ],
+      },
+    },
+    sliceEntities: { slices },
+    datasources: mockDatasource,
+    dashboardState: { editMode: false, expandedSlices: {}, chartStates },
+    dashboardInfo: {
+      id: DASHBOARD_ID,
+      common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 0, SQL_MAX_ROW: 666 } },
+    },
+  };
+  seedDashboardStores(preloadedState);
   return configureStore({
     reducer: reducerIndex,
-    preloadedState: {
-      charts: {
-        [CHART_ID]: {
-          id: CHART_ID,
-          chartAlert: null,
-          chartStatus: 'rendered',
-          triggerQuery,
-          form_data: chartFormData,
-          latestQueryFormData: chartFormData,
-          queriesResponse: [
-            {
-              colnames: ['game', 'sales'],
-              coltypes: [GenericDataType.String, GenericDataType.Numeric],
-              data: [
-                { game: 'Chess', sales: 30 },
-                { game: 'Go', sales: 20 },
-                { game: 'Backgammon', sales: 10 },
-              ],
-            },
-            { data: [{ rowcount: 3 }] },
-          ],
-        },
-      },
-      sliceEntities: { slices },
-      datasources: mockDatasource,
-      dashboardState: { editMode: false, expandedSlices: {}, chartStates },
-      dashboardInfo: {
-        id: DASHBOARD_ID,
-        common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 0, SQL_MAX_ROW: 666 } },
-      },
-    } as never,
+    preloadedState: preloadedState as never,
     middleware: getDefaultMiddleware =>
       getDefaultMiddleware({ serializableCheck: false, immutableCheck: false }),
   });
@@ -140,9 +144,9 @@ beforeAll(() => {
   new TableChartPlugin().configure({ key: VizType.Table }).register();
 });
 
-const getPermalinkChartStates = (store: ReturnType<typeof createStore>) =>
+const getPermalinkChartStates = () =>
   hasStatefulCharts(slices)
-    ? JSON.parse(JSON.stringify(store.getState().dashboardState.chartStates))
+    ? JSON.parse(JSON.stringify(useDashboardStateStore.getState().chartStates))
     : undefined;
 
 test('a permalink keeps the column sort of a Table chart', async () => {
@@ -152,7 +156,7 @@ test('a permalink keeps the column sort of a Table chart', async () => {
 
   fireEvent.click(screen.getByText('game'));
   expect(await findGames()).toEqual(['Go', 'Chess', 'Backgammon']);
-  const chartStates = getPermalinkChartStates(store);
+  const chartStates = getPermalinkChartStates();
   unmount();
 
   renderChart(createStore({ chartStates }));
@@ -170,7 +174,7 @@ test('a permalink has no column sort once the user clears it', async () => {
   expect(await findGames()).toEqual(['Backgammon', 'Chess', 'Go']);
   fireEvent.click(screen.getByText('game'));
   expect(await findGames()).toEqual(['Chess', 'Go', 'Backgammon']);
-  const chartStates = getPermalinkChartStates(store);
+  const chartStates = getPermalinkChartStates();
   unmount();
 
   renderChart(createStore({ chartStates }));
@@ -182,7 +186,7 @@ test('a permalink keeps the column sort of a server-paginated Table chart', asyn
   const { unmount } = renderChart(store);
   await findGames();
   fireEvent.click(screen.getByText('game'));
-  const chartStates = getPermalinkChartStates(store);
+  const chartStates = getPermalinkChartStates();
   unmount();
 
   fetchMock.post(

@@ -24,7 +24,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  \n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-24 01:41-0300\n"
 "PO-Revision-Date: 2024-07-14 15:10+0300\n"
 "Last-Translator: Abdalrahim G. Fakhouri <abdilra7eem@yahoo.com>\n"
 "Language: ar\n"
@@ -1923,6 +1923,11 @@ msgid ""
 msgstr ""
 "معامل ضرب يُطبق على نصف قطر النقطة. استخدم هذا لتغيير حجم جميع النقاط "
 "بشكل موحد."
+
+msgid ""
+"A new canvas is created with the same charts, filters and layout. This "
+"dashboard is not changed."
+msgstr ""
 
 msgid "A new chart and dashboard will be created."
 msgstr "سيتم إنشاء مخطط ولوحة معلومات جديدين."
@@ -4272,6 +4277,12 @@ msgstr "تستخدم المخططات الشريطية لإظهار المقاي
 msgid "Bar orientation"
 msgstr "اتجاه الشريط"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "قاعدة"
 
@@ -4916,6 +4927,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -6564,6 +6578,9 @@ msgstr "استمر"
 msgid "Continuous"
 msgstr "مستمر"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "ملامح"
 
@@ -6975,6 +6992,12 @@ msgstr "أنشئ وسمًا جديدًا وعيّنه لكيانات موجود�
 
 msgid "Create and explore dataset"
 msgstr "إنشاء مجموعة بيانات واستكشافها"
+
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
 
 msgid "Create chart"
 msgstr "إنشاء مخطط"
@@ -7888,9 +7911,6 @@ msgstr "مصادر البيانات"
 
 msgid "Date Time Format"
 msgstr "تنسيق التاريخ والوقت"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -10507,6 +10527,12 @@ msgstr ""
 "تجاوز الامتداد '%(extension_id)s' حصة التخزين الدائم البالغة %(quota)d "
 "بايت."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "الإضافات"
 
@@ -10696,6 +10722,9 @@ msgstr "فشل تحميل بيانات المخطط."
 #, fuzzy, python-format
 msgid "Failed to load columns for %s %s"
 msgstr "فشل تحميل الأعمدة لـ %s %s"
+
+msgid "Failed to load dashboard properties"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -11269,8 +11298,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "حجم الخط لأصغر قيمة في القائمة"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -13786,6 +13815,9 @@ msgstr ""
 "يضع علامة على المخططات المنشأة عبر عقد MCP الجغرافي ليحتفظ Explore بضوابط"
 " التحقق الخاصة بها."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -15709,6 +15741,9 @@ msgstr "فتح كمخطط جديد"
 msgid "Open as new dashboard"
 msgstr "فتح كلوحة معلومات جديدة"
 
+msgid "Open canvas"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid "Open chart in new tab"
@@ -16185,6 +16220,9 @@ msgid ""
 msgstr ""
 "يتم تقليم الأقسام التي تكون نسب ارتفاعها إلى ارتفاع الأصل أقل من هذه "
 "القيمة."
+
+msgid "Parts scanned"
+msgstr ""
 
 msgid "Password"
 msgstr "كلمه المرور"
@@ -18267,6 +18305,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "الصفوف لكل صفحة، 0 يعني عدم وجود ترقيم للصفحات"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -20559,9 +20600,6 @@ msgstr "حدث خطأ ما. يرجى المحاولة مرة أخرى لاحقً
 msgid "Sorry there was an error fetching database information: %s"
 msgstr "عذرًا، حدث خطأ أثناء جلب معلومات قاعدة البيانات: %s"
 
-msgid "Sorry there was an error fetching saved charts: "
-msgstr "عذرًا، حدث خطأ أثناء جلب المخططات المحفوظة: "
-
 msgid "Sorry, An error occurred"
 msgstr "عذرًا، حدث خطأ"
 
@@ -21845,6 +21883,17 @@ msgid ""
 msgstr ""
 
 msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+msgid "The canvas could not be created."
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid ""
+"The canvas is ready. These parts of the dashboard have no canvas "
+"equivalent and were left out:"
 msgstr ""
 
 msgid ""
@@ -28501,6 +28550,9 @@ msgstr ""
 "لقد قمت بتحديث القيم في لوحة التحكم، ولكن لم يتم تحديث المخطط تلقائيًا. "
 "قم بتشغيل الاستعلام بالنقر فوق الزر «تحديث المخطط» أو"
 
+msgid "You will lose all changes since your last save. This cannot be undone."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy, python-format
@@ -28525,6 +28577,12 @@ msgid ""
 msgstr ""
 "لقد قمت بتغيير مجموعات البيانات. تم الاحتفاظ بأي عناصر تحكم تحتوي على "
 "بيانات (أعمدة ومقاييس) تطابق مجموعة البيانات الجديدة هذه."
+
+msgid ""
+"Your Snowflake trial has expired and your warehouses are suspended. The "
+"Snowflake account owner needs to add billing information in the Snowflake"
+" web UI to re-enable access."
+msgstr ""
 
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr ""

@@ -52,22 +52,24 @@ import { styled, SupersetTheme } from '@apache-superset/core/theme';
 import { useTheme } from '@emotion/react';
 import { useDispatch, useSelector } from 'react-redux';
 import type { AppDispatch } from 'src/views/store';
-import { shallowEqual } from 'src/utils/shallowEqual';
 import { isEqual, isEqualWith, omit } from 'lodash-es';
+import {
+  useIsRefreshing,
+  useIsFiltersRefreshing,
+  useIsFiltersRefreshForced,
+  setIsFiltersRefreshing,
+  setDirectPathToChild,
+  useDashboardId,
+  useFilterEntries,
+  setHoveredChartCustomization,
+  unsetHoveredChartCustomization,
+} from 'src/dashboard/stores';
 import { requestChartDataResolved } from 'src/components/Chart/chartAction';
 import { ErrorAlert, ErrorMessageWithStackTrace } from 'src/components';
 import { Loading, Constants, Flex, Button } from '@superset-ui/core/components';
 import { useAsyncModeOverride } from 'src/utils/asyncMode';
 import { FilterBarOrientation, RootState } from 'src/dashboard/types';
-import {
-  onFiltersRefreshSuccess,
-  setDirectPathToChild,
-} from 'src/dashboard/actions/dashboardState';
 import { fetchDatasourceMetadata } from 'src/dashboard/actions/datasources';
-import {
-  setHoveredChartCustomization,
-  unsetHoveredChartCustomization,
-} from 'src/dashboard/actions/nativeFilters';
 import { RESPONSIVE_WIDTH } from 'src/filters/components/common';
 import isSemanticRange from 'src/filters/components/Range/isSemanticRange';
 import { getSelectExtraFormData } from 'src/filters/utils';
@@ -146,12 +148,8 @@ export const resolveGranularitySqla = (
   (hasTimeRangeDependency ? datasourceMainDttmCol : undefined);
 
 const useShouldFilterRefresh = () => {
-  const isDashboardRefreshing = useSelector<RootState, boolean>(
-    state => state.dashboardState.isRefreshing,
-  );
-  const isFilterRefreshing = useSelector<RootState, boolean>(
-    state => state.dashboardState.isFiltersRefreshing,
-  );
+  const isDashboardRefreshing = useIsRefreshing();
+  const isFilterRefreshing = useIsFiltersRefreshing();
 
   // trigger filter requests only after charts requests were triggered
   return !isDashboardRefreshing && isFilterRefreshing;
@@ -220,41 +218,37 @@ const FilterValue: FC<FilterValueProps> = ({
   // A dashboard refresh passes its own `force` on to the filters, so an
   // auto-refresh in fetch mode reads filter options from the cache like the
   // charts do.
-  const isFilterRefreshForced = useSelector<RootState, boolean>(
-    state => state.dashboardState.isFiltersRefreshForced ?? true,
-  );
+  const isFilterRefreshForced = useIsFiltersRefreshForced();
 
-  // Derive only what the parent gate needs per filter to avoid re-renders
-  // when unrelated filter config fields change.
-  const parentDefaultToFirstItem = useSelector(
-    (state: RootState) =>
+  // Derive only the defaultToFirstItem flag per filter (native filters live in
+  // the Zustand store now).
+  const filterEntries = useFilterEntries();
+  const parentDefaultToFirstItem = useMemo(
+    () =>
       Object.fromEntries(
-        Object.entries(state.nativeFilters?.filters ?? {}).map(([fId, f]) => [
+        Object.entries(filterEntries).map(([fId, f]) => [
           fId,
           Boolean(f.controlValues?.defaultToFirstItem),
         ]),
       ),
-    shallowEqual,
+    [filterEntries],
   );
-  const parentAutoSelect = useSelector(
-    (state: RootState) =>
+  const parentAutoSelect = useMemo(
+    () =>
       Object.fromEntries(
-        Object.entries(state.nativeFilters?.filters ?? {}).map(([fId, f]) => [
+        Object.entries(filterEntries).map(([fId, f]) => [
           fId,
           isAutoSelectSingleValueEnabled(f.filterType, f.controlValues),
         ]),
       ),
-    shallowEqual,
+    [filterEntries],
   );
-  const parentFilterTypes = useSelector(
-    (state: RootState) =>
+  const parentFilterTypes = useMemo(
+    () =>
       Object.fromEntries(
-        Object.entries(state.nativeFilters?.filters ?? {}).map(([fId, f]) => [
-          fId,
-          f.filterType,
-        ]),
+        Object.entries(filterEntries).map(([fId, f]) => [fId, f.filterType]),
       ),
-    shallowEqual,
+    [filterEntries],
   );
 
   const behaviors = useMemo(
@@ -271,9 +265,7 @@ const FilterValue: FC<FilterValueProps> = ({
   }>();
   const hasDeps = Boolean(filter.cascadeParentIds?.length);
   const [hasDepsFilterValue, setHasDepsFilterValue] = useState(hasDeps);
-  const dashboardId = useSelector<RootState, number>(
-    state => state.dashboardInfo.id,
-  );
+  const dashboardId = useDashboardId();
   // Per-dashboard async override so filter requests honor the same policy
   // (force on/off) as the dashboard's charts.
   const asyncModeOverride = useAsyncModeOverride();
@@ -294,16 +286,17 @@ const FilterValue: FC<FilterValueProps> = ({
     filter.filterType !== 'filter_time';
   // Automatic ancestors must settle even if their own control is offscreen;
   // otherwise a visible descendant can wait forever for their initial value.
-  const initializesDescendants = useSelector(
-    (state: RootState) =>
+  const initializesDescendants = useMemo(
+    () =>
       (isAutoSelectSingleValueEnabled(
         filter.filterType,
         filter.controlValues,
       ) ||
         !!filter.controlValues?.defaultToFirstItem) &&
-      Object.values(state.nativeFilters?.filters ?? {}).some(candidate =>
+      Object.values(filterEntries).some(candidate =>
         candidate.cascadeParentIds?.includes(id),
       ),
+    [filter.filterType, filter.controlValues, filterEntries, id],
   );
   // A saved value whose clauses were never computed (a defaultDataMask or
   // restored state without extraFormData) loads even when off-screen, so the
@@ -411,9 +404,9 @@ const FilterValue: FC<FilterValueProps> = ({
     setIsRefreshing(false);
     setIsLoading(false);
     if (shouldRefresh) {
-      dispatch(onFiltersRefreshSuccess());
+      setIsFiltersRefreshing(false);
     }
-  }, [dispatch, shouldRefresh]);
+  }, [shouldRefresh]);
 
   useEffect(() => {
     setHasDepsFilterValue(hasDeps);
@@ -580,7 +573,7 @@ const FilterValue: FC<FilterValueProps> = ({
     }
     if (held) {
       if (shouldRefresh) {
-        dispatch(onFiltersRefreshSuccess());
+        setIsFiltersRefreshing(false);
       }
       return;
     }
@@ -784,35 +777,35 @@ const FilterValue: FC<FilterValueProps> = ({
       return;
     }
     if (outlinedFilterId !== id) {
-      dispatchFocusAction(dispatch, id);
+      dispatchFocusAction(id);
     }
-  }, [dispatch, id, outlinedFilterId, isCustomization]);
+  }, [id, outlinedFilterId, isCustomization]);
 
   const unsetFocusedFilter = useCallback(() => {
     if (isCustomization) {
       return;
     }
-    dispatchFocusAction(dispatch);
+    dispatchFocusAction();
     if (outlinedFilterId === id) {
-      dispatch(setDirectPathToChild([]));
+      setDirectPathToChild([]);
     }
-  }, [dispatch, id, outlinedFilterId, isCustomization]);
+  }, [id, outlinedFilterId, isCustomization]);
 
   const setHoveredFilter = useCallback(() => {
     if (isCustomization) {
-      dispatch(setHoveredChartCustomization(id));
+      setHoveredChartCustomization(id);
     } else {
-      dispatchHoverAction(dispatch, id);
+      dispatchHoverAction(id);
     }
-  }, [dispatch, id, isCustomization]);
+  }, [id, isCustomization]);
 
   const unsetHoveredFilter = useCallback(() => {
     if (isCustomization) {
-      dispatch(unsetHoveredChartCustomization());
+      unsetHoveredChartCustomization();
     } else {
-      dispatchHoverAction(dispatch);
+      dispatchHoverAction();
     }
-  }, [dispatch, isCustomization]);
+  }, [isCustomization]);
 
   // A filter re-initializing after a parent change must not resolve its
   // default against rows fetched for anything other than what it is being

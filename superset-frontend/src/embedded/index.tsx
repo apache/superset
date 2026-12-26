@@ -39,6 +39,13 @@ import setupClient from 'src/setup/setupClient';
 import { connectRealtime } from 'src/middleware/realtime';
 import { useUiConfig } from 'src/components/UiConfigContext';
 import { store, USER_LOADED } from 'src/views/store';
+import { useDataMaskStore } from 'src/dataMask/useDataMaskStore';
+import {
+  useDashboardInfoStore,
+  useDashboardLayoutStore,
+  useDashboardStateStore,
+  useNativeFiltersStore,
+} from 'src/dashboard/stores';
 import { Loading } from '@superset-ui/core/components';
 import { ErrorBoundary } from 'src/components';
 import { addDangerToast } from 'src/components/MessageToasts/actions';
@@ -136,18 +143,18 @@ export const EmbeddedLazyDashboardPage = () => {
     if (!emitDataMasks) return undefined;
     log('setting up Switchboard event emitter');
 
-    let previousDataMask = store.getState().dataMask;
-
-    return store.subscribe(() => {
-      const currentDataMask = store.getState().dataMask;
-      if (previousDataMask !== currentDataMask) {
+    // Zustand's subscribe(selector, listener) passes (current, previous) and
+    // returns an unsubscribe fn, so returning it cleans up on unmount
+    // (including StrictMode's dev-mode double-mount cycle).
+    return useDataMaskStore.subscribe(
+      state => state.dataMask,
+      (currentDataMask, previousDataMask) => {
         Switchboard.emit('observeDataMask', {
           ...currentDataMask,
           ...getDataMaskChangeTrigger(currentDataMask, previousDataMask),
         });
-        previousDataMask = currentDataMask;
-      }
-    });
+      },
+    );
   }, [emitDataMasks]);
 
   // Emit dashboard load status changes and chart failures to the parent window.
@@ -164,11 +171,10 @@ export const EmbeddedLazyDashboardPage = () => {
       if (
         previousState &&
         previousState.charts === state.charts &&
-        previousState.dashboardLayout === state.dashboardLayout &&
-        previousState.dashboardState?.activeTabs ===
-          state.dashboardState?.activeTabs &&
-        previousState.dashboardInfo?.id === state.dashboardInfo?.id &&
-        previousState.nativeFilters === state.nativeFilters &&
+        previousState.layout === state.layout &&
+        previousState.activeTabs === state.activeTabs &&
+        previousState.dashboardId === state.dashboardId &&
+        previousState.filters === state.filters &&
         previousState.dataMask === state.dataMask &&
         previousState.dashboardLoadFailed === state.dashboardLoadFailed &&
         previousState.failedNativeFilterIds === state.failedNativeFilterIds
@@ -187,19 +193,21 @@ export const EmbeddedLazyDashboardPage = () => {
       });
     };
 
-    // Send the starting status right away, then follow the store, the
+    // Send the starting status right away, then follow the stores, the
     // dashboard load failure and native filter query failures, which are
     // kept outside the store.
     emitLoadChanges();
-    const unsubscribeStore = store.subscribe(emitLoadChanges);
-    const unsubscribeLoadFailed = subscribeDashboardLoadFailed(emitLoadChanges);
-    const unsubscribeFilterErrors =
-      subscribeNativeFilterLoadErrors(emitLoadChanges);
-    return () => {
-      unsubscribeStore();
-      unsubscribeLoadFailed();
-      unsubscribeFilterErrors();
-    };
+    const unsubscribers = [
+      store.subscribe(emitLoadChanges),
+      useDashboardLayoutStore.subscribe(emitLoadChanges),
+      useDashboardStateStore.subscribe(emitLoadChanges),
+      useDashboardInfoStore.subscribe(emitLoadChanges),
+      useNativeFiltersStore.subscribe(emitLoadChanges),
+      useDataMaskStore.subscribe(emitLoadChanges),
+      subscribeDashboardLoadFailed(emitLoadChanges),
+      subscribeNativeFilterLoadErrors(emitLoadChanges),
+    ];
+    return () => unsubscribers.forEach(unsubscribe => unsubscribe());
   }, [emitLoadEvents]);
 
   // A dashboard that fails to load reports 'failed' instead of 'loading'

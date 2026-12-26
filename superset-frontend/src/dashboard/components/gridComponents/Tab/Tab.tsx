@@ -32,7 +32,20 @@ import { css, styled } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 
 import { EditableTitle, EmptyState } from '@superset-ui/core/components';
-import { setEditMode, onRefresh } from 'src/dashboard/actions/dashboardState';
+import {
+  flagTitleUnsavedChanges,
+  resetTitleDirtyFlag,
+} from 'src/dashboard/util/flagTitleUnsavedChanges';
+import { onRefresh } from 'src/dashboard/actions/dashboardState';
+import {
+  useDashboardLayout,
+  useLastRefreshTime,
+  useTabActivationTime,
+  setEditMode,
+  useCanEditDashboard,
+  useDashboardId,
+  useCanShareDashboard,
+} from 'src/dashboard/stores';
 import getChartIdsFromComponent from 'src/dashboard/util/getChartIdsFromComponent';
 import DashboardComponent from 'src/dashboard/containers/DashboardComponent';
 import AnchorLink from 'src/dashboard/components/AnchorLink';
@@ -49,7 +62,7 @@ import {
 } from 'src/dashboard/components/dnd/DragDroppable';
 import { TAB_TYPE } from 'src/dashboard/util/componentTypes';
 import { selectIsDashboardVersionPreviewActive } from 'src/features/versionHistory/reducer';
-import type { LayoutItem, RootState } from 'src/dashboard/types';
+import type { LayoutItem } from 'src/dashboard/types';
 import type {
   DropResult,
   DragItem,
@@ -155,9 +168,7 @@ interface DragDropChildProps {
 
 const Tab = (props: TabProps): ReactElement => {
   const dispatch = useDispatch<AppDispatch>();
-  const canEdit = useSelector(
-    (state: RootState) => state.dashboardInfo.dash_edit_perm,
-  );
+  const canEdit = useCanEditDashboard();
   // The empty-state call to action offers a route into edit mode; during a
   // version preview the grid gate blocks its activation, but it would still
   // render as a live-looking link that silently does nothing. Withhold the
@@ -166,17 +177,11 @@ const Tab = (props: TabProps): ReactElement => {
     selectIsDashboardVersionPreviewActive,
   );
   const canEnterEditMode = canEdit && !isVersionPreviewActive;
-  const dashboardLayout = useSelector(
-    (state: RootState) => state.dashboardLayout.present,
-  );
-  const lastRefreshTime = useSelector(
-    (state: RootState) => state.dashboardState.lastRefreshTime,
-  );
-  const tabActivationTime = useSelector(
-    (state: RootState) => state.dashboardState.tabActivationTimes?.[props.id],
-  );
-  const dashboardInfo = useSelector((state: RootState) => state.dashboardInfo);
-  const canShare = !!dashboardInfo?.dash_share_perm;
+  const dashboardLayout = useDashboardLayout();
+  const lastRefreshTime = useLastRefreshTime();
+  const tabActivationTime = useTabActivationTime(props.id);
+  const dashboardId = useDashboardId();
+  const canShare = useCanShareDashboard();
   const isAutoRefreshing = useIsAutoRefreshing();
   const isRefreshInFlight = useIsRefreshInFlight();
 
@@ -204,9 +209,7 @@ const Tab = (props: TabProps): ReactElement => {
             }
             // Use lazy load flags to avoid updating global refresh time and filters
             setTimeout(() => {
-              dispatch(
-                onRefresh(chartIds, true, 0, dashboardInfo.id, false, true),
-              );
+              dispatch(onRefresh(chartIds, true, 0, dashboardId, false, true));
             }, CHART_MOUNT_DELAY);
           }
         }
@@ -219,7 +222,7 @@ const Tab = (props: TabProps): ReactElement => {
     lastRefreshTime,
     tabActivationTime,
     dashboardLayout,
-    dashboardInfo.id,
+    dashboardId,
     isAutoRefreshing,
     isRefreshInFlight,
     dispatch,
@@ -248,6 +251,26 @@ const Tab = (props: TabProps): ReactElement => {
       }
     },
     [props.updateComponents, props.component],
+  );
+
+  const titleDirtyRef = useRef<boolean | undefined>(undefined);
+  const handleTitleChange = useCallback(
+    (value: string) =>
+      flagTitleUnsavedChanges(
+        props.component.meta.text ?? '',
+        value,
+        titleDirtyRef,
+      ),
+    [props.component.meta.text],
+  );
+  const handleTitleEditingChange = useCallback(
+    (isEditing: boolean) => {
+      props.onTabTitleEditingChange(isEditing);
+      if (!isEditing) {
+        resetTitleDirtyFlag(titleDirtyRef);
+      }
+    },
+    [props.onTabTitleEditingChange],
   );
 
   const handleDrop = useCallback(
@@ -361,7 +384,7 @@ const Tab = (props: TabProps): ReactElement => {
                         {t('You can add the components in the')}{' '}
                         <button
                           type="button"
-                          onClick={() => dispatch(setEditMode(true))}
+                          onClick={() => setEditMode(true)}
                           css={css`
                             appearance: none;
                             border: none;
@@ -457,7 +480,6 @@ const Tab = (props: TabProps): ReactElement => {
         isHighlighted,
         dashboardId,
         embeddedMode,
-        onTabTitleEditingChange,
       } = props;
       return (
         <TabTitleContainer
@@ -471,9 +493,10 @@ const Tab = (props: TabProps): ReactElement => {
             placeholder={component.meta.placeholder}
             canEdit={editMode}
             onSaveTitle={handleChangeText}
+            onChange={handleTitleChange}
             showTooltip={false}
             editing={editMode && isFocused}
-            onEditingChange={onTabTitleEditingChange}
+            onEditingChange={handleTitleEditingChange}
           />
           {editMode && (
             <TabUrlNameSettings
@@ -506,9 +529,10 @@ const Tab = (props: TabProps): ReactElement => {
       props.isFocused,
       props.isHighlighted,
       props.dashboardId,
-      props.onTabTitleEditingChange,
       props.updateComponents,
       handleChangeText,
+      handleTitleChange,
+      handleTitleEditingChange,
       canShare,
     ],
   );

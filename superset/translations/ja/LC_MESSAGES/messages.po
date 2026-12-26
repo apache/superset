@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-24 01:41-0300\n"
 "PO-Revision-Date: 2024-05-14 13:30+0900\n"
 "Last-Translator: Yuri Umezaki <bungoume@gmail.com>\n"
 "Language: ja\n"
@@ -1545,6 +1545,11 @@ msgid ""
 "A multiplier applied to the point radius. Use this to uniformly scale all"
 " points."
 msgstr "ポイントの半径に適用される倍率です。これを使用すると、すべてのポイントを均一に拡大・縮小できます。"
+
+msgid ""
+"A new canvas is created with the same charts, filters and layout. This "
+"dashboard is not changed."
+msgstr ""
 
 msgid "A new chart and dashboard will be created."
 msgstr "新しいチャートとダッシュボードが作成されます。"
@@ -3640,6 +3645,12 @@ msgstr "棒グラフは、一連の棒としてメトリクスを表示するた
 msgid "Bar orientation"
 msgstr "棒の向き"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "基本"
 
@@ -4208,6 +4219,9 @@ msgstr "キャンバスを更新できませんでした。"
 
 msgid "Canvas parameters are invalid."
 msgstr "キャンバスのパラメータが無効です。"
+
+msgid "Canvas title"
+msgstr ""
 
 msgid "Canvases"
 msgstr "キャンバス"
@@ -5705,6 +5719,9 @@ msgstr "続行"
 msgid "Continuous"
 msgstr "連続"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "等高線"
 
@@ -6072,6 +6089,12 @@ msgstr "新しいタグを作成し、チャートやダッシュボードなど
 
 msgid "Create and explore dataset"
 msgstr "データセットを作成して探索"
+
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
 
 msgid "Create chart"
 msgstr "チャートを作成"
@@ -6902,9 +6925,6 @@ msgstr "データソース"
 
 msgid "Date Time Format"
 msgstr "日時形式"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -9116,6 +9136,12 @@ msgid ""
 " %(quota)d bytes."
 msgstr "拡張機能 '%(extension_id)s' が永続ストレージのクォータ %(quota)d バイトを超えました。"
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "拡張機能"
 
@@ -9286,6 +9312,9 @@ msgstr "チャートデータの読み込みに失敗しました。"
 #, python-format
 msgid "Failed to load columns for %s %s"
 msgstr "%s %s の列情報の読み込みに失敗しました"
+
+msgid "Failed to load dashboard properties"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9792,8 +9821,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "リスト内の最小値に対するフォントサイズ"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -12110,6 +12139,9 @@ msgid ""
 " their validation guards."
 msgstr "MCPの地理空間コントラクトで作成されたチャートに印を付け、Explore がそれらの検証ガードを維持できるようにします。"
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -13850,6 +13882,9 @@ msgstr "新しいチャートとして開く"
 msgid "Open as new dashboard"
 msgstr "新しいダッシュボードとして開く"
 
+msgid "Open canvas"
+msgstr ""
+
 msgid "Open chart in new tab"
 msgstr "チャートを新しいタブで開く"
 
@@ -14278,6 +14313,9 @@ msgid ""
 "Partitions whose height to parent height proportions are below this value"
 " are pruned"
 msgstr "親に対する高さの割合がこの値以下のパーティションは切り捨てられます"
+
+msgid "Parts scanned"
+msgstr ""
 
 msgid "Password"
 msgstr "パスワード"
@@ -16156,6 +16194,9 @@ msgstr "1ページあたりの行数(0 はページネーションなし)"
 
 msgid "Rows per page. Viewers can change it under the table."
 msgstr "1 ページあたりの行数。閲覧者はテーブルの下で変更できます。"
+
+msgid "Rows scanned"
+msgstr ""
 
 msgid "Rows shown per parent"
 msgstr "親ごとに表示される行数"
@@ -18169,9 +18210,6 @@ msgstr "問題が発生しました。後でもう一度お試しください。
 msgid "Sorry there was an error fetching database information: %s"
 msgstr "申し訳ありません、データベース情報の取得中にエラーが発生しました: %s"
 
-msgid "Sorry there was an error fetching saved charts: "
-msgstr "申し訳ありません、保存済みチャートの取得中にエラーが発生しました:"
-
 msgid "Sorry, An error occurred"
 msgstr "申し訳ありません、エラーが発生しました"
 
@@ -19327,6 +19365,17 @@ msgstr ""
 
 msgid "The canvas changed too much since your revision; reload it."
 msgstr "あなたのリビジョン以降にキャンバスが大きく変更されています。再読み込みしてください。"
+
+msgid "The canvas could not be created."
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid ""
+"The canvas is ready. These parts of the dashboard have no canvas "
+"equivalent and were left out:"
+msgstr ""
 
 msgid ""
 "The canvas was replaced since this draft started, so all your changes "
@@ -25028,6 +25077,9 @@ msgid ""
 "button or"
 msgstr "コントロールパネルの値を更新しましたが、チャートには自動反映されていません。「チャートを更新」ボタンをクリックするか、以下を実行してください"
 
+msgid "You will lose all changes since your last save. This cannot be undone."
+msgstr ""
+
 #, python-format
 msgid ""
 "You'll be removed from this task. It will continue running for %s other "
@@ -25048,6 +25100,12 @@ msgid ""
 "You've changed datasets. Any controls with data (columns, metrics) that "
 "match this new dataset have been retained."
 msgstr "データセットを変更しました。新しいデータセットと一致するデータ(列、メトリクス)を持つコントロール設定のみ保持されました。"
+
+msgid ""
+"Your Snowflake trial has expired and your warehouses are suspended. The "
+"Snowflake account owner needs to add billing information in the Snowflake"
+" web UI to re-enable access."
+msgstr ""
 
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr "アカウントが有効化されました。登録済みのアカウント情報でサインインできます。"

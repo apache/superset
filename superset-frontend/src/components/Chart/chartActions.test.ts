@@ -262,9 +262,7 @@ test('should drop stale success dispatches when a newer controller has replaced 
       .mockResolvedValue([{ data: [{ stale: true }] }]);
     const updateDataMaskSpy = jest
       .spyOn(dataMaskActions, 'updateDataMask')
-      .mockReturnValue({ type: 'UPDATE_DATA_MASK' } as ReturnType<
-        typeof dataMaskActions.updateDataMask
-      >);
+      .mockImplementation(() => undefined);
     const getQuerySettingsStub = jest
       .spyOn(exploreUtils, 'getQuerySettings')
       .mockReturnValue([false, () => {}] as unknown as ReturnType<
@@ -336,9 +334,7 @@ test('should defer abort of previous controller to avoid Redux state mutation', 
       .mockResolvedValue([]);
     const updateDataMaskSpy = jest
       .spyOn(dataMaskActions, 'updateDataMask')
-      .mockReturnValue({ type: 'UPDATE_DATA_MASK' } as ReturnType<
-        typeof dataMaskActions.updateDataMask
-      >);
+      .mockImplementation(() => undefined);
     const getQuerySettingsStub = jest
       .spyOn(exploreUtils, 'getQuerySettings')
       .mockReturnValue([false, () => {}] as unknown as ReturnType<

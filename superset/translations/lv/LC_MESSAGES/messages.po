@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-24 01:41-0300\n"
 "PO-Revision-Date: 2026-03-27 14:01+0200\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: lv\n"
@@ -1653,6 +1653,11 @@ msgid ""
 msgstr ""
 "Reizinātājs, kas tiek piemērots punkta rādiusam. Izmantojiet to, lai "
 "vienmērīgi mērogotu visus punktus."
+
+msgid ""
+"A new canvas is created with the same charts, filters and layout. This "
+"dashboard is not changed."
+msgstr ""
 
 msgid "A new chart and dashboard will be created."
 msgstr "Tiks izveidota jauna diagramma un infopanelis."
@@ -3741,6 +3746,12 @@ msgstr "Joslu diagrammas tiek izmantotas, lai attēlotu metrikas kā joslu sēri
 msgid "Bar orientation"
 msgstr "Joslu orientācija"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "Bāzes"
 
@@ -4336,6 +4347,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -5807,6 +5821,9 @@ msgstr "Turpināt"
 msgid "Continuous"
 msgstr "Nepārtraukts"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "Kontūras"
 
@@ -6172,6 +6189,12 @@ msgstr ""
 
 msgid "Create and explore dataset"
 msgstr "Izveidot un izpētīt datu kopu"
+
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
 
 msgid "Create chart"
 msgstr "Izveidot diagrammu"
@@ -7001,9 +7024,6 @@ msgstr "Datu avoti"
 
 msgid "Date Time Format"
 msgstr "Datuma un laika formāts"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -9278,6 +9298,12 @@ msgstr ""
 "Paplašinājums '%(extension_id)s' ir pārsniedzis savu pastāvīgās krātuves "
 "kvotu %(quota)d baitu apmērā."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "Paplašinājumi"
 
@@ -9436,6 +9462,9 @@ msgstr "Neizdevās ielādēt diagrammas datus."
 #, python-format
 msgid "Failed to load columns for %s %s"
 msgstr "Neizdevās ielādēt kolonnas: %s %s"
+
+msgid "Failed to load dashboard properties"
+msgstr ""
 
 msgid "Failed to load datasource metadata"
 msgstr "Neizdevās ielādēt datu avota metadatus"
@@ -9913,8 +9942,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Fonta lielums mazākajai vērtībai sarakstā"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -12164,6 +12193,9 @@ msgstr ""
 "Atzīmē diagrammas, kas izveidotas, izmantojot MCP ģeogrāfisko līgumu, lai"
 " sadaļa \"Izpēte\" saglabātu to validācijas pārbaudes."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -13867,6 +13899,9 @@ msgstr "Atvērt kā jaunu diagrammu"
 msgid "Open as new dashboard"
 msgstr "Atvērt kā jaunu infopaneli"
 
+msgid "Open canvas"
+msgstr ""
+
 msgid "Open chart in new tab"
 msgstr "Atvērt diagrammu jaunā cilnē"
 
@@ -14303,6 +14338,9 @@ msgid ""
 msgstr ""
 "Nodalījumi, kuru augstuma attiecība pret vecāka augstumu ir zem šīs "
 "vērtības, tiek atzaroti"
+
+msgid "Parts scanned"
+msgstr ""
 
 msgid "Password"
 msgstr "Parole"
@@ -16116,6 +16154,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "Rindas katrā lapā, 0 nozīmē bez lapošanas"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -18136,9 +18177,6 @@ msgstr "Radās kļūda. Lūdzu, mēģiniet vēlāk."
 msgid "Sorry there was an error fetching database information: %s"
 msgstr "Diemžēl, ielādējot datubāzes informāciju, radās kļūda: %s"
 
-msgid "Sorry there was an error fetching saved charts: "
-msgstr "Diemžēl, ielādējot saglabātās diagrammas, radās kļūda: "
-
 msgid "Sorry, An error occurred"
 msgstr "Diemžēl radās kļūda"
 
@@ -19284,6 +19322,17 @@ msgid ""
 msgstr ""
 
 msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+msgid "The canvas could not be created."
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid ""
+"The canvas is ready. These parts of the dashboard have no canvas "
+"equivalent and were left out:"
 msgstr ""
 
 msgid ""
@@ -25307,6 +25356,9 @@ msgstr ""
 "atjaunināta automātiski. Izpildiet vaicājumu, noklikšķinot uz pogas "
 "\"Atjaunināt diagrammu\" vai"
 
+msgid "You will lose all changes since your last save. This cannot be undone."
+msgstr ""
+
 #, python-format
 msgid ""
 "You'll be removed from this task. It will continue running for %s other "
@@ -25331,6 +25383,12 @@ msgid ""
 msgstr ""
 "Jūs nomainījāt datu kopu. Visas vadīklas ar datiem (kolonnām, metrikām), "
 "kas atbilst šai jaunajai datu kopai, ir saglabātas."
+
+msgid ""
+"Your Snowflake trial has expired and your warehouses are suspended. The "
+"Snowflake account owner needs to add billing information in the Snowflake"
+" web UI to re-enable access."
+msgstr ""
 
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr "Jūsu konts ir aktivizēts. Jūs varat pieslēgties ar jūsu rekvizītiem."

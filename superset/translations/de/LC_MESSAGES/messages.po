@@ -18,7 +18,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-24 01:41-0300\n"
 "PO-Revision-Date: 2023-04-07 19:45+0200\n"
 "Last-Translator: Holger Bruch <holger.bruch@wattbewerb.de>\n"
 "Language: de\n"
@@ -1621,6 +1621,11 @@ msgid ""
 msgstr ""
 "Ein Multiplikator, der auf den Punktradius angewendet wird. Damit lassen "
 "sich alle Punkte gleichmäßig skalieren."
+
+msgid ""
+"A new canvas is created with the same charts, filters and layout. This "
+"dashboard is not changed."
+msgstr ""
 
 msgid "A new chart and dashboard will be created."
 msgstr "Es werden ein neues Diagramm und ein neues Dashboard erstellt."
@@ -3787,6 +3792,12 @@ msgstr ""
 msgid "Bar orientation"
 msgstr "Balken-Ausrichtung"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "Basis"
 
@@ -4403,6 +4414,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -5903,6 +5917,9 @@ msgstr "Weiter"
 msgid "Continuous"
 msgstr "Kontinuierlich"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "Konturen"
 
@@ -6278,6 +6295,12 @@ msgstr ""
 
 msgid "Create and explore dataset"
 msgstr "Datensatz erstellen and erkunden"
+
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
 
 msgid "Create chart"
 msgstr "Diagramm erstellen"
@@ -7122,9 +7145,6 @@ msgstr "Datenquellen"
 
 msgid "Date Time Format"
 msgstr "Datum-Zeit-Format"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -9444,6 +9464,12 @@ msgstr ""
 "Die Erweiterung '%(extension_id)s' hat ihr Kontingent für persistenten "
 "Speicher von %(quota)d Bytes überschritten."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "Module"
 
@@ -9605,6 +9631,9 @@ msgstr "Diagrammdaten konnten nicht geladen werden."
 #, python-format
 msgid "Failed to load columns for %s %s"
 msgstr "Die Spalte für %s %s konnte nicht geladen werden"
+
+msgid "Failed to load dashboard properties"
+msgstr ""
 
 msgid "Failed to load datasource metadata"
 msgstr "Laden der Datenquellen-Metadaten fehlgeschlagen"
@@ -10100,8 +10129,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Schriftgröße für den kleinsten Wert in der Liste"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -12365,6 +12394,9 @@ msgstr ""
 "Kennzeichnet Diagramme, die über den geografischen MCP-Vertrag erstellt "
 "wurden, damit Explore deren Validierungsprüfungen beibehält."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -14101,6 +14133,9 @@ msgstr "Als neues Diagramm öffnen"
 msgid "Open as new dashboard"
 msgstr "Als neues Dashboard öffnen"
 
+msgid "Open canvas"
+msgstr ""
+
 msgid "Open chart in new tab"
 msgstr "Diagramm in neuem Tab öffnen"
 
@@ -14549,6 +14584,9 @@ msgid ""
 msgstr ""
 "Partitionen, deren Höhen- zu Elternhöhenverhältnissen unter diesem Wert "
 "liegen, werden ausgeblendet"
+
+msgid "Parts scanned"
+msgstr ""
 
 msgid "Password"
 msgstr "Passwort"
@@ -16396,6 +16434,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "Zeilen pro Seite, 0 bedeutet keine Paginierung"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -18483,9 +18524,6 @@ msgstr ""
 "Beim Abrufen von Datenbankinformationen ist leider ein Fehler "
 "aufgetreten: %s"
 
-msgid "Sorry there was an error fetching saved charts: "
-msgstr "Beim Abrufen gespeicherter Diagramme ist leider ein Fehler aufgetreten: "
-
 msgid "Sorry, An error occurred"
 msgstr "Leider ist ein Fehler aufgetreten"
 
@@ -19661,6 +19699,17 @@ msgid ""
 msgstr ""
 
 msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+msgid "The canvas could not be created."
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid ""
+"The canvas is ready. These parts of the dashboard have no canvas "
+"equivalent and were left out:"
 msgstr ""
 
 msgid ""
@@ -25911,6 +25960,9 @@ msgstr ""
 "aus, indem Sie auf die Schaltfläche \"Diagramm aktualisieren\" klicken "
 "oder"
 
+msgid "You will lose all changes since your last save. This cannot be undone."
+msgstr ""
+
 #, python-format
 msgid ""
 "You'll be removed from this task. It will continue running for %s other "
@@ -25935,6 +25987,12 @@ msgid ""
 msgstr ""
 "Sie haben Datensätze geändert. Alle Steuerelemente mit Daten (Spalten, "
 "Metriken), die diesem neuen Datensatz entsprechen, wurden beibehalten."
+
+msgid ""
+"Your Snowflake trial has expired and your warehouses are suspended. The "
+"Snowflake account owner needs to add billing information in the Snowflake"
+" web UI to re-enable access."
+msgstr ""
 
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr "Ihr Konto ist aktiviert. Sie können sich mit Ihren Zugangsdaten anmelden."

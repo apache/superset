@@ -58,9 +58,15 @@ import { AsyncJob, waitForAsyncData } from 'src/middleware/asyncEvent';
 import { getTabId } from 'src/hooks/useTabId';
 import {
   resolveAsyncMode,
-  selectAsyncModeOverride,
+  getAsyncModeOverride,
   AsyncModeOverride,
 } from 'src/utils/asyncMode';
+import { useDataMaskStore } from 'src/dataMask/useDataMaskStore';
+import {
+  useDashboardInfoStore,
+  useDashboardStateStore,
+  useDashboardSlicesStore,
+} from 'src/dashboard/stores';
 import { ensureAppRoot } from 'src/utils/navigationUtils';
 import { safeStringify } from 'src/utils/safeStringify';
 import { extendedDayjs } from '@superset-ui/core/utils/dates';
@@ -87,30 +93,17 @@ export interface CommonState {
   };
 }
 
-export interface DashboardInfoState {
-  common: CommonState;
-  // Parsed dashboard json_metadata (when rendering within a dashboard); its
-  // `async_mode` is the per-dashboard async override.
-  metadata?: { async_mode?: AsyncModeOverride } & JsonObject;
-}
-
 export interface DataMaskState {
   [key: number]: {
     ownState?: JsonObject;
   };
 }
 
-// RootState uses flexible types to accommodate various state shapes
-// across dashboard and explore views
+// RootState is a flexible shape across dashboard and explore views. dataMask
+// and dashboardInfo live in Zustand; chart actions read them from the stores.
 export interface RootState {
   charts: ChartsState;
   common: CommonState;
-  dashboardInfo: DashboardInfoState;
-  dashboardState?: {
-    chartStates?: Record<string, { state?: JsonObject }>;
-  };
-  dataMask: DataMaskState;
-  sliceEntities?: { slices?: Record<string, { viz_type?: string }> };
   timeRangeLimits?: TimeRangeLimitsState;
   user?: { userId?: number };
   explore: {
@@ -877,7 +870,7 @@ export function exploreJSON(
     };
     if (dashboardId) requestParams.dashboard_id = dashboardId;
     // Honor the per-dashboard async override when rendering within a dashboard.
-    const asyncModeOverride = selectAsyncModeOverride(state);
+    const asyncModeOverride = getAsyncModeOverride();
     if (asyncModeOverride)
       requestParams.async_mode_override = asyncModeOverride;
 
@@ -890,7 +883,7 @@ export function exploreJSON(
       ) {
         releaseFilterKeyPublish();
       }
-      dispatch(updateDataMask(formData.slice_id, dataMask));
+      updateDataMask(formData.slice_id, dataMask);
     };
     // Identifies this run to the backend so Stop, or leaving Explore or the
     // dashboard, can cancel the database query itself, not just abort the
@@ -1153,12 +1146,13 @@ export function refreshChart(
       return Promise.resolve();
     }
     const timeout =
-      getState().dashboardInfo.common.conf.SUPERSET_WEBSERVER_TIMEOUT;
+      useDashboardInfoStore.getState().dashboardInfo.common.conf
+        .SUPERSET_WEBSERVER_TIMEOUT;
     // a sort restored from a permalink is only in chartStates
     const ownState = createOwnStateWithChartState(
-      getState().dataMask[chart.id]?.ownState as JsonObject,
-      getState().dashboardState?.chartStates?.[chart.id],
-      getState().sliceEntities?.slices?.[chart.id]?.viz_type ?? '',
+      useDataMaskStore.getState().dataMask[chart.id]?.ownState as JsonObject,
+      useDashboardStateStore.getState().chartStates?.[chart.id],
+      useDashboardSlicesStore.getState().slices?.[chart.id]?.viz_type ?? '',
     );
     const holdMode = chartHoldMode(getState().timeRangeLimits);
     const hold = getState().timeRangeLimits?.charts[chart.id];

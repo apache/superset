@@ -25,8 +25,13 @@ import { act, screen, userEvent } from '@superset-ui/core/spec';
 import { render, createStore } from 'spec/helpers/testing-library';
 import reducerIndex from 'spec/helpers/reducerIndex';
 import { useUnsavedChangesPrompt } from 'src/hooks/useUnsavedChangesPrompt';
-import { openPropertiesModal } from 'src/dashboard/actions/dashboardState';
-import type { RootState } from 'src/dashboard/types';
+import {
+  useDashboardInfoStore,
+  useDashboardLayoutStore,
+  useDashboardStateStore,
+} from 'src/dashboard/stores';
+import { openPropertiesModal } from 'src/dashboard/stores/dashboardState/actions';
+import type { DashboardInfo } from 'src/dashboard/types';
 import Header from '.';
 import { DASHBOARD_HEADER_ID } from '../../util/constants';
 
@@ -71,17 +76,18 @@ jest.mock('src/dashboard/components/PropertiesModal', () => ({
 fetchMock.get('glob:*/csstemplateasyncmodelview/api/read', {});
 fetchMock.post('glob:*/log/?*', {});
 
-const state = (editMode: boolean) => ({
-  dashboardInfo: {
-    id: 1,
-    dash_edit_perm: true,
-    dash_save_perm: true,
-    dash_share_perm: false,
-    userId: '1',
-    metadata: {},
-    common: { conf: {} },
-    editors: [],
-  },
+const dashboardInfo = {
+  id: 1,
+  dash_edit_perm: true,
+  dash_save_perm: true,
+  dash_share_perm: false,
+  userId: '1',
+  metadata: {},
+  common: { conf: {} },
+  editors: [],
+};
+
+const reduxState = {
   user: {
     email: 'admin@test.com',
     firstName: 'admin',
@@ -91,38 +97,42 @@ const state = (editMode: boolean) => ({
     userId: 1,
     username: 'admin',
   },
-  dashboardState: {
+  charts: {},
+};
+
+function setup(editMode: boolean) {
+  useDashboardInfoStore.setState({
+    dashboardInfo: dashboardInfo as unknown as DashboardInfo,
+  });
+  useDashboardStateStore.setState({
     sliceIds: [],
     expandedSlices: {},
     refreshFrequency: 0,
-    css: '',
     isStarred: false,
     isPublished: false,
     hasUnsavedChanges: false,
     maxUndoHistoryExceeded: false,
+    propertiesModalSection: null,
     editMode,
-  },
-  charts: {},
-  dashboardLayout: {
-    present: { [DASHBOARD_HEADER_ID]: { meta: { text: 'Dashboard Title' } } },
-    past: [],
-    future: [],
-  },
-});
-
-function setup(editMode: boolean) {
-  const store = createStore(state(editMode), reducerIndex);
+  });
+  useDashboardLayoutStore.setState({
+    layout: {
+      [DASHBOARD_HEADER_ID]: {
+        id: DASHBOARD_HEADER_ID,
+        type: 'HEADER',
+        children: [],
+        meta: { text: 'Dashboard Title' },
+      },
+    },
+  });
+  useDashboardLayoutStore.temporal.getState().clear();
+  const store = createStore(reduxState, reducerIndex);
   render(
     <div className="dashboard">
       <Header />
     </div>,
     { useRedux: true, useTheme: true, useRouter: true, store },
   );
-  return {
-    dispatch: store.dispatch,
-    dashboardState: () =>
-      (store.getState() as unknown as RootState).dashboardState,
-  };
 }
 
 beforeEach(() => {
@@ -135,33 +145,33 @@ beforeEach(() => {
 });
 
 test('a properties request from view mode enters edit mode and opens the properties at that section', async () => {
-  const { dispatch, dashboardState } = setup(false);
+  setup(false);
   expect(screen.queryByTestId('mock-properties-modal')).not.toBeInTheDocument();
 
   act(() => {
-    dispatch(openPropertiesModal('timeRangeLimits'));
+    openPropertiesModal('timeRangeLimits');
   });
 
   expect(await screen.findByTestId('mock-properties-modal')).toHaveAttribute(
     'data-section',
     'timeRangeLimits',
   );
-  expect(dashboardState().editMode).toBe(true);
-  expect(dashboardState().propertiesModalSection).toBeNull();
+  expect(useDashboardStateStore.getState().editMode).toBe(true);
+  expect(useDashboardStateStore.getState().propertiesModalSection).toBeNull();
 });
 
 test('a properties request in edit mode opens the properties at that section', async () => {
-  const { dispatch, dashboardState } = setup(true);
+  setup(true);
 
   act(() => {
-    dispatch(openPropertiesModal('timeRangeLimits'));
+    openPropertiesModal('timeRangeLimits');
   });
 
   expect(await screen.findByTestId('mock-properties-modal')).toHaveAttribute(
     'data-section',
     'timeRangeLimits',
   );
-  expect(dashboardState().editMode).toBe(true);
+  expect(useDashboardStateStore.getState().editMode).toBe(true);
 });
 
 test('"Edit properties" still opens the properties on their default section', async () => {

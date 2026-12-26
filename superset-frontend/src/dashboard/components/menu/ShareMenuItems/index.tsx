@@ -29,9 +29,15 @@ import { Menu, MenuItem } from '@superset-ui/core/components/Menu';
 import { getDashboardPermalink } from 'src/utils/urlUtils';
 import EmbedCodeContent from 'src/explore/components/EmbedCodeContent';
 import { ModalTrigger } from '@superset-ui/core/components';
-import { MenuKeys, RootState } from 'src/dashboard/types';
-import { useSelector } from 'react-redux';
-import { shallowEqual } from 'src/utils/shallowEqual';
+import { MenuKeys } from 'src/dashboard/types';
+import {
+  useActiveTabs,
+  useChartStates,
+  useDashboardInfo,
+  useDashboardLayout,
+  useSlices,
+} from 'src/dashboard/stores';
+import { useDataMask } from 'src/dataMask/hooks';
 import { hasStatefulCharts } from 'src/dashboard/util/chartStateConverter';
 import { isFilterKeyPublishHeld } from 'src/dashboard/util/sharedFilterStateHold';
 import { isEmbedded } from 'src/dashboard/util/isEmbedded';
@@ -90,24 +96,12 @@ export const useShareMenuItems = (props: ShareMenuItemProps): MenuItem => {
   );
   const isEmbedCodeEnabled = isFeatureEnabled(FeatureFlag.EmbeddableCharts);
 
-  const {
-    dataMask,
-    activeTabs,
-    chartStates,
-    sliceEntities,
-    layout,
-    dashboardSlug,
-  } = useSelector(
-    (state: RootState) => ({
-      dataMask: state.dataMask,
-      activeTabs: state.dashboardState.activeTabs,
-      chartStates: state.dashboardState.chartStates,
-      sliceEntities: state.sliceEntities?.slices,
-      layout: state.dashboardLayout?.present,
-      dashboardSlug: state.dashboardInfo?.slug,
-    }),
-    shallowEqual,
-  );
+  const activeTabs = useActiveTabs();
+  const chartStates = useChartStates();
+  const sliceEntities = useSlices();
+  const dataMask = useDataMask();
+  const layout = useDashboardLayout();
+  const dashboardSlug = useDashboardInfo()?.slug;
   const activeLeafTabs =
     tabLinkMenuItemTitle && layout && !isEmbedded()
       ? getActiveLeafTabs(layout, activeTabs)

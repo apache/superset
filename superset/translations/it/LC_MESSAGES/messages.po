@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-24 01:41-0300\n"
 "PO-Revision-Date: 2026-11-23 15:45+0100\n"
 "Last-Translator: Francesco Castaldi <info@francescocastaldi.it>\n"
 "Language: it\n"
@@ -1858,6 +1858,11 @@ msgid ""
 msgstr ""
 "Un moltiplicatore applicato al raggio del punto. Usalo per scalare "
 "uniformemente tutti i punti."
+
+msgid ""
+"A new canvas is created with the same charts, filters and layout. This "
+"dashboard is not changed."
+msgstr ""
 
 msgid "A new chart and dashboard will be created."
 msgstr "Saranno creati un nuovo grafico e dashboard."
@@ -4369,6 +4374,12 @@ msgstr ""
 msgid "Bar orientation"
 msgstr "Orientamento barra"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "Base"
 
@@ -5111,6 +5122,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -6952,6 +6966,9 @@ msgstr "Continua"
 msgid "Continuous"
 msgstr "Continuo"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "Contorni"
 
@@ -7374,6 +7391,12 @@ msgstr "Crea un nuovo tag e assegnalo a entità esistenti come grafici o dashboa
 
 msgid "Create and explore dataset"
 msgstr "Crea ed esplora dataset"
+
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
 
 msgid "Create chart"
 msgstr "Crea grafico"
@@ -8360,9 +8383,6 @@ msgstr "Sorgenti Dati"
 
 msgid "Date Time Format"
 msgstr "Stringa di Formato delle Date"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -11060,6 +11080,12 @@ msgstr ""
 "L'estensione '%(extension_id)s' ha superato la quota di archiviazione "
 "persistente di %(quota)d byte."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "Estensioni"
 
@@ -11256,6 +11282,9 @@ msgstr "Impossibile caricare i dati del grafico."
 #, python-format
 msgid "Failed to load columns for %s %s"
 msgstr "Errore nel caricare le colonne per %s %s"
+
+msgid "Failed to load dashboard properties"
+msgstr ""
 
 msgid "Failed to load datasource metadata"
 msgstr "Caricamento dei metadati dell'origine dati non riuscito"
@@ -11854,8 +11883,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Dimensione del carattere per il valore più piccolo nell'elenco"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
@@ -14739,6 +14768,9 @@ msgstr ""
 "Contrassegna i grafici creati tramite il contratto geografico MCP "
 "affinché Esplora mantenga i relativi controlli di convalida."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -16803,6 +16835,9 @@ msgstr "Apri come nuovo grafico"
 msgid "Open as new dashboard"
 msgstr "Apri come nuova dashboard"
 
+msgid "Open canvas"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 msgid "Open chart in new tab"
 msgstr "Apri il grafico in una nuova scheda"
@@ -17343,6 +17378,9 @@ msgid ""
 msgstr ""
 "Le partizioni le cui proporzioni tra altezza e altezza principale sono "
 "inferiori a questo valore vengono eliminate"
+
+msgid "Parts scanned"
+msgstr ""
 
 msgid "Password"
 msgstr "Password"
@@ -19562,6 +19600,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "Righe per pagina, 0 significa nessuna paginazione"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -22046,9 +22087,6 @@ msgstr "Si è verificato un errore. Riprova più tardi."
 msgid "Sorry there was an error fetching database information: %s"
 msgstr "Si è verificato un errore nel reperire le informazioni del database: %s"
 
-msgid "Sorry there was an error fetching saved charts: "
-msgstr "Si è verificato un errore nel reperire i grafici salvati: "
-
 msgid "Sorry, An error occurred"
 msgstr "Si è verificato un errore"
 
@@ -23420,6 +23458,17 @@ msgid ""
 msgstr ""
 
 msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+msgid "The canvas could not be created."
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid ""
+"The canvas is ready. These parts of the dashboard have no canvas "
+"equivalent and were left out:"
 msgstr ""
 
 msgid ""
@@ -30738,6 +30787,9 @@ msgstr ""
 "Hai aggiornato i valori nel pannello di controllo, ma il grafico non è "
 "stato aggiornato automaticamente. "
 
+msgid "You will lose all changes since your last save. This cannot be undone."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, python-format
@@ -30767,6 +30819,12 @@ msgid ""
 msgstr ""
 "Hai cambiato dataset. Tutti i controlli con dati (colonne, metriche) che "
 "corrispondono a questo nuovo dataset sono stati mantenuti."
+
+msgid ""
+"Your Snowflake trial has expired and your warehouses are suspended. The "
+"Snowflake account owner needs to add billing information in the Snowflake"
+" web UI to re-enable access."
+msgstr ""
 
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr "Il tuo account è stato attivato. Puoi accedere con le tue credenziali."

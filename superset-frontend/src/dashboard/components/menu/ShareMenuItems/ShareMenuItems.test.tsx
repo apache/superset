@@ -24,6 +24,7 @@ import {
   userEvent,
   waitFor,
 } from 'spec/helpers/testing-library';
+import seedDashboardStores from 'spec/helpers/seedDashboardStores';
 import * as copyTextToClipboard from 'src/utils/copy';
 import fetchMock from 'fetch-mock';
 import { ComponentProps } from 'react';
@@ -56,6 +57,7 @@ let locationSpy: jest.SpyInstance;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  seedDashboardStores();
   hrefValue = '';
   locationSpy = jest.spyOn(window, 'location', 'get').mockReturnValue({
     ...window.location,
@@ -417,6 +419,7 @@ test('copies a readable link to the active tab and names it in the toast', async
     ...createProps(),
     tabLinkMenuItemTitle: 'Copy link to this tab',
   };
+  seedDashboardStores(tabsInitialState);
   render(
     <MenuWrapper
       onClick={jest.fn()}
@@ -424,7 +427,7 @@ test('copies a readable link to the active tab and names it in the toast', async
       forceSubMenuRender
       shareProps={props}
     />,
-    { useRedux: true, initialState: tabsInitialState },
+    { useRedux: true },
   );
 
   await userEvent.click(screen.getByText('Copy link to this tab'), {

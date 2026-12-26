@@ -17,7 +17,7 @@
  * under the License.
  */
 import { useCallback, useEffect, useRef } from 'react';
-import { useSelector, useStore } from 'react-redux';
+import { useStore } from 'react-redux';
 import { ChartState } from 'src/explore/types';
 import {
   LOG_ACTIONS_FORCE_REFRESH_DASHBOARD,
@@ -27,15 +27,16 @@ import { useAutoRefreshTabPause } from 'src/dashboard/hooks/useAutoRefreshTabPau
 import { useRealTimeDashboard } from 'src/dashboard/hooks/useRealTimeDashboard';
 import { useAutoRefreshContext } from 'src/dashboard/contexts/AutoRefreshContext';
 import { AutoRefreshStatus } from 'src/dashboard/types/autoRefresh';
-import { RootState } from 'src/dashboard/types';
-import {
-  type AutoRefreshSkipState,
-  shouldAutoRefreshSkipChart,
-} from 'src/dashboard/util/charts/isChartLoading';
-import type { DashboardLayout } from 'src/dashboard/types';
+import { shouldAutoRefreshSkipChart } from 'src/dashboard/util/charts/isChartLoading';
 import { CHART_TYPE, TAB_TYPE } from 'src/dashboard/util/componentTypes';
 import { DASHBOARD_ROOT_ID } from 'src/dashboard/util/constants';
 import getChartIdsFromComponent from 'src/dashboard/util/getChartIdsFromComponent';
+import type { DashboardLayout } from 'src/dashboard/types';
+import {
+  useActiveTabs,
+  useDashboardConf,
+  useDashboardLayout,
+} from 'src/dashboard/stores';
 
 // Fallback applied only when the backend does not provide the manual stagger
 // value at all (e.g. an older backend that predates the config key, or it is
@@ -76,15 +77,7 @@ const collectVisibleCharts = (
   );
 };
 
-type AutoRefreshStoreState = AutoRefreshSkipState & {
-  charts: ChartCollection;
-  dashboardState?: {
-    activeTabs?: string[];
-  };
-  dashboardLayout?: {
-    present?: DashboardLayout;
-  };
-};
+type AutoRefreshStoreState = { charts: ChartCollection };
 
 type HeaderAutoRefreshProps = {
   chartIds: number[];
@@ -134,14 +127,17 @@ export const useHeaderAutoRefresh = ({
   // - any positive value routes through the staggered branch of fetchCharts
   // A negative or non-finite value is normalized to 0 so a malformed config can
   // never enable staggering implicitly or produce a negative delay.
-  const manualRefreshStaggerMs = useSelector<RootState, number>(state => {
-    const configured = state.dashboardInfo?.common?.conf
-      ?.SUPERSET_DASHBOARD_MANUAL_REFRESH_STAGGER_MS as number | undefined;
-    if (configured == null) {
-      return DEFAULT_MANUAL_REFRESH_STAGGER_MS;
-    }
-    return Number.isFinite(configured) && configured > 0 ? configured : 0;
-  });
+  const dashboardConf = useDashboardConf();
+  const configuredStagger =
+    dashboardConf?.SUPERSET_DASHBOARD_MANUAL_REFRESH_STAGGER_MS as
+      | number
+      | undefined;
+  const manualRefreshStaggerMs =
+    configuredStagger == null
+      ? DEFAULT_MANUAL_REFRESH_STAGGER_MS
+      : Number.isFinite(configuredStagger) && configuredStagger > 0
+        ? configuredStagger
+        : 0;
   const {
     startAutoRefresh,
     removeAutoRefreshChart,
@@ -167,13 +163,23 @@ export const useHeaderAutoRefresh = ({
   const isPeriodicRefreshStoppedRef = useRef(true);
 
   const getAutoRefreshCharts = useCallback(() => {
-    const state = store.getState();
+    const skipState = {
+      charts: store.getState().charts,
+      dashboardInfo: { common: { conf: dashboardConf } },
+      dashboardState: { refreshFrequency },
+    };
     return chartIds.filter(
       chartId =>
         timedRefreshImmuneSlices.indexOf(chartId) === -1 &&
-        !shouldAutoRefreshSkipChart(state, chartId),
+        !shouldAutoRefreshSkipChart(skipState, chartId),
     );
-  }, [chartIds, store, timedRefreshImmuneSlices]);
+  }, [
+    chartIds,
+    dashboardConf,
+    refreshFrequency,
+    store,
+    timedRefreshImmuneSlices,
+  ]);
 
   const executeRefresh = useCallback(
     (
@@ -410,11 +416,10 @@ export const useHeaderAutoRefresh = ({
   // nested tabs), plus any chart that is not under a tab at all. When the
   // layout or the active tabs are unavailable, fall back to refreshing
   // every chart.
+  const activeTabs = useActiveTabs();
+  const layout = useDashboardLayout();
   const getVisibleChartIds = useCallback(
     (allChartIds: number[]): number[] => {
-      const state = store.getState();
-      const activeTabs = state.dashboardState?.activeTabs;
-      const layout = state.dashboardLayout?.present;
       if (
         !activeTabs ||
         activeTabs.length === 0 ||
@@ -442,7 +447,7 @@ export const useHeaderAutoRefresh = ({
         chartId => visibleTabCharts.has(chartId) || !allTabCharts.has(chartId),
       );
     },
-    [store],
+    [activeTabs, layout],
   );
 
   const forceRefresh = useCallback(() => {

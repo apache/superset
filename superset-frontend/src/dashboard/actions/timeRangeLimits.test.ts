@@ -17,12 +17,24 @@
  * under the License.
  */
 import fetchMock from 'fetch-mock';
-import { SupersetClient, type JsonObject } from '@superset-ui/core';
+import {
+  SupersetClient,
+  type DataMaskStateWithId,
+  type JsonObject,
+} from '@superset-ui/core';
 import { createStore } from 'spec/helpers/testing-library';
 import reducerIndex from 'spec/helpers/reducerIndex';
 import { refreshChart } from 'src/components/Chart/chartAction';
 import { onRefresh } from 'src/dashboard/actions/dashboardState';
-import { dashboardInfoChanged } from 'src/dashboard/actions/dashboardInfo';
+import {
+  useDashboardInfoStore,
+  useDashboardStateStore,
+  useNativeFiltersStore,
+  type FilterEntry,
+} from 'src/dashboard/stores';
+import { setDashboardInfo } from 'src/dashboard/stores/dashboardInfo/actions';
+import { useDataMaskStore } from 'src/dataMask/useDataMaskStore';
+import type { DashboardInfo } from 'src/dashboard/types';
 import { buildV1ChartDataPayload } from 'src/explore/exploreUtils';
 import {
   cannedJudgement,
@@ -129,21 +141,27 @@ const limitsOf = (overrides: JsonObject = {}) => ({
   ...overrides,
 });
 
-function setup(state: JsonObject = {}) {
+/** Dashboard state is seeded in the stores; charts and limits stay in Redux. */
+function setup({
+  nativeFilters = { filters: {} },
+  dataMask = {},
+  ...state
+}: JsonObject = {}) {
+  useDashboardInfoStore.setState({
+    dashboardInfo: {
+      id: DASHBOARD_ID,
+      metadata: {},
+      common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 60 } },
+    } as unknown as DashboardInfo,
+  });
+  useDashboardStateStore.setState({ sliceIds: [1, 2, 3] });
+  useNativeFiltersStore.setState({
+    filters: (nativeFilters as { filters: Record<string, FilterEntry> })
+      .filters,
+  });
+  useDataMaskStore.setState({ dataMask: dataMask as DataMaskStateWithId });
   return createStore(
-    {
-      charts: {},
-      dataMask: {},
-      nativeFilters: { filters: {} },
-      dashboardInfo: {
-        id: DASHBOARD_ID,
-        metadata: {},
-        common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 60 } },
-      },
-      dashboardState: { sliceIds: [1, 2, 3] },
-      timeRangeLimits: limitsOf(),
-      ...state,
-    },
+    { charts: {}, timeRangeLimits: limitsOf(), ...state },
     reducerIndex,
   );
 }
@@ -258,9 +276,9 @@ test('policy state: its own store key, reset when the dashboard changes', async 
   });
   await pending;
   expect(limitsState(store).status).toBe('loaded');
-  expect(Object.keys(stateOf(store).dashboardInfo)).not.toContain(
-    'timeRangeLimits',
-  );
+  expect(
+    Object.keys(useDashboardInfoStore.getState().dashboardInfo),
+  ).not.toContain('timeRangeLimits');
 });
 
 test('flag off: no GET and the charts are not held', async () => {
@@ -678,7 +696,6 @@ test('attribution: two time range filters with different scopes mark the last on
     timeRangeFilterOfChart(
       1,
       formDataOf(1, { extra_form_data: { time_range: 'Last year' } }),
-      store.getState() as never,
     ),
   ).toEqual({ filterId: 'NATIVE_FILTER-a', value: 'Last year' });
 });
@@ -700,13 +717,11 @@ test('attribution: a filter in scope whose value is not the one the chart got le
     filterValue: null,
     chart: true,
   });
-  expect(
-    timeRangeFilterOfChart(1, formDataOf(1), store.getState() as never),
-  ).toBeNull();
+  expect(timeRangeFilterOfChart(1, formDataOf(1))).toBeNull();
 });
 
 test('attribution: a filter set to No filter does not reach the chart', () => {
-  const store = setup(
+  setup(
     filterState([
       ['NATIVE_FILTER-a', [2], 'Last year'],
       ['NATIVE_FILTER-b', [2], undefined],
@@ -717,7 +732,6 @@ test('attribution: a filter set to No filter does not reach the chart', () => {
     timeRangeFilterOfChart(
       2,
       formDataOf(2, { extra_form_data: { time_range: 'Last year' } }),
-      store.getState() as never,
     ),
   ).toEqual({ filterId: 'NATIVE_FILTER-a', value: 'Last year' });
 });
@@ -1376,20 +1390,17 @@ test('no rule for the chart: no endpoint call and the chart runs; a chart with a
 
 test('Properties Apply (no save) loads nothing', async () => {
   fetchMock.get(LIMITS_URL, { result: PAYLOAD });
-  const store = setup();
+  setup();
 
-  dispatchOn(
-    store,
-    dashboardInfoChanged({
-      metadata: {
-        time_range_limits: {
-          schema_version: 1,
-          ...SPAN_90,
-          max_span: { quantity: 30, time_grain: 'P1D' },
-        },
+  setDashboardInfo({
+    metadata: {
+      time_range_limits: {
+        schema_version: 1,
+        ...SPAN_90,
+        max_span: { quantity: 30, time_grain: 'P1D' },
       },
-    } as never),
-  );
+    },
+  } as never);
   await tick();
 
   expect(gets()).toHaveLength(0);

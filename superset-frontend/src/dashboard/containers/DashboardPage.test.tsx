@@ -29,24 +29,19 @@ import {
 } from 'spec/helpers/testing-library';
 import reducerIndex from 'spec/helpers/reducerIndex';
 import {
-  useDashboard,
   useDashboardCharts,
   useDashboardDatasets,
 } from 'src/hooks/apiResources';
+import { useDashboardQuery } from 'src/dashboard/queries';
 import {
   DataMask,
   DatasourceType,
+  Filter,
   SupersetApiError,
   SupersetClient,
 } from '@superset-ui/core';
-import type { RootState } from 'src/dashboard/types';
-import { replaceDashboardSemanticDatasets } from 'src/dashboard/actions/dashboardInfo';
 import CrudThemeProvider from 'src/components/CrudThemeProvider';
 import { hydrateDashboard } from 'src/dashboard/actions/hydrate';
-import {
-  clearDashboardHistory,
-  UPDATE_COMPONENTS,
-} from 'src/dashboard/actions/dashboardLayout';
 import { DASHBOARD_HEADER_ID } from 'src/dashboard/util/constants';
 import {
   parseRisonFilters,
@@ -54,9 +49,23 @@ import {
 } from 'src/dashboard/util/risonFilters';
 import { getUrlParam, type UrlParam } from 'src/utils/urlUtils';
 import {
+  useDashboardInfoStore,
+  useDashboardLayoutStore,
+  replaceDashboardSemanticDatasets,
+  setDashboardInfo,
+  useDashboardStateStore,
+  useNativeFiltersStore,
+} from 'src/dashboard/stores';
+import { useDataMaskStore } from 'src/dataMask/useDataMaskStore';
+import type {
+  DashboardInfo,
+  DashboardLayout,
+  RootState,
+} from 'src/dashboard/types';
+import {
   fetchFilterValue,
   fetchPermalinkValue,
-} from 'src/dashboard/components/nativeFilters/FilterBar/keyValue';
+} from 'src/dashboard/queries/filterStateApi';
 import {
   SHARED_STATE_ATTEMPT_TIMEOUT_MS,
   SHARED_STATE_MAX_ATTEMPTS,
@@ -67,7 +76,6 @@ import {
   releaseFilterKeyPublish,
   resetFilterKeyHold,
 } from 'src/dashboard/util/sharedFilterStateHold';
-import { setActiveTabs } from 'src/dashboard/actions/dashboardState';
 import { URL_PARAMS } from 'src/constants';
 import {
   getDashboardFiltersStorageKey,
@@ -106,19 +114,18 @@ const mockDashboard = {
 };
 
 jest.mock('src/hooks/apiResources', () => ({
-  useDashboard: jest.fn(),
   useDashboardCharts: jest.fn(),
   useDashboardDatasets: jest.fn(),
+}));
+
+jest.mock('src/dashboard/queries', () => ({
+  ...jest.requireActual('src/dashboard/queries'),
+  useDashboardQuery: jest.fn(),
 }));
 
 jest.mock('src/dashboard/actions/hydrate', () => ({
   ...jest.requireActual('src/dashboard/actions/hydrate'),
   hydrateDashboard: jest.fn(() => ({ type: 'MOCK_HYDRATE' })),
-}));
-
-jest.mock('src/dashboard/actions/dashboardLayout', () => ({
-  ...jest.requireActual('src/dashboard/actions/dashboardLayout'),
-  clearDashboardHistory: jest.fn(() => ({ type: 'MOCK_CLEAR_HISTORY' })),
 }));
 
 jest.mock('src/dashboard/actions/datasources', () => ({
@@ -143,7 +150,7 @@ jest.mock('src/dashboard/components/DashboardBuilder/DashboardBuilder', () => ({
   default: () => <div data-testid="dashboard-builder">DashboardBuilder</div>,
 }));
 
-jest.mock('src/dashboard/components/SyncDashboardState', () => ({
+jest.mock('src/dashboard/containers/SyncDashboardState', () => ({
   __esModule: true,
   default: () => null,
   getDashboardContextLocalStorage: () => ({}),
@@ -178,9 +185,10 @@ jest.mock('src/utils/urlUtils', () => ({
 
 const mockGetUrlParam = getUrlParam as jest.Mock;
 
-jest.mock('src/dashboard/components/nativeFilters/FilterBar/keyValue', () => ({
+jest.mock('src/dashboard/queries/filterStateApi', () => ({
   fetchFilterValue: jest.fn(),
   fetchPermalinkValue: jest.fn(),
+  getPermalinkValue: jest.fn(),
 }));
 
 jest.mock('src/dashboard/contexts/AutoRefreshContext', () => ({
@@ -189,7 +197,7 @@ jest.mock('src/dashboard/contexts/AutoRefreshContext', () => ({
   ),
 }));
 
-const mockUseDashboard = useDashboard as jest.Mock;
+const mockUseDashboard = useDashboardQuery as jest.Mock;
 const mockUseDashboardCharts = useDashboardCharts as jest.Mock;
 const mockUseDashboardDatasets = useDashboardDatasets as jest.Mock;
 const MockCrudThemeProvider = CrudThemeProvider as unknown as jest.Mock;
@@ -207,8 +215,11 @@ beforeEach(() => {
   // per-test overrides don't leak into subsequent tests.
   mockGetUrlParam.mockReset();
   mockGetUrlParam.mockReturnValue(null);
+  useDashboardInfoStore.setState({
+    dashboardInfo: { id: 1, metadata: {} } as DashboardInfo,
+  });
   mockUseDashboard.mockReturnValue({
-    result: mockDashboard,
+    data: mockDashboard,
     error: null,
   });
   mockUseDashboardCharts.mockReturnValue({
@@ -258,16 +269,8 @@ async function renderDashboardWithChartQueries() {
       queryController: new AbortController(),
     },
   };
-  const store = createStore(
-    {
-      charts,
-      dashboardInfo: { id: 1, metadata: {} },
-      dashboardState: { sliceIds: [1, 2, 3] },
-      nativeFilters: { filters: {} },
-      dataMask: {},
-    },
-    reducerIndex,
-  );
+  useDashboardStateStore.setState({ sliceIds: [1, 2, 3] });
+  const store = createStore({ charts }, reducerIndex);
   const { rerender, unmount } = render(
     <Suspense fallback="loading">
       <DashboardPage idOrSlug="1" />
@@ -358,154 +361,25 @@ test('only a persisted pageshow retriggers the dashboard queries stopped by page
   });
 });
 
-test('page load treats an omitted semantic source as unproven despite retained Redux metadata', async () => {
-  const source = {
-    uid: '2__semantic_view',
-    type: 'semantic_view',
-    columns: [{ column_name: 'country', is_dttm: false }],
-  };
-  const store = createStore(
-    {
-      dashboardInfo: {
-        id: 1,
-        metadata: {},
-        semanticDatasets: { dashboardId: 1, datasets: [source] },
-      },
-      datasources: { [source.uid]: source },
-      dashboardState: { sliceIds: [] },
-      dashboardLayout: { past: [], future: [], present: {} },
-      nativeFilters: { filters: {} },
-      dataMask: {},
+// Seed the live dashboard title into the layout store (where the migrated
+// title lives) the same way hydration would, so the document.title effect
+// reads it. setLayout seeds without flagging unsaved changes.
+const seedLiveTitle = (text: string) => {
+  useDashboardLayoutStore.getState().setLayout({
+    [DASHBOARD_HEADER_ID]: {
+      id: DASHBOARD_HEADER_ID,
+      type: 'HEADER',
+      meta: { text },
     },
-    reducerIndex,
-  );
-
-  render(
-    <Suspense fallback="loading">
-      <DashboardPage idOrSlug="1" />
-    </Suspense>,
-    { store, useRouter: true },
-  );
-
-  await waitFor(() =>
-    expect(
-      (store.getState() as unknown as RootState).dashboardInfo.semanticDatasets
-        ?.datasets,
-    ).toEqual([]),
-  );
-  expect(
-    (store.getState() as unknown as RootState).datasources[source.uid],
-  ).toEqual(source);
-});
-
-test('same-dashboard remount accepts freshly loaded semantic metadata after a save', async () => {
-  const oldSource = {
-    uid: '2__semantic_view',
-    type: DatasourceType.SemanticView,
-    columns: [{ column_name: 'created_at', is_dttm: true }],
-  };
-  const freshSource = {
-    ...oldSource,
-    columns: [{ column_name: 'created_at', is_dttm: false }],
-  };
-  mockUseDashboardDatasets.mockReturnValue({
-    result: [oldSource],
-    error: null,
-    status: 'complete',
-  });
-  const store = createStore(
-    {
-      dashboardInfo: { id: 1, metadata: {} },
-      dashboardState: { sliceIds: [] },
-      dashboardLayout: { past: [], future: [], present: {} },
-      nativeFilters: { filters: {} },
-      dataMask: {},
-    },
-    reducerIndex,
-  );
-  const firstPage = render(
-    <Suspense fallback="loading">
-      <DashboardPage idOrSlug="1" />
-    </Suspense>,
-    { store, useRouter: true },
-  );
-  await waitFor(() =>
-    expect(
-      (store.getState() as unknown as RootState).dashboardInfo.semanticDatasets
-        ?.datasets,
-    ).toEqual([oldSource]),
-  );
-  firstPage.unmount();
-
-  store.dispatch(replaceDashboardSemanticDatasets(1, null, 'save', true));
-  store.dispatch(replaceDashboardSemanticDatasets(1, [oldSource], 'save'));
-  mockUseDashboardDatasets.mockReturnValue({
-    result: [freshSource],
-    error: null,
-    status: 'complete',
-  });
-  render(
-    <Suspense fallback="loading">
-      <DashboardPage idOrSlug="1" />
-    </Suspense>,
-    { store, useRouter: true },
-  );
-  await waitFor(() =>
-    expect(
-      (store.getState() as unknown as RootState).dashboardInfo.semanticDatasets
-        ?.datasets,
-    ).toEqual([freshSource]),
-  );
-});
-
-test('new dashboard datasets are published after that dashboard hydrates', async () => {
-  const source = {
-    uid: '2__semantic_view',
-    type: 'semantic_view',
-    columns: [{ column_name: 'country', is_dttm: false }],
-  };
-  mockUseDashboard.mockReturnValue({
-    result: { ...mockDashboard, id: 2 },
-    error: null,
-  });
-  mockUseDashboardDatasets.mockReturnValue({
-    result: [source],
-    error: null,
-    status: 'complete',
-  });
-  const store = createStore(
-    {
-      dashboardInfo: { id: 1, metadata: {} },
-      dashboardState: { sliceIds: [] },
-      dashboardLayout: { past: [], future: [], present: {} },
-      nativeFilters: { filters: {} },
-      dataMask: {},
-    },
-    reducerIndex,
-  );
-
-  render(
-    <Suspense fallback="loading">
-      <DashboardPage idOrSlug="2" />
-    </Suspense>,
-    { store, useRouter: true },
-  );
-  await screen.findByText('DashboardBuilder');
-  store.dispatch({
-    type: 'DASHBOARD_INFO_UPDATED',
-    newInfo: { id: 2 },
-  });
-
-  await waitFor(() =>
-    expect(
-      (store.getState() as unknown as RootState).dashboardInfo.semanticDatasets,
-    ).toEqual({ dashboardId: 2, datasets: [source] }),
-  );
-});
+  } as unknown as DashboardLayout);
+};
 
 test('passes full theme object from dashboard API response to CrudThemeProvider', async () => {
   const clientGetSpy = jest.spyOn(SupersetClient, 'get');
 
+  useDashboardInfoStore.setState({
+    dashboardInfo: { id: 1, metadata: {} } as DashboardInfo,
+  });
   render(
     <Suspense fallback="loading">
       <DashboardPage idOrSlug="1" />
@@ -513,12 +387,6 @@ test('passes full theme object from dashboard API response to CrudThemeProvider'
     {
       useRedux: true,
       useRouter: true,
-      initialState: {
-        dashboardInfo: { id: 1, metadata: {} },
-        dashboardState: { sliceIds: [] },
-        nativeFilters: { filters: {} },
-        dataMask: {},
-      },
     },
   );
 
@@ -546,6 +414,9 @@ test('uses theme from Redux dashboardInfo when it differs from API response (Pro
     json_data: '{"token":{"colorPrimary":"#ff0000"}}',
   };
 
+  useDashboardInfoStore.setState({
+    dashboardInfo: { id: 1, metadata: {}, theme: reduxTheme } as DashboardInfo,
+  });
   render(
     <Suspense fallback="loading">
       <DashboardPage idOrSlug="1" />
@@ -553,12 +424,6 @@ test('uses theme from Redux dashboardInfo when it differs from API response (Pro
     {
       useRedux: true,
       useRouter: true,
-      initialState: {
-        dashboardInfo: { id: 1, metadata: {}, theme: reduxTheme },
-        dashboardState: { sliceIds: [] },
-        nativeFilters: { filters: {} },
-        dataMask: {},
-      },
     },
   );
 
@@ -574,11 +439,15 @@ test('uses theme from Redux dashboardInfo when it differs from API response (Pro
 });
 
 test('document.title tracks the live Redux dashboard title after a rename, not the stale API value', async () => {
-  // Renaming a dashboard updates the live title in Redux
-  // (dashboardLayout HEADER meta.text) and persists via an in-SPA save with
-  // no full reload, so the useDashboard() API result stays stale. The browser
-  // tab title must follow the live title, otherwise a newly created dashboard
-  // keeps showing "[ untitled dashboard ]" after being renamed and saved.
+  // Renaming a dashboard updates the live title in the layout store
+  // (HEADER meta.text) and persists via an in-SPA save with no full reload, so
+  // the useDashboard() API result stays stale. The browser tab title must
+  // follow the live title, otherwise a newly created dashboard keeps showing
+  // "[ untitled dashboard ]" after being renamed and saved.
+  useDashboardInfoStore.setState({
+    dashboardInfo: { id: 1, metadata: {} } as DashboardInfo,
+  });
+  seedLiveTitle('Live Renamed Title');
   render(
     <Suspense fallback="loading">
       <DashboardPage idOrSlug="1" />
@@ -586,23 +455,6 @@ test('document.title tracks the live Redux dashboard title after a rename, not t
     {
       useRedux: true,
       useRouter: true,
-      initialState: {
-        dashboardInfo: { id: 1, metadata: {} },
-        dashboardState: { sliceIds: [] },
-        dashboardLayout: {
-          past: [],
-          future: [],
-          present: {
-            [DASHBOARD_HEADER_ID]: {
-              id: DASHBOARD_HEADER_ID,
-              type: 'HEADER',
-              meta: { text: 'Live Renamed Title' },
-            },
-          },
-        },
-        nativeFilters: { filters: {} },
-        dataMask: {},
-      },
     },
   );
 
@@ -618,65 +470,46 @@ test('document.title tracks the live Redux dashboard title after a rename, not t
 });
 
 test('document.title updates when the dashboard is renamed after mount', async () => {
-  // The bug is a live rename: the title is edited in Redux after the page has
-  // already mounted, so the tab title must react to the change rather than only
-  // reflecting the title present at initial render.
-  const store = createStore(
-    {
-      dashboardInfo: { id: 1, metadata: {} },
-      dashboardState: { sliceIds: [] },
-      dashboardLayout: {
-        past: [],
-        future: [],
-        present: {
-          [DASHBOARD_HEADER_ID]: {
-            id: DASHBOARD_HEADER_ID,
-            type: 'HEADER',
-            meta: { text: 'Title At Mount' },
-          },
-        },
-      },
-      nativeFilters: { filters: {} },
-      dataMask: {},
-    },
-    reducerIndex,
-  );
+  // The bug is a live rename: the title is edited in the layout store after the
+  // page has already mounted, so the tab title must react to the change rather
+  // than only reflecting the title present at initial render.
+  useDashboardInfoStore.setState({
+    dashboardInfo: { id: 1, metadata: {} } as DashboardInfo,
+  });
+  seedLiveTitle('Title At Mount');
 
   render(
     <Suspense fallback="loading">
       <DashboardPage idOrSlug="1" />
     </Suspense>,
-    { store, useRouter: true },
+    { useRedux: true, useRouter: true },
   );
 
   await waitFor(() => expect(document.title).toBe('Title At Mount'));
 
   // Simulate the in-SPA rename mutating the live header title.
-  store.dispatch({
-    type: UPDATE_COMPONENTS,
-    payload: {
-      nextComponents: {
-        [DASHBOARD_HEADER_ID]: {
-          id: DASHBOARD_HEADER_ID,
-          type: 'HEADER',
-          meta: { text: 'Renamed After Mount' },
-        },
-      },
-    },
-  });
+  useDashboardLayoutStore
+    .getState()
+    .updateDashboardTitle('Renamed After Mount');
 
   await waitFor(() => expect(document.title).toBe('Renamed After Mount'));
 });
 
 test('document.title uses the fresh API title during dashboard-to-dashboard navigation', async () => {
-  // While switching dashboards in the SPA the component instance and Redux store
-  // are reused, so the previous dashboard's layout (header title) lingers until
-  // the new dashboard hydrates. The tab title must follow the newly loaded
+  // While switching dashboards in the SPA the component instance and stores are
+  // reused, so the previous dashboard's layout (header title) lingers until the
+  // new dashboard hydrates. The tab title must follow the newly loaded
   // dashboard's API title, not the stale live layout title.
   mockUseDashboard.mockReturnValue({
-    result: { ...mockDashboard, id: 2, dashboard_title: 'Dashboard Two' },
+    data: { ...mockDashboard, id: 2, dashboard_title: 'Dashboard Two' },
     error: null,
   });
+  // dashboardInfo still describes the previously hydrated dashboard 1, and the
+  // lingering layout still carries dashboard 1's title.
+  useDashboardInfoStore.setState({
+    dashboardInfo: { id: 1, metadata: {} } as DashboardInfo,
+  });
+  seedLiveTitle('Dashboard One');
 
   render(
     <Suspense fallback="loading">
@@ -685,24 +518,6 @@ test('document.title uses the fresh API title during dashboard-to-dashboard navi
     {
       useRedux: true,
       useRouter: true,
-      initialState: {
-        // dashboardInfo still describes the previously hydrated dashboard 1.
-        dashboardInfo: { id: 1, metadata: {} },
-        dashboardState: { sliceIds: [] },
-        dashboardLayout: {
-          past: [],
-          future: [],
-          present: {
-            [DASHBOARD_HEADER_ID]: {
-              id: DASHBOARD_HEADER_ID,
-              type: 'HEADER',
-              meta: { text: 'Dashboard One' },
-            },
-          },
-        },
-        nativeFilters: { filters: {} },
-        dataMask: {},
-      },
     },
   );
 
@@ -716,6 +531,9 @@ test('document.title uses the fresh API title during dashboard-to-dashboard navi
 test('document.title falls back to the API dashboard_title before the layout is hydrated', async () => {
   // Before hydration there is no HEADER component in the layout, so the tab
   // title should still come from the dashboard API response.
+  useDashboardInfoStore.setState({
+    dashboardInfo: { id: 1, metadata: {} } as DashboardInfo,
+  });
   render(
     <Suspense fallback="loading">
       <DashboardPage idOrSlug="1" />
@@ -723,12 +541,6 @@ test('document.title falls back to the API dashboard_title before the layout is 
     {
       useRedux: true,
       useRouter: true,
-      initialState: {
-        dashboardInfo: { id: 1, metadata: {} },
-        dashboardState: { sliceIds: [] },
-        nativeFilters: { filters: {} },
-        dataMask: {},
-      },
     },
   );
 
@@ -742,6 +554,9 @@ test('document.title falls back to the API dashboard_title before the layout is 
 });
 
 test('passes null theme when Redux dashboardInfo.theme is explicitly null (theme removed)', async () => {
+  useDashboardInfoStore.setState({
+    dashboardInfo: { id: 1, metadata: {}, theme: null } as DashboardInfo,
+  });
   render(
     <Suspense fallback="loading">
       <DashboardPage idOrSlug="1" />
@@ -749,12 +564,6 @@ test('passes null theme when Redux dashboardInfo.theme is explicitly null (theme
     {
       useRedux: true,
       useRouter: true,
-      initialState: {
-        dashboardInfo: { id: 1, metadata: {}, theme: null },
-        dashboardState: { sliceIds: [] },
-        nativeFilters: { filters: {} },
-        dataMask: {},
-      },
     },
   );
 
@@ -795,12 +604,6 @@ test('copies currentState to filterState for legacy native_filters URL params', 
     {
       useRedux: true,
       useRouter: true,
-      initialState: {
-        dashboardInfo: { id: 1, metadata: {} },
-        dashboardState: { sliceIds: [] },
-        nativeFilters: { filters: {} },
-        dataMask: {},
-      },
     },
   );
 
@@ -846,12 +649,6 @@ test('does not overwrite filterState when modern native_filters URL format is us
     {
       useRedux: true,
       useRouter: true,
-      initialState: {
-        dashboardInfo: { id: 1, metadata: {} },
-        dashboardState: { sliceIds: [] },
-        nativeFilters: { filters: {} },
-        dataMask: {},
-      },
     },
   );
 
@@ -886,7 +683,7 @@ test.each([
   'renders a distinct dashboard error state for status $status',
   async ({ status, title }) => {
     mockUseDashboard.mockReturnValue({
-      result: null,
+      data: null,
       error: new SupersetApiError({ status, message: title }),
     });
     mockUseDashboardCharts.mockReturnValue({
@@ -907,12 +704,6 @@ test.each([
       {
         useRedux: true,
         useRouter: true,
-        initialState: {
-          dashboardInfo: {},
-          dashboardState: { sliceIds: [] },
-          nativeFilters: { filters: {} },
-          dataMask: {},
-        },
       },
     );
 
@@ -940,7 +731,14 @@ test.each([
   },
 );
 
-test('clears undo history after hydrating the dashboard', async () => {
+test('dispatches hydrateDashboard once the dashboard and charts are ready', async () => {
+  // DashboardPage's responsibility is to dispatch hydration; the hydrate thunk
+  // itself owns seeding the stores and clearing the zundo undo history (so the
+  // freshly loaded layout is not an undoable step).
+  useDashboardInfoStore.setState({
+    dashboardInfo: { id: 1, metadata: {} } as DashboardInfo,
+  });
+
   render(
     <Suspense fallback="loading">
       <DashboardPage idOrSlug="1" />
@@ -948,12 +746,6 @@ test('clears undo history after hydrating the dashboard', async () => {
     {
       useRedux: true,
       useRouter: true,
-      initialState: {
-        dashboardInfo: { id: 1, metadata: {} },
-        dashboardState: { sliceIds: [] },
-        nativeFilters: { filters: {} },
-        dataMask: {},
-      },
     },
   );
 
@@ -962,12 +754,125 @@ test('clears undo history after hydrating the dashboard', async () => {
   });
 
   expect(hydrateDashboard).toHaveBeenCalled();
-  expect(clearDashboardHistory).toHaveBeenCalled();
-  const [hydrateOrder] = (hydrateDashboard as jest.Mock).mock
-    .invocationCallOrder;
-  const [clearOrder] = (clearDashboardHistory as jest.Mock).mock
-    .invocationCallOrder;
-  expect(clearOrder).toBeGreaterThan(hydrateOrder);
+});
+
+const semanticDatasets = () =>
+  useDashboardInfoStore.getState().dashboardInfo.semanticDatasets;
+
+test('page load treats an omitted semantic source as unproven despite retained metadata', async () => {
+  const source = {
+    uid: '2__semantic_view',
+    type: 'semantic_view',
+    columns: [{ column_name: 'country', is_dttm: false }],
+  };
+  useDashboardInfoStore.setState({
+    dashboardInfo: {
+      id: 1,
+      metadata: {},
+      semanticDatasets: { dashboardId: 1, datasets: [source] },
+    } as unknown as DashboardInfo,
+  });
+  const store = createStore(
+    {
+      datasources: { [source.uid]: source },
+    },
+    reducerIndex,
+  );
+
+  render(
+    <Suspense fallback="loading">
+      <DashboardPage idOrSlug="1" />
+    </Suspense>,
+    { store, useRouter: true },
+  );
+
+  await waitFor(() => expect(semanticDatasets()?.datasets).toEqual([]));
+  expect(
+    (store.getState() as unknown as RootState).datasources[source.uid],
+  ).toEqual(source);
+});
+
+test('same-dashboard remount accepts freshly loaded semantic metadata after a save', async () => {
+  const oldSource = {
+    uid: '2__semantic_view',
+    type: DatasourceType.SemanticView,
+    columns: [{ column_name: 'created_at', is_dttm: true }],
+  };
+  const freshSource = {
+    ...oldSource,
+    columns: [{ column_name: 'created_at', is_dttm: false }],
+  };
+  mockUseDashboardDatasets.mockReturnValue({
+    result: [oldSource],
+    error: null,
+    status: 'complete',
+  });
+  useDashboardInfoStore.setState({
+    dashboardInfo: { id: 1, metadata: {} } as DashboardInfo,
+  });
+  const firstPage = render(
+    <Suspense fallback="loading">
+      <DashboardPage idOrSlug="1" />
+    </Suspense>,
+    { useRedux: true, useRouter: true },
+  );
+  await waitFor(() =>
+    expect(semanticDatasets()?.datasets).toEqual([oldSource]),
+  );
+  firstPage.unmount();
+
+  replaceDashboardSemanticDatasets(1, null, 'save', true);
+  replaceDashboardSemanticDatasets(1, [oldSource], 'save');
+  mockUseDashboardDatasets.mockReturnValue({
+    result: [freshSource],
+    error: null,
+    status: 'complete',
+  });
+  render(
+    <Suspense fallback="loading">
+      <DashboardPage idOrSlug="1" />
+    </Suspense>,
+    { useRedux: true, useRouter: true },
+  );
+  await waitFor(() =>
+    expect(semanticDatasets()?.datasets).toEqual([freshSource]),
+  );
+});
+
+test('new dashboard datasets are published after that dashboard hydrates', async () => {
+  const source = {
+    uid: '2__semantic_view',
+    type: 'semantic_view',
+    columns: [{ column_name: 'country', is_dttm: false }],
+  };
+  mockUseDashboard.mockReturnValue({
+    data: { ...mockDashboard, id: 2 },
+    error: null,
+  });
+  mockUseDashboardDatasets.mockReturnValue({
+    result: [source],
+    error: null,
+    status: 'complete',
+  });
+  useDashboardInfoStore.setState({
+    dashboardInfo: { id: 1, metadata: {} } as DashboardInfo,
+  });
+
+  render(
+    <Suspense fallback="loading">
+      <DashboardPage idOrSlug="2" />
+    </Suspense>,
+    {
+      useRedux: true,
+      useRouter: true,
+    },
+  );
+  await screen.findByText('DashboardBuilder');
+  setDashboardInfo({ id: 2 });
+
+  await waitFor(() =>
+    expect(semanticDatasets()).toEqual({ dashboardId: 2, datasets: [source] }),
+  );
 });
 
 test('document.title falls back to the app name on unmount, not the title present at mount', async () => {
@@ -976,6 +881,9 @@ test('document.title falls back to the app name on unmount, not the title presen
   // name in the tab after navigating away.
   const titleBeforeTest = document.title;
   document.title = 'Test Dashboard';
+  useDashboardInfoStore.setState({
+    dashboardInfo: { id: 1, metadata: {} } as DashboardInfo,
+  });
   try {
     const { unmount } = render(
       <Suspense fallback="loading">
@@ -984,12 +892,6 @@ test('document.title falls back to the app name on unmount, not the title presen
       {
         useRedux: true,
         useRouter: true,
-        initialState: {
-          dashboardInfo: { id: 1, metadata: {} },
-          dashboardState: { sliceIds: [] },
-          nativeFilters: { filters: {} },
-          dataMask: {},
-        },
       },
     );
 
@@ -1023,6 +925,9 @@ const renderWithUrlParam = (
   mockGetUrlParam.mockImplementation((param: { name: string }) =>
     param.name === paramName ? value : null,
   );
+  useDashboardInfoStore.setState({
+    dashboardInfo: dashboardInfo as DashboardInfo,
+  });
   return render(
     <Suspense fallback="loading">
       <DashboardPage idOrSlug="1" />
@@ -1030,12 +935,6 @@ const renderWithUrlParam = (
     {
       useRedux: true,
       useRouter: true,
-      initialState: {
-        dashboardInfo,
-        dashboardState: { sliceIds: [] },
-        nativeFilters: { filters: {} },
-        dataMask: {},
-      },
     },
   );
 };
@@ -1253,7 +1152,7 @@ test('does not hydrate a previous dashboard when the dashboard changes mid-fetch
     'NATIVE_FILTER-B': { id: 'NATIVE_FILTER-B' },
   });
   mockUseDashboard.mockReturnValue({
-    result: { ...mockDashboard, id: 2 },
+    data: { ...mockDashboard, id: 2 },
     error: null,
   });
   rerender(
@@ -1336,12 +1235,6 @@ test.each([
       {
         useRedux: true,
         useRouter: true,
-        initialState: {
-          dashboardInfo: { id: 1, metadata: {} },
-          dashboardState: { sliceIds: [] },
-          nativeFilters: { filters: {} },
-          dataMask: {},
-        },
       },
     );
 
@@ -1391,7 +1284,7 @@ test('switching dashboards mid-retry does not leave Try again stuck loading', as
 
   mockFetchFilterValue.mockRejectedValue(new Error('network'));
   mockUseDashboard.mockReturnValue({
-    result: { ...mockDashboard, id: 2 },
+    data: { ...mockDashboard, id: 2 },
     error: null,
   });
   rerender(
@@ -1476,12 +1369,6 @@ test.each([null, '', '   ', 'TAB-explicit'])(
       {
         useRedux: true,
         useRouter: true,
-        initialState: {
-          dashboardInfo: { id: 1, metadata: {} },
-          dashboardState: { sliceIds: [], activeTabs: ['TAB-previous'] },
-          nativeFilters: { filters: {} },
-          dataMask: {},
-        },
       },
     );
 
@@ -1517,30 +1404,18 @@ test('syncs active tabs to the URL once the permalink hydration lands', async ()
   });
   jest.mocked(hydrateDashboard).mockImplementationOnce(
     (({ activeTabs }: { activeTabs: string[] }) =>
-      (dispatch: (action: unknown) => void) =>
-        dispatch(
-          setActiveTabs(activeTabs),
-        )) as unknown as typeof hydrateDashboard,
+      () =>
+        useDashboardStateStore
+          .getState()
+          .setActiveTabs(activeTabs)) as unknown as typeof hydrateDashboard,
   );
-  const store = createStore(
-    {
-      dashboardInfo: { id: 1, metadata: {} },
-      dashboardState: { sliceIds: [], activeTabs: ['TAB-previous'] },
-      dashboardLayout: {
-        past: [],
-        future: [],
-        present: {
-          ROOT_ID: { type: 'ROOT', children: ['TABS-root'] },
-          'TABS-root': { type: 'TABS', children: ['TAB-saved', 'TAB-other'] },
-          'TAB-saved': { type: 'TAB', children: [], meta: { text: 'Saved' } },
-          'TAB-other': { type: 'TAB', children: [], meta: { text: 'Other' } },
-        },
-      },
-      nativeFilters: { filters: {} },
-      dataMask: {},
-    },
-    reducerIndex,
-  );
+  useDashboardStateStore.setState({ activeTabs: ['TAB-previous'] });
+  useDashboardLayoutStore.getState().setLayout({
+    ROOT_ID: { type: 'ROOT', children: ['TABS-root'] },
+    'TABS-root': { type: 'TABS', children: ['TAB-saved', 'TAB-other'] },
+    'TAB-saved': { type: 'TAB', children: [], meta: { text: 'Saved' } },
+    'TAB-other': { type: 'TAB', children: [], meta: { text: 'Other' } },
+  } as unknown as DashboardLayout);
   const activeTabsParam = () =>
     new URLSearchParams(window.location.search).get('active_tabs');
 
@@ -1548,13 +1423,15 @@ test('syncs active tabs to the URL once the permalink hydration lands', async ()
     <Suspense fallback="loading">
       <DashboardPage idOrSlug="1" />
     </Suspense>,
-    { store, useRouter: true },
+    { useRedux: true, useRouter: true },
   );
 
   try {
     await waitFor(() => expect(activeTabsParam()).toBe('saved'));
 
-    store.dispatch(setActiveTabs(['TAB-other']));
+    act(() => {
+      useDashboardStateStore.getState().setActiveTabs(['TAB-other']);
+    });
     await waitFor(() => expect(activeTabsParam()).toBe('other'));
   } finally {
     unmount();
@@ -1582,33 +1459,22 @@ test.each([
     mockGetUrlParam.mockImplementation((param: UrlParam) =>
       new URLSearchParams(window.location.search).get(param.name),
     );
-    const store = createStore(
-      {
-        dashboardInfo: { id: 1, metadata: {} },
-        dashboardState: {
-          sliceIds: [],
-          directPathToChild: ['ROOT_ID', 'TABS-root', 'TAB-A'],
-        },
-        dashboardLayout: { past: [], future: [], present: {} },
-        nativeFilters: { filters: {} },
-        dataMask: {},
-      },
-      reducerIndex,
-    );
+    useDashboardStateStore.setState({
+      directPathToChild: ['ROOT_ID', 'TABS-root', 'TAB-A'],
+    });
 
     const { unmount } = render(
       <Suspense fallback="loading">
         <DashboardPage idOrSlug="1" />
       </Suspense>,
-      { store, useRouter: true },
+      { useRedux: true, useRouter: true },
     );
 
     try {
       await waitFor(() => expect(hydrateDashboard).toHaveBeenCalled());
-      expect(
-        (store.getState() as unknown as RootState).dashboardState
-          .directPathToChild,
-      ).toEqual(expectedPath);
+      expect(useDashboardStateStore.getState().directPathToChild).toEqual(
+        expectedPath,
+      );
     } finally {
       unmount();
       window.history.replaceState({}, '', '/');
@@ -1633,6 +1499,7 @@ test('withholds the builder until this load hydrates despite retained Redux stat
     }),
   );
 
+  useDashboardStateStore.setState({ activeTabs: ['TAB-previous'] });
   const { unmount } = render(
     <Suspense fallback="loading">
       <DashboardPage idOrSlug="1" />
@@ -1640,12 +1507,6 @@ test('withholds the builder until this load hydrates despite retained Redux stat
     {
       useRedux: true,
       useRouter: true,
-      initialState: {
-        dashboardInfo: { id: 1, metadata: {} },
-        dashboardState: { sliceIds: [], activeTabs: ['TAB-previous'] },
-        nativeFilters: { filters: {} },
-        dataMask: {},
-      },
     },
   );
 
@@ -1685,22 +1546,17 @@ test('a superseded permalink lookup neither hydrates nor mounts the builder', as
     </Suspense>
   );
 
+  useDashboardStateStore.setState({ activeTabs: ['TAB-previous'] });
   const { rerender, unmount } = render(page, {
     useRedux: true,
     useRouter: true,
-    initialState: {
-      dashboardInfo: { id: 1, metadata: {} },
-      dashboardState: { sliceIds: [], activeTabs: ['TAB-previous'] },
-      nativeFilters: { filters: {} },
-      dataMask: {},
-    },
   });
 
   try {
     await waitFor(() => expect(resolvers).toHaveLength(1));
-    mockUseDashboard.mockReturnValue({ result: undefined, error: null });
+    mockUseDashboard.mockReturnValue({ data: undefined, error: null });
     rerender(page);
-    mockUseDashboard.mockReturnValue({ result: mockDashboard, error: null });
+    mockUseDashboard.mockReturnValue({ data: mockDashboard, error: null });
     rerender(page);
     await waitFor(() => expect(resolvers).toHaveLength(2));
 
@@ -1742,24 +1598,19 @@ test('a new idOrSlug for the same dashboard id withholds the builder until its l
     </Suspense>
   );
 
+  useDashboardStateStore.setState({ activeTabs: ['TAB-previous'] });
   const { rerender, unmount } = render(renderPage('1'), {
     useRedux: true,
     useRouter: true,
-    initialState: {
-      dashboardInfo: { id: 1, metadata: {} },
-      dashboardState: { sliceIds: [], activeTabs: ['TAB-previous'] },
-      nativeFilters: { filters: {} },
-      dataMask: {},
-    },
   });
 
   try {
     expect(await screen.findByText('DashboardBuilder')).toBeInTheDocument();
 
     window.history.replaceState({}, '', '/dashboard/my-slug/?permalink_key=K');
-    mockUseDashboard.mockReturnValue({ result: undefined, error: null });
+    mockUseDashboard.mockReturnValue({ data: undefined, error: null });
     rerender(renderPage('my-slug'));
-    mockUseDashboard.mockReturnValue({ result: mockDashboard, error: null });
+    mockUseDashboard.mockReturnValue({ data: mockDashboard, error: null });
     rerender(renderPage('my-slug'));
 
     await waitFor(() => expect(mockFetchPermalinkValue).toHaveBeenCalled());
@@ -1785,12 +1636,6 @@ const renderPage = (idOrSlug: string) =>
     {
       useRedux: true,
       useRouter: true,
-      initialState: {
-        dashboardInfo: { id: 1, metadata: {} },
-        dashboardState: { sliceIds: [] },
-        nativeFilters: { filters: {} },
-        dataMask: {},
-      },
     },
   );
 
@@ -1867,22 +1712,22 @@ const renderPersistingDashboard = ({
   filters = [countryFilterConfig] as object[],
 } = {}) => {
   mockUseDashboard.mockReturnValue({
-    result: {
+    data: {
       ...mockDashboard,
       metadata: { native_filter_configuration: filters },
     },
     error: null,
   });
-  const store = createStore(
-    {
-      dashboardInfo: { id: 1, metadata: {} },
-      dashboardState: { sliceIds: [] },
-      nativeFilters: {
-        filters: { [countryFilterConfig.id]: countryFilterConfig },
-      },
-      dataMask: { [liveCountryMask.id]: liveCountryMask },
-      user: guest ? {} : { userId: SAVED_USER_ID },
+  useNativeFiltersStore.setState({
+    filters: {
+      [countryFilterConfig.id]: countryFilterConfig as unknown as Filter,
     },
+  });
+  useDataMaskStore.setState({
+    dataMask: { [liveCountryMask.id]: liveCountryMask },
+  });
+  const store = createStore(
+    { user: guest ? {} : { userId: SAVED_USER_ID } },
     reducerIndex,
   );
   render(
@@ -2038,17 +1883,15 @@ test("a shared link's filters never replace saved selections on their own", asyn
   mockGetUrlParam.mockImplementation((param: { name: string }) =>
     param.name === 'native_filters_key' ? 'abc123' : null,
   );
-  const store = renderPersistingDashboard();
+  renderPersistingDashboard();
   await waitForHydration();
 
   // Later state updates (defaults, scope recalculation) are not viewer choices.
   act(() => {
-    store.dispatch(
-      updateDataMask(liveCountryMask.id, {
-        ...liveCountryMask,
-        ownState: { touched: true },
-      }),
-    );
+    updateDataMask(liveCountryMask.id, {
+      ...liveCountryMask,
+      ownState: { touched: true },
+    });
   });
   expect(savedFilterValue()).toEqual({
     [savedCountryMask.id]: savedCountryMask,
@@ -2087,7 +1930,7 @@ test('a version preview never saves its filters, even after it closes', async ()
     filterState: { value: ['US'] },
   };
   act(() => {
-    store.dispatch(updateDataMask(liveCountryMask.id, previewMask));
+    updateDataMask(liveCountryMask.id, previewMask);
   });
   // A change made inside the preview doesn't count as the viewer's choice.
   viewerChangesAFilter();
@@ -2099,7 +1942,7 @@ test('a version preview never saves its filters, even after it closes', async ()
     store.dispatch(closeVersionHistoryPanel());
   });
   act(() => {
-    store.dispatch(updateDataMask(liveCountryMask.id, previewMask));
+    updateDataMask(liveCountryMask.id, previewMask);
   });
   expect(savedFilterValue()).toEqual(savedBeforePreview);
 

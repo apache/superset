@@ -35,8 +35,7 @@ import { limitCheckMessage } from 'src/dashboard/components/nativeFilters/Filter
 import { TimeRangeDraftContext } from 'src/dashboard/components/nativeFilters/FilterBar/timeRangeDraft';
 import { PluginFilterTimeProps } from './types';
 import { FilterPluginStyle, StatusMessage } from '../common';
-import { useSelector } from 'react-redux';
-import { RootState } from 'src/dashboard/types';
+import { useDashboardInfoStore } from 'src/dashboard/stores';
 
 const TimeFilterStyles = styled(FilterPluginStyle)`
   display: flex;
@@ -104,8 +103,11 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
   );
   const DateFilterComponent = DateFilterControlExtension ?? DateFilterControl;
 
-  const customTimePresets = useSelector<RootState, string[] | undefined>(
-    state => state.dashboardInfo?.metadata?.custom_time_presets,
+  const customTimePresets = useDashboardInfoStore(
+    state =>
+      state.dashboardInfo?.metadata?.custom_time_presets as
+        | string[]
+        | undefined,
   );
 
   const limits = props.formData?.timeRangeLimits;

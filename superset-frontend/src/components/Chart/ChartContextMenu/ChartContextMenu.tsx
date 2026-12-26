@@ -28,7 +28,6 @@ import {
   useState,
 } from 'react';
 import ReactDOM from 'react-dom';
-import { useDispatch, useSelector } from 'react-redux';
 import { t } from '@apache-superset/core/translation';
 import {
   Behavior,
@@ -43,13 +42,17 @@ import {
   QueryFormData,
 } from '@superset-ui/core';
 import { useTheme } from '@apache-superset/core/theme';
-import { RootState } from 'src/dashboard/types';
+import {
+  useChartConfiguration,
+  useCrossFiltersEnabled,
+  useDashboardId,
+} from 'src/dashboard/stores';
 import { MenuItem } from '@superset-ui/core/components/Menu';
 import { usePermissions } from 'src/hooks/usePermissions';
 import { Dropdown } from '@superset-ui/core/components';
 import { updateDataMask } from 'src/dataMask/actions';
 import { releaseFilterKeyPublish } from 'src/dashboard/util/sharedFilterStateHold';
-import { selectHasCrossFilterTargets } from 'src/dashboard/util/crossFilters';
+import { hasCrossFilterTargets as chartHasCrossFilterTargets } from 'src/dashboard/util/crossFilters';
 import DrillByModal from 'src/components/Chart/DrillBy/DrillByModal';
 import { useDatasetDrillInfo } from 'src/hooks/apiResources/datasets';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
@@ -104,19 +107,16 @@ const ChartContextMenu = (
   }: ChartContextMenuProps,
   ref: RefObject<ChartContextMenuRef>,
 ) => {
-  const dispatch = useDispatch();
   const theme = useTheme();
   const { canDrillToDetail, canDrillBy, canDownload } = usePermissions();
 
-  const crossFiltersEnabled = useSelector<RootState, boolean>(
-    ({ dashboardInfo }) => dashboardInfo.crossFiltersEnabled,
+  const crossFiltersEnabled = useCrossFiltersEnabled();
+  const chartConfiguration = useChartConfiguration();
+  const hasCrossFilterTargets = useMemo(
+    () => chartHasCrossFilterTargets(chartConfiguration, id),
+    [chartConfiguration, id],
   );
-  const hasCrossFilterTargets = useSelector<RootState, boolean>(state =>
-    selectHasCrossFilterTargets(state, id),
-  );
-  const dashboardId = useSelector<RootState, number>(
-    ({ dashboardInfo }) => dashboardInfo.id,
-  );
+  const dashboardId = useDashboardId();
 
   const [modalFilters, setFilters] = useState<BinaryQueryObjectFilterClause[]>(
     [],
@@ -383,7 +383,7 @@ const ChartContextMenu = (
               setDataMask(filters.crossFilter.dataMask);
             } else {
               releaseFilterKeyPublish();
-              dispatch(updateDataMask(id, filters.crossFilter.dataMask));
+              updateDataMask(id, filters.crossFilter.dataMask);
             }
           }
         },

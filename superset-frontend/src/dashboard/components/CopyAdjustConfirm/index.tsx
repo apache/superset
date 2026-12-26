@@ -17,32 +17,26 @@
  * under the License.
  */
 import { useCallback } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
+import { useDispatch } from 'react-redux';
 import type { AppDispatch } from 'src/views/store';
 import { t } from '@apache-superset/core/translation';
 import { Modal } from '@superset-ui/core/components';
 import { TimeRangeAdjustmentList } from 'src/components/TimeRangeAdjustmentList';
+import { saveDashboardRequest } from 'src/dashboard/actions/dashboardState';
 import {
-  saveDashboardRequest,
   setCopyAdjustConfirm,
-} from 'src/dashboard/actions/dashboardState';
-import { DashboardState, RootState } from 'src/dashboard/types';
+  useCopyAdjustConfirmMetadata,
+} from 'src/dashboard/stores';
 import { SAVE_TYPE_NEWDASHBOARD_ADJUSTED } from 'src/dashboard/util/constants';
 
 const CopyAdjustConfirm = () => {
   const dispatch = useDispatch<AppDispatch>();
-  const copyAdjustConfirmMetadata = useSelector<
-    RootState,
-    DashboardState['copyAdjustConfirmMetadata']
-  >(({ dashboardState }) => dashboardState.copyAdjustConfirmMetadata);
+  const copyAdjustConfirmMetadata = useCopyAdjustConfirmMetadata();
 
-  const onHide = useCallback(
-    () => dispatch(setCopyAdjustConfirm(undefined)),
-    [dispatch],
-  );
+  const onHide = useCallback(() => setCopyAdjustConfirm(undefined), []);
   const onConfirm = useCallback(() => {
     if (copyAdjustConfirmMetadata) {
-      dispatch(setCopyAdjustConfirm(undefined));
+      setCopyAdjustConfirm(undefined);
       dispatch(
         saveDashboardRequest(
           copyAdjustConfirmMetadata.data,

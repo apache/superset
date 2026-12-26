@@ -38,6 +38,7 @@ import { removeChart } from 'src/components/Chart/chartAction';
 import { stateWithoutNativeFilters } from 'spec/fixtures/mockStore';
 import { testWithId } from 'src/utils/testUtils';
 import { Preset, getExtensionsRegistry } from '@superset-ui/core';
+import type { DataMaskStateWithId } from '@superset-ui/core';
 import {
   TimeFilterPlugin,
   SelectFilterPlugin,
@@ -51,6 +52,14 @@ import {
   fetchTimeRangeLimits,
 } from 'src/dashboard/actions/timeRangeLimits';
 import * as dataMaskActions from 'src/dataMask/actions';
+import { useDataMaskStore } from 'src/dataMask/useDataMaskStore';
+import {
+  useDashboardInfoStore,
+  useDashboardStateStore,
+  useNativeFiltersStore,
+  type FilterEntry,
+} from 'src/dashboard/stores';
+import type { DashboardInfo } from 'src/dashboard/types';
 import { FILTER_BAR_TEST_ID } from './utils';
 import FilterBar from '.';
 
@@ -297,7 +306,21 @@ async function until(assertion: () => void, steps = 60) {
   }
 }
 
+function seedStores(state: object) {
+  const { dataMask, nativeFilters, dashboardInfo, dashboardState } =
+    state as ReturnType<typeof createStateWithFilter>;
+  useDataMaskStore.setState({ dataMask: dataMask as DataMaskStateWithId });
+  useNativeFiltersStore.setState({
+    filters: nativeFilters.filters as unknown as Record<string, FilterEntry>,
+  });
+  useDashboardInfoStore.setState({
+    dashboardInfo: dashboardInfo as unknown as DashboardInfo,
+  });
+  useDashboardStateStore.setState({ activeTabs: dashboardState.activeTabs });
+}
+
 function renderLimitsBar(state: object) {
+  seedStores(state);
   const store = createStore(state, reducerIndex);
   render(
     <FilterBar
@@ -465,12 +488,11 @@ test.each([FilterBarOrientation.Vertical, FilterBarOrientation.Horizontal])(
     setupLimits();
     getExtensionsRegistry().set('filter.dateFilterControl', DraftPickerStub);
     try {
-      const store = createStore(
-        timeRangeState({
-          dashboardInfo: { filterBarOrientation: orientation },
-        }),
-        reducerIndex,
-      );
+      const state = timeRangeState({
+        dashboardInfo: { filterBarOrientation: orientation },
+      });
+      seedStores(state);
+      const store = createStore(state, reducerIndex);
       render(
         <FilterBar
           orientation={orientation}
@@ -504,7 +526,7 @@ test('limits on: Apply filters sends the picked value to Redux and the filter ke
   setupLimits();
   const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
   try {
-    const store = renderLimitsBar(timeRangeState());
+    renderLimitsBar(timeRangeState());
     await until(() =>
       expect(screen.getByText('Longer than 90 days')).toBeInTheDocument(),
     );
@@ -516,11 +538,12 @@ test('limits on: Apply filters sends the picked value to Redux and the filter ke
 
     await until(() =>
       expect(
-        store.getState().dataMask[TIME_FILTER_ID]?.filterState?.value,
+        useDataMaskStore.getState().dataMask[TIME_FILTER_ID]?.filterState
+          ?.value,
       ).toBe('Last week'),
     );
     expect(
-      store.getState().dataMask[TIME_FILTER_ID].filterState,
+      useDataMaskStore.getState().dataMask[TIME_FILTER_ID].filterState,
     ).not.toHaveProperty('limitInvalid');
     updateDataMaskSpy.mock.calls.forEach(([, dataMask]) => {
       expect(dataMask.filterState).not.toHaveProperty('limitInvalid');
@@ -550,7 +573,7 @@ test('limits on: an invalid value the bar applies on its own reaches Redux witho
     const state = timeRangeState();
     // The bar's auto-apply: a value with no extraFormData applied yet.
     state.dataMask[TIME_FILTER_ID].extraFormData = {};
-    const store = renderLimitsBar(state);
+    renderLimitsBar(state);
 
     await until(() =>
       expect(updateDataMaskSpy).toHaveBeenCalledWith(TIME_FILTER_ID, {
@@ -559,7 +582,7 @@ test('limits on: an invalid value the bar applies on its own reaches Redux witho
       }),
     );
     expect(
-      store.getState().dataMask[TIME_FILTER_ID].filterState,
+      useDataMaskStore.getState().dataMask[TIME_FILTER_ID].filterState,
     ).not.toHaveProperty('limitInvalid');
     await until(() =>
       expect(screen.getByText('Longer than 90 days')).toBeInTheDocument(),

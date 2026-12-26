@@ -29,6 +29,7 @@ import {
 import { isEmpty, omit } from 'lodash-es';
 import { Dispatch } from 'redux';
 import { triggerQuery } from 'src/components/Chart/chartAction';
+import { useDataMaskStore } from 'src/dataMask/useDataMaskStore';
 import {
   ChartRangeFailure,
   ChartRangeSource,
@@ -110,7 +111,6 @@ type LimitsExploreState = {
 
 export type LimitsRootState = {
   explore: LimitsExploreState;
-  dataMask?: Record<number, { ownState?: JsonObject }>;
 };
 
 /**
@@ -226,14 +226,14 @@ export function timeRangeCheckKey(
 
 /** `timeRangeCheckKey` from the store, as `ExploreViewContainer` reads it. */
 export function exploreCheckKey(state: LimitsRootState): string {
-  const { explore, dataMask } = state;
+  const { explore } = state;
   const controls = explore.controls ?? {};
   const sliceId = Number(
     controls.slice_id?.value ?? explore.slice?.slice_id ?? 0,
   );
   return timeRangeCheckKey(
     controls,
-    dataMask?.[sliceId]?.ownState,
+    useDataMaskStore.getState().dataMask[sliceId]?.ownState,
     exploreDashboardId(explore.form_data),
   );
 }

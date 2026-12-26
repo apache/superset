@@ -17,6 +17,7 @@
  * under the License.
  */
 import fetchMock from 'fetch-mock';
+import { dashboardLayoutWithTabs } from 'spec/fixtures/mockDashboardLayout';
 import {
   act,
   fireEvent,
@@ -53,6 +54,10 @@ import {
   rename,
   flush,
 } from './FiltersConfigForm.timeRangeLimits.testHelpers';
+import { useDashboardStateStore } from 'src/dashboard/stores';
+
+const requestedSection = () =>
+  useDashboardStateStore.getState().propertiesModalSection;
 
 const mockCustomizationProps: Record<string, unknown>[] = [];
 
@@ -313,14 +318,11 @@ test.each([
 test('with edit permission the limits Alert links to Dashboard properties: the modal closes and asks for the time range limits section', async () => {
   mockServer();
   const onCancel = jest.fn();
-  const { requestedSection } = renderModal(
-    [timeFilter('NATIVE_FILTER-T1', 'Last quarter')],
-    {
-      initialFilterId: 'NATIVE_FILTER-T1',
-      canEdit: true,
-      onCancel,
-    },
-  );
+  renderModal([timeFilter('NATIVE_FILTER-T1', 'Last quarter')], {
+    initialFilterId: 'NATIVE_FILTER-T1',
+    canEdit: true,
+    onCancel,
+  });
 
   await userEvent.click(await editInProperties());
 
@@ -331,14 +333,11 @@ test('with edit permission the limits Alert links to Dashboard properties: the m
 test('the link with unsaved filter edits asks first; "Keep editing" stays, "Yes, cancel" closes and opens the properties', async () => {
   mockServer();
   const onCancel = jest.fn();
-  const { requestedSection } = renderModal(
-    [timeFilter('NATIVE_FILTER-T1', 'Last quarter')],
-    {
-      initialFilterId: 'NATIVE_FILTER-T1',
-      canEdit: true,
-      onCancel,
-    },
-  );
+  renderModal([timeFilter('NATIVE_FILTER-T1', 'Last quarter')], {
+    initialFilterId: 'NATIVE_FILTER-T1',
+    canEdit: true,
+    onCancel,
+  });
   await editInProperties();
   await addFilterAndReturn();
 
@@ -361,14 +360,11 @@ test('the link with unsaved filter edits asks first; "Keep editing" stays, "Yes,
 test('a plain Cancel after "Keep editing" on the link does not open the properties', async () => {
   mockServer();
   const onCancel = jest.fn();
-  const { requestedSection } = renderModal(
-    [timeFilter('NATIVE_FILTER-T1', 'Last quarter')],
-    {
-      initialFilterId: 'NATIVE_FILTER-T1',
-      canEdit: true,
-      onCancel,
-    },
-  );
+  renderModal([timeFilter('NATIVE_FILTER-T1', 'Last quarter')], {
+    initialFilterId: 'NATIVE_FILTER-T1',
+    canEdit: true,
+    onCancel,
+  });
   await editInProperties();
   await addFilterAndReturn();
   await userEvent.click(await editInProperties());
@@ -606,8 +602,11 @@ test('a dataset limit applies to the default', async () => {
       ],
     }),
   });
+  // The chart in the tabbed layout sits under ROOT_ID, so it is in the
+  // filter's scope and its dataset's limit applies.
   renderModal([timeFilter('NATIVE_FILTER-T1', 'Last quarter')], {
     initialFilterId: 'NATIVE_FILTER-T1',
+    layout: dashboardLayoutWithTabs,
   });
   expect(
     await screen.findByText('Longer than this dashboard allows (4 weeks)', {

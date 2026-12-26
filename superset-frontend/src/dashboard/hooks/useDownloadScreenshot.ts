@@ -17,9 +17,15 @@
  * under the License.
  */
 import { useCallback, useEffect, useRef } from 'react';
-import { useSelector } from 'react-redux';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
 import { last } from 'lodash-es';
+import {
+  useActiveTabs,
+  useChartStates,
+  useDirectPathToChild,
+  useSlices,
+} from 'src/dashboard/stores';
+import { useDataMask } from 'src/dataMask/hooks';
 import rison from 'rison';
 import { parse as parseContentDisposition } from 'content-disposition';
 import { t } from '@apache-superset/core/translation';
@@ -29,7 +35,6 @@ import {
   LOG_ACTIONS_DASHBOARD_DOWNLOAD_AS_IMAGE,
   LOG_ACTIONS_DASHBOARD_DOWNLOAD_AS_PDF,
 } from 'src/logger/LogUtils';
-import { RootState } from 'src/dashboard/types';
 import { hasStatefulCharts } from 'src/dashboard/util/chartStateConverter';
 import { getDashboardUrlParams } from 'src/utils/urlUtils';
 import { DownloadScreenshotFormat } from '../components/menu/DownloadMenuItems/types';
@@ -71,22 +76,13 @@ export const useDownloadScreenshot = (
   dashboardId: number,
   logEvent?: Function,
 ) => {
-  const activeTabs = useSelector(
-    (state: RootState) => state.dashboardState.activeTabs || undefined,
-  );
-  const anchor = useSelector(
-    (state: RootState) =>
-      last(state.dashboardState.directPathToChild) || undefined,
-  );
-  const dataMask = useSelector(
-    (state: RootState) => state.dataMask || undefined,
-  );
-  const chartStates = useSelector(
-    (state: RootState) => state.dashboardState.chartStates,
-  );
-  const sliceEntities = useSelector(
-    (state: RootState) => state.sliceEntities?.slices,
-  );
+  const activeTabsRaw = useActiveTabs();
+  const activeTabs = activeTabsRaw || undefined;
+  const directPathToChild = useDirectPathToChild();
+  const anchor = last(directPathToChild) || undefined;
+  const dataMask = useDataMask();
+  const chartStates = useChartStates();
+  const sliceEntities = useSlices();
 
   const { addDangerToast, addSuccessToast, addInfoToast } = useToasts();
 

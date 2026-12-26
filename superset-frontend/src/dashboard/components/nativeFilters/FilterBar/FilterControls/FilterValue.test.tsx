@@ -25,7 +25,6 @@ import {
 } from 'spec/helpers/testing-library';
 import { getSelectExtraFormData } from 'src/filters/utils';
 import { Provider } from 'react-redux';
-import { createStore } from 'redux';
 import createMockStore from 'redux-mock-store';
 import thunk from 'redux-thunk';
 import {
@@ -36,8 +35,12 @@ import {
 } from '@superset-ui/core';
 import type { DataMask, Filter } from '@superset-ui/core';
 import { mergeExtraFormData, withNativeFilterProvenance } from '../../utils';
-import { onFiltersRefresh } from 'src/dashboard/actions/dashboardState';
-import dashboardStateReducer from 'src/dashboard/reducers/dashboardState';
+import {
+  useDashboardInfoStore,
+  useDashboardStateStore,
+  useNativeFiltersStore,
+} from 'src/dashboard/stores';
+import type { DashboardInfo } from 'src/dashboard/types';
 import FilterValue from './FilterValue';
 import { getNativeFilterLoadErrors } from 'src/dashboard/util/nativeFilterLoadErrors';
 import getFormDataWithExtraFilters from 'src/dashboard/util/charts/getFormDataWithExtraFilters';
@@ -159,6 +162,15 @@ function renderFilterValue(
   stateOverrides: Record<string, unknown> = {},
 ) {
   const state = { ...getDefaultStoreState(), ...stateOverrides };
+  // Native filters are read from the Zustand store; mirror the mock Redux state.
+  useNativeFiltersStore.setState({
+    filters:
+      (state.nativeFilters as { filters?: Record<string, unknown> })?.filters ??
+      {},
+  } as never);
+  useDashboardInfoStore.setState({
+    dashboardInfo: (state.dashboardInfo ?? {}) as DashboardInfo,
+  });
   const store = mockStore(state);
   const mergedProps = { ...defaultProps, ...propOverrides };
   return render(
@@ -242,29 +254,12 @@ test.each([true, false])(
       }),
       dataMask: { filterState: { value: ['paul'] } },
     };
-    const initialState = getDefaultStoreState();
-    const store = createStore(
-      (
-        state: typeof initialState = initialState,
-        action: { type: string },
-      ) => ({
-        ...state,
-        dashboardState: {
-          ...state.dashboardState,
-          ...dashboardStateReducer(state.dashboardState, action),
-        },
-      }),
-    );
+    useDashboardStateStore.setState({
+      isFiltersRefreshing: false,
+      isFiltersRefreshForced: false,
+    });
     const onFilterSelectionChange = jest.fn();
-    render(
-      <Provider store={store}>
-        <FilterValue
-          {...defaultProps}
-          filter={filter}
-          onFilterSelectionChange={onFilterSelectionChange}
-        />
-      </Provider>,
-    );
+    renderFilterValue({ filter, onFilterSelectionChange });
     expect(await screen.findByTestId('mock-super-chart')).toHaveAttribute(
       'data-queries',
       JSON.stringify(initialData),
@@ -274,7 +269,7 @@ test.each([true, false])(
     );
 
     act(() => {
-      store.dispatch(onFiltersRefresh(force));
+      useDashboardStateStore.getState().setIsFiltersRefreshing(true, force);
     });
 
     await waitFor(() => {

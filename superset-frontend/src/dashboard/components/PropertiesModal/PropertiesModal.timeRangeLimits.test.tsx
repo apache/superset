@@ -106,6 +106,8 @@ afterAll(() => {
 
 const LIMITS_URL = 'glob:*/api/v1/dashboard/26/time_range_limits/';
 const DASHBOARD_URL = 'glob:*/api/v1/dashboard/26';
+// The dashboard is read with a `q` column selection.
+const DASHBOARD_GET_URL = /\/api\/v1\/dashboard\/26(\?|$)/;
 const SAVE_CHECK_URL = 'glob:*/api/v1/dashboard/26/time_range_limits/charts/*';
 const NO_REFUSALS = {
   result: { charts: [], filters: [], unlimited: [], unchecked: [] },
@@ -242,7 +244,7 @@ function routes({
   fetchMock.removeRoutes();
   fetchMock.clearHistory();
   fetchMock.get('glob:*/api/v1/theme/*', { result: [] });
-  fetchMock.get(DASHBOARD_URL, {
+  fetchMock.get(DASHBOARD_GET_URL, {
     result: { ...LIMITS_DASHBOARD, json_metadata: JSON.stringify(metadata) },
   });
   fetchMock.get(LIMITS_URL, get, { name: 'limits-get' });
@@ -395,11 +397,15 @@ test('flag off keeps the requests and body unchanged', async () => {
   await userEvent.click(saveButton());
   await waitFor(() => expect(list.onSubmit).toHaveBeenCalled());
 
-  expect(requests()).toEqual([
-    'GET /api/v1/dashboard/26',
-    'GET /api/v1/theme/',
-    'PUT /api/v1/dashboard/26',
-  ]);
+  // The save invalidates the dashboard query, which reads it again.
+  await waitFor(() =>
+    expect(requests()).toEqual([
+      'GET /api/v1/dashboard/26',
+      'GET /api/v1/theme/',
+      'PUT /api/v1/dashboard/26',
+      'GET /api/v1/dashboard/26',
+    ]),
+  );
   expect(dashboardPuts()).toEqual([FLAG_OFF_BODY]);
 
   cleanupModal();

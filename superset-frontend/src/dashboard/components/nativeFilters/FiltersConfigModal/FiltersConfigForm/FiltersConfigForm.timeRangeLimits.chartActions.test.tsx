@@ -22,6 +22,7 @@ import chartQueries, { sliceId } from 'spec/fixtures/mockChartQueries';
 import { dashboardLayout } from 'spec/fixtures/mockDashboardLayout';
 import mockDatasource from 'spec/fixtures/mockDatasource';
 import reducerIndex from 'spec/helpers/reducerIndex';
+import seedDashboardStores from 'spec/helpers/seedDashboardStores';
 import { checkedTimeRanges } from 'spec/helpers/timeRangeCheck';
 import {
   act,
@@ -78,22 +79,22 @@ const settle = () => new Promise(done => setTimeout(done, 500));
 
 async function openModal() {
   mockServer();
-  const store = createStore(
-    {
-      datasources: { ...mockDatasource },
-      charts: chartQueries,
-      dashboardLayout,
-      dashboardInfo: {
-        id: 1,
-        metadata: {
-          native_filter_configuration: [
-            timeFilter('NATIVE_FILTER-T1', 'Last month'),
-            timeFilter('NATIVE_FILTER-T2', 'Last month'),
-          ],
-          chart_customization_config: [],
-        },
+  seedDashboardStores({
+    dashboardLayout,
+    dashboardState: { sliceIds: [sliceId] },
+    dashboardInfo: {
+      id: 1,
+      metadata: {
+        native_filter_configuration: [
+          timeFilter('NATIVE_FILTER-T1', 'Last month'),
+          timeFilter('NATIVE_FILTER-T2', 'Last month'),
+        ],
+        chart_customization_config: [],
       },
     },
+  });
+  const store = createStore(
+    { datasources: { ...mockDatasource }, charts: chartQueries },
     { ...reducerIndex, charts },
   );
   render(

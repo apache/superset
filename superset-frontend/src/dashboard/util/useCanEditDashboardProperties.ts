@@ -16,10 +16,10 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { shallowEqual, useSelector } from 'react-redux';
+import { useSelector } from 'react-redux';
 import { useIsMobile } from 'src/hooks/useIsMobile';
 import { selectIsDashboardVersionPreviewActive } from 'src/features/versionHistory/reducer';
-import type { RootState } from 'src/dashboard/types';
+import { useDashboardInfo } from 'src/dashboard/stores';
 import { URL_PARAMS } from 'src/constants';
 import { getUrlParam } from 'src/utils/urlUtils';
 import { useUiConfig } from 'src/components/UiConfigContext';
@@ -40,14 +40,10 @@ export function useCanEditDashboardProperties(): boolean {
   const isVersionPreviewActive = useSelector(
     selectIsDashboardVersionPreviewActive,
   );
-  const { canEdit, isManagedExternally, isEmbedded } = useSelector(
-    ({ dashboardInfo }: RootState) => ({
-      canEdit: !!dashboardInfo.dash_edit_perm,
-      isManagedExternally: !!dashboardInfo.is_managed_externally,
-      isEmbedded: !dashboardInfo.userId,
-    }),
-    shallowEqual,
-  );
+  const dashboardInfo = useDashboardInfo();
+  const canEdit = !!dashboardInfo.dash_edit_perm;
+  const isManagedExternally = !!dashboardInfo.is_managed_externally;
+  const isEmbedded = !dashboardInfo.userId;
   return (
     canEdit &&
     !isManagedExternally &&

@@ -18,15 +18,16 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ErrorInfo } from 'react';
-import {
-  connect,
-  shallowEqual,
-  useDispatch,
-  useSelector,
-  useStore,
-} from 'react-redux';
+import { connect } from 'react-redux';
 import cx from 'classnames';
 import { isEmpty, isEqual, isPlainObject } from 'lodash-es';
+import {
+  useDashboardInfo,
+  useFilterEntries,
+  useUndoLength,
+  useRedoLength,
+} from 'src/dashboard/stores';
+import { useDataMask } from 'src/dataMask/hooks';
 import type { DataMaskWithId, Filter, JsonObject } from '@superset-ui/core';
 import type { ResizeStartCallback, ResizeCallback } from 're-resizable';
 import { ErrorBoundary } from 'src/components';
@@ -37,7 +38,7 @@ import { SafeMarkdown } from '@superset-ui/core/components';
 import { EditorHost } from 'src/core/editors';
 import { URL_PARAMS } from 'src/constants';
 import { updateDataMask } from 'src/dataMask/actions';
-import { getInitialDataMask } from 'src/dataMask/reducer';
+import { getInitialDataMask } from 'src/dataMask/useDataMaskStore';
 import { getUrlParam } from 'src/utils/urlUtils';
 import { releaseFilterKeyPublish } from 'src/dashboard/util/sharedFilterStateHold';
 import { Logger, LOG_ACTIONS_RENDER_CHART } from 'src/logger/LogUtils';
@@ -55,7 +56,7 @@ import {
   requestCascadeReinit,
   withNativeFilterProvenance,
 } from 'src/dashboard/components/nativeFilters/utils';
-import type { LayoutItem, RootState } from 'src/dashboard/types';
+import type { LayoutItem } from 'src/dashboard/types';
 import type { DropResult } from 'src/dashboard/components/dnd/dragDroppableConfig';
 import { ROW_TYPE, COLUMN_TYPE } from 'src/dashboard/util/componentTypes';
 import {
@@ -90,13 +91,15 @@ export interface MarkdownOwnProps {
   deleteComponent: (id: string, parentId: string) => void;
   handleComponentDrop: (dropResult: DropResult) => void;
   updateComponents: (components: Record<string, LayoutItem>) => void;
+
+  // zundo undo/redo history lengths, injected by the wrapper
+  undoLength: number;
+  redoLength: number;
 }
 
 export interface MarkdownStateProps {
   logEvent: (eventName: string, eventData: JsonObject) => void;
   addDangerToast: (msg: string) => void;
-  undoLength: number;
-  redoLength: number;
   htmlSanitization?: boolean;
   htmlSchemaOverrides?: JsonObject;
 }
@@ -249,18 +252,7 @@ function Markdown({
   const [editor, setEditorState] = useState<EditorInstance | null>(null);
   const [editorMode, setEditorMode] = useState<'preview' | 'edit'>('preview');
   const [hasError, setHasError] = useState(false);
-  const dispatch = useDispatch();
-  const store = useStore<RootState>();
-  const { dashboardId, dashboardSlug } = useSelector<
-    { dashboardInfo: { id?: number; slug?: string | null } },
-    { dashboardId?: number; dashboardSlug?: string | null }
-  >(
-    ({ dashboardInfo }) => ({
-      dashboardId: dashboardInfo?.id,
-      dashboardSlug: dashboardInfo?.slug,
-    }),
-    shallowEqual,
-  );
+  const { id: dashboardId, slug: dashboardSlug } = useDashboardInfo();
 
   const renderStartTimeRef = useRef(Logger.getTimestamp());
   const prevUndoLengthRef = useRef(undoLength);
@@ -457,6 +449,8 @@ function Markdown({
     [hasError, markdownSource, htmlSanitization, htmlSchemaOverrides],
   );
 
+  const filterEntries = useFilterEntries();
+  const appliedDataMask = useDataMask();
   // Links to this dashboard that carry native_filters update the filters in
   // place instead of reloading the page, so other filters keep their values.
   const handleLinkClick = useCallback(
@@ -496,16 +490,12 @@ function Markdown({
       ) {
         return;
       }
-      const { nativeFilters, dataMask: appliedDataMask } = store.getState();
       // Like page-load hydration, ignore ids this dashboard does not
       // configure, such as an old link to a deleted filter, and entries that
       // are not masks.
       const linked = Object.entries(filters).flatMap(([filterId, mask]) => {
         if (
-          !Object.prototype.hasOwnProperty.call(
-            nativeFilters.filters,
-            filterId,
-          ) ||
+          !Object.prototype.hasOwnProperty.call(filterEntries, filterId) ||
           !isPlainObject(mask)
         ) {
           return [];
@@ -556,37 +546,33 @@ function Markdown({
       linkedMasks.forEach(([filterId, dataMask]) => {
         const applied = appliedDataMask[filterId]?.extraFormData;
         if (isEqual(applied ?? {}, dataMask.extraFormData)) return;
-        resolveTransitiveChildIds(filterId, nativeFilters.filters).forEach(
-          childId => {
-            if (
-              appliedDataMask[childId] &&
-              !isCascadeExempt(nativeFilters.filters[childId])
-            ) {
-              clearedIds.add(childId);
-            }
-          },
-        );
+        resolveTransitiveChildIds(filterId, filterEntries).forEach(childId => {
+          if (
+            appliedDataMask[childId] &&
+            !isCascadeExempt(filterEntries[childId])
+          ) {
+            clearedIds.add(childId);
+          }
+        });
       });
       clearedIds.forEach(childId => {
-        const child = nativeFilters.filters[childId] as Filter;
-        dispatch(
-          updateDataMask(childId, {
-            extraFormData: withNativeFilterProvenance(
-              { extraFormData: {} },
-              child.filterType ?? '',
-              child.targets?.[0],
-            ).extraFormData,
-            filterState: {
-              ...appliedDataMask[childId].filterState,
-              // extractLabel prefers a label over the value.
-              label: undefined,
-              ...getCascadeStagedState(child),
-            },
-          }),
-        );
+        const child = filterEntries[childId] as Filter;
+        updateDataMask(childId, {
+          extraFormData: withNativeFilterProvenance(
+            { extraFormData: {} },
+            child.filterType ?? '',
+            child.targets?.[0],
+          ).extraFormData,
+          filterState: {
+            ...appliedDataMask[childId].filterState,
+            // extractLabel prefers a label over the value.
+            label: undefined,
+            ...getCascadeStagedState(child),
+          },
+        });
       });
       linkedMasks.forEach(([filterId, dataMask]) =>
-        dispatch(updateDataMask(filterId, dataMask)),
+        updateDataMask(filterId, dataMask),
       );
       // FilterBar re-initializes the cleared dependents the link does not set.
       const linkedIds = new Set(linkedMasks.map(([filterId]) => filterId));
@@ -594,7 +580,7 @@ function Markdown({
         [...clearedIds].filter(childId => !linkedIds.has(childId)),
       );
     },
-    [dashboardId, dashboardSlug, dispatch, editMode, store],
+    [appliedDataMask, dashboardId, dashboardSlug, editMode, filterEntries],
   );
 
   // inherit the size of parent columns
@@ -687,10 +673,6 @@ function Markdown({
 }
 
 interface ReduxState {
-  dashboardLayout: {
-    past: unknown[];
-    future: unknown[];
-  };
   common: {
     conf: {
       HTML_SANITIZATION?: boolean;
@@ -703,10 +685,28 @@ function mapStateToProps(
   state: ReduxState,
 ): Omit<MarkdownStateProps, 'logEvent' | 'addDangerToast'> {
   return {
-    undoLength: state.dashboardLayout.past.length,
-    redoLength: state.dashboardLayout.future.length,
     htmlSanitization: state.common.conf.HTML_SANITIZATION,
     htmlSchemaOverrides: state.common.conf.HTML_SANITIZATION_SCHEMA_EXTENSIONS,
   };
 }
-export default connect(mapStateToProps)(Markdown);
+
+const ConnectedMarkdown = connect(mapStateToProps)(Markdown);
+
+type MarkdownWithHistoryProps = Omit<
+  MarkdownProps,
+  'undoLength' | 'redoLength' | 'htmlSanitization' | 'htmlSchemaOverrides'
+>;
+
+const MarkdownWithHistory = (props: MarkdownWithHistoryProps) => {
+  const undoLength = useUndoLength();
+  const redoLength = useRedoLength();
+  return (
+    <ConnectedMarkdown
+      {...props}
+      undoLength={undoLength}
+      redoLength={redoLength}
+    />
+  );
+};
+
+export default MarkdownWithHistory;

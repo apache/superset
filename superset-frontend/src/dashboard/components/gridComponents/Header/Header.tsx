@@ -16,12 +16,15 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useState, useCallback, memo } from 'react';
-import { useSelector } from 'react-redux';
+import { useState, useCallback, useRef, memo } from 'react';
 import cx from 'classnames';
 import { css, styled } from '@apache-superset/core/theme';
 import PopoverDropdown from '@superset-ui/core/components/PopoverDropdown';
 import { EditableTitle } from '@superset-ui/core/components';
+import {
+  flagTitleUnsavedChanges,
+  resetTitleDirtyFlag,
+} from 'src/dashboard/util/flagTitleUnsavedChanges';
 import { Draggable } from 'src/dashboard/components/dnd/DragDroppable';
 import DragHandle from 'src/dashboard/components/dnd/DragHandle';
 import AnchorLink from 'src/dashboard/components/AnchorLink';
@@ -39,7 +42,7 @@ import {
   BACKGROUND_WHITE,
 } from 'src/dashboard/util/constants';
 import * as componentTypes from 'src/dashboard/util/componentTypes';
-import type { RootState } from 'src/dashboard/types';
+import { useCanShareDashboard } from 'src/dashboard/stores';
 
 export type ComponentType =
   (typeof componentTypes)[keyof typeof componentTypes];
@@ -171,9 +174,7 @@ function Header({
   updateComponents,
 }: HeaderProps) {
   const [isFocused, setIsFocused] = useState(false);
-  const canShare = useSelector(
-    (state: RootState) => !!state.dashboardInfo?.dash_share_perm,
-  );
+  const canShare = useCanShareDashboard();
 
   const handleChangeFocus = useCallback((nextFocus: boolean): void => {
     setIsFocused(nextFocus);
@@ -210,6 +211,20 @@ function Header({
     (nextValue: string) => handleUpdateMeta('text', nextValue),
     [handleUpdateMeta],
   );
+
+  // Flag unsaved changes on keystroke so Save enables while typing the title,
+  // and clear the flag when editing ends.
+  const titleDirtyRef = useRef<boolean | undefined>(undefined);
+  const handleTitleChange = useCallback(
+    (value: string) =>
+      flagTitleUnsavedChanges(component.meta.text ?? '', value, titleDirtyRef),
+    [component.meta.text],
+  );
+  const handleTitleEditingChange = useCallback((isEditing: boolean) => {
+    if (!isEditing) {
+      resetTitleDirtyFlag(titleDirtyRef);
+    }
+  }, []);
 
   const handleDeleteComponent = useCallback((): void => {
     deleteComponent(id, parentId);
@@ -280,6 +295,8 @@ function Header({
                 title={component.meta.text}
                 canEdit={editMode}
                 onSaveTitle={handleChangeText}
+                onChange={handleTitleChange}
+                onEditingChange={handleTitleEditingChange}
                 showTooltip={false}
               />
               {!editMode && !embeddedMode && (

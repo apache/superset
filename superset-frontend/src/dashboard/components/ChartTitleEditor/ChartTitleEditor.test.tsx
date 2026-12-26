@@ -19,6 +19,7 @@
 import { ComponentProps } from 'react';
 import { NativeFilterType } from '@superset-ui/core';
 import mockState from 'spec/fixtures/mockState';
+import seedDashboardStores from 'spec/helpers/seedDashboardStores';
 import { createSelectNativeFilter } from 'spec/fixtures/mockNativeFilters';
 import {
   render,
@@ -88,6 +89,7 @@ function renderEditor(
   const onHide = jest.fn();
   const onUndo = jest.fn();
   const onRedo = jest.fn();
+  seedDashboardStores(initialState);
   render(
     <>
       <UndoRedoKeyListeners onUndo={onUndo} onRedo={onRedo} />

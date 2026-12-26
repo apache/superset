@@ -33,22 +33,24 @@ import {
   LEGACY_GROUPBY_PREFIX,
   isNativeFilter,
 } from '../FiltersConfigModal/utils';
+import {
+  usePreselectNativeFilters,
+  useLocalizedNativeFilterNames,
+} from 'src/dashboard/stores';
+import { useDataMask } from 'src/dataMask/hooks';
 import { useFilterConfiguration } from '../state';
 import { isRequiredFirst } from './utils';
 
 export const useFilters = () => {
-  const preselectedNativeFilters = useSelector<any, Filters>(
-    state => state.dashboardState?.preselectNativeFilters,
-  );
+  const preselectedNativeFilters = usePreselectNativeFilters() as
+    | Filters
+    | undefined;
   // Display-only localized filter names (SIP-161), keyed by filter id, from the
   // dashboard API. Overlaid onto each filter's `localizedName` here -- the seam
   // the filter bar and filter cards actually render from -- so labels can
   // prefer it. The canonical `name` in json_metadata is untouched and stays
   // what edits, saves and cross-filter identity keys operate on.
-  const localizedNativeFilterNames = useSelector<
-    RootState,
-    Record<string, string> | null | undefined
-  >(state => state.dashboardInfo?.localized_native_filter_names);
+  const localizedNativeFilterNames = useLocalizedNativeFilterNames();
   const filterConfiguration = useFilterConfiguration();
 
   return useMemo(
@@ -69,9 +71,7 @@ export const useFilters = () => {
 };
 
 export const useNativeFiltersDataMask = () => {
-  const dataMask = useSelector<RootState, DataMaskStateWithId>(
-    state => state.dataMask,
-  );
+  const dataMask = useDataMask();
 
   const filteredMask = useMemo(
     () =>
@@ -88,9 +88,7 @@ export const useNativeFiltersDataMask = () => {
 };
 
 export const useAllAppliedDataMask = () => {
-  const dataMask = useSelector<RootState, DataMaskStateWithId>(
-    state => state.dataMask,
-  );
+  const dataMask = useDataMask();
 
   const allAppliedMask = useMemo(
     () =>

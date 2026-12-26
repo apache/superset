@@ -20,6 +20,9 @@ import { act, render, screen, fireEvent } from 'spec/helpers/testing-library';
 import rison from 'rison';
 import { getMockStore } from 'spec/fixtures/mockStore';
 import { dashboardLayout as mockLayout } from 'spec/fixtures/mockDashboardLayout';
+import seedDashboardStores from 'spec/helpers/seedDashboardStores';
+import { updateDataMask } from 'src/dataMask/actions';
+import { useDataMaskStore } from 'src/dataMask/useDataMaskStore';
 import { subscribeCascadeReinit } from 'src/dashboard/components/nativeFilters/utils';
 import { subscribeViewerFilterChange } from 'src/dashboard/util/sharedFilterStateHold';
 import MarkdownConnected from './Markdown';
@@ -79,11 +82,22 @@ const maskC = {
 };
 const sameDashboardHref = linkTo({ 'NATIVE_FILTER-A': maskA });
 
+// Records data mask writes made after a link is set up.
+const onDataMaskChange = jest.fn();
+let unsubscribeDataMask = () => {};
+
+afterEach(() => {
+  unsubscribeDataMask();
+  onDataMaskChange.mockClear();
+});
+
+const getDataMask = () => useDataMaskStore.getState().dataMask;
+
 const setupLink = async (
   href: string,
   overrideProps: { editMode?: boolean } = {},
 ) => {
-  const store = getMockStore({
+  seedDashboardStores({
     dashboardInfo: { id: 7, slug: 'sales' },
     nativeFilters: {
       filters: {
@@ -127,7 +141,7 @@ const setupLink = async (
       },
     },
   });
-  const dispatchSpy = jest.spyOn(store, 'dispatch');
+  unsubscribeDataMask = useDataMaskStore.subscribe(onDataMaskChange);
   const component = {
     ...mockLayout.present.MARKDOWN_ID,
     meta: { ...mockLayout.present.MARKDOWN_ID.meta, code: `[go](${href})` },
@@ -140,24 +154,19 @@ const setupLink = async (
         component={component}
         {...overrideProps}
       />,
-      { useDnd: true, store },
+      { useDnd: true, store: getMockStore() },
     );
     await new Promise(resolve => setTimeout(resolve, 0));
   });
-  return { store, dispatchSpy, link: await screen.findByText('go') };
+  return { link: await screen.findByText('go') };
 };
 
 test('updates only the linked filters in place', async () => {
-  const { store, dispatchSpy, link } = await setupLink(sameDashboardHref);
+  const { link } = await setupLink(sameDashboardHref);
   const notPrevented = fireEvent.click(link);
   expect(notPrevented).toBe(false);
-  expect(dispatchSpy).toHaveBeenCalledWith(
-    expect.objectContaining({
-      type: 'UPDATE_DATA_MASK',
-      filterId: 'NATIVE_FILTER-A',
-    }),
-  );
-  const { dataMask } = store.getState();
+  expect(onDataMaskChange).toHaveBeenCalled();
+  const dataMask = getDataMask();
   expect(dataMask['NATIVE_FILTER-A'].filterState).toEqual({
     value: ['new'],
   });
@@ -167,18 +176,18 @@ test('updates only the linked filters in place', async () => {
 });
 
 test('clears the dependents of a changed parent filter', async () => {
-  const { store, link } = await setupLink(sameDashboardHref);
+  const { link } = await setupLink(sameDashboardHref);
   fireEvent.click(link);
-  const child = store.getState().dataMask['NATIVE_FILTER-C'];
-  expect(child.filterState.value).toBeNull();
-  expect(child.filterState.label).toBeUndefined();
+  const child = getDataMask()['NATIVE_FILTER-C'];
+  expect(child.filterState?.value).toBeNull();
+  expect(child.filterState?.label).toBeUndefined();
   expect(child.extraFormData).toEqual({});
 });
 
 test('leaves a dependent time filter alone', async () => {
-  const { store, link } = await setupLink(sameDashboardHref);
+  const { link } = await setupLink(sameDashboardHref);
   fireEvent.click(link);
-  expect(store.getState().dataMask['NATIVE_FILTER-T']).toEqual({
+  expect(getDataMask()['NATIVE_FILTER-T']).toEqual({
     id: 'NATIVE_FILTER-T',
     filterState: { value: 'Last week' },
     extraFormData: { time_range: 'Last week' },
@@ -186,10 +195,10 @@ test('leaves a dependent time filter alone', async () => {
 });
 
 test('stages a defaultToFirstItem dependent as uninitialized', async () => {
-  const { store, link } = await setupLink(sameDashboardHref);
+  const { link } = await setupLink(sameDashboardHref);
   fireEvent.click(link);
-  const child = store.getState().dataMask['NATIVE_FILTER-F'];
-  expect(child.filterState.value).toBeUndefined();
+  const child = getDataMask()['NATIVE_FILTER-F'];
+  expect(child.filterState?.value).toBeUndefined();
   expect(child.extraFormData).toEqual({});
 });
 
@@ -209,34 +218,30 @@ test('asks the filter bar to re-initialize the cleared dependents the link does 
 });
 
 test('applies a dependent filter value that the link sets', async () => {
-  const { store, link } = await setupLink(
+  const { link } = await setupLink(
     linkTo({
       'NATIVE_FILTER-A': maskA,
       'NATIVE_FILTER-C': maskC,
     }),
   );
   fireEvent.click(link);
-  const child = store.getState().dataMask['NATIVE_FILTER-C'];
+  const child = getDataMask()['NATIVE_FILTER-C'];
   expect(child.filterState).toEqual(maskC.filterState);
   expect(child.extraFormData).toEqual(maskC.extraFormData);
 });
 
 test('keeps dependents when the parent value is unchanged', async () => {
-  const { store, link } = await setupLink(sameDashboardHref);
+  const { link } = await setupLink(sameDashboardHref);
   fireEvent.click(link);
-  store.dispatch({
-    type: 'UPDATE_DATA_MASK',
-    filterId: 'NATIVE_FILTER-C',
-    dataMask: { filterState: { value: ['picked'] } },
-  });
+  updateDataMask('NATIVE_FILTER-C', { filterState: { value: ['picked'] } });
   fireEvent.click(link);
-  expect(
-    store.getState().dataMask['NATIVE_FILTER-C'].filterState.value,
-  ).toEqual(['picked']);
+  expect(getDataMask()['NATIVE_FILTER-C'].filterState?.value).toEqual([
+    'picked',
+  ]);
 });
 
 test('ignores filter ids that this dashboard does not configure', async () => {
-  const { store, link } = await setupLink(
+  const { link } = await setupLink(
     linkTo({
       'NATIVE_FILTER-A': maskA,
       'NATIVE_FILTER-GONE': {
@@ -246,13 +251,13 @@ test('ignores filter ids that this dashboard does not configure', async () => {
     }),
   );
   expect(fireEvent.click(link)).toBe(false);
-  const { dataMask } = store.getState();
+  const dataMask = getDataMask();
   expect(dataMask['NATIVE_FILTER-GONE']).toBeUndefined();
   expect(dataMask['NATIVE_FILTER-A'].filterState).toEqual({ value: ['new'] });
 });
 
 test('skips malformed entries and still applies the valid ones', async () => {
-  const { store, link } = await setupLink(
+  const { link } = await setupLink(
     linkTo({
       'NATIVE_FILTER-B': null,
       'NATIVE_FILTER-C': 'not a mask',
@@ -261,7 +266,7 @@ test('skips malformed entries and still applies the valid ones', async () => {
     }),
   );
   expect(fireEvent.click(link)).toBe(false);
-  const { dataMask } = store.getState();
+  const dataMask = getDataMask();
   expect(dataMask['NATIVE_FILTER-A'].filterState).toEqual({ value: ['new'] });
   expect(dataMask['NATIVE_FILTER-B'].filterState).toEqual({ value: ['keep'] });
   expect(dataMask['NATIVE_FILTER-T'].filterState).toEqual({
@@ -270,7 +275,7 @@ test('skips malformed entries and still applies the valid ones', async () => {
 });
 
 test('reads a legacy currentState link as filterState', async () => {
-  const { store, link } = await setupLink(
+  const { link } = await setupLink(
     linkTo({
       'NATIVE_FILTER-B': {
         id: 'NATIVE_FILTER-B',
@@ -280,13 +285,13 @@ test('reads a legacy currentState link as filterState', async () => {
     }),
   );
   fireEvent.click(link);
-  const mask = store.getState().dataMask['NATIVE_FILTER-B'];
+  const mask = getDataMask()['NATIVE_FILTER-B'];
   expect(mask.filterState).toEqual({ value: ['legacy'] });
   expect(mask).not.toHaveProperty('currentState');
 });
 
 test('replaces the applied mask with a full linked mask', async () => {
-  const { store, link } = await setupLink(
+  const { link } = await setupLink(
     linkTo({
       'NATIVE_FILTER-F': {
         filterState: { value: ['other'] },
@@ -294,13 +299,9 @@ test('replaces the applied mask with a full linked mask', async () => {
       },
     }),
   );
-  store.dispatch({
-    type: 'UPDATE_DATA_MASK',
-    filterId: 'NATIVE_FILTER-F',
-    dataMask: { ownState: { stale: true } },
-  });
+  updateDataMask('NATIVE_FILTER-F', { ownState: { stale: true } });
   expect(fireEvent.click(link)).toBe(false);
-  expect(store.getState().dataMask['NATIVE_FILTER-F']).toEqual({
+  expect(getDataMask()['NATIVE_FILTER-F']).toEqual({
     id: 'NATIVE_FILTER-F',
     filterState: { value: ['other'] },
     extraFormData: { filters: [{ col: 'f', op: 'IN', val: ['other'] }] },
@@ -320,7 +321,7 @@ test.each([
     { filterState: { value: ['other'] }, extraFormData: {} },
   ],
 ])('leaves a link carrying %s to page load', async (_name, mask) => {
-  const { dispatchSpy, link } = await setupLink(
+  const { link } = await setupLink(
     linkTo({ 'NATIVE_FILTER-A': maskA, 'NATIVE_FILTER-F': mask }),
   );
   // Record whether the handler prevented the click, then stop jsdom from
@@ -336,9 +337,7 @@ test.each([
   );
   fireEvent.click(link);
   expect(prevented).toBe(false);
-  expect(dispatchSpy).not.toHaveBeenCalledWith(
-    expect.objectContaining({ type: 'UPDATE_DATA_MASK' }),
-  );
+  expect(onDataMaskChange).not.toHaveBeenCalled();
 });
 
 test.each([
@@ -351,7 +350,7 @@ test.each([
     }),
   ],
 ])('leaves a link with %s to page load', async (_name, href) => {
-  const { dispatchSpy, link } = await setupLink(href);
+  const { link } = await setupLink(href);
   let prevented: boolean | undefined;
   window.addEventListener(
     'click',
@@ -363,9 +362,7 @@ test.each([
   );
   fireEvent.click(link);
   expect(prevented).toBe(false);
-  expect(dispatchSpy).not.toHaveBeenCalledWith(
-    expect.objectContaining({ type: 'UPDATE_DATA_MASK' }),
-  );
+  expect(onDataMaskChange).not.toHaveBeenCalled();
 });
 
 test('releases the shared filter key when it applies a link', async () => {
@@ -386,11 +383,9 @@ test.each([
   const previousUrl = window.location.href;
   window.history.pushState({}, '', sameDashboardHref);
   try {
-    const { dispatchSpy, link } = await setupLink(href);
+    const { link } = await setupLink(href);
     expect(fireEvent.click(link)).toBe(true);
-    expect(dispatchSpy).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'UPDATE_DATA_MASK' }),
-    );
+    expect(onDataMaskChange).not.toHaveBeenCalled();
   } finally {
     window.history.pushState({}, '', previousUrl);
   }
@@ -406,12 +401,10 @@ test.each([
   ['an external site', `https://example.com${sameDashboardHref}`],
   ['no native_filters', '/superset/dashboard/sales/'],
 ])('keeps the default behavior for %s', async (_name, href) => {
-  const { dispatchSpy, link } = await setupLink(href);
+  const { link } = await setupLink(href);
   link.addEventListener('click', e => e.preventDefault(), { once: true });
   fireEvent.click(link);
-  expect(dispatchSpy).not.toHaveBeenCalledWith(
-    expect.objectContaining({ type: 'UPDATE_DATA_MASK' }),
-  );
+  expect(onDataMaskChange).not.toHaveBeenCalled();
 });
 
 test.each([
@@ -420,24 +413,20 @@ test.each([
   ['shift', { shiftKey: true }],
   ['middle button', { button: 1 }],
 ])('keeps the default behavior for %s click', async (_name, init) => {
-  const { dispatchSpy, link } = await setupLink(sameDashboardHref);
+  const { link } = await setupLink(sameDashboardHref);
   link.addEventListener('click', e => e.preventDefault(), { once: true });
   fireEvent.click(link, init);
-  expect(dispatchSpy).not.toHaveBeenCalledWith(
-    expect.objectContaining({ type: 'UPDATE_DATA_MASK' }),
-  );
+  expect(onDataMaskChange).not.toHaveBeenCalled();
 });
 
 test.each(['_blank', '_top', '_parent', 'reports'])(
   'keeps the default behavior for target=%s links',
   async target => {
-    const { dispatchSpy, link } = await setupLink(sameDashboardHref);
+    const { link } = await setupLink(sameDashboardHref);
     (link as HTMLAnchorElement).target = target;
     link.addEventListener('click', e => e.preventDefault(), { once: true });
     fireEvent.click(link);
-    expect(dispatchSpy).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'UPDATE_DATA_MASK' }),
-    );
+    expect(onDataMaskChange).not.toHaveBeenCalled();
   },
 );
 
@@ -448,12 +437,10 @@ test('updates filters in place for target=_self links', async () => {
 });
 
 test('keeps the default behavior in edit mode', async () => {
-  const { dispatchSpy, link } = await setupLink(sameDashboardHref, {
+  const { link } = await setupLink(sameDashboardHref, {
     editMode: true,
   });
   link.addEventListener('click', e => e.preventDefault(), { once: true });
   fireEvent.click(link);
-  expect(dispatchSpy).not.toHaveBeenCalledWith(
-    expect.objectContaining({ type: 'UPDATE_DATA_MASK' }),
-  );
+  expect(onDataMaskChange).not.toHaveBeenCalled();
 });

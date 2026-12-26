@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-24 01:41-0300\n"
 "PO-Revision-Date: 2025-06-26 15:34+0200\n"
 "Last-Translator: \n"
 "Language: fr\n"
@@ -1709,6 +1709,11 @@ msgid ""
 msgstr ""
 "Un multiplicateur appliqué au rayon des points. Utilisez-le pour "
 "redimensionner uniformément tous les points."
+
+msgid ""
+"A new canvas is created with the same charts, filters and layout. This "
+"dashboard is not changed."
+msgstr ""
 
 msgid "A new chart and dashboard will be created."
 msgstr "Un nouveau graphique et tableau de bord vont être créés."
@@ -4031,6 +4036,12 @@ msgstr ""
 msgid "Bar orientation"
 msgstr "Orientation des barres"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "Base"
 
@@ -4667,6 +4678,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -6306,6 +6320,9 @@ msgstr "Continuer"
 msgid "Continuous"
 msgstr "En continu"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "Contours"
 
@@ -6709,6 +6726,12 @@ msgstr ""
 
 msgid "Create and explore dataset"
 msgstr "Créer et explorer un jeu de données"
+
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
 
 msgid "Create chart"
 msgstr "Créer un graphique"
@@ -7609,9 +7632,6 @@ msgstr "Source de données"
 
 msgid "Date Time Format"
 msgstr "Format de la date et de l'heure"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -10047,6 +10067,12 @@ msgstr ""
 "L'extension '%(extension_id)s' a dépassé son quota de stockage persistant"
 " de %(quota)d octets."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "Extensions"
 
@@ -10230,6 +10256,9 @@ msgstr "Échec du chargement des données du graphique."
 #, python-format
 msgid "Failed to load columns for %s %s"
 msgstr "Échec lors du chargement des colonnes pour %s %s"
+
+msgid "Failed to load dashboard properties"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -10786,8 +10815,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Taille de police pour la plus petite valeur de la liste"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -13266,6 +13295,9 @@ msgstr ""
 "Marque les graphiques créés via le contrat géographique MCP afin "
 "qu'Explore conserve leurs contrôles de validation."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -15152,6 +15184,9 @@ msgstr "Ouvrir comme nouveau graphique"
 msgid "Open as new dashboard"
 msgstr "Ouvrir comme nouveau tableau de bord"
 
+msgid "Open canvas"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 msgid "Open chart in new tab"
 msgstr "Ouvrir le graphique dans un nouvel onglet"
@@ -15636,6 +15671,9 @@ msgid ""
 msgstr ""
 "Les partitions dont les proportions de hauteur par rapport à la hauteur "
 "du parent sont inférieures à cette valeur sont élaguées"
+
+msgid "Parts scanned"
+msgstr ""
 
 msgid "Password"
 msgstr "Mot de passe"
@@ -17637,6 +17675,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "lignes par page, 0 signifie aucune pagination"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -19899,11 +19940,6 @@ msgstr ""
 "Désolé, une erreur s'est produite lors de la récupération des "
 "informations de cette base de données : %s"
 
-msgid "Sorry there was an error fetching saved charts: "
-msgstr ""
-"Désolé, une erreur s'est produite lors de la récupération des graphiques "
-"sauvegardés: "
-
 msgid "Sorry, An error occurred"
 msgstr "Désolé, une erreur s'est produite"
 
@@ -21145,6 +21181,17 @@ msgid ""
 msgstr ""
 
 msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+msgid "The canvas could not be created."
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid ""
+"The canvas is ready. These parts of the dashboard have no canvas "
+"equivalent and were left out:"
 msgstr ""
 
 msgid ""
@@ -27767,6 +27814,9 @@ msgstr ""
 "graphique n'a pas été mis à jour automatiquement. Exécutez la requête en "
 "cliquant sur le bouton « Mettre à jour le graphique » ou"
 
+msgid "You will lose all changes since your last save. This cannot be undone."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, python-format
@@ -27794,6 +27844,12 @@ msgstr ""
 "Vous avez modifié les jeux de données. Tous les contrôles contenant des "
 "données (colonnes, mesures) qui correspondent à ce nouveau jeu de données"
 " ont été conservés."
+
+msgid ""
+"Your Snowflake trial has expired and your warehouses are suspended. The "
+"Snowflake account owner needs to add billing information in the Snowflake"
+" web UI to re-enable access."
+msgstr ""
 
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr "Votre compte est activé. Vous pouvez vous connecter avec vos identifiants."

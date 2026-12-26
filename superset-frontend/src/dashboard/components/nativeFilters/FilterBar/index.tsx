@@ -29,6 +29,7 @@ import {
 } from 'react';
 
 import { useSelector } from 'react-redux';
+import { useAppDispatch } from 'src/views/store';
 import {
   DataMaskStateWithId,
   DataMaskWithId,
@@ -48,21 +49,20 @@ import { Constants } from '@superset-ui/core/components';
 import { useHistory } from 'react-router-dom';
 import { updateDataMask, removeDataMask } from 'src/dataMask/actions';
 import {
-  saveChartCustomization,
-  clearAllPendingChartCustomizations,
-  clearAllChartCustomizationsFromMetadata,
-} from 'src/dashboard/actions/chartCustomizationActions';
+  useSaveChartCustomization,
+  createFilterKey,
+  updateFilterKey,
+} from 'src/dashboard/queries';
 
 import { useImmer } from 'use-immer';
 import { produce } from 'immer';
 import { isEmpty, isEqual, debounce } from 'lodash-es';
-import { getInitialDataMask } from 'src/dataMask/reducer';
+import { getInitialDataMask } from 'src/dataMask/useDataMaskStore';
 import { URL_PARAMS } from 'src/constants';
 import { setReadableSearchParam } from 'src/dashboard/util/tabUrlNames';
 import { applicationRoot } from 'src/utils/getBootstrapData';
 import { getUrlParam } from 'src/utils/urlUtils';
 import { useTabId } from 'src/hooks/useTabId';
-import { useAppDispatch, useAppSelector } from 'src/views/store';
 import { logEvent } from 'src/logger/actions';
 import {
   LOG_ACTIONS_CHANGE_DASHBOARD_FILTER,
@@ -71,6 +71,14 @@ import {
 } from 'src/logger/LogUtils';
 import { isAutoSelectSingleValueEnabled } from 'src/filters/components/Select/autoSelect';
 import { FilterBarOrientation, RootState } from 'src/dashboard/types';
+import {
+  useDashboardId,
+  useCanEditDashboard,
+  useDashboardInfo,
+  usePendingChartCustomizations,
+  clearAllPendingChartCustomizations,
+  clearAllChartCustomizations,
+} from 'src/dashboard/stores';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
 import {
   isFilterKeyPublishHeld,
@@ -115,7 +123,6 @@ import {
   useFilterUpdates,
   useInitialization,
 } from './state';
-import { createFilterKey, updateFilterKey } from './keyValue';
 import ActionButtons from './ActionButtons';
 import Horizontal from './Horizontal';
 import Vertical from './Vertical';
@@ -282,6 +289,7 @@ const FilterBar: FC<FiltersBarProps> = ({
     [dataMaskApplied, hiddenCustomizationIds],
   );
   const dispatch = useAppDispatch();
+  const { mutate: saveChartCustomization } = useSaveChartCustomization();
   const [updateKey, setUpdateKey] = useState(0);
   const tabId = useTabId();
   const filters = useFilters();
@@ -294,16 +302,10 @@ const FilterBar: FC<FiltersBarProps> = ({
     () => filterValues.filter(isNativeFilter),
     [filterValues],
   );
-  const dashboardId = useSelector<any, number>(
-    ({ dashboardInfo }) => dashboardInfo?.id,
-  );
+  const dashboardId = useDashboardId();
   const previousDashboardId = usePrevious(dashboardId);
-  const canEdit = useSelector<RootState, boolean>(
-    ({ dashboardInfo }) => dashboardInfo.dash_edit_perm,
-  );
-  const isManagedExternally = useAppSelector(({ dashboardInfo }) =>
-    Boolean(dashboardInfo.is_managed_externally),
-  );
+  const canEdit = useCanEditDashboard();
+  const isManagedExternally = Boolean(useDashboardInfo().is_managed_externally);
   const user: UserWithPermissionsAndRoles = useSelector<
     RootState,
     UserWithPermissionsAndRoles
@@ -364,16 +366,14 @@ const FilterBar: FC<FiltersBarProps> = ({
   const [hasClearedChartCustomizations, setHasClearedChartCustomizations] =
     useState(false);
 
-  // Redux subscribers must be notified after commit, never inside a React
+  // Store subscribers must be notified after commit, never inside a React
   // state updater, which React may evaluate while rendering FilterBar.
-  const pendingSelectionActions = useRef<
-    (ReturnType<typeof updateDataMask> | ReturnType<typeof logEvent>)[]
-  >([]);
+  const pendingSelectionActions = useRef<(() => void)[]>([]);
   useEffect(() => {
     const actions = pendingSelectionActions.current;
     pendingSelectionActions.current = [];
-    actions.forEach(action => dispatch(action));
-  }, [dataMaskSelected, dispatch]);
+    actions.forEach(run => run());
+  }, [dataMaskSelected]);
 
   const dataMaskSelectedRef = useRef(dataMaskSelected);
   dataMaskSelectedRef.current = dataMaskSelected;
@@ -508,7 +508,7 @@ const FilterBar: FC<FiltersBarProps> = ({
             dataMaskForRedux.extraFormData =
               appliedDataMask?.extraFormData ?? {};
           }
-          pendingSelectionActions.current.push(
+          pendingSelectionActions.current.push(() =>
             updateDataMask(filter.id, dataMaskForRedux),
           );
         }
@@ -578,11 +578,13 @@ const FilterBar: FC<FiltersBarProps> = ({
           prevValue === undefined &&
           baseDataMask.filterState?.autoSelected
         ) {
-          pendingSelectionActions.current.push(
-            logEvent(LOG_ACTIONS_NATIVE_FILTER_AUTO_SELECTED, {
-              filter_id: filter.id,
-              trigger: wasAwaitingAutoSelect ? 'parent_change' : 'load',
-            }),
+          pendingSelectionActions.current.push(() =>
+            dispatch(
+              logEvent(LOG_ACTIONS_NATIVE_FILTER_AUTO_SELECTED, {
+                filter_id: filter.id,
+                trigger: wasAwaitingAutoSelect ? 'parent_change' : 'load',
+              }),
+            ),
           );
         } else if (
           autoSelectEnabled &&
@@ -593,10 +595,12 @@ const FilterBar: FC<FiltersBarProps> = ({
           (incomingValue === null ||
             (Array.isArray(incomingValue) && incomingValue.length === 0))
         ) {
-          pendingSelectionActions.current.push(
-            logEvent(LOG_ACTIONS_NATIVE_FILTER_AUTO_SELECT_CLEARED, {
-              filter_id: filter.id,
-            }),
+          pendingSelectionActions.current.push(() =>
+            dispatch(
+              logEvent(LOG_ACTIONS_NATIVE_FILTER_AUTO_SELECT_CLEARED, {
+                filter_id: filter.id,
+              }),
+            ),
           );
         }
         // A filter being (re)initialized from persisted state re-emits its own
@@ -819,10 +823,7 @@ const FilterBar: FC<FiltersBarProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dashboardId, dataMaskAppliedText, history, updateKey, tabId]);
 
-  const pendingChartCustomizations = useSelector<
-    RootState,
-    Record<string, ChartCustomization> | undefined
-  >(state => state.dashboardInfo.pendingChartCustomizations);
+  const pendingChartCustomizations = usePendingChartCustomizations();
 
   const handlePendingCustomizationDataMaskChange = useCallback(
     (customizationId: string, dataMask: DataMask) => {
@@ -887,7 +888,7 @@ const FilterBar: FC<FiltersBarProps> = ({
         ) {
           awaitingReseedIdsRef.current.add(filterId);
         }
-        dispatch(updateDataMask(filterId, stripLimitFlags(dataMask)));
+        updateDataMask(filterId, stripLimitFlags(dataMask));
       }
     });
     restoredFilterIds.current.clear();
@@ -901,7 +902,7 @@ const FilterBar: FC<FiltersBarProps> = ({
         ([customizationId, dataMask]) => {
           const customizationFilterId = customizationId;
           if (dataMask) {
-            dispatch(updateDataMask(customizationFilterId, dataMask));
+            updateDataMask(customizationFilterId, dataMask);
           }
         },
       );
@@ -924,10 +925,13 @@ const FilterBar: FC<FiltersBarProps> = ({
       ).filter(item => existingCustomizationIds.has(item.id));
 
       if (canEdit && !isManagedExternally && pendingItems.length > 0) {
-        // The thunk reports save failures; Apply must consume its rejection.
-        dispatch(saveChartCustomization(pendingItems, [])).catch(() => {});
+        // The mutation reports save failures itself.
+        saveChartCustomization({
+          modifiedCustomizations: pendingItems,
+          deletedIds: [],
+        });
       }
-      dispatch(clearAllPendingChartCustomizations());
+      clearAllPendingChartCustomizations();
       setPendingCustomizationDataMasks({});
     } else if (hasClearedChartCustomizations) {
       const clearedChartCustomizations = chartCustomizationValues.map(item =>
@@ -942,16 +946,17 @@ const FilterBar: FC<FiltersBarProps> = ({
       );
 
       visibleChartCustomizationValues.forEach(item => {
-        dispatch(removeDataMask(item.id));
+        removeDataMask(item.id);
       });
 
-      dispatch(clearAllChartCustomizationsFromMetadata());
+      clearAllChartCustomizations();
 
       if (canEdit && !isManagedExternally) {
-        // The thunk reports save failures; Clear must consume its rejection.
-        dispatch(saveChartCustomization(clearedChartCustomizations, [])).catch(
-          () => {},
-        );
+        // The mutation reports save failures itself.
+        saveChartCustomization({
+          modifiedCustomizations: clearedChartCustomizations,
+          deletedIds: [],
+        });
       }
     }
 
@@ -970,6 +975,7 @@ const FilterBar: FC<FiltersBarProps> = ({
     visibleChartCustomizationValues,
     canEdit,
     isManagedExternally,
+    saveChartCustomization,
   ]);
 
   const handleRestoreDefaults = useCallback(() => {
@@ -1038,6 +1044,10 @@ const FilterBar: FC<FiltersBarProps> = ({
           const { filterState } = draft[id];
           if (filterState) {
             filterState.value = clearedValue;
+            // Drop the display label too — the filter indicator derives its
+            // "applied" state from `label`, so leaving it set would keep a
+            // stale filter badge after Clear All.
+            filterState.label = undefined;
             filterState.validateStatus = isRequired ? 'error' : undefined;
           }
         });
@@ -1069,7 +1079,7 @@ const FilterBar: FC<FiltersBarProps> = ({
         });
       });
 
-      dispatch(clearAllPendingChartCustomizations());
+      clearAllPendingChartCustomizations();
       setPendingCustomizationDataMasks({});
       setHasClearedChartCustomizations(true);
     }

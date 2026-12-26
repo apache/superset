@@ -18,15 +18,19 @@
  */
 
 import { act, renderHook } from '@testing-library/react';
-import { useSelector } from 'react-redux';
 import { DataMaskStateWithId } from '@superset-ui/core';
+import seedDashboardStores from 'spec/helpers/seedDashboardStores';
+import { useDataMaskStore } from 'src/dataMask/useDataMaskStore';
 import { useNativeFilters } from './state';
 
 jest.mock('react-redux', () => ({
   ...jest.requireActual('react-redux'),
-  useSelector: jest.fn(),
+  useSelector: (selector: (state: object) => unknown) => selector({}),
   useDispatch: () => jest.fn(),
 }));
+
+const setDataMask = (dataMask: DataMaskStateWithId) =>
+  act(() => useDataMaskStore.setState({ dataMask }));
 
 /**
  * Tests for the requiredFirstFilter logic in useNativeFilters hook.
@@ -293,7 +297,7 @@ test('only requiredFirst:true filters without values block dashboard', () => {
 
 test('auto-select holds chart initialization until evaluated with a timeout fallback', () => {
   jest.useFakeTimers();
-  let dataMask: DataMaskStateWithId = {
+  const dataMask: DataMaskStateWithId = {
     'NATIVE_FILTER-auto': { id: 'NATIVE_FILTER-auto', filterState: {} },
   };
   const state = {
@@ -310,27 +314,22 @@ test('auto-select holds chart initialization until evaluated with a timeout fall
         ],
       },
     },
-    dashboardState: {},
-    nativeFilters: { filters: {} },
   };
-  (useSelector as jest.Mock).mockImplementation(
-    (selector: (value: object) => unknown) => selector({ ...state, dataMask }),
-  );
-  const { result, rerender, unmount } = renderHook(() => useNativeFilters());
+  seedDashboardStores({ ...state, dataMask });
+  const { result, unmount } = renderHook(() => useNativeFilters());
   expect(result.current.showDashboard).toBe(false);
   expect(result.current.missingInitialFilters).toEqual(['Auto']);
-  dataMask = {
+  setDataMask({
     'NATIVE_FILTER-auto': {
       id: 'NATIVE_FILTER-auto',
       filterState: { autoSelectEvaluated: true },
     },
-  };
-  rerender();
+  });
   expect(result.current.showDashboard).toBe(true);
   unmount();
-  dataMask = {
+  setDataMask({
     'NATIVE_FILTER-auto': { id: 'NATIVE_FILTER-auto', filterState: {} },
-  };
+  });
   const fallback = renderHook(() => useNativeFilters());
   expect(fallback.result.current.showDashboard).toBe(false);
   act(() => jest.advanceTimersByTime(30000));
@@ -347,7 +346,7 @@ test.each([
   (_scenario, autoSelectEvaluated) => {
     jest.useFakeTimers();
     const id = 'NATIVE_FILTER-auto';
-    let dataMask: DataMaskStateWithId = {
+    const dataMask: DataMaskStateWithId = {
       [id]: { id, filterState: { value: ['Only'], autoSelectEvaluated: true } },
     };
     const state = {
@@ -364,22 +363,16 @@ test.each([
           ],
         },
       },
-      dashboardState: {},
-      nativeFilters: { filters: {} },
     };
-    (useSelector as jest.Mock).mockImplementation(
-      (selector: (value: object) => unknown) =>
-        selector({ ...state, dataMask }),
-    );
-    const { result, rerender, unmount } = renderHook(() => useNativeFilters());
+    seedDashboardStores({ ...state, dataMask });
+    const { result, unmount } = renderHook(() => useNativeFilters());
     expect(result.current.showDashboard).toBe(true);
-    dataMask = {
+    setDataMask({
       [id]: {
         id,
         filterState: { autoSelectPending: true, autoSelectEvaluated },
       },
-    };
-    rerender();
+    });
     expect(result.current.showDashboard).toBe(true);
     expect(result.current.missingInitialFilters).toEqual([]);
     expect(jest.getTimerCount()).toBe(0);
@@ -396,7 +389,7 @@ test.each([false, true])(
     const originalUrl = window.location.href;
     window.history.replaceState({}, '', `?show_filters=${!hiddenFilters}`);
     const id = 'NATIVE_FILTER-required-first';
-    let dataMask: DataMaskStateWithId = {
+    const dataMask: DataMaskStateWithId = {
       [id]: {
         id,
         filterState: { value: hiddenFilters ? undefined : ['Initial'] },
@@ -417,21 +410,14 @@ test.each([false, true])(
           ],
         },
       },
-      dashboardState: {},
-      nativeFilters: { filters: {} },
     };
-    (useSelector as jest.Mock).mockImplementation(
-      (selector: (value: object) => unknown) =>
-        selector({ ...state, dataMask }),
-    );
-    const { result, rerender, unmount } = renderHook(() => useNativeFilters());
+    seedDashboardStores({ ...state, dataMask });
+    const { result, unmount } = renderHook(() => useNativeFilters());
     expect(result.current.showDashboard).toBe(true);
-    dataMask = { [id]: { id, filterState: {} } };
-    rerender();
+    setDataMask({ [id]: { id, filterState: {} } });
     expect(result.current.showDashboard).toBe(true);
     expect(result.current.missingInitialFilters).toEqual(['RF']);
-    dataMask = { [id]: { id, filterState: { value: ['Loaded'] } } };
-    rerender();
+    setDataMask({ [id]: { id, filterState: { value: ['Loaded'] } } });
     expect(result.current.missingInitialFilters).toEqual([]);
     unmount();
     window.history.replaceState({}, '', originalUrl);

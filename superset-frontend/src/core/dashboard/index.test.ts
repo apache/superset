@@ -16,41 +16,15 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { configureStore } from '@reduxjs/toolkit';
-import dashboardStateReducer from 'src/dashboard/reducers/dashboardState';
 import {
-  SET_UNSAVED_CHANGES,
-  SET_REFRESH_FREQUENCY,
-} from 'src/dashboard/actions/dashboardState';
-
-function makeStore() {
-  return configureStore({
-    reducer: { dashboardState: dashboardStateReducer as any },
-    preloadedState: { dashboardState: { hasUnsavedChanges: false } as any },
-  });
-}
-
-let mockStore = makeStore();
-
-jest.mock('src/views/store', () => ({
-  get store() {
-    return mockStore;
-  },
-  setupStore: jest.fn(),
-}));
-
-// Module under test — imported after mocks
-// eslint-disable-next-line import/first
+  setHasUnsavedChanges,
+  setRefreshFrequency,
+} from 'src/dashboard/stores/dashboardState/actions';
+import { useDashboardStateStore } from 'src/dashboard/stores';
 import { dashboard, registerDashboardSaveHandle } from '.';
 
-const setUnsaved = (hasUnsavedChanges: boolean) =>
-  mockStore.dispatch({
-    type: SET_UNSAVED_CHANGES,
-    payload: { hasUnsavedChanges },
-  });
-
 beforeEach(() => {
-  mockStore = makeStore();
+  useDashboardStateStore.setState({ hasUnsavedChanges: false });
 });
 
 test('hasUnsavedChanges is false when the dashboard has no unsaved edits', () => {
@@ -58,17 +32,14 @@ test('hasUnsavedChanges is false when the dashboard has no unsaved edits', () =>
 });
 
 test('hasUnsavedChanges reports what the store holds', () => {
-  setUnsaved(true);
+  setHasUnsavedChanges(true);
   expect(dashboard.hasUnsavedChanges()).toBe(true);
-  setUnsaved(false);
+  setHasUnsavedChanges(false);
   expect(dashboard.hasUnsavedChanges()).toBe(false);
 });
 
 test('hasUnsavedChanges is false rather than undefined before a dashboard is hydrated', () => {
-  mockStore = configureStore({
-    reducer: { dashboardState: dashboardStateReducer as any },
-    preloadedState: { dashboardState: {} as any },
-  });
+  useDashboardStateStore.setState({ hasUnsavedChanges: undefined });
   expect(dashboard.hasUnsavedChanges()).toBe(false);
 });
 
@@ -76,7 +47,7 @@ test('onDidChangeUnsavedChanges fires with the new answer when it changes', () =
   const listener = jest.fn();
   const sub = dashboard.onDidChangeUnsavedChanges(listener);
 
-  setUnsaved(true);
+  setHasUnsavedChanges(true);
 
   expect(listener).toHaveBeenCalledTimes(1);
   expect(listener).toHaveBeenCalledWith(true);
@@ -84,29 +55,24 @@ test('onDidChangeUnsavedChanges fires with the new answer when it changes', () =
 });
 
 test('onDidChangeUnsavedChanges does not fire when the answer is unchanged', () => {
-  setUnsaved(true);
+  setHasUnsavedChanges(true);
   const listener = jest.fn();
   const sub = dashboard.onDidChangeUnsavedChanges(listener);
 
   // Same value written again: the store updates, the answer does not.
-  setUnsaved(true);
+  setHasUnsavedChanges(true);
 
   expect(listener).not.toHaveBeenCalled();
   sub.dispose();
 });
 
-test('onDidChangeUnsavedChanges fires for a change made by an action other than SET_UNSAVED_CHANGES', () => {
-  // The guarantee a single action listener could not give. Making a refresh
-  // frequency persistent raises the flag through its own action, and a
-  // surface whose appearance depends on the flag has to see that.
+test('onDidChangeUnsavedChanges fires for a change made by another action', () => {
+  // Making a refresh frequency persistent raises the flag through its own
+  // action, and a surface whose appearance depends on the flag has to see it.
   const listener = jest.fn();
   const sub = dashboard.onDidChangeUnsavedChanges(listener);
 
-  mockStore.dispatch({
-    type: SET_REFRESH_FREQUENCY,
-    refreshFrequency: 60,
-    isPersistent: true,
-  });
+  setRefreshFrequency(60, true);
 
   expect(listener).toHaveBeenCalledWith(true);
   sub.dispose();
@@ -117,7 +83,7 @@ test('onDidChangeUnsavedChanges stops delivering once disposed', () => {
   const sub = dashboard.onDidChangeUnsavedChanges(listener);
   sub.dispose();
 
-  setUnsaved(true);
+  setHasUnsavedChanges(true);
 
   expect(listener).not.toHaveBeenCalled();
 });

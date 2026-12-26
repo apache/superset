@@ -19,7 +19,7 @@
 import fetchMock from 'fetch-mock';
 import { isEqual } from 'lodash-es';
 import { Preset, type Level, type Policy } from '@superset-ui/core';
-import chartQueries from 'spec/fixtures/mockChartQueries';
+import chartQueries, { sliceId } from 'spec/fixtures/mockChartQueries';
 import {
   dashboardLayout,
   dashboardLayoutWithTabs,
@@ -27,6 +27,7 @@ import {
 import mockDatasource from 'spec/fixtures/mockDatasource';
 import { buildNativeFilter } from 'spec/fixtures/mockNativeFilters';
 import reducerIndex from 'spec/helpers/reducerIndex';
+import seedDashboardStores from 'spec/helpers/seedDashboardStores';
 import {
   checkBound,
   checkLimit,
@@ -42,7 +43,6 @@ import {
   POLICY_A_LINE,
   POLICY_A_RANGES,
 } from 'spec/helpers/timeRangeCheckPolicyA';
-import type { RootState } from 'src/dashboard/types';
 import {
   act,
   createStore,
@@ -480,7 +480,7 @@ export function renderModal(
     timeRangeLimits,
     canEdit = false,
     onCancel = jest.fn(),
-    sliceIds,
+    sliceIds = [sliceId],
     layout = dashboardLayout,
   }: {
     initialFilterId?: string;
@@ -494,20 +494,22 @@ export function renderModal(
     layout?: typeof dashboardLayout | typeof dashboardLayoutWithTabs;
   } = {},
 ) {
+  seedDashboardStores({
+    dashboardLayout: layout,
+    dashboardState: { sliceIds },
+    dashboardInfo: {
+      id: 1,
+      metadata: {
+        native_filter_configuration: config,
+        chart_customization_config: customizations,
+      },
+      ...(canEdit ? { dash_edit_perm: true, userId: '1' } : {}),
+    },
+  });
   const store = createStore(
     {
       datasources: { ...mockDatasource },
       charts: chartQueries,
-      dashboardLayout: layout,
-      ...(sliceIds ? { dashboardState: { sliceIds } } : {}),
-      dashboardInfo: {
-        id: 1,
-        metadata: {
-          native_filter_configuration: config,
-          chart_customization_config: customizations,
-        },
-        ...(canEdit ? { dash_edit_perm: true, userId: '1' } : {}),
-      },
       ...(timeRangeLimits ? { timeRangeLimits } : {}),
     },
     reducerIndex,
@@ -522,10 +524,7 @@ export function renderModal(
     />,
     { store, useDnd: true },
   );
-  const requestedSection = () =>
-    (store.getState() as unknown as RootState).dashboardState
-      .propertiesModalSection;
-  return Object.assign(onSave, { requestedSection });
+  return onSave;
 }
 
 export const limitCalls = () => fetchMock.callHistory.calls(LIMITS).length;

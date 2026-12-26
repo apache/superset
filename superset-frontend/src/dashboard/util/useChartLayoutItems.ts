@@ -16,16 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { createSelector } from '@reduxjs/toolkit';
-import { useSelector } from 'react-redux';
-import { LayoutItem, RootState } from '../types';
+import { useMemo } from 'react';
+import { useDashboardLayout } from 'src/dashboard/stores';
 import { CHART_TYPE } from './componentTypes';
 
-// Annotated: an exported selector's inferred type cannot be named in .d.ts.
-export const chartLayoutItemsSelector: (state: RootState) => LayoutItem[] =
-  createSelector(
-    (state: RootState) => state.dashboardLayout.present,
-    layout => Object.values(layout).filter(item => item?.type === CHART_TYPE),
+export const useChartLayoutItems = () => {
+  const layout = useDashboardLayout();
+  return useMemo(
+    () => Object.values(layout).filter(item => item?.type === CHART_TYPE),
+    [layout],
   );
-
-export const useChartLayoutItems = () => useSelector(chartLayoutItemsSelector);
+};

@@ -33,24 +33,18 @@ import { styled, useTheme } from '@apache-superset/core/theme';
 import { Alert } from '@apache-superset/core/components';
 import { useDispatch, useSelector, useStore } from 'react-redux';
 import type { AppDispatch } from 'src/views/store';
-import { createSelector } from '@reduxjs/toolkit';
 import useDashboardFilterSync from 'src/dashboard/useDashboardFilterSync';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
 import { Button, EmptyState, Loading } from '@superset-ui/core/components';
 import {
-  useDashboard,
   useDashboardCharts,
   useDashboardDatasets,
 } from 'src/hooks/apiResources';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
 import { hydrateDashboard } from 'src/dashboard/actions/hydrate';
-import { clearDashboardHistory } from 'src/dashboard/actions/dashboardLayout';
 import { setDatasources } from 'src/dashboard/actions/datasources';
-import {
-  provenSemanticDatasets,
-  replaceDashboardSemanticDatasets,
-} from 'src/dashboard/actions/dashboardInfo';
 import injectCustomCss from 'src/dashboard/util/injectCustomCss';
+import { dropHydrationSnapshot } from 'src/dashboard/util/rebaselineHydrationDashboardInfo';
 import {
   getAllActiveFilters,
   getRelevantDataMask,
@@ -60,17 +54,26 @@ import { LocalStorageKeys, setItem } from 'src/utils/localStorageHelpers';
 import { URL_PARAMS } from 'src/constants';
 import { getUrlParam } from 'src/utils/urlUtils';
 import { sanitizeDocumentTitle } from 'src/utils/sanitizeDocumentTitle';
-import {
-  setDatasetsStatus,
-  setDirectPathToChild,
-} from 'src/dashboard/actions/dashboardState';
 import getLocationHash from 'src/dashboard/util/getLocationHash';
 import { DASHBOARD_HEADER_ID } from 'src/dashboard/util/constants';
 import { fetchTimeRangeLimits } from 'src/dashboard/actions/timeRangeLimits';
 import {
+  useDashboardStateStore,
+  useNativeFiltersStore,
+  useDashboardInfoStore,
+  setDirectPathToChild,
+  useDashboardLayoutStore,
+  useSemanticDatasets,
+  useSemanticDatasetsGeneration,
+  provenSemanticDatasets,
+  replaceDashboardSemanticDatasets,
+} from 'src/dashboard/stores';
+import { useDataMask } from 'src/dataMask/hooks';
+import {
   fetchFilterValue,
   fetchPermalinkValue,
-} from 'src/dashboard/components/nativeFilters/FilterBar/keyValue';
+  useDashboardQuery,
+} from 'src/dashboard/queries';
 import DashboardContainer from 'src/dashboard/containers/Dashboard';
 import CrudThemeProvider from 'src/components/CrudThemeProvider';
 import { triggerQuery } from 'src/components/Chart/chartAction';
@@ -99,7 +102,6 @@ import {
 import { selectIsDashboardVersionPreviewActive } from 'src/features/versionHistory/reducer';
 import { nanoid } from 'nanoid';
 import type { ActiveFilters } from '../types';
-import { RootState } from '../types';
 import {
   chartContextMenuStyles,
   filterCardPopoverStyle,
@@ -109,7 +111,7 @@ import {
 } from '../styles';
 import SyncDashboardState, {
   getDashboardContextLocalStorage,
-} from '../components/SyncDashboardState';
+} from './SyncDashboardState';
 import { AutoRefreshProvider } from '../contexts/AutoRefreshContext';
 import useSyncActiveTabsToUrl, {
   parseActiveTabsParam,
@@ -121,7 +123,7 @@ import {
   PartialFilters,
   SupersetApiError,
 } from '@superset-ui/core';
-import type { DashboardPermalinkValue } from 'src/dashboard/types';
+import type { DashboardPermalinkValue, RootState } from 'src/dashboard/types';
 import { RoutePaths } from 'src/views/routePaths';
 import {
   parseRisonFilters,
@@ -231,37 +233,6 @@ type PageProps = {
   onLoadError?: (error: unknown) => void;
 };
 
-// TODO: move to Dashboard.jsx when it's refactored to functional component
-const selectRelevantDatamask = createSelector(
-  (state: RootState) => state.dataMask, // the first argument accesses relevant data from global state
-  dataMask => getRelevantDataMask(dataMask, 'ownState'), // the second parameter conducts the transformation
-);
-
-const selectChartConfiguration = (state: RootState) =>
-  state.dashboardInfo.metadata?.chart_configuration;
-const selectNativeFilters = (state: RootState) => state.nativeFilters.filters;
-const selectDataMask = (state: RootState) => state.dataMask;
-const selectAllSliceIds = (state: RootState) => state.dashboardState.sliceIds;
-// TODO: move to Dashboard.jsx when it's refactored to functional component
-const selectActiveFilters = createSelector(
-  [
-    selectChartConfiguration,
-    selectNativeFilters,
-    selectDataMask,
-    selectAllSliceIds,
-  ],
-  (chartConfiguration, nativeFilters, dataMask, allSliceIds) => ({
-    ...getActiveFilters(),
-    ...getAllActiveFilters({
-      // eslint-disable-next-line camelcase
-      chartConfiguration,
-      nativeFilters,
-      dataMask,
-      allSliceIds,
-    }),
-  }),
-);
-
 export const DashboardPage: FC<PageProps> = ({
   idOrSlug,
   onLoadError,
@@ -270,13 +241,10 @@ export const DashboardPage: FC<PageProps> = ({
   const dispatch = useDispatch<AppDispatch>();
   const history = useHistory();
   const dashboardPageId = useMemo(() => nanoid(), []);
-  const hasDashboardInfoInitiated = useSelector<RootState, boolean>(
-    ({ dashboardInfo }) =>
-      dashboardInfo && Object.keys(dashboardInfo).length > 0,
+  const hasDashboardInfoInitiated = useDashboardInfoStore(
+    s => Object.keys(s.dashboardInfo).length > 0,
   );
-  const reduxTheme = useSelector(
-    (state: RootState) => state.dashboardInfo.theme,
-  );
+  const reduxTheme = useDashboardInfoStore(s => s.dashboardInfo.theme);
   const { addDangerToast } = useToasts();
   const store = useStore<RootState>();
   // Leaving the dashboard (closing the tab, reloading, or navigating elsewhere
@@ -298,8 +266,8 @@ export const DashboardPage: FC<PageProps> = ({
         }),
     },
   );
-  const { result: dashboard, error: dashboardApiError } =
-    useDashboard(idOrSlug);
+  const { data: dashboard, error: dashboardApiError } =
+    useDashboardQuery(idOrSlug);
   const { result: charts, error: chartsApiError } =
     useDashboardCharts(idOrSlug);
   const {
@@ -337,12 +305,8 @@ export const DashboardPage: FC<PageProps> = ({
     suspended: boolean;
   } | null>(null);
 
-  const currentDashboardDatasets = useSelector(
-    (state: RootState) => state.dashboardInfo.semanticDatasets,
-  );
-  const semanticDatasetsGeneration = useSelector(
-    (state: RootState) => state.dashboardInfo.semanticDatasetsGeneration ?? 0,
-  );
+  const currentDashboardDatasets = useSemanticDatasets();
+  const semanticDatasetsGeneration = useSemanticDatasetsGeneration();
   const datasetRequest = useRef<{
     dashboardId: number;
     generation: number;
@@ -362,19 +326,17 @@ export const DashboardPage: FC<PageProps> = ({
   const readyToRender = Boolean(dashboard && charts);
   const { dashboard_title, id = 0 } = dashboard || {};
 
-  // The live title is edited in Redux and persisted via an in-SPA save with no
-  // full reload, so the useDashboard() API result can be stale. Track the live
-  // title so the browser tab stays in sync after a rename.
-  const liveDashboardTitle = useSelector<RootState, string | undefined>(
-    state => state.dashboardLayout?.present?.[DASHBOARD_HEADER_ID]?.meta?.text,
+  // The live title lives in the layout store and is persisted via an in-SPA
+  // save with no full reload, so the dashboard query result can be stale.
+  // Track the live title so the browser tab stays in sync after a rename.
+  const liveDashboardTitle = useDashboardLayoutStore(
+    s => s.layout?.[DASHBOARD_HEADER_ID]?.meta?.text,
   );
   // Only trust the live layout title once the layout belongs to the dashboard
   // being shown. During SPA dashboard-to-dashboard navigation the previous
   // dashboard's layout lingers until the new one hydrates, so fall back to the
   // freshly fetched API title until the hydrated dashboard matches.
-  const hydratedDashboardId = useSelector<RootState, number | undefined>(
-    state => state.dashboardInfo?.id,
-  );
+  const hydratedDashboardId = useDashboardInfoStore(s => s.dashboardInfo?.id);
   useDashboardFilterSync(hydratedDashboardId === id ? id : undefined);
   const userId = useSelector<RootState, number | undefined>(
     state => state.user?.userId,
@@ -389,9 +351,17 @@ export const DashboardPage: FC<PageProps> = ({
     dashboard_title;
 
   // Get CSS from dashboardInfo (unified properties location)
-  const css =
-    useSelector((state: RootState) => state.dashboardInfo.css) ||
-    dashboard?.css;
+  const css = useDashboardInfoStore(s => s.dashboardInfo.css) || dashboard?.css;
+
+  // Release the in-place-discard snapshot when leaving the dashboard. It is
+  // cached with gcTime Infinity, so without this it accumulates one full payload
+  // per dashboard visited across an SPA session.
+  useEffect(
+    () => () => {
+      if (id) dropHydrationSnapshot(id);
+    },
+    [id],
+  );
 
   useEffect(() => {
     // mark tab id as redundant when user closes browser tab - a new id will be
@@ -413,8 +383,8 @@ export const DashboardPage: FC<PageProps> = ({
   }, [dashboardPageId]);
 
   useEffect(() => {
-    dispatch(setDatasetsStatus(status));
-  }, [dispatch, status]);
+    useDashboardStateStore.getState().setDatasetsStatus(status);
+  }, [status]);
 
   useEffect(() => {
     if (id) {
@@ -449,7 +419,6 @@ export const DashboardPage: FC<PageProps> = ({
         linkTimeFilters,
       } as unknown as Parameters<typeof hydrateDashboard>[0]),
     );
-    dispatch(clearDashboardHistory());
     setHydratedLoadId(id);
 
     // Scroll to anchor element if specified in permalink state
@@ -534,7 +503,7 @@ export const DashboardPage: FC<PageProps> = ({
           !getLocationHash() &&
           !getUrlParam(URL_PARAMS.dashboardFocusedChart)
         ) {
-          dispatch(setDirectPathToChild([]));
+          setDirectPathToChild([]);
         }
       }
       const risonFilterParam = getRisonFilterParam();
@@ -788,23 +757,20 @@ export const DashboardPage: FC<PageProps> = ({
         };
       }
       previousDatasetsStatus.current = status;
-      dispatch(
-        replaceDashboardSemanticDatasets(
-          dashboard.id,
-          status === ResourceStatus.Complete && !datasetsApiError
-            ? provenSemanticDatasets(datasets)
-            : null,
-          undefined,
-          false,
-          datasetRequest.current.generation,
-        ),
+      replaceDashboardSemanticDatasets(
+        dashboard.id,
+        status === ResourceStatus.Complete && !datasetsApiError
+          ? provenSemanticDatasets(datasets)
+          : null,
+        undefined,
+        false,
+        datasetRequest.current.generation,
       );
     }
   }, [
     dashboard?.id,
     datasets,
     datasetsApiError,
-    dispatch,
     hydratedDashboardId,
     semanticDatasetsGeneration,
     status,
@@ -829,10 +795,29 @@ export const DashboardPage: FC<PageProps> = ({
     isUnavailableError,
   ]);
 
-  const relevantDataMask = useSelector(selectRelevantDatamask);
-  const activeFilters = useSelector(selectActiveFilters);
-  const liveDataMask = useSelector(selectDataMask);
-  const nativeFilters = useSelector(selectNativeFilters);
+  const dataMask = useDataMask();
+  const nativeFiltersMap = useNativeFiltersStore(s => s.filters);
+  const chartConfiguration = useDashboardInfoStore(
+    s => s.dashboardInfo.metadata?.chart_configuration,
+  );
+  const allSliceIds = useDashboardStateStore(s => s.sliceIds);
+
+  const relevantDataMask = useMemo(
+    () => getRelevantDataMask(dataMask, 'ownState'),
+    [dataMask],
+  );
+  const activeFilters = useMemo(
+    () => ({
+      ...getActiveFilters(),
+      ...getAllActiveFilters({
+        chartConfiguration,
+        nativeFilters: nativeFiltersMap,
+        dataMask,
+        allSliceIds,
+      }),
+    }),
+    [chartConfiguration, nativeFiltersMap, dataMask, allSliceIds],
+  );
 
   useSyncActiveTabsToUrl(
     readyToRender && hydratedLoadId === id && hydratedDashboardId === id,
@@ -842,8 +827,8 @@ export const DashboardPage: FC<PageProps> = ({
     if (
       userId == null ||
       !id ||
-      // Redux must hold this dashboard's state, not a previous dashboard's
-      // during navigation between dashboards.
+      // The stores must hold this dashboard's state, not a previous
+      // dashboard's during navigation between dashboards.
       hydratedDashboardId !== id ||
       filterPersistence?.dashboardId !== id ||
       filterPersistence.suspended ||
@@ -854,16 +839,16 @@ export const DashboardPage: FC<PageProps> = ({
     saveDashboardFilters({
       dashboardId: id,
       userId,
-      dataMask: liveDataMask,
-      filters: Object.values(nativeFilters) as FilterConfigEntry[],
+      dataMask,
+      filters: Object.values(nativeFiltersMap) as FilterConfigEntry[],
     });
   }, [
     filterPersistence,
     hydratedDashboardId,
     id,
     isVersionPreviewActive,
-    liveDataMask,
-    nativeFilters,
+    dataMask,
+    nativeFiltersMap,
     userId,
   ]);
 

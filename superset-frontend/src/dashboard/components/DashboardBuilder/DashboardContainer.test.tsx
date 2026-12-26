@@ -24,7 +24,6 @@ import {
   waitFor,
   within,
 } from 'spec/helpers/testing-library';
-import type { LayoutItem } from 'src/dashboard/types';
 import fetchMock from 'fetch-mock';
 import { storeWithState } from 'spec/fixtures/mockStore';
 import mockState from 'spec/fixtures/mockState';
@@ -33,19 +32,28 @@ import {
   ChartCustomizationType,
   NativeFilterType,
   CategoricalColorNamespace,
+  type ChartCustomization,
+  type DataMaskStateWithId,
 } from '@superset-ui/core';
 import DashboardGrid from 'src/dashboard/containers/DashboardGrid';
 import { ChartCustomizationPlugins } from 'src/constants';
 import { applyDashboardLabelsColorOnLoad } from 'src/dashboard/actions/dashboardState';
-import { dashboardInfoChanged } from 'src/dashboard/actions/dashboardInfo';
-import { HYDRATE_DASHBOARD } from 'src/dashboard/actions/hydrate';
 import getFormDataWithExtraFilters from 'src/dashboard/util/charts/getFormDataWithExtraFilters';
+import {
+  useDashboardStateStore,
+  useDashboardLayoutStore,
+  useDashboardInfoStore,
+  useNativeFiltersStore,
+  setDashboardInfo,
+  type FilterEntry,
+} from 'src/dashboard/stores';
+import { useDataMaskStore } from 'src/dataMask/useDataMaskStore';
+import type { DashboardLayout, LayoutItem } from 'src/dashboard/types';
 import { CHART_TYPE } from '../../util/componentTypes';
 import DashboardContainer, {
   hasActiveFiltersSelector,
 } from './DashboardContainer';
-import * as nativeFiltersActions from '../../actions/nativeFilters';
-import * as chartCustomizationActions from '../../actions/chartCustomizationActions';
+import * as inScopeStatus from '../../util/inScopeStatus';
 
 fetchMock.get('glob:*/csstemplateasyncmodelview/api/read', {});
 fetchMock.put('glob:*/api/v1/dashboard/*/colors*', {});
@@ -140,13 +148,48 @@ function createTestState(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function setup(overrideState = {}) {
+function setupWithStore(overrideState: Record<string, unknown> = {}) {
   const initialState = createTestState(overrideState);
-  return render(<DashboardContainer />, {
-    useRedux: true,
-    store: storeWithState(initialState),
+  const sliceIds =
+    (initialState.dashboardState as { sliceIds?: number[] })?.sliceIds ?? [];
+  useDashboardStateStore.setState({ sliceIds });
+  useDashboardLayoutStore.setState({
+    layout: initialState.dashboardLayout.present as unknown as DashboardLayout,
   });
+  // The component reads dashboardInfo from Zustand, so hydration-gated tests
+  // need it seeded there too, not only into Redux.
+  setDashboardInfo(initialState.dashboardInfo as Record<string, unknown>);
+  const store = storeWithState(initialState);
+  const renderResult = render(<DashboardContainer />, {
+    useRedux: true,
+    store,
+  });
+  return { store, ...renderResult };
 }
+
+const setup = (overrideState: Record<string, unknown> = {}) =>
+  setupWithStore(overrideState);
+
+let setInScopeStatusMock: jest.SpyInstance;
+const originalSetInScopeStatus = inScopeStatus.setInScopeStatusOfFilters;
+
+beforeEach(() => {
+  setInScopeStatusMock = jest.spyOn(inScopeStatus, 'setInScopeStatusOfFilters');
+  setInScopeStatusMock.mockImplementation(args => {
+    const thunk = originalSetInScopeStatus(args);
+    return thunk;
+  });
+});
+
+afterEach(() => {
+  setInScopeStatusMock.mockRestore();
+  jest
+    .mocked(applyDashboardLabelsColorOnLoad)
+    .mockImplementation(() => async () => {});
+  jest
+    .mocked(DashboardGrid)
+    .mockImplementation(() => <div data-test="mock-dashboard-grid" />);
+});
 
 test.each([
   {
@@ -179,80 +222,46 @@ test.each([
       children: ['TAB-first', 'TAB-second'],
       meta: {},
     };
-    const initialState = createTestState({
-      dashboardState: {
-        ...mockState.dashboardState,
-        directPathToChild,
-        activeTabs,
-      },
-      dashboardLayout: {
-        ...mockState.dashboardLayout,
-        present: {
-          ROOT_ID: {
-            id: 'ROOT_ID',
-            type: 'ROOT',
-            children: [topLevelTabs.id],
-          },
-          [topLevelTabs.id]: topLevelTabs,
-          ...Object.fromEntries(
-            topLevelTabs.children.map(id => [
-              id,
-              {
-                id,
-                type: 'TAB',
-                children: [],
-                parents: ['ROOT_ID', topLevelTabs.id],
-                meta: {},
-              },
-            ]),
-          ),
+    const initialState = createTestState();
+    useDashboardStateStore.setState({ directPathToChild, activeTabs });
+    useDashboardLayoutStore.setState({
+      layout: {
+        ROOT_ID: {
+          id: 'ROOT_ID',
+          type: 'ROOT',
+          children: [topLevelTabs.id],
         },
-      },
+        [topLevelTabs.id]: topLevelTabs,
+        ...Object.fromEntries(
+          topLevelTabs.children.map(id => [
+            id,
+            {
+              id,
+              type: 'TAB',
+              children: [],
+              parents: ['ROOT_ID', topLevelTabs.id],
+              meta: {},
+            },
+          ]),
+        ),
+      } as unknown as DashboardLayout,
     });
+    setDashboardInfo(initialState.dashboardInfo as Record<string, unknown>);
 
     render(<DashboardContainer topLevelTabs={topLevelTabs} />, {
+      useRedux: true,
       store: storeWithState(initialState),
     });
 
     expect(
       within(screen.getByRole('tabpanel')).getByText(expectedTab),
     ).toBeInTheDocument();
+    useDashboardStateStore.setState({
+      directPathToChild: [],
+      activeTabs: [],
+    });
   },
 );
-
-function setupWithStore(overrideState = {}) {
-  const initialState = createTestState(overrideState);
-  const store = storeWithState(initialState);
-  const renderResult = render(<DashboardContainer />, {
-    useRedux: true,
-    store,
-  });
-  return { store, ...renderResult };
-}
-
-let setInScopeStatusMock: jest.SpyInstance;
-const originalSetInScopeStatus = nativeFiltersActions.setInScopeStatusOfFilters;
-
-beforeEach(() => {
-  setInScopeStatusMock = jest.spyOn(
-    nativeFiltersActions,
-    'setInScopeStatusOfFilters',
-  );
-  setInScopeStatusMock.mockImplementation(args => {
-    const thunk = originalSetInScopeStatus(args);
-    return thunk;
-  });
-});
-
-afterEach(() => {
-  setInScopeStatusMock.mockRestore();
-  jest
-    .mocked(applyDashboardLabelsColorOnLoad)
-    .mockImplementation(() => async () => {});
-  jest
-    .mocked(DashboardGrid)
-    .mockImplementation(() => <div data-test="mock-dashboard-grid" />);
-});
 
 test('calculates chartsInScope correctly for filters', async () => {
   setup();
@@ -269,39 +278,6 @@ test('calculates chartsInScope correctly for filters', async () => {
       }),
     ]),
   );
-});
-
-test('preserves chartsInScope when filter non-scope properties change', async () => {
-  const { store } = setupWithStore();
-
-  await waitFor(() => {
-    expect(setInScopeStatusMock).toHaveBeenCalled();
-  });
-
-  const stateBeforeUpdate = store.getState();
-  const filterBeforeUpdate =
-    stateBeforeUpdate.nativeFilters.filters['FILTER-1'];
-
-  expect(filterBeforeUpdate.chartsInScope).toEqual([sliceId]);
-
-  store.dispatch({
-    type: 'SET_NATIVE_FILTERS_CONFIG_COMPLETE',
-    filterChanges: [
-      {
-        ...filterBeforeUpdate,
-        controlValues: {
-          ...filterBeforeUpdate.controlValues,
-          sortAscending: false,
-        },
-      },
-    ],
-  });
-
-  const stateAfterUpdate = store.getState();
-  const filterAfterUpdate = stateAfterUpdate.nativeFilters.filters['FILTER-1'];
-
-  expect(filterAfterUpdate.chartsInScope).toEqual([sliceId]);
-  expect(filterAfterUpdate.controlValues?.sortAscending).toBe(false);
 });
 
 test('handles multiple filters with different scopes', async () => {
@@ -439,7 +415,7 @@ test('keeps the last scope for a duplicate filter id without redispatching', asy
       ? originalSetInScopeStatus(args)
       : () => undefined,
   );
-  const { store } = setupWithStore({
+  setupWithStore({
     dashboardInfo: {
       ...mockState.dashboardInfo,
       metadata: {
@@ -450,12 +426,12 @@ test('keeps the last scope for a duplicate filter id without redispatching', asy
   });
 
   await waitFor(() => {
-    expect(store.getState().nativeFilters.filters[lastFilter.id]).toMatchObject(
-      {
-        chartsInScope: [],
-        tabsInScope: [],
-      },
-    );
+    expect(
+      useNativeFiltersStore.getState().filters[lastFilter.id],
+    ).toMatchObject({
+      chartsInScope: [],
+      tabsInScope: [],
+    });
   });
   expect(setInScopeStatusMock).toHaveBeenCalledTimes(1);
 });
@@ -471,9 +447,9 @@ test.each([false, true])(
       defaultDataMask: {},
       scope: { rootPath: ['ROOT_ID'], excluded: [sliceId] },
     };
-    const original = chartCustomizationActions.setInScopeStatusOfCustomizations;
+    const original = inScopeStatus.setInScopeStatusOfCustomizations;
     const customizationSpy = jest.spyOn(
-      chartCustomizationActions,
+      inScopeStatus,
       'setInScopeStatusOfCustomizations',
     );
     // Bound both writers so a regression fails without entering an update loop.
@@ -488,7 +464,7 @@ test.each([false, true])(
         : () => undefined,
     );
     try {
-      const { store, rerender } = setupWithStore({
+      const { rerender } = setupWithStore({
         dashboardInfo: {
           ...mockState.dashboardInfo,
           metadata: {
@@ -504,15 +480,15 @@ test.each([false, true])(
         },
       });
       await waitFor(() => {
-        expect(store.getState().nativeFilters.filters[filter.id]).toMatchObject(
-          {
-            type: storedAsCustomization
-              ? ChartCustomizationType.ChartCustomization
-              : NativeFilterType.NativeFilter,
-            chartsInScope: storedAsCustomization ? [] : [sliceId],
-            tabsInScope: [],
-          },
-        );
+        expect(
+          useNativeFiltersStore.getState().filters[filter.id],
+        ).toMatchObject({
+          type: storedAsCustomization
+            ? ChartCustomizationType.ChartCustomization
+            : NativeFilterType.NativeFilter,
+          chartsInScope: storedAsCustomization ? [] : [sliceId],
+          tabsInScope: [],
+        });
       });
       expect(setInScopeStatusMock).toHaveBeenCalledTimes(
         storedAsCustomization ? 1 : 2,
@@ -602,46 +578,46 @@ test.each([
     });
 
     await waitFor(() => {
-      expect(store.getState().nativeFilters.filters[filter.id]).toMatchObject({
-        chartsInScope: [sliceId],
-        tabsInScope: ['TAB-A'],
-      });
+      expect(useNativeFiltersStore.getState().filters[filter.id]).toMatchObject(
+        {
+          chartsInScope: [sliceId],
+          tabsInScope: ['TAB-A'],
+        },
+      );
     });
-    const hydratedState = store.getState();
     setInScopeStatusMock.mockClear();
 
     act(() => {
-      store.dispatch({
-        type: HYDRATE_DASHBOARD,
-        data: {
-          ...hydratedState,
-          dashboardInfo: {
-            ...hydratedState.dashboardInfo,
-            metadata: {
-              ...hydratedState.dashboardInfo.metadata,
-              native_filter_configuration: [{ ...filter, ...staleScopes }],
-            },
-          },
-          nativeFilters: {
-            filters: { [filter.id]: { ...filter, ...staleScopes } },
-          },
+      setDashboardInfo({
+        metadata: {
+          ...useDashboardInfoStore.getState().dashboardInfo.metadata,
+          native_filter_configuration: [{ ...filter, ...staleScopes }],
+        },
+      });
+      useNativeFiltersStore.setState({
+        filters: {
+          [filter.id]: { ...filter, ...staleScopes } as unknown as FilterEntry,
         },
       });
     });
 
     await waitFor(() => {
-      expect(store.getState().nativeFilters.filters[filter.id]).toMatchObject({
-        chartsInScope: [sliceId],
-        tabsInScope: ['TAB-A'],
-      });
+      expect(useNativeFiltersStore.getState().filters[filter.id]).toMatchObject(
+        {
+          chartsInScope: [sliceId],
+          tabsInScope: ['TAB-A'],
+        },
+      );
     });
     const state = store.getState();
-    expect(state.dataMask[filter.id]).toMatchObject(selectedMask);
+    expect(useDataMaskStore.getState().dataMask[filter.id]).toMatchObject(
+      selectedMask,
+    );
     const queryArgs = {
       chartConfiguration: {},
       filters: {},
-      nativeFilters: state.nativeFilters.filters,
-      dataMask: state.dataMask,
+      nativeFilters: useNativeFiltersStore.getState().filters,
+      dataMask: useDataMaskStore.getState().dataMask,
       extraControls: {},
       allSliceIds: [sliceId, otherChartId],
     };
@@ -821,17 +797,14 @@ test('keeps the last scope for a duplicate customization id without redispatchin
     ...customization,
     scope: { rootPath: ['ROOT_ID'], excluded: [sliceId] },
   };
-  const original = chartCustomizationActions.setInScopeStatusOfCustomizations;
-  const spy = jest.spyOn(
-    chartCustomizationActions,
-    'setInScopeStatusOfCustomizations',
-  );
+  const original = inScopeStatus.setInScopeStatusOfCustomizations;
+  const spy = jest.spyOn(inScopeStatus, 'setInScopeStatusOfCustomizations');
   // Bound a regression so the test fails without entering an update loop.
   spy.mockImplementation(args =>
     spy.mock.calls.length <= 3 ? original(args) : () => undefined,
   );
   try {
-    const { store } = setupWithStore({
+    setupWithStore({
       dashboardInfo: {
         ...mockState.dashboardInfo,
         metadata: {
@@ -846,7 +819,7 @@ test('keeps the last scope for a duplicate customization id without redispatchin
     });
     await waitFor(() => {
       expect(
-        store.getState().nativeFilters.filters[customization.id],
+        useNativeFiltersStore.getState().filters[customization.id],
       ).toMatchObject({
         chartsInScope: [],
         tabsInScope: [],
@@ -860,11 +833,8 @@ test('keeps the last scope for a duplicate customization id without redispatchin
 
 test('calculates chartsInScope correctly for new-format chart customizations', async () => {
   const customizationId = 'CHART_CUSTOMIZATION-1';
-  const originalFn = chartCustomizationActions.setInScopeStatusOfCustomizations;
-  const spy = jest.spyOn(
-    chartCustomizationActions,
-    'setInScopeStatusOfCustomizations',
-  );
+  const originalFn = inScopeStatus.setInScopeStatusOfCustomizations;
+  const spy = jest.spyOn(inScopeStatus, 'setInScopeStatusOfCustomizations');
   spy.mockImplementation(args => originalFn(args));
 
   try {
@@ -932,10 +902,7 @@ test.each([
     filterState: { value: 'P1Y' },
     extraFormData: { time_grain_sqla: 'P1Y' },
   };
-  const spy = jest.spyOn(
-    chartCustomizationActions,
-    'setInScopeStatusOfCustomizations',
-  );
+  const spy = jest.spyOn(inScopeStatus, 'setInScopeStatusOfCustomizations');
   try {
     const { store } = setupWithStore({
       dashboardInfo: {
@@ -951,56 +918,53 @@ test.each([
     });
     await waitFor(() => {
       expect(
-        store.getState().nativeFilters.filters[customization.id],
+        useNativeFiltersStore.getState().filters[customization.id],
       ).toMatchObject({
         chartsInScope: [sliceId],
         tabsInScope: [],
       });
     });
-    const hydratedState = store.getState();
     spy.mockClear();
     act(() => {
-      store.dispatch({
-        type: HYDRATE_DASHBOARD,
-        data: {
-          ...hydratedState,
-          nativeFilters: {
-            filters: {
-              [customization.id]: { ...customization, ...staleScopes },
-            },
-          },
-          dashboardInfo: {
-            ...hydratedState.dashboardInfo,
-            metadata: {
-              ...hydratedState.dashboardInfo.metadata,
-              chart_customization_config: [
-                { ...customization, ...staleScopes },
-              ],
-            },
-          },
+      useNativeFiltersStore.setState({
+        filters: {
+          [customization.id]: {
+            ...customization,
+            ...staleScopes,
+          } as unknown as FilterEntry,
+        },
+      });
+      setDashboardInfo({
+        metadata: {
+          ...useDashboardInfoStore.getState().dashboardInfo.metadata,
+          chart_customization_config: [
+            { ...customization, ...staleScopes },
+          ] as unknown as ChartCustomization[],
         },
       });
     });
     await waitFor(() => {
       expect(
-        store.getState().nativeFilters.filters[customization.id],
+        useNativeFiltersStore.getState().filters[customization.id],
       ).toMatchObject({
         chartsInScope: [sliceId],
         tabsInScope: [],
       });
     });
     const state = store.getState();
-    expect(state.dataMask[customization.id]).toMatchObject(selectedMask);
+    expect(
+      useDataMaskStore.getState().dataMask[customization.id],
+    ).toMatchObject(selectedMask);
     expect(
       getFormDataWithExtraFilters({
         chartConfiguration: {},
-        chartCustomizationItems:
-          state.dashboardInfo.metadata.chart_customization_config,
+        chartCustomizationItems: useDashboardInfoStore.getState().dashboardInfo
+          .metadata.chart_customization_config as ChartCustomization[],
         chart: state.charts[sliceId],
         sliceId,
         filters: {},
-        nativeFilters: state.nativeFilters.filters,
-        dataMask: state.dataMask,
+        nativeFilters: useNativeFiltersStore.getState().filters,
+        dataMask: useDataMaskStore.getState().dataMask,
         extraControls: {},
         allSliceIds: [sliceId],
       }),
@@ -1013,11 +977,8 @@ test.each([
 
 test('migrates legacy-format customizations before scope calculation for scope-less items', async () => {
   const legacyCustomizationId = 'CHART_CUSTOMIZATION-legacy-1';
-  const originalFn = chartCustomizationActions.setInScopeStatusOfCustomizations;
-  const spy = jest.spyOn(
-    chartCustomizationActions,
-    'setInScopeStatusOfCustomizations',
-  );
+  const originalFn = inScopeStatus.setInScopeStatusOfCustomizations;
+  const spy = jest.spyOn(inScopeStatus, 'setInScopeStatusOfCustomizations');
   spy.mockImplementation(args => originalFn(args));
 
   try {
@@ -1068,11 +1029,8 @@ test('migrates legacy-format customizations before scope calculation for scope-l
 
 test('preserves legacy chart-specific customizations during scope calculation', async () => {
   const legacyCustomizationId = 'CHART_CUSTOMIZATION-legacy-chart-1';
-  const originalFn = chartCustomizationActions.setInScopeStatusOfCustomizations;
-  const spy = jest.spyOn(
-    chartCustomizationActions,
-    'setInScopeStatusOfCustomizations',
-  );
+  const originalFn = inScopeStatus.setInScopeStatusOfCustomizations;
+  const spy = jest.spyOn(inScopeStatus, 'setInScopeStatusOfCustomizations');
   spy.mockImplementation(args => originalFn(args));
 
   const baseDashboardLayout = mockState.dashboardLayout.present;
@@ -1150,11 +1108,8 @@ test('preserves legacy chart-specific customizations during scope calculation', 
 
 test('returns empty scope data for chart customization dividers', async () => {
   const dividerId = 'CHART_CUSTOMIZATION_DIVIDER-1';
-  const originalFn = chartCustomizationActions.setInScopeStatusOfCustomizations;
-  const spy = jest.spyOn(
-    chartCustomizationActions,
-    'setInScopeStatusOfCustomizations',
-  );
+  const originalFn = inScopeStatus.setInScopeStatusOfCustomizations;
+  const spy = jest.spyOn(inScopeStatus, 'setInScopeStatusOfCustomizations');
   spy.mockImplementation(args => originalFn(args));
 
   try {
@@ -1203,11 +1158,8 @@ test('returns empty scope data for chart customization dividers', async () => {
 
 test('does not crash when chart_customization_config contains a legacy item with customization: null', async () => {
   const nullCustomizationId = 'CHART_CUSTOMIZATION-null-1';
-  const originalFn = chartCustomizationActions.setInScopeStatusOfCustomizations;
-  const spy = jest.spyOn(
-    chartCustomizationActions,
-    'setInScopeStatusOfCustomizations',
-  );
+  const originalFn = inScopeStatus.setInScopeStatusOfCustomizations;
+  const spy = jest.spyOn(inScopeStatus, 'setInScopeStatusOfCustomizations');
   spy.mockImplementation(args => originalFn(args));
 
   try {
@@ -1274,11 +1226,8 @@ test('does not crash when chart_customization_config contains an undefined entry
 
 test('does not crash when chart_customization_config mixes null and new-format items', async () => {
   const customizationId = 'CHART_CUSTOMIZATION-new-format-1';
-  const originalFn = chartCustomizationActions.setInScopeStatusOfCustomizations;
-  const spy = jest.spyOn(
-    chartCustomizationActions,
-    'setInScopeStatusOfCustomizations',
-  );
+  const originalFn = inScopeStatus.setInScopeStatusOfCustomizations;
+  const spy = jest.spyOn(inScopeStatus, 'setInScopeStatusOfCustomizations');
   spy.mockImplementation(args => originalFn(args));
 
   try {
@@ -1332,10 +1281,7 @@ test('does not crash when chart_customization_config mixes null and new-format i
 });
 
 test('does not dispatch setInScopeStatusOfCustomizations when chart_customization_config is empty', async () => {
-  const spy = jest.spyOn(
-    chartCustomizationActions,
-    'setInScopeStatusOfCustomizations',
-  );
+  const spy = jest.spyOn(inScopeStatus, 'setInScopeStatusOfCustomizations');
 
   try {
     const state = {
@@ -1437,7 +1383,7 @@ test.each([false, true])(
       color_scheme: '',
       label_colors: { '20_Passed': '#008000' },
     };
-    const { store, unmount } = setupWithStore({
+    const { unmount } = setupWithStore({
       dashboardInfo: { ...mockState.dashboardInfo, metadata },
     });
     expect(screen.getByTestId('cached-chart')).toHaveAttribute(
@@ -1447,17 +1393,15 @@ test.each([false, true])(
 
     chartNamespace = newNamespace ? 'next-dashboard-colors' : namespace;
     act(() => {
-      store.dispatch(
-        dashboardInfoChanged({
-          id: mockState.dashboardInfo.id + 1,
-          metadata: {
-            ...store.getState().dashboardInfo.metadata,
-            ...metadata,
-            color_namespace: chartNamespace,
-            label_colors: { '20_Passed': '#ff0000' },
-          },
-        }),
-      );
+      setDashboardInfo({
+        id: mockState.dashboardInfo.id + 1,
+        metadata: {
+          ...useDashboardInfoStore.getState().dashboardInfo.metadata,
+          ...metadata,
+          color_namespace: chartNamespace,
+          label_colors: { '20_Passed': '#ff0000' },
+        },
+      });
     });
 
     expect(screen.getByTestId('cached-chart')).toHaveAttribute(
@@ -1472,98 +1416,89 @@ test.each([false, true])(
 
 test('waits for dashboard hydration before mounting cached charts', () => {
   jest.mocked(applyDashboardLabelsColorOnLoad).mockClear();
-  const { store } = setupWithStore({ dashboardInfo: {} });
+  setupWithStore({ dashboardInfo: {} });
   expect(screen.queryByTestId('mock-dashboard-grid')).not.toBeInTheDocument();
   expect(applyDashboardLabelsColorOnLoad).not.toHaveBeenCalled();
 
   act(() => {
-    store.dispatch(dashboardInfoChanged({ id: mockState.dashboardInfo.id }));
+    setDashboardInfo({ id: mockState.dashboardInfo.id });
   });
 
   expect(applyDashboardLabelsColorOnLoad).toHaveBeenCalled();
   expect(screen.getByTestId('mock-dashboard-grid')).toBeInTheDocument();
 });
 
+const hasActive = (dataMask: DataMaskStateWithId) =>
+  hasActiveFiltersSelector({ dataMask });
+
 test('hasActiveFiltersSelector is false when no filter has a value', () => {
   expect(
-    hasActiveFiltersSelector({
-      dataMask: {
-        'NATIVE_FILTER-1': { id: 'NATIVE_FILTER-1', filterState: {} },
-        'NATIVE_FILTER-2': {
-          id: 'NATIVE_FILTER-2',
-          filterState: { value: [] },
-        },
-        'NATIVE_FILTER-3': {
-          id: 'NATIVE_FILTER-3',
-          filterState: { value: null },
-        },
+    hasActive({
+      'NATIVE_FILTER-1': { id: 'NATIVE_FILTER-1', filterState: {} },
+      'NATIVE_FILTER-2': {
+        id: 'NATIVE_FILTER-2',
+        filterState: { value: [] },
       },
-    } as any),
+      'NATIVE_FILTER-3': {
+        id: 'NATIVE_FILTER-3',
+        filterState: { value: null },
+      },
+    }),
   ).toBe(false);
 });
 
 test('hasActiveFiltersSelector is true when a native filter or cross-filter has a value', () => {
   expect(
-    hasActiveFiltersSelector({
-      dataMask: {
-        'NATIVE_FILTER-1': {
-          id: 'NATIVE_FILTER-1',
-          filterState: { value: ['CA'] },
-        },
+    hasActive({
+      'NATIVE_FILTER-1': {
+        id: 'NATIVE_FILTER-1',
+        filterState: { value: ['CA'] },
       },
-    } as any),
+    }),
   ).toBe(true);
   expect(
-    hasActiveFiltersSelector({
-      dataMask: { 42: { id: 42, filterState: { value: ['Boys'] } } },
-    } as any),
+    hasActive({ 42: { id: '42', filterState: { value: ['Boys'] } } }),
   ).toBe(true);
 });
 
 test('hasActiveFiltersSelector is true when filters are applied without a value', () => {
   // Unmatched ?f= URL filter: only extraFormData.filters is set
   expect(
-    hasActiveFiltersSelector({
-      dataMask: {
-        'NATIVE_FILTER-1': {
-          id: 'NATIVE_FILTER-1',
-          filterState: {},
-          extraFormData: {
-            filters: [{ col: 'country', op: 'IN', val: ['CA'] }],
-          },
+    hasActive({
+      'NATIVE_FILTER-1': {
+        id: 'NATIVE_FILTER-1',
+        filterState: {},
+        extraFormData: {
+          filters: [{ col: 'country', op: 'IN', val: ['CA'] }],
         },
       },
-    } as any),
+    }),
   ).toBe(true);
   // Select filter with the empty-filter option and nothing selected
   expect(
-    hasActiveFiltersSelector({
-      dataMask: {
-        'NATIVE_FILTER-1': {
-          id: 'NATIVE_FILTER-1',
-          filterState: { value: null },
-          extraFormData: {
-            adhoc_filters: [
-              {
-                expressionType: 'SQL',
-                clause: 'WHERE',
-                sqlExpression: '1 = 0',
-              },
-            ],
-          },
+    hasActive({
+      'NATIVE_FILTER-1': {
+        id: 'NATIVE_FILTER-1',
+        filterState: { value: null },
+        extraFormData: {
+          adhoc_filters: [
+            {
+              expressionType: 'SQL',
+              clause: 'WHERE',
+              sqlExpression: '1 = 0',
+            },
+          ],
         },
       },
-    } as any),
+    }),
   ).toBe(true);
   expect(
-    hasActiveFiltersSelector({
-      dataMask: {
-        'NATIVE_FILTER-1': {
-          id: 'NATIVE_FILTER-1',
-          filterState: { value: null },
-          extraFormData: { filters: [], adhoc_filters: [] },
-        },
+    hasActive({
+      'NATIVE_FILTER-1': {
+        id: 'NATIVE_FILTER-1',
+        filterState: { value: null },
+        extraFormData: { filters: [], adhoc_filters: [] },
       },
-    } as any),
+    }),
   ).toBe(false);
 });

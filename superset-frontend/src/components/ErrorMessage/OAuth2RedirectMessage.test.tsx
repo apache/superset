@@ -26,6 +26,8 @@ import { triggerQuery } from 'src/components/Chart/chartAction';
 import { onRefresh } from 'src/dashboard/actions/dashboardState';
 import { UNSAVED_CHART_ID } from 'src/explore/constants';
 import { api } from 'src/hooks/apiResources/queryApi';
+import { useDashboardInfoStore } from 'src/dashboard/stores';
+import type { DashboardInfo } from 'src/dashboard/types';
 import { OAuth2RedirectMessage } from '.';
 
 jest.mock('src/hooks/apiResources/queryApi', () => ({
@@ -130,6 +132,9 @@ beforeEach(() => {
       channels.push(channel);
       return channel;
     });
+  useDashboardInfoStore.setState({
+    dashboardInfo: { id: 'dashboard-id' } as unknown as DashboardInfo,
+  });
 });
 
 function simulateBroadcastMessage(data: OAuthMessage) {

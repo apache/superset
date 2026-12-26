@@ -25,6 +25,7 @@ import {
   SupersetClient,
 } from '@superset-ui/core';
 import { triggerQuery } from 'src/components/Chart/chartAction';
+import { clearDataMaskState, updateDataMask } from 'src/dataMask/actions';
 import exploreReducer, {
   ExploreState,
 } from 'src/explore/reducers/exploreReducer';
@@ -195,11 +196,12 @@ test('exploreCheckKey: the key of the store equals the key of the page', () => {
       } as unknown as ControlStateMapping,
       form_data: { dashboardId: 9 } as unknown as QueryFormData,
     },
-    dataMask: { 4: { ownState: { pageIndex: 2 } } },
   };
+  updateDataMask(4, { ownState: { pageIndex: 2 } });
   expect(exploreCheckKey(state)).toBe(
     timeRangeCheckKey(state.explore.controls!, { pageIndex: 2 }, 9),
   );
+  clearDataMaskState();
 });
 
 test('exploreRunAllowed: only a valid (or error) check for this key, with the policy loaded', () => {

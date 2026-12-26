@@ -36,16 +36,26 @@ import {
   fetchTimeRange,
   DatasourceType,
 } from '@superset-ui/core';
+import type { DataMaskStateWithId } from '@superset-ui/core';
 import {
   TimeFilterPlugin,
   SelectFilterPlugin,
   RangeFilterPlugin,
 } from 'src/filters/components';
 import fetchMock from 'fetch-mock';
-import { setActiveTabs } from 'src/dashboard/actions/dashboardState';
+import { FilterBarOrientation } from 'src/dashboard/types';
+import type { DashboardInfo, DashboardLayout } from 'src/dashboard/types';
+import {
+  useDashboardStateStore,
+  useDashboardLayoutStore,
+  useNativeFiltersStore,
+  useDashboardInfoStore,
+  selectCrossFiltersEnabled,
+  type FilterEntry,
+} from 'src/dashboard/stores';
+import { useDataMaskStore } from 'src/dataMask/useDataMaskStore';
+import { useDataMask } from 'src/dataMask/hooks';
 import type { Store } from 'redux';
-import { useSelector } from 'react-redux';
-import { FilterBarOrientation, RootState } from 'src/dashboard/types';
 import { ChartCustomizationPlugins } from 'src/constants';
 import { FILTER_BAR_TEST_ID } from './utils';
 import FilterBar from '.';
@@ -280,9 +290,48 @@ function setupTimeRangeMocks() {
 }
 
 function DashboardPage() {
-  const dataMask = useSelector((state: RootState) => state.dataMask);
+  const dataMask = useDataMask();
   return <output data-test="dashboard-mask">{JSON.stringify(dataMask)}</output>;
 }
+
+type SeedState = {
+  dataMask?: object;
+  nativeFilters?: { filters?: object };
+  dashboardInfo?: object;
+  dashboardState?: { activeTabs?: string[] };
+  dashboardLayout?: { present: object };
+};
+
+function seedStores(state?: object) {
+  const seed = state as SeedState | undefined;
+  useDataMaskStore.setState({
+    dataMask: (seed?.dataMask ?? {}) as DataMaskStateWithId,
+  });
+  useNativeFiltersStore.setState({
+    filters: (seed?.nativeFilters?.filters ?? {}) as Record<
+      string,
+      FilterEntry
+    >,
+  });
+  useDashboardInfoStore.setState({
+    dashboardInfo: (seed?.dashboardInfo ?? {}) as DashboardInfo,
+  });
+  useDashboardStateStore.setState({
+    activeTabs: seed?.dashboardState?.activeTabs ?? [],
+  });
+  useDashboardLayoutStore.setState({
+    layout: (seed?.dashboardLayout?.present ?? {}) as DashboardLayout,
+  });
+}
+
+// For tests that keep a handle on the Redux store: seeds the Zustand stores
+// from the same state.
+function createSeededStore(state: object): Store {
+  seedStores(state);
+  return createStore(state, reducerIndex);
+}
+
+const appliedMasks = () => useDataMaskStore.getState().dataMask;
 
 function renderFilterBar(
   props: { filtersOpen: boolean; toggleFiltersBar: jest.Mock },
@@ -290,6 +339,7 @@ function renderFilterBar(
   store?: Store,
   observeStore = false,
 ) {
+  if (!store) seedStores(state);
   return render(
     <>
       {observeStore && <DashboardPage />}
@@ -388,17 +438,23 @@ test('a hidden semantic display control does not populate the filter bar', async
 
 test('a hidden semantic display control leaves the horizontal bar empty', async () => {
   const customization = hiddenSemanticCustomization();
-  render(<FilterBar orientation={FilterBarOrientation.Horizontal} />, {
-    initialState: {
-      ...stateWithoutNativeFilters,
-      dashboardInfo: {
-        ...stateWithoutNativeFilters.dashboardInfo,
-        metadata: {
-          ...stateWithoutNativeFilters.dashboardInfo.metadata,
-          chart_customization_config: [customization],
-        },
+  const state = {
+    ...stateWithoutNativeFilters,
+    dashboardInfo: {
+      ...stateWithoutNativeFilters.dashboardInfo,
+      metadata: {
+        ...stateWithoutNativeFilters.dashboardInfo.metadata,
+        chart_customization_config: [customization],
       },
     },
+  };
+  useDataMaskStore.setState({ dataMask: {} });
+  useNativeFiltersStore.setState({ filters: {} });
+  useDashboardInfoStore.setState({
+    dashboardInfo: state.dashboardInfo as unknown as DashboardInfo,
+  });
+  render(<FilterBar orientation={FilterBarOrientation.Horizontal} />, {
+    initialState: state,
     useDnd: true,
     useRedux: true,
     useRouter: true,
@@ -672,9 +728,15 @@ test('Clear All stages filter_select clear without dispatching until Apply', asy
       activeTabs: ['ROOT_ID'],
     },
     dataMask: {
-      [filterId]: createDataMask(filterId, ['East'], {
-        filters: [{ col: 'region', op: 'IN', val: ['East'] }],
-      }),
+      // filterState carries a display `label` — Clear All must drop it,
+      // otherwise the filter indicator badge stays stale after Apply.
+      [filterId]: {
+        id: filterId,
+        filterState: { value: ['East'], label: 'East' },
+        extraFormData: {
+          filters: [{ col: 'region', op: 'IN', val: ['East'] }],
+        },
+      },
     },
     nativeFilters: {
       filters: { [filterId]: selectFilter },
@@ -703,9 +765,15 @@ test('Clear All stages filter_select clear without dispatching until Apply', asy
   await act(async () => {
     await userEvent.click(applyBtn);
   });
+  // value AND label cleared (toHaveBeenCalledWith is exact — a retained
+  // `label: 'East'` would fail this).
   expect(updateDataMaskSpy).toHaveBeenCalledWith(filterId, {
     id: filterId,
-    filterState: { value: null, validateStatus: undefined },
+    filterState: {
+      value: null,
+      label: undefined,
+      validateStatus: undefined,
+    },
     extraFormData: {},
   });
   updateDataMaskSpy.mockRestore();
@@ -889,8 +957,8 @@ test('a viewer can restore the selected default and apply it separately', async 
     },
     { name: 'restore-chart-data' },
   );
-  const store: Store = createStore(state, reducerIndex);
-  const appliedMask = () => (store.getState() as RootState).dataMask[id];
+  const store = createSeededStore(state);
+  const appliedMask = () => appliedMasks()[id];
   renderFilterBar(createOpenedBarProps(), undefined, store);
   await act(async () => {
     jest.advanceTimersByTime(1000);
@@ -971,6 +1039,19 @@ test('Clear All in horizontal bar does not re-apply default values', async () =>
       filtersState: {},
     },
   };
+
+  // The bar reads these from Zustand, not the Redux initialState.
+  useDataMaskStore.setState({ dataMask: stateHorizontal.dataMask });
+  useNativeFiltersStore.setState({
+    filters: stateHorizontal.nativeFilters.filters as Record<
+      string,
+      FilterEntry
+    >,
+  });
+  useDashboardInfoStore.setState({
+    dashboardInfo: stateHorizontal.dashboardInfo as unknown as DashboardInfo,
+  });
+  useDashboardStateStore.setState({ activeTabs: ['ROOT_ID'] });
 
   render(<FilterBar orientation={FilterBarOrientation.Horizontal} />, {
     initialState: stateHorizontal,
@@ -1428,6 +1509,15 @@ test('FilterBar with orientation=Horizontal routes to Horizontal layout instead 
   const state = createStateWithFilter(filter, dataMask, {
     filterBarOrientation: FilterBarOrientation.Horizontal,
   });
+  // The bar reads these from Zustand, not the Redux initialState.
+  useDataMaskStore.setState({ dataMask: state.dataMask });
+  useNativeFiltersStore.setState({
+    filters: state.nativeFilters.filters as Record<string, FilterEntry>,
+  });
+  useDashboardInfoStore.setState({
+    dashboardInfo: state.dashboardInfo as unknown as DashboardInfo,
+  });
+  useDashboardStateStore.setState({ activeTabs: ['ROOT_ID'] });
 
   render(<FilterBar orientation={FilterBarOrientation.Horizontal} />, {
     initialState: state,
@@ -1460,7 +1550,7 @@ test('FilterBar with orientation=Horizontal and no filters shows empty state alo
       dash_edit_perm: true,
       metadata: {
         native_filter_configuration: [],
-        filterBarOrientation: FilterBarOrientation.Horizontal,
+        filter_bar_orientation: FilterBarOrientation.Horizontal,
       },
     },
     dashboardState: {
@@ -1469,6 +1559,13 @@ test('FilterBar with orientation=Horizontal and no filters shows empty state alo
     },
     nativeFilters: { filters: {}, filtersState: {} },
   };
+  // The bar reads these from Zustand, not the Redux initialState.
+  useDataMaskStore.setState({ dataMask: {} });
+  useNativeFiltersStore.setState({ filters: {} });
+  useDashboardInfoStore.setState({
+    dashboardInfo: state.dashboardInfo as unknown as DashboardInfo,
+  });
+  useDashboardStateStore.setState({ activeTabs: ['ROOT_ID'] });
 
   render(<FilterBar orientation={FilterBarOrientation.Horizontal} />, {
     initialState: state,
@@ -1819,19 +1916,27 @@ function renderTimeFilterBar(
     }),
     dataMask,
   };
-  const store: Store = createStore(state, reducerIndex);
+  useDataMaskStore.setState({
+    dataMask: state.dataMask as DataMaskStateWithId,
+  });
+  useNativeFiltersStore.setState({
+    filters: state.nativeFilters.filters as Record<string, FilterEntry>,
+  });
+  useDashboardInfoStore.setState({
+    dashboardInfo: state.dashboardInfo as unknown as DashboardInfo,
+  });
+  useDashboardStateStore.setState({ activeTabs: ['ROOT_ID'] });
 
   render(<FilterBar orientation={FilterBarOrientation.Horizontal} />, {
-    store,
+    initialState: state,
     useDnd: true,
+    useRedux: true,
     useRouter: true,
   });
-
-  return store;
 }
 
-const getAppliedTimeMask = (store: Store) =>
-  (store.getState() as RootState).dataMask[TIME_FILTER_ID];
+const getAppliedTimeMask = () =>
+  useDataMaskStore.getState().dataMask[TIME_FILTER_ID];
 
 async function selectCurrentMonth(currentLabel: string) {
   await userEvent.click(screen.getByText(currentLabel));
@@ -1843,7 +1948,7 @@ async function selectCurrentMonth(currentLabel: string) {
   );
 }
 
-async function applyAndClearCurrentMonth(store: Store) {
+async function applyAndClearCurrentMonth() {
   const applyButton = screen.getByTestId(getTestId('apply-button'));
 
   await selectCurrentMonth('No filter');
@@ -1857,7 +1962,7 @@ async function applyAndClearCurrentMonth(store: Store) {
     jest.advanceTimersByTime(1000);
   });
 
-  expect(getAppliedTimeMask(store)).toEqual(
+  expect(getAppliedTimeMask()).toEqual(
     expect.objectContaining({
       filterState: expect.objectContaining({ value: 'Current month' }),
       extraFormData: { time_range: 'Current month' },
@@ -1882,13 +1987,13 @@ async function applyAndClearCurrentMonth(store: Store) {
     jest.advanceTimersByTime(1000);
   });
 
-  expect(getAppliedTimeMask(store)?.extraFormData).toEqual({});
+  expect(getAppliedTimeMask()?.extraFormData).toEqual({});
   expect(screen.getByText('No filter')).toBeInTheDocument();
 }
 
 test('FilterBar applies a time range selected from an empty applied entry and keeps its label', async () => {
   mockTimeRangeRequests();
-  const store = renderTimeFilterBar({
+  renderTimeFilterBar({
     [TIME_FILTER_ID]: {
       id: TIME_FILTER_ID,
       filterState: {},
@@ -1904,12 +2009,12 @@ test('FilterBar applies a time range selected from an empty applied entry and ke
   expect(screen.getByText('No filter')).toBeInTheDocument();
   expect(screen.getByTestId(getTestId('apply-button'))).toBeDisabled();
 
-  await applyAndClearCurrentMonth(store);
+  await applyAndClearCurrentMonth();
 });
 
 test('FilterBar applies a time range selected for a filter without an applied entry', async () => {
   mockTimeRangeRequests();
-  const store = renderTimeFilterBar({});
+  renderTimeFilterBar({});
 
   await act(async () => {
     jest.advanceTimersByTime(1000);
@@ -1917,7 +2022,7 @@ test('FilterBar applies a time range selected for a filter without an applied en
 
   expect(screen.getByText('No filter')).toBeInTheDocument();
 
-  await applyAndClearCurrentMonth(store);
+  await applyAndClearCurrentMonth();
 });
 
 test('FilterBar drops the selected time range when cross-filtering is disabled', async () => {
@@ -1931,7 +2036,7 @@ test('FilterBar drops the selected time range when cross-filtering is disabled',
     }),
   );
   mockedMakeApi.mockReturnValue(updateDashboardApi);
-  const store = renderTimeFilterBar(
+  renderTimeFilterBar(
     {
       [TIME_FILTER_ID]: createDataMask(TIME_FILTER_ID, 'Last week', {
         time_range: 'Last week',
@@ -1957,10 +2062,10 @@ test('FilterBar drops the selected time range when cross-filtering is disabled',
   expect(updateDashboardApi).toHaveBeenCalledWith({
     json_metadata: expect.stringContaining('"cross_filters_enabled":false'),
   });
-  expect(
-    (store.getState() as RootState).dashboardInfo.crossFiltersEnabled,
-  ).toBe(false);
-  expect(getAppliedTimeMask(store)).toBeUndefined();
+  expect(selectCrossFiltersEnabled(useDashboardInfoStore.getState())).toBe(
+    false,
+  );
+  expect(getAppliedTimeMask()).toBeUndefined();
   // The time filter is still configured and rendered; only its stale
   // selection is gone.
   expect(screen.getByText('Time range')).toBeInTheDocument();
@@ -2158,10 +2263,21 @@ test.each([
       semantic_selection_sources: sources,
       filters: [{ col: 'test_column', op: 'IN', val: ['West'] }],
     });
-    const store: Store = createStore(state, reducerIndex);
-    // createStore's object-typed reducer map loses the supplied reducer state.
-    const selectedMask = () =>
-      (store.getState() as unknown as Pick<RootState, 'dataMask'>).dataMask[id];
+    // The bar reads dataMask, filters and dashboardInfo from Zustand, and a
+    // remount must see the applied state, so seed the stores once here.
+    useDataMaskStore.setState({
+      dataMask: state.dataMask as unknown as DataMaskStateWithId,
+    });
+    useNativeFiltersStore.setState({
+      filters: state.nativeFilters.filters as unknown as Record<
+        string,
+        FilterEntry
+      >,
+    });
+    useDashboardInfoStore.setState({
+      dashboardInfo: state.dashboardInfo as unknown as DashboardInfo,
+    });
+    const selectedMask = () => useDataMaskStore.getState().dataMask[id];
     const mount = () =>
       render(
         <FilterBar
@@ -2173,7 +2289,7 @@ test.each([
             ...createOpenedBarProps(),
           }}
         />,
-        { store, useDnd: true, useRedux: true, useRouter: true },
+        { initialState: state, useDnd: true, useRedux: true, useRouter: true },
       );
     const view = mount();
     await act(async () => {
@@ -2702,7 +2818,7 @@ test('a defaultToFirstItem child applied before its options load commits the fir
       ),
     },
   };
-  const store: Store = createStore(state, reducerIndex);
+  const store = createSeededStore(state);
   renderFilterBar(createOpenedBarProps(), undefined, store);
 
   await act(async () => {
@@ -2729,8 +2845,7 @@ test('a defaultToFirstItem child applied before its options load commits the fir
     await userEvent.click(screen.getByTestId(getTestId('apply-button')));
   });
   expect(
-    (store.getState() as RootState).dataMask[defaultFirstChildId]?.filterState
-      ?.value,
+    appliedMasks()[defaultFirstChildId]?.filterState?.value,
   ).toBeUndefined();
 
   // Once the options arrive, the first one is applied without a second
@@ -2740,15 +2855,13 @@ test('a defaultToFirstItem child applied before its options load commits the fir
     jest.advanceTimersByTime(1000);
   });
   await waitFor(() => {
-    expect(
-      (store.getState() as RootState).dataMask[defaultFirstChildId]?.filterState
-        ?.value,
-    ).toEqual(['London']);
+    expect(appliedMasks()[defaultFirstChildId]?.filterState?.value).toEqual([
+      'London',
+    ]);
   });
-  expect(
-    (store.getState() as RootState).dataMask[defaultFirstChildId]?.extraFormData
-      ?.filters,
-  ).toEqual([{ col: 'city', op: 'IN', val: ['London'] }]);
+  expect(appliedMasks()[defaultFirstChildId]?.extraFormData?.filters).toEqual([
+    { col: 'city', op: 'IN', val: ['London'] },
+  ]);
 });
 
 test('a parent change returns a dependent child to its default when the default is still an option', async () => {
@@ -2757,7 +2870,7 @@ test('a parent change returns a dependent child to its default when the default 
     UK: ['London', 'Manchester'],
   });
   const { defaultChildId, state } = createCascadeDefaultState('London');
-  const store: Store = createStore(state, reducerIndex);
+  const store = createSeededStore(state);
   renderFilterBar(createOpenedBarProps(), undefined, store);
 
   await act(async () => {
@@ -2775,21 +2888,19 @@ test('a parent change returns a dependent child to its default when the default 
     await userEvent.click(applyBtn);
   });
   await waitFor(() => {
-    expect(
-      (store.getState() as RootState).dataMask[defaultChildId]?.filterState
-        ?.value,
-    ).toEqual(['London']);
+    expect(appliedMasks()[defaultChildId]?.filterState?.value).toEqual([
+      'London',
+    ]);
   });
-  expect(
-    (store.getState() as RootState).dataMask[defaultChildId]?.extraFormData
-      ?.filters,
-  ).toEqual([{ col: 'city', op: 'IN', val: ['London'] }]);
+  expect(appliedMasks()[defaultChildId]?.extraFormData?.filters).toEqual([
+    { col: 'city', op: 'IN', val: ['London'] },
+  ]);
 });
 
 test('a parent change leaves a dependent child empty when its default is no longer an option, and says which filter is blocking Apply', async () => {
   setupCascadeCityData({ USA: ['New York'], UK: ['London'] });
   const { state } = createCascadeDefaultState('New York');
-  const store: Store = createStore(state, reducerIndex);
+  const store = createSeededStore(state);
   renderFilterBar(createOpenedBarProps(), undefined, store);
 
   await act(async () => {
@@ -2930,7 +3041,7 @@ test.each([
     };
   });
 
-  const store: Store = createStore(state, reducerIndex);
+  const store = createSeededStore(state);
   renderFilterBar(createOpenedBarProps(), undefined, store);
 
   await act(async () => {
@@ -2943,10 +3054,7 @@ test.each([
   });
 
   await waitFor(() => {
-    expect(
-      (store.getState() as RootState).dataMask[rangeChildId]?.filterState
-        ?.value,
-    ).toEqual(expected);
+    expect(appliedMasks()[rangeChildId]?.filterState?.value).toEqual(expected);
   });
 });
 
@@ -3073,7 +3181,7 @@ test('a value picked on a mid-chain filter while its options reload still clears
     },
   };
 
-  const store: Store = createStore(state, reducerIndex);
+  const store = createSeededStore(state);
   renderFilterBar(createOpenedBarProps(), undefined, store);
 
   await act(async () => {
@@ -3103,9 +3211,7 @@ test('a value picked on a mid-chain filter while its options reload still clears
   // District re-scoped against the pick and found its default gone, instead of
   // keeping the one it resolved while City was still empty.
   await waitFor(() => {
-    expect(
-      (store.getState() as RootState).dataMask[districtId]?.filterState?.value,
-    ).toBeNull();
+    expect(appliedMasks()[districtId]?.filterState?.value).toBeNull();
   });
 
   await act(async () => {
@@ -3172,7 +3278,7 @@ test('one parent change resolves a whole chain of dependent filters', async () =
     },
   };
 
-  const store: Store = createStore(state, reducerIndex);
+  const store = createSeededStore(state);
   renderFilterBar(createOpenedBarProps(), undefined, store);
 
   await act(async () => {
@@ -3185,16 +3291,10 @@ test('one parent change resolves a whole chain of dependent filters', async () =
   });
 
   await waitFor(() => {
-    expect(
-      (store.getState() as RootState).dataMask[cityId]?.filterState?.value,
-    ).toEqual(['London']);
+    expect(appliedMasks()[cityId]?.filterState?.value).toEqual(['London']);
   });
-  expect(
-    (store.getState() as RootState).dataMask[districtId]?.filterState?.value,
-  ).toBeNull();
-  expect(
-    (store.getState() as RootState).dataMask[districtId]?.extraFormData,
-  ).toEqual({});
+  expect(appliedMasks()[districtId]?.filterState?.value).toBeNull();
+  expect(appliedMasks()[districtId]?.extraFormData).toEqual({});
 });
 
 test('changing a parent filter value leaves a dependent Time child alone', async () => {
@@ -3234,7 +3334,7 @@ test('changing a parent filter value leaves a dependent Time child alone', async
     },
   };
 
-  const store: Store = createStore(state, reducerIndex);
+  const store = createSeededStore(state);
   renderFilterBar(createOpenedBarProps(), undefined, store);
 
   await act(async () => {
@@ -3246,12 +3346,10 @@ test('changing a parent filter value leaves a dependent Time child alone', async
     await userEvent.click(screen.getByTestId(getTestId('apply-button')));
   });
 
-  expect(
-    (store.getState() as RootState).dataMask[timeChildId]?.filterState?.value,
-  ).toEqual('Last month');
-  expect(
-    (store.getState() as RootState).dataMask[timeChildId]?.extraFormData,
-  ).toEqual({ time_range: 'Last month' });
+  expect(appliedMasks()[timeChildId]?.filterState?.value).toEqual('Last month');
+  expect(appliedMasks()[timeChildId]?.extraFormData).toEqual({
+    time_range: 'Last month',
+  });
 });
 
 test('changing a parent filter value clears a dependent Range child with [null, null]', async () => {
@@ -3920,7 +4018,7 @@ test('an out-of-scope descendant cleared by a cascade stays cleared when its tab
     }),
   } as typeof state.dataMask;
 
-  const store: Store = createStore(state, reducerIndex);
+  const store = createSeededStore(state);
   const props = createOpenedBarProps();
   renderFilterBar(props, undefined, store);
 
@@ -3957,14 +4055,12 @@ test('an out-of-scope descendant cleared by a cascade stays cleared when its tab
   expect(outOfScopeCall).toBeDefined();
   expect(outOfScopeCall![1]?.filterState?.value).toEqual(null);
   expect(outOfScopeCall![1]?.extraFormData).toEqual({});
-  expect(
-    (store.getState() as RootState).dataMask[outOfScopeChildId]?.extraFormData,
-  ).toEqual({});
+  expect(appliedMasks()[outOfScopeChildId]?.extraFormData).toEqual({});
 
   // Switching to the descendant's tab shows it cleared, and there is no
   // second staged change left to apply there.
   await act(async () => {
-    store.dispatch(setActiveTabs(['TAB-inactive']));
+    useDashboardStateStore.setState({ activeTabs: ['TAB-inactive'] });
     jest.advanceTimersByTime(1000);
   });
 
@@ -4101,7 +4197,7 @@ test('a dependent filter left on a cascade-staged value stays empty when the das
     [defaultChildId]: createDataMask(defaultChildId, null, {}),
   } as typeof state.dataMask;
 
-  const store: Store = createStore(state, reducerIndex);
+  const store = createSeededStore(state);
   renderFilterBar(createOpenedBarProps(), undefined, store);
   await act(async () => {
     jest.advanceTimersByTime(2000);
@@ -4115,10 +4211,7 @@ test('a dependent filter left on a cascade-staged value stays empty when the das
     .forEach(([, dataMask]) => {
       expect(dataMask?.filterState?.value).toBeNull();
     });
-  expect(
-    (store.getState() as RootState).dataMask[defaultChildId]?.filterState
-      ?.value,
-  ).toBeNull();
+  expect(appliedMasks()[defaultChildId]?.filterState?.value).toBeNull();
   expect(screen.getByTestId(getTestId('apply-button'))).toBeDisabled();
   updateDataMaskSpy.mockRestore();
 });
@@ -4240,7 +4333,7 @@ test('an out-of-scope descendant with a default resolves it when its tab returns
     }),
   } as typeof state.dataMask;
 
-  const store: Store = createStore(state, reducerIndex);
+  const store = createSeededStore(state);
   renderFilterBar(createOpenedBarProps(), undefined, store);
 
   await act(async () => {
@@ -4269,15 +4362,14 @@ test('an out-of-scope descendant with a default resolves it when its tab returns
   // Its tab returns: the options load under the new parent value and still
   // offer the default, so the filter comes back to it.
   await act(async () => {
-    store.dispatch(setActiveTabs(['TAB-inactive']));
+    useDashboardStateStore.setState({ activeTabs: ['TAB-inactive'] });
     jest.advanceTimersByTime(1000);
   });
 
   await waitFor(() => {
-    expect(
-      (store.getState() as RootState).dataMask[outOfScopeChildId]?.filterState
-        ?.value,
-    ).toEqual(['Texas']);
+    expect(appliedMasks()[outOfScopeChildId]?.filterState?.value).toEqual([
+      'Texas',
+    ]);
   });
 
   updateDataMaskSpy.mockRestore();
@@ -4371,7 +4463,7 @@ test('a search typed while the re-scoped options load does not decide whether th
     },
   };
 
-  const store: Store = createStore(state, reducerIndex);
+  const store = createSeededStore(state);
   renderFilterBar(createOpenedBarProps(), undefined, store);
   await act(async () => {
     jest.advanceTimersByTime(1000);
@@ -4403,10 +4495,9 @@ test('a search typed while the re-scoped options load does not decide whether th
   // London is a UK city. A search the user ran in the window must not be what
   // decides the default is gone.
   await waitFor(() => {
-    expect(
-      (store.getState() as RootState).dataMask[searchChildId]?.filterState
-        ?.value,
-    ).toEqual(['London']);
+    expect(appliedMasks()[searchChildId]?.filterState?.value).toEqual([
+      'London',
+    ]);
   });
 });
 
@@ -4494,7 +4585,7 @@ test('a search the user ran does not decide whether a dependent default survives
     },
   };
 
-  const store: Store = createStore(state, reducerIndex);
+  const store = createSeededStore(state);
   renderFilterBar(createOpenedBarProps(), undefined, store);
   await act(async () => {
     jest.advanceTimersByTime(1000);
@@ -4523,35 +4614,26 @@ test('a search the user ran does not decide whether a dependent default survives
   // London is a UK city, so the default comes back: the search was dropped
   // before the options the default is judged against were fetched.
   await waitFor(() => {
-    expect(
-      (store.getState() as RootState).dataMask[searchChildId]?.filterState
-        ?.value,
-    ).toEqual(['London']);
+    expect(appliedMasks()[searchChildId]?.filterState?.value).toEqual([
+      'London',
+    ]);
   });
 });
 
 // What a Markdown link to this dashboard does when it changes the parent: it
 // writes the parent's new mask and the child's staged mask straight to the
 // applied state, then asks the bar to re-initialize the child.
-async function followLinkToUk(
-  store: Store,
-  stagedChildId: string,
-  stagedValue: unknown,
-) {
+async function followLinkToUk(stagedChildId: string, stagedValue: unknown) {
   await act(async () => {
-    store.dispatch(
-      dataMaskActions.updateDataMask(stagedChildId, {
-        extraFormData: {},
-        filterState: { value: stagedValue },
+    dataMaskActions.updateDataMask(stagedChildId, {
+      extraFormData: {},
+      filterState: { value: stagedValue },
+    });
+    dataMaskActions.updateDataMask(
+      parentId,
+      createDataMask(parentId, ['UK'], {
+        filters: [{ col: 'country', op: 'IN', val: ['UK'] }],
       }),
-    );
-    store.dispatch(
-      dataMaskActions.updateDataMask(
-        parentId,
-        createDataMask(parentId, ['UK'], {
-          filters: [{ col: 'country', op: 'IN', val: ['UK'] }],
-        }),
-      ),
     );
     requestCascadeReinit([stagedChildId]);
   });
@@ -4566,24 +4648,22 @@ test('a dependent cleared by a Markdown link resolves its configured default wit
     UK: ['London', 'Manchester'],
   });
   const { defaultChildId, state } = createCascadeDefaultState('London');
-  const store: Store = createStore(state, reducerIndex);
+  const store = createSeededStore(state);
   renderFilterBar(createOpenedBarProps(), undefined, store);
   await act(async () => {
     jest.advanceTimersByTime(1000);
   });
 
-  await followLinkToUk(store, defaultChildId, null);
+  await followLinkToUk(defaultChildId, null);
 
   await waitFor(() => {
-    expect(
-      (store.getState() as RootState).dataMask[defaultChildId]?.filterState
-        ?.value,
-    ).toEqual(['London']);
+    expect(appliedMasks()[defaultChildId]?.filterState?.value).toEqual([
+      'London',
+    ]);
   });
-  expect(
-    (store.getState() as RootState).dataMask[defaultChildId]?.extraFormData
-      ?.filters,
-  ).toEqual([{ col: 'city', op: 'IN', val: ['London'] }]);
+  expect(appliedMasks()[defaultChildId]?.extraFormData?.filters).toEqual([
+    { col: 'city', op: 'IN', val: ['London'] },
+  ]);
 });
 
 test('a defaultToFirstItem dependent cleared by a Markdown link applies the first option of the new scope without Apply', async () => {
@@ -4599,56 +4679,51 @@ test('a defaultToFirstItem dependent cleared by a Markdown link applies the firs
     chartsInScope: [18],
   });
   const baseState = createCascadeState();
-  const store: Store = createStore(
-    {
-      ...baseState,
-      nativeFilters: {
-        filters: {
-          [parentId]: baseState.nativeFilters.filters[parentId],
-          [defaultFirstChildId]: defaultFirstChild,
-        },
-        filtersState: {},
+  const store = createSeededStore({
+    ...baseState,
+    nativeFilters: {
+      filters: {
+        [parentId]: baseState.nativeFilters.filters[parentId],
+        [defaultFirstChildId]: defaultFirstChild,
       },
-      dashboardInfo: {
-        ...baseState.dashboardInfo,
-        metadata: {
-          native_filter_configuration: [
-            baseState.dashboardInfo.metadata.native_filter_configuration[0],
-            defaultFirstChild,
-          ],
-          chart_configuration: {},
-        },
-      },
-      dataMask: {
-        [parentId]: createDataMask(parentId, ['USA'], {
-          filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
-        }),
-        [defaultFirstChildId]: createDataMask(
-          defaultFirstChildId,
-          ['Champaign'],
-          { filters: [{ col: 'city', op: 'IN', val: ['Champaign'] }] },
-        ),
+      filtersState: {},
+    },
+    dashboardInfo: {
+      ...baseState.dashboardInfo,
+      metadata: {
+        native_filter_configuration: [
+          baseState.dashboardInfo.metadata.native_filter_configuration[0],
+          defaultFirstChild,
+        ],
+        chart_configuration: {},
       },
     },
-    reducerIndex,
-  );
+    dataMask: {
+      [parentId]: createDataMask(parentId, ['USA'], {
+        filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+      }),
+      [defaultFirstChildId]: createDataMask(
+        defaultFirstChildId,
+        ['Champaign'],
+        { filters: [{ col: 'city', op: 'IN', val: ['Champaign'] }] },
+      ),
+    },
+  });
   renderFilterBar(createOpenedBarProps(), undefined, store);
   await act(async () => {
     jest.advanceTimersByTime(1000);
   });
 
-  await followLinkToUk(store, defaultFirstChildId, undefined);
+  await followLinkToUk(defaultFirstChildId, undefined);
 
   await waitFor(() => {
-    expect(
-      (store.getState() as RootState).dataMask[defaultFirstChildId]?.filterState
-        ?.value,
-    ).toEqual(['London']);
+    expect(appliedMasks()[defaultFirstChildId]?.filterState?.value).toEqual([
+      'London',
+    ]);
   });
-  expect(
-    (store.getState() as RootState).dataMask[defaultFirstChildId]?.extraFormData
-      ?.filters,
-  ).toEqual([{ col: 'city', op: 'IN', val: ['London'] }]);
+  expect(appliedMasks()[defaultFirstChildId]?.extraFormData?.filters).toEqual([
+    { col: 'city', op: 'IN', val: ['London'] },
+  ]);
 });
 
 const autoSelectChildId = 'NATIVE_FILTER-cascade-auto-city';
@@ -4762,13 +4837,11 @@ function setupAutoSelectCascade({
       [autoSelectChildId]: childMask,
     },
   };
-  const store: Store = createStore(state, reducerIndex);
+  const store = createSeededStore(state);
   renderFilterBar(createOpenedBarProps(), undefined, store, observeStore);
-  return store;
 }
 
-const appliedChildState = (store: Store) =>
-  (store.getState() as RootState).dataMask[autoSelectChildId];
+const appliedChildState = () => appliedMasks()[autoSelectChildId];
 
 async function selectParentCountry(country: string) {
   const parentLabel = await screen.findByText('Country');
@@ -4791,7 +4864,7 @@ test('automatic initialization and cascading do not update DashboardPage during 
     .spyOn(console, 'error')
     .mockImplementation(() => {});
   try {
-    const store = setupAutoSelectCascade({
+    setupAutoSelectCascade({
       childValue: undefined,
       observeStore: true,
       citiesByCountry: { USA: ['Champaign'], UK: ['London'] },
@@ -4800,9 +4873,7 @@ test('automatic initialization and cascading do not update DashboardPage during 
       jest.advanceTimersByTime(1000);
     });
     await waitFor(() =>
-      expect(appliedChildState(store)?.filterState?.value).toEqual([
-        'Champaign',
-      ]),
+      expect(appliedChildState()?.filterState?.value).toEqual(['Champaign']),
     );
     await selectParentCountry('UK');
     await screen.findByText('London');
@@ -4820,7 +4891,7 @@ test('automatic initialization and cascading do not update DashboardPage during 
 
 test('an auto-select filter applies its only option on load without Apply', async () => {
   const logEventSpy = jest.spyOn(loggerActions, 'logEvent');
-  const store = setupAutoSelectCascade({
+  setupAutoSelectCascade({
     childValue: undefined,
     citiesByCountry: { USA: ['Champaign'] },
   });
@@ -4830,10 +4901,10 @@ test('an auto-select filter applies its only option on load without Apply', asyn
   });
 
   await waitFor(() => {
-    expect(appliedChildState(store)?.filterState?.value).toEqual(['Champaign']);
+    expect(appliedChildState()?.filterState?.value).toEqual(['Champaign']);
   });
-  expect(appliedChildState(store)?.filterState?.autoSelected).toBe(true);
-  expect(appliedChildState(store)?.extraFormData?.filters).toEqual([
+  expect(appliedChildState()?.filterState?.autoSelected).toBe(true);
+  expect(appliedChildState()?.extraFormData?.filters).toEqual([
     { col: 'city', op: 'IN', val: ['Champaign'] },
   ]);
   expect(
@@ -4848,7 +4919,7 @@ test('an auto-select filter applies its only option on load without Apply', asyn
 
 test('clearing an automatic pick with the clear icon is logged and stays cleared', async () => {
   const logEventSpy = jest.spyOn(loggerActions, 'logEvent');
-  const store = setupAutoSelectCascade({
+  setupAutoSelectCascade({
     childValue: ['Champaign'],
     childAutoSelected: true,
     citiesByCountry: { USA: ['Champaign'] },
@@ -4875,16 +4946,16 @@ test('clearing an automatic pick with the clear icon is logged and stays cleared
     LOG_ACTIONS_NATIVE_FILTER_AUTO_SELECT_CLEARED,
     { filter_id: autoSelectChildId },
   );
-  expect(appliedChildState(store)?.filterState?.value).toBeNull();
+  expect(appliedChildState()?.filterState?.value).toBeNull();
   await act(async () => {
     jest.advanceTimersByTime(1000);
   });
-  expect(appliedChildState(store)?.filterState?.value).toBeNull();
+  expect(appliedChildState()?.filterState?.value).toBeNull();
   logEventSpy.mockRestore();
 });
 
 test('an auto-select filter keeps a value restored from saved or shared state', async () => {
-  const store = setupAutoSelectCascade({
+  setupAutoSelectCascade({
     childValue: ['Urbana'],
     citiesByCountry: { USA: ['Champaign'] },
   });
@@ -4893,13 +4964,13 @@ test('an auto-select filter keeps a value restored from saved or shared state', 
     jest.advanceTimersByTime(1000);
   });
 
-  expect(appliedChildState(store)?.filterState?.value).toEqual(['Urbana']);
-  expect(appliedChildState(store)?.filterState?.autoSelected).toBeFalsy();
+  expect(appliedChildState()?.filterState?.value).toEqual(['Urbana']);
+  expect(appliedChildState()?.filterState?.autoSelected).toBeFalsy();
 });
 
 test('an auto-select pick after a parent change is staged and applied with Apply', async () => {
   const logEventSpy = jest.spyOn(loggerActions, 'logEvent');
-  const store = setupAutoSelectCascade({
+  setupAutoSelectCascade({
     childValue: ['Champaign'],
     childAutoSelected: true,
     citiesByCountry: { USA: ['Champaign'], UK: ['London'] },
@@ -4912,15 +4983,15 @@ test('an auto-select pick after a parent change is staged and applied with Apply
 
   // The pick is staged: the charts still use the applied Champaign.
   await screen.findByText('London');
-  expect(appliedChildState(store)?.filterState?.value).toEqual(['Champaign']);
+  expect(appliedChildState()?.filterState?.value).toEqual(['Champaign']);
 
   await act(async () => {
     await userEvent.click(screen.getByTestId(getTestId('apply-button')));
   });
 
-  expect(appliedChildState(store)?.filterState?.value).toEqual(['London']);
-  expect(appliedChildState(store)?.filterState?.autoSelected).toBe(true);
-  expect(appliedChildState(store)?.extraFormData?.filters).toEqual([
+  expect(appliedChildState()?.filterState?.value).toEqual(['London']);
+  expect(appliedChildState()?.filterState?.autoSelected).toBe(true);
+  expect(appliedChildState()?.extraFormData?.filters).toEqual([
     { col: 'city', op: 'IN', val: ['London'] },
   ]);
   expect(logEventSpy).toHaveBeenCalledWith(
@@ -4931,7 +5002,7 @@ test('an auto-select pick after a parent change is staged and applied with Apply
 });
 
 test('a parent change that leaves several options clears the automatic pick', async () => {
-  const store = setupAutoSelectCascade({
+  setupAutoSelectCascade({
     childValue: ['Champaign'],
     childAutoSelected: true,
     citiesByCountry: { USA: ['Champaign'], UK: ['London', 'Leeds'] },
@@ -4951,9 +5022,9 @@ test('a parent change that leaves several options clears the automatic pick', as
     await userEvent.click(screen.getByTestId(getTestId('apply-button')));
   });
 
-  expect(appliedChildState(store)?.filterState?.value).toBeNull();
-  expect(appliedChildState(store)?.filterState?.autoSelected).toBeFalsy();
-  expect(appliedChildState(store)?.extraFormData).toEqual({});
+  expect(appliedChildState()?.filterState?.value).toBeNull();
+  expect(appliedChildState()?.filterState?.autoSelected).toBeFalsy();
+  expect(appliedChildState()?.extraFormData).toEqual({});
 });
 
 test('an auto-select child applied before its options load commits the value it settles on', async () => {
@@ -4961,7 +5032,7 @@ test('an auto-select child applied before its options load commits the value it 
   const ukCities = new Promise<string[]>(resolve => {
     releaseUkCities = resolve;
   });
-  const store = setupAutoSelectCascade({
+  setupAutoSelectCascade({
     childValue: ['Champaign'],
     childAutoSelected: true,
     citiesByCountry: { USA: ['Champaign'], UK: ukCities },
@@ -4974,8 +5045,8 @@ test('an auto-select child applied before its options load commits the value it 
   await act(async () => {
     await userEvent.click(screen.getByTestId(getTestId('apply-button')));
   });
-  expect(appliedChildState(store)?.filterState?.value).toBeUndefined();
-  expect(appliedChildState(store)?.filterState?.autoSelectPending).toBe(true);
+  expect(appliedChildState()?.filterState?.value).toBeUndefined();
+  expect(appliedChildState()?.filterState?.autoSelectPending).toBe(true);
 
   await act(async () => {
     releaseUkCities(['London']);
@@ -4983,11 +5054,9 @@ test('an auto-select child applied before its options load commits the value it 
   });
 
   await waitFor(() => {
-    expect(appliedChildState(store)?.filterState?.value).toEqual(['London']);
+    expect(appliedChildState()?.filterState?.value).toEqual(['London']);
   });
-  expect(appliedChildState(store)?.filterState?.autoSelectPending).toBe(
-    undefined,
-  );
+  expect(appliedChildState()?.filterState?.autoSelectPending).toBe(undefined);
 });
 
 test.each([
@@ -5098,7 +5167,7 @@ test.each([
       }),
     } as typeof state.dataMask;
 
-    const store: Store = createStore(state, reducerIndex);
+    const store = createSeededStore(state);
     const props = createOpenedBarProps();
     renderFilterBar(props, undefined, store);
 
@@ -5137,15 +5206,12 @@ test.each([
     expect(outOfScopeCall![1]?.filterState?.value).toBeUndefined();
     expect(outOfScopeCall![1]?.filterState?.autoSelectPending).toBe(true);
     expect(outOfScopeCall![1]?.extraFormData).toEqual({});
-    expect(
-      (store.getState() as RootState).dataMask[outOfScopeChildId]
-        ?.extraFormData,
-    ).toEqual({});
+    expect(appliedMasks()[outOfScopeChildId]?.extraFormData).toEqual({});
 
     // Switching to the descendant's tab shows it cleared, and there is no
     // second staged change left to apply there.
     await act(async () => {
-      store.dispatch(setActiveTabs(['TAB-inactive']));
+      useDashboardStateStore.setState({ activeTabs: ['TAB-inactive'] });
       jest.advanceTimersByTime(1000);
     });
 
@@ -5156,24 +5222,18 @@ test.each([
     expect(within(neighborhoodFormItem).queryByText('Texas')).toBeNull();
     await waitFor(() =>
       expect(
-        (store.getState() as RootState).dataMask[outOfScopeChildId]?.filterState
-          ?.autoSelectPending,
+        appliedMasks()[outOfScopeChildId]?.filterState?.autoSelectPending,
       ).toBeUndefined(),
     );
     expect(
-      (store.getState() as RootState).dataMask[outOfScopeChildId]?.filterState
-        ?.autoSelectEvaluated,
+      appliedMasks()[outOfScopeChildId]?.filterState?.autoSelectEvaluated,
     ).toBe(true);
 
-    expect(
-      (store.getState() as RootState).dataMask[outOfScopeChildId]?.filterState
-        ?.value,
-    ).toEqual(neighborhoods.length === 1 ? neighborhoods : null);
+    expect(appliedMasks()[outOfScopeChildId]?.filterState?.value).toEqual(
+      neighborhoods.length === 1 ? neighborhoods : null,
+    );
     if (neighborhoods.length !== 1) {
-      expect(
-        (store.getState() as RootState).dataMask[outOfScopeChildId]
-          ?.extraFormData,
-      ).toEqual({});
+      expect(appliedMasks()[outOfScopeChildId]?.extraFormData).toEqual({});
       expect(screen.getByTestId(getTestId('apply-button'))).toBeDisabled();
     }
     if (neighborhoods.length > 1) {
@@ -5187,18 +5247,14 @@ test.each([
         await userEvent.click(option);
         jest.advanceTimersByTime(1000);
       });
-      expect(
-        (store.getState() as RootState).dataMask[outOfScopeChildId]
-          ?.extraFormData,
-      ).toEqual({});
+      expect(appliedMasks()[outOfScopeChildId]?.extraFormData).toEqual({});
       await act(async () => {
         await userEvent.click(screen.getByTestId(getTestId('apply-button')));
         jest.advanceTimersByTime(1000);
       });
-      expect(
-        (store.getState() as RootState).dataMask[outOfScopeChildId]
-          ?.extraFormData?.filters,
-      ).toEqual([{ col: 'neighborhood', op: 'IN', val: [neighborhoods[0]] }]);
+      expect(appliedMasks()[outOfScopeChildId]?.extraFormData?.filters).toEqual(
+        [{ col: 'neighborhood', op: 'IN', val: [neighborhoods[0]] }],
+      );
     }
     updateDataMaskSpy.mockRestore();
   },
@@ -5207,35 +5263,31 @@ test.each([
 test.each([[['Champaign', 'Urbana']], [[]]])(
   'an initial auto-select evaluation with %j applies its completion marker',
   async cities => {
-    const store = setupAutoSelectCascade({
+    setupAutoSelectCascade({
       childValue: undefined,
       citiesByCountry: { USA: cities },
     });
     await act(async () => jest.advanceTimersByTime(1000));
     await waitFor(() =>
-      expect(appliedChildState(store)?.filterState?.autoSelectEvaluated).toBe(
-        true,
-      ),
+      expect(appliedChildState()?.filterState?.autoSelectEvaluated).toBe(true),
     );
-    expect(appliedChildState(store)?.filterState?.value).toBeNull();
-    expect(appliedChildState(store)?.filterState?.autoSelected).toBeUndefined();
+    expect(appliedChildState()?.filterState?.value).toBeNull();
+    expect(appliedChildState()?.filterState?.autoSelected).toBeUndefined();
   },
 );
 
 test('a required auto-select filter with several options stays unfiltered until Apply', async () => {
-  const store = setupAutoSelectCascade({
+  setupAutoSelectCascade({
     childValue: undefined,
     required: true,
     citiesByCountry: { USA: ['Champaign', 'Urbana'] },
   });
   await act(async () => jest.advanceTimersByTime(1000));
   await waitFor(() =>
-    expect(appliedChildState(store)?.filterState?.autoSelectEvaluated).toBe(
-      true,
-    ),
+    expect(appliedChildState()?.filterState?.autoSelectEvaluated).toBe(true),
   );
-  expect(appliedChildState(store)?.filterState?.value).toBeNull();
-  expect(appliedChildState(store)?.extraFormData).toEqual({});
+  expect(appliedChildState()?.filterState?.value).toBeNull();
+  expect(appliedChildState()?.extraFormData).toEqual({});
   // An empty required filter cannot be applied. Selecting a valid option
   // remains staged until the viewer applies it.
   expect(screen.getByTestId(getTestId('apply-button'))).toBeDisabled();
@@ -5250,12 +5302,12 @@ test('a required auto-select filter with several options stays unfiltered until 
     await userEvent.click(option);
     jest.advanceTimersByTime(1000);
   });
-  expect(appliedChildState(store)?.extraFormData).toEqual({});
+  expect(appliedChildState()?.extraFormData).toEqual({});
   await act(async () => {
     await userEvent.click(screen.getByTestId(getTestId('apply-button')));
     jest.advanceTimersByTime(1000);
   });
-  expect(appliedChildState(store)?.extraFormData?.filters).toEqual([
+  expect(appliedChildState()?.extraFormData?.filters).toEqual([
     { col: 'city', op: 'IN', val: ['Champaign'] },
   ]);
 });
@@ -5263,7 +5315,7 @@ test('a required auto-select filter with several options stays unfiltered until 
 test.each([[['London', 'Leeds']], [[]]])(
   'a required auto-select child restored pending settles unfiltered with %j',
   async cities => {
-    const store = setupAutoSelectCascade({
+    setupAutoSelectCascade({
       childValue: undefined,
       childPending: true,
       required: true,
@@ -5271,21 +5323,17 @@ test.each([[['London', 'Leeds']], [[]]])(
     });
     await act(async () => jest.advanceTimersByTime(1000));
     await waitFor(() =>
-      expect(appliedChildState(store)?.filterState?.autoSelectEvaluated).toBe(
-        true,
-      ),
+      expect(appliedChildState()?.filterState?.autoSelectEvaluated).toBe(true),
     );
-    expect(
-      appliedChildState(store)?.filterState?.autoSelectPending,
-    ).toBeUndefined();
-    expect(appliedChildState(store)?.filterState?.value).toBeNull();
-    expect(appliedChildState(store)?.extraFormData).toEqual({});
+    expect(appliedChildState()?.filterState?.autoSelectPending).toBeUndefined();
+    expect(appliedChildState()?.filterState?.value).toBeNull();
+    expect(appliedChildState()?.extraFormData).toEqual({});
     expect(screen.getByTestId(getTestId('apply-button'))).toBeDisabled();
   },
 );
 
 test('an initially unset parent keeps a later sole-option cascade staged after an unchanged empty evaluation', async () => {
-  const store = setupAutoSelectCascade({
+  setupAutoSelectCascade({
     parentValue: null,
     childValue: undefined,
     citiesByCountry: {
@@ -5296,42 +5344,32 @@ test('an initially unset parent keeps a later sole-option cascade staged after a
   });
   await act(async () => jest.advanceTimersByTime(1000));
   await waitFor(() =>
-    expect(appliedChildState(store)?.filterState?.autoSelectEvaluated).toBe(
-      true,
-    ),
+    expect(appliedChildState()?.filterState?.autoSelectEvaluated).toBe(true),
   );
-  expect(appliedChildState(store)?.filterState?.value).toBeNull();
+  expect(appliedChildState()?.filterState?.value).toBeNull();
 
   await selectParentCountry('UK');
   await act(async () => {
     await userEvent.click(screen.getByTestId(getTestId('apply-button')));
     jest.advanceTimersByTime(1000);
   });
-  expect(
-    (store.getState() as RootState).dataMask[parentId]?.filterState?.value,
-  ).toEqual(['UK']);
-  expect(appliedChildState(store)?.extraFormData).toEqual({});
+  expect(appliedMasks()[parentId]?.filterState?.value).toEqual(['UK']);
+  expect(appliedChildState()?.extraFormData).toEqual({});
 
   await selectParentCountry('USA');
   await screen.findByText('Champaign');
   // The charts retain the applied parent and empty child until Apply.
-  expect(
-    (store.getState() as RootState).dataMask[parentId]?.filterState?.value,
-  ).toEqual(['UK']);
-  expect(appliedChildState(store)?.filterState?.value).toBeNull();
-  expect(appliedChildState(store)?.extraFormData).toEqual({});
+  expect(appliedMasks()[parentId]?.filterState?.value).toEqual(['UK']);
+  expect(appliedChildState()?.filterState?.value).toBeNull();
+  expect(appliedChildState()?.extraFormData).toEqual({});
 
   await act(async () => {
     await userEvent.click(screen.getByTestId(getTestId('apply-button')));
   });
-  expect(
-    (store.getState() as RootState).dataMask[parentId]?.filterState?.value,
-  ).toEqual(['USA']);
-  expect(appliedChildState(store)?.filterState?.value).toEqual(['Champaign']);
-  expect(
-    appliedChildState(store)?.filterState?.autoSelectPending,
-  ).toBeUndefined();
-  expect(appliedChildState(store)?.extraFormData?.filters).toEqual([
+  expect(appliedMasks()[parentId]?.filterState?.value).toEqual(['USA']);
+  expect(appliedChildState()?.filterState?.value).toEqual(['Champaign']);
+  expect(appliedChildState()?.filterState?.autoSelectPending).toBeUndefined();
+  expect(appliedChildState()?.extraFormData?.filters).toEqual([
     { col: 'city', op: 'IN', val: ['Champaign'] },
   ]);
 });
@@ -5428,11 +5466,9 @@ async function renderRequiredFirstFilter({
         },
       }
     : baseState;
-  const store: Store = createStore(state, reducerIndex);
+  const store = createSeededStore(state);
   const appliedValue = () =>
-    (store.getState() as unknown as Pick<RootState, 'dataMask'>).dataMask[
-      requiredFirstResetId
-    ]?.filterState?.value;
+    appliedMasks()[requiredFirstResetId]?.filterState?.value;
 
   renderFilterBar(createOpenedBarProps(), undefined, store);
   await act(async () => {
@@ -5441,12 +5477,10 @@ async function renderRequiredFirstFilter({
 
   const resetAppliedValue = async () => {
     act(() => {
-      store.dispatch(
-        dataMaskActions.updateDataMask(requiredFirstResetId, {
-          filterState: { value: undefined },
-          extraFormData: {},
-        }),
-      );
+      dataMaskActions.updateDataMask(requiredFirstResetId, {
+        filterState: { value: undefined },
+        extraFormData: {},
+      });
     });
     await act(async () => {
       jest.advanceTimersByTime(1000);
@@ -5603,10 +5637,8 @@ test.each([true, false])(
         }),
       },
     };
-    const store: Store = createStore(state, reducerIndex);
-    const childValue = () =>
-      (store.getState() as RootState).dataMask[childFirstId]?.filterState
-        ?.value;
+    const store = createSeededStore(state);
+    const childValue = () => appliedMasks()[childFirstId]?.filterState?.value;
     renderFilterBar(createOpenedBarProps(), undefined, store);
 
     await act(async () => {
@@ -5645,7 +5677,7 @@ test.each([true, false])(
     }
 
     const appliedValues: unknown[] = [];
-    const unsubscribe = store.subscribe(() => {
+    const unsubscribe = useDataMaskStore.subscribe(() => {
       appliedValues.push(childValue());
     });
     await act(async () => {

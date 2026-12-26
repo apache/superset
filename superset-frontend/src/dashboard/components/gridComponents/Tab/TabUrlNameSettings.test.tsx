@@ -17,7 +17,8 @@
  * under the License.
  */
 import { render, screen, userEvent } from 'spec/helpers/testing-library';
-import type { LayoutItem } from 'src/dashboard/types';
+import { useDashboardLayoutStore } from 'src/dashboard/stores';
+import type { DashboardLayout, LayoutItem } from 'src/dashboard/types';
 import TabUrlNameSettings from './TabUrlNameSettings';
 
 const layout = {
@@ -46,17 +47,15 @@ const layout = {
 
 const setup = (tabId: keyof typeof layout) => {
   const updateComponents = jest.fn();
+  useDashboardLayoutStore.setState({
+    layout: layout as unknown as DashboardLayout,
+  });
   render(
     <TabUrlNameSettings
       component={layout[tabId] as unknown as LayoutItem}
       updateComponents={updateComponents}
     />,
-    {
-      useRedux: true,
-      initialState: {
-        dashboardLayout: { past: [], present: layout, future: [] },
-      },
-    },
+    { useRedux: true },
   );
   return updateComponents;
 };

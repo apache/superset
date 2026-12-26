@@ -17,24 +17,21 @@
  * under the License.
  */
 import { renderHook, act } from '@testing-library/react';
-import { useSelector } from 'react-redux';
 import { SupersetClient } from '@superset-ui/core';
 import { logging } from '@apache-superset/core/utils';
+import seedDashboardStores from 'spec/helpers/seedDashboardStores';
 import { hasStatefulCharts } from 'src/dashboard/util/chartStateConverter';
 import { useDownloadScreenshot } from './useDownloadScreenshot';
 import { DownloadScreenshotFormat } from '../components/menu/DownloadMenuItems/types';
 
+// Spread the real module so the dashboard store import graph (DatasourceType,
+// etc., pulled in via the stores barrel → crossFilters → constants) resolves;
+// override only the network client the test drives.
 jest.mock('@superset-ui/core', () => ({
+  ...jest.requireActual('@superset-ui/core'),
   SupersetClient: {
     post: jest.fn(),
     get: jest.fn(),
-  },
-  SupersetApiError: class SupersetApiError extends Error {
-    status: number;
-    constructor(message: string, status: number) {
-      super(message);
-      this.status = status;
-    }
   },
 }));
 
@@ -42,10 +39,6 @@ jest.mock('@apache-superset/core/utils', () => ({
   logging: {
     error: jest.fn(),
   },
-}));
-
-jest.mock('react-redux', () => ({
-  useSelector: jest.fn(() => undefined),
 }));
 
 jest.mock('src/components/MessageToasts/withToasts', () => ({
@@ -75,18 +68,16 @@ const CHART_STATES = {
   },
 };
 
-const mockDashboardState = (chartStates: object) =>
-  (useSelector as jest.Mock).mockImplementation(selector =>
-    selector({
-      dashboardState: {
-        activeTabs: ['TAB-1'],
-        directPathToChild: ['ROOT_ID', 'TAB-1', 'CHART-42'],
-        chartStates,
-      },
-      dataMask: {},
-      sliceEntities: { slices: { 42: { viz_type: 'ag-grid-table' } } },
-    }),
-  );
+const seedChartStates = (chartStates: object) =>
+  seedDashboardStores({
+    dashboardState: {
+      activeTabs: ['TAB-1'],
+      directPathToChild: ['ROOT_ID', 'TAB-1', 'CHART-42'],
+      chartStates,
+    },
+    dataMask: {},
+    sliceEntities: { slices: { 42: { viz_type: 'ag-grid-table' } } },
+  });
 
 let createObjectURLDescriptor: PropertyDescriptor | undefined;
 let revokeObjectURLDescriptor: PropertyDescriptor | undefined;
@@ -146,7 +137,7 @@ beforeEach(() => {
     'revokeObjectURL',
   );
   jest.clearAllMocks();
-  (useSelector as jest.Mock).mockImplementation(() => undefined);
+  seedDashboardStores();
   (hasStatefulCharts as jest.Mock).mockReturnValue(false);
   // Default: GET hangs so microtask chains don't throw on undefined in tests
   // that only care about POST behavior.
@@ -362,7 +353,7 @@ test('logs dashboardId, format, and the error when the initial screenshot reques
 
 test('sends chartStates when the dashboard has stateful charts with saved state', async () => {
   mockPostSuccess();
-  mockDashboardState(CHART_STATES);
+  seedChartStates(CHART_STATES);
   (hasStatefulCharts as jest.Mock).mockReturnValue(true);
 
   await triggerDownload();
@@ -379,7 +370,7 @@ test('sends chartStates when the dashboard has stateful charts with saved state'
 
 test('omits chartStates when the dashboard has no stateful charts', async () => {
   mockPostSuccess();
-  mockDashboardState(CHART_STATES);
+  seedChartStates(CHART_STATES);
 
   await triggerDownload();
 
@@ -389,7 +380,7 @@ test('omits chartStates when the dashboard has no stateful charts', async () => 
 
 test('omits chartStates when no chart state has been saved', async () => {
   mockPostSuccess();
-  mockDashboardState({});
+  seedChartStates({});
   (hasStatefulCharts as jest.Mock).mockReturnValue(true);
 
   await triggerDownload();
