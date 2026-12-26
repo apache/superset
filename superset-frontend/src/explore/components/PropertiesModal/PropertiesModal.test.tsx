@@ -24,7 +24,12 @@ import {
   waitFor,
 } from 'spec/helpers/testing-library';
 import fetchMock from 'fetch-mock';
-import { isFeatureEnabled, FeatureFlag } from '@superset-ui/core';
+import {
+  isFeatureEnabled,
+  FeatureFlag,
+  createDurationFormatter,
+  getNumberFormatterRegistry,
+} from '@superset-ui/core';
 import PropertiesModal, { PropertiesModalProps } from '.';
 
 jest.mock('@superset-ui/core', () => ({
@@ -478,4 +483,190 @@ test('Should show Viewers picker when ENABLE_VIEWERS is on', async () => {
   });
 
   mockIsFeatureEnabled.mockRestore();
+});
+
+// setupFormatters registers this for the app
+getNumberFormatterRegistry().registerValue(
+  'DURATION_SUB',
+  createDurationFormatter({ locale: 'en', formatSubMilliseconds: true }),
+);
+
+const openConfiguration = async () => {
+  await userEvent.click(
+    await screen.findByRole('tab', { name: /^Configuration/ }),
+  );
+};
+
+const cacheUsageUrl = (sliceId: number) =>
+  `glob:*/api/v1/chart/${sliceId}/cache_usage/`;
+
+const renderCacheUsageModal = async (
+  sliceId: number,
+  usage: object | number,
+) => {
+  fetchMock.get(cacheUsageUrl(sliceId), usage, {
+    name: `cache-usage-${sliceId}`,
+  });
+  fetchMock.get(`glob:*/api/v1/chart/${sliceId}?*`, {
+    result: { editors: [] },
+  });
+  const props = createProps();
+  props.slice = { ...props.slice, slice_id: sliceId };
+  renderModal(props);
+  await openConfiguration();
+  await screen.findByRole('textbox', { name: 'Cache timeout' });
+};
+
+const showUsage = () =>
+  userEvent.click(
+    screen.getByRole('button', { name: 'Show last 7 days usage' }),
+  );
+
+const usage = {
+  result: {
+    loads: 120,
+    cache_hits: 102,
+    cache_misses: 18,
+    hit_rate: 0.85,
+    median_query_ms: 1200,
+    p90_query_ms: 5100,
+    sampled: false,
+  },
+};
+
+test('Should not request cache usage when the modal opens', async () => {
+  await renderCacheUsageModal(319, usage);
+
+  expect(
+    screen.getByRole('button', { name: 'Show last 7 days usage' }),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent(/^$/);
+  expect(fetchMock.callHistory.called(cacheUsageUrl(319))).toBe(false);
+});
+
+test('Should show recent cache usage when the link is clicked', async () => {
+  await renderCacheUsageModal(320, usage);
+  await showUsage();
+
+  // each sentence is its own translated string, on its own line
+  expect(
+    await screen.findByText('Last 7 days: 120 loads, 85% from cache.'),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      'Queries that missed the cache took 1s 200ms median, 5s 100ms p90.',
+    ),
+  ).toBeInTheDocument();
+  expect(fetchMock.callHistory.calls(cacheUsageUrl(320))).toHaveLength(1);
+  // the link stays, so focus is kept and the numbers can be refreshed
+  expect(
+    screen.getByRole('button', { name: 'Show last 7 days usage' }),
+  ).toBeInTheDocument();
+});
+
+test('Should omit query times and say when the logs were sampled', async () => {
+  await renderCacheUsageModal(323, {
+    result: {
+      ...usage.result,
+      loads: 1,
+      cache_hits: 0,
+      cache_misses: 1,
+      hit_rate: 0,
+      median_query_ms: null,
+      p90_query_ms: null,
+      sampled: true,
+    },
+  });
+  await showUsage();
+
+  expect(
+    await screen.findByText('Last 7 days: 1 load, 0% from cache.'),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText('Based on the latest 10,000 requests only.'),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/^Queries that missed/)).not.toBeInTheDocument();
+});
+
+test('Should show a fallback when there were no loads', async () => {
+  await renderCacheUsageModal(321, {
+    result: {
+      loads: 0,
+      cache_hits: 0,
+      cache_misses: 0,
+      hit_rate: null,
+      median_query_ms: null,
+      p90_query_ms: null,
+      sampled: false,
+    },
+  });
+  await showUsage();
+
+  expect(
+    await screen.findByText('No chart loads in the last 7 days'),
+  ).toBeInTheDocument();
+});
+
+test('Should show the reason the server gives when there is no usage data', async () => {
+  await renderCacheUsageModal(324, {
+    result: null,
+    message: 'Event logging to the database is disabled',
+  });
+  await showUsage();
+
+  expect(
+    await screen.findByText('Event logging to the database is disabled'),
+  ).toBeInTheDocument();
+});
+
+test('Should fall back to a generic text when the server gives no reason', async () => {
+  await renderCacheUsageModal(325, { result: null });
+  await showUsage();
+
+  expect(
+    await screen.findByText('Usage data is not available'),
+  ).toBeInTheDocument();
+});
+
+test('Should not send a second request while one is in flight', async () => {
+  await renderCacheUsageModal(326, usage);
+  // hold the response back, or it can land between the two clicks
+  fetchMock.removeRoute('cache-usage-326');
+  fetchMock.get(cacheUsageUrl(326), usage, { delay: 500 });
+  const link = screen.getByRole('button', { name: 'Show last 7 days usage' });
+  // two clicks before the first response can arrive
+  await userEvent.dblClick(link);
+
+  expect(
+    await screen.findByText('Last 7 days: 120 loads, 85% from cache.'),
+  ).toBeInTheDocument();
+  expect(fetchMock.callHistory.calls(cacheUsageUrl(326))).toHaveLength(1);
+});
+
+test('Should show the error and allow a retry when the request fails', async () => {
+  await renderCacheUsageModal(322, {
+    status: 403,
+    body: { message: 'Forbidden' },
+  });
+  await showUsage();
+
+  expect(
+    await screen.findByText('Could not load usage data: Forbidden'),
+  ).toBeInTheDocument();
+
+  fetchMock.removeRoute('cache-usage-322');
+  fetchMock.get(cacheUsageUrl(322), usage);
+  await showUsage();
+
+  expect(
+    await screen.findByText(/^Last 7 days: 120 loads/),
+  ).toBeInTheDocument();
+});
+
+test('Should not offer cache usage for an unsaved chart', async () => {
+  await renderCacheUsageModal(0, usage);
+
+  expect(
+    screen.queryByRole('button', { name: 'Show last 7 days usage' }),
+  ).not.toBeInTheDocument();
 });
