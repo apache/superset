@@ -56,6 +56,8 @@ from tests.unit_tests.fixtures.common import (
     create_columnar_file,
     create_csv_file,
     create_excel_file,
+    make_zip_with_bad_directory_offset,
+    make_zip_with_bad_utf8_name,
 )
 
 
@@ -1249,6 +1251,9 @@ def test_corrupt_zip_import(client: Any, full_api_access: None) -> None:
         bundle.writestr("bundle/metadata.yaml", "version: 1.0.0\n")
     corrupt = BytesIO(buf.getvalue().replace(b"PK\x01\x02", b"XXXX"))
     assert is_zipfile(corrupt)
+    # is_zipfile leaves the stream at the end record; rewind so the whole file
+    # is posted
+    corrupt.seek(0)
     form_data = {
         "formData": (corrupt, "corrupt.zip"),
     }
@@ -1278,6 +1283,53 @@ def test_corrupt_zip_import(client: Any, full_api_access: None) -> None:
             }
         ]
     }
+
+
+@pytest.mark.parametrize(
+    "make_zip",
+    [make_zip_with_bad_directory_offset, make_zip_with_bad_utf8_name],
+    ids=["bad-directory-offset", "bad-utf8-name"],
+)
+def test_damaged_zip_import(make_zip: Any, client: Any, full_api_access: None) -> None:
+    """
+    A damaged ZIP that makes ``zipfile`` raise ``ValueError`` returns a 422,
+    not a 500.
+    """
+    corrupt = BytesIO(make_zip("bundle/metadata.yaml", b"version: 1.0.0\n"))
+    assert is_zipfile(corrupt)
+    # is_zipfile leaves the stream at the end record; rewind so the whole file
+    # is posted
+    corrupt.seek(0)
+    response = client.post(
+        "/api/v1/database/import/",
+        data={"formData": (corrupt, "corrupt.zip")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 422
+    assert response.json["errors"][0]["message"] == "Invalid or corrupted ZIP file"
+
+
+@pytest.mark.parametrize(
+    "make_zip",
+    [make_zip_with_bad_directory_offset, make_zip_with_bad_utf8_name],
+    ids=["bad-directory-offset", "bad-utf8-name"],
+)
+def test_columnar_metadata_damaged_zip(
+    make_zip: Any, client: Any, full_api_access: None
+) -> None:
+    """
+    A damaged columnar ZIP upload returns a 422 with a message, not a 500.
+    """
+    response = client.post(
+        "/api/v1/database/upload_metadata/",
+        data={"type": "columnar", "file": (BytesIO(make_zip()), "out.zip")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 422
+    assert (
+        response.json["errors"][0]["message"]
+        == "ZIP file is corrupt or password-protected"
+    )
 
 
 def test_apply_dynamic_database_filter(

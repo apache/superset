@@ -23,6 +23,7 @@ import _thread
 import collections
 import errno
 import logging
+import lzma
 import os
 import platform
 import re
@@ -60,7 +61,7 @@ from typing import (
     TypeVar,
 )
 from urllib.parse import unquote_plus, urlparse
-from zipfile import ZipFile, ZipInfo
+from zipfile import BadZipFile, ZipFile, ZipInfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import markdown as md
@@ -2570,6 +2571,36 @@ def send_export_zip(buf: BytesIO, filename: str) -> Response:
     if token := sanitize_cookie_token(request.args.get("token")):
         response.set_cookie(token, "done", max_age=600)
     return response
+
+
+# Errors ``zipfile`` raises when an archive that passes ``is_zipfile`` can't be
+# opened or one of its members can't be read. ``is_zipfile`` only checks the
+# end-of-central-directory record, so depending on the damage there is:
+#
+# - ``BadZipFile`` for a corrupt central directory, header, or CRC;
+# - ``zlib.error`` for a corrupt deflate stream;
+# - ``NotImplementedError`` for an unsupported compression method;
+# - ``RuntimeError`` for an encrypted member (password required);
+# - ``EOFError`` for a truncated member;
+# - ``OSError`` for a corrupt bzip2 stream, or a negative member offset in a
+#   file on disk;
+# - ``lzma.LZMAError`` for a corrupt LZMA stream;
+# - ``ValueError`` for a negative member offset in an in-memory file, or
+#   ``UnicodeDecodeError`` (a subclass) for an entry flagged as having a UTF-8
+#   name that isn't valid UTF-8.
+#
+# Several of these are broad, so keep a ``try`` that catches them around the
+# archive reads only.
+ZIP_READ_ERRORS: tuple[type[Exception], ...] = (
+    BadZipFile,
+    zlib.error,
+    NotImplementedError,
+    RuntimeError,
+    EOFError,
+    OSError,
+    lzma.LZMAError,
+    ValueError,
+)
 
 
 def check_is_safe_zip(zip_file: ZipFile) -> None:

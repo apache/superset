@@ -327,6 +327,9 @@ def test_import_assets_corrupt_zip(
         bundle.writestr("bundle/metadata.yaml", "version: 1.0.0\n")
     corrupt = BytesIO(buf.getvalue().replace(b"PK\x01\x02", b"XXXX"))
     assert is_zipfile(corrupt)
+    # is_zipfile leaves the stream at the end record; rewind so the whole file
+    # is posted
+    corrupt.seek(0)
     form_data = {
         "bundle": (corrupt, "corrupt.zip"),
     }

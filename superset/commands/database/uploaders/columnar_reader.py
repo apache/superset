@@ -15,13 +15,11 @@
 # specific language governing permissions and limitations
 # under the License.
 import logging
-import lzma
-import zlib
 from collections.abc import Generator
 from io import BytesIO
 from pathlib import Path
 from typing import Any, IO, Optional
-from zipfile import BadZipFile, is_zipfile, ZipFile, ZipInfo
+from zipfile import is_zipfile, ZipFile, ZipInfo
 
 import pandas as pd
 import pyarrow.parquet as pq
@@ -36,22 +34,9 @@ from superset.commands.database.uploaders.base import (
     ReaderOptions,
 )
 from superset.exceptions import SupersetException
-from superset.utils.core import check_is_safe_zip
+from superset.utils.core import check_is_safe_zip, ZIP_READ_ERRORS
 
 logger = logging.getLogger(__name__)
-
-
-# Errors ``zipfile`` raises for a corrupt, truncated, encrypted or otherwise
-# unreadable archive or member; mirrors ``open_import_bundle``.
-_ZIP_READ_ERRORS = (
-    BadZipFile,
-    zlib.error,
-    NotImplementedError,
-    RuntimeError,
-    EOFError,
-    OSError,
-    lzma.LZMAError,
-)
 
 
 def _is_data_entry(entry: ZipInfo) -> bool:
@@ -118,8 +103,10 @@ class ColumnarReader(BaseDataReader):
                 raise DatabaseUploadFailed(_("Not a valid ZIP file"))
             try:
                 zip_file = ZipFile(file)
-            except _ZIP_READ_ERRORS as ex:
-                raise DatabaseUploadFailed(_("Not a valid ZIP file")) from ex
+            except ZIP_READ_ERRORS as ex:
+                raise DatabaseUploadFailed(
+                    _("ZIP file is corrupt or password-protected")
+                ) from ex
             with zip_file:
                 # guard against decompression bombs before reading entries,
                 # mirroring the importer path
@@ -145,8 +132,10 @@ class ColumnarReader(BaseDataReader):
                     try:
                         with zip_file.open(entry) as file_in_zip:
                             data = file_in_zip.read()
-                    except _ZIP_READ_ERRORS as ex:
-                        raise DatabaseUploadFailed(_("Not a valid ZIP file")) from ex
+                    except ZIP_READ_ERRORS as ex:
+                        raise DatabaseUploadFailed(
+                            _("ZIP file is corrupt or password-protected")
+                        ) from ex
                     yield BytesIO(data)
         else:
             yield file
