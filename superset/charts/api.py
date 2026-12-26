@@ -60,6 +60,7 @@ from superset.commands.chart.delete import DeleteChartCommand
 from superset.commands.chart.exceptions import (
     ChartCreateFailedError,
     ChartDeleteFailedError,
+    ChartDeleteFailedReportsExistError,
     ChartForbiddenError,
     ChartInvalidError,
     ChartNotFoundError,
@@ -501,6 +502,14 @@ class ChartRestApi(BaseSupersetModelRestApi):
             return self.response_404()
         except ChartForbiddenError:
             return self.response_403()
+        except ChartDeleteFailedReportsExistError as ex:
+            # Expected when a user tries to delete a chart that's still
+            # referenced by an alert/report; not a code bug, so don't log
+            # it as an error.
+            logger.info(
+                "Refused to delete chart %s: still used by alerts/reports", pk
+            )
+            return self.response_422(message=str(ex))
         except ChartDeleteFailedError as ex:
             logger.error(
                 "Error deleting model %s: %s",
