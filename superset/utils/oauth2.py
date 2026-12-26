@@ -65,6 +65,40 @@ OAUTH2_LOCK_BACKOFF_BASE = 2
 OAUTH2_LOCK_BACKOFF_MAX_TRIES = 8
 
 
+def _find_latest_token(
+    session: Session,
+    user_id: int,
+    database_id: int,
+    *,
+    populate_existing: bool = False,
+) -> Any:
+    """
+    Return the most recently issued OAuth2 token for a (user_id, database_id) pair.
+
+    There's a unique index on (user_id, database_id), so under normal operation
+    at most one row ever exists. However production has occasionally surfaced
+    duplicate rows (e.g. from a race predating the unique index, or a DB where
+    the enforcing migration hasn't run yet), which makes a plain ``one_or_none()``
+    raise ``MultipleResultsFound`` and turn into an unhandled 500. Querying with
+    an explicit order and ``.first()`` instead tolerates duplicates by
+    deterministically picking the newest row (highest id), matching the
+    "keep the highest id" convention used when de-duplicating this table in
+    migration da0e3f0081bf.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.models.core import DatabaseUserOAuth2Tokens
+
+    query = session.query(DatabaseUserOAuth2Tokens)
+    if populate_existing:
+        query = query.populate_existing()
+    return (
+        query.filter_by(user_id=user_id, database_id=database_id)
+        .order_by(DatabaseUserOAuth2Tokens.id.desc())
+        .limit(1)
+        .first()
+    )
+
+
 def generate_code_verifier() -> str:
     """
     Generate a PKCE code verifier (RFC 7636).
@@ -118,14 +152,7 @@ def get_oauth2_access_token(
     process to acquire the lock will perform the refresh, and other processes should find
     a valid token when they retry.
     """  # noqa: E501
-    # pylint: disable=import-outside-toplevel
-    from superset.models.core import DatabaseUserOAuth2Tokens
-
-    token = (
-        db.session.query(DatabaseUserOAuth2Tokens)
-        .filter_by(user_id=user_id, database_id=database_id)
-        .one_or_none()
-    )
+    token = _find_latest_token(db.session, user_id, database_id)
     if token is None:
         return None
 
@@ -179,9 +206,6 @@ def _refresh_oauth2_token_locked(  # noqa: C901
     rejected_access_token: str | None,
 ) -> str | None:
     """Refresh a token while serializing and durably persisting the exchange."""
-    # pylint: disable=import-outside-toplevel
-    from superset.models.core import DatabaseUserOAuth2Tokens
-
     # Use longer TTL for OAuth2 token refresh (may involve network calls)
     with DistributedLock(
         namespace="refresh_oauth2_token",
@@ -190,10 +214,9 @@ def _refresh_oauth2_token_locked(  # noqa: C901
         database_id=database_id,
     ):
         # Short circuit in case another request already deleted the token
-        query = token_session.query(DatabaseUserOAuth2Tokens)
-        if force:
-            query = query.populate_existing()
-        token = query.filter_by(user_id=user_id, database_id=database_id).one_or_none()
+        token = _find_latest_token(
+            token_session, user_id, database_id, populate_existing=force
+        )
         if token is None:
             return None
 
@@ -339,16 +362,9 @@ def _read_refreshed_access_token(
     Read through an isolated session so the commit made by the worker that won the
     lock is visible even when the caller's session already holds a snapshot.
     """
-    # pylint: disable=import-outside-toplevel
-    from superset.models.core import DatabaseUserOAuth2Tokens
-
     token_session = Session(bind=db.session.get_bind())
     try:
-        token = (
-            token_session.query(DatabaseUserOAuth2Tokens)
-            .filter_by(user_id=user_id, database_id=database_id)
-            .one_or_none()
-        )
+        token = _find_latest_token(token_session, user_id, database_id)
         if token is None or token.access_token == rejected_access_token:
             return None
         return token.access_token
@@ -398,19 +414,12 @@ def execute_with_oauth2_retry(  # noqa: C901
     can_retry: Callable[[], bool] | None = None,
 ) -> T:
     """Refresh a rejected access token and retry an operation once."""
-    # pylint: disable=import-outside-toplevel
-    from superset.models.core import DatabaseUserOAuth2Tokens
-
     user = getattr(g, "user", None)
     user_id = getattr(user, "id", None)
     rejected_access_token = None
     if user_id is not None:
         with db.session.no_autoflush:
-            token = (
-                db.session.query(DatabaseUserOAuth2Tokens)
-                .filter_by(user_id=user_id, database_id=database.id)
-                .one_or_none()
-            )
+            token = _find_latest_token(db.session, user_id, database.id)
         rejected_access_token = token.access_token if token is not None else None
 
     retry_context = _oauth2_retry_active.set(True)

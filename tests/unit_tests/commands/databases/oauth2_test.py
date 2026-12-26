@@ -182,12 +182,9 @@ def test_run_success(
         return_value=mock_database,
     )
     mocker.patch("superset.commands.database.oauth2.get_user_id", return_value=1)
-    mocker.patch.object(
-        DatabaseUserOAuth2TokensDAO,
-        "find_one_or_none",
-        return_value=None,
+    mock_delete_pair = mocker.patch.object(
+        DatabaseUserOAuth2TokensDAO, "delete_tokens_for_pair"
     )
-    mocker.patch.object(DatabaseUserOAuth2TokensDAO, "delete")
     mock_create = mocker.patch.object(
         DatabaseUserOAuth2TokensDAO,
         "create",
@@ -199,6 +196,7 @@ def test_run_success(
     result = command.run()
 
     assert result == "new_token"
+    mock_delete_pair.assert_called_once_with(user_id=1, database_id=123)
     mock_create.assert_called_once()
 
 
@@ -378,13 +376,9 @@ def test_run_existing_token(
         return_value=mock_database,
     )
     mocker.patch("superset.commands.database.oauth2.get_user_id", return_value=1)
-    existing_token = MagicMock()
-    mocker.patch.object(
-        DatabaseUserOAuth2TokensDAO,
-        "find_one_or_none",
-        return_value=existing_token,
+    mock_delete_pair = mocker.patch.object(
+        DatabaseUserOAuth2TokensDAO, "delete_tokens_for_pair"
     )
-    mock_delete = mocker.patch.object(DatabaseUserOAuth2TokensDAO, "delete")
     mock_create = mocker.patch.object(
         DatabaseUserOAuth2TokensDAO,
         "create",
@@ -396,7 +390,46 @@ def test_run_existing_token(
     result = command.run()
 
     assert result == "new_token"
-    mock_delete.assert_called_once_with([existing_token])
+    mock_delete_pair.assert_called_once_with(user_id=1, database_id=123)
+    mock_create.assert_called_once()
+
+
+def test_run_duplicate_existing_tokens_does_not_raise(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_state: str,
+    mock_parameters: OAuth2ProviderResponseSchema,
+) -> None:
+    """
+    Regression test for duplicate OAuth2 token rows.
+
+    If duplicate rows ever exist for a (user_id, database_id) pair (e.g. a race
+    predating the unique index, or on a DB where the enforcing migration hasn't
+    run), storing a new token must not raise ``MultipleResultsFound`` -- the old
+    ``find_one_or_none`` lookup would surface that as an unhandled 500. The fix
+    deletes every matching row in bulk instead of looking up a single row first.
+    """
+    mocker.patch.object(
+        DatabaseUserOAuth2TokensDAO,
+        "get_database",
+        return_value=mock_database,
+    )
+    mocker.patch("superset.commands.database.oauth2.get_user_id", return_value=1)
+    mock_delete_pair = mocker.patch.object(
+        DatabaseUserOAuth2TokensDAO, "delete_tokens_for_pair"
+    )
+    mock_create = mocker.patch.object(
+        DatabaseUserOAuth2TokensDAO,
+        "create",
+        return_value="new_token",
+    )
+    mocker.patch("superset.utils.oauth2.decode_oauth2_state", return_value=mock_state)
+
+    command = OAuth2StoreTokenCommand(mock_parameters)
+    result = command.run()
+
+    assert result == "new_token"
+    mock_delete_pair.assert_called_once_with(user_id=1, database_id=123)
     mock_create.assert_called_once()
 
 

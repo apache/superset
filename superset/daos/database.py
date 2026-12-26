@@ -485,6 +485,21 @@ class DatabaseUserOAuth2TokensDAO(BaseDAO[DatabaseUserOAuth2Tokens]):
         ).delete(synchronize_session=False)
 
     @classmethod
+    def delete_tokens_for_pair(cls, user_id: int, database_id: int) -> None:
+        """
+        Delete every token row for a (user_id, database_id) pair.
+
+        Used before inserting a replacement token. Deletes in bulk (rather than
+        just the single newest row) so that any pre-existing duplicate rows for
+        the pair -- which should be impossible given the unique index, but have
+        been observed in production -- don't trip the unique constraint on the
+        subsequent insert.
+        """
+        db.session.query(DatabaseUserOAuth2Tokens).filter_by(
+            user_id=user_id, database_id=database_id
+        ).delete(synchronize_session=False)
+
+    @classmethod
     def get_database(cls, database_id: int) -> Database | None:
         """
         Returns the database.

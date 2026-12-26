@@ -110,17 +110,17 @@ class OAuth2StoreTokenCommand(BaseCommand):
             self._log_token_exchange_error(engine_spec.engine, ex)
             raise OAuth2Error("Token exchange failed") from None
 
-        # delete old tokens
-        if existing := DatabaseUserOAuth2TokensDAO.find_one_or_none(
+        # delete old tokens (bulk delete tolerates any pre-existing duplicate
+        # rows for this pair, not just a single one)
+        DatabaseUserOAuth2TokensDAO.delete_tokens_for_pair(
             user_id=self._state["user_id"],
             database_id=self._state["database_id"],
-        ):
-            DatabaseUserOAuth2TokensDAO.delete([existing])
-            # flush the delete before inserting the replacement -- the unit
-            # of work otherwise emits INSERTs before DELETEs within a single
-            # flush, which would trip the (user_id, database_id) unique
-            # index below on the old row.
-            db.session.flush()
+        )
+        # flush the delete before inserting the replacement -- the unit
+        # of work otherwise emits INSERTs before DELETEs within a single
+        # flush, which would trip the (user_id, database_id) unique
+        # index below on the old row.
+        db.session.flush()
 
         # store tokens
         expiration = datetime.now() + timedelta(seconds=token_response["expires_in"])
