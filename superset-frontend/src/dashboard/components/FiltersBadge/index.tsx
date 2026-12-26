@@ -44,7 +44,9 @@ import { Icons } from '@superset-ui/core/components/Icons';
 import { setDirectPathToChild } from 'src/dashboard/actions/dashboardState';
 import { useChartLayoutItems } from 'src/dashboard/util/useChartLayoutItems';
 import { Badge } from '@superset-ui/core/components';
+import type { PartitionFilterMapping } from '@superset-ui/chart-controls';
 import DetailsPanelPopover from './DetailsPanel';
+import { indicatorNarrowsPartition } from './partitionMirroring';
 import {
   Indicator,
   IndicatorStatus,
@@ -306,6 +308,28 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
     : [];
   const totalFilterCount = filterCount + incompatibleIndicators.length;
 
+  // The chart's own dataset decides whether a filter narrows a partition
+  // column; the dashboard datasets payload carries its mapping summary.
+  const chartDatasource = chart?.form_data?.datasource
+    ? datasources?.[chart.form_data.datasource]
+    : undefined;
+  const partitionMapping = (
+    chartDatasource as
+      | { partition_filter_mapping?: PartitionFilterMapping | null }
+      | undefined
+  )?.partition_filter_mapping;
+  const partitionColumnFor = (indicator: Indicator) =>
+    partitionMapping &&
+    indicatorNarrowsPartition(
+      indicator,
+      dataMask,
+      chart?.form_data,
+      partitionMapping,
+      chartDatasource?.main_dttm_col,
+    )
+      ? partitionMapping.partition_column
+      : undefined;
+
   if (!totalFilterCount) {
     return null;
   }
@@ -316,6 +340,7 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
       appliedIndicators={appliedIndicators}
       incompatibleIndicators={incompatibleIndicators}
       onHighlightFilterSource={onHighlightFilterSource}
+      partitionColumnFor={partitionColumnFor}
       setPopoverVisible={setPopoverVisible}
       popoverVisible={popoverVisible}
       popoverTriggerRef={popoverTriggerRef}

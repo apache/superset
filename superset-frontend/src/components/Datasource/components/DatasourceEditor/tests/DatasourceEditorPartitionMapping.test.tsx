@@ -18,20 +18,25 @@
  */
 import fetchMock from 'fetch-mock';
 import {
+  createStore,
+  fireEvent,
+  render,
   screen,
   waitFor,
+  within,
   userEvent,
   selectOption,
 } from 'spec/helpers/testing-library';
+import reducerIndex from 'spec/helpers/reducerIndex';
 import { isFeatureEnabled, FeatureFlag } from '@superset-ui/core';
 import type { DatasetObject } from 'src/features/datasets/types';
-import type { PartitionMappingDatasource } from '../components/PartitionFilterMapping/types';
+import DatasourceEditor from '..';
+import type { PartitionValueTransformPreset } from '../components/PartitionFilterMapping/types';
 import {
   createProps,
   DATASOURCE_ENDPOINT,
   setupDatasourceEditorMocks,
   cleanupAsyncOperations,
-  fastRender,
   dismissDatasourceWarning,
   type DatasourceEditorProps,
 } from './DatasourceEditor.test.utils';
@@ -48,60 +53,167 @@ type EditorColumn = DatasetObject['columns'][number] & {
   partition_transform_is_monotonic?: boolean;
 };
 
+type EditorDatasource = DatasetObject & {
+  partition_column?: string | null;
+  partition_mapped_column?: string | null;
+  partition_value_transform_presets?: PartitionValueTransformPreset[];
+  supports_partition_filter_mapping?: boolean;
+  engine_name?: string;
+};
+
+const EPOCH_DAY =
+  'CAST(floor(unix_timestamp(CAST(:value AS TIMESTAMP)) / 86400) * 86400 AS BIGINT)';
+
+const PRESETS: PartitionValueTransformPreset[] = [
+  {
+    key: 'epoch_seconds_day',
+    label: 'Epoch seconds · day',
+    expression: EPOCH_DAY,
+    monotonic: true,
+    temporal_only: true,
+  },
+  {
+    key: 'date_string',
+    label: 'Date string (yyyy-MM-dd)',
+    expression: "date_format(CAST(:value AS TIMESTAMP), 'yyyy-MM-dd')",
+    monotonic: true,
+    temporal_only: true,
+  },
+  {
+    key: 'same_value',
+    label: 'Same value',
+    expression: ':value',
+    monotonic: true,
+    temporal_only: false,
+  },
+];
+
 /** The saved columns from the editor's most recent `onChange`. */
 const lastSavedColumns = (props: DatasourceEditorProps): EditorColumn[] => {
   const { calls } = props.onChange.mock;
   return calls[calls.length - 1][0].columns as EditorColumn[];
 };
 
+/** The dataset from the editor's most recent `onChange`. */
+const lastSaved = (props: DatasourceEditorProps) =>
+  props.onChange.mock.lastCall?.[0] as EditorDatasource;
+
 const columnNamed = (columns: EditorColumn[], name: string) =>
   columns.find(column => column.column_name === name);
 
-/**
- * The validation errors from the editor's most recent `onChange`.
- *
- * What DatasourceModal disables Save on, so this is the save gate as the modal
- * sees it.
- */
+/** What DatasourceModal disables Save on. */
 const lastValidationErrors = (props: DatasourceEditorProps): string[] => {
   const { calls } = props.onChange.mock;
   return (calls[calls.length - 1][1] ?? []) as string[];
 };
 
+/** Save's tooltip line while the partition filter card shows an error. */
+const FIX_TO_SAVE = 'Fix the partition filter to save.';
+
+/** Only the column conversions, so a comparison ignores everything else. */
+const conversions = (columns: EditorColumn[]) =>
+  Object.fromEntries(
+    columns
+      .filter(
+        column =>
+          column.partition_value_transform ||
+          column.partition_transform_is_monotonic,
+      )
+      .map(column => [
+        column.column_name,
+        [
+          column.partition_value_transform,
+          Boolean(column.partition_transform_is_monotonic),
+        ],
+      ]),
+  );
+
+const INGEST_TIME = {
+  id: 99,
+  type: 'DATETIME',
+  filterable: true,
+  is_dttm: true,
+  is_active: true,
+  expression: '',
+  groupby: true,
+  column_name: 'ingest_time',
+} as EditorColumn;
+
 /**
- * Record that the engine confirmed `transform` mirrors, as the dataset read's
- * summary does once a probe has passed. Without one the editor no longer
- * promises a mirror.
+ * A Hive-like dataset: `ds` is the default datetime column, `num` (BIGINT)
+ * is the partition column, and the filter follows `ds` with "Epoch seconds ·
+ * day" unless `overrides` say otherwise.
  */
-const confirmStoredVerdict = (
-  props: DatasourceEditorProps,
-  transform: string,
+const configuredProps = (
+  overrides: Partial<EditorDatasource> = {},
+  transform: string | null = EPOCH_DAY,
+  isMonotonic = true,
 ) => {
-  const datasource = props.datasource as DatasetObject &
-    PartitionMappingDatasource;
-  datasource.partition_filter_mapping = {
-    evaluable: true,
-    evaluated_transform: transform,
-    mapped_column:
-      datasource.partition_mapped_column || datasource.main_dttm_col,
-    partition_column: datasource.partition_column,
-  };
+  const props = createProps();
+  const datasource = props.datasource as EditorDatasource;
+  datasource.supports_partition_filter_mapping = true;
+  datasource.partition_value_transform_presets = PRESETS;
+  datasource.engine_name = 'Apache Hive';
+  datasource.main_dttm_col = 'ds';
+  datasource.partition_column = 'num';
+  datasource.partition_mapped_column = null;
+  (datasource.columns as EditorColumn[]).push({ ...INGEST_TIME });
+  Object.assign(datasource, overrides);
+  const mapped =
+    datasource.partition_mapped_column || datasource.main_dttm_col || 'ds';
+  const column = columnNamed(datasource.columns as EditorColumn[], mapped);
+  if (column && datasource.partition_column) {
+    column.partition_value_transform = transform;
+    column.partition_transform_is_monotonic = isMonotonic;
+  }
+  return props;
 };
 
-/** Accept the dialog that asks before the mapped transform is discarded. */
-const confirmDiscard = async () => {
-  await screen.findAllByText('Discard the value transform?');
+const renderEditor = async (props: DatasourceEditorProps) => {
+  const store = createStore(
+    { common: { currencies: ['USD', 'GBP', 'EUR'] } },
+    reducerIndex,
+  );
+  render(<DatasourceEditor {...props} />, { store, useRouter: true });
+  await dismissDatasourceWarning();
+  await userEvent.click(await screen.findByTestId('collection-tab-Columns'));
+  await screen.findByTestId('default-column-settings');
+};
+
+const card = () => screen.getByTestId('partition-filter');
+
+/** The card's one-line notice of the last change, with its way back. */
+const notice = () => screen.queryByTestId('partition-filter-notice');
+
+/** `selectOption`, for a test that has already opened another select. */
+const selectInLatest = async (option: string, selectName: string) => {
+  await userEvent.click(screen.getByRole('combobox', { name: selectName }));
+  const latest = () => {
+    // eslint-disable-next-line testing-library/no-node-access
+    const lists = document.querySelectorAll('.ant-select-dropdown-list');
+    return lists[lists.length - 1] as HTMLElement;
+  };
   await userEvent.click(
-    screen.getByRole('button', { name: 'Discard transform' }),
+    await waitFor(() => within(latest()).getByText(option)),
   );
 };
 
 beforeEach(() => {
   fetchMock.get(DATASOURCE_ENDPOINT, [], { name: DATASOURCE_ENDPOINT });
   setupDatasourceEditorMocks();
-  // The transform field previews on a debounce as soon as it is mounted with a
-  // previewable transform; without this the request escapes the test.
-  fetchMock.post(PREVIEW_URL, { result: { valid: true } });
+  fetchMock.post(
+    PREVIEW_URL,
+    {
+      result: {
+        valid: true,
+        sample_input:
+          "ds >= '2026-01-01 00:00:00' AND ds < '2026-02-01 00:00:00'",
+        emitted_predicate:
+          'num >= 1767225600 AND num <= 1769904000 OR num IS NULL',
+      },
+    },
+    { name: PREVIEW_URL },
+  );
   // Only this flag: a blanket `true` also turns on advanced data types and
   // dataset folders, which change the DOM these tests read.
   jest
@@ -115,269 +227,607 @@ afterEach(async () => {
   jest.mocked(isFeatureEnabled).mockReset();
 });
 
-test('removing the mapping does not leave the default datetime column mirroring', async () => {
-  // `ds` is the default datetime column and holds a transform of its own while
-  // the mapping sits explicitly on `state`. A dataset reaches that state by
-  // re-pointing the default datetime column, or through the import/PUT API,
-  // and until now nothing cleaned it up: clearing the override dropped the
-  // mapping back onto `ds`, where the leftover transform switched mirroring
-  // straight back on under a different column.
-  const props = createProps();
-  // The editor offers partition mapping only on an engine that advertises it.
-  props.datasource.supports_partition_filter_mapping = true;
-  props.datasource.main_dttm_col = 'ds';
-  props.datasource.partition_column = 'num';
-  props.datasource.partition_mapped_column = 'state';
-  const seeded = props.datasource.columns as EditorColumn[];
-  columnNamed(seeded, 'ds')!.partition_value_transform =
-    'unix_timestamp(:value)';
-  columnNamed(seeded, 'ds')!.partition_transform_is_monotonic = true;
-  columnNamed(seeded, 'state')!.partition_value_transform = 'lower(:value)';
-  confirmStoredVerdict(props, 'lower(:value)');
+test('setting up pre-fills the whole filter so it works straight away', async () => {
+  const props = configuredProps({ partition_column: null }, null);
+  await renderEditor(props);
 
-  fastRender(props);
-  await dismissDatasourceWarning();
-  await userEvent.click(await screen.findByTestId('collection-tab-Columns'));
+  await userEvent.click(screen.getByTestId('partition-filter-set-up'));
 
-  // The mapping is live on `state` before the click.
-  expect(
-    await screen.findByText(/will automatically apply an equivalent filter/),
-  ).toBeInTheDocument();
-
-  await userEvent.type(
-    await screen.findByPlaceholderText('Search columns by name'),
-    'state',
-  );
-  await userEvent.click((await screen.findAllByLabelText(/expand row/i))[0]);
-  // By its test id, not its label: the mapping here is an explicit override on
-  // a dataset that has a default datetime column, so the action reads "Reset to
-  // default datetime column". Same handler either way.
-  await userEvent.click(await screen.findByTestId('remove-partition-mapping'));
-
-  // Nothing mirrors any more, and the panel says so rather than quietly
-  // re-pointing at `ds`.
-  expect(
-    await screen.findByText(/No value transform is set on ds/),
-  ).toBeInTheDocument();
-  expect(
-    screen.queryByText(/will automatically apply an equivalent filter/),
-  ).not.toBeInTheDocument();
-
+  // Follows the default datetime column; `num` is the first non-temporal
+  // integer column; a BIGINT key gets the epoch preset, which keeps order.
   await waitFor(() => {
-    expect(
-      lastSavedColumns(props).every(
-        column =>
-          !column.partition_value_transform &&
-          !column.partition_transform_is_monotonic,
-      ),
-    ).toBe(true);
-  });
-});
-
-test('moving the mapping onto a column does not arm a transform parked there', async () => {
-  // NEW-R11-01. `state` holds a transform while the mapping sits on `ds`, a
-  // state the editor cannot produce but the deprecated `POST /datasource/save/`
-  // and a PUT made with the feature flag off both can. Moving the mapping onto
-  // `state` used to pick that leftover up -- one click, no typing, and the
-  // mapping went live emitting `num = lower(...)` for every filter, with the
-  // pruning indicator still green and the row counts quietly short.
-  const props = createProps();
-  // The editor offers partition mapping only on an engine that advertises it.
-  props.datasource.supports_partition_filter_mapping = true;
-  props.datasource.main_dttm_col = 'ds';
-  props.datasource.partition_column = 'num';
-  props.datasource.partition_mapped_column = null;
-  const seeded = props.datasource.columns as EditorColumn[];
-  columnNamed(seeded, 'ds')!.partition_value_transform =
-    'unix_timestamp(:value)';
-  columnNamed(seeded, 'ds')!.partition_transform_is_monotonic = true;
-  columnNamed(seeded, 'state')!.partition_value_transform = 'lower(:value)';
-  columnNamed(seeded, 'state')!.partition_transform_is_monotonic = true;
-
-  fastRender(props);
-  await dismissDatasourceWarning();
-  await userEvent.click(await screen.findByTestId('collection-tab-Columns'));
-
-  await userEvent.type(
-    await screen.findByPlaceholderText('Search columns by name'),
-    'state',
-  );
-  await userEvent.click((await screen.findAllByLabelText(/expand row/i))[0]);
-  await userEvent.click(await screen.findByTestId('move-mapping-here'));
-  // The move costs `ds` the transform the mapping was mirroring.
-  await confirmDiscard();
-
-  // `state` is a VARCHAR, so there is no engine default to pre-fill either: the
-  // mapping arrives inert, and the field's own required marker says why rather
-  // than a mirror switching itself on.
-  await waitFor(() => {
-    expect(columnNamed(lastSavedColumns(props), 'state')).toMatchObject({
-      partition_value_transform: null,
-      partition_transform_is_monotonic: false,
+    expect(lastSaved(props)).toMatchObject({
+      partition_column: 'num',
+      partition_mapped_column: null,
     });
   });
-  // And the column it came from does not keep its own either -- one mapping,
-  // one transform.
-  expect(columnNamed(lastSavedColumns(props), 'ds')).toMatchObject({
-    partition_value_transform: null,
-    partition_transform_is_monotonic: false,
+  expect(conversions(lastSavedColumns(props))).toEqual({
+    ds: [EPOCH_DAY, true],
   });
-  expect(lastValidationErrors(props)).toEqual(
-    expect.arrayContaining([
-      expect.stringContaining('A value transform is required on state'),
-    ]),
-  );
+  // The row appearing is the feedback.
+  expect(notice()).not.toBeInTheDocument();
+  expect(
+    within(card()).getByRole('combobox', { name: 'When charts filter on' }),
+  ).toBeInTheDocument();
+  expect(within(card()).getByText('(default)')).toBeInTheDocument();
+  expect(within(card()).getByText('Epoch seconds · day')).toBeInTheDocument();
 });
 
-test('re-pointing the default datetime column leaves the value transform behind', async () => {
-  // With no override the mapped column *is* `main_dttm_col`, so the mapping
-  // moves either way. The transform does not travel with it: it was written
-  // about the old column, and asserting it on a new one mirrors an expression
-  // nobody checked there. It must not stay behind on the old column either --
-  // invisible but saved, and ready to go live again.
-  const props = createProps();
-  // The editor offers partition mapping only on an engine that advertises it.
-  props.datasource.supports_partition_filter_mapping = true;
-  props.datasource.main_dttm_col = 'ds';
-  props.datasource.partition_column = 'num';
-  props.datasource.partition_mapped_column = null;
-  const seeded = props.datasource.columns as EditorColumn[];
-  columnNamed(seeded, 'ds')!.partition_value_transform =
-    'unix_timestamp(:value)';
-  columnNamed(seeded, 'ds')!.partition_transform_is_monotonic = true;
-  seeded.push({
-    id: 99,
-    type: 'DATETIME',
-    filterable: false,
-    is_dttm: true,
-    is_active: true,
-    expression: '',
-    groupby: false,
-    column_name: 'ingest_time',
-  } as EditorColumn);
+test('the example shows the predicate the backend emits, from one range request', async () => {
+  const props = configuredProps();
+  await renderEditor(props);
 
-  fastRender(props);
-  await dismissDatasourceWarning();
-  await userEvent.click(await screen.findByTestId('collection-tab-Columns'));
-  await screen.findByTestId('default-datetime-column-select');
+  const example = await screen.findByTestId('partition-filter-example');
+  expect(
+    within(example).getByText(
+      'num >= 1767225600 AND num <= 1769904000 OR num IS NULL',
+    ),
+  ).toBeInTheDocument();
+  expect(within(example).getByText('Works on Apache Hive')).toBeInTheDocument();
+  expect(within(example).getByText('UTC')).toBeInTheDocument();
+  const body = JSON.parse(
+    fetchMock.callHistory.lastCall(PREVIEW_URL)?.options.body as string,
+  );
+  expect(body).toMatchObject({
+    mapped_column: 'ds',
+    partition_column: 'num',
+    value_transform: EPOCH_DAY,
+    sample_values: ['2026-01-01 00:00:00'],
+    range_end: '2026-02-01 00:00:00',
+    is_monotonic: true,
+  });
+});
+
+test('remove clears everything, and Undo restores exactly what was there', async () => {
+  // An explicit column with a custom expression and no ordering flag: every
+  // part of the filter is something the snapshot has to bring back.
+  const props = configuredProps(
+    { partition_mapped_column: 'state' },
+    'lower(:value)',
+    false,
+  );
+  await renderEditor(props);
+
+  await userEvent.click(screen.getByTestId('partition-filter-remove'));
+
+  await waitFor(() => {
+    expect(lastSaved(props)).toMatchObject({
+      partition_column: null,
+      partition_mapped_column: null,
+    });
+  });
+  expect(conversions(lastSavedColumns(props))).toEqual({});
+  expect(screen.getByTestId('partition-filter-set-up')).toBeInTheDocument();
+  expect(screen.getAllByRole('status')).toContain(notice());
+  expect(notice()).toHaveTextContent('Partition filter removed.');
+
+  await userEvent.click(
+    within(notice()!).getByRole('button', { name: 'Undo' }),
+  );
+
+  await waitFor(() => {
+    expect(lastSaved(props)).toMatchObject({
+      partition_column: 'num',
+      partition_mapped_column: 'state',
+    });
+  });
+  expect(conversions(lastSavedColumns(props))).toEqual({
+    state: ['lower(:value)', false],
+  });
+  expect(notice()).not.toBeInTheDocument();
+});
+
+test('Undo goes once the filter is set up again', async () => {
+  // It describes the filter that was removed, not the one on screen.
+  await renderEditor(configuredProps());
+
+  await userEvent.click(screen.getByTestId('partition-filter-remove'));
+  expect(notice()).toHaveTextContent('Partition filter removed.');
+
+  await userEvent.click(screen.getByTestId('partition-filter-set-up'));
+
+  expect(notice()).not.toBeInTheDocument();
+});
+
+test('remove never falls back to the default datetime column', async () => {
+  const props = configuredProps({ partition_mapped_column: 'ingest_time' });
+  await renderEditor(props);
+
+  await userEvent.click(screen.getByTestId('partition-filter-remove'));
+
+  await waitFor(() => {
+    expect(lastSaved(props).partition_column).toBeNull();
+  });
+  // Nothing on `ds`, the default datetime column, and no half-removed card.
+  expect(conversions(lastSavedColumns(props))).toEqual({});
+  expect(screen.queryByTestId('partition-filter')).not.toBeInTheDocument();
+});
+
+test('clearing the partition column removes the filter like the delete icon', async () => {
+  const props = configuredProps();
+  await renderEditor(props);
+
+  const select = within(card()).getByRole('combobox', {
+    name: 'Also filter partition column',
+  });
+  await userEvent.hover(select);
+  await userEvent.click(
+    // eslint-disable-next-line testing-library/no-node-access
+    select.closest('.ant-select')!.querySelector('.ant-select-clear')!,
+  );
+
+  await waitFor(() => {
+    expect(lastSaved(props).partition_column).toBeNull();
+  });
+  expect(conversions(lastSavedColumns(props))).toEqual({});
+  expect(notice()).toHaveTextContent('Partition filter removed.');
+});
+
+test('A -> B -> A restores the original filter exactly', async () => {
+  const props = configuredProps();
+  await renderEditor(props);
+
+  await selectOption('ingest_time', 'When charts filter on');
+  await waitFor(() => {
+    expect(lastSaved(props).partition_mapped_column).toBe('ingest_time');
+  });
+  // The conversion travelled with the column.
+  expect(conversions(lastSavedColumns(props))).toEqual({
+    ingest_time: [EPOCH_DAY, true],
+  });
+  expect(within(card()).queryByText('(default)')).not.toBeInTheDocument();
+
+  await selectOption('ds', 'When charts filter on');
+  await waitFor(() => {
+    expect(lastSaved(props).partition_mapped_column).toBeNull();
+  });
+  expect(conversions(lastSavedColumns(props))).toEqual({
+    ds: [EPOCH_DAY, true],
+  });
+  expect(within(card()).getByText('(default)')).toBeInTheDocument();
+});
+
+test('each column select leaves out the column picked on the other side', async () => {
+  await renderEditor(configuredProps());
+
+  await userEvent.click(
+    within(card()).getByRole('combobox', { name: 'When charts filter on' }),
+  );
+  // eslint-disable-next-line testing-library/no-node-access
+  let list = document.querySelector('.ant-select-dropdown-list') as HTMLElement;
+  expect(within(list).queryByText('num')).not.toBeInTheDocument();
+  expect(within(list).getByText('state')).toBeInTheDocument();
+  await userEvent.keyboard('{Escape}');
+
+  await userEvent.click(
+    within(card()).getByRole('combobox', {
+      name: 'Also filter partition column',
+    }),
+  );
+  await waitFor(() => {
+    // eslint-disable-next-line testing-library/no-node-access
+    const lists = document.querySelectorAll('.ant-select-dropdown-list');
+    list = lists[lists.length - 1] as HTMLElement;
+    expect(within(list).getByText('state')).toBeInTheDocument();
+  });
+  expect(within(list).queryByText('ds')).not.toBeInTheDocument();
+});
+
+test('a default datetime change is announced, and Keep pins the old column', async () => {
+  const props = configuredProps();
+  await renderEditor(props);
 
   await selectOption('ingest_time', 'Default datetime column');
-  await confirmDiscard();
 
   await waitFor(() => {
-    const columns = lastSavedColumns(props);
-    // The new default never held a mapping, so it is handed back untouched --
-    // which is the same thing as holding no transform.
-    const arrived = columnNamed(columns, 'ingest_time');
-    expect(arrived?.partition_value_transform ?? null).toBeNull();
-    expect(arrived?.partition_transform_is_monotonic ?? false).toBe(false);
-    expect(columnNamed(columns, 'ds')).toMatchObject({
-      partition_value_transform: null,
-      partition_transform_is_monotonic: false,
+    expect(conversions(lastSavedColumns(props))).toEqual({
+      ingest_time: [EPOCH_DAY, true],
+    });
+  });
+  expect(lastSaved(props).partition_mapped_column).toBeNull();
+  // No confirm dialog: one line in the card.
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  const changed = within(card()).getByTestId('partition-filter-notice');
+  expect(changed).toHaveTextContent(
+    'Default datetime column changed, so the partition filter now uses ingest_time.',
+  );
+
+  await userEvent.click(
+    within(changed).getByRole('button', { name: 'Keep ds' }),
+  );
+
+  await waitFor(() => {
+    expect(lastSaved(props).partition_mapped_column).toBe('ds');
+  });
+  expect(conversions(lastSavedColumns(props))).toEqual({
+    ds: [EPOCH_DAY, true],
+  });
+  expect(notice()).not.toBeInTheDocument();
+});
+
+test('a filter pinned to a column ignores the default datetime column', async () => {
+  const props = configuredProps({ partition_mapped_column: 'state' }, ':value');
+  await renderEditor(props);
+
+  await selectOption('ingest_time', 'Default datetime column');
+
+  await waitFor(() => {
+    expect(lastSaved(props).main_dttm_col).toBe('ingest_time');
+  });
+  expect(conversions(lastSavedColumns(props))).toEqual({
+    state: [':value', true],
+  });
+  expect(notice()).not.toBeInTheDocument();
+});
+
+test('a stored transform matching a preset reopens under its name', async () => {
+  await renderEditor(
+    configuredProps(
+      {},
+      `  ${EPOCH_DAY.toLowerCase().replace(/ \/ /, '   /   ')}  `,
+    ),
+  );
+
+  expect(within(card()).getByText('Epoch seconds · day')).toBeInTheDocument();
+  expect(
+    screen.queryByTestId('partition-filter-expression'),
+  ).not.toBeInTheDocument();
+});
+
+test('anything else reopens as a custom expression showing its SQL', async () => {
+  await renderEditor(configuredProps({}, 'unix_timestamp(:value) + 0', true));
+
+  expect(within(card()).getByText('Custom expression…')).toBeInTheDocument();
+  expect(screen.getByTestId('partition-filter-expression')).toHaveValue(
+    'unix_timestamp(:value) + 0',
+  );
+  expect(screen.getByTestId('partition-filter-keeps-order')).toBeChecked();
+});
+
+test("choosing Custom keeps the preset's SQL and unticks Keeps date order", async () => {
+  const props = configuredProps();
+  await renderEditor(props);
+
+  await selectOption('Custom expression…', 'Convert the value');
+
+  await waitFor(() => {
+    expect(conversions(lastSavedColumns(props))).toEqual({
+      ds: [EPOCH_DAY, false],
+    });
+  });
+  expect(screen.getByTestId('partition-filter-expression')).toHaveValue(
+    EPOCH_DAY,
+  );
+  expect(screen.getByTestId('partition-filter-keeps-order')).not.toBeChecked();
+  expect(
+    screen.getByText(
+      'Only exact-match filters are sped up. Tick "Keeps date order" to include date ranges.',
+    ),
+  ).toBeInTheDocument();
+});
+
+test('a ticked Keeps date order survives editing the expression', async () => {
+  const props = configuredProps({}, 'unix_timestamp(:value) + 0', false);
+  await renderEditor(props);
+
+  await userEvent.click(screen.getByTestId('partition-filter-keeps-order'));
+  const input = screen.getByTestId('partition-filter-expression');
+  await userEvent.clear(input);
+  await userEvent.type(input, 'floor(unix_timestamp(:value) / 3600)');
+  await userEvent.tab();
+
+  await waitFor(() => {
+    expect(conversions(lastSavedColumns(props))).toEqual({
+      ds: ['floor(unix_timestamp(:value) / 3600)', true],
+    });
+  });
+  expect(screen.getByTestId('partition-filter-keeps-order')).toBeChecked();
+});
+
+test('choosing a preset writes its SQL and declares date order', async () => {
+  const props = configuredProps({}, 'lower(:value)', false);
+  await renderEditor(props);
+
+  await selectOption('Date string (yyyy-MM-dd)', 'Convert the value');
+
+  await waitFor(() => {
+    expect(conversions(lastSavedColumns(props))).toEqual({
+      ds: [PRESETS[1].expression, true],
+    });
+  });
+});
+
+test.each([
+  ["unix_timestamp('{{ ds }}')", "Jinja isn't supported here."],
+  ['unix_timestamp(ds)', 'Add :value where the filter value goes.'],
+])(
+  'an expression the editor can judge shows its error inline (%s)',
+  async (expression, message) => {
+    await renderEditor(configuredProps({}, expression, false));
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('partition-filter-example'),
+    ).not.toBeInTheDocument();
+  },
+);
+
+test("the database's verdict on an expression shows inline, with no example", async () => {
+  fetchMock.removeRoute(PREVIEW_URL);
+  fetchMock.post(PREVIEW_URL, {
+    result: {
+      valid: false,
+      reason: 'engine',
+      error: 'Invalid function extrct',
+    },
+  });
+  await renderEditor(configuredProps({}, 'extrct(epoch from :value)', true));
+
+  expect(
+    await screen.findByText('Invalid function extrct'),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByTestId('partition-filter-example'),
+  ).not.toBeInTheDocument();
+});
+
+test('a rate-limited example says it is paused', async () => {
+  fetchMock.removeRoute(PREVIEW_URL);
+  fetchMock.post(PREVIEW_URL, {
+    status: 429,
+    body: { message: 'Too many preview requests' },
+  });
+  await renderEditor(configuredProps());
+
+  expect(
+    await screen.findByText('Example paused. It updates again in a moment.'),
+  ).toBeInTheDocument();
+});
+
+test('a date preset on a column that is not a date blocks the save from the start', async () => {
+  // As stored before the editor refused one: the dataset opens unsaveable,
+  // and says why at Convert rather than in the form-level alert too.
+  const props = configuredProps({ partition_mapped_column: 'state' });
+  await renderEditor(props);
+
+  const message = "state isn't a date. Use Same value or a custom expression.";
+  expect(within(card()).getByText(message)).toBeInTheDocument();
+  expect(
+    screen.queryByTestId('partition-filter-example'),
+  ).not.toBeInTheDocument();
+  await waitFor(() => {
+    expect(lastValidationErrors(props)).toEqual([FIX_TO_SAVE]);
+  });
+  expect(screen.getAllByText(message)).toHaveLength(1);
+
+  // "Same value" is the way out.
+  await selectOption('Same value', 'Convert the value');
+  await waitFor(() => {
+    expect(lastValidationErrors(props)).toEqual([]);
+  });
+});
+
+test('moving a date preset onto a column that is not a date blocks the save', async () => {
+  const props = configuredProps();
+  await renderEditor(props);
+
+  await selectOption('state', 'When charts filter on');
+
+  await waitFor(() => {
+    expect(lastValidationErrors(props)).toEqual([FIX_TO_SAVE]);
+  });
+});
+
+test('setting up with no partition column to suggest adds nothing until one is picked', async () => {
+  // No name that reads as a partition and no integer column to guess from.
+  const props = configuredProps({ partition_column: null }, null);
+  props.datasource.columns = props.datasource.columns.filter(
+    column => !/INT|NUM|DEC|FLOAT|DOUBLE/i.test(column.type ?? ''),
+  );
+  await renderEditor(props);
+
+  await userEvent.click(screen.getByTestId('partition-filter-set-up'));
+
+  expect(
+    within(card()).getByText('Pick the partition column.'),
+  ).toBeInTheDocument();
+  expect(within(card()).getByText('(default)')).toBeInTheDocument();
+
+  // A text key: the conversion its type suggests, and now it is added.
+  await selectOption('state', 'Also filter partition column');
+
+  await waitFor(() => {
+    expect(lastSaved(props)).toMatchObject({
+      partition_column: 'state',
+      partition_mapped_column: null,
+    });
+  });
+  expect(conversions(lastSavedColumns(props))).toEqual({
+    ds: ["date_format(CAST(:value AS TIMESTAMP), 'yyyy-MM-dd')", true],
+  });
+  expect(
+    within(card()).queryByText('Pick the partition column.'),
+  ).not.toBeInTheDocument();
+});
+
+test('deleting a filter still waiting for its partition column closes the row', async () => {
+  const props = configuredProps({ partition_column: null }, null);
+  props.datasource.columns = props.datasource.columns.filter(
+    column => !/INT|NUM|DEC|FLOAT|DOUBLE/i.test(column.type ?? ''),
+  );
+  await renderEditor(props);
+
+  await userEvent.click(screen.getByTestId('partition-filter-set-up'));
+  // Choices made while it waits, so there is something for delete to clear.
+  await selectOption('ingest_time', 'When charts filter on');
+  await selectInLatest('Same value', 'Convert the value');
+  await waitFor(() => {
+    expect(conversions(lastSavedColumns(props))).toEqual({
+      ingest_time: [':value', true],
     });
   });
 
-  // The mapping is designated but inert, and the editor says so rather than
-  // promising a mirror it is not performing.
+  await userEvent.click(screen.getByTestId('partition-filter-remove'));
+
+  // Back to the empty card, as after any other remove. It was never added,
+  // so there is nothing to undo.
+  expect(screen.queryByTestId('partition-filter')).not.toBeInTheDocument();
+  expect(screen.getByTestId('partition-filter-set-up')).toBeInTheDocument();
+  expect(notice()).not.toBeInTheDocument();
+  await waitFor(() => {
+    expect(lastSaved(props)).toMatchObject({
+      partition_column: null,
+      partition_mapped_column: null,
+    });
+  });
+  expect(conversions(lastSavedColumns(props))).toEqual({});
+
+  // Set up again starts over, following the default datetime column.
+  await userEvent.click(screen.getByTestId('partition-filter-set-up'));
   expect(
-    await screen.findByText(/No value transform is set on ingest_time/),
+    within(card()).getByText('Pick the partition column.'),
+  ).toBeInTheDocument();
+  expect(within(card()).getByText('(default)')).toBeInTheDocument();
+});
+
+test('Keep goes with the next edit to the filter', async () => {
+  // Keep is about the column the filter left; once the filter is edited it
+  // would overwrite that edit, so the line goes.
+  const props = configuredProps();
+  await renderEditor(props);
+
+  await selectOption('ingest_time', 'Default datetime column');
+  expect(notice()).toHaveTextContent('Keep ds');
+
+  await selectInLatest('Same value', 'Convert the value');
+
+  await waitFor(() => {
+    expect(conversions(lastSavedColumns(props))).toEqual({
+      ingest_time: [':value', true],
+    });
+  });
+  expect(notice()).not.toBeInTheDocument();
+  expect(lastSaved(props).partition_mapped_column).toBeNull();
+});
+
+test('Jinja is reported once, at the expression', async () => {
+  const props = configuredProps({}, '{{ ds }} + :value');
+  await renderEditor(props);
+  await userEvent.click(screen.getByTestId('partition-filter-keeps-order'));
+
+  const message = "Jinja isn't supported here.";
+  await waitFor(() => {
+    expect(lastValidationErrors(props)).toEqual([FIX_TO_SAVE]);
+  });
+  expect(screen.getAllByText(message)).toHaveLength(1);
+});
+
+test('the table tags both columns, and their row expand points at the card', async () => {
+  await renderEditor(configuredProps());
+
+  expect(await screen.findByTestId('partition-tag')).toHaveTextContent(
+    'Partition',
+  );
+  expect(screen.getByTestId('mapped-tag')).toHaveTextContent('Mapped');
+  // The muted row treatment is gone: the partition column is an ordinary,
+  // visible column.
+  // eslint-disable-next-line testing-library/no-node-access
+  expect(document.querySelector('.partition-column-row')).toBeNull();
+
+  await userEvent.type(
+    screen.getByPlaceholderText('Search columns by name'),
+    'ds',
+  );
+  await userEvent.click((await screen.findAllByLabelText(/expand row/i))[0]);
+  const note = await screen.findByTestId('partition-row-note');
+  expect(note).toHaveTextContent('Filters on this column also filter num.');
+  expect(
+    within(note).getByRole('button', { name: 'Edit partition filter' }),
   ).toBeInTheDocument();
 });
 
-test('the mapping will not follow the default datetime column onto a calculated column', async () => {
-  // A calculated column can be the default datetime column, but its row never
-  // renders the transform editor -- carrying a transform there would make a
-  // live mapping with no UI to see or undo it. The mapping goes inert instead,
-  // and nothing is left behind on the old column either.
-  const props = createProps();
-  // The editor offers partition mapping only on an engine that advertises it.
-  props.datasource.supports_partition_filter_mapping = true;
-  props.datasource.main_dttm_col = 'ds';
-  props.datasource.partition_column = 'num';
-  props.datasource.partition_mapped_column = null;
-  const seeded = props.datasource.columns as EditorColumn[];
-  columnNamed(seeded, 'ds')!.partition_value_transform =
-    'unix_timestamp(:value)';
-  seeded.push({
-    id: 98,
-    type: 'DATETIME',
-    filterable: false,
-    is_dttm: true,
-    is_active: true,
-    expression: 'DATE_TRUNC("day", ds)',
-    groupby: false,
-    column_name: 'ds_day',
-  } as EditorColumn);
+test('a tag scrolls to the card and outlines it, without leaving the tab', async () => {
+  const scrollIntoView = jest.fn();
+  Element.prototype.scrollIntoView = scrollIntoView;
+  await renderEditor(configuredProps());
 
-  fastRender(props);
-  await dismissDatasourceWarning();
-  await userEvent.click(await screen.findByTestId('collection-tab-Columns'));
-  await screen.findByTestId('default-datetime-column-select');
+  await userEvent.click(await screen.findByTestId('mapped-tag'));
 
-  await selectOption('ds_day', 'Default datetime column');
-  await confirmDiscard();
+  expect(scrollIntoView).toHaveBeenCalledWith({
+    behavior: 'smooth',
+    block: 'center',
+  });
+  expect(screen.getByPlaceholderText('Search columns by name')).toHaveValue('');
+  // @ts-expect-error jsdom has no scrollIntoView of its own
+  delete Element.prototype.scrollIntoView;
+});
+
+test('the card is not on the Calculated columns tab', async () => {
+  await renderEditor(configuredProps());
+  expect(screen.getByTestId('partition-filter')).toBeInTheDocument();
+
+  await userEvent.click(
+    screen.getByTestId('collection-tab-Calculated columns'),
+  );
 
   await waitFor(() => {
-    expect(
-      lastSavedColumns(props).every(
-        column => !column.partition_value_transform,
-      ),
-    ).toBe(true);
+    expect(screen.queryAllByTestId('partition-filter')).toHaveLength(1);
   });
+});
+
+test('with the feature flag off, nothing renders', async () => {
+  jest.mocked(isFeatureEnabled).mockImplementation(() => false);
+  await renderEditor(configuredProps());
 
   expect(
-    await screen.findByText(/No value transform is set on ds_day/),
+    screen.queryByTestId('partition-filter-fields'),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByTestId('partition-tag')).not.toBeInTheDocument();
+  expect(screen.queryByTestId('mapped-tag')).not.toBeInTheDocument();
+});
+
+test('on an engine without support, nothing renders', async () => {
+  await renderEditor(
+    configuredProps({ supports_partition_filter_mapping: false }),
+  );
+
+  expect(
+    screen.queryByTestId('partition-filter-fields'),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByTestId('partition-tag')).not.toBeInTheDocument();
+});
+
+test('a non-temporal column with no expression blocks the save', async () => {
+  const props = configuredProps({ partition_mapped_column: 'state' }, null);
+  await renderEditor(props);
+
+  expect(
+    screen.getByText('Add an expression that uses :value.'),
   ).toBeInTheDocument();
-});
-
-test('a mapping onto a bare non-temporal column blocks the save', async () => {
-  // `state` is a VARCHAR, so it has no engine default to fall back on and the
-  // transform field marks itself required. Until now that marker was decorative:
-  // the save went through, the PUT filed it as a non-blocking issue, and the
-  // mapping sat inactive with nothing saying so at the field.
-  const props = createProps();
-  // The editor offers partition mapping only on an engine that advertises it.
-  props.datasource.supports_partition_filter_mapping = true;
-  props.datasource.main_dttm_col = 'ds';
-  props.datasource.partition_column = null;
-  props.datasource.partition_mapped_column = 'state';
-
-  fastRender(props);
-  await dismissDatasourceWarning();
-  await userEvent.click(await screen.findByTestId('collection-tab-Columns'));
-  await screen.findByTestId('partition-column-select');
-
-  await selectOption('num', 'Partition column');
-
+  // Any edit runs the save gate.
+  await userEvent.click(screen.getByTestId('partition-filter-keeps-order'));
   await waitFor(() => {
-    expect(lastValidationErrors(props)).toEqual([
-      expect.stringContaining('A value transform is required on state'),
-    ]);
+    expect(lastValidationErrors(props)).toEqual([FIX_TO_SAVE]);
   });
 });
 
-test('a mapping onto the default datetime column does not block the save', async () => {
-  // The other side of the check: a temporal column with no transform is the
-  // "saved but inactive" case the PRD asks for, so picking a partition column
-  // must not strand the owner with a disabled Save button.
-  const props = createProps();
-  // The editor offers partition mapping only on an engine that advertises it.
-  props.datasource.supports_partition_filter_mapping = true;
-  props.datasource.main_dttm_col = 'ds';
-  props.datasource.partition_column = null;
-  props.datasource.partition_mapped_column = null;
+test('changing the partition column keeps the conversion and the column flags', async () => {
+  const props = configuredProps();
+  await renderEditor(props);
 
-  fastRender(props);
-  await dismissDatasourceWarning();
-  await userEvent.click(await screen.findByTestId('collection-tab-Columns'));
-  await screen.findByTestId('partition-column-select');
-
-  await selectOption('num', 'Partition column');
+  await selectOption('gender', 'Also filter partition column');
 
   await waitFor(() => {
-    expect(props.onChange).toHaveBeenCalled();
+    expect(lastSaved(props).partition_column).toBe('gender');
   });
-  expect(lastValidationErrors(props)).toEqual([]);
+  expect(conversions(lastSavedColumns(props))).toEqual({
+    ds: [EPOCH_DAY, true],
+  });
+  // Designating a partition column never touches its own flags.
+  expect(columnNamed(lastSavedColumns(props), 'gender')).toMatchObject({
+    filterable: true,
+    groupby: true,
+  });
 });
 
 test('with the feature off, re-pointing the default datetime column keeps the transform', async () => {
@@ -409,10 +859,7 @@ test('with the feature off, re-pointing the default datetime column keeps the tr
     column_name: 'ingest_time',
   } as EditorColumn);
 
-  fastRender(props);
-  await dismissDatasourceWarning();
-  await userEvent.click(await screen.findByTestId('collection-tab-Columns'));
-  await screen.findByTestId('default-datetime-column-select');
+  await renderEditor(props);
 
   await selectOption('ingest_time', 'Default datetime column');
 
@@ -450,10 +897,7 @@ test('on an engine without support, re-pointing the default datetime column keep
     column_name: 'ingest_time',
   } as EditorColumn);
 
-  fastRender(props);
-  await dismissDatasourceWarning();
-  await userEvent.click(await screen.findByTestId('collection-tab-Columns'));
-  await screen.findByTestId('default-datetime-column-select');
+  await renderEditor(props);
 
   await selectOption('ingest_time', 'Default datetime column');
 
@@ -562,429 +1006,132 @@ test('DatasourceEditor source pins the sync to the mapping it leaves behind', ()
   );
 });
 
-test('"Customize the value transform" opens the mapped column\'s editor', async () => {
-  // The link filters the table to the mapped column *and* asks for its row to
-  // open. The expansion half was inert -- the editor passed `expandItemWhere`
-  // but `CollectionTable` no longer consumed it -- so clicking the link left
-  // the transform field out of reach behind a manual expand.
-  const props = createProps();
-  // The editor offers partition mapping only on an engine that advertises it.
-  props.datasource.supports_partition_filter_mapping = true;
-  props.datasource.main_dttm_col = 'ds';
-  props.datasource.partition_column = 'num';
-  props.datasource.partition_mapped_column = 'state';
-  const seeded = props.datasource.columns as EditorColumn[];
-  columnNamed(seeded, 'state')!.partition_value_transform = 'lower(:value)';
-  confirmStoredVerdict(props, 'lower(:value)');
+// Save follows every error the card shows, and comes back once it is fixed.
+const typeExpression = async (expression: string) => {
+  const input = screen.getByTestId('partition-filter-expression');
+  await userEvent.clear(input);
+  if (expression) {
+    await userEvent.type(input, expression.replace(/[{[]/g, '$&$&'));
+  }
+  fireEvent.blur(input);
+};
 
-  fastRender(props);
-  await dismissDatasourceWarning();
-  await userEvent.click(await screen.findByTestId('collection-tab-Columns'));
+const previewAnswers = (result: Record<string, unknown>) => {
+  fetchMock.removeRoute(PREVIEW_URL);
+  fetchMock.post(PREVIEW_URL, { result }, { name: PREVIEW_URL });
+};
 
-  await userEvent.click(
-    await screen.findByRole('button', {
-      name: 'Customize the value transform →',
-    }),
-  );
+const VALID_PREVIEW = {
+  valid: true,
+  sample_input: "ds = '2026-01-15 10:47:23'",
+  emitted_predicate: 'num = 1768435200',
+};
 
-  // No manual expand in between: the transform field is on screen.
-  expect(
-    await screen.findByTestId('partition-value-transform'),
-  ).toBeInTheDocument();
-});
+test.each([
+  ['parse', "Apache Hive can't run this: syntax error at position 17."],
+  ['engine', "Apache Hive can't run this: Invalid function extrct"],
+  ['validation', 'now() changes between runs. Use :value instead.'],
+])(
+  "the example's %s error blocks Save until the expression is fixed",
+  async (reason, error) => {
+    previewAnswers({ valid: false, reason, error });
+    const props = configuredProps({}, 'extrct(:value)', false);
+    await renderEditor(props);
 
-test('"Customize the value transform" works from the Calculated columns tab', async () => {
-  // Its sibling above clicks from the Columns tab, where the destination is the
-  // tab already showing -- so it could not see that the move never happened.
-  // `handleNavigateToColumn` sets `activeTabKey`, but the tabs only received
-  // `defaultActiveKey`, which antd ignores after mount: clicking the link from
-  // another tab left the owner where they were while the hidden Columns table's
-  // search and reveal state changed underneath them.
-  const props = createProps();
-  // The editor offers partition mapping only on an engine that advertises it.
-  props.datasource.supports_partition_filter_mapping = true;
-  props.datasource.main_dttm_col = 'ds';
-  props.datasource.partition_column = 'num';
-  props.datasource.partition_mapped_column = 'state';
-  const seeded = props.datasource.columns as EditorColumn[];
-  columnNamed(seeded, 'state')!.partition_value_transform = 'lower(:value)';
-  confirmStoredVerdict(props, 'lower(:value)');
+    expect(await within(card()).findByText(error)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(lastValidationErrors(props)).toEqual([FIX_TO_SAVE]);
+    });
 
-  fastRender(props);
-  await dismissDatasourceWarning();
-  await userEvent.click(
-    await screen.findByTestId('collection-tab-Calculated columns'),
-  );
-
-  await userEvent.click(
-    await screen.findByRole('button', {
-      name: 'Customize the value transform →',
-    }),
-  );
-
-  // The tab actually moved, and the transform field came with it.
-  expect(
-    await screen.findByTestId('partition-value-transform'),
-  ).toBeInTheDocument();
-});
-
-test("the mapped column's row is muted in the columns table", async () => {
-  // `StyledColumnsTableWrapper` styles `.partition-column-row`, which the
-  // editor asks for through `rowClassName`. Without the table applying it the
-  // styling was dead and the partition row read as an ordinary column.
-  const props = createProps();
-  // The editor offers partition mapping only on an engine that advertises it.
-  props.datasource.supports_partition_filter_mapping = true;
-  props.datasource.main_dttm_col = 'ds';
-  props.datasource.partition_column = 'num';
-  props.datasource.partition_mapped_column = 'state';
-
-  const { container } = fastRender(props);
-  await dismissDatasourceWarning();
-  await userEvent.click(await screen.findByTestId('collection-tab-Columns'));
-
-  await waitFor(() => {
-    expect(container.querySelectorAll('tr.partition-column-row')).toHaveLength(
-      1,
+    previewAnswers(VALID_PREVIEW);
+    await typeExpression('unix_timestamp(:value)');
+    await waitFor(
+      () => {
+        expect(lastValidationErrors(props)).toEqual([]);
+      },
+      { timeout: 3000 },
     );
-  });
-  expect(container.querySelector('tr.partition-column-row')).toHaveTextContent(
-    'num',
-  );
-});
-
-test('designating a partition column does not arm a stranded transform', async () => {
-  // The sibling of NEW-R12-01 on the other handler that moves the mapping.
-  // With no partition column there is no mapped column, so `ds` holding a
-  // transform is a state no write path can produce -- the server clears every
-  // transform when `partition_column` is null. A row from before that cleanup,
-  // or a direct database edit, can still arrive that way, and choosing a
-  // partition column then makes `ds` the mapped column: one select, no typing,
-  // and an expression nobody authored starts mirroring.
-  const props = createProps();
-  // The editor offers partition mapping only on an engine that advertises it.
-  props.datasource.supports_partition_filter_mapping = true;
-  props.datasource.main_dttm_col = 'ds';
-  props.datasource.partition_column = null;
-  props.datasource.partition_mapped_column = null;
-  const seeded = props.datasource.columns as EditorColumn[];
-  columnNamed(seeded, 'ds')!.partition_value_transform =
-    'unix_timestamp(:value)';
-  columnNamed(seeded, 'ds')!.partition_transform_is_monotonic = true;
-
-  fastRender(props);
-  await dismissDatasourceWarning();
-  await userEvent.click(await screen.findByTestId('collection-tab-Columns'));
-  await screen.findByTestId('partition-column-select');
-
-  await selectOption('num', 'Partition column');
-
-  // The mapping arrives inert, and the panel's own warning says a transform is
-  // still needed rather than a mirror switching itself on.
-  await waitFor(() => {
-    expect(columnNamed(lastSavedColumns(props), 'ds')).toMatchObject({
-      partition_value_transform: null,
-      partition_transform_is_monotonic: false,
-    });
-  });
-  expect(
-    await screen.findByText(/No value transform is set on ds/),
-  ).toBeInTheDocument();
-});
-
-test('re-pointing the partition column keeps the mapped transform', async () => {
-  // The limit of the rule above. `state` holds the mapping and the transform
-  // the owner wrote; moving the partition column from `num` to `gender` does
-  // not change which column is mirrored, so there is no move for the invariant
-  // to act on and nothing to discard.
-  const props = createProps();
-  // The editor offers partition mapping only on an engine that advertises it.
-  props.datasource.supports_partition_filter_mapping = true;
-  props.datasource.main_dttm_col = 'ds';
-  props.datasource.partition_column = 'num';
-  props.datasource.partition_mapped_column = 'state';
-  const seeded = props.datasource.columns as EditorColumn[];
-  columnNamed(seeded, 'state')!.partition_value_transform = 'lower(:value)';
-  confirmStoredVerdict(props, 'lower(:value)');
-
-  fastRender(props);
-  await dismissDatasourceWarning();
-  await userEvent.click(await screen.findByTestId('collection-tab-Columns'));
-  await screen.findByTestId('partition-column-select');
-
-  await selectOption('gender', 'Partition column');
-
-  await waitFor(() => {
-    expect(props.onChange).toHaveBeenCalled();
-  });
-  expect(columnNamed(lastSavedColumns(props), 'state')).toMatchObject({
-    partition_value_transform: 'lower(:value)',
-  });
-});
-
-test('designating a partition column leaves its filterable and groupby flags alone', async () => {
-  // The customer's decision (2026-09-22): marking a column as the partition
-  // column must not change its "Is filterable" / "Is dimension" flags, and the
-  // column stays visible in Explore. The editor forced both to false, which
-  // silently changed behaviour for a dataset that already exposes its partition
-  // key -- and once the sync merged against live state rather than the
-  // mount-time snapshot, the unticking survived the save instead of being
-  // quietly reverted by it.
-  //
-  // `gender` is the probe because it starts with both flags set; `num`, the
-  // column these tests usually map, ships with both already false and so could
-  // not tell the two behaviours apart.
-  const props = createProps();
-  // The editor offers partition mapping only on an engine that advertises it.
-  props.datasource.supports_partition_filter_mapping = true;
-  props.datasource.main_dttm_col = 'ds';
-  props.datasource.partition_column = null;
-  props.datasource.partition_mapped_column = null;
-
-  fastRender(props);
-  await dismissDatasourceWarning();
-  await userEvent.click(await screen.findByTestId('collection-tab-Columns'));
-  await screen.findByTestId('partition-column-select');
-
-  await selectOption('gender', 'Partition column');
-
-  await waitFor(() => {
-    expect(props.onChange).toHaveBeenCalled();
-  });
-  expect(columnNamed(lastSavedColumns(props), 'gender')).toMatchObject({
-    filterable: true,
-    groupby: true,
-  });
-});
-
-const ENGINE_TRANSFORM_DEFAULT = 'floor(unix_timestamp(:value) / 3600)';
-
-const DATABASES = [
-  {
-    id: 1,
-    database_name: 'warehouse_hive',
-    backend: 'hive',
-    engine_information: {
-      supports_partition_filter_mapping: true,
-      // Hive itself ships no default; the fixture supplies one so the tests can
-      // follow an engine's default across a database switch.
-      partition_value_transform_default: ENGINE_TRANSFORM_DEFAULT,
-    },
   },
-  {
-    id: 2,
-    database_name: 'app_postgres',
-    backend: 'postgresql',
-    engine_information: {
-      supports_partition_filter_mapping: false,
-      partition_value_transform_default: null,
+);
+
+test.each([
+  ["Jinja isn't supported here.", "unix_timestamp('{{ ds }}')"],
+  ['Add :value where the filter value goes.', 'unix_timestamp(ds)'],
+  ['Add an expression that uses :value.', ''],
+])('"%s" blocks Save until fixed', async (message, expression) => {
+  const props = configuredProps({}, 'unix_timestamp(:value)', false);
+  await renderEditor(props);
+
+  await typeExpression(expression);
+  await waitFor(
+    () => {
+      expect(lastValidationErrors(props)).toEqual([FIX_TO_SAVE]);
     },
-  },
-];
+    { timeout: 3000 },
+  );
+  expect(within(card()).getByText(message)).toBeInTheDocument();
 
-/** Render in edit mode with a database list the selector can switch between. */
-const renderWithDatabases = async (
-  supportsPartitionMapping: boolean,
-  mapping: Partial<DatasourceEditorProps['datasource']> = {},
-) => {
-  // Ahead of the catch-all `/api/v1/database/` mock, so the selector lists
-  // real options.
-  fetchMock.removeRoutes();
-  fetchMock.get(DATASOURCE_ENDPOINT, [], { name: DATASOURCE_ENDPOINT });
-  fetchMock.get('glob:*/api/v1/database/?q=*', {
-    result: DATABASES,
-    count: DATABASES.length,
-  });
-  setupDatasourceEditorMocks();
-
-  const props = createProps();
-  const current = DATABASES[supportsPartitionMapping ? 0 : 1];
-  // `database` and the transform default are on the editor's datasource but
-  // not on `DatasetObject`, hence the cast.
-  props.datasource = {
-    ...props.datasource,
-    database: {
-      id: current.id,
-      database_name: current.database_name,
-      backend: current.backend,
+  await typeExpression('unix_timestamp(:value)');
+  await waitFor(
+    () => {
+      expect(lastValidationErrors(props)).toEqual([]);
     },
-    supports_partition_filter_mapping: supportsPartitionMapping,
-    partition_value_transform_default:
-      current.engine_information.partition_value_transform_default,
-    ...mapping,
-  } as DatasourceEditorProps['datasource'];
-
-  fastRender(props);
-  await dismissDatasourceWarning();
-  await userEvent.click(await screen.findByRole('img', { name: /lock/i }));
-  return props;
-};
-
-const showsPartitionSection = async () => {
-  await userEvent.click(await screen.findByTestId('collection-tab-Columns'));
-  await screen.findByPlaceholderText('Search columns by name');
-  return screen.queryByTestId('partition-column-fields') !== null;
-};
-
-test('switching to a database whose engine lacks support hides partition mapping', async () => {
-  // The capability arrives on the dataset payload for the database it was
-  // loaded with; switching databases in the editor has to re-derive it.
-  await renderWithDatabases(true);
-
-  await selectOption(
-    'app_postgres',
-    'Select database or type to search databases',
+    { timeout: 3000 },
   );
-
-  expect(await showsPartitionSection()).toBe(false);
 });
 
-test('switching to a database whose engine supports it offers partition mapping', async () => {
-  await renderWithDatabases(false);
-
-  await selectOption(
-    'warehouse_hive',
-    'Select database or type to search databases',
+test('a filter waiting for its partition column blocks Save until one is picked', async () => {
+  const props = configuredProps({ partition_column: null }, null);
+  props.datasource.columns = props.datasource.columns.filter(
+    column => !/INT|NUM|DEC|FLOAT|DOUBLE/i.test(column.type ?? ''),
   );
+  await renderEditor(props);
 
-  expect(await showsPartitionSection()).toBe(true);
-});
-
-test('switching databases pre-fills the new engine transform default on a temporal column', async () => {
-  // The section showing is not enough: if the switch dropped the engine's
-  // default, the editor would offer the controls but pre-fill nothing. So the
-  // mapping is moved onto `ds`, a DATETIME column, after the switch, and the
-  // transform it arrives with is asserted.
-  const props = await renderWithDatabases(false, {
-    main_dttm_col: 'ds',
-    partition_column: 'num',
-    partition_mapped_column: 'state',
-  });
-
-  await selectOption(
-    'warehouse_hive',
-    'Select database or type to search databases',
-  );
-  await userEvent.click(await screen.findByTestId('collection-tab-Columns'));
-  await userEvent.type(
-    await screen.findByPlaceholderText('Search columns by name'),
-    'ds',
-  );
-  await userEvent.click((await screen.findAllByLabelText(/expand row/i))[0]);
-  await userEvent.click(await screen.findByTestId('move-mapping-here'));
-
+  await userEvent.click(screen.getByTestId('partition-filter-set-up'));
   await waitFor(() => {
-    expect(columnNamed(lastSavedColumns(props), 'ds')).toMatchObject({
-      partition_value_transform: ENGINE_TRANSFORM_DEFAULT,
-    });
+    expect(lastValidationErrors(props)).toEqual([FIX_TO_SAVE]);
   });
-});
 
-test('switching from Hive to Postgres clears the engine capability and default', async () => {
-  // The reverse direction: what the editor emits for the dataset has to stop
-  // carrying the old engine's capability and transform default, or a later
-  // mapping move would pre-fill syntax that does not parse on Postgres.
-  const props = await renderWithDatabases(true);
-
-  await selectOption(
-    'app_postgres',
-    'Select database or type to search databases',
-  );
-
+  await selectOption('state', 'Also filter partition column');
   await waitFor(() => {
-    expect(props.onChange.mock.lastCall?.[0]).toMatchObject({
-      supports_partition_filter_mapping: false,
-      partition_value_transform_default: null,
-    });
+    expect(lastValidationErrors(props)).toEqual([]);
   });
 });
 
-/** A dataset whose mapping mirrors a working transform on `ds`. */
-const workingImplicitMapping = () => {
-  const props = createProps();
-  props.datasource.supports_partition_filter_mapping = true;
-  props.datasource.main_dttm_col = 'ds';
-  props.datasource.partition_column = 'num';
-  props.datasource.partition_mapped_column = null;
-  const seeded = props.datasource.columns as EditorColumn[];
-  columnNamed(seeded, 'ds')!.partition_value_transform =
-    'unix_timestamp(:value)';
-  columnNamed(seeded, 'ds')!.partition_transform_is_monotonic = true;
-  seeded.push({
-    id: 99,
-    type: 'DATETIME',
-    filterable: false,
-    is_dttm: true,
-    is_active: true,
-    expression: '',
-    groupby: false,
-    column_name: 'ingest_time',
-  } as EditorColumn);
-  confirmStoredVerdict(props, 'unix_timestamp(:value)');
-  return props;
-};
-
-test('cancelling a default datetime change keeps the column and its transform', async () => {
-  // Re-pointing the default datetime column is an edit unrelated to
-  // partitioning, and it used to clear the mapped transform without a word --
-  // pruning stopped for every chart on the dataset once it was saved.
-  const props = workingImplicitMapping();
-
-  fastRender(props);
-  await dismissDatasourceWarning();
-  await userEvent.click(await screen.findByTestId('collection-tab-Columns'));
-  await screen.findByTestId('default-datetime-column-select');
-  const changesBefore = props.onChange.mock.calls.length;
-
-  await selectOption('ingest_time', 'Default datetime column');
+test('a filter with no column to filter on blocks Save from the start', async () => {
+  const props = configuredProps({ main_dttm_col: undefined });
+  await renderEditor(props);
 
   expect(
-    await screen.findByText(/This change discards the value transform on ds/),
+    within(card()).getByText('Pick the column charts filter on.'),
   ).toBeInTheDocument();
-  // Nothing has changed while the owner decides.
-  expect(props.onChange).toHaveBeenCalledTimes(changesBefore);
-
-  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-
   await waitFor(() => {
-    expect(screen.queryAllByText('Discard the value transform?')).toHaveLength(
-      0,
-    );
+    expect(lastValidationErrors(props)).toEqual([FIX_TO_SAVE]);
   });
-  expect(props.onChange).toHaveBeenCalledTimes(changesBefore);
-  expect(
-    screen.getByText(/will automatically apply an equivalent filter/),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByTestId('default-datetime-column-select'),
-  ).toHaveTextContent('ds');
 });
 
-test('clearing the partition column asks before discarding the transform', async () => {
-  // The clear-and-reselect path from the same story: clearing the partition
-  // column leaves nothing mapped, so the transform is cleared, and choosing the
-  // column again cannot bring it back. The owner is asked at the clear.
-  const props = workingImplicitMapping();
-
-  fastRender(props);
-  await dismissDatasourceWarning();
-  await userEvent.click(await screen.findByTestId('collection-tab-Columns'));
-  const select = await screen.findByTestId('partition-column-select');
-  const changesBefore = props.onChange.mock.calls.length;
-
-  await userEvent.click(
-    select.querySelector('.ant-select-clear') as HTMLElement,
-  );
-
-  await screen.findAllByText('Discard the value transform?');
-  expect(props.onChange).toHaveBeenCalledTimes(changesBefore);
-
-  await confirmDiscard();
-
+test('a loading or paused example does not block Save', async () => {
+  fetchMock.removeRoute(PREVIEW_URL);
+  fetchMock.post(PREVIEW_URL, new Promise(() => {}), { name: PREVIEW_URL });
+  const props = configuredProps({}, 'unix_timestamp(:value)', false);
+  await renderEditor(props);
+  await userEvent.click(screen.getByTestId('partition-filter-keeps-order'));
   await waitFor(() => {
-    expect(columnNamed(lastSavedColumns(props), 'ds')).toMatchObject({
-      partition_value_transform: null,
-      partition_transform_is_monotonic: false,
-    });
+    expect(lastValidationErrors(props)).toEqual([]);
   });
+
+  fetchMock.removeRoute(PREVIEW_URL);
+  fetchMock.post(PREVIEW_URL, 429, { name: PREVIEW_URL });
+  await typeExpression('unix_timestamp(:value) + 0');
+  await waitFor(
+    () => {
+      expect(
+        within(card()).getByText(
+          'Example paused. It updates again in a moment.',
+        ),
+      ).toBeInTheDocument();
+    },
+    { timeout: 3000 },
+  );
+  expect(lastValidationErrors(props)).toEqual([]);
 });

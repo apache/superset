@@ -558,6 +558,12 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "columns.type_generic",
         # Engine-supplied pre-fill for the editor's value transform input.
         "partition_value_transform_default",
+        # Engine-supplied named transforms for the editor's "Convert the value"
+        # select.
+        "partition_value_transform_presets",
+        # The engine's display name, which the editor's partition filter
+        # example names as the engine that checked the transform.
+        "engine_name",
         # The resolved mapping summary, which is what Explore's pruning
         # indicator reads. Saving a dataset from Explore reloads this endpoint
         # and replaces the chart's datasource with the response wholesale -- it
@@ -2604,6 +2610,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                                 - not_checked
                                 - matched
                                 - mismatch
+                                - no_data
                                 - inconclusive
                                 - refused
                               checked_rows:
@@ -2619,8 +2626,8 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                               inconclusive_keys:
                                 type: array
                                 description: >-
-                                  Partition keys whose rows could not be read,
-                                  present when the status is inconclusive.
+                                  Partition keys with no rows to check, or
+                                  whose rows could not be read or converted.
                                 items:
                                   type: string
                               message:
@@ -2696,9 +2703,11 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             operator=FilterOperator(payload["operator"]),
             is_monotonic=payload["is_monotonic"],
             partition_column=payload["partition_column"],
+            range_end=payload["range_end"],
         )
         result["data_validation"] = {"status": "not_checked"}
-        if keys := payload["validation_partition_values"]:
+        keys = payload["validation_partition_values"]
+        if keys or payload["validation_auto_keys"]:
             try:
                 result["data_validation"] = validate_partition_data(
                     dataset,
@@ -2706,6 +2715,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                     partition_column=payload["partition_column"],
                     value_transform=payload["value_transform"],
                     partition_values=keys,
+                    example_value=payload["sample_values"][0],
                 )
             except SupersetSecurityException:
                 return self.response_403()

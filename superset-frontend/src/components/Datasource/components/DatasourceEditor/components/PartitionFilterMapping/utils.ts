@@ -16,13 +16,16 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import type { KeyboardEvent } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { FeatureFlag, isFeatureEnabled } from '@superset-ui/core';
 import type {
+  PartitionFilterSnapshot,
   PartitionMappingColumn,
   PartitionMappingDatasource,
   PartitionMappingIssue,
   PartitionRowState,
+  PartitionValueTransformPreset,
 } from './types';
 
 /**
@@ -56,6 +59,30 @@ export function partitionFilterMappingEnabled(
 }
 
 /**
+ * The column charts filter on, whether or not a partition column is chosen
+ * yet: the override, or else the default datetime column.
+ *
+ * `resolveMappedColumn` is this once there is a partition column. The card
+ * needs it before then too, while a filter being set up waits for its
+ * partition column, so the source and conversion it shows are the ones the
+ * filter will have.
+ */
+export function sourceColumnOf(
+  datasource: PartitionMappingDatasource,
+): string | null {
+  return datasource.partition_mapped_column || datasource.main_dttm_col || null;
+}
+
+/** Whether the source is the default datetime column rather than an override. */
+export function followsDefaultColumn(
+  datasource: PartitionMappingDatasource,
+): boolean {
+  return Boolean(
+    !datasource.partition_mapped_column && datasource.main_dttm_col,
+  );
+}
+
+/**
  * The column whose filters are mirrored.
  *
  * `partition_mapped_column` is an explicit override; `null` means "follow the
@@ -68,17 +95,15 @@ export function resolveMappedColumn(
   if (!datasource.partition_column) {
     return null;
   }
-  return datasource.partition_mapped_column || datasource.main_dttm_col || null;
+  return sourceColumnOf(datasource);
 }
 
 /** Whether the mapped column came from `main_dttm_col` rather than an override. */
 export function mappedColumnIsImplicit(
   datasource: PartitionMappingDatasource,
 ): boolean {
-  return Boolean(
-    datasource.partition_column &&
-    !datasource.partition_mapped_column &&
-    datasource.main_dttm_col,
+  return (
+    Boolean(datasource.partition_column) && followsDefaultColumn(datasource)
   );
 }
 
@@ -127,12 +152,10 @@ const ARRAY_TYPE_RE = /(?:\[\s*(?:\d+\s*)?\])+\s*$|^\s*ARRAY\b/i;
 /**
  * Whether the mapping will actually mirror anything.
  *
- * Drives the choice between the green "filters will automatically apply"
- * message and the warning that nothing is mirrored yet, so "non-blank text in
- * the box" is not a good enough test: a transform with no `:value` to
- * substitute, or one carrying Jinja, is as inert as an empty one and the
- * backend's own summary reports it inactive. Claiming otherwise tells an owner
- * their queries are pruning when they are not.
+ * Decides whether the stored mapping is worth checking against data, so
+ * "non-blank text in the box" is not a good enough test: a transform with no
+ * `:value` to substitute, or one carrying Jinja, is as inert as an empty one
+ * and the backend's own summary reports it inactive.
  *
  * Shares `transformCanPreview`'s conditions rather than restating them, and is
  * necessary rather than sufficient for the same reason: an unparseable
@@ -188,41 +211,126 @@ export function valueTransformIssues(
     return [
       {
         field: 'partition_value_transform',
-        message: t(
-          'Jinja templating is not supported in a partition value transform. The transform is evaluated in a different context and at a different time from the chart query, so a template would not render the same way.',
-        ),
+        message: t("Jinja isn't supported here."),
       },
     ];
   }
 
-  // A temporal column falls back on the engine's own default, so leaving the box
-  // empty there only makes the mapping inactive -- which the dataset-level
-  // warning already says. A non-temporal column has nothing to fall back on.
-  if (!column.is_dttm && !transform?.trim()) {
+  // Both block the save: the card shows them as errors, and a filter saved
+  // in either state would do nothing.
+  if (!transform?.trim()) {
     return [
       {
         field: 'partition_value_transform',
-        message: t(
-          'A value transform is required on %(name)s, which is not a temporal column. Use :value for each value.',
-          { name: column.column_name },
-        ),
+        message: t('Add an expression that uses :value.'),
       },
     ];
   }
 
-  if (transform?.trim() && !/:value\b/.test(transform)) {
+  if (!/:value\b/.test(transform)) {
     return [
       {
         field: 'partition_value_transform',
-        message: t(
-          'Include :value in the transform to represent the filter value.',
-        ),
-        blocking: false,
+        message: t('Add :value where the filter value goes.'),
       },
     ];
   }
 
   return [];
+}
+
+/**
+ * Quoted text: a string literal or a quoted identifier, in any of the quote
+ * styles the supported engines use. Captured, so `split` keeps it.
+ */
+const QUOTED_RE = /('(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`)/;
+
+/**
+ * A transform with only the differences folded away that cannot change what
+ * it means: runs of whitespace, and the case of keywords and function names.
+ *
+ * Nothing else. Quoted text keeps its case -- `'YYYY-MM-DD'` and `'yyyy-MM-dd'`
+ * are different date patterns -- and so do bind parameters: the backend only
+ * ever substitutes `:value`, so `:VALUE` is a different expression, and an
+ * inert one, however much it looks like a preset.
+ */
+function normalizeTransform(transform: string): string {
+  return transform
+    .split(QUOTED_RE)
+    .map((part, index) =>
+      // `split` puts the captured quoted parts at the odd indices.
+      index % 2
+        ? part
+        : part
+            .replace(/\s+/g, ' ')
+            .replace(/::|:\w+|\w+/g, token =>
+              token.startsWith(':') ? token : token.toLowerCase(),
+            ),
+    )
+    .join('')
+    .trim();
+}
+
+/**
+ * The preset a stored transform is, if it is one.
+ *
+ * An exact match after `normalizeTransform`, so a saved or imported "Epoch
+ * seconds · day" reopens under its name rather than as SQL, while anything
+ * that only resembles one stays a custom expression. The ordering flag has to
+ * match too: a preset declares it, so the preset's SQL with the flag off is a
+ * custom expression, and showing the preset's name would claim date ranges are
+ * sped up when they are not.
+ */
+export function presetForTransform(
+  presets: PartitionValueTransformPreset[] | undefined,
+  transform: string | null | undefined,
+  isMonotonic: boolean,
+): PartitionValueTransformPreset | undefined {
+  if (!transform) {
+    return undefined;
+  }
+  const normalized = normalizeTransform(transform);
+  return presets?.find(
+    preset =>
+      normalizeTransform(preset.expression) === normalized &&
+      preset.monotonic === isMonotonic,
+  );
+}
+
+/** Why a date preset cannot convert `columnName`, and what can. */
+export function notADateMessage(columnName: string | null): string {
+  return t("%(column)s isn't a date. Use Same value or a custom expression.", {
+    column: columnName,
+  });
+}
+
+/**
+ * The date-only preset a column that is not a date carries, if it carries one.
+ *
+ * A date preset reads the value as a timestamp and declares the result keeps
+ * date order, so range filters are mirrored through it. A filter on a text
+ * column compares text, though, which does not sort like the dates it spells:
+ * `stamp >= '01/15/2026'` keeps every ISO-formatted row, while its mirror keeps
+ * only the partitions from January 15 on, and the rows in between silently
+ * drop out. So this blocks the save rather than warning; "Same value" and a
+ * custom expression whose ordering the owner vouches for are the ways out.
+ *
+ * Judged on the column's stored state through `presetForTransform`, the way
+ * the card names the conversion, so the block and the label cannot disagree.
+ */
+export function misplacedTemporalPreset(
+  presets: PartitionValueTransformPreset[] | undefined,
+  column: PartitionMappingColumn | undefined,
+): PartitionValueTransformPreset | undefined {
+  if (!column || column.is_dttm) {
+    return undefined;
+  }
+  const preset = presetForTransform(
+    presets,
+    column.partition_value_transform,
+    Boolean(column.partition_transform_is_monotonic),
+  );
+  return preset?.temporal_only ? preset : undefined;
 }
 
 /**
@@ -261,7 +369,7 @@ export function partitionMappingErrors(
   if (!columnNames.has(partitionColumn)) {
     issues.push({
       field: 'partition_column',
-      message: t('Partition column %(name)s is not a column on this dataset.', {
+      message: t("%(name)s isn't a column in this dataset.", {
         name: partitionColumn,
       }),
     });
@@ -271,13 +379,22 @@ export function partitionMappingErrors(
   if (override && !columnNames.has(override)) {
     issues.push({
       field: 'partition_mapped_column',
-      message: t('Mapped column %(name)s is not a column on this dataset.', {
+      message: t("%(name)s isn't a column in this dataset.", {
         name: override,
       }),
     });
   }
 
   const mappedColumnName = resolveMappedColumn(datasource);
+  // Nothing to follow and nothing picked: the card asks for the column, and
+  // a filter without one would do nothing.
+  if (!mappedColumnName) {
+    issues.push({
+      field: 'partition_mapped_column',
+      message: t('Pick the column charts filter on.'),
+    });
+    return issues;
+  }
   if (mappedColumnName === partitionColumn) {
     // Only the *explicit* self-mapping blocks the save, matching
     // `validate_partition_mapping`: an override naming the partition column is
@@ -295,10 +412,9 @@ export function partitionMappingErrors(
     issues.push({
       field: 'partition_column',
       blocking: Boolean(datasource.partition_mapped_column),
-      message: t(
-        'The partition column cannot be mapped onto itself. %(name)s is both the partition column and the mapped column.',
-        { name: partitionColumn },
-      ),
+      message: t('%(name)s is also the column charts filter on.', {
+        name: partitionColumn,
+      }),
     });
     return issues;
   }
@@ -313,10 +429,50 @@ export function partitionMappingErrors(
     ),
   );
 
+  if (
+    misplacedTemporalPreset(
+      datasource.partition_value_transform_presets,
+      mappedColumn,
+    )
+  ) {
+    issues.push({
+      field: 'partition_value_transform',
+      message: notADateMessage(mappedColumnName),
+    });
+  }
+
   return issues;
 }
 
-/** Which of the three row-expand treatments a column gets. */
+/** The dataset fields a partition filter rejection can name. */
+const PARTITION_FIELDS: PartitionMappingIssue['field'][] = [
+  'partition_column',
+  'partition_mapped_column',
+  'partition_value_transform',
+];
+
+/**
+ * The partition filter fields a refused save named, from the body of the 422.
+ *
+ * The dataset API reports a refused field as `{"message": {field: [reason]}}`,
+ * so the editor can show the reason at the field it is about rather than in a
+ * dialog over the Save confirmation. Anything else -- another field, a
+ * message that is not per field -- is not this, and stays with the caller.
+ */
+export function partitionIssuesFromResponse(
+  message: unknown,
+): PartitionMappingIssue[] {
+  if (!message || typeof message !== 'object') {
+    return [];
+  }
+  return PARTITION_FIELDS.flatMap(field => {
+    const reasons = (message as Record<string, unknown>)[field];
+    const reason = Array.isArray(reasons) ? reasons[0] : reasons;
+    return typeof reason === 'string' ? [{ field, message: reason }] : [];
+  });
+}
+
+/** The part a column plays in the partition filter. */
 export function partitionRowState(
   datasource: PartitionMappingDatasource,
   columnName: string,
@@ -340,34 +496,6 @@ export function partitionRowState(
  * keeps the ISO sample.
  */
 const TEMPORAL_TYPE_RE = /DATE|TIME|TIMESTAMP|DATETIME/i;
-
-/**
- * The transform to pre-fill when a column becomes the mapped one.
- *
- * Only temporal columns get one, and only when the engine supplies it:
- * `unix_timestamp(:value)` is Hive-family syntax and would not parse on
- * Postgres or BigQuery, so a wrong default is worse than none.
- *
- * And only where the column holds a timestamp, which is what the engine's
- * default takes. A column flagged temporal but stored as an epoch `BIGINT` or
- * as formatted text reaches the transform as that number or text: Hive and
- * Impala both reject `unix_timestamp(1768474043)`, so the pre-fill left an
- * epoch mapping broken until the owner replaced it, which is what Ribbon's
- * validation ran into. A column whose declared type is unknown keeps the
- * default, as before.
- */
-export function defaultTransformFor(
-  datasource: PartitionMappingDatasource,
-  column: PartitionMappingColumn | undefined,
-): string {
-  if (!column?.is_dttm) {
-    return '';
-  }
-  if (column.type && !TEMPORAL_TYPE_RE.test(column.type)) {
-    return '';
-  }
-  return datasource.partition_value_transform_default || '';
-}
 
 /** Declared types whose values are numbers rather than strings. */
 const NUMERIC_TYPE_RE =
@@ -578,8 +706,10 @@ export function clearMappingTransforms<T extends PartitionMappingColumn>(
  *
  * The one place the "exactly one column holds the transform" invariant is
  * enforced, so the several ways a mapping can move cannot come to disagree
- * about it. A column name no column answers to -- or no transform to install --
- * leaves the mapping cleared rather than half-written.
+ * about it. A column name no column answers to -- or nothing to install --
+ * leaves the mapping cleared rather than half-written. An expression emptied
+ * while it is being retyped still installs its ordering flag: editing the
+ * expression must never untick "Keeps date order".
  */
 function withMappingOn<T extends PartitionMappingColumn>(
   columns: T[],
@@ -588,7 +718,7 @@ function withMappingOn<T extends PartitionMappingColumn>(
   isMonotonic: boolean,
 ): T[] {
   const cleared = clearMappingTransforms(columns);
-  if (!columnName || !transform) {
+  if (!columnName || (!transform && !isMonotonic)) {
     return cleared;
   }
   return cleared.map(column =>
@@ -672,103 +802,116 @@ export function clearUnmappedTransformsAcrossMove<
 }
 
 /**
- * Columns updated for a mapping moving to `nextColumnName`.
+ * The filter's conversion, read off the column that holds it.
  *
- * A transform already on the column is picked back up only when that column is
- * the one already mapped -- re-selecting where the mapping sits is not a move,
- * and overwriting what the owner wrote there is not what it should mean.
- *
- * Moving the mapping *elsewhere* installs `nextTransform` and nothing else,
- * even when the target column appears to be holding something. Under the
- * invariant it cannot be: the mapping has one mirrored column, so a transform
- * on any other one is a leftover some writer stranded there, not an expression
- * written about this column. Picking it up turned a click with no typing into a
- * live mapping emitting predicates nobody authored -- the move arrives inert
- * instead, which is a state the panel's own warning describes and the owner can
- * fix deliberately. `partition_transform_is_monotonic` does not carry over for
- * the same reason; it is a claim about a transform that is no longer there.
- *
- * Every other column is cleared, for the reason `clearMappingTransforms` gives.
+ * The source column does -- and only it, while there is one: a conversion
+ * parked anywhere else is cleared on save, so showing it would describe a
+ * filter that is not going to exist. With no source -- no default datetime
+ * column to follow -- the conversion stays parked on the column it was on, so
+ * picking a source column again carries it there rather than losing it.
  */
-export function applyMappingMove<T extends PartitionMappingColumn>(
+export function mappingTransformOf(
   datasource: PartitionMappingDatasource,
-  columns: T[],
-  nextColumnName: string,
-  nextTransform: string,
-): T[] {
-  const next = columns.find(column => column.column_name === nextColumnName);
-  const isAlreadyMapped = resolveMappedColumn(datasource) === nextColumnName;
-  return withMappingOn(
-    columns,
-    nextColumnName,
-    (isAlreadyMapped && next?.partition_value_transform) ||
-      nextTransform ||
-      null,
-    Boolean(isAlreadyMapped && next?.partition_transform_is_monotonic),
-  );
+  columns: PartitionMappingColumn[],
+): { transform: string | null; isMonotonic: boolean } {
+  const source = sourceColumnOf(datasource);
+  const holder = source
+    ? columns.find(
+        column => column.column_name === source && holdsMapping(column),
+      )
+    : columns.find(holdsMapping);
+  return {
+    transform: holder?.partition_value_transform ?? null,
+    isMonotonic: Boolean(holder?.partition_transform_is_monotonic),
+  };
 }
 
 /**
- * Columns updated for a mapping following the default datetime column.
+ * Columns with the filter's conversion moved onto `nextColumnName`.
  *
- * With no override the mapped column *is* `main_dttm_col`, so re-pointing that
- * column moves the mapping. What does *not* move is the value transform: it
- * states how one particular column relates to the partition column, and the
- * owner wrote it about the column they were looking at. Re-asserting it on a
- * different column turns mirroring on with an expression nobody checked against
- * it, and the rows it prunes are wrong without anything saying so.
- *
- * So the mapping arrives inert on its new column, and the editor's existing
- * warning says a transform is still needed. The old column is left holding
- * nothing either -- a transform waiting there would come back to life the next
- * time the default datetime column pointed at it.
+ * The conversion belongs to the filter, not to a column: switching the column
+ * charts filter on keeps "Epoch seconds · day" as it was, ordering flag
+ * included, so A -> B -> A ends exactly where it started. Every other column is
+ * cleared, for the reason `clearMappingTransforms` gives. Applied to the
+ * physical and calculated lists separately, the list that does not hold
+ * `nextColumnName` simply ends up holding nothing.
  */
-export function applyImplicitMappingMove<T extends PartitionMappingColumn>(
+export function applyMappingMove<T extends PartitionMappingColumn>(
   columns: T[],
-  previousColumnName: string | null | undefined,
   nextColumnName: string | null | undefined,
+  transform: string | null,
+  isMonotonic: boolean,
 ): T[] {
-  // Re-selecting the column already there is not a move, and reporting it as one
-  // would churn column state the validation pass keys off.
-  if (previousColumnName === nextColumnName) {
+  if (
+    columns.every(column =>
+      column.column_name === nextColumnName
+        ? column.partition_value_transform === transform &&
+          Boolean(column.partition_transform_is_monotonic) === isMonotonic
+        : !holdsMapping(column),
+    )
+  ) {
+    // Already there. Handing back the same array keeps column state whose
+    // identity triggers the editor's validation pass from churning.
     return columns;
   }
+  return withMappingOn(columns, nextColumnName, transform, isMonotonic);
+}
+
+/**
+ * Columns with the partition filter removed.
+ *
+ * Remove means removed: no column keeps a conversion, and nothing falls back
+ * to the default datetime column. The dataset half -- `partition_column` and
+ * `partition_mapped_column` both `null` -- is the caller's, which owns that
+ * state.
+ */
+export function removePartitionFilter<T extends PartitionMappingColumn>(
+  columns: T[],
+): T[] {
   return clearMappingTransforms(columns);
 }
 
-/**
- * The mapped column whose value transform a change would throw away, if any.
- *
- * Every way the mapping can move clears the transform it moves off, on
- * purpose: carrying it over mirrors an expression nobody checked against its
- * new column, and leaving it behind lets it come back to life later. That is
- * still a loss the owner did not ask for when the change was to something else
- * -- the default datetime column, or the partition column -- and losing it
- * stops pruning for every chart on the dataset. So the editor asks first, and
- * this is how it knows when to.
- *
- * Only the transform the mapping is actually mirroring counts. A transform
- * stranded on some other column is not live, the panel never shows it, and
- * clearing it is the repair `clearUnmappedTransforms` exists to make; asking
- * about it would be asking the owner to confirm a cleanup they cannot see.
- *
- * `before` and `after` are the columns either side of the change, physical and
- * calculated alike, since `main_dttm_col` can name either.
- */
-export function discardedMappedTransform(
+/** Everything Undo needs to put a removed partition filter back. */
+export function snapshotPartitionFilter(
   datasource: PartitionMappingDatasource,
-  before: PartitionMappingColumn[],
-  after: PartitionMappingColumn[],
-): string | null {
-  const mappedColumn = resolveMappedColumn(datasource);
-  const transformOf = (columns: PartitionMappingColumn[]) =>
-    columns.find(column => column.column_name === mappedColumn)
-      ?.partition_value_transform || null;
-  const transform = transformOf(before);
-  if (!mappedColumn || !transform || transformOf(after) === transform) {
-    return null;
-  }
-  return mappedColumn;
+  columns: PartitionMappingColumn[],
+): PartitionFilterSnapshot {
+  return {
+    partition_column: datasource.partition_column ?? null,
+    partition_mapped_column: datasource.partition_mapped_column ?? null,
+    mapped_column: resolveMappedColumn(datasource),
+    conversion: mappingTransformOf(datasource, columns),
+  };
+}
+
+/**
+ * The dataset fields Undo writes back, read against the editor as it is now.
+ *
+ * Other edits can land between Remove and Undo, the default datetime column
+ * among them, so the snapshot's columns are not necessarily the ones it
+ * resolves to anymore. A filter that followed the default column follows it
+ * still -- onto whichever column is the default now, as it would have had it
+ * never been removed. With no default left to follow it is pinned to the
+ * column it was on, rather than coming back with nowhere to put its
+ * conversion. Only the filter's own fields are touched, so an unrelated edit
+ * made after the removal survives the Undo.
+ *
+ * The conversion then goes onto `resolveMappedColumn` of the result -- the
+ * column actually mapped -- since one parked anywhere else is cleared on save.
+ */
+export function restoredPartitionFilter(
+  snapshot: PartitionFilterSnapshot,
+  datasource: PartitionMappingDatasource,
+): Pick<
+  PartitionMappingDatasource,
+  'partition_column' | 'partition_mapped_column'
+> {
+  return {
+    partition_column: snapshot.partition_column,
+    partition_mapped_column:
+      snapshot.partition_mapped_column ??
+      (datasource.main_dttm_col ? null : snapshot.mapped_column),
+  };
 }
 
 /**
@@ -792,20 +935,113 @@ export function nextMappedColumnOverride(
   return previousOverride ?? null;
 }
 
+/** Declared types holding whole numbers. */
+const INTEGER_TYPE_RE = /INT/i;
+
 /**
- * Where "Map a column →" should take an owner with nothing mapped yet.
+ * The column most likely to be the partition column, to pre-fill on setup.
  *
- * Prefers a temporal column: this feature exists for time ranges, and the
- * alternative -- whichever column happens to sort first -- lands on something
- * like a revenue metric, which no one would mirror onto a partition key.
+ * Partition keys are easy to spot by name -- `partitionkey`, `dt`, `region_key`
+ * -- and the names are ranked in that order, so a `*_key` dimension does not
+ * win over a column that says it is the partition. Failing a name, the first
+ * integer column that is not temporal, which is what an epoch key looks like.
+ * The column charts filter on is never offered: a column cannot stand in for
+ * itself. Only a pre-fill; the select still lists every column.
  */
-export function suggestedMappedColumn(
+export function suggestPartitionColumn(
   columns: PartitionMappingColumn[],
-  partitionColumnName: string | null | undefined,
+  sourceColumnName: string | null | undefined,
 ): string | null {
   const candidates = columns.filter(
-    column => column.column_name !== partitionColumnName,
+    column => column.column_name !== sourceColumnName,
   );
-  const temporal = candidates.find(column => column.is_dttm);
-  return (temporal ?? candidates[0])?.column_name ?? null;
+  const named = [
+    (name: string) => name.includes('partition'),
+    (name: string) => name === 'dt',
+    (name: string) => name.endsWith('_key'),
+  ]
+    .map(matches =>
+      candidates.find(column => matches(column.column_name.toLowerCase())),
+    )
+    .find(Boolean);
+  const integer = candidates.find(
+    column => !column.is_dttm && INTEGER_TYPE_RE.test(column.type ?? ''),
+  );
+  return (named ?? integer)?.column_name ?? null;
+}
+
+/**
+ * The preset Clear goes back to: the engine's first date preset, or for a
+ * source that is not a date, the first preset that is not date-only.
+ */
+export function defaultPreset(
+  presets: PartitionValueTransformPreset[] | undefined,
+  temporalSource = true,
+): PartitionValueTransformPreset | undefined {
+  if (!temporalSource) {
+    return presets?.find(preset => !preset.temporal_only);
+  }
+  return presets?.find(preset => preset.temporal_only) ?? presets?.[0];
+}
+
+/**
+ * A preset's label in the reader's language.
+ *
+ * The engine spec names its presets in English and the backend cannot
+ * translate them, so the ones the bundled engines ship are translated here by
+ * their stable key. A preset this does not know -- a third-party engine's --
+ * keeps the label its engine gave it.
+ */
+export function presetLabel(preset: PartitionValueTransformPreset): string {
+  switch (preset.key) {
+    case 'epoch_seconds_day':
+      return t('Epoch seconds · day');
+    case 'epoch_seconds_hour':
+      return t('Epoch seconds · hour');
+    case 'epoch_milliseconds_day':
+      return t('Epoch milliseconds · day');
+    case 'date_string':
+      return t('Date string (yyyy-MM-dd)');
+    case 'date_number':
+      return t('Date number (yyyyMMdd)');
+    case 'same_value':
+      return t('Same value');
+    default:
+      return preset.label;
+  }
+}
+
+/**
+ * The preset to pre-fill on setup, from what the partition column holds.
+ *
+ * An integer key is usually an epoch, a text key a formatted date, and a date
+ * or timestamp key takes the value as it is. The example line previews the
+ * guess straight away, so a wrong one shows inline.
+ */
+export function presetForPartitionColumn(
+  presets: PartitionValueTransformPreset[] | undefined,
+  partitionColumn: PartitionMappingColumn | undefined,
+): PartitionValueTransformPreset | undefined {
+  const type = partitionColumn?.type ?? '';
+  const byKey = (key: string) => presets?.find(preset => preset.key === key);
+  if (TEMPORAL_TYPE_RE.test(type)) {
+    return byKey('same_value') ?? defaultPreset(presets);
+  }
+  if (type && !isNumericType(type)) {
+    return byKey('date_string') ?? defaultPreset(presets);
+  }
+  return defaultPreset(presets);
+}
+
+/**
+ * A key handler that runs `action` on Enter or Space, for the tags, links and
+ * icons that act as buttons without being `<button>`s.
+ */
+export function onKeyActivate(action: () => void) {
+  return (event: KeyboardEvent) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      action();
+    }
+  };
 }

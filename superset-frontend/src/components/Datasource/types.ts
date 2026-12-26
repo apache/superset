@@ -112,6 +112,12 @@ export interface CRUDCollectionProps {
    * a nonce is what makes the second ask visible.
    */
   expandItemNonce?: number;
+  /**
+   * The row above the table, shared with "Add item": a search on the left,
+   * say, and any other actions spread across it, so the controls for a table
+   * sit on one line under its heading.
+   */
+  toolbar?: ReactNode;
 }
 
 export type Sort = number | string | boolean | any;

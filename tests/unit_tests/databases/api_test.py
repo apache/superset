@@ -374,6 +374,7 @@ def test_database_connection(
                 "supports_offset": True,
                 "supports_partition_filter_mapping": False,
                 "partition_value_transform_default": None,
+                "partition_value_transform_presets": [],
                 "supports_schemas": True,
                 "identifier_quote": {
                     "start": '"',
@@ -486,6 +487,7 @@ def test_database_connection(
                 "supports_offset": True,
                 "supports_partition_filter_mapping": False,
                 "partition_value_transform_default": None,
+                "partition_value_transform_presets": [],
                 "supports_schemas": True,
                 "identifier_quote": {
                     "start": '"',

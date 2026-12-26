@@ -2646,6 +2646,48 @@ def test_a_transform_calling_a_denied_function_is_refused_on_save(
     assert "schema_to_xml" in str(exceptions[0].messages)
 
 
+@pytest.mark.parametrize("is_dttm", [False, True])
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_a_date_preset_is_refused_on_a_column_that_is_not_a_date(
+    mocker: MockerFixture, is_dttm: bool
+) -> None:
+    """
+    A date preset declares the result keeps date order, so range filters are
+    mirrored through it -- and a text column does not sort like the dates it
+    spells, so the mirror silently drops rows the filter keeps.
+    """
+    from superset.db_engine_specs.hive import HiveEngineSpec
+
+    mocker.patch(
+        "superset.commands.dataset.update.stored_expression_error", return_value=None
+    )
+    command = _mapping_command(mocker, None)
+    spec = command._model.database.db_engine_spec  # type: ignore[union-attr]
+    spec.partition_value_transform_presets = (
+        HiveEngineSpec.partition_value_transform_presets
+    )
+    command._properties["columns"] = [
+        {
+            "column_name": "event_time",
+            "is_dttm": is_dttm,
+            "partition_value_transform": (
+                HiveEngineSpec.partition_value_transform_presets[0]["expression"]
+            ),
+            "partition_transform_is_monotonic": True,
+        },
+        {"column_name": "dt_epoch"},
+    ]
+
+    exceptions: list[ValidationError] = []
+    command._validate_partition_mapping(exceptions)
+
+    if is_dttm:
+        assert exceptions == []
+    else:
+        assert [exc.field_name for exc in exceptions] == ["partition_value_transform"]
+        assert exceptions[0].messages[0].startswith("event_time isn't a date")
+
+
 @with_feature_flags(PARTITION_FILTER_MAPPING=True)
 def test_a_jinja_transform_is_still_rejected(mocker: MockerFixture) -> None:
     """

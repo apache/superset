@@ -4112,6 +4112,7 @@ class TestDatabaseApi(SupersetTestCase):
                         "supports_offset": True,
                         "supports_partition_filter_mapping": False,
                         "partition_value_transform_default": None,
+                        "partition_value_transform_presets": [],
                         "supports_schemas": True,
                         "identifier_quote": {
                             "start": '"',
@@ -4156,6 +4157,7 @@ class TestDatabaseApi(SupersetTestCase):
                         "supports_offset": True,
                         "supports_partition_filter_mapping": False,
                         "partition_value_transform_default": None,
+                        "partition_value_transform_presets": [],
                         "supports_schemas": True,
                         "identifier_quote": {
                             "start": "`",
@@ -4231,6 +4233,7 @@ class TestDatabaseApi(SupersetTestCase):
                         "supports_offset": True,
                         "supports_partition_filter_mapping": False,
                         "partition_value_transform_default": None,
+                        "partition_value_transform_presets": [],
                         "supports_schemas": True,
                         "identifier_quote": {
                             "start": '"',
@@ -4292,6 +4295,7 @@ class TestDatabaseApi(SupersetTestCase):
                         "supports_offset": True,
                         "supports_partition_filter_mapping": False,
                         "partition_value_transform_default": None,
+                        "partition_value_transform_presets": [],
                         "supports_schemas": True,
                         "identifier_quote": {
                             "start": '"',
@@ -4367,6 +4371,7 @@ class TestDatabaseApi(SupersetTestCase):
                         "supports_offset": True,
                         "supports_partition_filter_mapping": False,
                         "partition_value_transform_default": None,
+                        "partition_value_transform_presets": [],
                         "supports_schemas": True,
                         "identifier_quote": {
                             "start": "`",
@@ -4397,6 +4402,7 @@ class TestDatabaseApi(SupersetTestCase):
                         "supports_offset": True,
                         "supports_partition_filter_mapping": False,
                         "partition_value_transform_default": None,
+                        "partition_value_transform_presets": [],
                         "supports_schemas": True,
                         "identifier_quote": {
                             "start": '"',
@@ -4448,6 +4454,7 @@ class TestDatabaseApi(SupersetTestCase):
                         "supports_offset": True,
                         "supports_partition_filter_mapping": False,
                         "partition_value_transform_default": None,
+                        "partition_value_transform_presets": [],
                         "supports_schemas": True,
                         "identifier_quote": {
                             "start": "`",
@@ -4478,6 +4485,7 @@ class TestDatabaseApi(SupersetTestCase):
                         "supports_offset": True,
                         "supports_partition_filter_mapping": False,
                         "partition_value_transform_default": None,
+                        "partition_value_transform_presets": [],
                         "supports_schemas": True,
                         "identifier_quote": {
                             "start": '"',

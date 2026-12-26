@@ -30,6 +30,8 @@ export interface DetailsPanelProps {
   appliedIndicators: Indicator[];
   incompatibleIndicators?: Indicator[];
   onHighlightFilterSource: (path: string[]) => void;
+  /** The partition column a filter also narrows, if it narrows one. */
+  partitionColumnFor?: (indicator: Indicator) => string | null | undefined;
   children: JSX.Element;
   popoverVisible: boolean;
   popoverTriggerRef: RefObject<HTMLButtonElement>;
@@ -41,6 +43,7 @@ const DetailsPanelPopover = ({
   appliedIndicators = [],
   incompatibleIndicators = [],
   onHighlightFilterSource,
+  partitionColumnFor,
   children,
   popoverVisible,
   popoverTriggerRef,
@@ -67,6 +70,7 @@ const DetailsPanelPopover = ({
         <FilterIndicator
           indicator={indicator}
           onClick={onHighlightFilterSource}
+          partitionColumn={partitionColumnFor?.(indicator)}
         />
       ),
     };

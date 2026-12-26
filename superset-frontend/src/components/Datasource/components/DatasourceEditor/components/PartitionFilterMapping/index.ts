@@ -16,7 +16,8 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-export { default as PartitionColumnFields } from './PartitionColumnFields';
-export { default as PartitionMappingSection } from './PartitionMappingSection';
+export { default as PartitionFilterFields } from './PartitionFilterFields';
+export { default as PartitionRowNote } from './PartitionRowNote';
+export { focusRing } from './StatusText';
 export * from './utils';
 export * from './types';

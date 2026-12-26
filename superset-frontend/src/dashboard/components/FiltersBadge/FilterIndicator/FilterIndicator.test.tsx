@@ -94,3 +94,25 @@ test('Shows a visible focus ring when focused with the keyboard', () => {
     target: ':focus-visible',
   });
 });
+
+test('a filter that narrows a partition column carries the ⚡ and says so', async () => {
+  const props = createProps();
+  render(<FilterIndicator {...props} partitionColumn="dt_epoch" />);
+
+  const glyph = screen.getByTestId('filter-indicator-partition');
+  expect(glyph).toHaveAttribute('aria-label', 'Faster: also narrows dt_epoch.');
+  await userEvent.hover(glyph);
+  expect(
+    await screen.findByRole('tooltip', {
+      name: 'Faster: also narrows dt_epoch.',
+    }),
+  ).toBeInTheDocument();
+});
+
+test('a filter that narrows no partition column has no ⚡', () => {
+  render(<FilterIndicator {...createProps()} />);
+
+  expect(
+    screen.queryByTestId('filter-indicator-partition'),
+  ).not.toBeInTheDocument();
+});

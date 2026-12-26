@@ -271,7 +271,7 @@ export function DatabaseSelector({
                 engine_information?: {
                   supports_schemas?: boolean;
                   supports_partition_filter_mapping?: boolean;
-                  partition_value_transform_default?: string | null;
+                  partition_value_transform_presets?: DatabaseObject['partition_value_transform_presets'];
                 };
               }
             ).engine_information;
@@ -292,8 +292,8 @@ export function DatabaseSelector({
               // dataset is pointed at another database.
               supports_partition_filter_mapping:
                 engineInformation?.supports_partition_filter_mapping,
-              partition_value_transform_default:
-                engineInformation?.partition_value_transform_default,
+              partition_value_transform_presets:
+                engineInformation?.partition_value_transform_presets,
               order,
             };
           });
