@@ -28,7 +28,8 @@ or section header (see ``generate_dashboard``'s ``position_json`` docstring).
 
 import logging
 from collections import Counter
-from typing import Any, Dict, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 from fastmcp import Context
 from sqlalchemy.exc import SQLAlchemyError
@@ -96,7 +97,7 @@ class _ComponentOperationError(Exception):
     """Raised internally when a component operation fails validation."""
 
 
-def _build_component_meta(spec: NewDashboardComponentSpec) -> Dict[str, Any]:
+def _build_component_meta(spec: NewDashboardComponentSpec) -> dict[str, Any]:
     """Build the position_json ``meta`` object for a new component spec."""
     if isinstance(spec, MarkdownComponentSpec):
         return {"code": spec.code, "width": spec.width, "height": spec.height}
@@ -110,7 +111,7 @@ def _build_component_meta(spec: NewDashboardComponentSpec) -> Dict[str, Any]:
     return {}
 
 
-def _resolve_target_container(layout: Dict[str, Any], target_tab: str | None) -> str:
+def _resolve_target_container(layout: dict[str, Any], target_tab: str | None) -> str:
     """Return the GRID_ID or TAB component ID a new component should attach to.
 
     Raises ``_ComponentOperationError`` when *target_tab* is specified but
@@ -134,7 +135,7 @@ def _resolve_target_container(layout: Dict[str, Any], target_tab: str | None) ->
 
 
 def _add_component_to_layout(
-    layout: Dict[str, Any], spec: NewDashboardComponentSpec
+    layout: dict[str, Any], spec: NewDashboardComponentSpec
 ) -> str:
     """Insert a new markdown/header/divider component into *layout*.
 
@@ -185,7 +186,7 @@ def _add_component_to_layout(
 
 
 def _apply_component_update(  # noqa: C901
-    spec: DashboardComponentUpdateSpec, node: Dict[str, Any], component_type: str
+    spec: DashboardComponentUpdateSpec, node: dict[str, Any], component_type: str
 ) -> None:
     """Merge *spec* into *node*'s meta in place.
 
@@ -227,7 +228,7 @@ def _apply_component_update(  # noqa: C901
 
 
 def _validate_markdown_width(
-    layout: Dict[str, Any], component_id: str, width: int
+    layout: dict[str, Any], component_id: str, width: int
 ) -> None:
     """Reject a resize that exceeds the space left by the row's siblings."""
     parent_id = find_parent_key(layout, component_id)
@@ -252,9 +253,9 @@ def _duplicate_ids(ids: Iterable[str]) -> list[str]:
 
 
 def _apply_updates(
-    layout: Dict[str, Any],
+    layout: dict[str, Any],
     updates: list[DashboardComponentUpdateSpec],
-    existing_components: Dict[str, Dict[str, Any]],
+    existing_components: dict[str, dict[str, Any]],
 ) -> list[str]:
     """Apply every update spec in order; returns the updated component IDs."""
     if duplicates := _duplicate_ids(spec.id for spec in updates):
@@ -277,7 +278,7 @@ def _apply_updates(
     return [spec.id for spec in updates]
 
 
-def _manageable_components(layout: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+def _manageable_components(layout: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Return the markdown/header/divider nodes of *layout* keyed by component ID."""
     return {
         key: node
@@ -288,7 +289,7 @@ def _manageable_components(layout: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     }
 
 
-def _component_summaries(layout: Dict[str, Any]) -> list[DashboardComponentSummary]:
+def _component_summaries(layout: dict[str, Any]) -> list[DashboardComponentSummary]:
     """Summarize every markdown/header/divider component currently in *layout*."""
     return [
         DashboardComponentSummary(

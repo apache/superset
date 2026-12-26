@@ -23,7 +23,8 @@ mcp from here and use @mcp.tool decorators.
 """
 
 import logging
-from typing import Any, Callable, Dict, List, Sequence, Set
+from collections.abc import Callable, Sequence
+from typing import Any
 
 from fastmcp import FastMCP
 from fastmcp.server.middleware import Middleware
@@ -269,7 +270,7 @@ Chart Management:
 - get_chart_info: Get detailed chart information by ID, or the chart state behind an Explore permalink (permalink_key)
 - get_chart_performance: Data cache timeout and its source, and the cache backend, for a chart
 - get_chart_preview: Get a visual preview of a chart as formatted content or URL
-- get_chart_data: Get underlying chart data in text-friendly format
+- get_chart_data: Get underlying chart data in text-friendly format, by chart ID or from the chart state behind an Explore permalink (permalink_key)
 - get_chart_sql: Get the rendered SQL query for a chart (without executing it)
 - get_chart_type_schema: Get the JSON Schema and examples for a chart_type before calling generate_chart/update_chart
 - duplicate_chart: Copy a saved chart with native settings and optional update-style overrides; preview by default, save_chart=True creates a standalone copy (requires write access)
@@ -771,14 +772,14 @@ def _build_mcp_kwargs(
     instructions: str,
     auth: Any | None,
     lifespan: Callable[..., Any] | None,
-    tools: List[Any] | None,
-    include_tags: Set[str] | None,
-    exclude_tags: Set[str] | None,
+    tools: list[Any] | None,
+    include_tags: set[str] | None,
+    exclude_tags: set[str] | None,
     middleware: Sequence[Middleware] | None = None,
     **kwargs: Any,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Build FastMCP constructor arguments."""
-    mcp_kwargs: Dict[str, Any] = {
+    mcp_kwargs: dict[str, Any] = {
         "name": name,
         "instructions": instructions,
     }
@@ -802,7 +803,7 @@ def _build_mcp_kwargs(
     return mcp_kwargs
 
 
-def _apply_config(mcp_instance: FastMCP, config: Dict[str, Any] | None) -> None:
+def _apply_config(mcp_instance: FastMCP, config: dict[str, Any] | None) -> None:
     """Apply additional configuration to FastMCP instance."""
     if config:
         for key, value in config.items():
@@ -812,8 +813,8 @@ def _apply_config(mcp_instance: FastMCP, config: Dict[str, Any] | None) -> None:
 def _log_instance_creation(
     name: str,
     auth: Any | None,
-    include_tags: Set[str] | None,
-    exclude_tags: Set[str] | None,
+    include_tags: set[str] | None,
+    exclude_tags: set[str] | None,
 ) -> None:
     """Log FastMCP instance creation details."""
     logger.info("Created FastMCP instance: %s", name)
@@ -833,10 +834,10 @@ def create_mcp_app(
     branding: str | None = None,
     auth: Any | None = None,
     lifespan: Callable[..., Any] | None = None,
-    tools: List[Any] | None = None,
-    include_tags: Set[str] | None = None,
-    exclude_tags: Set[str] | None = None,
-    config: Dict[str, Any] | None = None,
+    tools: list[Any] | None = None,
+    include_tags: set[str] | None = None,
+    exclude_tags: set[str] | None = None,
+    config: dict[str, Any] | None = None,
     middleware: Sequence[Middleware] | None = None,
     **kwargs: Any,
 ) -> FastMCP:
@@ -1269,10 +1270,10 @@ def init_fastmcp_server(
     instructions: str | None = None,
     auth: Any | None = None,
     lifespan: Callable[..., Any] | None = None,
-    tools: List[Any] | None = None,
-    include_tags: Set[str] | None = None,
-    exclude_tags: Set[str] | None = None,
-    config: Dict[str, Any] | None = None,
+    tools: list[Any] | None = None,
+    include_tags: set[str] | None = None,
+    exclude_tags: set[str] | None = None,
+    config: dict[str, Any] | None = None,
     middleware: Sequence[Middleware] | None = None,
     **kwargs: Any,
 ) -> FastMCP:
