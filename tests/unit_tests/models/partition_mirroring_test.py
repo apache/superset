@@ -58,7 +58,7 @@ from superset.exceptions import (
     SupersetTimeoutException,
 )
 from superset.models.core import Database
-from superset.models.helpers import ExploreMixin
+from superset.models.helpers import ExploreMixin, LiteralResolution
 from superset.sql.parse import SQLStatement
 from superset.superset_typing import QueryObjectDict
 from superset.utils import json
@@ -1100,13 +1100,14 @@ def test_the_probe_rounds_outward_when_the_engine_drops_subseconds(
 
 def test_the_probe_rounds_outward_on_a_date_column_too(app: Flask) -> None:
     """
-    The truncation test cannot be "does this render the same as the bound
-    truncated to the second". SQLite renders a DATE column at exactly midnight
-    as a bare date, so truncating a `.500000` bound crosses a *formatting*
-    boundary as well as a precision one: the two texts differ for a reason that
-    has nothing to do with precision, and the truncation that is really
-    happening goes unnoticed. Two probes that both carry a sub-second part see
-    it.
+    A DATE column's bounds round outward to whole days in the chart
+    predicate, on SQLite too, even though SQLite's DATE literal keeps an
+    intraday bound's time of day. The mirror probes the same whole days:
+    a start half a second into January 1 still starts at January 1, and
+    an end half a second into February 1 admits that whole day, so the
+    upper probe is February 2. Probing the literal's own resolution
+    instead would read this column as second-resolution and drop the
+    start bound's day from the mirror.
     """
     table = _table(mapped_column="event_date", main_dttm_col="event_date")
     table.columns.append(
@@ -1126,8 +1127,31 @@ def test_the_probe_rounds_outward_on_a_date_column_too(app: Flask) -> None:
 
     assert probe.call_args.args[-1] == [
         date(2026, 1, 1),
-        datetime(2026, 2, 1, 0, 0, 1),
+        date(2026, 2, 2),
     ]
+
+
+def test_a_failed_calendar_check_falls_through_to_the_literal_probe(
+    app: Flask,
+) -> None:
+    """
+    If the calendar-date check itself raises, the literal probe still runs.
+
+    Answering full resolution instead is the one answer that can make a
+    mirror narrower than the predicate: on an engine whose DATE literal
+    is a bare day, the probe reads day resolution on its own.
+    """
+    table = _mapped_date_table()
+    col = table.columns[-1]
+    with app.app_context():
+        with _rendering_dates_like_presto(table):
+            with patch.object(
+                table, "is_calendar_date_column", side_effect=RuntimeError("boom")
+            ):
+                resolution = table._engine_literal_resolution(  # pylint: disable=protected-access
+                    datetime(2026, 1, 1, 10), col
+                )
+    assert resolution is LiteralResolution.DAY
 
 
 def test_a_midnight_bound_on_a_date_column_is_probed_as_the_day(
@@ -1141,8 +1165,9 @@ def test_a_midnight_bound_on_a_date_column_is_probed_as_the_day(
     that asked for ``p >= '2026-01-01 00:00:00.000000'`` -- above the key
     ``'2026-01-01'``, so every January 1 row the filter keeps was dropped.
 
-    A bound that is not at midnight keeps its time, because SQLite's literal
-    does too.
+    A bound that is not at midnight rounds outward to the day before it is
+    rendered, so it is probed as the day too, even though SQLite's literal
+    for the unrounded bound would keep its time.
     """
     table = _table(
         transform="CAST(:value AS TEXT)",
@@ -1166,7 +1191,7 @@ def test_a_midnight_bound_on_a_date_column_is_probed_as_the_day(
                 to_dttm=datetime(2026, 2, 1),
             )
         with patch(PROBE, return_value=["x", "y"]) as intraday:
-            _query(
+            intraday_sql = _query(
                 table,
                 granularity="event_date",
                 from_dttm=datetime(2026, 1, 1, 10, 0),
@@ -1176,8 +1201,9 @@ def test_a_midnight_bound_on_a_date_column_is_probed_as_the_day(
     assert probe.call_args.args[-1] == [date(2026, 1, 1), date(2026, 2, 1)]
     assert "event_date >= '2026-01-01'" in sql
     assert "p >= '2026-01-01'" in sql
+    assert "event_date >= '2026-01-01'" in intraday_sql
     assert intraday.call_args.args[-1] == [
-        datetime(2026, 1, 1, 10, 0),
+        date(2026, 1, 1),
         date(2026, 2, 1),
     ]
 

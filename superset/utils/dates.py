@@ -248,6 +248,75 @@ def normalize_time_bound(
     return value - timedelta(hours=offset_hours)
 
 
+def round_date_bound(value: datetime, *, is_end: bool) -> datetime:
+    """Round a calendar-date bound outward to a whole day.
+
+    A DATE value carries no time of day, so a bound such as
+    ``2024-06-15T12:00:00`` cannot be compared as an instant against it.
+    Truncating both bounds to midnight drops the end bound's day from the
+    ``column < end`` comparison. Rounding the start bound down and the end
+    bound up instead keeps every day the range touches, and midnight bounds
+    are already whole days, so they pass through unchanged.
+
+    Callers pass naive wall-clock bounds (offset-aware bounds are resolved
+    to their calendar date first); an aware value rounds on its own
+    calendar date and keeps its tzinfo. An end bound on the last
+    representable day cannot round up past ``9999-12-31``, so it is
+    returned unchanged rather than overflowing.
+    """
+    midnight = value.replace(hour=0, minute=0, second=0, microsecond=0)
+    if is_end and value != midnight:
+        try:
+            return midnight + timedelta(days=1)
+        except OverflowError:
+            return value
+    return midnight
+
+
+def has_time_of_day(value: datetime | None) -> bool:
+    """Whether a bound carries a time of day rather than sitting at midnight."""
+    return value is not None and bool(
+        value.hour or value.minute or value.second or value.microsecond
+    )
+
+
+def is_month_or_year_format(fmt: str | None) -> bool:
+    """Whether a date-only format holds nothing finer than a month.
+
+    Such a column compares at month or year resolution, so rounding an end
+    bound up to the next day would carry it into the next month or year.
+    """
+    directives = re.findall(
+        r"%[-_0^#:]*\d*[EO]?([a-zA-Z+])", (fmt or "").replace("%%", "")
+    )
+    return bool(directives) and set(directives) <= set("YyCmbBh")
+
+
+def round_date_bounds_outward(
+    start: datetime | None,
+    end: datetime | None,
+    *,
+    round_start: bool = True,
+    round_end: bool = True,
+) -> tuple[datetime | None, datetime | None]:
+    """Round a start/end pair outward to whole days, keeping ``None`` bounds.
+
+    A bound whose ``round_*`` flag is false passes through unchanged. The
+    chart and Jinja filters clear the flag for a bound that sat at midnight
+    before the dataset timezone or Hour Offset shifted it: that shift alone
+    must not widen a midnight range by a day, so such a bound renders
+    exactly as it did before whole-day rounding existed. The partition
+    mirror leaves both flags set, since rounding the adjusted bounds keeps
+    it at least as wide as the predicate it stands in for.
+    """
+    return (
+        round_date_bound(start, is_end=False)
+        if start is not None and round_start
+        else start,
+        round_date_bound(end, is_end=True) if end is not None and round_end else end,
+    )
+
+
 def _total_seconds(delta: timedelta) -> float:
     """``delta.total_seconds()`` at microsecond precision.
 
