@@ -293,9 +293,9 @@ filelock==4.3.2
     # via
     #   -c requirements/base-constraint.txt
     #   snowflake-connector-python
-firebird-base==2.0.3
+firebird-base==1.8.0
     # via firebird-driver
-firebird-driver==2.0.3
+firebird-driver==1.10.11
     # via sqlalchemy-firebird
 flask==3.1.3
     # via
@@ -398,13 +398,13 @@ geopy==2.5.0
     #   apache-superset
 gevent==26.9.0
     # via apache-superset
-google-api-core==2.33.0
+google-api-core==2.46.2
     # via
     #   google-cloud-bigquery
     #   google-cloud-core
     #   pandas-gbq
     #   sqlalchemy-bigquery
-google-auth==2.53.0
+google-auth==2.63.7
     # via
     #   -c requirements/base-constraint.txt
     #   google-api-core
@@ -430,7 +430,7 @@ google-crc32c==1.6.0
     # via google-resumable-media
 google-resumable-media==2.7.2
     # via google-cloud-bigquery
-googleapis-common-protos==1.66.0
+googleapis-common-protos==1.76.0
     # via
     #   google-api-core
     #   grpcio-status
@@ -697,6 +697,7 @@ opentelemetry-api==1.45.2
     # via
     #   fastapi
     #   fastmcp-slim
+    #   google-api-core
     #   mcp
     #   microsoft-teams-api
     #   microsoft-teams-apps
@@ -736,7 +737,7 @@ pandas==3.1.1
     #   db-dtypes
     #   pandas-gbq
     #   prophet
-pandas-gbq==0.35.4
+pandas-gbq==0.35.6
     # via apache-superset
 parameterized==0.9.0
     # via apache-superset
@@ -789,9 +790,9 @@ propcache==0.5.2
     #   yarl
 prophet==1.5.0
     # via apache-superset
-proto-plus==1.25.0
+proto-plus==1.29.0
     # via google-api-core
-protobuf==5.29.6
+protobuf==6.33.6
     # via
     #   firebird-base
     #   google-api-core
@@ -904,7 +905,6 @@ pynacl==1.6.2
 pyopenssl==26.5.1
     # via
     #   -c requirements/base-constraint.txt
-    #   google-auth
     #   shillelagh
     #   snowflake-connector-python
 pyparsing==3.3.3
@@ -1059,7 +1059,6 @@ semver==3.2.0
 setuptools==84.2.1
     # via
     #   -c requirements/base-constraint.txt
-    #   pandas-gbq
     #   pydata-google-auth
     #   zope-event
 shillelagh==1.4.5
