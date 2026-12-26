@@ -395,3 +395,39 @@ def test_distributed_lock_kv_conflict_inside_outer_transaction_keeps_outer_write
             finally:
                 g.in_transaction = False
                 db.session.rollback()
+
+
+def test_distributed_lock_kv_only_prunes_its_own_expired_entry(
+    session: Session,
+) -> None:
+    """Acquiring one lock must not delete or lock unrelated expired locks."""
+    from datetime import datetime, timedelta
+
+    from superset.commands.distributed_lock.acquire import AcquireDistributedLock
+    from superset.key_value.models import KeyValueEntry
+    from superset.key_value.types import KeyValueResource
+
+    KeyValueEntry.__table__.create(session.get_bind())
+    acquire = AcquireDistributedLock("scoped_cleanup", {"request": 1})
+    other_key = get_key("scoped_cleanup", request=2)
+    expired = datetime.now() - timedelta(minutes=1)
+    session.add_all(
+        [
+            KeyValueEntry(
+                resource=KeyValueResource.LOCK.value,
+                uuid=key,
+                value=b"{}",
+                expires_on=expired,
+            )
+            for key in (acquire.key, other_key)
+        ]
+    )
+    session.flush()
+
+    with patch(BACKEND_DEFINED, return_value=False):
+        acquire.run()
+
+    assert session.query(KeyValueEntry).filter_by(uuid=other_key).count() == 1
+    replacement = session.query(KeyValueEntry).filter_by(uuid=acquire.key).one()
+    assert not replacement.is_expired()
+    assert JsonKeyValueCodec().decode(replacement.value) == {"token": acquire.token}
