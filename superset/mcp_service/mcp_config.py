@@ -18,8 +18,8 @@
 
 import logging
 import secrets
-from collections.abc import Callable
-from typing import Any, Dict, Optional, Sequence, TYPE_CHECKING
+from collections.abc import Callable, Sequence
+from typing import Any, Optional, TYPE_CHECKING
 
 from fastmcp.server.auth.providers.jwt import JWTVerifier
 from flask import Flask
@@ -952,7 +952,7 @@ def _build_jwt_verifier(
     """Construct the JWT verifier from configured keys/secret."""
     debug_errors = app.config.get("MCP_JWT_DEBUG_ERRORS", False)
 
-    common_kwargs: Dict[str, Any] = {
+    common_kwargs: dict[str, Any] = {
         "issuer": app.config.get("MCP_JWT_ISSUER"),
         "audience": app.config.get("MCP_JWT_AUDIENCE"),
         "required_scopes": app.config.get("MCP_REQUIRED_SCOPES", []),

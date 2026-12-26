@@ -70,7 +70,7 @@ import logging
 import math
 import re
 from datetime import datetime, timezone
-from typing import Annotated, Any, cast, Dict, List, Literal, TYPE_CHECKING
+from typing import Annotated, Any, cast, Literal, TYPE_CHECKING
 
 from pydantic import (
     AfterValidator,
@@ -229,7 +229,7 @@ class DashboardFilter(ColumnOperator):
         description="Operator to use. Use get_schema(model_type='dashboard') for "
         "available operators.",
     )
-    value: str | int | float | bool | List[str | int | float | bool] = Field(
+    value: str | int | float | bool | list[str | int | float | bool] = Field(
         ..., description="Value to filter by (type depends on col and opr)"
     )
 
@@ -303,7 +303,7 @@ class ListDashboardsRequest(
     ]
 
 
-DEFAULT_GET_DASHBOARD_INFO_COLUMNS: List[str] = [
+DEFAULT_GET_DASHBOARD_INFO_COLUMNS: list[str] = [
     "id",
     "dashboard_title",
     "slug",
@@ -589,7 +589,7 @@ class GetDashboardInfoRequest(MetadataCacheControl):
         json_schema_extra=_omit_mode_default_and_null,
     )
     select_columns: Annotated[
-        List[str],
+        list[str],
         Field(
             default_factory=lambda: list(DEFAULT_GET_DASHBOARD_INFO_COLUMNS),
             description=(
@@ -779,11 +779,11 @@ class NativeFilterSummary(BaseModel):
     filter_type: str | None = Field(
         None, description="Filter type (e.g. filter_select, filter_range)"
     )
-    targets: List[Dict[str, Any]] = Field(
+    targets: list[dict[str, Any]] = Field(
         default_factory=list,
         description="Filter targets (column name and dataset ID)",
     )
-    cascade_parent_ids: List[str] = Field(
+    cascade_parent_ids: list[str] = Field(
         default_factory=list,
         description=(
             "IDs of the direct parent filters that narrow this filter's "
@@ -877,9 +877,9 @@ class DashboardInfo(BaseModel):
     created_on_humanized: str | None = None
     changed_on_humanized: str | None = None
     chart_count: int = 0
-    editors: List[SubjectInfo] = Field(default_factory=list)
-    tags: List[TagInfo] = Field(default_factory=list)
-    charts: List[DashboardChartSummary] = Field(
+    editors: list[SubjectInfo] = Field(default_factory=list)
+    tags: list[TagInfo] = Field(default_factory=list)
+    charts: list[DashboardChartSummary] = Field(
         default_factory=list,
         description=(
             "Charts on this dashboard. May be capped below chart_count "
@@ -895,7 +895,7 @@ class DashboardInfo(BaseModel):
     )
 
     # Structured filter information extracted from json_metadata
-    native_filters: List[NativeFilterSummary] = Field(
+    native_filters: list[NativeFilterSummary] = Field(
         default_factory=list,
         description=(
             "Native filters configured on this dashboard. Extracted from "
@@ -913,7 +913,7 @@ class DashboardInfo(BaseModel):
     )
 
     # Omission metadata — tells the agent what was stripped and why
-    omitted_fields: Dict[str, str] = Field(
+    omitted_fields: dict[str, str] = Field(
         default_factory=dict,
         description=(
             "Fields omitted from this response to reduce size. Keys are field "
@@ -931,7 +931,7 @@ class DashboardInfo(BaseModel):
             "the filter_state came from a permalink rather than the default dashboard."
         ),
     )
-    filter_state: Dict[str, Any] | None = Field(
+    filter_state: dict[str, Any] | None = Field(
         default=None,
         description=(
             "Filter state from a permalink snapshot or caller-supplied context. "
@@ -989,7 +989,7 @@ class DashboardInfo(BaseModel):
         return build_tab_url(self.url, param) if self.url and param else None
 
     @model_serializer(mode="wrap")
-    def _filter_fields_by_context(self, serializer: Any, info: Any) -> Dict[str, Any]:
+    def _filter_fields_by_context(self, serializer: Any, info: Any) -> dict[str, Any]:
         """Filter fields based on serialization context.
 
         If context contains 'select_columns', only include those fields.
@@ -1028,7 +1028,7 @@ class DashboardInfoWithFilterValues(DashboardInfo):
 
 
 class DashboardList(PaginatedResponse[DashboardFilter]):
-    dashboards: List[DashboardInfo]
+    dashboards: list[DashboardInfo]
 
 
 class AddChartToDashboardRequest(BaseModel):
@@ -1149,7 +1149,7 @@ class GenerateDashboardRequest(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True)
 
-    chart_ids: List[int] = Field(
+    chart_ids: list[int] = Field(
         ...,
         description="List of chart IDs to include in the dashboard",
         min_length=1,
@@ -1176,7 +1176,7 @@ class GenerateDashboardRequest(BaseModel):
             "/dashboard/<id>/. Must be unique across the instance."
         ),
     )
-    position_json: Dict[str, Any] | None = Field(
+    position_json: dict[str, Any] | None = Field(
         None,
         description=(
             "Optional explicit dashboard layout (Superset's position_json "
@@ -1188,7 +1188,7 @@ class GenerateDashboardRequest(BaseModel):
             "before saving; omitted or incomplete parents arrays are fine."
         ),
     )
-    json_metadata_overrides: Dict[str, Any] | None = Field(
+    json_metadata_overrides: dict[str, Any] | None = Field(
         None,
         description=(
             "Optional overrides applied on top of the default "
@@ -1211,7 +1211,7 @@ class GenerateDashboardRequest(BaseModel):
             "dashboard's css field."
         ),
     )
-    sanitization_warnings: SkipJsonSchema[List[str]] = Field(
+    sanitization_warnings: SkipJsonSchema[list[str]] = Field(
         default_factory=list,
         description=(
             "Internal: warnings emitted when user input was altered by "
@@ -1319,7 +1319,7 @@ class UpdateDashboardRequest(OmittedMeansUnchanged):
         None,
         description="Optional published flag.",
     )
-    position_json: Dict[str, Any] | None = Field(
+    position_json: dict[str, Any] | None = Field(
         None,
         description=(
             "Optional replacement layout (Superset's position_json dict). "
@@ -1330,7 +1330,7 @@ class UpdateDashboardRequest(OmittedMeansUnchanged):
             "round-trip a replacement. Prefer purpose-built dashboard tools."
         ),
     )
-    json_metadata_overrides: Dict[str, Any] | None = Field(
+    json_metadata_overrides: dict[str, Any] | None = Field(
         None,
         description=(
             "Optional overrides applied on top of the existing "
@@ -1346,7 +1346,7 @@ class UpdateDashboardRequest(OmittedMeansUnchanged):
             "Optional new dashboard CSS. Pass empty string to clear existing CSS."
         ),
     )
-    tags: List[int] | None = Field(
+    tags: list[int] | None = Field(
         None,
         description=(
             "Optional FULL-REPLACEMENT list of tag IDs to associate with the "
@@ -1376,7 +1376,7 @@ class UpdateDashboardRequest(OmittedMeansUnchanged):
             "the ``filter_bar_orientation`` json_metadata key."
         ),
     )
-    sanitization_warnings: SkipJsonSchema[List[str]] = Field(
+    sanitization_warnings: SkipJsonSchema[list[str]] = Field(
         default_factory=list,
         description=(
             "Internal: warnings emitted when user input was altered by "
@@ -1497,14 +1497,14 @@ class UpdateDashboardResponse(DashboardMutationErrorFields):
             "explanation and the response is otherwise empty."
         ),
     )
-    changed_fields: List[str] = Field(
+    changed_fields: list[str] = Field(
         default_factory=list,
         description=(
             "Names of fields that were actually applied. Empty when the "
             "request was a no-op or failed before any field was applied."
         ),
     )
-    warnings: List[str] = Field(
+    warnings: list[str] = Field(
         default_factory=list,
         description=(
             "Non-fatal advisory messages — for example, that the supplied "
@@ -1833,7 +1833,7 @@ class GenerateDashboardResponse(BaseModel):
     )
     dashboard_url: str | None = Field(None, description="URL to view the dashboard")
     error: str | None = Field(None, description="Error message, if creation failed")
-    warnings: List[str] = Field(
+    warnings: list[str] = Field(
         default_factory=list,
         description=(
             "Non-fatal advisory messages about the created dashboard — "
@@ -1871,7 +1871,7 @@ class DuplicateDashboardRequest(BaseModel):
             "Use false only when shared charts are explicitly intended."
         ),
     )
-    sanitization_warnings: SkipJsonSchema[List[str]] = Field(
+    sanitization_warnings: SkipJsonSchema[list[str]] = Field(
         default_factory=list,
         description=(
             "Internal: warnings emitted when user input was altered by "
@@ -1960,7 +1960,7 @@ class DuplicateDashboardResponse(BaseModel):
         ),
     )
     error: str | None = Field(None, description="Error message, if duplication failed")
-    warnings: List[str] = Field(
+    warnings: list[str] = Field(
         default_factory=list,
         description=(
             "Non-fatal advisory messages about the duplicated dashboard — "
@@ -1990,7 +1990,7 @@ class ChartPosition(BaseModel):
             "under any TAB component."
         ),
     )
-    tab_path: List[str] = Field(
+    tab_path: list[str] = Field(
         default_factory=list,
         description=(
             "Names of ancestor tabs (outermost first) so the agent can describe "
@@ -2003,7 +2003,7 @@ class ChartPosition(BaseModel):
     @model_serializer(mode="wrap")
     def serialize_position(
         self, handler: SerializerFunctionWrapHandler
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Keep chart identity discovery compact by omitting absent optional fields."""
         return {key: value for key, value in handler(self).items() if value is not None}
 
@@ -2017,7 +2017,7 @@ class DashboardTab(BaseModel):
         None,
         description=("ID of the enclosing tab when tabs are nested, otherwise None."),
     )
-    chart_ids: List[int] = Field(
+    chart_ids: list[int] = Field(
         default_factory=list,
         description="IDs of charts contained directly or indirectly under this tab",
     )
@@ -2103,7 +2103,7 @@ class DashboardLayoutComponent(BaseModel):
     @model_serializer(mode="wrap")
     def serialize_placement(
         self, handler: SerializerFunctionWrapHandler
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Omit absent coordinates and false flags to bound discovery size."""
         return {
             key: value
@@ -2118,7 +2118,7 @@ class DashboardLayout(BaseModel):
     id: int | None = Field(None, description="Dashboard ID")
     dashboard_title: str | None = Field(None, description="Dashboard title")
     uuid: str | None = Field(None, description="Dashboard UUID")
-    tabs: List[DashboardTab] = Field(
+    tabs: list[DashboardTab] = Field(
         default_factory=list,
         description=(
             "Tabs declared in the dashboard layout, limited to the selected "
@@ -2126,14 +2126,14 @@ class DashboardLayout(BaseModel):
             "tabs_only or untabbed_only is requested."
         ),
     )
-    tab_tree: List[DashboardTabSummary] = Field(
+    tab_tree: list[DashboardTabSummary] = Field(
         default_factory=list,
         description=(
             "Compact tab tree without chart IDs or positions; populated only when "
             "tabs_only is requested."
         ),
     )
-    charts: List[ChartPosition] = Field(
+    charts: list[ChartPosition] = Field(
         default_factory=list,
         description=(
             "Charts placed in the dashboard layout with their tab context, limited "
@@ -2141,7 +2141,7 @@ class DashboardLayout(BaseModel):
             "see scope."
         ),
     )
-    components: List[DashboardLayoutComponent] = Field(
+    components: list[DashboardLayoutComponent] = Field(
         default_factory=list,
         description=(
             "Chart and text placements in scope; populated only with "
@@ -2175,7 +2175,7 @@ class DashboardLayout(BaseModel):
     permalink_key: str | None = Field(
         None, description="Resolved key when the input was a dashboard permalink"
     )
-    filter_state: Dict[str, Any] | None = Field(
+    filter_state: dict[str, Any] | None = Field(
         None,
         description=(
             "Shared dashboard state, including activeTabs, anchor, dataMask, "
@@ -2188,7 +2188,7 @@ class DashboardLayout(BaseModel):
     )
 
     # Parsed position_json kept for tab lookups; never serialized.
-    _position: Dict[str, Any] | None = PrivateAttr(default=None)
+    _position: dict[str, Any] | None = PrivateAttr(default=None)
 
     def find_tab_ids(self, selector: str) -> list[str]:
         """Return the IDs of the tabs matching a tab selector."""
@@ -2200,7 +2200,7 @@ class DashboardLayout(BaseModel):
         return self
 
 
-def _parse_json_metadata(json_metadata_str: str | None) -> Dict[str, Any] | None:
+def _parse_json_metadata(json_metadata_str: str | None) -> dict[str, Any] | None:
     """Parse json_metadata string into a dict, returning None on any failure.
 
     Handles None/empty input, invalid JSON, and non-dict JSON values
@@ -2218,8 +2218,8 @@ def _parse_json_metadata(json_metadata_str: str | None) -> Dict[str, Any] | None
 
 
 def native_filter_cascade_parent_ids(
-    conf: Dict[str, Any], existing_ids: set[str] | None = None
-) -> List[str]:
+    conf: dict[str, Any], existing_ids: set[str] | None = None
+) -> list[str]:
     """Return a filter's direct parent filter IDs, ignoring malformed entries.
 
     Dividers never have dependencies, so they always report none.
@@ -2241,7 +2241,7 @@ def _extract_native_filters(
     json_metadata_str: str | None,
     *,
     include_data_model_metadata: bool = False,
-) -> List[NativeFilterSummary]:
+) -> list[NativeFilterSummary]:
     """Extract native filter summaries from raw json_metadata string.
 
     Parses the json_metadata JSON blob and pulls out only the filter
@@ -2268,7 +2268,7 @@ def _extract_native_filters(
         for f in native_filters
         if isinstance(f, dict) and isinstance(f.get("id"), str)
     }
-    summaries: List[NativeFilterSummary] = []
+    summaries: list[NativeFilterSummary] = []
     for f in native_filters:
         if not isinstance(f, dict):
             continue
@@ -2306,7 +2306,7 @@ def _extract_cross_filters_enabled(json_metadata_str: str | None) -> bool | None
 
 def _parse_position_json(
     position_json_str: str | None,
-) -> Dict[str, Any] | None:
+) -> dict[str, Any] | None:
     """Parse position_json into a dict, returning None on any failure."""
     if not position_json_str:
         return None
@@ -2321,10 +2321,10 @@ def _parse_position_json(
 
 def _record_tab(
     node_id: str,
-    meta: Dict[str, Any],
+    meta: dict[str, Any],
     tab_ancestry: tuple[str, ...],
-    tabs_by_id: Dict[str, DashboardTab],
-    url_paths: Dict[str, str] | None = None,
+    tabs_by_id: dict[str, DashboardTab],
+    url_paths: dict[str, str] | None = None,
     dashboard_url: str | None = None,
 ) -> None:
     """Register a TAB node into tabs_by_id keyed by component id."""
@@ -2344,10 +2344,10 @@ def _record_tab(
 
 def _record_chart(
     node_id: str,
-    meta: Dict[str, Any],
+    meta: dict[str, Any],
     tab_ancestry: tuple[str, ...],
-    tabs_by_id: Dict[str, DashboardTab],
-    charts: List[ChartPosition],
+    tabs_by_id: dict[str, DashboardTab],
+    charts: list[ChartPosition],
 ) -> None:
     """Record a CHART node's position and update enclosing tabs."""
     raw_chart_id = meta.get("chartId")
@@ -2372,7 +2372,7 @@ def _record_chart(
             tab.chart_ids.append(chart_id)
 
 
-def find_tab_ids(position: Dict[str, Any] | None, selector: str) -> list[str]:
+def find_tab_ids(position: dict[str, Any] | None, selector: str) -> list[str]:
     """Return the IDs of the tabs matching a tab selector.
 
     Tab IDs take precedence. Otherwise match paths of tab URL names (current
@@ -2411,7 +2411,7 @@ def find_tab_ids(position: Dict[str, Any] | None, selector: str) -> list[str]:
 def _extract_layout_from_position(
     position_json_str: str | None,
     dashboard_url: str | None = None,
-) -> tuple[List[DashboardTab], List[ChartPosition]]:
+) -> tuple[list[DashboardTab], list[ChartPosition]]:
     """Walk position_json and return (tabs, chart_positions).
 
     ``dashboard_url`` is the absolute dashboard URL; when given, every tab gets
@@ -2427,11 +2427,11 @@ def _extract_layout_from_position(
     if not position or "ROOT_ID" not in position:
         return [], []
 
-    tabs_by_id: Dict[str, DashboardTab] = {}
-    charts: List[ChartPosition] = []
+    tabs_by_id: dict[str, DashboardTab] = {}
+    charts: list[ChartPosition] = []
     url_paths = get_tab_url_paths(position)
 
-    stack: List[tuple[str, tuple[str, ...]]] = [("ROOT_ID", ())]
+    stack: list[tuple[str, tuple[str, ...]]] = [("ROOT_ID", ())]
     visited: set[str] = set()
 
     while stack:
@@ -2446,7 +2446,7 @@ def _extract_layout_from_position(
 
         node_type = node.get("type")
         raw_meta = node.get("meta")
-        meta: Dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+        meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
         next_ancestry = tab_ancestry
 
         if node_type == "TAB":
@@ -2470,7 +2470,7 @@ def _extract_layout_from_position(
 
 def _build_omitted_fields(
     json_metadata_str: str | None, position_json_str: str | None
-) -> Dict[str, str]:
+) -> dict[str, str]:
     """Build omission metadata describing which fields were stripped and why.
 
     Uses the shared OmittedFieldsBuilder utility so the pattern is consistent
@@ -2562,9 +2562,9 @@ def _native_filter_value_is_valid(filter_type: str, value: Any) -> bool:
 
 
 def redact_filter_state_data_model_metadata(
-    filter_state: Dict[str, Any],
+    filter_state: dict[str, Any],
     native_filters: list[NativeFilterSummary] | None = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Hide raw metadata, retaining known native filters' display values.
 
     Match IDs and types against dashboard configuration, not caller-supplied
@@ -3004,14 +3004,14 @@ class BaseNewFilterSpec(_NativeFilterTypeFieldsSpec):
 
     name: str = Field(..., min_length=1, description="Filter display name")
     description: str = Field("", description="Optional filter description")
-    scope_chart_ids: List[int] | None = Field(
+    scope_chart_ids: list[int] | None = Field(
         None,
         description=(
             "IDs of charts on the dashboard this filter applies to. Omit to "
             "apply it to all charts on the dashboard."
         ),
     )
-    cascade_parent_ids: List[str] | None = Field(
+    cascade_parent_ids: list[str] | None = Field(
         None,
         description="Direct parent filter IDs that narrow this filter's choices.",
     )
@@ -3046,7 +3046,7 @@ class FilterSelectSpec(BaseNewFilterSpec):
     search_all_options: bool = Field(
         False, description="Query the database on search rather than client-side"
     )
-    default_value: List[FilterSelectValue] | None = Field(
+    default_value: list[FilterSelectValue] | None = Field(
         None,
         description=(
             "Default selected value(s), shown when a viewer opens the "
@@ -3208,7 +3208,7 @@ class NativeFilterUpdateSpec(BaseModel):
     search_all_options: bool | None = Field(
         None, description="Search all options in the database (filter_select only)"
     )
-    default_value: List[FilterSelectValue] | None = Field(
+    default_value: list[FilterSelectValue] | None = Field(
         None,
         description=(
             "New default value(s) (filter_select only). Empty list clears "
@@ -3219,14 +3219,14 @@ class NativeFilterUpdateSpec(BaseModel):
     default_time_range: str | None = Field(
         None, description="Default time range (filter_time only)"
     )
-    scope_chart_ids: List[int] | None = Field(
+    scope_chart_ids: list[int] | None = Field(
         None,
         description=(
             "Chart IDs this filter should apply to. Replaces the current "
             "scope. All IDs must belong to charts on the dashboard."
         ),
     )
-    cascade_parent_ids: List[str] | None = Field(
+    cascade_parent_ids: list[str] | None = Field(
         None,
         description=(
             "Direct parent filter IDs narrowing this filter's choices; "
@@ -3258,7 +3258,7 @@ class ManageNativeFiltersRequest(BaseModel):
     """Request schema for the manage_native_filters tool."""
 
     dashboard_id: int = Field(..., description="ID of the dashboard to modify")
-    add: List[NewNativeFilterSpec] = Field(
+    add: list[NewNativeFilterSpec] = Field(
         default_factory=list,
         description=(
             "New filters to create. Supported types: filter_select "
@@ -3269,15 +3269,15 @@ class ManageNativeFiltersRequest(BaseModel):
             "Non-null inapplicable fields are rejected on add and update."
         ),
     )
-    update: List[NativeFilterUpdateSpec] = Field(
+    update: list[NativeFilterUpdateSpec] = Field(
         default_factory=list,
         description="Partial updates to existing filters, addressed by filter ID",
     )
-    remove: List[str] = Field(
+    remove: list[str] = Field(
         default_factory=list,
         description="IDs of filters to delete from the dashboard",
     )
-    reorder: List[str] | None = Field(
+    reorder: list[str] | None = Field(
         None,
         description=(
             "Complete ordered list of filter IDs defining the new filter "
@@ -3314,19 +3314,19 @@ class ManageNativeFiltersResponse(DashboardMutationErrorFields):
     dashboard_url: str | None = Field(
         None, description="URL to view the updated dashboard"
     )
-    added_filter_ids: List[str] = Field(
+    added_filter_ids: list[str] = Field(
         default_factory=list,
         description=(
             "Server-generated IDs of the newly created filters, in request order"
         ),
     )
-    updated_filter_ids: List[str] = Field(
+    updated_filter_ids: list[str] = Field(
         default_factory=list, description="IDs of the filters that were updated"
     )
-    removed_filter_ids: List[str] = Field(
+    removed_filter_ids: list[str] = Field(
         default_factory=list, description="IDs of the filters that were removed"
     )
-    filters: List[NativeFilterSummary] = Field(
+    filters: list[NativeFilterSummary] = Field(
         default_factory=list,
         description="Final native filter configuration after the operation, in order",
     )
@@ -3586,7 +3586,7 @@ class DashboardComponentSummary(BaseModel):
     component_type: Literal["markdown", "header", "divider"] = Field(
         description="Component type"
     )
-    meta: Dict[str, Any] = Field(
+    meta: dict[str, Any] = Field(
         default_factory=dict,
         description=(
             "Component metadata (e.g. code/width/height for markdown; "
@@ -3603,15 +3603,15 @@ class ManageDashboardMarkdownRequest(BaseModel):
     dashboard_id: int = Field(
         ..., strict=True, gt=0, description="ID of the dashboard to modify"
     )
-    add: List[NewDashboardComponentSpec] = Field(
+    add: list[NewDashboardComponentSpec] = Field(
         default_factory=list,
         description="New markdown/header/divider components to create.",
     )
-    update: List[DashboardComponentUpdateSpec] = Field(
+    update: list[DashboardComponentUpdateSpec] = Field(
         default_factory=list,
         description="Partial updates to existing components, addressed by component ID",
     )
-    remove: List[str] = Field(
+    remove: list[str] = Field(
         default_factory=list,
         description="IDs of markdown/header/divider components to delete",
     )
@@ -3631,19 +3631,19 @@ class ManageDashboardMarkdownResponse(DashboardMutationErrorFields):
     dashboard_url: str | None = Field(
         None, description="URL to view the updated dashboard"
     )
-    added_component_ids: List[str] = Field(
+    added_component_ids: list[str] = Field(
         default_factory=list,
         description=(
             "Server-generated IDs of the newly created components, in request order"
         ),
     )
-    updated_component_ids: List[str] = Field(
+    updated_component_ids: list[str] = Field(
         default_factory=list, description="IDs of the components that were updated"
     )
-    removed_component_ids: List[str] = Field(
+    removed_component_ids: list[str] = Field(
         default_factory=list, description="IDs of the components that were removed"
     )
-    components: List[DashboardComponentSummary] = Field(
+    components: list[DashboardComponentSummary] = Field(
         default_factory=list,
         description=(
             "All markdown/header/divider components on the dashboard after "
@@ -3722,7 +3722,7 @@ class ApplyFilterValueSpec(BaseModel):
             "get_dashboard_info to list a dashboard's native filters."
         ),
     )
-    values: List[FilterSelectValue] | None = Field(
+    values: list[FilterSelectValue] | None = Field(
         None,
         description=(
             "Values to select, for a filter_select filter; each must exist "
@@ -3739,7 +3739,7 @@ class ApplyFilterValueSpec(BaseModel):
         ),
     )
     range: (
-        List[Annotated[int | float | None, BeforeValidator(_reject_bool_range_bound)]]
+        list[Annotated[int | float | None, BeforeValidator(_reject_bool_range_bound)]]
         | None
     ) = Field(
         None,
@@ -3751,7 +3751,7 @@ class ApplyFilterValueSpec(BaseModel):
             "[null, null] to clear the filter."
         ),
     )
-    time_grain: List[Annotated[str, Field(min_length=1)]] | None = Field(
+    time_grain: list[Annotated[str, Field(min_length=1)]] | None = Field(
         None,
         max_length=1,
         description=(
@@ -3762,7 +3762,7 @@ class ApplyFilterValueSpec(BaseModel):
             "clear the filter."
         ),
     )
-    time_column: List[Annotated[str, Field(min_length=1)]] | None = Field(
+    time_column: list[Annotated[str, Field(min_length=1)]] | None = Field(
         None,
         max_length=1,
         description=(
@@ -3781,8 +3781,8 @@ class ApplyFilterValueSpec(BaseModel):
     @field_validator("range")
     @classmethod
     def _validate_range_order(
-        cls, v: List[int | float | None] | None
-    ) -> List[int | float | None] | None:
+        cls, v: list[int | float | None] | None
+    ) -> list[int | float | None] | None:
         """Reject non-finite bounds and a lower bound greater than the upper bound."""
         try:
             finite = v is None or all(
@@ -3845,7 +3845,7 @@ class ApplyDashboardFiltersRequest(BaseModel):
             "wrong-dashboard keys fail rather than resetting filters."
         ),
     )
-    filters: List[ApplyFilterValueSpec] = Field(
+    filters: list[ApplyFilterValueSpec] = Field(
         ...,
         min_length=1,
         description=(
@@ -3868,19 +3868,19 @@ class AppliedFilterSummary(BaseModel):
             "filter_timegrain, or filter_timecolumn)"
         ),
     )
-    values: List[FilterSelectValue] | None = Field(
+    values: list[FilterSelectValue] | None = Field(
         None, description="Selected values, for a filter_select filter"
     )
     time_range: str | None = Field(
         None, description="Applied time range, for a filter_time filter"
     )
-    range: List[int | float | None] | None = Field(
+    range: list[int | float | None] | None = Field(
         None, description="Applied [lower, upper] bounds, for a filter_range filter"
     )
-    time_grain: List[Annotated[str, Field(min_length=1)]] | None = Field(
+    time_grain: list[Annotated[str, Field(min_length=1)]] | None = Field(
         None, description="Applied time grain, for a filter_timegrain filter"
     )
-    time_column: List[Annotated[str, Field(min_length=1)]] | None = Field(
+    time_column: list[Annotated[str, Field(min_length=1)]] | None = Field(
         None,
         description=(
             "Applied time column, for a filter_timecolumn filter ([] when "
@@ -3911,7 +3911,7 @@ class ApplyDashboardFiltersResponse(BaseModel):
             "read the applied filter state."
         ),
     )
-    applied_filters: List[AppliedFilterSummary] = Field(
+    applied_filters: list[AppliedFilterSummary] = Field(
         default_factory=list,
         description="The filters that received a value, in request order",
     )
@@ -3996,10 +3996,10 @@ class DashboardDatasetSummary(BaseModel):
     chart_count: int = Field(
         0, description="Number of charts on the dashboard using this dataset"
     )
-    columns: List[DashboardDatasetColumn] = Field(
+    columns: list[DashboardDatasetColumn] = Field(
         default_factory=list, description="Dataset columns"
     )
-    metrics: List[DashboardDatasetMetric] = Field(
+    metrics: list[DashboardDatasetMetric] = Field(
         default_factory=list, description="Dataset metrics"
     )
     total_column_count: int = Field(
@@ -4022,7 +4022,7 @@ class DashboardDatasetSummary(BaseModel):
     )
 
     @model_serializer(mode="wrap")
-    def _rename_schema_field(self, serializer: Any, info: Any) -> Dict[str, Any]:
+    def _rename_schema_field(self, serializer: Any, info: Any) -> dict[str, Any]:
         """Serialize 'schema_name' as 'schema' to match API conventions."""
         data = serializer(self)
         if "schema_name" in data:
@@ -4047,7 +4047,7 @@ class DashboardDatasets(BaseModel):
             "(excluded from 'datasets')"
         ),
     )
-    datasets: List[DashboardDatasetSummary] = Field(
+    datasets: list[DashboardDatasetSummary] = Field(
         default_factory=list,
         description="Datasets used by the dashboard's charts",
     )
@@ -4182,7 +4182,7 @@ def dashboard_datasets_serializer(
     semantic_layer metadata for views and database metadata for tables.
     """
 
-    slices_by_datasource: Dict[tuple[int, str], List[Any]] = {}
+    slices_by_datasource: dict[tuple[int, str], list[Any]] = {}
     for slc in getattr(dashboard, "slices", None) or []:
         datasource_id = getattr(slc, "datasource_id", None)
         datasource_type = getattr(slc, "datasource_type", None) or ""
@@ -4193,7 +4193,7 @@ def dashboard_datasets_serializer(
         )
 
     semantic_layers_enabled: bool = is_semantic_layers_enabled()
-    datasets: List[DashboardDatasetSummary] = []
+    datasets: list[DashboardDatasetSummary] = []
     inaccessible_count: int = 0
     for (_, source_type), slices in slices_by_datasource.items():
         if source_type == DatasourceType.SEMANTIC_VIEW and not semantic_layers_enabled:
@@ -4545,7 +4545,7 @@ class ListSavedViewsResponse(BaseModel):
     """Response schema for list_saved_views."""
 
     dashboard_id: int | None = Field(None, description="Dashboard ID")
-    views: List[DashboardViewInfo] = Field(
+    views: list[DashboardViewInfo] = Field(
         default_factory=list, description="The user's views, sorted by name"
     )
     max_count: int | None = Field(
@@ -4636,7 +4636,7 @@ class SkippedViewFilter(BaseModel):
             "values_missing: the listed values no longer exist"
         )
     )
-    values: List[Any] = Field(default_factory=list, description="Skipped values")
+    values: list[Any] = Field(default_factory=list, description="Skipped values")
 
 
 class ApplySavedViewResponse(BaseModel):
@@ -4651,7 +4651,7 @@ class ApplySavedViewResponse(BaseModel):
     permalink_key: str | None = Field(
         None, description="Permalink key, usable as a base_permalink_key"
     )
-    skipped: List[SkippedViewFilter] = Field(
+    skipped: list[SkippedViewFilter] = Field(
         default_factory=list,
         description="Saved selections left out; the rest was applied",
     )

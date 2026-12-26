@@ -27,8 +27,9 @@ from __future__ import annotations
 
 import hashlib
 from _hashlib import UnsupportedDigestmodError
+from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any, Iterator
+from typing import Any
 from unittest.mock import patch
 
 # Bound before patching, so the stand-in can still produce a real digest.
