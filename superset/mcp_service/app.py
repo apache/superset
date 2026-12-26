@@ -191,6 +191,10 @@ Dashboard Management:
 - move_dashboard_component: Move or resize a chart or text tile by layout component ID (requires write access)
 - manage_dashboard_markdown: Add, update, or remove markdown/header/divider layout components on a dashboard (requires write access)
 - apply_dashboard_filters: Apply values to a dashboard's existing native filters for the calling user and return a shareable permalink (read access; does NOT change the saved dashboard)
+- list_saved_views: List the calling user's saved views (named personal filter selections) of a dashboard
+- create_saved_view: Save filter selections (an apply_dashboard_filters permalink_key) as a named personal view, optionally the user's default (requires write access to saved views; personal, never changes the dashboard)
+- apply_saved_view: Apply one of the user's saved views; returns a permalink and the charts' data with the view applied, plus any skipped selections
+- set_my_default_saved_view: Set or clear the view a dashboard opens with for the calling user (requires write access to saved views)
 - remove_chart_from_dashboard: Remove a chart from an existing dashboard (requires write access)
 - restore_dashboard: Restore a soft-deleted dashboard from Recently archived (trash) by ID/UUID (requires editor rights — owner or Admin; only applies to dashboards trashed under the SOFT_DELETE feature flag)
 - list_dashboard_versions: List a dashboard's saved versions, newest first, with who changed what (requires editor rights; only when version history is enabled)
@@ -1003,6 +1007,8 @@ from superset.mcp_service.chart.tool import (  # noqa: F401, E402
 from superset.mcp_service.dashboard.tool import (  # noqa: F401, E402
     add_chart_to_existing_dashboard,
     apply_dashboard_filters,
+    apply_saved_view,
+    create_saved_view,
     delete_dashboard,
     duplicate_dashboard,
     generate_dashboard,
@@ -1012,6 +1018,7 @@ from superset.mcp_service.dashboard.tool import (  # noqa: F401, E402
     get_dashboard_layout,
     list_dashboard_versions,
     list_dashboards,
+    list_saved_views,
     manage_dashboard_certification,
     manage_dashboard_markdown,
     manage_dashboard_owners,
@@ -1021,6 +1028,7 @@ from superset.mcp_service.dashboard.tool import (  # noqa: F401, E402
     remove_chart_from_dashboard,
     restore_dashboard,
     restore_dashboard_version,
+    set_my_default_saved_view,
     update_dashboard,
 )
 from superset.mcp_service.database.tool import (  # noqa: F401, E402
@@ -1238,6 +1246,7 @@ def _apply_config_guards(flask_app: Any) -> set[str]:
       the GLOBAL_TASK_FRAMEWORK feature flag via feature_flag_manager so that
       all Superset enablement paths (DEFAULT_FEATURE_FLAGS, GET_FEATURE_FLAGS_FUNC,
       IS_FEATURE_ENABLED_FUNC, etc.) are respected.
+    - Saved view tools: removed while DASHBOARD_SAVED_VIEWS is off.
     - Canvas and widget tools: removed while the CANVAS feature flag is off,
       as the canvas and widget APIs answer 404 then.
     - ``commit_canvas_draft`` and ``convert_dashboard_to_canvas``: removed
@@ -1251,6 +1260,16 @@ def _apply_config_guards(flask_app: Any) -> set[str]:
     if not feature_flag_manager.is_feature_enabled("GLOBAL_TASK_FRAMEWORK"):
         for tool_name in ("list_tasks", "get_task_info"):
             _remove_tool_quietly(tool_name, "GLOBAL_TASK_FRAMEWORK not enabled")
+            removed.add(tool_name)
+
+    if not feature_flag_manager.is_feature_enabled("DASHBOARD_SAVED_VIEWS"):
+        for tool_name in (
+            "list_saved_views",
+            "create_saved_view",
+            "apply_saved_view",
+            "set_my_default_saved_view",
+        ):
+            _remove_tool_quietly(tool_name, "DASHBOARD_SAVED_VIEWS not enabled")
             removed.add(tool_name)
 
     if not feature_flag_manager.is_feature_enabled("CANVAS"):

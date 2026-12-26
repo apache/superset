@@ -704,6 +704,26 @@ class LoggingMiddleware(Middleware):
             return params["name"]
         return None
 
+    @staticmethod
+    def redact_tool_params(tool_name: str | None, params: Any) -> Any:
+        """Mask personal view names without hiding unrelated tool arguments."""
+        sanitized = redact_request_payload(params)
+        proxied = LoggingMiddleware._resolve_tool_name(tool_name, params)
+        if not isinstance(sanitized, dict) or (proxied or tool_name) not in {
+            "create_saved_view",
+            "apply_saved_view",
+            "set_my_default_saved_view",
+        }:
+            return sanitized
+        arguments = sanitized.get("arguments") if proxied else sanitized
+        if isinstance(arguments, dict):
+            for request in (arguments, arguments.get("request")):
+                if isinstance(request, dict):
+                    for key in ("name", "view_name"):
+                        if key in request:
+                            request[key] = "[REDACTED]"
+        return sanitized
+
     def _extract_output_canvas_id(
         self, tool_name: str | None, result: ToolResult
     ) -> int | None:
@@ -769,7 +789,7 @@ class LoggingMiddleware(Middleware):
             "mcp_call_id": mcp_call_id,
             "tool": tool_name,
             "agent_id": agent_id,
-            "params": redact_request_payload(params),
+            "params": LoggingMiddleware.redact_tool_params(tool_name, params),
             "method": method,
             "dashboard_id": dashboard_id,
             "slice_id": slice_id,
@@ -1120,7 +1140,9 @@ class LoggingMiddleware(Middleware):
                     curated_payload={
                         "tool": getattr(context.message, "name", None),
                         "agent_id": agent_id,
-                        "params": redact_request_payload(params),
+                        "params": LoggingMiddleware.redact_tool_params(
+                            getattr(context.message, "name", None), params
+                        ),
                         "method": context.method,
                         "dashboard_id": dashboard_id,
                         "slice_id": slice_id,
@@ -2237,7 +2259,7 @@ class ResponseSizeGuardMiddleware(Middleware):
                     "tool": tool_name,
                     "actual_bytes": actual_bytes,
                     "max_bytes": self.max_bytes,
-                    "params": redact_request_payload(params),
+                    "params": LoggingMiddleware.redact_tool_params(tool_name, params),
                 },
             )
         except Exception as log_error:  # noqa: BLE001

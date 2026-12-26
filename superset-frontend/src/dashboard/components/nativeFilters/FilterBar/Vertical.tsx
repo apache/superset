@@ -51,6 +51,7 @@ import FilterControls from './FilterControls/FilterControls';
 import CrossFiltersVertical from './CrossFilters/Vertical';
 import { crossFiltersSelector } from './CrossFilters/selectors';
 import UrlFiltersVertical from './UrlFilters/Vertical';
+import { SavedViewsControl } from './SavedViews';
 
 enum SectionType {
   Filters = 'filters',
@@ -373,6 +374,9 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
               toggleFiltersBar={toggleFiltersBar}
               onRestoreDefaults={onRestoreDefaults}
             />
+          )}
+          {isInitialized && (
+            <SavedViewsControl orientation={FilterBarOrientation.Vertical} />
           )}
           {!isInitialized ? (
             <div

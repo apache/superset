@@ -75,6 +75,7 @@ import {
   DashboardStandaloneMode,
 } from 'src/dashboard/util/constants';
 import FilterBar from 'src/dashboard/components/nativeFilters/FilterBar';
+import { SavedViewBanners } from 'src/dashboard/components/nativeFilters/FilterBar/SavedViews';
 import { useUiConfig } from 'src/components/UiConfigContext';
 import { isDashboardHeaderHidden } from 'src/dashboard/util/isDashboardHeaderHidden';
 import { isMobileConsumptionEnabled, useIsMobile } from 'src/hooks/useIsMobile';
@@ -1020,6 +1021,7 @@ const DashboardBuilder = () => {
         {!isReport && (
           <ViewListExtension viewId={ViewLocations.dashboard.panel} />
         )}
+        {!isReport && !editMode && <SavedViewBanners />}
         <DashboardContentWrapper
           data-test="dashboard-content-wrapper"
           className={cx('dashboard', editMode && 'dashboard--editing')}

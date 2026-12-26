@@ -103,25 +103,28 @@ class KeyValueDAO(BaseDAO[KeyValueEntry]):
         return deleted == 1
 
     @staticmethod
-    def delete_expired_entries(resource: KeyValueResource) -> None:
+    def delete_expired_entries(
+        resource: KeyValueResource, key: Key | None = None
+    ) -> None:
         """
-        Bulk-delete every expired entry for the given resource.
+        Delete expired entries for a resource, optionally limited to one key.
+
+        Key-scoped cleanup avoids locking unrelated rows during lock acquisition.
 
         Callers that pass an explicit ``key`` to ``create_entry`` along with an
         ``expires_on`` must invoke this once before their ``create_entry`` call(s);
         see :meth:`create_entry` for the rationale. Expired entries are also removed
         in bulk across all resources by the scheduled ``prune_key_value`` task.
         """
-        (
-            db.session.query(KeyValueEntry)
-            .filter(
-                and_(
-                    KeyValueEntry.resource == resource.value,
-                    KeyValueEntry.expires_on <= datetime.now(),
-                )
+        query = db.session.query(KeyValueEntry).filter(
+            and_(
+                KeyValueEntry.resource == resource.value,
+                KeyValueEntry.expires_on <= datetime.now(),
             )
-            .delete()
         )
+        if key is not None:
+            query = query.filter_by(**get_filter(resource, key))
+        query.delete()
 
     @staticmethod
     def create_entry(

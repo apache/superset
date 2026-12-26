@@ -123,6 +123,14 @@ msgstr ""
 msgid "!= (Is not equal)"
 msgstr ""
 
+#, python-format
+msgid "%s no longer exist."
+msgstr ""
+
+#, python-format
+msgid "%s no longer exists."
+msgstr ""
+
 msgid "A new canvas is created with the same charts, filters and layout. This dashboard is not changed."
 msgstr ""
 
@@ -135,7 +143,80 @@ msgstr ""
 msgid "Create canvas from dashboard"
 msgstr ""
 
+msgid "Dashboard default"
+msgstr ""
+
+msgid "Dashboard saved view parameters are invalid."
+msgstr ""
+
+#, python-format
+msgid "Delete the view \"%s\"?"
+msgstr ""
+
+msgid "Filters changed"
+msgstr ""
+
+msgid "Manage my views"
+msgstr ""
+
+#, python-format
+msgid "My views on %s"
+msgstr ""
+
+msgid "My views"
+msgstr ""
+
+msgid "Name cannot be blank."
+msgstr ""
+
+msgid "No filters selected"
+msgstr ""
+
+msgid "Only affects you. Shared links still open exactly as sent."
+msgstr ""
+
 msgid "Open canvas"
+msgstr ""
+
+msgid "Open the dashboard with this view"
+msgstr ""
+
+msgid "Open this dashboard with this view by default"
+msgstr ""
+
+msgid "Rename"
+msgstr ""
+
+msgid "Save as new view…"
+msgstr ""
+
+msgid "Save current filters as a view…"
+msgstr ""
+
+msgid "Save view"
+msgstr ""
+
+msgid "Saved views are only available to signed-in users."
+msgstr ""
+
+msgid "Saved views"
+msgstr ""
+
+#, python-format
+msgid "Saves: %s"
+msgstr ""
+
+#, python-format
+msgid "Set %s as default"
+msgstr ""
+
+msgid "Show dashboard default"
+msgstr ""
+
+msgid "Showing your default view"
+msgstr ""
+
+msgid "Stop opening the dashboard with this view"
 msgstr ""
 
 msgid "The canvas could not be created."
@@ -145,6 +226,80 @@ msgid "The canvas is ready. Everything on the dashboard was carried over."
 msgstr ""
 
 msgid "The canvas is ready. These parts of the dashboard have no canvas equivalent and were left out:"
+msgstr ""
+
+msgid "The change could not be saved."
+msgstr ""
+
+msgid "The data mask must be an object keyed by filter ID."
+msgstr ""
+
+msgid "The filter selections are too large to save as a view."
+msgstr ""
+
+msgid "The rest of the view was applied."
+msgstr ""
+
+msgid "The saved view could not be created."
+msgstr ""
+
+msgid "The saved view could not be deleted."
+msgstr ""
+
+msgid "The saved view could not be updated."
+msgstr ""
+
+msgid "The view could not be applied."
+msgstr ""
+
+msgid "The view could not be saved."
+msgstr ""
+
+msgid "The view could not be updated."
+msgstr ""
+
+msgid "To share one, open it and use Share › Copy link with current filters. Views are never visible to anyone else."
+msgstr ""
+
+#, python-format
+msgid "Unset %s as default"
+msgstr ""
+
+#, python-format
+msgid "Update \"%s\""
+msgstr ""
+
+msgid "Update view"
+msgstr ""
+
+msgid "View name"
+msgstr ""
+
+#, python-format
+msgid "View: %s"
+msgstr ""
+
+msgid "What the dashboard editor set up"
+msgstr ""
+
+msgid "You already have a view with this name on this dashboard."
+msgstr ""
+
+msgid "You already have a view with this name."
+msgstr ""
+
+#, python-format
+msgid "You can save at most %(limit)s views per user per dashboard. Delete a view to save a new one."
+msgstr ""
+
+#, python-format
+msgid "You can save up to %s views per user per dashboard."
+msgstr ""
+
+msgid "You have no saved views on this dashboard."
+msgstr ""
+
+msgid "Your default view"
 msgstr ""
 
 #, python-format
@@ -22266,6 +22421,10 @@ msgstr ""
 msgid "was created"
 msgstr ""
 
+#, python-format
+msgid "was removed from this dashboard after you saved “%s”."
+msgstr ""
+
 msgid "week"
 msgstr ""
 
@@ -22322,4 +22481,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 msgid "№"
+msgstr ""
+
+msgid "★ = opens by default for you. Only you see your views."
 msgstr ""

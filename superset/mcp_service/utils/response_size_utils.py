@@ -661,6 +661,9 @@ def _spec(
 COMMITTED_WRITE_SPECS: dict[str, CommittedWriteSpec] = {
     "add_chart_to_existing_dashboard": _spec("dashboard", "dashboard"),
     "apply_dashboard_filters": _spec("dashboard"),
+    "apply_saved_view": _spec("dashboard", "view"),
+    "create_saved_view": _spec("dashboard", "view"),
+    "set_my_default_saved_view": _spec("dashboard", "default_view"),
     "apply_canvas_draft_ops": _spec("canvas draft", "ops"),
     "commit_canvas_draft": _spec("canvas draft"),
     "convert_dashboard_to_canvas": _spec("canvas", "report"),
