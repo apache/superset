@@ -471,6 +471,28 @@ def test_normalize_dttm_col_epoch_all_null_object() -> None:
     assert df["epoch_col"].isna().all()
 
 
+def test_normalize_dttm_col_decimal_and_numeric_string_epoch() -> None:
+    """Mixed Decimal and numeric-string object series preserve epoch conversion."""
+    df = pd.DataFrame(
+        {
+            "epoch_col": pd.Series(
+                [Decimal("1577836800"), "1640995200"],
+                dtype=object,
+            )
+        }
+    )
+    normalize_dttm_col(
+        df,
+        (DateColumn(col_label="epoch_col", timestamp_format="epoch_s"),),
+    )
+
+    assert is_datetime64_dtype(df["epoch_col"])
+    assert df["epoch_col"].tolist() == [
+        pd.Timestamp("2020-01-01"),
+        pd.Timestamp("2022-01-01"),
+    ]
+
+
 def test_normalize_dttm_col_epoch_does_not_coerce_booleans() -> None:
     """Booleans in an object column must not be treated as numeric epoch values."""
     df = pd.DataFrame({"epoch_col": pd.Series([True, False, None], dtype=object)})
