@@ -43,6 +43,7 @@ from superset.common.grouping_sets import grouping_marker_label
 from superset.common.query_actions import get_query_results_with_timing
 from superset.common.utils.query_cache_manager import QueryCacheManager
 from superset.common.utils.time_range_utils import (
+    get_dataset_now,
     get_since_until_from_time_range,
     get_time_range_from_filters,
 )
@@ -482,7 +483,10 @@ def _apply_time_range(
                 time_column,
             )
         query_object.from_dttm, query_object.to_dttm = get_since_until_from_time_range(
-            time_range, query_object.time_shift, query_object.extras
+            time_range,
+            query_object.time_shift,
+            query_object.extras,
+            now=get_dataset_now(query_object.datasource),
         )
 
 
@@ -500,7 +504,9 @@ def _apply_interval_overlap(
     on the start column does not drop the intervals again.
     """
     since, until = get_since_until_from_time_range(
-        query_object.time_range, extras=query_object.extras
+        query_object.time_range,
+        extras=query_object.extras,
+        now=get_dataset_now(query_object.datasource),
     )
     query_object.filter = [
         flt
@@ -808,6 +814,7 @@ class QueryContextProcessor:
                 with cancellable_chart_query(
                     self._query_context.client_id,
                     getattr(self._qc_datasource, "database", None),
+                    honor_stop_intent=self._query_context.honor_stop_intent,
                 ):
                     query_result = self.get_query_result(query_obj)
                 with timed("chart_data.query.annotations"):
@@ -1296,16 +1303,47 @@ class QueryContextProcessor:
         is honoured at the next one instead of being lost. Cancelling the
         statement executing right now is ``cancellable_chart_query``'s job.
         """
-        if chart_query_cancel_requested(self._query_context.client_id):
+        if self._stop_requested():
             return self._stopped_query_result()
         with fetch_memory_cap_disabled() if self._is_download() else nullcontext():
             result = self._qc_datasource.get_query_result(query_object)
         # A Stop that kills a statement the datasource ran internally (e.g. a
         # time-offset subquery) leaves a partial frame behind with a SUCCESS
-        # status; recheck so that result is never served or cached.
-        if chart_query_cancel_requested(self._query_context.client_id):
+        # status; recheck so that result is never served or cached. Dashboard
+        # renders recheck only here, where a leave could cache a chart without
+        # its shifted series.
+        if query_object.time_offsets:
+            self._honor_recorded_stop()
+        if self._stop_requested():
             return self._stopped_query_result()
         return result
+
+    def _stop_requested(self) -> bool:
+        """Whether the run's owner asked to stop it, for runs that check.
+
+        Dashboard renders don't: their only Stop is the viewer leaving, which
+        cancels the statement executing through its handle, and nobody is left
+        waiting on whatever the run would still do. The exception is a statement
+        whose empty result would pass for "no data"; see
+        ``_honor_recorded_stop``.
+        """
+        return self._query_context.honor_stop_intent and (
+            chart_query_cancel_requested(self._query_context.client_id)
+        )
+
+    def _honor_recorded_stop(self) -> None:
+        """Make a dashboard render honour a Stop recorded by this point.
+
+        For use after a statement that feeds the chart's query (a time offset,
+        the contribution totals). Cancelling one leaves an empty frame that reads
+        as "no data", so the rest of the run would succeed and cache a chart
+        that is missing it. Costs one registry read, and none for runs that
+        check for a Stop anyway.
+        """
+        if not self._query_context.honor_stop_intent:
+            self._query_context.honor_stop_intent = chart_query_cancel_requested(
+                self._query_context.client_id
+            )
 
     @staticmethod
     def _stopped_query_result() -> QueryResult:
@@ -1574,8 +1612,10 @@ class QueryContextProcessor:
             with cancellable_chart_query(
                 self._query_context.client_id,
                 getattr(self._qc_datasource, "database", None),
+                honor_stop_intent=self._query_context.honor_stop_intent,
             ):
                 result = self._query_context.get_query_result(totals_query)
+            self._honor_recorded_stop()
             df = result.df
 
         totals = {col: df[col].sum() for col in df.columns if is_summable(df[col])}
@@ -1615,7 +1655,10 @@ class QueryContextProcessor:
         # grouping-sets fallback, one query object after another). Scope the
         # run so a Stop issued before or between them is honoured at the next
         # statement, and the recorded intent is cleared once the run is over.
-        with chart_query_run(self._query_context.client_id):
+        with chart_query_run(
+            self._query_context.client_id,
+            honor_stop_intent=self._query_context.honor_stop_intent,
+        ):
             return self._run_payload_result(cache_query_context, force_cached)
 
     def _run_payload_result(

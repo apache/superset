@@ -135,6 +135,17 @@ class ChartUpdateFailedError(UpdateFailedError):
     message = _("Chart could not be updated.")
 
 
+class ChartQueryContextBasisChangedError(ChartUpdateFailedError):
+    """
+    Raised when the chart changed after the caller built its query context.
+
+    This is an expected outcome of Explore's background query-context save (for
+    example, two sessions opening the same chart), not a failure to update.
+    """
+
+    message = "Chart changed; reload before retrying."
+
+
 class ChartDeleteFailedError(DeleteFailedError):
     message = _("Charts could not be deleted.")
 
