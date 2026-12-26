@@ -99,7 +99,7 @@ import DataTable, {
   SizeOption,
 } from './DataTable';
 import Styles from './Styles';
-import { formatColumnValue } from './utils/formatValue';
+import { formatColumnValue, getCellLink } from './utils/formatValue';
 import { PAGE_SIZE_OPTIONS, SERVER_PAGE_SIZE_OPTIONS } from './consts';
 import { updateTableOwnState } from './DataTable/utils/externalAPIs';
 import getScrollBarSize from './DataTable/utils/getScrollBarSize';
@@ -1631,6 +1631,25 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             // eslint-disable-next-line react/no-danger
             return <StyledCell {...cellProps} dangerouslySetInnerHTML={html} />;
           }
+          const href = getCellLink(config.urlTemplate, value);
+          const content = href ? (
+            <a
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              // sit above the cell bar, which would otherwise take the click
+              style={{
+                position: 'relative',
+                color: resolvedTextColor ? 'inherit' : undefined,
+              }}
+              // opening the link must not also apply a cross-filter
+              onClick={e => e.stopPropagation()}
+            >
+              {text}
+            </a>
+          ) : (
+            text
+          );
           // If cellProps renders textContent already, then we don't have to
           // render `Cell`. This saves some time for large tables.
           return (
@@ -1660,12 +1679,12 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                   style={columnWidth ? { width: columnWidth } : undefined}
                 >
                   {arrow && <span style={arrowStyles}>{arrow}</span>}
-                  {text}
+                  {content}
                 </div>
               ) : (
                 <>
                   {arrow && <span style={arrowStyles}>{arrow}</span>}
-                  {text}
+                  {content}
                 </>
               )}
             </StyledCell>

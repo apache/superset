@@ -31,6 +31,9 @@ import {
   ColumnConfigInfo,
   ColumnConfig,
   ColumnConfigFormLayout,
+  ColumnConfigFormItem,
+  TabLayoutItem,
+  isTabLayoutItem,
 } from './types';
 import { DEFAULT_CONFIG_FORM_LAYOUT } from './constants';
 import ControlHeader from '../../ControlHeader';
@@ -45,6 +48,7 @@ export type ColumnConfigControlProps<T extends ColumnConfig> =
       knownKeys?: string[];
     };
     configFormLayout?: ColumnConfigFormLayout;
+    excludedConfigKeys?: string[];
     appliedColumnNames?: string[];
     width?: number | string;
     height?: number | string;
@@ -56,6 +60,35 @@ export type ColumnConfigControlProps<T extends ColumnConfig> =
 const MAX_NUM_COLS = 10;
 
 /**
+ * Drop the given settings, and any row left empty, from every column type.
+ */
+function excludeKeys(
+  layout: ColumnConfigFormLayout,
+  keys?: string[],
+): ColumnConfigFormLayout {
+  if (!keys?.length) return layout;
+  const filterRows = (rows: ColumnConfigFormItem[][]) =>
+    rows
+      .map(row =>
+        row.filter(
+          item => !keys.includes(typeof item === 'string' ? item : item.name),
+        ),
+      )
+      .filter(row => row.length > 0);
+  return Object.fromEntries(
+    Object.entries(layout).map(([type, items]) => [
+      type,
+      isTabLayoutItem(items[0])
+        ? (items as TabLayoutItem[]).map(tab => ({
+            ...tab,
+            children: filterRows(tab.children),
+          }))
+        : filterRows(items as ColumnConfigFormItem[][]),
+    ]),
+  ) as ColumnConfigFormLayout;
+}
+
+/**
  * Add per-column config to queried results.
  */
 export default function ColumnConfigControl<T extends ColumnConfig>({
@@ -63,7 +96,8 @@ export default function ColumnConfigControl<T extends ColumnConfig>({
   appliedColumnNames = [],
   value,
   onChange,
-  configFormLayout = DEFAULT_CONFIG_FORM_LAYOUT,
+  configFormLayout: fullConfigFormLayout = DEFAULT_CONFIG_FORM_LAYOUT,
+  excludedConfigKeys,
   width,
   height,
   ...props
@@ -88,6 +122,10 @@ export default function ColumnConfigControl<T extends ColumnConfig>({
     });
   }
   const theme = useTheme();
+  const configFormLayout = useMemo(
+    () => excludeKeys(fullConfigFormLayout, excludedConfigKeys),
+    [fullConfigFormLayout, excludedConfigKeys],
+  );
   const columnConfigKnownKeys = useMemo(
     () => [...new Set([...(knownKeys ?? []), ...colnames])],
     [colnames, knownKeys],

@@ -44,7 +44,8 @@ export type SharedColumnConfigProp =
   | 'visible'
   | 'customColumnName'
   | 'displayTypeIcon'
-  | 'currencyFormat';
+  | 'currencyFormat'
+  | 'urlTemplate';
 
 const d3NumberFormat: ControlFormItemSpec<'Select'> = {
   allowNewOptions: true,
@@ -177,6 +178,15 @@ const currencyFormat: ControlFormItemSpec<'CurrencyControl'> = {
   debounceDelay: 200,
 };
 
+const urlTemplate: ControlFormItemSpec<'Input'> = {
+  controlType: 'Input',
+  label: t('Link URL'),
+  description: t(
+    'Table chart only. Show cells as links that open in a new tab. {value} is replaced with the cell value, for example https://example.com/items/{value}. Exports keep the plain value.',
+  ),
+  debounceDelay: 400,
+};
+
 const visible: ControlFormItemSpec<'Checkbox'> = {
   controlType: 'Checkbox',
   label: t('Display column in the chart'),
@@ -209,6 +219,7 @@ export const SHARED_COLUMN_CONFIG_PROPS = {
   colorPositiveNegative,
   currencyFormat,
   visible,
+  urlTemplate,
 };
 
 export const DEFAULT_CONFIG_FORM_LAYOUT: ColumnConfigFormLayout = {
@@ -218,6 +229,7 @@ export const DEFAULT_CONFIG_FORM_LAYOUT: ColumnConfigFormLayout = {
       { name: 'horizontalAlign', override: { defaultValue: 'left' } },
     ],
     ['truncateLongCells'],
+    ['urlTemplate'],
   ],
   [GenericDataType.Numeric]: [
     {
@@ -230,6 +242,7 @@ export const DEFAULT_CONFIG_FORM_LAYOUT: ColumnConfigFormLayout = {
         ['showCellBars'],
         ['alignPositiveNegative'],
         ['colorPositiveNegative'],
+        ['urlTemplate'],
       ],
     },
     {
