@@ -29,7 +29,15 @@ import {
   useLazyTableExtendedMetadataQuery,
 } from 'src/hooks/apiResources';
 import { addDangerToast } from 'src/components/MessageToasts/actions';
-import { getSchemaKey, getTableKey, type TreeNodeData } from './types';
+import {
+  getSchemaKey,
+  getTableKey,
+  getSchemaNodeId,
+  getTableNodeId,
+  getColumnNodeId,
+  parseTreeNodeId,
+  type TreeNodeData,
+} from './types';
 import { ClientErrorObject, SupersetError } from '@superset-ui/core';
 
 export const EMPTY_NODE_ID_PREFIX = 'empty:';
@@ -164,6 +172,7 @@ const useTreeData = ({
     isFetching,
     refetch,
   } = useSchemas({ dbId, catalog: catalog || undefined });
+
   // Lazy query hooks
   const [fetchLazyTables] = useLazyTablesQuery();
   const [fetchTableMetadata] = useLazyTableMetadataQuery();
@@ -178,8 +187,10 @@ const useTreeData = ({
     errorPayload,
     erroredNode,
   } = state;
+
   const activeSourceRef = useRef({ dbId, catalog });
   activeSourceRef.current = { dbId, catalog };
+
   const inFlightTableFetchesRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -203,6 +214,7 @@ const useTreeData = ({
     },
     { skip: !erroredNode },
   );
+
   const wasFetchingErroredRef = useRef(false);
 
   useEffect(() => {
@@ -215,12 +227,16 @@ const useTreeData = ({
       wasFetchingErroredRef.current = erroredTablesResult.isFetching;
       return;
     }
+
     const { isSuccess, isError, isFetching, currentData, error } =
       erroredTablesResult;
-    const nodeId = `schema:${erroredNode.dbId}:${erroredNode.schema}`;
+
+    const nodeId = getSchemaNodeId(erroredNode.dbId, erroredNode.schema);
+
     if (isFetching && !wasFetchingErroredRef.current) {
       dispatch({ type: 'SET_LOADING_NODE', nodeId, loading: true });
     }
+
     if (!isFetching && wasFetchingErroredRef.current) {
       if (isSuccess && currentData) {
         dispatch({
@@ -235,8 +251,10 @@ const useTreeData = ({
           erroredNode,
         });
       }
+
       dispatch({ type: 'SET_LOADING_NODE', nodeId, loading: false });
     }
+
     wasFetchingErroredRef.current = isFetching;
   }, [erroredTablesResult, erroredNode]);
 
@@ -245,10 +263,16 @@ const useTreeData = ({
   // preferCacheValue=false on explicit refresh (bypass cache).
   const fetchAndStoreTableSchema = useCallback(
     (id: string, preferCacheValue: boolean) => {
-      const parts = id.split(':');
-      const [, databaseId, schema, table] = parts;
-      const parsedDbId = Number(databaseId);
+      const parsedNode = parseTreeNodeId(id);
+
+      if (!parsedNode || parsedNode.type !== 'table') {
+        return;
+      }
+
+      const { dbId: parsedDbId, schema, tableName: table } = parsedNode;
+
       const tableKey = getTableKey(parsedDbId, catalog, schema, table);
+
       if (inFlightTableFetchesRef.current.has(tableKey)) return;
 
       inFlightTableFetchesRef.current.add(tableKey);
@@ -292,6 +316,7 @@ const useTreeData = ({
         })
         .finally(() => {
           inFlightTableFetchesRef.current.delete(tableKey);
+
           if (
             activeSourceRef.current.dbId === parsedDbId &&
             activeSourceRef.current.catalog === catalog
@@ -309,12 +334,14 @@ const useTreeData = ({
       // Only fetch when opening a node
       if (!isOpen) return;
 
-      const parts = id.split(':');
-      const [identifier, databaseId, schema, table] = parts;
-      const parsedDbId = Number(databaseId);
+      const parsedNode = parseTreeNodeId(id);
 
-      if (identifier === 'schema') {
+      if (!parsedNode) return;
+
+      if (parsedNode.type === 'schema') {
+        const { dbId: parsedDbId, schema } = parsedNode;
         const schemaKey = getSchemaKey(parsedDbId, catalog, schema);
+
         if (!tableData?.[schemaKey]) {
           dispatch({ type: 'SET_LOADING_NODE', nodeId: id, loading: true });
 
@@ -350,7 +377,9 @@ const useTreeData = ({
         }
       }
 
-      if (identifier === 'table') {
+      if (parsedNode.type === 'table') {
+        const { dbId: parsedDbId, schema, tableName: table } = parsedNode;
+
         const tableKey = getTableKey(parsedDbId, catalog, schema, table);
 
         // Check pinnedTables first (it's stable)
@@ -383,7 +412,7 @@ const useTreeData = ({
       schema: string;
     }) => {
       const schemaKey = getSchemaKey(refreshDbId, refreshCatalog, schema);
-      const nodeId = `schema:${refreshDbId}:${schema}`;
+      const nodeId = getSchemaNodeId(refreshDbId, schema);
 
       dispatch({ type: 'SET_LOADING_NODE', nodeId, loading: true });
 
@@ -429,14 +458,16 @@ const useTreeData = ({
       !supportsSchemas && dbId
         ? [{ value: '', label: t('Tables') }]
         : schemaOptions;
+
     const data = schemas?.map(schema => {
       const schemaKey = getSchemaKey(dbId, catalog, schema.value);
-      const schemaId = `schema:${dbId}:${schema.value}`;
+      const schemaId = getSchemaNodeId(dbId, schema.value);
       const tablesData = tableData?.[schemaKey];
       const tables = tablesData?.options;
 
       // Determine children for schema node
       let schemaChildren: TreeNodeData[];
+
       if (!tablesData) {
         // Not loaded yet - empty array makes it expandable
         schemaChildren = [];
@@ -444,20 +475,23 @@ const useTreeData = ({
         // Has tables
         schemaChildren = tables.map(({ value: tableName, type: tableType }) => {
           const tableKey = getTableKey(dbId, catalog, schema.value, tableName);
-          const tableId = `table:${dbId}:${schema.value}:${tableName}`;
+          const tableId = getTableNodeId(dbId, schema.value, tableName);
+
           const columnsData =
             tableSchemaData[tableKey] ?? pinnedTables[tableKey];
+
           const columns = columnsData?.columns;
 
           // Determine children for table node
           let tableChildren: TreeNodeData[];
+
           if (!columnsData) {
             // Not loaded yet
             tableChildren = [];
           } else if (columns && columns.length > 0) {
             // Has columns
             tableChildren = columns.map(col => ({
-              id: `column:${dbId}:${schema.value}:${tableName}:${col.name}`,
+              id: getColumnNodeId(dbId, schema.value, tableName, col.name),
               name: col.name,
               type: 'column' as const,
               columnData: col,
@@ -506,15 +540,19 @@ const useTreeData = ({
   // Map of tableKey -> selectStar SQL from table metadata
   const selectStarMap = useMemo(() => {
     const map: Record<string, string> = {};
+
     const addEntry = (key: string, meta: TableMetaData | undefined) => {
       if (meta?.selectStar) {
         map[key] = meta.selectStar;
       }
     };
+
     Object.entries(tableSchemaData).forEach(([key, meta]) =>
       addEntry(key, meta),
     );
+
     Object.entries(pinnedTables).forEach(([key, meta]) => addEntry(key, meta));
+
     return map;
   }, [tableSchemaData, pinnedTables]);
 
