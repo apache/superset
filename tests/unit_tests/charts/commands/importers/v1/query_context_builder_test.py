@@ -20,7 +20,8 @@ Pure-classification tests for ``query_context_builder`` (Apache Superset #33615)
 These cover the honest-fail gates that run *before* the canonical builder is
 invoked (so they need no app context): the viz-type allowlist, the
 dashboard-context-filter guard, and the adhoc ``TEMPORAL_RANGE`` preservation
-that stops a builder-injected ``"No filter"`` from broadening the result.
+that stops a ``"No filter"`` time range (a chart's saved one) from broadening
+the result.
 """
 
 from __future__ import annotations
