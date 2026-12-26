@@ -69,13 +69,17 @@ class TestExportSavedQueriesCommand(SupersetTestCase):
 
         expected = [
             "metadata.yaml",
-            "queries/examples/schema1/The_answer.yaml",
+            f"queries/examples_{self.example_database.id}/schema1/"
+            f"The_answer_{self.example_query.id}.yaml",
             f"databases/examples_{self.example_database.id}.yaml",
         ]
         assert expected == list(contents.keys())
 
         metadata = yaml.safe_load(
-            contents["queries/examples/schema1/The_answer.yaml"]()
+            contents[
+                f"queries/examples_{self.example_database.id}/schema1/"
+                f"The_answer_{self.example_query.id}.yaml"
+            ]()
         )
         assert metadata == {
             "catalog": None,
@@ -104,7 +108,8 @@ class TestExportSavedQueriesCommand(SupersetTestCase):
 
         expected = [
             "metadata.yaml",
-            "queries/examples/schema1/The_answer.yaml",
+            f"queries/examples_{self.example_database.id}/schema1/"
+            f"The_answer_{self.example_query.id}.yaml",
         ]
         assert expected == list(contents.keys())
 
@@ -147,7 +152,10 @@ class TestExportSavedQueriesCommand(SupersetTestCase):
         contents = dict(command.run())
 
         metadata = yaml.safe_load(
-            contents["queries/examples/schema1/The_answer.yaml"]()
+            contents[
+                f"queries/examples_{self.example_database.id}/schema1/"
+                f"The_answer_{self.example_query.id}.yaml"
+            ]()
         )
         assert list(metadata.keys()) == [
             "catalog",

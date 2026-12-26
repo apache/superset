@@ -191,6 +191,12 @@ assists people when migrating to a new version.
   count, delete the cache entry `superset-ext:<extension id>:rest-shared-index`
   from the ephemeral cache, or set the limit to `None` (the next REST write to a
   new or REST-created shared key drops it). Hitting the limit logs a warning naming the extension.
+- Saved-query exports now include the database and saved-query IDs in their
+  file names (`queries/<database>_<id>/[<schema>/]<label>_<id>.yaml`), like the
+  other asset exporters. Previously two saved queries whose labels slugified
+  to the same name silently collided and only one was written to the bundle.
+  If managing assets as code, rename existing saved-query YAMLs and folders
+  to match (and avoid duplicated files).
 - [47982](https://github.com/apache/superset/pull/47982): On BigQuery, `%%` in
   SQL Superset executes is no longer collapsed to `%` by the driver. Saved
   queries, datasets or charts that wrote `%%` to get a single `%` (for example
