@@ -3640,7 +3640,7 @@ def test_has_mutation_tsql_set_list_ends_after_comma() -> None:
 
 
 @pytest.mark.parametrize("engine", ["mssql", "sybase"])
-@pytest.mark.parametrize("prefix_count", [1, 30])
+@pytest.mark.parametrize("prefix_count", [1, 30, 300])
 @pytest.mark.parametrize("has_tail", [False, True])
 @pytest.mark.parametrize(
     "separator", [" ", " -- option\n", " /* outer /* nested */ comment */ "]
@@ -13817,3 +13817,53 @@ def test_partition_macro_table_rejects_a_malformed_name(name: str) -> None:
     """
     with pytest.raises(SupersetParseError, match="Invalid table name"):
         partition_macro_table(name)
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "SET QUOTED_IDENTIFIER ON",
+        "SET ARITHABORT ON",
+        "SET ANSI_WARNINGS OFF",
+        "SET DATEFIRST 1",
+        "SET DATEFORMAT ymd",
+        "DECLARE @x VARCHAR(10)",
+        "DECLARE @x DATETIME",
+        "DECLARE @x INT, @y INT",
+        "DECLARE @x INT = 1",
+        "DECLARE @x INT\nSET @x = 1",
+        "DECLARE @s DATE = '2020-01-01', @e DATE = '2020-02-01'",
+        "DECLARE @x INT = (SELECT 1)",
+    ],
+)
+@pytest.mark.parametrize(
+    "tail, mutating",
+    [
+        ("SELECT 1", False),
+        ("DELETE FROM t", True),
+        ("SELECT 1 INTO t", True),
+        ("unknown_command", True),
+    ],
+)
+def test_tsql_extended_unterminated_command_batches(
+    engine: str, prefix: str, tail: str, mutating: bool
+) -> None:
+    """Classify scalar declarations and session options with their entire tail."""
+    sql = prefix + "\n" + tail
+    assert SQLStatement(sql, engine).is_mutating() is mutating
+    assert SQLScript(sql, engine).has_mutation() is mutating
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+def test_tsql_long_mixed_prefix_chain_parses_each_segment_once(
+    mocker: MockerFixture, engine: str
+) -> None:
+    """No prefix may cause the remaining prefixes and large query to be parsed."""
+    tail = "SELECT " + ", ".join(f"{i} AS col_{i}" for i in range(3000))
+    prefix = "SET NOCOUNT ON DECLARE @x INT = 1 SET @x = 2 "
+    sql = prefix * 100 + tail
+    parse = mocker.spy(sqlglot, "parse")
+    assert not SQLScript(sql, engine).has_mutation()
+    assert sum(len(call.args[0]) for call in parse.call_args_list) <= len(sql) * 2
+    assert sum(call.args[0] == tail for call in parse.call_args_list) == 1

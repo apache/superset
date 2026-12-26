@@ -602,3 +602,132 @@ def test_ase_execution_blocks_preserve_date_and_timestamp(
 
     expected = ["SELECT\n  CURRENT_DATE()", "SELECT\n  CAST(x AS TIMESTAMP)"]
     assert blocks == ([";\n".join(expected)] if one_block else expected)
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize("head", ["receive", "rename", "reorg"])
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT * FROM t {head}",
+        "SELECT * FROM dbo.t {head} WHERE x = 1",
+        "SELECT * FROM t {head} JOIN u ON u.x = {head}.x",
+        "SELECT * FROM t JOIN u {head} ON {head}.x = t.x",
+        "SELECT * FROM (SELECT 1 AS x) {head}",
+        "SELECT x {head} FROM t",
+        "SELECT * FROM t {head} WITH (NOLOCK)",
+        "SELECT x FROM t {head} ORDER BY x",
+        "SELECT x FROM t {head} GROUP BY x",
+    ],
+)
+def test_tsql_unreserved_bare_aliases_in_batches(
+    engine: str, head: str, query: str
+) -> None:
+    """Unreserved aliases without arguments are not command invocations."""
+    from superset.sql.parse import SQLStatement
+
+    sql = "SET NOCOUNT ON " + query.format(head=head)
+    assert not SQLStatement(sql, engine).is_mutating()
+    assert not SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("source_engine", [None, "postgresql"])
+@pytest.mark.parametrize(
+    "template", ["CAST(x AS {dtype})", "CREATE TABLE t (c {dtype})"]
+)
+@pytest.mark.parametrize("dtype", ["TIMESTAMP(0)", "TIMESTAMP(3)", "TIMESTAMP(6)"])
+def test_ase_precision_timestamp_transpilation(
+    source_engine: str | None, template: str, dtype: str
+) -> None:
+    """ASE precision timestamps use BIGDATETIME without a precision suffix."""
+    from superset.sql.parse import transpile_to_dialect
+
+    expected = template.format(dtype="BIGDATETIME")
+    assert (
+        transpile_to_dialect(template.format(dtype=dtype), "sybase", source_engine)
+        == expected
+    )
+    assert transpile_to_dialect(expected, "sybase", "sybase") == expected
+
+
+@pytest.mark.parametrize(
+    "source_engine, dtype",
+    [
+        ("snowflake", "TIMESTAMP_NTZ"),
+        ("snowflake", "TIMESTAMP_NTZ(6)"),
+        ("mssql", "DATETIME2(6)"),
+    ],
+)
+def test_ase_high_precision_datetime_transpilation(
+    source_engine: str, dtype: str
+) -> None:
+    """Zone-free high-precision source types have an ASE spelling."""
+    from superset.sql.parse import transpile_to_dialect
+
+    assert (
+        transpile_to_dialect(f"CAST(x AS {dtype})", "sybase", source_engine)
+        == "CAST(x AS BIGDATETIME)"
+    )
+
+
+@pytest.mark.parametrize(
+    "source_engine, dtype",
+    [
+        ("postgresql", "TIMESTAMPTZ"),
+        ("postgresql", "TIMESTAMPTZ(3)"),
+        ("postgresql", "TIME WITH TIME ZONE"),
+        ("snowflake", "TIMESTAMP_LTZ"),
+        ("mssql", "DATETIMEOFFSET"),
+        (None, "TIMESTAMP(9)"),
+    ],
+)
+def test_ase_unrepresentable_datetime_types_are_rejected(
+    source_engine: str | None, dtype: str
+) -> None:
+    """Do not silently discard zones or precision ASE cannot represent."""
+    from superset.exceptions import QueryClauseValidationException
+    from superset.sql.parse import transpile_to_dialect
+
+    with pytest.raises(QueryClauseValidationException):
+        transpile_to_dialect(f"CAST(x AS {dtype})", "sybase", source_engine)
+
+
+@pytest.mark.parametrize(
+    "dtype, expected", [("TIME(3)", "BIGTIME"), ("DATETIME(6)", "BIGDATETIME")]
+)
+def test_ase_precision_time_and_datetime_generation(dtype: str, expected: str) -> None:
+    """Sibling temporal types cannot inherit SQL Server precision syntax."""
+    from superset.sql.parse import transpile_to_dialect
+
+    assert (
+        transpile_to_dialect(f"CAST(x AS {dtype})", "sybase")
+        == f"CAST(x AS {expected})"
+    )
+
+
+@pytest.mark.parametrize(
+    "dtype_name, expected",
+    [
+        ("DATE32", "DATE"),
+        ("TIMESTAMP_S", "BIGDATETIME"),
+        ("TIMESTAMP_MS", "BIGDATETIME"),
+        ("TIMESTAMP_NS", None),
+        ("TIME_NS", None),
+        ("DATETIME64", None),
+    ],
+)
+def test_ase_other_scalar_temporal_ast_types(
+    dtype_name: str, expected: str | None
+) -> None:
+    """Other scalar temporal ASTs must not leak non-ASE type names."""
+    from sqlglot import exp
+    from sqlglot.errors import UnsupportedError
+
+    from superset.sql.dialects.sybase import Sybase
+
+    dtype = exp.DataType(this=exp.DType[dtype_name])
+    if expected is None:
+        with pytest.raises(UnsupportedError):
+            Sybase().generate(dtype)
+    else:
+        assert Sybase().generate(dtype) == expected

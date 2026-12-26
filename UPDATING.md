@@ -583,7 +583,14 @@ assists people when migrating to a new version.
   to retain the same restrictions. Older example bundles used
   `source_db_engine: sybase` for both products. This marker retains generic SQL
   semantics. For ASE row versions, change it to `source_db_engine: sybase_ase`
-  before importing the bundle.
+  before importing the bundle. Cross-dialect temporal casts with explicit
+  precision up to six digits use ASE `BIGDATETIME`/`BIGTIME` without a precision
+  suffix; zone-free `TIMESTAMP_NTZ` and `DATETIME2` use `BIGDATETIME`. Time-zone-aware
+  types, nanosecond types, `DATETIME64`, and precision above six digits require
+  explicit conversion rather than silently losing information or emitting
+  non-ASE types. The examples importer retains
+  its warning-and-original-SQL fallback on transpilation failure; those datasets
+  require manual adaptation before execution on ASE.
 
 - The default Superset Docker image now uses Python 3.12.
 - [47111](https://github.com/apache/superset/pull/47111): The `pip` bundled with the system Python is

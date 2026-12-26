@@ -583,3 +583,38 @@ def test_normalize_dataset_schema_preserves_null_schema():
     content = "table_name: test\nschema: null\nuuid: abc-123"
     result = _normalize_dataset_schema(content)
     assert "schema: null" in result
+
+
+@pytest.mark.parametrize(
+    "source_engine, sql",
+    [
+        ("postgresql", "SELECT CAST(x AS TIMESTAMP(3)) FROM t"),
+        ("snowflake", "SELECT CAST(x AS TIMESTAMP_NTZ) FROM t"),
+    ],
+)
+def test_transpile_virtual_dataset_precision_timestamp_to_ase(
+    mocker: MockerFixture, source_engine: str, sql: str
+) -> None:
+    """The importer shares the ASE generator's precision-aware mapping."""
+    mock_db = mocker.patch("superset.commands.importers.v1.examples.db")
+    mock_db.session.get.return_value.db_engine_spec.engine = "sybase"
+    config = {
+        "table_name": "t",
+        "sql": sql,
+        "source_db_engine": source_engine,
+    }
+    transpile_virtual_dataset_sql(config, 1)
+    assert config["sql"] == "SELECT CAST(x AS BIGDATETIME) FROM t"
+
+
+def test_transpile_virtual_dataset_ase_timezone_failure_keeps_original(
+    mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Unsupported zones follow the importer's existing warning/fallback policy."""
+    mock_db = mocker.patch("superset.commands.importers.v1.examples.db")
+    mock_db.session.get.return_value.db_engine_spec.engine = "sybase"
+    sql = "SELECT CAST(x AS TIMESTAMPTZ) FROM t"
+    config = {"table_name": "t", "sql": sql, "source_db_engine": "postgresql"}
+    transpile_virtual_dataset_sql(config, 1)
+    assert config["sql"] == sql
+    assert "Could not transpile SQL" in caplog.text

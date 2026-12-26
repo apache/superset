@@ -68,14 +68,20 @@ an updatable cursor declaration does not itself execute an update. Supported rea
 also include `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH` with read-only
 bodies, `SET STATISTICS IO ON`, and `SET ROWCOUNT 10 SELECT ...`. A cursor fetch
 can omit `FROM` when assigning variables (`FETCH c INTO @x`). A read-only
-`SELECT` can follow `SET ANSI_NULLS ON` or `DECLARE @x INT` without a semicolon.
+`SELECT` can follow session options such as `SET ANSI_NULLS ON`,
+`SET QUOTED_IDENTIFIER ON`, or `SET DATEFIRST 1` without a semicolon. Scalar
+`DECLARE` statements support multiple variables, types such as `VARCHAR`, `DATE`,
+and `DATETIME`, and initializers; variable assignments (`SET @x = 1`) may also
+precede a read. Prefix chains are classified without repeatedly parsing their
+remaining SQL.
 Superset classifies `SELECT ... INTO` a table or temporary table and writes
 nested in a batch or control-flow block as mutations, even without semicolon
 terminators. Unreserved column names with implicit aliases, such as
 `SELECT move conversation FROM t` and `SELECT rename object FROM t`, remain
 read-only inside supported batches, as do table aliases in joins such as
 `SELECT * FROM a JOIN b AS send ON conversation.id = b.id` and columns used as
-operands such as `SELECT a FROM t WHERE receive > 1`. Use database-level
+operands such as `SELECT a FROM t WHERE receive > 1`. Bare table aliases such as
+`SELECT * FROM t receive` also remain reads inside supported batches. Use database-level
 permissions to enforce read-only access in addition to Superset's SQL classification.
 
 SQL Anywhere retains generic SQL parsing and shares the Transact-SQL batch scan

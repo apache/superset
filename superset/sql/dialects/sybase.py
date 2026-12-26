@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from sqlglot import exp
 from sqlglot.dialects.tsql import TSQL
+from sqlglot.errors import UnsupportedError
 from sqlglot.tokens import Token
 
 
@@ -89,6 +90,9 @@ class Sybase(TSQL):
             **TSQL.Generator.TYPE_MAPPING,
             exp.DType.TEXT: "TEXT",
             exp.DType.TIMESTAMP: "DATETIME",
+            exp.DType.DATE32: "DATE",
+            exp.DType.TIMESTAMP_S: "BIGDATETIME",
+            exp.DType.TIMESTAMP_MS: "BIGDATETIME",
             exp.DType.ROWVERSION: "TIMESTAMP",
         }
 
@@ -97,6 +101,45 @@ class Sybase(TSQL):
             **TSQL.Generator.TRANSFORMS,
             exp.CurrentDate: lambda self, expression: "CURRENT_DATE()",
         }
+
+        def datatype_sql(self, expression: exp.DataType) -> str:
+            """Use ASE temporal spellings or reject unsupported representations."""
+            dtype = expression.this
+            if dtype in {
+                exp.DType.TIMESTAMPTZ,
+                exp.DType.TIMESTAMPLTZ,
+                exp.DType.TIMETZ,
+            }:
+                raise UnsupportedError("SAP ASE has no time-zone-aware temporal type")
+            if dtype in {
+                exp.DType.TIMESTAMP_NS,
+                exp.DType.TIME_NS,
+                exp.DType.DATETIME64,
+            }:
+                raise UnsupportedError(
+                    "Temporal type requires explicit conversion for SAP ASE"
+                )
+            if dtype in {
+                exp.DType.TIMESTAMP,
+                exp.DType.TIMESTAMPNTZ,
+                exp.DType.DATETIME2,
+                exp.DType.DATETIME,
+                exp.DType.TIME,
+            }:
+                if expression.expressions:
+                    precision = expression.expressions[0].this
+                    if (
+                        not isinstance(precision, exp.Literal)
+                        or not precision.is_int
+                        or not 0 <= int(precision.this) <= 6
+                    ):
+                        raise UnsupportedError(
+                            "SAP ASE temporal precision cannot exceed six digits"
+                        )
+                    return "BIGTIME" if dtype == exp.DType.TIME else "BIGDATETIME"
+                if dtype in {exp.DType.TIMESTAMPNTZ, exp.DType.DATETIME2}:
+                    return "BIGDATETIME"
+            return super().datatype_sql(expression)
 
         def identifier_sql(self, expression: exp.Identifier) -> str:
             """Retain double quotes; leave bracketed and generated names to T-SQL."""

@@ -2883,6 +2883,82 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             )
         )
 
+    def _is_tsql_read_prefix(self, sql: str, segment: list[Token]) -> bool:
+        """Require a complete session option, assignment or declaration."""
+        words = [token.text.upper() for token in segment]
+        # These common options need no AST parse. Comments are absent from
+        # the token stream, so they do not defeat the constant-size check.
+        if (
+            len(words) == 3
+            and words[0] == "SET"
+            and words[1] in {"NOCOUNT", "ANSI_NULLS"}
+            and words[2] in {"ON", "OFF"}
+        ):
+            return True
+        if words[:3] == ["SET", "STATISTICS", "IO"] and words[3:] in (
+            ["ON"],
+            ["OFF"],
+        ):
+            return True
+        if words[0] == "DECLARE" and (
+            len(segment) < 2 or segment[1].token_type != TokenType.PARAMETER
+        ):
+            return False
+        try:
+            statement = SQLStatement(
+                sql[segment[0].start : segment[-1].end + 1], self.engine
+            )
+            return isinstance(statement._parsed, (exp.Set, exp.Declare)) and not (
+                statement._parsed.find(exp.Command) or statement.is_mutating()
+            )
+        except SupersetParseError:
+            return False
+
+    def _tsql_read_prefix_end(self, sql: str) -> int:
+        """Consume SET and scalar DECLARE prefixes without re-parsing their tails.
+
+        Tokenize once, then validate each disjoint prefix. Parenthesized queries
+        belong to their initializer, not to the following batch statement.
+        Unknown or incomplete prefixes remain opaque and fail closed.
+        """
+        tokens = _TSQLStatementTokenizer().tokenize(sql)
+        if not tokens or tokens[0].text.upper() not in {"SET", "DECLARE"}:
+            return 0
+
+        start = 0
+        depth = 0
+        for index, token in enumerate(tokens):
+            if (
+                index > start
+                and depth == 0
+                and token.token_type not in self._TSQL_LITERAL_TOKEN_TYPES
+                and token.text.upper()
+                in {
+                    "SET",
+                    "DECLARE",
+                    "SELECT",
+                    "RAISERROR",
+                    "PRINT",
+                    "FETCH",
+                    "OPEN",
+                    "CLOSE",
+                    "DEALLOCATE",
+                    "BEGIN",
+                }
+                and tokens[index - 1].token_type
+                not in {TokenType.PARAMETER, TokenType.DOT}
+            ):
+                if not self._is_tsql_read_prefix(sql, tokens[start:index]):
+                    return 0
+                if token.text.upper() not in {"SET", "DECLARE"}:
+                    return token.start
+                start = index
+            if token.token_type == TokenType.L_PAREN:
+                depth += 1
+            elif token.token_type == TokenType.R_PAREN:
+                depth -= 1
+        return len(sql) if self._is_tsql_read_prefix(sql, tokens[start:]) else 0
+
     def _is_classified_read_only_command(self, command: exp.Command) -> bool:  # noqa: C901
         """Recognize complete T-SQL reads, not merely the absence of writes."""
         sql = command.sql(dialect=self._dialect, comments=False).strip()
@@ -2923,25 +2999,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             if re.fullmatch(rf"{lifecycle}(?:\s+{lifecycle})*", body, re.I):
                 return True
             return is_read(body)
-        # Advance offsets without copying or re-parsing the remaining batch for
-        # each option. Only the first non-option tail needs SQL classification.
-        set_prefix = re.compile(
-            r"SET\s+(?:(?:NOCOUNT|ANSI_NULLS|STATISTICS\s+IO)\s+(?:ON|OFF)|"
-            r"ROWCOUNT\s+\d+)(?:\s+|$)",
-            re.I | re.S,
-        )
-        offset = 0
-        tokens: Iterator[Token] | None = None
-        while match := set_prefix.match(sql, offset):
-            offset = match.end()
-            if sql.startswith(("--", "/*"), offset):
-                # One token walk skips intervening comments, including nested
-                # block comments, without re-scanning the tail for each prefix.
-                if tokens is None:
-                    tokens = iter(_TSQLStatementTokenizer().tokenize(sql))
-                token = next((token for token in tokens if token.start >= offset), None)
-                offset = token.start if token else len(sql)
-        if offset:
+        if offset := self._tsql_read_prefix_end(sql):
             return offset == len(sql) or is_read(sql[offset:])
         # Without FROM, require an INTO list so a lone unknown argument
         # cannot turn an opaque FETCH command into a classified read.
@@ -2954,12 +3012,6 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             re.I | re.S,
         ):
             return match[1] is None or is_read(match[1])
-        if match := re.fullmatch(
-            rf"DECLARE\s+{variable}\s+(?:TINYINT|SMALLINT|INT|BIGINT)\s+(SELECT\b.*)",
-            sql,
-            re.I | re.S,
-        ):
-            return is_read(match[1])
         if match := re.fullmatch(
             rf"DECLARE\s+{identifier}\s+CURSOR"
             r"(?:\s+(?:LOCAL|GLOBAL|FORWARD_ONLY|SCROLL|STATIC|KEYSET|DYNAMIC|"
@@ -3220,6 +3272,15 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 )
             ):
                 return True
+
+        # An alias on an assignment value is an unclassified trailing token,
+        # not part of SET/DECLARE syntax. Aliases inside SELECT remain valid.
+        if self._dialect in {Dialects.TSQL, Sybase} and any(
+            not isinstance(alias.parent, exp.Select)
+            for assignment in self._parsed.find_all(exp.Set, exp.Declare)
+            for alias in assignment.find_all(exp.Alias)
+        ):
+            return True
 
         # T-SQL bodies require complete SELECT/SET trees. Do not impose this
         # on dialects with projectionless reads such as Postgres SELECT FROM.
@@ -3667,7 +3728,8 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         keyword, as in ``SUM(receive * 2)``, ``(receive)`` or
         ``ON receive = u.x``. ``RECEIVE * FROM q`` and ``RECEIVE *, x FROM q``
         select every column, so a ``*`` followed by ``FROM`` or a comma keeps
-        the statement.
+        the statement. End-of-input and query clauses can follow a bare alias,
+        but cannot supply the required command argument.
 
         :param tokens: The tokens of the text sent to the server
         :param words: The upper-cased first word of each token, empty for
@@ -3676,14 +3738,37 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         :return: True if the token is followed by an operand continuation
         """
         if index + 1 >= len(tokens):
-            return False
+            return True
         following = tokens[index + 1]
         if following.token_type == TokenType.STAR:
             return words[index + 2 : index + 3] not in (["FROM"], [","])
         return (
-            following.token_type in {TokenType.R_PAREN, TokenType.COMMA}
+            following.token_type
+            in {TokenType.R_PAREN, TokenType.COMMA, TokenType.DOT, TokenType.SEMICOLON}
             or following.token_type in self._TSQL_OPERATOR_TOKEN_TYPES
-            or words[index + 1] in self._TSQL_OPERAND_FOLLOWING_WORDS
+            or words[index + 1]
+            in self._TSQL_OPERAND_FOLLOWING_WORDS
+            | {
+                "WITH",
+                "OPTION",
+                "OFFSET",
+                "FETCH",
+                "FROM",
+                "WHERE",
+                "JOIN",
+                "LEFT",
+                "RIGHT",
+                "FULL",
+                "INNER",
+                "CROSS",
+                "ON",
+                "GROUP",
+                "ORDER",
+                "HAVING",
+                "UNION",
+                "EXCEPT",
+                "INTERSECT",
+            }
         )
 
     def _tsql_send_has_handle(
