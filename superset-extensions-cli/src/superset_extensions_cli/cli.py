@@ -627,7 +627,7 @@ def bundle(ctx: click.Context, output: Path | None) -> None:
                 if file.is_file():
                     arcname = file.relative_to(dist_dir)
                     zipf.write(file, arcname)
-    except (OSError, RuntimeError, ValueError, zipfile.LargeZipFile) as ex:
+    except Exception as ex:  # noqa: BLE001
         click.secho(f"❌ Failed to create bundle: {ex}", err=True, fg="red")
         sys.exit(1)
 
