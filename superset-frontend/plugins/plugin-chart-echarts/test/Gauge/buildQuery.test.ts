@@ -18,46 +18,44 @@
  */
 import buildQuery from '../../src/Gauge/buildQuery';
 
-describe('Gauge buildQuery', () => {
-  const baseFormData = {
-    datasource: '5__table',
-    metric: 'foo',
-    viz_type: 'my_chart',
-  };
+const baseFormData = {
+  datasource: '5__table',
+  metric: 'foo',
+  viz_type: 'my_chart',
+};
 
-  test('should build query fields with no group by column', () => {
-    const formData = { ...baseFormData, groupby: undefined };
-    const queryContext = buildQuery(formData);
-    const [query] = queryContext.queries;
-    expect(query.columns).toEqual([]);
-  });
+test('Gauge buildQuery should build query fields with no group by column', () => {
+  const formData = { ...baseFormData, groupby: undefined };
+  const queryContext = buildQuery(formData);
+  const [query] = queryContext.queries;
+  expect(query.columns).toEqual([]);
+});
 
-  test('should build query fields with single group by column', () => {
-    const formData = { ...baseFormData, groupby: ['foo'] };
-    const queryContext = buildQuery(formData);
-    const [query] = queryContext.queries;
-    expect(query.columns).toEqual(['foo']);
-  });
+test('Gauge buildQuery should build query fields with single group by column', () => {
+  const formData = { ...baseFormData, groupby: ['foo'] };
+  const queryContext = buildQuery(formData);
+  const [query] = queryContext.queries;
+  expect(query.columns).toEqual(['foo']);
+});
 
-  test('should build query fields with multiple group by columns', () => {
-    const formData = { ...baseFormData, groupby: ['foo', 'bar'] };
-    const queryContext = buildQuery(formData);
-    const [query] = queryContext.queries;
-    expect(query.columns).toEqual(['foo', 'bar']);
-  });
+test('Gauge buildQuery should build query fields with multiple group by columns', () => {
+  const formData = { ...baseFormData, groupby: ['foo', 'bar'] };
+  const queryContext = buildQuery(formData);
+  const [query] = queryContext.queries;
+  expect(query.columns).toEqual(['foo', 'bar']);
+});
 
-  test('should query the bound metrics alongside the metric, once each', () => {
-    const [query] = buildQuery({
-      ...baseFormData,
-      min_metric: 'floor',
-      max_metric: 'quota',
-    }).queries;
-    expect(query.metrics).toEqual(['foo', 'floor', 'quota']);
+test('Gauge buildQuery should query the bound metrics alongside the metric, once each', () => {
+  const [query] = buildQuery({
+    ...baseFormData,
+    min_metric: 'floor',
+    max_metric: 'quota',
+  }).queries;
+  expect(query.metrics).toEqual(['foo', 'floor', 'quota']);
 
-    const [deduped] = buildQuery({
-      ...baseFormData,
-      max_metric: 'foo',
-    }).queries;
-    expect(deduped.metrics).toEqual(['foo']);
-  });
+  const [deduped] = buildQuery({
+    ...baseFormData,
+    max_metric: 'foo',
+  }).queries;
+  expect(deduped.metrics).toEqual(['foo']);
 });

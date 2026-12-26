@@ -397,9 +397,11 @@ def test_is_excluded_by_extra_access_matches_the_filter(
         current_app.config,
         {
             "EXTRA_ACCESS_QUERY_EXCLUSIONS": {
-                "charts": lambda _uid: db.session.query(Slice.id)
-                .filter(Slice.id == excluded.id)
-                .subquery()
+                "charts": lambda _uid: (
+                    db.session.query(Slice.id)
+                    .filter(Slice.id == excluded.id)
+                    .subquery()
+                )
             }
         },
     )

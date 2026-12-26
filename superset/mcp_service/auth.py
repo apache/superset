@@ -46,14 +46,12 @@ Configuration:
 
 import logging
 import time
+from collections.abc import Callable, Coroutine, Generator
 from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from typing import (
     Any,
-    Callable,
     cast,
-    Coroutine,
-    Generator,
     TYPE_CHECKING,
     TypeAlias,
     TypeVar,

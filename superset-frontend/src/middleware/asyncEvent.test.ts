@@ -733,6 +733,74 @@ test('WEBSOCKET_ENABLE without a URL keeps polling (never disables the poll)', a
   ).toEqual([{ rows: 1 }]);
 });
 
+test('poll mode: an in-flight poll does not clobber a cursor rewound mid-flight', async () => {
+  asyncEvent.init(config);
+
+  // Hold the first poll so a second waiter can register (rewinding the cursor to
+  // an earlier watermark) while it is in flight. The server reports t2's success
+  // only to a poll that starts before t2 finished (T2).
+  let releaseFirst: () => void = () => {};
+  const firstInFlight = new Promise<void>(res => {
+    releaseFirst = res;
+  });
+  let calls = 0;
+  fetchMock.removeRoutes().clearHistory();
+  fetchMock.get(STATUS_CHANGES_ENDPOINT, ({ url }: { url: string }) => {
+    calls += 1;
+    if (calls === 1) {
+      return firstInFlight.then(() => ({
+        status: 200,
+        body: { statuses: {}, cursor: '2020-01-01T00:00:03' },
+      }));
+    }
+    const fromBeforeT2 = decodeURIComponent(url).includes(
+      '2020-01-01T00:00:01',
+    );
+    return {
+      status: 200,
+      body: {
+        statuses: fromBeforeT2 ? { t2: { status: 'success' } } : {},
+        cursor: '2020-01-01T00:00:09',
+      },
+    };
+  });
+  fetchMock.post(CANCEL_ENDPOINT, { status: 200, body: { action: 'aborted' } });
+
+  // Waiter 1 (202 cursor T2) starts the poll loop, whose first fetch is held.
+  const c1 = new AbortController();
+  const p1 = asyncEvent.waitForAsyncData(
+    { task_ids: ['t1'], cursor: '2020-01-01T00:00:02' },
+    jest.fn(),
+    c1.signal,
+  );
+  await new Promise(resolve => {
+    setTimeout(resolve, 0);
+  });
+  expect(calls).toBe(1);
+
+  // Waiter 2 (earlier 202 cursor T1) registers mid-poll and rewinds the cursor.
+  const p2 = asyncEvent.waitForAsyncData(
+    { task_ids: ['t2'], cursor: '2020-01-01T00:00:01' },
+    jest.fn().mockResolvedValue([{ rows: 2 }]),
+  );
+
+  // The held poll returns T3; it must not overwrite the rewound T1.
+  releaseFirst();
+  const settled = await Promise.race([
+    p2,
+    new Promise(resolve => {
+      setTimeout(() => resolve('timed out'), 500);
+    }),
+  ]);
+
+  const [, secondCall] = fetchMock.callHistory.calls(STATUS_CHANGES_ENDPOINT);
+  expect(decodeURIComponent(secondCall.url)).toContain('2020-01-01T00:00:01');
+  expect(settled).toEqual([{ rows: 2 }]);
+
+  c1.abort();
+  await Promise.allSettled([p1]);
+});
+
 test('WS mode: settles via the socket without any status_changes polling', async () => {
   queueStatuses(); // registration catch-up sees no change
   asyncEvent.init(wsConfig);

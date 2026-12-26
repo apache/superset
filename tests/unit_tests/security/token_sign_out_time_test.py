@@ -21,6 +21,8 @@ account), a credential issued before it is no longer accepted, and one issued
 afterwards is.
 """
 
+import time
+from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -173,6 +175,20 @@ def test_tokens_of_user_never_disabled_are_accepted(client: Any, user: User) -> 
 # -- API keys --
 
 
+@pytest.fixture(params=["UTC", "America/Chicago", "Asia/Tokyo"])
+def local_timezone(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    """Exercise naive local creation times on both sides of UTC."""
+    try:
+        with monkeypatch.context() as environment:
+            environment.setenv("TZ", request.param)
+            time.tzset()
+            yield
+    finally:
+        time.tzset()
+
+
 def _create_api_key(user: User, created_on: datetime | None = None) -> str:
     result = security_manager.create_api_key(user, name="test key")
     assert result is not None
@@ -203,7 +219,7 @@ def _old_api_key(user: User) -> str:
     return key
 
 
-@pytest.mark.usefixtures("api_keys_enabled")
+@pytest.mark.usefixtures("api_keys_enabled", "local_timezone")
 def test_api_key_created_before_disable_is_rejected_after_reenable(
     client: Any, user: User
 ) -> None:
@@ -213,7 +229,7 @@ def test_api_key_created_before_disable_is_rejected_after_reenable(
     assert _me(client, key) == 401
 
 
-@pytest.mark.usefixtures("api_keys_enabled")
+@pytest.mark.usefixtures("api_keys_enabled", "local_timezone")
 def test_api_key_created_after_reenable_is_accepted(client: Any, user: User) -> None:
     _disable_and_reenable_in_the_past(user)
     key = _create_api_key(user)
