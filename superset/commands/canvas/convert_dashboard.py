@@ -63,7 +63,7 @@ class ConvertDashboardToCanvasCommand(BaseCommand):
     """
     Create a canvas showing what a dashboard shows, and leave the dashboard
     as it is. Charts stay the same saved charts, placed as ``chart`` widgets;
-    layout, native filters, cross-filter scopes and settings are mapped by
+    layout, native filters and settings are mapped by
     ``superset.canvas.conversion``, which also reports what was left out.
 
     The caller needs to read the dashboard; a chart, or a filter's dataset,

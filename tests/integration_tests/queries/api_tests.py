@@ -30,6 +30,7 @@ import tests.integration_tests.test_app  # noqa: F401
 from superset import db, security_manager
 from superset.common.db_query_status import QueryStatus
 from superset.models.core import Database
+from superset.tasks.utils import naive_utcnow
 from superset.utils.database import get_example_database, get_main_database
 from superset.utils import json
 from superset.models.sql_lab import Query
@@ -514,7 +515,7 @@ class TestQueryApi(SupersetTestCase):
         """
         Query API: Test get queries updated since timestamp
         """
-        now = datetime.utcnow()
+        now = naive_utcnow()
         client_id = self.get_random_string()
 
         admin = self.get_user("admin")
@@ -595,7 +596,7 @@ class TestQueryApi(SupersetTestCase):
             sql="SELECT col1, col2 from table1",
             select_sql="SELECT col1, col2 from table1",
             executed_sql="SELECT col1, col2 from table1 LIMIT 100",
-            changed_on=datetime.utcnow() - timedelta(days=1),
+            changed_on=naive_utcnow() - timedelta(days=1),
             status=QueryStatus.RUNNING,
         )
         self.login(ADMIN_USERNAME)
