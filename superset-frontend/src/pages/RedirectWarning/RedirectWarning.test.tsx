@@ -62,6 +62,18 @@ test('still renders the standard Continue flow for a legit https target', () => 
   expect(screen.getByText(/external link warning/i)).toBeInTheDocument();
 });
 
+test('offers Continue for a target whose query backslash is percent-encoded', () => {
+  // Report-email rewriting percent-encodes query/fragment backslashes
+  // (%5C) so the data survives without tripping the literal-backslash
+  // refusal above.
+  setLocationSearch(
+    '?url=https%3A%2F%2Fexample.com%2Fpage%3Fq%3Da%255Cb%23frag%255Cc',
+  );
+  render(<RedirectWarning />);
+  expect(screen.getByRole('button', { name: /continue/i })).toBeInTheDocument();
+  expect(screen.getByText(/external link warning/i)).toBeInTheDocument();
+});
+
 test('shows the missing-URL state when no url query parameter is present', () => {
   setLocationSearch('');
   render(<RedirectWarning />);
