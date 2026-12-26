@@ -20,8 +20,9 @@ import re
 import secrets
 import time
 import warnings
+from collections.abc import Awaitable, Callable, Sequence
 from contextvars import ContextVar
-from typing import Any, Awaitable, Callable, Sequence
+from typing import Any
 
 import mcp.types as mt
 from fastmcp.exceptions import (

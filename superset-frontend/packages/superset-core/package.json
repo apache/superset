@@ -121,7 +121,7 @@
     "@testing-library/user-event": "*",
     "@types/lodash": "^4.17.27",
     "@types/react": "*",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   },
   "peerDependencies": {
     "@emotion/cache": "^11.4.0",

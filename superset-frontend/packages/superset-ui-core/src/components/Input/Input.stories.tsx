@@ -150,23 +150,31 @@ export const InteractiveInputNumber: InputNumberStory = {
       },
     },
     status: {
-      ...InteractiveInput.argTypes?.status,
+      control: { type: 'select' },
+      options: ['error', 'warning'],
+      description: 'Validation status',
       table: {
-        ...InteractiveInput.argTypes?.status?.table,
+        type: { summary: `'error' | 'warning'` },
         category: 'InputNumber',
       },
     },
     size: {
-      ...InteractiveInput.argTypes?.size,
+      control: { type: 'select' },
+      options: ['large', 'middle', 'small'],
+      description: 'Size of the input',
       table: {
-        ...InteractiveInput.argTypes?.size?.table,
+        type: { summary: `'large' | 'middle' | 'small'` },
+        defaultValue: { summary: 'middle' },
         category: 'InputNumber',
       },
     },
     variant: {
-      ...InteractiveInput.argTypes?.variant,
+      control: { type: 'select' },
+      options: ['outlined', 'borderless', 'filled'],
+      description: 'Input style variant',
       table: {
-        ...InteractiveInput.argTypes?.variant?.table,
+        type: { summary: `'outlined' | 'borderless' | 'filled'` },
+        defaultValue: { summary: 'outlined' },
         category: 'InputNumber',
       },
     },
