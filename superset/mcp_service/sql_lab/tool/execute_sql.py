@@ -185,7 +185,7 @@ async def _validate_non_destructive_sql(
     ),
 )
 async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlResponse:
-    """Execute SQL query against database using the unified Database.execute() API."""
+    """Run SQL with ``{"request": {"database_id": 1, "sql": "SELECT 1"}}``."""
     await ctx.info(
         "Starting SQL execution: database_id=%s, timeout=%s, limit=%s, schema=%s"
         % (request.database_id, request.timeout, request.limit, request.schema_name)

@@ -74,16 +74,12 @@ async def get_database_info(
 
     Example usage:
     ```json
-    {
-        "identifier": 1
-    }
+    {"request": {"identifier": 1}}
     ```
 
     Or with UUID:
     ```json
-    {
-        "identifier": "a1b2c3d4-5678-90ab-cdef-1234567890ab"
-    }
+    {"request": {"identifier": "a1b2c3d4-5678-90ab-cdef-1234567890ab"}}
     ```
     """
     await ctx.info(

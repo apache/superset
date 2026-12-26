@@ -1427,6 +1427,10 @@ no cursor. Schema `$ref` definitions are inlined on the wire, with nullable
 unions and constraints preserved, and calls are validated against the same
 server-side models in either mode.
 
+Check the top-level fields of `inputSchema` before sending tool arguments.
+For example, `execute_sql` takes `{"request":{"database_id":1,"sql":"SELECT 1"}}`.
+The arguments for `get_chart_type_schema` are flat, such as `{"chart_type":"table"}`.
+
 The native listing is much larger than the compatibility listing, and it grows
 when structured output is enabled. Per-tool description lengths, schema sizes,
 and catalog totals for both structured-output settings are recorded in
