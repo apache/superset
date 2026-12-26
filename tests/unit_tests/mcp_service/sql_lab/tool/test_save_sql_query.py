@@ -22,7 +22,7 @@ Unit tests for save_sql_query MCP tool schemas and logic.
 import importlib
 import sys
 import types
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import call, MagicMock, Mock, patch
 
 import pytest
 from pydantic import ValidationError
@@ -261,12 +261,9 @@ class TestSaveSqlQueryToolLogic:
             )
 
             mock_db_session = MagicMock()
-            (
-                mock_db_session.session.query.return_value.filter_by.return_value.first.return_value
-            ) = mock_db_obj
 
-            mock_sm = MagicMock()
-            mock_sm.can_access_database.return_value = True
+            mock_database_dao = MagicMock()
+            mock_database_dao.find_by_id.return_value = mock_db_obj
 
             mock_dao = MagicMock()
             mock_dao.create.return_value = mock_sq
@@ -282,7 +279,7 @@ class TestSaveSqlQueryToolLogic:
 
             with (
                 patch("superset.db", mock_db_session),
-                patch("superset.security_manager", mock_sm),
+                patch("superset.daos.database.DatabaseDAO", mock_database_dao),
                 patch("superset.daos.query.SavedQueryDAO", mock_dao),
                 patch(
                     "superset.mcp_service.utils.url_utils.get_superset_base_url",
@@ -319,10 +316,11 @@ class TestSaveSqlQueryToolLogic:
                 sql="SELECT 1",
             )
 
-            mock_db_session = MagicMock()
-            (
-                mock_db_session.session.query.return_value.filter_by.return_value.first.return_value
-            ) = None
+            mock_database_dao = MagicMock()
+            mock_database_dao.find_by_id.return_value = None
+
+            mock_sm = MagicMock()
+            mock_sm.can_access.return_value = False
 
             mock_g = MagicMock()
             mock_g.user = Mock(id=1)
@@ -334,7 +332,9 @@ class TestSaveSqlQueryToolLogic:
             )
 
             with (
-                patch("superset.db", mock_db_session),
+                patch("superset.db", MagicMock()),
+                patch("superset.security_manager", mock_sm),
+                patch("superset.daos.database.DatabaseDAO", mock_database_dao),
                 patch("flask.g", mock_g),
                 patch.object(mod, "event_logger", mock_event_logger),
             ):
@@ -346,7 +346,15 @@ class TestSaveSqlQueryToolLogic:
             _restore_modules(saved)
 
     @pytest.mark.anyio
-    async def test_save_query_access_denied(self) -> None:
+    async def test_save_query_allows_schema_scoped_database_access(self) -> None:
+        """A schema/catalog/datasource grant is enough, as in SQL Lab.
+
+        The database dropdown (and the REST saved-query endpoint) resolve
+        databases through ``DatabaseFilter``, which counts catalog, schema
+        and datasource grants. A user holding only such a grant has no
+        ``database_access`` permission, so ``can_access_database`` is
+        False for them; the MCP tool must not refuse them anyway.
+        """
         mod, saved = _get_tool_module()
         try:
             mock_ctx = _make_mock_ctx()
@@ -355,19 +363,29 @@ class TestSaveSqlQueryToolLogic:
             mock_db_obj.id = 1
             mock_db_obj.database_name = "test_db"
 
+            mock_sq = MagicMock()
+            mock_sq.id = 42
+            mock_sq.label = "Test"
+            mock_sq.sql = "SELECT 1"
+            mock_sq.db_id = 1
+            mock_sq.schema = ""
+            mock_sq.description = ""
+            mock_sq.catalog = None
+
             request = SaveSqlQueryRequest(
                 database_id=1,
                 label="Test",
                 sql="SELECT 1",
             )
 
-            mock_db_session = MagicMock()
-            (
-                mock_db_session.session.query.return_value.filter_by.return_value.first.return_value
-            ) = mock_db_obj
+            mock_database_dao = MagicMock()
+            mock_database_dao.find_by_id.return_value = mock_db_obj
 
             mock_sm = MagicMock()
             mock_sm.can_access_database.return_value = False
+
+            mock_dao = MagicMock()
+            mock_dao.create.return_value = mock_sq
 
             mock_g = MagicMock()
             mock_g.user = Mock(id=1)
@@ -379,15 +397,157 @@ class TestSaveSqlQueryToolLogic:
             )
 
             with (
-                patch("superset.db", mock_db_session),
+                patch("superset.db", MagicMock()),
                 patch("superset.security_manager", mock_sm),
+                patch("superset.daos.database.DatabaseDAO", mock_database_dao),
+                patch("superset.daos.query.SavedQueryDAO", mock_dao),
+                patch(
+                    "superset.mcp_service.utils.url_utils.get_superset_base_url",
+                    return_value="http://localhost:8088",
+                ),
                 patch("flask.g", mock_g),
                 patch.object(mod, "event_logger", mock_event_logger),
             ):
-                from superset.exceptions import SupersetSecurityException
+                result = await mod.save_sql_query(request, mock_ctx)
 
-                with pytest.raises(SupersetSecurityException, match="Access denied"):
+                assert result.id == 42
+                mock_database_dao.find_by_id.assert_called_once_with(1)
+                mock_dao.create.assert_called_once()
+        finally:
+            _restore_modules(saved)
+
+    @pytest.mark.anyio
+    async def test_save_query_inaccessible_database_looks_not_found(self) -> None:
+        """An inaccessible database is indistinguishable from a missing one.
+
+        In particular the error must not name the database: a user with
+        no grant on it should not learn that it exists or what it is
+        called.
+        """
+        mod, saved = _get_tool_module()
+        try:
+            mock_ctx = _make_mock_ctx()
+
+            request = SaveSqlQueryRequest(
+                database_id=1,
+                label="Test",
+                sql="SELECT 1",
+            )
+
+            mock_database_dao = MagicMock()
+            mock_database_dao.find_by_id.return_value = None
+
+            mock_sm = MagicMock()
+            mock_sm.can_access_database.return_value = False
+            mock_sm.can_access.return_value = False
+
+            mock_dao = MagicMock()
+
+            mock_g = MagicMock()
+            mock_g.user = Mock(id=1)
+
+            mock_event_logger = MagicMock()
+            mock_event_logger.log_context.return_value.__enter__ = Mock()
+            mock_event_logger.log_context.return_value.__exit__ = Mock(
+                return_value=False
+            )
+
+            with (
+                patch("superset.db", MagicMock()),
+                patch("superset.security_manager", mock_sm),
+                patch("superset.daos.database.DatabaseDAO", mock_database_dao),
+                patch("superset.daos.query.SavedQueryDAO", mock_dao),
+                patch("flask.g", mock_g),
+                patch.object(mod, "event_logger", mock_event_logger),
+            ):
+                from superset.exceptions import SupersetErrorException
+
+                with pytest.raises(SupersetErrorException, match="not found") as exc:
                     await mod.save_sql_query(request, mock_ctx)
+
+                assert "test_db" not in str(exc.value)
+                # No all_datasource_access, so no unfiltered re-resolve:
+                mock_database_dao.find_by_id.assert_called_once_with(1)
+                mock_dao.create.assert_not_called()
+        finally:
+            _restore_modules(saved)
+
+    @pytest.mark.anyio
+    async def test_save_query_allows_all_datasource_access_only(self) -> None:
+        """all_datasource_access alone still resolves the database.
+
+        ``DatabaseFilter`` does not count ``all_datasource_access``, so a
+        custom role holding only that permission gets ``None`` from the
+        filtered lookup even though ``can_access_database`` -- the check
+        this tool used before, and the one ``execute_sql`` still uses --
+        allows every database for them. The tool must re-resolve without
+        the base filter for exactly that permission instead of reporting
+        the database as not found.
+        """
+        mod, saved = _get_tool_module()
+        try:
+            mock_ctx = _make_mock_ctx()
+
+            mock_db_obj = MagicMock()
+            mock_db_obj.id = 1
+            mock_db_obj.database_name = "test_db"
+
+            mock_sq = MagicMock()
+            mock_sq.id = 42
+            mock_sq.label = "Test"
+            mock_sq.sql = "SELECT 1"
+            mock_sq.db_id = 1
+            mock_sq.schema = ""
+            mock_sq.description = ""
+            mock_sq.catalog = None
+
+            request = SaveSqlQueryRequest(
+                database_id=1,
+                label="Test",
+                sql="SELECT 1",
+            )
+
+            mock_database_dao = MagicMock()
+            mock_database_dao.find_by_id.side_effect = [None, mock_db_obj]
+
+            mock_sm = MagicMock()
+            mock_sm.can_access.return_value = True
+
+            mock_dao = MagicMock()
+            mock_dao.create.return_value = mock_sq
+
+            mock_g = MagicMock()
+            mock_g.user = Mock(id=1)
+
+            mock_event_logger = MagicMock()
+            mock_event_logger.log_context.return_value.__enter__ = Mock()
+            mock_event_logger.log_context.return_value.__exit__ = Mock(
+                return_value=False
+            )
+
+            with (
+                patch("superset.db", MagicMock()),
+                patch("superset.security_manager", mock_sm),
+                patch("superset.daos.database.DatabaseDAO", mock_database_dao),
+                patch("superset.daos.query.SavedQueryDAO", mock_dao),
+                patch(
+                    "superset.mcp_service.utils.url_utils.get_superset_base_url",
+                    return_value="http://localhost:8088",
+                ),
+                patch("flask.g", mock_g),
+                patch.object(mod, "event_logger", mock_event_logger),
+            ):
+                result = await mod.save_sql_query(request, mock_ctx)
+
+                assert result.id == 42
+                mock_sm.can_access.assert_called_once_with(
+                    "all_datasource_access", "all_datasource_access"
+                )
+                assert mock_database_dao.find_by_id.call_args_list == [
+                    call(1),
+                    call(1, skip_base_filter=True),
+                ]
+                mock_dao.create.assert_called_once()
         finally:
             _restore_modules(saved)
 
@@ -419,12 +579,9 @@ class TestSaveSqlQueryToolLogic:
             )
 
             mock_db_session = MagicMock()
-            (
-                mock_db_session.session.query.return_value.filter_by.return_value.first.return_value
-            ) = mock_db_obj
 
-            mock_sm = MagicMock()
-            mock_sm.can_access_database.return_value = True
+            mock_database_dao = MagicMock()
+            mock_database_dao.find_by_id.return_value = mock_db_obj
 
             mock_dao = MagicMock()
             mock_dao.create.return_value = mock_sq
@@ -440,7 +597,7 @@ class TestSaveSqlQueryToolLogic:
 
             with (
                 patch("superset.db", mock_db_session),
-                patch("superset.security_manager", mock_sm),
+                patch("superset.daos.database.DatabaseDAO", mock_database_dao),
                 patch("superset.daos.query.SavedQueryDAO", mock_dao),
                 patch(
                     "superset.mcp_service.utils.url_utils.get_superset_base_url",
@@ -482,12 +639,9 @@ class TestSaveSqlQueryToolLogic:
             mock_db_obj = MagicMock()
             mock_db_obj.id = 1
             mock_db_session = MagicMock()
-            (
-                mock_db_session.session.query.return_value.filter_by.return_value.first.return_value
-            ) = mock_db_obj
 
-            mock_sm = MagicMock()
-            mock_sm.can_access_database.return_value = True
+            mock_database_dao = MagicMock()
+            mock_database_dao.find_by_id.return_value = mock_db_obj
 
             mock_dao = MagicMock()
             mock_dao.create.side_effect = SQLAlchemyError(
@@ -505,7 +659,7 @@ class TestSaveSqlQueryToolLogic:
 
             with (
                 patch("superset.db", mock_db_session),
-                patch("superset.security_manager", mock_sm),
+                patch("superset.daos.database.DatabaseDAO", mock_database_dao),
                 patch("superset.daos.query.SavedQueryDAO", mock_dao),
                 patch("flask.g", mock_g),
                 patch.object(mod, "event_logger", mock_event_logger),
