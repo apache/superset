@@ -16,7 +16,7 @@
 # under the License.
 import logging
 from functools import partial
-from typing import Any, Optional
+from typing import Any
 
 from flask_appbuilder.models.sqla import Model
 from marshmallow import ValidationError
@@ -47,48 +47,49 @@ class UpdateTagCommand(UpdateMixin, BaseCommand):
     def __init__(self, model_id: int, data: dict[str, Any]):
         self._model_id = model_id
         self._properties = data.copy()
-        self._model: Optional[Tag] = None
-        self._can_change_details = False
 
     @transaction(on_error=partial(on_tag_error, reraise=TagUpdateFailedError))
     def run(self) -> Model:
-        self.validate()
-        assert self._model
-        if self._can_change_details:
-            self._model.name = self._properties["name"]
+        tag, can_change_details, objects_to_tag = self._validate()
+        if can_change_details:
+            tag.name = self._properties["name"]
         TagDAO.create_tag_relationship(
-            objects_to_tag=self._properties.get("objects_to_tag", []),
-            tag=self._model,
+            objects_to_tag=objects_to_tag,
+            tag=tag,
         )
         # A description that is left out is not a change (_changes_details),
         # so it is not written either.
-        if self._can_change_details and "description" in self._properties:
-            self._model.description = self._properties["description"]
-        db.session.add(self._model)
+        if can_change_details and "description" in self._properties:
+            tag.description = self._properties["description"]
+        db.session.add(tag)
 
-        return self._model
+        return tag
 
-    def _changes_details(self) -> bool:
+    def _changes_details(self, tag: Tag) -> bool:
         """Whether the request changes the tag's name or description.
 
         A description that is left out, and an empty one sent for a tag that
         has none (the API returns null, the form sends an empty string), are
         not changes.
         """
-        assert self._model
-        if self._properties["name"] != self._model.name:
+        if self._properties["name"] != tag.name:
             return True
         if "description" not in self._properties:
             return False
-        return (self._properties["description"] or "") != (
-            self._model.description or ""
-        )
+        return (self._properties["description"] or "") != (tag.description or "")
 
     def validate(self) -> None:
+        self._validate()
+
+    def _validate(self) -> tuple[Tag, bool, list[Any]]:
+        """Return the tag, permission to edit its details, and objects to tag.
+
+        Skip missing and archived objects and those the user cannot modify.
+        Leave the command state unchanged.
+        """
         exceptions: list[ValidationError] = []
-        # Validate/populate model exists
-        self._model = TagDAO.find_by_id(self._model_id)
-        if not self._model:
+        tag = TagDAO.find_by_id(self._model_id)
+        if not tag:
             raise TagNotFoundError()
 
         # Same rules as DeleteTagsCommand.validate: renaming a tag changes it
@@ -98,26 +99,27 @@ class UpdateTagCommand(UpdateMixin, BaseCommand):
         # or its creator. Anyone else may resubmit them unchanged and edit
         # the tag's associations, which go through the per-object check below
         # (additions) and in TagDAO.create_tag_relationship (removals).
-        if self._model.type is not None and self._model.type != TagType.custom:
+        if tag.type is not None and tag.type != TagType.custom:
             raise TagInvalidError(
                 exceptions=[
                     TagUpdateForbiddenValidationError(
-                        f"Tag {self._model.name} is a system tag and cannot be updated"
+                        f"Tag {tag.name} is a system tag and cannot be updated"
                     )
                 ]
             )
-        self._can_change_details = current_user_can_change_tag_details(self._model)
-        if not self._can_change_details and self._changes_details():
+        can_change_details = current_user_can_change_tag_details(tag)
+        if not can_change_details and self._changes_details(tag):
             raise TagInvalidError(
                 exceptions=[
                     TagUpdateForbiddenValidationError(
-                        f"Access denied to tag {self._model.name}"
+                        f"Access denied to tag {tag.name}"
                     )
                 ]
             )
 
         # Validate object_id
-        if objects_to_tag := self._properties.get("objects_to_tag"):
+        objects_to_tag: list[Any] = self._properties.get("objects_to_tag", [])
+        if objects_to_tag:
             accessible_objects = []
             # Collected into one ValidationError after the loop: the
             # per-field messages are merged with dict.update, so one error per
@@ -142,7 +144,7 @@ class UpdateTagCommand(UpdateMixin, BaseCommand):
                 if model is None or not current_user_can_modify_object(model):
                     continue
                 accessible_objects.append([obj_type, obj_id])
-            self._properties["objects_to_tag"] = accessible_objects
+            objects_to_tag = accessible_objects
             if invalid_types:
                 exceptions.append(
                     ValidationError(invalid_types, field_name="objects_to_tag")
@@ -150,3 +152,5 @@ class UpdateTagCommand(UpdateMixin, BaseCommand):
 
         if exceptions:
             raise TagInvalidError(exceptions=exceptions)
+
+        return tag, can_change_details, objects_to_tag
