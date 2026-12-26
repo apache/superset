@@ -30,6 +30,7 @@ import { cachedSupersetGet } from 'src/utils/cachedSupersetGet';
 import { getChartDataRequest } from 'src/components/Chart/chartAction';
 import downloadAsImage from 'src/utils/downloadAsImage';
 import downloadAsPdf from 'src/utils/downloadAsPdf';
+import { FilterMetadata } from 'src/utils/exportFilterMetadata';
 import * as chartAction from 'src/components/Chart/chartAction';
 import SliceHeaderControls, { SliceHeaderControlsProps } from '.';
 import { chart } from 'src/components/Chart/chartReducer';
@@ -65,10 +66,10 @@ const createProps = (viz_type = VizType.Sunburst) =>
     addWarningToast: jest.fn(),
     exploreChart: jest.fn(),
     exportCSV: jest.fn(),
+    exportPivotCSV: jest.fn(),
     exportFullCSV: jest.fn(),
     exportXLSX: jest.fn(),
     exportFullXLSX: jest.fn(),
-    exportPivotCSV: jest.fn(),
     exportPivotExcel: jest.fn(),
     forceRefresh: jest.fn(),
     handleToggleFullSize: jest.fn(),
@@ -329,21 +330,97 @@ test('Should "export to CSV"', async () => {
   await openMenu();
   expect(props.exportCSV).toHaveBeenCalledTimes(0);
   await userEvent.hover(screen.getByText('Download'));
-  await userEvent.click(await screen.findByText('Export to .CSV'));
+  await userEvent.hover(await screen.findByText('Export to .CSV'));
+  await userEvent.click(await screen.findByText('Without filter metadata'));
   expect(props.exportCSV).toHaveBeenCalledTimes(1);
-  expect(props.exportCSV).toHaveBeenCalledWith(371, undefined);
+  expect(props.exportCSV).toHaveBeenCalledWith(371, FilterMetadata.None);
 });
 
-test('Should pass the custom download filename without spaces', async () => {
+test('Should grey out the separate filters file for a CSV that will stream', async () => {
+  const props = { ...createProps(), csvWillStream: true };
+  renderWrapper(props);
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.hover(await screen.findByText('Export to .CSV'));
+  const separate = await screen.findByText(
+    'Include filters as a separate file',
+  );
+
+  expect(separate.closest('li')).toHaveAttribute('aria-disabled', 'true');
+  await userEvent.click(separate, { pointerEventsCheck: 0 });
+  expect(props.exportCSV).not.toHaveBeenCalled();
+});
+
+test('Should keep the separate filters file for a pivoted CSV of any size', async () => {
+  const props = {
+    ...createProps(VizType.PivotTable),
+    csvWillStream: true,
+    fullCsvWillStream: true,
+  };
+  renderWrapper(props);
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.hover(await screen.findByText('Export to Pivoted .CSV'));
+  const items = await screen.findAllByText(
+    'Include filters as a separate file',
+  );
+
+  expect(items[items.length - 1].closest('li')).not.toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+});
+
+test('Should trigger one CSV export for separate filter metadata', async () => {
   const props = createProps();
   renderWrapper(props);
   await openMenu();
   await userEvent.hover(screen.getByText('Download'));
-  const input = await screen.findByTestId('download-filename-input');
-  await userEvent.type(input, 'my report 2026');
-  expect(input).toHaveValue('myreport2026');
-  await userEvent.click(await screen.findByText('Export to .CSV'));
-  expect(props.exportCSV).toHaveBeenCalledWith(371, 'myreport2026');
+  await userEvent.hover(await screen.findByText('Export to .CSV'));
+  await userEvent.click(
+    await screen.findByText('Include filters as a separate file'),
+  );
+
+  expect(props.exportCSV).toHaveBeenCalledTimes(1);
+  expect(props.exportCSV).toHaveBeenCalledWith(371, FilterMetadata.Separate);
+});
+
+test('Should pass the custom filename with separate CSV filter metadata', async () => {
+  const props = createProps();
+  renderWrapper(props);
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.type(
+    await screen.findByTestId('download-filename-input'),
+    'filtered report',
+  );
+  await userEvent.hover(await screen.findByText('Export to .CSV'));
+  await userEvent.click(
+    await screen.findByText('Include filters as a separate file'),
+  );
+
+  expect(props.exportCSV).toHaveBeenCalledWith(
+    371,
+    FilterMetadata.Separate,
+    'filteredreport',
+  );
+});
+
+test('Should export pivoted CSV with separate filter metadata', async () => {
+  const props = createProps(VizType.PivotTable);
+  renderWrapper(props);
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.hover(await screen.findByText('Export to Pivoted .CSV'));
+  await userEvent.click(
+    await screen.findByText('Include filters as a separate file'),
+  );
+
+  expect(props.exportPivotCSV).toHaveBeenCalledTimes(1);
+  expect(props.exportPivotCSV).toHaveBeenCalledWith(
+    371,
+    FilterMetadata.Separate,
+  );
 });
 
 test('Should "export to Excel"', async () => {
@@ -355,6 +432,18 @@ test('Should "export to Excel"', async () => {
   await userEvent.click(await screen.findByText('Export to Excel'));
   expect(props.exportXLSX).toHaveBeenCalledTimes(1);
   expect(props.exportXLSX).toHaveBeenCalledWith(371, undefined);
+});
+
+test('Should pass a custom download filename without spaces', async () => {
+  const props = createProps();
+  renderWrapper(props);
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  const input = await screen.findByTestId('download-filename-input');
+  await userEvent.type(input, 'my report 2026');
+  expect(input).toHaveValue('myreport2026');
+  await userEvent.click(await screen.findByText('Export to Excel'));
+  expect(props.exportXLSX).toHaveBeenCalledWith(371, 'myreport2026');
 });
 
 test('Export full CSV is under featureflag', async () => {
@@ -378,9 +467,29 @@ test('Should "export full CSV"', async () => {
   await openMenu();
   expect(props.exportFullCSV).toHaveBeenCalledTimes(0);
   await userEvent.hover(screen.getByText('Download'));
-  await userEvent.click(await screen.findByText('Export to full .CSV'));
+  await userEvent.hover(await screen.findByText('Export to full .CSV'));
+  await userEvent.click(await screen.findByText('Without filter metadata'));
   expect(props.exportFullCSV).toHaveBeenCalledTimes(1);
-  expect(props.exportFullCSV).toHaveBeenCalledWith(371, undefined);
+  expect(props.exportFullCSV).toHaveBeenCalledWith(371, FilterMetadata.None);
+});
+
+test('Should export full CSV with filter metadata mode', async () => {
+  (global as any).featureFlags = {
+    [FeatureFlag.AllowFullCsvExport]: true,
+  };
+  const props = createProps(VizType.Table);
+  renderWrapper(props);
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.hover(await screen.findByText('Export to full .CSV'));
+  await userEvent.click(
+    await screen.findByText('Include filters as a separate file'),
+  );
+
+  expect(props.exportFullCSV).toHaveBeenCalledWith(
+    371,
+    FilterMetadata.Separate,
+  );
 });
 
 test('Should "export full CSV" for ag-grid table', async () => {
@@ -392,15 +501,13 @@ test('Should "export full CSV" for ag-grid table', async () => {
   await openMenu();
   expect(props.exportFullCSV).toHaveBeenCalledTimes(0);
   await userEvent.hover(screen.getByText('Download'));
-  await userEvent.click(await screen.findByText('Export to full .CSV'));
+  await userEvent.hover(await screen.findByText('Export to full .CSV'));
+  await userEvent.click(await screen.findByText('Without filter metadata'));
   expect(props.exportFullCSV).toHaveBeenCalledTimes(1);
-  expect(props.exportFullCSV).toHaveBeenCalledWith(371, undefined);
+  expect(props.exportFullCSV).toHaveBeenCalledWith(371, FilterMetadata.None);
 });
 
-test.each([
-  ['Export to full .CSV', 'exportFullCSV'],
-  ['Export to full Excel', 'exportFullXLSX'],
-] as const)('Tree mode offers %s with children', async (label, exportHook) => {
+const renderTreeModeMenu = async () => {
   window.featureFlags = {
     ...window.featureFlags,
     [FeatureFlag.AllowFullCsvExport]: true,
@@ -414,8 +521,20 @@ test.each([
   renderWrapper(props);
   await openMenu();
   await userEvent.hover(screen.getByText('Download'));
-  await userEvent.click(await screen.findByText(label));
-  expect(props[exportHook]).toHaveBeenCalledWith(371, undefined);
+  return props;
+};
+
+test('Tree mode offers Export to full .CSV with children', async () => {
+  const props = await renderTreeModeMenu();
+  await userEvent.hover(await screen.findByText('Export to full .CSV'));
+  await userEvent.click(await screen.findByText('Without filter metadata'));
+  expect(props.exportFullCSV).toHaveBeenCalledWith(371, FilterMetadata.None);
+});
+
+test('Tree mode offers Export to full Excel with children', async () => {
+  const props = await renderTreeModeMenu();
+  await userEvent.click(await screen.findByText('Export to full Excel'));
+  expect(props.exportFullXLSX).toHaveBeenCalledWith(371, undefined);
 });
 
 test('Should not show export full CSV if report is not table', async () => {
@@ -503,8 +622,13 @@ test('Should pass the custom download filename to the pivoted CSV export', async
     await screen.findByTestId('download-filename-input'),
     'pivot report',
   );
-  await userEvent.click(await screen.findByText('Export to Pivoted .CSV'));
-  expect(props.exportPivotCSV).toHaveBeenCalledWith(371, 'pivotreport');
+  await userEvent.hover(await screen.findByText('Export to Pivoted .CSV'));
+  await userEvent.click(await screen.findByText('Without filter metadata'));
+  expect(props.exportPivotCSV).toHaveBeenCalledWith(
+    371,
+    FilterMetadata.None,
+    'pivotreport',
+  );
 });
 
 test('Should "Show chart description"', async () => {
@@ -1471,8 +1595,9 @@ test('Download menu icons do not add to the menu item names', async () => {
   renderWrapper(createProps());
   await openMenu();
   await userEvent.hover(screen.getByText('Download'));
+  // A plain item: a submenu title's name also carries its expand arrow.
   expect(
-    await screen.findByRole('menuitem', { name: 'Export to .CSV' }),
+    await screen.findByRole('menuitem', { name: 'Export to Excel' }),
   ).toBeInTheDocument();
 });
 

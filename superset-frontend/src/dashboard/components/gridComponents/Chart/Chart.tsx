@@ -60,6 +60,7 @@ import {
 import { DEFAULT_CSV_STREAMING_ROW_THRESHOLD } from 'src/constants';
 import { enforceSharedLabelsColorsArray } from 'src/utils/colorScheme';
 import exportPivotExcel from 'src/utils/downloadAsPivotExcel';
+import { FilterMetadata } from 'src/utils/exportFilterMetadata';
 import type { RootState, Datasource, Slice } from 'src/dashboard/types';
 import { withChartDisplayLabels } from 'src/dashboard/util/withChartDisplayLabels';
 import { selectHasCrossFilterTargets } from 'src/dashboard/util/crossFilters';
@@ -118,6 +119,14 @@ interface ChartProps {
 const RESIZE_TIMEOUT = 500;
 const DEFAULT_HEADER_HEIGHT = 22;
 const QUERIED_LABEL_HEIGHT = 24;
+
+const getCsvExportOptions = (
+  filterMetadata?: FilterMetadata,
+  customFilename?: string,
+): { filterMetadata: FilterMetadata; filename?: string } => ({
+  filterMetadata: filterMetadata ?? FilterMetadata.None,
+  filename: customFilename,
+});
 
 const ChartWrapper = styled.div`
   overflow: hidden;
@@ -615,11 +624,48 @@ const Chart = (props: ChartProps) => {
     ownState,
   });
 
+  // The number of rows an export of this chart holds, which decides whether a
+  // CSV export is streamed.
+  const getExportRowCount = useCallback(
+    (exportFormData: JsonObject): number | undefined => {
+      const vizType = (formData as JsonObject)?.viz_type;
+      const isTableViz =
+        vizType === VizType.Table || vizType === VizType.TableAgGrid;
+
+      if (
+        isTableViz &&
+        queriesResponse &&
+        queriesResponse.length > 1 &&
+        (queriesResponse[1] as JsonObject)?.data?.[0]?.rowcount
+      ) {
+        return ((queriesResponse[1] as JsonObject).data as JsonObject[])[0]
+          .rowcount as number;
+      }
+      if ((queriesResponse?.[0] as JsonObject)?.sql_rowcount != null) {
+        return (queriesResponse![0] as JsonObject).sql_rowcount as number;
+      }
+      if ((queriesResponse?.[0] as JsonObject)?.rowcount != null) {
+        return (queriesResponse![0] as JsonObject).rowcount as number;
+      }
+      return exportFormData?.row_limit as number | undefined;
+    },
+    [formData, queriesResponse],
+  );
+
+  // Semantic view exports never stream.
+  const isSemanticView =
+    datasource?.type === DatasourceType.SemanticView ||
+    (typeof (formData as JsonObject)?.datasource === 'string' &&
+      ((formData as JsonObject).datasource as string).endsWith(
+        `__${DatasourceType.SemanticView}`,
+      ));
+
   const exportTable = useCallback(
     async (
       format: string,
       isFullCSV: boolean,
       isPivot: boolean,
+      filterMetadata: FilterMetadata = FilterMetadata.None,
       customFilename?: string,
     ) => {
       const logAction =
@@ -636,43 +682,15 @@ const Chart = (props: ChartProps) => {
         : formData;
       const resultType = isPivot ? 'post_processed' : 'full';
 
-      let actualRowCount: number | undefined;
-      const vizType = (formData as JsonObject)?.viz_type;
-      const isTableViz =
-        vizType === VizType.Table || vizType === VizType.TableAgGrid;
+      const actualRowCount = getExportRowCount(exportFormData as JsonObject);
 
-      if (
-        isTableViz &&
-        queriesResponse &&
-        queriesResponse.length > 1 &&
-        (queriesResponse[1] as JsonObject)?.data?.[0]?.rowcount
-      ) {
-        actualRowCount = (
-          (queriesResponse[1] as JsonObject).data as JsonObject[]
-        )[0].rowcount as number;
-      } else if ((queriesResponse?.[0] as JsonObject)?.sql_rowcount != null) {
-        actualRowCount = (queriesResponse![0] as JsonObject)
-          .sql_rowcount as number;
-      } else if ((queriesResponse?.[0] as JsonObject)?.rowcount != null) {
-        actualRowCount = (queriesResponse![0] as JsonObject).rowcount as number;
-      } else {
-        actualRowCount = (exportFormData as JsonObject)?.row_limit as
-          | number
-          | undefined;
-      }
-
-      const isSemanticView =
-        datasource?.type === DatasourceType.SemanticView ||
-        (typeof (formData as JsonObject)?.datasource === 'string' &&
-          ((formData as JsonObject).datasource as string).endsWith(
-            `__${DatasourceType.SemanticView}`,
-          ));
-
-      // Handle streaming CSV exports based on row threshold
+      // Handle streaming CSV exports based on row threshold. A separate
+      // filters file comes back in a ZIP, which cannot be streamed.
       const shouldUseStreaming =
         !isSemanticView &&
         format === 'csv' &&
         !isPivot &&
+        filterMetadata !== FilterMetadata.Separate &&
         actualRowCount !== undefined &&
         actualRowCount >= streamingThreshold;
       let filename = customFilename ? `${customFilename}.${format}` : undefined;
@@ -713,6 +731,7 @@ const Chart = (props: ChartProps) => {
           resultType,
           resultFormat: format,
           ownState: exportOwnState,
+          filterMetadata,
           filename,
           onStartStreamingExport: shouldUseStreaming
             ? (exportParams: JsonObject) => {
@@ -753,7 +772,7 @@ const Chart = (props: ChartProps) => {
       sliceSliceId,
       sliceVizType,
       isCached,
-      datasource?.type,
+      isSemanticView,
       formData,
       maxRows,
       dataMaskOwnState,
@@ -761,44 +780,94 @@ const Chart = (props: ChartProps) => {
       props.id,
       boundActionCreators.logEvent,
       boundActionCreators.addDangerToast,
-      queriesResponse,
+      getExportRowCount,
       startExport,
       resetExport,
       streamingThreshold,
     ],
   );
 
+  // Whether each CSV export streams, so its menu can grey out the separate
+  // filters file. A pivoted CSV never streams.
+  const csvWillStream = useMemo(() => {
+    const rowCount = getExportRowCount(formData as JsonObject);
+    return (
+      !isSemanticView &&
+      rowCount !== undefined &&
+      rowCount >= streamingThreshold
+    );
+  }, [isSemanticView, getExportRowCount, formData, streamingThreshold]);
+
+  const fullCsvWillStream = useMemo(() => {
+    const rowCount = getExportRowCount({ ...formData, row_limit: maxRows });
+    return (
+      !isSemanticView &&
+      rowCount !== undefined &&
+      rowCount >= streamingThreshold
+    );
+  }, [
+    isSemanticView,
+    getExportRowCount,
+    formData,
+    maxRows,
+    streamingThreshold,
+  ]);
+
   const exportCSV = useCallback(
-    (_sliceId?: number, filename?: string) => {
-      exportTable('csv', false, false, filename);
+    (
+      _sliceId?: number,
+      filterMetadataOption?: FilterMetadata,
+      customFilename?: string,
+    ) => {
+      const { filterMetadata, filename } = getCsvExportOptions(
+        filterMetadataOption,
+        customFilename,
+      );
+      exportTable('csv', false, false, filterMetadata, filename);
     },
     [exportTable],
   );
 
   const exportFullCSV = useCallback(
-    (_sliceId?: number, filename?: string) => {
-      exportTable('csv', true, false, filename);
+    (
+      _sliceId?: number,
+      filterMetadataOption?: FilterMetadata,
+      customFilename?: string,
+    ) => {
+      const { filterMetadata, filename } = getCsvExportOptions(
+        filterMetadataOption,
+        customFilename,
+      );
+      exportTable('csv', true, false, filterMetadata, filename);
     },
     [exportTable],
   );
 
   const exportPivotCSV = useCallback(
-    (_sliceId?: number, filename?: string) => {
-      exportTable('csv', false, true, filename);
+    (
+      _sliceId?: number,
+      filterMetadataOption?: FilterMetadata,
+      customFilename?: string,
+    ) => {
+      const { filterMetadata, filename } = getCsvExportOptions(
+        filterMetadataOption,
+        customFilename,
+      );
+      exportTable('csv', false, true, filterMetadata, filename);
     },
     [exportTable],
   );
 
   const exportXLSX = useCallback(
     (_sliceId?: number, filename?: string) => {
-      exportTable('xlsx', false, false, filename);
+      exportTable('xlsx', false, false, FilterMetadata.None, filename);
     },
     [exportTable],
   );
 
   const exportFullXLSX = useCallback(
     (_sliceId?: number, filename?: string) => {
-      exportTable('xlsx', true, false, filename);
+      exportTable('xlsx', true, false, FilterMetadata.None, filename);
     },
     [exportTable],
   );
@@ -884,6 +953,8 @@ const Chart = (props: ChartProps) => {
         exportPivotCSV={exportPivotCSV}
         exportXLSX={exportXLSX}
         exportFullCSV={exportFullCSV}
+        csvWillStream={csvWillStream}
+        fullCsvWillStream={fullCsvWillStream}
         exportFullXLSX={exportFullXLSX}
         updateSliceName={(name: string) =>
           props.updateSliceName(props.id, name)

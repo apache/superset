@@ -78,6 +78,10 @@ import { useCrossFiltersScopingModal } from '../nativeFilters/FilterBar/CrossFil
 import { ViewResultsModalTrigger } from './ViewResultsModalTrigger';
 import { Global } from '@emotion/react';
 import { fullscreenStyles } from './Styles';
+import {
+  FilterMetadata,
+  getCsvFilterMetadataItems,
+} from 'src/utils/exportFilterMetadata';
 
 const RefreshTooltip = styled.div`
   ${({ theme }) => css`
@@ -186,9 +190,25 @@ export interface SliceHeaderControlsProps {
   logExploreChart?: (sliceId: number) => void;
   logEvent?: (eventName: string, eventData?: object) => void;
   toggleExpandSlice?: (sliceId: number) => void;
-  exportCSV?: (sliceId: number, filename?: string) => void;
-  exportPivotCSV?: (sliceId: number, filename?: string) => void;
-  exportFullCSV?: (sliceId: number, filename?: string) => void;
+  exportCSV?: (
+    sliceId: number,
+    filterMetadata?: FilterMetadata,
+    filename?: string,
+  ) => void;
+  exportPivotCSV?: (
+    sliceId: number,
+    filterMetadata?: FilterMetadata,
+    filename?: string,
+  ) => void;
+  exportFullCSV?: (
+    sliceId: number,
+    filterMetadata?: FilterMetadata,
+    filename?: string,
+  ) => void;
+  /** The CSV export will stream, so it cannot include a separate filters file. */
+  csvWillStream?: boolean;
+  /** The full CSV export will stream, so it cannot include a filters file. */
+  fullCsvWillStream?: boolean;
   exportXLSX?: (sliceId: number, filename?: string) => void;
   exportFullXLSX?: (sliceId: number, filename?: string) => void;
   handleToggleFullSize: () => void;
@@ -345,14 +365,32 @@ const SliceHeaderControls = (
           history.push(props.exploreUrl);
         }
         break;
-      case MenuKeys.ExportCsv:
-        // eslint-disable-next-line no-unused-expressions
-        props.exportCSV?.(props.slice.slice_id, getDownloadFilename());
+      case MenuKeys.ExportCsv: {
+        const filename = getDownloadFilename();
+        if (filename) {
+          props.exportCSV?.(
+            props.slice.slice_id,
+            FilterMetadata.None,
+            filename,
+          );
+        } else {
+          props.exportCSV?.(props.slice.slice_id, FilterMetadata.None);
+        }
         break;
-      case MenuKeys.ExportPivotCsv:
-        // eslint-disable-next-line no-unused-expressions
-        props.exportPivotCSV?.(props.slice.slice_id, getDownloadFilename());
+      }
+      case MenuKeys.ExportPivotCsv: {
+        const filename = getDownloadFilename();
+        if (filename) {
+          props.exportPivotCSV?.(
+            props.slice.slice_id,
+            FilterMetadata.None,
+            filename,
+          );
+        } else {
+          props.exportPivotCSV?.(props.slice.slice_id, FilterMetadata.None);
+        }
         break;
+      }
       case MenuKeys.Fullscreen: {
         if (props.isFullSize) {
           if (document.fullscreenElement) {
@@ -366,10 +404,19 @@ const SliceHeaderControls = (
         }
         break;
       }
-      case MenuKeys.ExportFullCsv:
-        // eslint-disable-next-line no-unused-expressions
-        props.exportFullCSV?.(props.slice.slice_id, getDownloadFilename());
+      case MenuKeys.ExportFullCsv: {
+        const filename = getDownloadFilename();
+        if (filename) {
+          props.exportFullCSV?.(
+            props.slice.slice_id,
+            FilterMetadata.None,
+            filename,
+          );
+        } else {
+          props.exportFullCSV?.(props.slice.slice_id, FilterMetadata.None);
+        }
         break;
+      }
       case MenuKeys.ExportFullXlsx:
         // eslint-disable-next-line no-unused-expressions
         props.exportFullXLSX?.(props.slice.slice_id, getDownloadFilename());
@@ -800,6 +847,18 @@ const SliceHeaderControls = (
                 icon: (
                   <Icons.FileOutlined css={dropdownIconsStyles} aria-hidden />
                 ),
+                children: getCsvFilterMetadataItems({
+                  keyPrefix: MenuKeys.ExportCsv,
+                  separateDisabled: props.csvWillStream,
+                  onSelect: option => {
+                    const filename = getDownloadFilename();
+                    if (filename) {
+                      props.exportCSV?.(props.slice.slice_id, option, filename);
+                    } else {
+                      props.exportCSV?.(props.slice.slice_id, option);
+                    }
+                  },
+                }),
               },
             ]),
         ...(isPivotTable
@@ -810,6 +869,23 @@ const SliceHeaderControls = (
                 icon: (
                   <Icons.FileOutlined css={dropdownIconsStyles} aria-hidden />
                 ),
+                // A pivoted CSV never streams, so the separate file stays
+                // available.
+                children: getCsvFilterMetadataItems({
+                  keyPrefix: MenuKeys.ExportPivotCsv,
+                  onSelect: option => {
+                    const filename = getDownloadFilename();
+                    if (filename) {
+                      props.exportPivotCSV?.(
+                        props.slice.slice_id,
+                        option,
+                        filename,
+                      );
+                    } else {
+                      props.exportPivotCSV?.(props.slice.slice_id, option);
+                    }
+                  },
+                }),
               },
               {
                 key: MenuKeys.ExportPivotXlsx,
@@ -841,6 +917,22 @@ const SliceHeaderControls = (
                 icon: (
                   <Icons.FileOutlined css={dropdownIconsStyles} aria-hidden />
                 ),
+                children: getCsvFilterMetadataItems({
+                  keyPrefix: MenuKeys.ExportFullCsv,
+                  separateDisabled: props.fullCsvWillStream,
+                  onSelect: option => {
+                    const filename = getDownloadFilename();
+                    if (filename) {
+                      props.exportFullCSV?.(
+                        props.slice.slice_id,
+                        option,
+                        filename,
+                      );
+                    } else {
+                      props.exportFullCSV?.(props.slice.slice_id, option);
+                    }
+                  },
+                }),
               },
               {
                 key: MenuKeys.ExportFullXlsx,

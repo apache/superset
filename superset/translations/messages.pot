@@ -456,6 +456,10 @@ msgid "%(rule)s unit"
 msgstr ""
 
 #, python-format
+msgid "%(since)s to %(until)s"
+msgstr ""
+
+#, python-format
 msgid "%(start)s to %(end)s"
 msgstr ""
 
@@ -489,6 +493,10 @@ msgid ""
 "%(validator)s was unable to check your query.\n"
 "Please recheck your query.\n"
 "Exception: %(ex)s"
+msgstr ""
+
+#, python-format
+msgid "%(values)s and %(count)s more"
 msgstr ""
 
 #, python-format
@@ -3989,6 +3997,9 @@ msgstr ""
 msgid "Chart editors"
 msgstr ""
 
+msgid "Chart filter"
+msgstr ""
+
 msgid "Chart has no query context saved. Please save the chart again."
 msgstr ""
 
@@ -5644,6 +5655,9 @@ msgid "Dashboard exported as example successfully"
 msgstr ""
 
 msgid "Dashboard exported successfully"
+msgstr ""
+
+msgid "Dashboard filter"
 msgstr ""
 
 msgid "Dashboard has no charts to export."
@@ -7922,6 +7936,12 @@ msgstr ""
 msgid "Export to pivoted .CSV"
 msgstr ""
 
+msgid "Exported at"
+msgstr ""
+
+msgid "Exported from"
+msgstr ""
+
 msgid "Exporting images to Excel requires background exports. Ask an administrator to enable them, or export the dashboard's data instead."
 msgstr ""
 
@@ -9227,6 +9247,9 @@ msgstr ""
 
 #, python-format
 msgid "Include description to be sent with %s"
+msgstr ""
+
+msgid "Include filters as a separate file"
 msgstr ""
 
 msgid "Include matching BEGIN and END private key lines."
@@ -11367,6 +11390,9 @@ msgid "No filters are currently added to this dashboard."
 msgstr ""
 
 msgid "No filters or customizations created yet"
+msgstr ""
+
+msgid "No filters were applied"
 msgstr ""
 
 msgid "No form settings were maintained"
@@ -18242,6 +18268,9 @@ msgstr ""
 msgid "This engine compares less of a %(operator)s value on %(column)s than the filter carries, so there is no mirror a predicate on the partition column could stand in for. Map a column the engine compares in full to mirror this operator."
 msgstr ""
 
+msgid "This export is too large to include a separate filters file."
+msgstr ""
+
 #, python-format
 msgid "This export was requested on %(when)s UTC."
 msgstr ""
@@ -20477,6 +20506,9 @@ msgstr ""
 msgid "With server pagination, percentages are calculated over all rows within the row limit, not just the current page. Some data sources and databases can't compute this, and the chart will then show an error."
 msgstr ""
 
+msgid "Without filter metadata"
+msgstr ""
+
 msgid "Word Cloud"
 msgstr ""
 
@@ -21253,6 +21285,10 @@ msgstr ""
 msgid "banana"
 msgstr ""
 
+#, python-format
+msgid "before %(until)s"
+msgstr ""
+
 msgid "begins with"
 msgstr ""
 
@@ -21347,6 +21383,12 @@ msgid "column"
 msgstr ""
 
 msgid "containing"
+msgstr ""
+
+msgid "contains all of"
+msgstr ""
+
+msgid "contains any of"
 msgstr ""
 
 msgid "content type"
@@ -21507,6 +21549,9 @@ msgstr ""
 msgid "documentation"
 msgstr ""
 
+msgid "does not equal"
+msgstr ""
+
 #. do-not-translate
 msgid "dttm"
 msgstr ""
@@ -21611,6 +21656,9 @@ msgstr ""
 msgid "entries"
 msgstr ""
 
+msgid "equals"
+msgstr ""
+
 #. do-not-translate
 msgid "error_message"
 msgstr ""
@@ -21669,6 +21717,10 @@ msgstr ""
 msgid "formatted"
 msgstr ""
 
+#, python-format
+msgid "from %(since)s"
+msgstr ""
+
 msgid "from now"
 msgstr ""
 
@@ -21688,6 +21740,21 @@ msgid "greeting"
 msgstr ""
 
 msgid "groupby must contain at least one column"
+msgstr ""
+
+msgid "has a length equal to"
+msgstr ""
+
+msgid "has a length greater than"
+msgstr ""
+
+msgid "has a length greater than or equal to"
+msgstr ""
+
+msgid "has a length less than"
+msgstr ""
+
+msgid "has a length less than or equal to"
 msgstr ""
 
 msgid "header"
@@ -21723,6 +21790,9 @@ msgstr ""
 msgid "is"
 msgstr ""
 
+msgid "is empty"
+msgstr ""
+
 msgid "is expected to be a Mapbox/OSM URL (eg. mapbox://styles/...) or a tile server URL (eg. tile://http...)"
 msgstr ""
 
@@ -21733,6 +21803,24 @@ msgid "is expected to be an integer"
 msgstr ""
 
 msgid "is false"
+msgstr ""
+
+msgid "is greater than"
+msgstr ""
+
+msgid "is greater than or equal to"
+msgstr ""
+
+msgid "is less than"
+msgstr ""
+
+msgid "is less than or equal to"
+msgstr ""
+
+msgid "is like"
+msgstr ""
+
+msgid "is like (case insensitive)"
 msgstr ""
 
 #, python-format
@@ -21746,13 +21834,31 @@ msgstr ""
 msgid "is not"
 msgstr ""
 
+msgid "is not empty"
+msgstr ""
+
+msgid "is not like"
+msgstr ""
+
+msgid "is not like (case insensitive)"
+msgstr ""
+
 msgid "is not null"
+msgstr ""
+
+msgid "is not one of"
 msgstr ""
 
 msgid "is null"
 msgstr ""
 
+msgid "is one of"
+msgstr ""
+
 msgid "is true"
+msgstr ""
+
+msgid "is within"
 msgstr ""
 
 #, python-format
