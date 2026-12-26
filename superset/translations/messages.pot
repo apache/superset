@@ -18054,6 +18054,9 @@ msgstr ""
 msgid "This chart can't be shown here because its database connection isn't set up for embedded dashboards. Please contact the dashboard's owner."
 msgstr ""
 
+msgid "This chart can't render because the Content Security Policy blocks the code Handlebars generates from templates. Ask your administrator about allowing 'unsafe-eval' in script-src."
+msgstr ""
+
 msgid "This chart couldn't be drawn."
 msgstr ""
 

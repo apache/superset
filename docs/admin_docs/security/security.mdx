@@ -1149,6 +1149,17 @@ this warning using the `CONTENT_SECURITY_POLICY_WARNING` key in `config.py`.
 
   See [Map tiles](/admin-docs/configuration/map-tiles#vector-tiles) for the full setup.
 
+- Handlebars charts turn each template into a JavaScript function in the browser, which needs
+  `'unsafe-eval'` in `script-src`. The default `TALISMAN_CONFIG` leaves it out, so on a default
+  install these charts show an error saying the Content Security Policy blocked rendering, in
+  place of their content. A CSP applies to every page it is sent with, so adding the keyword
+  allows `eval()` and similar calls across all of Superset, not only in Handlebars charts.
+  Add it only if you accept that for the whole site:
+
+  ```
+  script-src 'self' 'strict-dynamic' 'unsafe-eval'
+  ```
+
 - Other CSP directives default to `'self'` to limit content to the same origin as the Superset server.
 
 In order to adjust provided CSP configuration to your needs, follow the instructions and examples provided in
