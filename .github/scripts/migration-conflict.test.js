@@ -36,9 +36,17 @@ const VERSIONS = 'superset/migrations/versions';
 const LEGACY_BODY =
   '### ⚠️ Possible DB migration conflict\n\n@someone the base branch `master` picked up a new database migration';
 
+// `downRevision` is null, one revision, or an array for a merge revision.
+const downValue = downRevision => {
+  if (downRevision === null) return 'None';
+  if (Array.isArray(downRevision)) {
+    return `(${downRevision.map(r => `"${r}"`).join(', ')})`;
+  }
+  return `"${downRevision}"`;
+};
 const script = (revision, downRevision) =>
   `"""a migration\n\nRevision ID: ${revision}\n"""\n\n` +
-  `revision = "${revision}"\ndown_revision = ${downRevision === null ? 'None' : `"${downRevision}"`}\n`;
+  `revision = "${revision}"\ndown_revision = ${downValue(downRevision)}\n`;
 
 // A branch whose chain is aaa <- bbb <- ccc, so ccc is the head.
 function branchTree(extra = {}) {
@@ -59,9 +67,26 @@ function branchTree(extra = {}) {
 }
 
 // `pulls` maps a PR number to { files: [{ filename, status, content }],
-// comments: [...] }; `failContent` lists PR numbers whose reads throw.
-function fakeGithub(pulls, { failContent = [] } = {}) {
-  const calls = { created: [], updated: [], deleted: [], contentReads: 0 };
+// comments: [...] }; `failContent` lists PR numbers whose reads throw, and
+// `failSearch` makes the search for warned PRs throw. The search returns the
+// PRs with a comment containing the query's quoted phrase, as GitHub's does.
+function fakeGithub(pulls, { failContent = [], failSearch = false } = {}) {
+  const calls = {
+    created: [],
+    updated: [],
+    deleted: [],
+    contentReads: 0,
+    commentLists: [],
+    searches: [],
+  };
+  const search = ({ q }) => {
+    calls.searches.push(q);
+    if (failSearch) throw Object.assign(new Error('rate limited'), { status: 403 });
+    const phrase = /"([^"]+)"/.exec(q)[1];
+    return Object.keys(pulls)
+      .filter(n => (pulls[n].comments || []).some(c => c.body.includes(phrase)))
+      .map(n => ({ number: Number(n) }));
+  };
   let nextId = 1000;
   const list = fn => fn;
   const rest = {
@@ -81,7 +106,10 @@ function fakeGithub(pulls, { failContent = [] } = {}) {
       ),
     },
     issues: {
-      listComments: list(({ issue_number }) => pulls[issue_number].comments || []),
+      listComments: list(({ issue_number }) => {
+        calls.commentLists.push(issue_number);
+        return pulls[issue_number].comments || [];
+      }),
       createComment: async ({ issue_number, body }) => {
         calls.created.push({ issue_number, body });
         return { data: { id: nextId++ } };
@@ -112,7 +140,11 @@ function fakeGithub(pulls, { failContent = [] } = {}) {
   };
   return {
     calls,
-    github: { rest, paginate: async (fn, args) => fn(args) },
+    github: {
+      rest,
+      paginate: async (fn, args) =>
+        fn === 'GET /search/issues' ? search(args) : fn(args),
+    },
   };
 }
 
@@ -270,6 +302,127 @@ test('two chained migrations in one PR conflict only through the first', async (
   assert.deepEqual(calls.created, []);
 });
 
+test('a merge revision that joins the PR\'s migration with the branch head is not a conflict', async () => {
+  // ddd branches off bbb next to ccc, and mmm merges ccc and ddd, so the
+  // tree has the single head mmm.
+  const { calls, results } = await run({
+    100: { files: [added('ddd', 'bbb'), added('mmm', ['ccc', 'ddd'])] },
+  });
+  assert.deepEqual(calls.created, []);
+  assert.deepEqual(results, { 100: 'clear' });
+});
+
+test('a merge revision that leaves out the conflicting revision still conflicts', async () => {
+  // mmm merges ddd with aaa, an ancestor of both, so ccc and mmm are heads.
+  const { calls } = await run({
+    100: { files: [added('ddd', 'bbb'), added('mmm', ['aaa', 'ddd'])] },
+  });
+  assert.equal(calls.created.length, 1);
+  assert.match(calls.created[0].body, /`ddd` has `down_revision` `bbb`.*`ccc`/);
+  assert.doesNotMatch(calls.created[0].body, /`mmm` has/);
+});
+
+test('a merge revision that joins an older revision than the branch head still conflicts', async () => {
+  // The branch moved on to eee after the PR merged ccc and ddd.
+  const { calls } = await run(
+    { 100: { files: [added('ddd', 'bbb'), added('mmm', ['ccc', 'ddd'])] } },
+    {},
+    { '2026-01-04_00-00_eee_fourth.py': script('eee', 'ccc') },
+  );
+  assert.equal(calls.created.length, 1);
+  assert.match(calls.created[0].body, /`mmm` has `down_revision` `ccc`.*`eee`/);
+  // ddd and ccc do meet again, in mmm.
+  assert.doesNotMatch(calls.created[0].body, /`ddd` has/);
+});
+
+test('another new migration on the branch head does not hide a conflict', async () => {
+  // zzz builds on ccc, but ddd never meets it: ddd and zzz are both heads.
+  const { calls } = await run({
+    100: { files: [added('ddd', 'bbb'), added('zzz', 'ccc')] },
+  });
+  assert.equal(calls.created.length, 1);
+  assert.match(calls.created[0].body, /`ddd` has `down_revision` `bbb`.*`ccc`/);
+});
+
+test('a branch that already has two heads does not warn PRs that build on either', async () => {
+  const { calls, results } = await run(
+    {
+      100: { files: [added('ddd', 'ccc')] },
+      200: { files: [added('yyy', 'xxx')] },
+      300: { files: [added('jjj', ['ccc', 'xxx'])] },
+    },
+    {},
+    { '2026-01-04_00-00_xxx_fork.py': script('xxx', 'bbb') },
+  );
+  assert.deepEqual(calls.created, []);
+  assert.deepEqual(results, { 100: 'clear', 200: 'clear', 300: 'clear' });
+});
+
+test('a warned PR that drops its migrations has its comment marked resolved', async () => {
+  const first = await run({ 100: { files: [added('ddd', 'bbb')] } });
+  const comment = botComment(5, first.calls.created[0].body);
+  const { calls, results } = await run({
+    100: { files: [], comments: [comment] },
+  });
+  assert.deepEqual(calls.created, []);
+  assert.deepEqual(calls.deleted, []);
+  assert.equal(calls.updated.length, 1);
+  assert.equal(calls.updated[0].comment_id, 5);
+  assert.match(calls.updated[0].body, /conflict resolved/);
+  assert.match(calls.updated[0].body, /no longer adds a migration/);
+  assert.deepEqual(results, { 100: 'clear' });
+
+  // The resolved comment is not found, or touched, by the next run.
+  const again = await run({
+    100: { files: [], comments: [botComment(5, calls.updated[0].body)] },
+  });
+  assert.deepEqual(again.calls.commentLists, []);
+  assert.deepEqual(again.calls.updated, []);
+});
+
+test('a PR without new migrations that was never warned is left alone', async () => {
+  const { calls, results } = await run({
+    // Never commented on: its comments are not even listed.
+    100: { files: [], comments: [{ id: 1, body: 'LGTM', user: { login: 'someone' } }] },
+    // Warned by the earlier workflow only: nothing to mark resolved, and the
+    // unmarked comment is not adopted.
+    200: {
+      files: [
+        { filename: `${VERSIONS}/2026-01-02_00-00_bbb_second.py`, status: 'modified' },
+      ],
+      comments: [botComment(3, LEGACY_BODY)],
+    },
+    // A person quoting the warning is not the bot's marked comment.
+    300: {
+      files: [],
+      comments: [
+        { id: 4, body: `> ${MARKER}\n> ${LEGACY_BODY}`, user: { login: 'someone' } },
+      ],
+    },
+  });
+  assert.equal(calls.searches.length, 1);
+  assert.match(calls.searches[0], /repo:apache\/superset is:pr is:open base:master in:comments/);
+  assert.deepEqual(calls.commentLists, [200, 300]);
+  assert.deepEqual(calls.created, []);
+  assert.deepEqual(calls.updated, []);
+  assert.deepEqual(calls.deleted, []);
+  assert.deepEqual(results, { 200: 'clear', 300: 'clear' });
+});
+
+test('a failed search for warned PRs does not stop the conflict check', async () => {
+  const first = await run({ 100: { files: [added('ddd', 'bbb')] } });
+  const { calls, results } = await run(
+    {
+      100: { files: [], comments: [botComment(5, first.calls.created[0].body)] },
+      200: { files: [added('eee', 'bbb')] },
+    },
+    { failSearch: true },
+  );
+  assert.deepEqual(calls.updated, []);
+  assert.deepEqual(calls.created.map(c => c.issue_number), [200]);
+  assert.deepEqual(results, { 200: 'notified' });
+});
+
 test('a migration the branch already has is not its own conflict', async () => {
   // E.g. a release-branch PR carrying a migration that also reached the
   // branch another way.
@@ -281,6 +434,21 @@ test('a migration the branch already has is not its own conflict', async () => {
     },
   });
   assert.deepEqual(calls.created, []);
+});
+
+test('a stale copy of a migration the branch has is checked with the PR\'s parent', async () => {
+  // The branch has ddd on ccc, and eee on ddd. The PR still adds ddd on bbb:
+  // merged as-is, ccc would be left as a second head next to eee.
+  const { calls } = await run(
+    { 100: { files: [added('ddd', 'bbb')] } },
+    {},
+    {
+      '2026-01-04_00-00_ddd_fourth.py': script('ddd', 'ccc'),
+      '2026-01-05_00-00_eee_fifth.py': script('eee', 'ddd'),
+    },
+  );
+  assert.equal(calls.created.length, 1);
+  assert.match(calls.created[0].body, /`ddd` has `down_revision` `bbb`.*`ccc`/);
 });
 
 test('only new files under migrations/versions are read', async () => {

@@ -20,7 +20,8 @@
 // Used by check-db-migration-conflict.yml after a push to master or a
 // release branch adds a migration. Warns each open PR against that branch
 // whose own new migration branches off a revision that already has a child
-// on the branch, which would give Alembic two heads once the PR merges.
+// on the branch, which would give Alembic two heads once the PR merges,
+// unless the PR also adds a merge revision that joins the two again.
 //
 // The branch's revisions are read from its checkout. PR files are read
 // through the API only: no PR code is checked out or run.
@@ -30,7 +31,9 @@ const path = require('node:path');
 
 const VERSIONS_DIR = 'superset/migrations/versions/';
 const MARKER = '<!-- check-db-migration-conflict -->';
-const LEGACY_HEADING = '### ⚠️ Possible DB migration conflict';
+// The words of the warning's heading, as searched for in PR comments.
+const WARNING_PHRASE = 'Possible DB migration conflict';
+const LEGACY_HEADING = `### ⚠️ ${WARNING_PHRASE}`;
 const BOT_LOGIN = 'github-actions[bot]';
 
 // The quoted values assigned to `name` at the top level of a migration
@@ -56,8 +59,7 @@ function parseMigration(source) {
   };
 }
 
-// Maps each revision to the revisions on the branch that list it as
-// `down_revision`.
+// Maps each revision to the revisions that list it as `down_revision`.
 function childrenByParent(migrations) {
   const children = new Map();
   for (const { revision, downRevisions } of migrations) {
@@ -78,15 +80,47 @@ function readBranchMigrations(root) {
     .filter(Boolean);
 }
 
-// The conflicts a PR's new migrations would cause: one entry per new
-// migration whose parent already has a child on the branch that is not one
-// of the PR's own revisions.
-function findConflicts(prMigrations, children) {
+// `revision` and every revision that descends from it.
+function descendants(revision, children) {
+  const seen = new Set([revision]);
+  const queue = [revision];
+  while (queue.length) {
+    for (const child of children.get(queue.pop()) || []) {
+      if (!seen.has(child)) {
+        seen.add(child);
+        queue.push(child);
+      }
+    }
+  }
+  return seen;
+}
+
+// The conflicts a PR's new migrations would cause, worked out on the tree
+// the branch would have with the PR merged: one entry per new migration
+// whose parent already has a child on the branch that is not one of the
+// PR's own revisions, and whose line never meets that child's line again.
+// Two lines that share a descendant (a merge revision) end in the same
+// head, so they are not a conflict; a merge revision that joins an older
+// revision than the branch's head leaves the newer ones unmet, and those
+// are reported. Only forks at a new migration's own parent count, so a
+// branch that already has several heads does not make every PR conflict.
+function findConflicts(prMigrations, branchMigrations) {
   const own = new Set(prMigrations.map(m => m.revision));
+  // A revision the branch also has counts as the PR's version of it.
+  const children = childrenByParent([
+    ...branchMigrations.filter(m => !own.has(m.revision)),
+    ...prMigrations,
+  ]);
+  const meets = (a, b) => {
+    const reached = descendants(a, children);
+    return [...descendants(b, children)].some(r => reached.has(r));
+  };
   const conflicts = [];
   for (const migration of prMigrations) {
     for (const parent of migration.downRevisions) {
-      const others = (children.get(parent) || []).filter(r => !own.has(r));
+      const others = (children.get(parent) || []).filter(
+        r => !own.has(r) && !meets(migration.revision, r),
+      );
       if (others.length) {
         conflicts.push({
           revision: migration.revision,
@@ -139,13 +173,15 @@ function conflictBody(pull, branch, conflicts) {
   ].join('\n');
 }
 
-function resolvedBody(branch) {
+function resolvedBody(branch, hasMigrations) {
   return [
     `${MARKER}`,
     '<!-- conflict: none -->',
     '### DB migration conflict resolved',
     '',
-    `This PR's new migrations no longer share a parent revision with a migration on \`${branch}\`.`,
+    hasMigrations
+      ? `This PR's new migrations no longer conflict with a migration on \`${branch}\`.`
+      : 'This PR no longer adds a migration.',
   ].join('\n');
 }
 
@@ -189,7 +225,38 @@ async function prMigrations({ github, context, core }, pull) {
   return migrations;
 }
 
-async function notify({ github, context, core }, pull, branch, conflicts) {
+// The open PRs against `branch` that may carry an unresolved warning: one
+// search for the warning's heading, which the marked comment and the
+// earlier workflow's comment both have and the resolved comment does not.
+// This is what lets a PR that dropped its migrations be found without
+// listing the comments of every open PR.
+async function warnedPulls({ github, context, core }, branch) {
+  const { owner, repo } = context.repo;
+  try {
+    const items = await github.paginate('GET /search/issues', {
+      q: `repo:${owner}/${repo} is:pr is:open base:${branch} in:comments "${WARNING_PHRASE}"`,
+      per_page: 100,
+    });
+    return new Set(items.map(item => item.number));
+  } catch (error) {
+    // Without the search, PRs that still add migrations are checked as
+    // usual; a warning on a PR that dropped its migrations waits for the
+    // next run.
+    core.warning(`Search for warned PRs failed: ${error.message}`);
+    return new Set();
+  }
+}
+
+// `conflicts` is empty when the PR has none, or adds no migrations at all
+// (`hasMigrations` false): then the only possible write is marking this
+// workflow's own unresolved comment as resolved.
+async function notify(
+  { github, context, core },
+  pull,
+  branch,
+  conflicts,
+  hasMigrations = true,
+) {
   const comments = await github.paginate(github.rest.issues.listComments, {
     ...context.repo,
     issue_number: pull.number,
@@ -204,7 +271,7 @@ async function notify({ github, context, core }, pull, branch, conflicts) {
       await github.rest.issues.updateComment({
         ...context.repo,
         comment_id: current.id,
-        body: resolvedBody(branch),
+        body: resolvedBody(branch, hasMigrations),
       });
     }
     return 'clear';
@@ -246,7 +313,8 @@ async function notify({ github, context, core }, pull, branch, conflicts) {
 // Entry point. `root` is the checkout of the pushed commit.
 async function check({ github, context, core }, root) {
   const branch = context.ref.replace(/^refs\/heads\//, '');
-  const children = childrenByParent(readBranchMigrations(root));
+  const branchMigrations = readBranchMigrations(root);
+  const warned = await warnedPulls({ github, context, core }, branch);
   const pulls = await github.paginate(github.rest.pulls.list, {
     ...context.repo,
     base: branch,
@@ -258,13 +326,16 @@ async function check({ github, context, core }, root) {
   for (const pull of pulls) {
     try {
       const migrations = await prMigrations({ github, context, core }, pull);
-      if (!migrations.length) continue;
-      const conflicts = findConflicts(migrations, children);
+      // A PR without new migrations is only looked at further when the
+      // search says it may still carry a warning to mark resolved.
+      if (!migrations.length && !warned.has(pull.number)) continue;
+      const conflicts = findConflicts(migrations, branchMigrations);
       results[pull.number] = await notify(
         { github, context, core },
         pull,
         branch,
         conflicts,
+        migrations.length > 0,
       );
     } catch (error) {
       // One PR's failure (a deleted head, a rate limit) must not stop the
