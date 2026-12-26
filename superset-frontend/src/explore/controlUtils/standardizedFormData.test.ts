@@ -1052,7 +1052,7 @@ test('transform derives datasource type from form_data when datasource is omitte
     viz_type: 'source_viz',
     metrics: ['count'],
   };
-  const { formData: transformed } = new StandardizedFormData(
+  const { formData: transformed, controlsState } = new StandardizedFormData(
     formData,
   ).transform('target_viz', {
     form_data: formData,
@@ -1060,6 +1060,7 @@ test('transform derives datasource type from form_data when datasource is omitte
   });
 
   expect(transformed.viz_type).toBe('target_viz');
+  expect(controlsState).toHaveProperty('granularity_sqla');
 });
 
 test('transform falls back to empty datasource type when both datasource fields are absent', () => {
