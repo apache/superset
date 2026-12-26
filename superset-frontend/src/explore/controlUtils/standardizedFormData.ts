@@ -94,10 +94,7 @@ export const publicControls = [
 export interface StandardizedFormDataExploreState {
   form_data: QueryFormData;
   controls?: ControlStateMapping | Record<string, unknown>;
-  datasource?: {
-    type: string;
-    [key: string]: unknown;
-  };
+  datasource?: { type: string } | { type: string; [key: string]: unknown };
   common?: {
     conf: {
       DEFAULT_VIZ_TYPE?: string;
@@ -271,6 +268,8 @@ export class StandardizedFormData {
     });
     const datasource = exploreState.datasource ?? {
       type: latestFormData.datasource?.split('__')[1] ?? '',
+      columns: [],
+      metrics: [],
     };
     const controlsStateArg = {
       ...exploreState,
