@@ -161,3 +161,69 @@ def test_select_star(mocker: MockerFixture) -> None:
     )
 
     assert sql == 'SELECT\n  *\nFROM "SALES"\nROWS 100'
+
+
+def test_rls_method_is_subquery() -> None:
+    """
+    Firebird uses the default sub-query RLS method, not the splice method.
+
+    The splice method is for engines without a sqlglot dialect. Firebird has
+    one, and the splice method writes the predicate after the `ROWS` clause
+    sqlalchemy-firebird compiles row limits into, which Firebird rejects.
+    """
+    from superset.db_engine_specs.firebird import FirebirdEngineSpec
+    from superset.sql.parse import RLSMethod
+
+    assert FirebirdEngineSpec.rls_method == RLSMethod.AS_SUBQUERY
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            "SELECT * FROM t ROWS 1 TO 100",
+            "SELECT\n"
+            "  *\n"
+            "FROM (\n"
+            "  SELECT\n"
+            "    *\n"
+            "  FROM t\n"
+            "  WHERE\n"
+            "    tenant = 1\n"
+            ') AS "t"\n'
+            "ROWS 100",
+        ),
+        (
+            "SELECT FIRST 10 SKIP 5 a FROM t WHERE a > 1 ORDER BY a",
+            "SELECT\n"
+            "  a\n"
+            "FROM (\n"
+            "  SELECT\n"
+            "    *\n"
+            "  FROM t\n"
+            "  WHERE\n"
+            "    tenant = 1\n"
+            ') AS "t"\n'
+            "WHERE\n"
+            "  a > 1\n"
+            "ORDER BY\n"
+            "  a\n"
+            "ROWS 6 TO 15",
+        ),
+    ],
+)
+def test_apply_rls(sql: str, expected: str) -> None:
+    """
+    RLS predicates go inside a sub-query, ahead of the `ROWS` clause.
+    """
+    from superset.db_engine_specs.firebird import FirebirdEngineSpec
+    from superset.sql.parse import SQLStatement, Table
+
+    statement = SQLStatement(sql, FirebirdEngineSpec.engine)
+    assert statement.apply_rls(
+        None,
+        None,
+        {Table("t"): ["tenant = 1"]},
+        FirebirdEngineSpec.rls_method,
+    )
+    assert statement.format() == expected

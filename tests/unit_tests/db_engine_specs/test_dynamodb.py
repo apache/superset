@@ -201,3 +201,13 @@ def test_week_starting_grains(dttm: str, grain: TimeGrain, expected: str) -> Non
     with engine.connect() as connection:
         result = connection.execute(text(sql)).scalar()
     assert result == expected
+
+
+def test_rls_method_is_subquery() -> None:
+    """
+    DynamoDB uses the default sub-query RLS method, not the splice method.
+    """
+    from superset.db_engine_specs.dynamodb import DynamoDBEngineSpec
+    from superset.sql.parse import RLSMethod
+
+    assert DynamoDBEngineSpec.rls_method == RLSMethod.AS_SUBQUERY

@@ -3007,20 +3007,41 @@ def test_unknown_catalog_schema_and_search_path_share_all_applicable_rules(
     assert other.count(CLAUSE) == 1
 
 
-@pytest.mark.parametrize("method", ["AS_SUBQUERY", "AS_PREDICATE"])
+@pytest.mark.parametrize(
+    "method, expected",
+    [
+        (
+            "AS_SUBQUERY",
+            "SELECT\n  *\nFROM T\nWHERE\n  ID IN (\n    SELECT\n      ID\n"
+            "    FROM (\n      SELECT\n        *\n      FROM OTHERDB..SALES\n"
+            "      WHERE\n        region = 'east'\n    ) AS \"SALES\"\n  )",
+        ),
+        (
+            "AS_PREDICATE",
+            "SELECT\n  *\nFROM T\nWHERE\n  ID IN (\n    SELECT\n      ID\n"
+            "    FROM OTHERDB..SALES\n    WHERE\n      SALES.region = 'east'\n  )",
+        ),
+        (
+            "AS_PREDICATE_SPLICE",
+            "SELECT * FROM T WHERE ID IN "
+            "(SELECT ID FROM OTHERDB..SALES WHERE SALES.region = 'east')",
+        ),
+    ],
+)
 def test_catalog_schema_reaches_uncorrelated_subquery_transformer(
-    mocker: MockerFixture, method: str
+    mocker: MockerFixture, method: str, expected: str
 ) -> None:
-    """Excluded dataset rules still filter catalog-only subquery reads."""
+    """
+    Excluded dataset rules still filter catalog-only subquery reads, with each
+    RLS method the engine spec can set.
+    """
     from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
     from superset.sql.parse import RLSMethod, SQLStatement
     from superset.utils import rls
 
     database = MagicMock(db_engine_spec=SnowflakeEngineSpec)
     database.get_default_catalog.return_value = "MAINDB"
-    mocker.patch.object(
-        SnowflakeEngineSpec, "get_rls_method", return_value=RLSMethod[method]
-    )
+    mocker.patch.object(SnowflakeEngineSpec, "rls_method", RLSMethod[method])
     mocker.patch.object(rls, "_dataset_has_rls", return_value=True)
 
     def rules(table: Table, *args: Any, **kwargs: Any) -> list[str]:
@@ -3038,6 +3059,8 @@ def test_catalog_schema_reaches_uncorrelated_subquery_transformer(
         database, "MAINDB", "ANALYTICS", statement, exclude_dataset_id=7
     )
 
+    # each method's own rewrite, with the rule applied once, inside the sub-query
+    assert statement.format() == expected
     assert statement.format().count(CLAUSE) == 1
     assert {call.kwargs["exclude_dataset_id"] for call in lookup.call_args_list} == {
         7,

@@ -29,6 +29,10 @@ class DynamoDBEngineSpec(BaseEngineSpec):
     engine = "dynamodb"
     engine_name = "Amazon DynamoDB"
 
+    # RLS uses the default sub-query method: the splice method rewrites column
+    # qualifiers, and PartiQL's dotted document paths haven't been checked
+    # against it on a DynamoDB table.
+
     metadata = {
         "description": (
             "Amazon DynamoDB is a serverless NoSQL database with SQL via PartiQL."
