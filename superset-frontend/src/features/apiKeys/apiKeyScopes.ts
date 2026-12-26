@@ -51,5 +51,5 @@ export const serializeApiKeyScopes = (scopes?: string[]) =>
 
 export const getApiKeyScopesHelpText = () =>
   t(
-    'Limit which MCP resources and actions this key can access. These scopes do not restrict REST API requests and never grant permissions the user does not already have. Leave empty for legacy RBAC-only behavior.',
+    'Limit access to MCP resources and actions. Scopes do not restrict REST API requests or grant new permissions. Leave empty for no additional scope restrictions. If the server requires scopes, MCP rejects keys missing any of them.',
   );

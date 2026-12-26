@@ -172,7 +172,8 @@ MCP_DEV_USERNAME = "admin"
 {
   "sub": "user@company.com",
   "email": "user@company.com",
-  "scopes": ["superset:read", "superset:chart:create"],
+  "aud": "superset-mcp",
+  "scope": "superset:dashboard:read superset:chart:write",
   "exp": 1672531200
 }
 ```
@@ -182,7 +183,8 @@ MCP_DEV_USERNAME = "admin"
 {
   "sub": "user@tenant-a.com",
   "tenant_id": "tenant-a",
-  "scopes": ["superset:read"],
+  "aud": "superset-mcp",
+  "scope": "superset:dashboard:read",
   "exp": 1672531200
 }
 ```

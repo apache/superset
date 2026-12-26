@@ -10077,7 +10077,7 @@ msgstr ""
 msgid "Limit type"
 msgstr ""
 
-msgid "Limit which MCP resources and actions this key can access. These scopes do not restrict REST API requests and never grant permissions the user does not already have. Leave empty for legacy RBAC-only behavior."
+msgid "Limit access to MCP resources and actions. Scopes do not restrict REST API requests or grant new permissions. Leave empty for no additional scope restrictions. If the server requires scopes, MCP rejects keys missing any of them."
 msgstr ""
 
 msgid "Limits of a day or longer count whole calendar days, from midnight in the server's time zone."
@@ -11455,6 +11455,9 @@ msgid "No saved metrics found"
 msgstr ""
 
 msgid "No saved version to preview"
+msgstr ""
+
+msgid "No scopes"
 msgstr ""
 
 msgid "No selection modes are available for this control."
@@ -12940,9 +12943,6 @@ msgid "Query was stopped."
 msgstr ""
 
 msgid "Queued"
-msgstr ""
-
-msgid "RBAC only"
 msgstr ""
 
 msgid "RGB Color"
