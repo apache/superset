@@ -34,7 +34,7 @@ from unittest.mock import Mock
 
 from sqlalchemy.engine.url import make_url  # noqa: F401
 from shillelagh.exceptions import Error as ShillelaghError
-from sqlalchemy.exc import DBAPIError, SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, NoSuchTableError, SQLAlchemyError
 from sqlalchemy.sql import func, text
 
 from superset import db, security_manager
@@ -2111,6 +2111,35 @@ class TestDatabaseApi(SupersetTestCase):
         ):
             rv = self.client.get(uri)
         assert rv.status_code == 422
+
+    def test_get_table_metadata_missing_table(self):
+        """
+        Database API: Test get table metadata returns 404, the same response as
+        a table the caller cannot access, when the table does not exist.
+        """
+        example_db = get_example_database()
+        self.login(ADMIN_USERNAME)
+        uri = (
+            f"api/v1/database/{example_db.id}/table_metadata/"
+            "?name=birth_names&schema=null"
+        )
+        with mock.patch.object(
+            example_db.db_engine_spec,
+            "get_table_metadata",
+            side_effect=NoSuchTableError("birth_names"),
+        ):
+            rv = self.client.get(uri)
+        assert rv.status_code == 404
+        assert rv.json == {
+            "errors": [
+                {
+                    "message": "No such table",
+                    "error_type": "TABLE_NOT_FOUND_ERROR",
+                    "level": "error",
+                    "extra": None,
+                }
+            ]
+        }
 
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     def test_get_table_extra_metadata_deprecated(self):

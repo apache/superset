@@ -300,12 +300,10 @@ class TestDatasetSoftDelete(SupersetTestCase):
         grant.
 
         Gamma can edit the dataset but holds NO ``datasource_access`` on it, so
-        every access leg of ``DatasourceFilter`` fails — the editable-soft-deleted
-        leg is what makes the row reachable, mirroring ``raise_for_access``
-        counting editorship as datasource access. The live-row precondition
-        also pins the leg's inertness: while the dataset is live, gamma
-        (no grant) must NOT see it, because the leg requires
-        ``deleted_at IS NOT NULL``.
+        every grant leg of ``DatasourceFilter`` fails — the editors leg is what
+        makes the row reachable, mirroring ``raise_for_access`` counting
+        editorship as datasource access. The same leg lists the live row, so
+        the precondition checks gamma sees it while it is live.
         """
         gamma = self.get_user(GAMMA_USERNAME)
         gamma_subject = _user_subject(gamma)
@@ -321,12 +319,12 @@ class TestDatasetSoftDelete(SupersetTestCase):
 
         try:
             self.login(GAMMA_USERNAME)
-            # Precondition: no grant -> gamma cannot see the LIVE row (the
-            # owned-trash leg must not leak live rows).
+            # Precondition: no grant, but gamma edits it -> gamma sees the
+            # LIVE row through the editors leg.
             rv = self.client.get("/api/v1/dataset/?q=(page_size:200)")
             assert rv.status_code == 200
-            assert dataset_id not in [r["id"] for r in json.loads(rv.data)["result"]], (
-                "precondition: ungranted gamma must not see the live dataset"
+            assert dataset_id in [r["id"] for r in json.loads(rv.data)["result"]], (
+                "precondition: ungranted gamma editor should see the live dataset"
             )
 
             reloaded = (

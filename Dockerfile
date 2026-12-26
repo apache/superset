@@ -23,10 +23,10 @@
 # (.github/renovate.json) refreshes the digests weekly; when changing a tag
 # by hand, bump its digest too. PY_VER carries its digest, so overriding it
 # (e.g. the py311/py312 presets) replaces both.
-ARG PY_VER=3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+ARG PY_VER=3.12-slim-trixie@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
 
 # uv release the Python stages install (from PyPI, refreshed by Renovate).
-ARG UV_VERSION=0.13.13
+ARG UV_VERSION=0.14.0
 
 # If BUILDPLATFORM is null, set it to 'amd64' (or leave as is otherwise).
 ARG BUILDPLATFORM=${BUILDPLATFORM:-amd64}
@@ -50,7 +50,7 @@ FROM python:${PY_VER} AS system-ca
 # Docker cannot COPY a glob while keeping the directory structure, hence
 # the copy-then-prune stage.
 ######################################################################
-FROM --platform=${BUILDPLATFORM} node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS superset-node-manifests
+FROM --platform=${BUILDPLATFORM} node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS superset-node-manifests
 WORKDIR /app/superset-frontend
 COPY superset-frontend /app/superset-frontend
 RUN find . -type f ! -name package.json ! -name package-lock.json ! -name .npmrc -delete \
@@ -59,7 +59,7 @@ RUN find . -type f ! -name package.json ! -name package-lock.json ! -name .npmrc
 ######################################################################
 # superset-node-ci used as a base for building frontend assets and CI
 ######################################################################
-FROM --platform=${BUILDPLATFORM} node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS superset-node-ci
+FROM --platform=${BUILDPLATFORM} node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS superset-node-ci
 ARG BUILD_TRANSLATIONS
 ENV BUILD_TRANSLATIONS=${BUILD_TRANSLATIONS}
 ARG DEV_MODE="false"           # Skip frontend build in dev mode
@@ -146,7 +146,7 @@ RUN if [ "${BUILD_TRANSLATIONS}" = "true" ]; then \
 # superset-websocket builds the realtime WebSocket (Node) server that
 # ships in the official image, launched via docker/entrypoints/run-websocket.sh
 ######################################################################
-FROM node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS superset-websocket
+FROM node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS superset-websocket
 
 # Harden `npm ci` against transient npm-registry network blips (e.g. ECONNRESET).
 ENV npm_config_fetch_retries=5 \
@@ -224,6 +224,20 @@ RUN if [ "${BUILD_TRANSLATIONS}" = "true" ]; then \
     rm -f /app/translations_mo/*/*/*.[po,json]
 
 ######################################################################
+# Playwright pins for the INCLUDE_CHROMIUM step in python-common
+######################################################################
+# Only the Playwright lines are pulled out of the dev lock, so the
+# python-common step that uses them (and every layer after it, `lean`'s
+# base.txt install included) stays cached when unrelated dev pins move.
+# greenlet is Playwright's one dependency; a new Playwright dependency
+# needs its own grep here. One grep per pin, so the build fails if either
+# pin goes missing.
+FROM python-base AS playwright-constraints
+RUN --mount=type=bind,source=requirements/development.txt,target=/run/locked/development.txt \
+    grep -E "^playwright==" /run/locked/development.txt > /playwright-constraints.txt && \
+    grep -E "^greenlet==" /run/locked/development.txt >> /playwright-constraints.txt
+
+######################################################################
 # Python APP common layer
 ######################################################################
 FROM python-base AS python-common
@@ -254,11 +268,17 @@ RUN mkdir -p \
 # it use the system CA store, consistent with the rest of the build.
 ENV PLAYWRIGHT_BROWSERS_PATH=/usr/local/share/playwright-browsers
 
+# The playwright package is installed at the version locked in
+# requirements/development.txt. The pins come from the playwright-constraints
+# stage rather than the whole lock, so dev-only bumps don't invalidate this
+# step's cache (BuildKit keys a bind mount on its content even when the
+# branch that reads it doesn't run).
 ARG INCLUDE_CHROMIUM="false"
 RUN --mount=type=cache,target=${SUPERSET_HOME}/.cache/uv \
+    --mount=type=bind,from=playwright-constraints,source=/playwright-constraints.txt,target=/run/locked/playwright-constraints.txt \
     if [ "${INCLUDE_CHROMIUM}" = "true" ]; then \
         /app/docker/apt-install.sh libatomic1 && \
-        uv pip install playwright && \
+        uv pip install -c /run/locked/playwright-constraints.txt playwright && \
         playwright install-deps && \
         NODE_OPTIONS=--use-openssl-ca SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
             playwright install chromium; \
@@ -399,8 +419,11 @@ RUN --mount=type=cache,target=${SUPERSET_HOME}/.cache/uv \
 # FROM lean, which is already past that arg. Chromium ships for both
 # linux/amd64 and linux/arm64, so this works on multi-platform builds.
 # See the INCLUDE_CHROMIUM step in python-common for --use-openssl-ca.
+# playwright is pinned by the same locked constraints as the extras above.
 RUN --mount=type=cache,target=${SUPERSET_HOME}/.cache/uv \
-    uv pip install playwright \
+    grep -v -- "^-e " requirements/development.txt > /tmp/locked-constraints.txt \
+    && uv pip install -c /tmp/locked-constraints.txt playwright \
+    && rm /tmp/locked-constraints.txt \
     && playwright install-deps \
     && NODE_OPTIONS=--use-openssl-ca SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
         playwright install chromium
@@ -472,7 +495,12 @@ USER superset
 ######################################################################
 FROM lean AS ci
 USER root
-RUN uv pip install .[postgres,duckdb]
+# Extras at the locked versions, the same way as the `superset` stage.
+COPY requirements/development.txt requirements/
+RUN --mount=type=cache,target=${SUPERSET_HOME}/.cache/uv \
+    grep -v -- "^-e " requirements/development.txt > /tmp/locked-constraints.txt && \
+    uv pip install -c /tmp/locked-constraints.txt -e ".[postgres,duckdb]" && \
+    rm /tmp/locked-constraints.txt
 USER superset
 CMD ["/app/docker/entrypoints/docker-ci.sh"]
 
@@ -481,6 +509,11 @@ CMD ["/app/docker/entrypoints/docker-ci.sh"]
 ######################################################################
 FROM lean AS showtime
 USER root
-RUN uv pip install .[duckdb]
+# Extras at the locked versions, the same way as the `superset` stage.
+COPY requirements/development.txt requirements/
+RUN --mount=type=cache,target=${SUPERSET_HOME}/.cache/uv \
+    grep -v -- "^-e " requirements/development.txt > /tmp/locked-constraints.txt && \
+    uv pip install -c /tmp/locked-constraints.txt -e ".[duckdb]" && \
+    rm /tmp/locked-constraints.txt
 USER superset
 CMD ["/app/docker/entrypoints/docker-ci.sh"]

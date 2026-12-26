@@ -19,10 +19,10 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from datetime import datetime
 from re import Pattern
-from typing import Any, Callable, Optional, TYPE_CHECKING
+from typing import Any, Optional, TYPE_CHECKING
 
 import sqlalchemy as sa
 from flask_babel import gettext as __
@@ -470,17 +470,30 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
         goes first because ``TO_TIMESTAMP`` ignores input past the end of the
         template, so text the format doesn't describe is never read as an offset.
         """
+        if pdf not in cls.temporal_literal_formats and (
+            template := cls.get_string_to_timestamp_template(pdf)
+        ):
+            return template
+        return "CAST({col} AS TIMESTAMP)"
+
+    @classmethod
+    def get_string_to_timestamp_template(cls, pdf: str | None) -> str | None:
+        """
+        ``TO_TIMESTAMP`` with the template for ``pdf``, parsed as UTC (see
+        `_string_to_timestamp`), where the engine has PostgreSQL's
+        ``TO_TIMESTAMP(text, text)`` and ``pdf`` translates to a template.
+        """
         if (
             pdf
+            and pdf not in EPOCH_FORMATS
             and cls.supports_to_timestamp_template
-            and pdf not in cls.temporal_literal_formats
             and (template := python_date_format_to_postgres(pdf)) is not None
         ):
             return (
                 "(TO_TIMESTAMP('+00 ' || ({col}), "
                 f"'TZH {template}') AT TIME ZONE 'UTC')"
             )
-        return "CAST({col} AS TIMESTAMP)"
+        return None
 
     @classmethod
     def convert_dttm(
@@ -612,7 +625,12 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
             "port": "Default 5432",
             "database": "Database name",
         },
-        "notes": "The psycopg2 library comes bundled with Superset Docker images.",
+        "notes": (
+            "The psycopg2 library comes bundled with Superset Docker images. "
+            "Leave Allow changing catalogs unchecked in the advanced connection "
+            "settings to register permissions only for the database in the URI. "
+            "Enable it to enumerate other PostgreSQL databases as catalogs."
+        ),
         "connection_examples": [
             {
                 "description": "Basic connection",

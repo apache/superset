@@ -678,7 +678,40 @@ test.each(['replace', 'remove'])(
   },
 );
 
-test.each(['database', 'dataset', 'saved_query'] as ImportResourceName[])(
+test.each([
+  'chart',
+  'database',
+  'dataset',
+  'saved_query',
+] as ImportResourceName[])(
+  'does not add generic recovery guidance to the server message for %s imports',
+  async resourceName => {
+    const endpoint = `glob:*/api/v1/${resourceName}/import/`;
+    const message =
+      'Could not import charts/a.yaml. Ask the asset owner or an administrator for the required access, then retry. Reference: abc123';
+    fetchMock.removeRoute('database-import-default');
+    fetchMock.postOnce(endpoint, {
+      status: 403,
+      body: { errors: [{ message, extra: {} }] },
+    });
+    const { getByTestId, getByRole, findByText, queryByText } = setup({
+      resourceName,
+    });
+    fireEvent.change(getByTestId('model-file-input'), {
+      target: { files: [new File(['bundle'], 'bundle.zip')] },
+    });
+    await waitFor(() =>
+      expect(getByRole('button', { name: 'Import' })).toBeEnabled(),
+    );
+    fireEvent.click(getByRole('button', { name: 'Import' }));
+    await findByText(/Reference: abc123/);
+    expect(
+      queryByText(/Check the import file and destination connection settings/),
+    ).not.toBeInTheDocument();
+  },
+);
+
+test.each(['theme'] as ImportResourceName[])(
   'keeps recovery guidance for %s imports',
   async resourceName => {
     const endpoint = `glob:*/api/v1/${resourceName}/import/`;

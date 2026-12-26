@@ -16,21 +16,24 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import type { ComponentType } from 'react';
+import type { ComponentProps, ComponentType } from 'react';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import { t } from '@apache-superset/core/translation';
 import { css, styled } from '@apache-superset/core/theme';
 import { SafeMarkdown, Tabs, Typography } from '@superset-ui/core/components';
 import { registerWidgetRenderer } from 'src/core';
 import EchartsRenderer from './echarts/EchartsRenderer';
-import type { DataBinding } from './echarts/chartData';
+import ChartRenderer from './ChartRenderer';
+import { datasourceOf, type DataBinding } from './echarts/chartData';
 import { renderTemplate } from './markdownTemplate';
 import { MetricTileRenderer, TableRenderer } from './dataRenderers';
 import { useWidgetRows } from './useWidgetRows';
 import WithQuery from './WithQuery';
 import FilterSelectRenderer from './FilterSelectRenderer';
 import FilterTimeRangeRenderer from './FilterTimeRangeRenderer';
+import FilterBarRenderer from './FilterBarRenderer';
 import { WidgetError, WidgetSkeleton } from './WidgetStates';
+import getBootstrapData from 'src/utils/getBootstrapData';
 
 type Props = CanvasRendererProps;
 
@@ -186,6 +189,23 @@ const Markdown = styled.div`
   `}
 `;
 
+const htmlPolicy = () => {
+  const conf = getBootstrapData().common?.conf ?? {};
+  const overrides = conf.HTML_SANITIZATION_SCHEMA_EXTENSIONS;
+  return {
+    htmlSanitization:
+      typeof conf.HTML_SANITIZATION === 'boolean'
+        ? conf.HTML_SANITIZATION
+        : undefined,
+    htmlSchemaOverrides:
+      overrides && typeof overrides === 'object' && !Array.isArray(overrides)
+        ? (overrides as ComponentProps<
+            typeof SafeMarkdown
+          >['htmlSchemaOverrides'])
+        : undefined,
+  };
+};
+
 const MarkdownRenderer = (widget: Props) => {
   const { props, filters, refreshKey } = widget;
   const binding = props?.dataBinding as DataBinding | undefined;
@@ -193,6 +213,8 @@ const MarkdownRenderer = (widget: Props) => {
     useWidgetRows(widget, filters, refreshKey);
 
   const content = text(props?.content);
+  // The operator's HTML policy, the one dashboard markdown renders under.
+  const { htmlSanitization, htmlSchemaOverrides } = htmlPolicy();
   if (datasource && loading && rows.length === 0) {
     return <WidgetSkeleton shape="text" />;
   }
@@ -201,7 +223,11 @@ const MarkdownRenderer = (widget: Props) => {
     <WithQuery query={query} language={language} datasource={datasource}>
       <Markdown>
         <SafeMarkdown
-          source={binding?.datasetId ? renderTemplate(content, rows) : content}
+          source={
+            datasourceOf(binding) ? renderTemplate(content, rows) : content
+          }
+          htmlSanitization={htmlSanitization}
+          htmlSchemaOverrides={htmlSchemaOverrides}
         />
       </Markdown>
     </WithQuery>
@@ -213,11 +239,12 @@ export const BUILTIN_RENDERERS: Record<string, ComponentType<Props>> = {
   tabs: TabsRenderer,
   tab: GridRenderer,
   group: GroupRenderer,
-  'filter.bar': GridRenderer,
+  'filter.bar': FilterBarRenderer,
   'filter.select': FilterSelectRenderer,
   'filter.time_range': FilterTimeRangeRenderer,
   markdown: MarkdownRenderer,
   echarts: EchartsRenderer,
+  chart: ChartRenderer,
   'metric-tile': MetricTileRenderer,
   'ag-grid-table': TableRenderer,
 };

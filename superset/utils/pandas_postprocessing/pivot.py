@@ -398,9 +398,43 @@ def pivot(  # pylint: disable=too-many-arguments  # noqa: C901
 
     aggregate_funcs = _get_aggregate_funcs(df, aggregates)
 
-    # TODO (villebro): Pandas 1.0.3 doesn't yet support NamedAgg in pivot_table.
-    #  Remove once/if support is added.
-    aggfunc = {na.column: na.aggfunc for na in aggregate_funcs.values()}
+    # ``pivot_table`` keys its aggfunc by the values column, so an aggregate
+    # whose output name differs from its source column -- including a second
+    # aggregate over a column another aggregate already reads, e.g.
+    # ``total_sales``/``avg_sales`` both over ``sales`` -- needs a column of
+    # its own to pivot on. Keying by source column instead collapsed such
+    # aggregates into one output column carrying only the last operator.
+    # Materialise a copy of the source column for those aggregates, under
+    # the aggregate name when it is free and under a temporary name --
+    # renamed back below -- when it is taken by an input column or a
+    # grouping dimension. Aggregates already named after their source
+    # column pivot on it directly.
+    aggfunc: dict[str, Any] = {}
+    rename_map: dict[str, str] = {}
+    reserved = set(df.columns) | set(index) | set(columns or [])
+    copied = False
+    for position, (name, named_agg) in enumerate(aggregate_funcs.items()):
+        if name == named_agg.column:
+            aggfunc[name] = named_agg.aggfunc
+            continue
+        if name not in reserved:
+            values_column = name
+        else:
+            values_column = f"__superset_pivot_aggregate_{position}__"
+            while values_column in reserved or values_column in aggregates:
+                values_column += "_"
+            rename_map[values_column] = name
+        reserved.add(values_column)
+        if not copied:
+            # Copy before adding columns so the caller's frame does not gain
+            # the materialised aggregate columns. A shallow copy is enough
+            # since only columns are added, and it avoids duplicating the
+            # whole frame on wide results.
+            df = df.copy(deep=False)
+            copied = True
+        df[values_column] = df[named_agg.column]
+        aggfunc[values_column] = named_agg.aggfunc
+    metric_names = list(aggregate_funcs)
 
     # For drop_missing_columns=False: pre-compute all (metric, *col_vals) tuples
     # to filter Cartesian-product columns after pivoting.
@@ -414,12 +448,12 @@ def pivot(  # pylint: disable=too-many-arguments  # noqa: C901
     if not drop_missing_columns and columns:
         # Only the distinct combinations matter, so don't visit every row.
         for row in df[columns].drop_duplicates().itertuples():
-            for metric in aggfunc.keys():
+            for metric in metric_names:
                 pivot_key_set.add((metric, *row[1:]))
     orig_columns_df = df[columns] if columns else None
 
     df = df.pivot_table(
-        values=aggfunc.keys(),
+        values=list(aggfunc),
         index=index,
         columns=columns,
         aggfunc=aggfunc,
@@ -429,8 +463,16 @@ def pivot(  # pylint: disable=too-many-arguments  # noqa: C901
         margins_name=marginal_distribution_name,
     )
 
+    if rename_map:
+        # Restore the aggregate names before the schema-repair and percent
+        # steps below, which key off metric names.
+        if isinstance(df.columns, pd.MultiIndex):
+            df = df.rename(columns=rename_map, level=0)
+        else:
+            df = df.rename(columns=rename_map)
+
     if drop_missing_columns:
-        df = _restore_dropped_metric_columns(df, list(aggfunc.keys()), orig_columns_df)
+        df = _restore_dropped_metric_columns(df, metric_names, orig_columns_df)
     elif pivot_key_set and not df.empty:
         df = df.drop(df.columns.difference(pivot_key_set), axis=PandasAxis.COLUMN)
 

@@ -15,11 +15,13 @@
 # specific language governing permissions and limitations
 # under the License.
 import logging
+import lzma
+import zlib
 from collections.abc import Generator
 from io import BytesIO
 from pathlib import Path
 from typing import Any, IO, Optional
-from zipfile import BadZipfile, is_zipfile, ZipFile, ZipInfo
+from zipfile import BadZipFile, is_zipfile, ZipFile, ZipInfo
 
 import pandas as pd
 import pyarrow.parquet as pq
@@ -37,6 +39,19 @@ from superset.exceptions import SupersetException
 from superset.utils.core import check_is_safe_zip
 
 logger = logging.getLogger(__name__)
+
+
+# Errors ``zipfile`` raises for a corrupt, truncated, encrypted or otherwise
+# unreadable archive or member; mirrors ``open_import_bundle``.
+_ZIP_READ_ERRORS = (
+    BadZipFile,
+    zlib.error,
+    NotImplementedError,
+    RuntimeError,
+    EOFError,
+    OSError,
+    lzma.LZMAError,
+)
 
 
 def _is_data_entry(entry: ZipInfo) -> bool:
@@ -102,29 +117,37 @@ class ColumnarReader(BaseDataReader):
             if not is_zipfile(file):
                 raise DatabaseUploadFailed(_("Not a valid ZIP file"))
             try:
-                with ZipFile(file) as zip_file:
-                    # guard against decompression bombs before reading entries,
-                    # mirroring the importer path
-                    try:
-                        check_is_safe_zip(zip_file)
-                    except SupersetException as ex:
-                        raise DatabaseUploadFailed(str(ex)) from ex
-                    entries = [
-                        entry for entry in zip_file.infolist() if _is_data_entry(entry)
-                    ]
-                    if not entries:
-                        raise DatabaseUploadFailed(_("ZIP file contains no data files"))
-                    # check if all file types are of the same extension
-                    file_suffixes = {Path(entry.filename).suffix for entry in entries}
-                    if len(file_suffixes) > 1:
-                        raise DatabaseUploadFailed(
-                            _("ZIP file contains multiple file types")
-                        )
-                    for entry in entries:
-                        with zip_file.open(entry) as file_in_zip:
-                            yield BytesIO(file_in_zip.read())
-            except BadZipfile as ex:
+                zip_file = ZipFile(file)
+            except _ZIP_READ_ERRORS as ex:
                 raise DatabaseUploadFailed(_("Not a valid ZIP file")) from ex
+            with zip_file:
+                # guard against decompression bombs before reading entries,
+                # mirroring the importer path
+                try:
+                    check_is_safe_zip(zip_file)
+                except SupersetException as ex:
+                    raise DatabaseUploadFailed(str(ex)) from ex
+                entries = [
+                    entry for entry in zip_file.infolist() if _is_data_entry(entry)
+                ]
+                if not entries:
+                    raise DatabaseUploadFailed(_("ZIP file contains no data files"))
+                # check if all file types are of the same extension
+                file_suffixes = {Path(entry.filename).suffix for entry in entries}
+                if len(file_suffixes) > 1:
+                    raise DatabaseUploadFailed(
+                        _("ZIP file contains multiple file types")
+                    )
+                for entry in entries:
+                    # Only the member read sits inside the try: the yield stays
+                    # outside so errors thrown into the generator by consumers
+                    # are not mistaken for a corrupt archive.
+                    try:
+                        with zip_file.open(entry) as file_in_zip:
+                            data = file_in_zip.read()
+                    except _ZIP_READ_ERRORS as ex:
+                        raise DatabaseUploadFailed(_("Not a valid ZIP file")) from ex
+                    yield BytesIO(data)
         else:
             yield file
 

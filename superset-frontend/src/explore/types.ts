@@ -137,6 +137,17 @@ export interface ExploreResponsePayload {
  */
 export type ColumnPickerMode = 'saved' | 'simple' | 'sqlExpression';
 
+/** Host operation names exposed by the optional datasource declaration. */
+export const EXPLORABLE_OPERATIONS = [
+  'RAW_ROWS',
+  'ADHOC_METRICS',
+  'ROW_SAMPLE',
+  'FILTERED_ROWS',
+  'SQL_HANDOFF',
+] as const;
+
+export type ExplorableOperation = (typeof EXPLORABLE_OPERATIONS)[number];
+
 /**
  * Provider-neutral column-picker behavior derived from datasource metadata.
  *
@@ -146,6 +157,8 @@ export type ColumnPickerMode = 'saved' | 'simple' | 'sqlExpression';
  * directly.
  */
 export interface ColumnPickerCapabilities {
+  /** Optional host declaration; absent metadata retains legacy behavior. */
+  operations?: ExplorableOperation[];
   /**
    * How expression-less datasource columns are classified in the picker:
    * 'expression' keeps the existing split (truthy expression → Saved),
