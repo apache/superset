@@ -698,8 +698,10 @@ def test_preview_resolves_the_drafts_authorized_canvas_once() -> None:
     assert result["canvas_id"] == 7
     assert result["url"] == f"{BASE_URL}/canvas/authorized/#draft=tok"
     assert image is None
-    # A token reads only the canvas it belongs to; naming another refuses.
-    assert elsewhere["error_type"] == "DraftUnavailable"
+    # A token reads only the canvas it belongs to; naming another refuses and
+    # names the canvas to call again with.
+    assert elsewhere["error_type"] == "ValidationError"
+    assert "canvas_id 7" in elsewhere["error"]
 
 
 @pytest.mark.parametrize(

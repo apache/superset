@@ -1194,7 +1194,8 @@ async def test_absolute_links_cover_the_canvas_and_draft_lifecycle(
             draft_token=draft["token"],
             placement_id="note",
         )
-        assert elsewhere["error_type"] == "DraftUnavailable"
+        assert elsewhere["error_type"] == "ValidationError"
+        assert f"canvas_id {canvas_id}" in elsewhere["error"]
         committed = await invoke(
             "commit_canvas_draft", token=draft["token"], revision=1
         )

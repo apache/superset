@@ -255,10 +255,15 @@ def test_entries_too_heavy_without_rows_are_dropped_into_skipped() -> None:
 
 
 def test_a_draft_reads_only_the_canvas_it_belongs_to() -> None:
-    draft = MagicMock(canvas_id=8)
+    draft = MagicMock()
+    draft.canvas.id, draft.canvas.uuid = 8, "uuid-of-canvas-8"
     elsewhere = "draft-of-canvas-8"
     with patch(f"{MODULE}.load_draft", return_value=draft):
         result, run = _run(draft_token=elsewhere)
 
-    assert result == {"error": NOT_FOUND}
+    # The draft still works, so the answer names its canvas instead of
+    # saying the token can't be used.
+    assert set(result) == {"error"}
+    assert result["error"] != NOT_FOUND
+    assert "canvas_id 8" in result["error"]
     run.assert_not_called()

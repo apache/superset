@@ -34,10 +34,26 @@ from superset.mcp_service.canvas.tool.canvas_ops_common import (
 )
 
 NOT_FOUND = (
-    "Draft not found: it expired, was committed or discarded, or isn't yours;"
-    " start a new draft with create_canvas_draft for the next change, and tell"
-    " the user the earlier draft ended"
+    "Draft not found: it expired, was committed or discarded, or isn't yours."
+    " Retrying this token won't help: start a new draft with create_canvas_draft"
+    " for the next change. Tell the user the earlier draft can't be used, not"
+    " that the change can't be made."
 )
+
+
+def canvas_mismatch(draft: CanvasDraft, canvas_id: int | str) -> str | None:
+    """The error when ``canvas_id`` names a canvas other than the draft's.
+
+    A token reads only its own canvas, as the REST route insists. Naming that
+    canvas is safe: ``load_draft`` only returns the caller's own draft of a
+    canvas they can edit. Compared on the draft's canvas, so no second lookup.
+    """
+    if str(canvas_id) in {str(draft.canvas.id), str(draft.canvas.uuid)}:
+        return None
+    return (
+        f"This is a draft of canvas {draft.canvas.id}, not of the canvas named."
+        f" Call again with canvas_id {draft.canvas.id}."
+    )
 
 
 def draft_url(draft: CanvasDraft) -> str | None:
