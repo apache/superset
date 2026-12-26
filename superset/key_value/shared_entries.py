@@ -16,13 +16,15 @@
 # under the License.
 
 import logging
-from typing import Any, Callable, Optional
-from uuid import uuid3
+from collections.abc import Callable
+from typing import Any, Optional
+from uuid import UUID, uuid3
 
 from sqlalchemy.exc import IntegrityError
 
 from superset import db
 from superset.daos.key_value import KeyValueDAO
+from superset.key_value.exceptions import KeyValueCreateFailedError
 from superset.key_value.types import (
     JsonKeyValueCodec,
     KeyValueResource,
@@ -57,13 +59,46 @@ def _get_legacy_value(key: SharedKey) -> Optional[Any]:
     return None
 
 
+def _create_entry_in_savepoint(uuid_key: UUID, value: Any) -> bool:
+    """
+    Insert the entry for ``uuid_key`` inside a savepoint.
+
+    Releasing the savepoint flushes the insert, so it runs before this
+    returns: a uniqueness conflict with a concurrent caller inserting the same
+    key is absorbed here instead of failing the enclosing transaction at
+    commit.
+
+    On SQLite, pysqlite's legacy transaction mode does not ``BEGIN`` for a
+    ``SELECT`` or a ``SAVEPOINT``, so one is issued here first; releasing a
+    first-write savepoint would otherwise commit the insert.
+
+    :return: ``False`` when an entry with this key already exists
+    """
+    # Keep unrelated pending work out of the savepoint, so the ``except``
+    # below only sees this key's uniqueness conflict.
+    db.session.flush()
+    connection = db.session.connection()
+    if (
+        connection.dialect.name == "sqlite"
+        and not connection.connection.dbapi_connection.in_transaction
+    ):
+        connection.exec_driver_sql("BEGIN")
+    try:
+        with db.session.begin_nested():
+            KeyValueDAO.create_entry(RESOURCE, value, CODEC, uuid_key)
+    except IntegrityError:
+        return False
+    return True
+
+
 @transaction()
 def get_shared_value(key: SharedKey) -> Optional[Any]:
     """
     Get a shared value by key, with configurable fallback for backward compatibility.
 
     If found via fallback algorithm, automatically migrates the entry to current
-    algorithm's UUID.
+    algorithm's UUID. When another caller creates that entry first, the copy is
+    skipped and the fallback value is still returned.
     """
     # Try with current algorithm
     namespace = get_uuid_namespace("")
@@ -76,16 +111,15 @@ def get_shared_value(key: SharedKey) -> Optional[Any]:
     # Fallback: try configured fallback algorithms for legacy entries
     value = _get_legacy_value(key)
 
-    # If found via fallback, migrate to current algorithm
+    # If found via fallback, migrate to current algorithm. The old entry is
+    # kept; it can be cleaned up later with a manual migration script.
     if value is not None:
         try:
-            # Create new entry with current algorithm UUID
-            KeyValueDAO.create_entry(RESOURCE, value, CODEC, uuid_key)
-            # Note: We keep the old entry for safety
-            # It can be cleaned up later with a manual migration script
-        except Exception as ex:
-            # If creation fails (e.g., duplicate), that's fine
-            # The entry might already exist
+            if not _create_entry_in_savepoint(uuid_key, value):
+                logger.debug("Shared entry %s was created concurrently", key)
+        except KeyValueCreateFailedError as ex:
+            # The value could not be encoded for the new entry; the read
+            # itself still succeeded.
             logger.debug("Failed to migrate entry to current algorithm: %s", ex)
 
         return value
@@ -149,15 +183,9 @@ def update_shared_value(key: SharedKey, update: Callable[[Optional[Any]], Any]) 
     uuid_key = uuid3(namespace, key)
     entry = KeyValueDAO.get_entry(RESOURCE, uuid_key, lock=RowLock())
     if entry is None:
-        # Keep unrelated pending work out of the savepoint, so the ``except``
-        # below only sees this key's uniqueness conflict.
-        db.session.flush()
-        try:
-            with db.session.begin_nested():
-                KeyValueDAO.create_entry(RESOURCE, None, CODEC, uuid_key)
-        except IntegrityError:
-            # Another caller inserted the row first; the locked read below
-            # picks up its committed value.
+        # When another caller inserted the row first, the locked read below
+        # picks up its committed value.
+        if not _create_entry_in_savepoint(uuid_key, None):
             logger.debug("Shared entry %s was created concurrently", key)
         entry = KeyValueDAO.get_entry(RESOURCE, uuid_key, lock=RowLock())
     current = None if entry is None or entry.is_expired() else CODEC.decode(entry.value)

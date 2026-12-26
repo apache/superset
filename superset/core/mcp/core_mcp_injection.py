@@ -25,7 +25,8 @@ that replaces the abstract functions in superset-core during initialization.
 import inspect
 import logging
 import sys
-from typing import Any, Callable, get_type_hints, Optional, TypeVar
+from collections.abc import Callable
+from typing import Any, get_type_hints, Optional, TypeVar
 
 from pydantic import TypeAdapter
 

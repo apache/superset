@@ -47,18 +47,16 @@ const treeData = [
   },
 ];
 
-describe('TreeSelect Component', () => {
-  test('should render TreeSelect correctly', () => {
-    render(
-      <TreeSelect
-        treeData={treeData}
-        treeCheckable
-        showCheckedStrategy={TreeSelect.SHOW_PARENT}
-        placeholder="Please select"
-        style={{ width: '300px' }}
-      />,
-    );
-    expect(screen.getByText('Please select')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('Please select'));
-  });
+test('TreeSelect Component should render TreeSelect correctly', () => {
+  render(
+    <TreeSelect
+      treeData={treeData}
+      treeCheckable
+      showCheckedStrategy={TreeSelect.SHOW_PARENT}
+      placeholder="Please select"
+      style={{ width: '300px' }}
+    />,
+  );
+  expect(screen.getByText('Please select')).toBeInTheDocument();
+  fireEvent.click(screen.getByText('Please select'));
 });

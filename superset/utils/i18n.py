@@ -29,8 +29,8 @@ a static mapping, ...), keeping core minimal and the feature pluggable.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Mapping
-from typing import Any, Callable
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any
 
 from babel import Locale
 from babel.core import UnknownLocaleError

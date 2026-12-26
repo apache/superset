@@ -26,7 +26,10 @@ import pytz
 
 from superset.utils.core import DateColumn, normalize_dttm_col
 from superset.utils.dates import datetime_to_epoch
-from superset.utils.pandas import detect_datetime_format
+from superset.utils.pandas import (
+    AmbiguousDatetimeFormatError,
+    detect_datetime_format,
+)
 
 
 @pytest.mark.parametrize("timestamp_format", [None, "%Y-%m-%d"])
@@ -274,6 +277,62 @@ def test_epoch_format_invalid_values(caplog):
 def test_format_detection_patterns(data: list[str], expected_format: str):
     """Test detection of various datetime formats."""
     assert detect_datetime_format(pd.Series(data)) == expected_format
+
+
+@pytest.mark.parametrize(
+    "data,expected_format",
+    [
+        # The first row whose day is above 12 comes after the sample
+        (["01/02/2026"] * 100 + ["13/02/2026"], "%d/%m/%Y"),
+        (["02/01/2026"] * 100 + ["02/13/2026"], "%m/%d/%Y"),
+        (["01-02-2026"] * 100 + ["13-02-2026"], "%d-%m-%Y"),
+        (["01/02/2026 10:30:00"] * 100 + ["13/02/2026 10:30:00"], "%d/%m/%Y %H:%M:%S"),
+        # An unparseable row does not decide the order
+        (["01/02/2026"] * 100 + ["n/a", None, "13/02/2026"], "%d/%m/%Y"),
+        # Nothing in the series decides the order
+        (["01/02/2026"] * 101, "%m/%d/%Y"),
+    ],
+)
+def test_detect_datetime_format_settles_day_month_order(
+    data: list[str | None], expected_format: str
+) -> None:
+    """Rows after the sample decide between month-first and day-first formats."""
+    assert detect_datetime_format(pd.Series(data)) == expected_format
+
+
+def test_detect_datetime_format_disallow_ambiguous() -> None:
+    """A series that fits both orders raises instead of returning a guess."""
+    ambiguous = pd.Series(["01/02/2026", "03/04/2026"])
+    with pytest.raises(AmbiguousDatetimeFormatError) as excinfo:
+        detect_datetime_format(ambiguous, allow_ambiguous=False)
+    assert excinfo.value.formats == ["%m/%d/%Y", "%d/%m/%Y"]
+
+    day_first = pd.Series(["01/02/2026", "13/02/2026"])
+    assert detect_datetime_format(day_first, allow_ambiguous=False) == "%d/%m/%Y"
+
+
+def test_detect_datetime_format_stops_at_unambiguous_match() -> None:
+    """A format that no other format overlaps with ends the search."""
+    series = pd.Series(["2026-01-02", "2026-01-03"])
+    with patch("superset.utils.pandas.pd.to_datetime", wraps=pd.to_datetime) as parse:
+        assert detect_datetime_format(series) == "%Y-%m-%d"
+
+    tried = {call.kwargs["format"] for call in parse.call_args_list}
+    assert tried == {"%Y-%m-%d %H:%M:%S", "%Y-%m-%d"}
+
+
+def test_normalize_dttm_col_day_first_year() -> None:
+    """A year of day-first dates sorted as text keeps every date.
+
+    Its first 144 rows have a day of 12 or lower.
+    """
+    days = pd.Series(pd.date_range("2026-01-01", "2026-12-31"))
+    df = pd.DataFrame({"text": days.dt.strftime("%d/%m/%Y"), "expected": days})
+    df = df.sort_values("text", ignore_index=True)
+
+    normalize_dttm_col(df, (DateColumn(col_label="text"),))
+
+    assert (df["text"] == df["expected"]).all()
 
 
 def test_edge_cases():

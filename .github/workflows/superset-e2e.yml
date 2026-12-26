@@ -34,6 +34,10 @@ permissions:
 
 jobs:
   changes:
+    # Draft PRs skip this workflow's jobs; marking the PR ready for review
+    # (`ready_for_review`) starts a full run. A job skipped by its `if:` takes
+    # no runner, and the jobs that `needs` it are skipped with it.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions:
@@ -46,7 +50,8 @@ jobs:
       # in scripts/change_detector.py.
       async-queries: >-
         ${{ github.event_name != 'pull_request' || steps.check.outputs.e2e-async-queries == 'true' }}
-      python: ${{ steps.check.outputs.python }}
+      # "python" minus unit tests: Python-Unit covers those on its own.
+      python-app: ${{ steps.check.outputs.python-app }}
       frontend: ${{ steps.check.outputs.frontend }}
       # Every event but a pull request runs the `/app/prefix` leg of
       # playwright-tests; a pull request runs it only when its change touches
@@ -78,7 +83,7 @@ jobs:
     needs: changes
     if: >-
       github.event_name != 'pull_request' &&
-      (needs.changes.outputs.python == 'true' || needs.changes.outputs.frontend == 'true')
+      (needs.changes.outputs.python-app == 'true' || needs.changes.outputs.frontend == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -161,7 +166,7 @@ jobs:
     needs: [changes, testdata]
     if: >-
       !cancelled() && needs.changes.result == 'success' &&
-      (needs.changes.outputs.python == 'true' || needs.changes.outputs.frontend == 'true')
+      (needs.changes.outputs.python-app == 'true' || needs.changes.outputs.frontend == 'true')
     runs-on: ubuntu-26.04
     # Soft-delete, Canvas, Partition Filter Mapping, Embedded and Mobile each
     # add their own gunicorn
@@ -178,7 +183,9 @@ jobs:
         # wherever it runs: on every push, and on pull requests that touch
         # routing, URL building, app setup or the Playwright suite itself
         # (see `changes`). The root leg keeps the `playwright-tests
-        # (chromium)` name either way.
+        # (chromium)` name either way. When a PR skips the prefix leg, or it
+        # fails on a break the PR didn't make, check the latest master run of
+        # this job.
         app_root: ${{ fromJSON(needs.changes.outputs.app-roots) }}
     env:
       SUPERSET_ENV: development
@@ -269,7 +276,7 @@ jobs:
         with:
           run: playwright_testdata
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: "./superset-frontend/.nvmrc"
           cache: "npm"
@@ -495,7 +502,7 @@ jobs:
     if: >-
       !cancelled() && needs.changes.result == 'success' &&
       needs.changes.outputs.async-queries == 'true' &&
-      (needs.changes.outputs.python == 'true' || needs.changes.outputs.frontend == 'true')
+      (needs.changes.outputs.python-app == 'true' || needs.changes.outputs.frontend == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     continue-on-error: true
@@ -596,7 +603,7 @@ jobs:
         with:
           run: playwright_testdata
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: "./superset-frontend/.nvmrc"
           cache: "npm"
@@ -720,7 +727,9 @@ jobs:
     # Required status checks only gate pull requests, so a push run has no
     # use for this anchor; skipping it on push saves a runner slot and a
     # queue wait. A job skipped by its `if:` takes no runner.
-    if: always() && github.event_name != 'push'
+    # Skipped on draft PRs along with the jobs it checks; the run started
+    # by `ready_for_review` reports it.
+    if: always() && github.event_name != 'push' && !github.event.pull_request.draft
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:

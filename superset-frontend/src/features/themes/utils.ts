@@ -16,7 +16,11 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ThemeAlgorithm } from '@apache-superset/core/theme';
+import {
+  isThemeConfigDark,
+  normalizeThemeConfig,
+  ThemeAlgorithm,
+} from '@apache-superset/core/theme';
 
 const getThemeAlgorithms = (jsonData?: string): string[] => {
   if (!jsonData) return [];
@@ -29,6 +33,21 @@ const getThemeAlgorithms = (jsonData?: string): string[] => {
     return [];
   } catch {
     return [];
+  }
+};
+
+/**
+ * Whether a theme renders dark, by the same reading the theme controller uses:
+ * the resolved background, not the declared algorithm alone. A theme can carry
+ * dark tokens without naming the algorithm, and it still comes out dark.
+ */
+export const isDarkTheme = (jsonData: string | undefined): boolean => {
+  if (!jsonData) return false;
+
+  try {
+    return isThemeConfigDark(normalizeThemeConfig(JSON.parse(jsonData)));
+  } catch {
+    return false;
   }
 };
 

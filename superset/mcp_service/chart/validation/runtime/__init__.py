@@ -21,7 +21,7 @@ Validates performance, compatibility, and user experience issues.
 """
 
 import logging
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 from superset.mcp_service.chart.schemas import ChartConfig
 
@@ -34,7 +34,7 @@ class RuntimeValidator:
     @staticmethod
     def validate_runtime_issues(
         config: ChartConfig, dataset_id: int | str
-    ) -> Tuple[bool, Dict[str, Any] | None]:
+    ) -> tuple[bool, dict[str, Any] | None]:
         """
         Validate runtime issues that could affect chart rendering or performance.
 
@@ -50,8 +50,8 @@ class RuntimeValidator:
             - is_valid: Always True (warnings don't block generation)
             - warnings_metadata: Dict with warnings and suggestions, or None
         """
-        warnings: List[str] = []
-        suggestions: List[str] = []
+        warnings: list[str] = []
+        suggestions: list[str] = []
 
         # Per-plugin runtime warnings (format, cardinality, etc.)
         plugin_warnings, plugin_suggestions = RuntimeValidator._validate_plugin_runtime(
@@ -91,7 +91,7 @@ class RuntimeValidator:
     @staticmethod
     def _validate_plugin_runtime(
         config: ChartConfig, dataset_id: int | str
-    ) -> Tuple[List[str], List[str]]:
+    ) -> tuple[list[str], list[str]]:
         """Delegate per-chart-type runtime warnings to the plugin registry.
 
         Each plugin's get_runtime_warnings() method returns chart-type-specific
@@ -115,10 +115,10 @@ class RuntimeValidator:
     @staticmethod
     def _validate_chart_type(
         config: ChartConfig, dataset_id: int | str
-    ) -> Tuple[List[str], List[str]]:
+    ) -> tuple[list[str], list[str]]:
         """Validate chart type appropriateness."""
-        warnings: List[str] = []
-        suggestions: List[str] = []
+        warnings: list[str] = []
+        suggestions: list[str] = []
 
         try:
             # Import here to avoid circular imports

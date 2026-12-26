@@ -19,7 +19,6 @@ Tests that a report's target is checked as the identity the report runs as,
 both when the schedule is saved and when it executes.
 """
 
-from datetime import datetime
 from typing import Any
 from unittest.mock import Mock
 from uuid import uuid4
@@ -53,6 +52,7 @@ from superset.reports.models import (
     ReportState,
 )
 from superset.tasks.types import FixedExecutor
+from superset.tasks.utils import naive_utcnow
 
 SPECIFIC_REASON = "Dashboard is in a folder the executor cannot read."
 
@@ -110,10 +110,6 @@ def _stub_create(
     dynamic_executor: bool = False,
 ) -> Mock:
     mocker.patch.object(CreateReportScheduleCommand, "_populate_recipients")
-    mocker.patch(
-        "superset.commands.report.create.ReportScheduleDAO.validate_update_uniqueness",
-        return_value=True,
-    )
     mocker.patch(
         "superset.commands.report.create.ReportScheduleDAO.validate_unique_creation_method",
         return_value=True,
@@ -505,9 +501,8 @@ def test_precommit_access_denial_is_terminalized_by_the_state_machine(
     """
     from superset.commands.report.execution_claim import ExecutionClaim
 
-    command = AsyncExecuteReportScheduleCommand(str(uuid4()), 11, datetime.utcnow())
-    command._model = _dashboard_report()
-    mocker.patch.object(command, "validate")
+    command = AsyncExecuteReportScheduleCommand(str(uuid4()), 11, naive_utcnow())
+    mocker.patch.object(command, "_load_model", return_value=_dashboard_report())
     mocker.patch(
         "superset.commands.report.execute._should_build_execution_context",
         return_value=False,
@@ -547,7 +542,7 @@ def _state(mocker: MockerFixture, dashboard_state: dict[str, Any] | None) -> Any
     schedule.get_native_filters_params.return_value = ("()", [])
     schedule.editors = []
     schedule.recipients = []
-    return BaseReportState(schedule, datetime.utcnow(), uuid4())
+    return BaseReportState(schedule, naive_utcnow(), uuid4())
 
 
 @pytest.mark.parametrize("published", [False, True])
@@ -824,7 +819,7 @@ def test_executor_access_denial_is_logged_and_not_retried(
     schedule.retry_on_failure = True
     schedule.retry_attempt = 0
     schedule.retry_max_attempts = 3
-    state = ReportNotTriggeredErrorState(schedule, datetime.utcnow(), uuid4())
+    state = ReportNotTriggeredErrorState(schedule, naive_utcnow(), uuid4())
     mocker.patch(
         "superset.commands.report.execute.feature_flag_manager.is_feature_enabled",
         return_value=True,

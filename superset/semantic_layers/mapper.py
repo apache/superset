@@ -25,11 +25,11 @@ single dataframe.
 """
 
 import logging
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, tzinfo
 from time import time as current_time
-from typing import Any, cast, ParamSpec, Sequence, TypeGuard, TypeVar
+from typing import Any, cast, ParamSpec, TypeGuard, TypeVar
 from zoneinfo import ZoneInfo
 
 import isodate
@@ -83,6 +83,7 @@ from superset.semantic_layers.capabilities import supported_view_features
 from superset.semantic_layers.dimension_resolution import (
     dimensions_by_name,
     DimensionUsage,
+    grain_remedy,
     GrainSelectionError,
     resolve_dimensions,
     select_dimension,
@@ -2058,7 +2059,8 @@ def _validate_granularity(
         ):
             raise QueryObjectValidationError(
                 "The time grain is not supported for the time column in the "
-                "Semantic View."
+                "Semantic View. "
+                + grain_remedy(all_dimensions[legacy_time_column], grain_requested=True)
             )
         time_grain = None
     if time_grain and (
@@ -2086,7 +2088,8 @@ def _validate_granularity(
         if grain not in supported_time_grains:
             raise QueryObjectValidationError(
                 "The time grain is not supported for the time column in the "
-                "Semantic View."
+                "Semantic View. "
+                + grain_remedy(all_dimensions[time_column], grain_requested=True)
             )
 
 

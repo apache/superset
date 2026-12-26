@@ -19,9 +19,10 @@ import copy
 import logging
 import re
 import uuid
+from collections.abc import Iterable, Iterator
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from typing import Any, Iterable, Iterator
+from typing import Any
 
 import marshmallow
 import pytest
@@ -31,6 +32,7 @@ from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 from werkzeug.routing import Rule
 
+from superset import security_manager
 from superset.constants import PASSWORD_MASK
 from superset.utils import json, log as log_module
 from superset.utils.log import (
@@ -524,7 +526,10 @@ def test_log_with_context_redacts_exploded_records(
     ]
     with current_app.test_request_context("/api/v1/log/", method="POST"):
         DBEventLogger().log_with_context(
-            action="log", explode="events", events=json.dumps(events)
+            action="log",
+            allow_explode=True,
+            explode="events",
+            events=json.dumps(events),
         )
     assert len(saved) == 2
     persisted = _persisted(saved)
@@ -920,7 +925,10 @@ def test_log_with_context_explode_batch_survives_parameters_at_the_depth_boundar
         ]
         with current_app.test_request_context("/api/v1/log/", method="POST"):
             DBEventLogger().log_with_context(
-                action="log", explode="events", events=json.dumps(events)
+                action="log",
+                allow_explode=True,
+                explode="events",
+                events=json.dumps(events),
             )
     assert not warning.called
     assert len(saved) == 2 * len(wraps)
@@ -1602,6 +1610,7 @@ def _logged_outputs(
     json_body: dict[str, Any] | None = None,
     form: dict[str, str] | None = None,
     expect_route: bool = True,
+    allow_explode: bool = False,
 ) -> tuple[str, str]:
     """
     What an event logger's ``log`` receives and what ``DBEventLogger`` persists for
@@ -1620,7 +1629,9 @@ def _logged_outputs(
         with current_app.test_request_context(
             route, method="POST", json=json_body, data=form
         ):
-            logger_class().log_with_context(action="probe", log_to_statsd=False)
+            logger_class().log_with_context(
+                action="probe", log_to_statsd=False, allow_explode=allow_explode
+            )
     received = json.dumps(seen, default=str)
     persisted = _persisted(saved)
     if expect_route:
@@ -1771,7 +1782,9 @@ def test_log_with_context_drops_an_undecodable_event_batch(
     app_context: None, mocker: MockerFixture, events: str
 ) -> None:
     form = {"explode": "events", "events": events, "source": "spa"}
-    received, persisted = _logged_outputs(mocker, "/api/v1/log/", form=form)
+    received, persisted = _logged_outputs(
+        mocker, "/api/v1/log/", form=form, allow_explode=True
+    )
     assert _MARKER not in received
     assert _MARKER not in persisted
     assert '"events"' not in received
@@ -1788,7 +1801,7 @@ def test_log_with_context_still_explodes_a_valid_event_batch(
     )
     form = {"explode": "events", "events": events}
     received, persisted = _logged_outputs(
-        mocker, "/api/v1/log/", form=form, expect_route=False
+        mocker, "/api/v1/log/", form=form, expect_route=False, allow_explode=True
     )
     assert _MARKER not in received
     assert _MARKER not in persisted
@@ -1808,7 +1821,9 @@ def test_log_with_context_keeps_an_empty_event_batch_empty(
     with current_app.test_request_context(
         "/api/v1/log/", method="POST", data={"explode": "events", "events": "[]"}
     ):
-        CapturingEventLogger().log_with_context(action="probe", log_to_statsd=False)
+        CapturingEventLogger().log_with_context(
+            action="probe", log_to_statsd=False, allow_explode=True
+        )
     assert seen["records"] == []
 
 
@@ -1901,17 +1916,25 @@ def _logged_everywhere(
     json_body: dict[str, Any] | None = None,
     form: dict[str, str] | None = None,
     expect_route: bool = True,
+    allow_explode: bool = False,
 ) -> tuple[str, str, str]:
     """What ``log`` receives, what ``DBEventLogger`` persists and what
     ``StdOutEventLogger`` prints for one request."""
     received, persisted = _logged_outputs(
-        mocker, route, json_body=json_body, form=form, expect_route=expect_route
+        mocker,
+        route,
+        json_body=json_body,
+        form=form,
+        expect_route=expect_route,
+        allow_explode=allow_explode,
     )
     capsys.readouterr()
     with current_app.test_request_context(
         route, method="POST", json=json_body, data=form
     ):
-        StdOutEventLogger().log_with_context(action="probe", log_to_statsd=False)
+        StdOutEventLogger().log_with_context(
+            action="probe", log_to_statsd=False, allow_explode=allow_explode
+        )
     return received, persisted, capsys.readouterr().out
 
 
@@ -1940,7 +1963,12 @@ def test_log_with_context_logs_only_identifiers_for_an_invalid_explode_selector(
     body: dict[str, Any],
 ) -> None:
     received, persisted, printed = _logged_everywhere(
-        mocker, capsys, "/api/v1/log/", json_body=body, expect_route=False
+        mocker,
+        capsys,
+        "/api/v1/log/",
+        json_body=body,
+        expect_route=False,
+        allow_explode=True,
     )
     for output in (received, persisted, printed):
         assert _MARKER not in output
@@ -1965,6 +1993,7 @@ def test_log_with_context_explodes_only_the_events_field(
         "/api/v1/log/",
         form={"explode": "events", "events": events},
         expect_route=False,
+        allow_explode=True,
     )
     for output in (received, persisted, printed):
         assert _MARKER not in output
@@ -2005,7 +2034,9 @@ def test_log_with_context_keeps_a_batch_out_of_curated_output(
     field gets neither a rejected batch nor the raw text of an accepted one."""
     logger = _CurateEventsLogger()
     with current_app.test_request_context("/api/v1/log/", method="POST"):
-        logger.log_with_context(action="probe", log_to_statsd=False, **overrides)
+        logger.log_with_context(
+            action="probe", log_to_statsd=False, allow_explode=True, **overrides
+        )
     assert _MARKER in json.dumps(overrides)
     curated = logger.seen["curated_payload"]
     assert "events" not in curated
@@ -2040,7 +2071,11 @@ def test_log_with_context_explodes_a_bytes_batch(
     logger = _CurateEventsLogger()
     with current_app.test_request_context("/api/v1/log/", method="POST"):
         logger.log_with_context(
-            action="probe", log_to_statsd=False, explode="events", events=events
+            action="probe",
+            log_to_statsd=False,
+            allow_explode=True,
+            explode="events",
+            events=events,
         )
     records = logger.seen["records"]
     assert len(records) == expected
@@ -2063,7 +2098,12 @@ def test_log_with_context_treats_a_present_empty_explode_selector_as_invalid(
     included, is an invalid selector, not a missing one."""
     body = {"explode": selector, "events": _EVENTS_TEXT, "source": "spa"}
     received, persisted, printed = _logged_everywhere(
-        mocker, capsys, "/api/v1/log/", json_body=body, expect_route=False
+        mocker,
+        capsys,
+        "/api/v1/log/",
+        json_body=body,
+        expect_route=False,
+        allow_explode=True,
     )
     for output in (received, persisted, printed):
         assert _MARKER not in output
@@ -2381,7 +2421,12 @@ def test_log_with_context_explode_events_without_an_events_field(
     validated identifiers are logged."""
     body = {"explode": "events", "source": "spa", "note": _MARKER}
     received, persisted, printed = _logged_everywhere(
-        mocker, capsys, "/api/v1/log/", json_body=body, expect_route=False
+        mocker,
+        capsys,
+        "/api/v1/log/",
+        json_body=body,
+        expect_route=False,
+        allow_explode=True,
     )
     for output in (received, persisted, printed):
         assert _MARKER not in output
@@ -2628,3 +2673,44 @@ def test_redaction_failure_warning_does_not_echo_the_exception_text(
     assert "could not be redacted" in caplog.text
     assert marker not in caplog.text
     assert not any(record.exc_info for record in caplog.records)
+
+
+def test_log_with_context_ignores_explode_unless_the_view_opts_in(
+    app_context: None,
+) -> None:
+    """
+    ``explode`` is request input, so a route that did not opt in logs its own
+    record, not the ``events`` batch a caller attached to it.
+    """
+    seen: dict[str, Any] = {}
+
+    class CapturingEventLogger(AbstractEventLogger):
+        def log(self, *args: Any, **kwargs: Any) -> None:
+            seen.update(kwargs)
+
+    events = json.dumps([{"event_name": "forged-1"}, {"event_name": "forged-2"}])
+    with current_app.test_request_context(
+        "/api/v1/chart/data",
+        method="POST",
+        data={"explode": "events", "events": events},
+    ):
+        CapturingEventLogger().log_with_context(action="probe", log_to_statsd=False)
+    assert len(seen["records"]) == 1
+    assert seen["records"][0]["path"] == "/api/v1/chart/data"
+    assert "event_name" not in seen["records"][0]
+
+
+def test_log_view_explodes_events_into_one_record_per_event(
+    app_context: None, client: FlaskClient, mocker: MockerFixture
+) -> None:
+    """The real ``/log/`` view opts in, so its batch is one record per event."""
+    mocker.patch.object(security_manager, "has_access", return_value=True)
+    mocker.patch("superset.db.session.commit")
+    logged = mocker.patch.object(DBEventLogger, "log")
+    events = json.dumps([{"event_name": "mount"}, {"event_name": "click"}])
+    response = client.post(
+        "/log/", data={"explode": "events", "events": events, "source": "spa"}
+    )
+    assert response.status_code == 200
+    records = logged.call_args.kwargs["records"]
+    assert [record["event_name"] for record in records] == ["mount", "click"]
