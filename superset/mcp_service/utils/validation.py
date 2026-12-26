@@ -45,6 +45,9 @@ _REASONS = {
     "start_time_not_numeric": (
         "start_time must be a numeric epoch timestamp in milliseconds"
     ),
+    "filter_value_not_integer_id": (
+        "Filter value must be an integer ID for this column"
+    ),
     "bullet_label_comma": (
         "Bullet labels cannot contain commas; use labels without commas"
     ),
