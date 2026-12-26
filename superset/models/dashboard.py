@@ -19,8 +19,8 @@ from __future__ import annotations
 import logging
 import uuid
 from collections import defaultdict, deque
-from collections.abc import Sequence
-from typing import Any, Callable, Optional, TYPE_CHECKING
+from collections.abc import Callable, Sequence
+from typing import Any, Optional, TYPE_CHECKING
 
 import sqlalchemy as sqla
 from flask import current_app as app, has_request_context, url_for
@@ -50,6 +50,13 @@ from superset.connectors.sqla.models import (
     SqlaTable,
 )
 from superset.daos.datasource import Datasource, DatasourceDAO
+from superset.daos.exceptions import DatasourceNotFound, DatasourceValueIsIncorrect
+from superset.dashboards.filter_scope import CHART_KEY_RE
+from superset.explorables.capabilities import (
+    declared_capabilities,
+    ExplorableCapabilities,
+    project_operation_flags,
+)
 from superset.models.helpers import (
     AuditMixinNullable,
     ImportExportMixin,
@@ -340,6 +347,147 @@ def saved_chart_display_labels(
                 elif label := _authored_adhoc_label(reference):
                     labels.setdefault(label, label)
     return labels
+
+
+def _without_ids(values: Any, ids: set[str]) -> Any:
+    """``values`` without the list items, or the dict keys, that are in ``ids``."""
+    if isinstance(values, list):
+        return [value for value in values if str(value) not in ids]
+    if isinstance(values, dict):
+        return {key: value for key, value in values.items() if str(key) not in ids}
+    return values
+
+
+def _is_bound_to_chart(item: Any, chart_ids: set[str]) -> bool:
+    """Whether a legacy-format display control is bound to one of ``chart_ids``."""
+    chart_id = item.get("chartId") if isinstance(item, dict) else None
+    if not isinstance(chart_id, (int, str)) or isinstance(chart_id, bool):
+        return False
+    try:
+        return str(int(chart_id)) in chart_ids
+    except ValueError:
+        return False
+
+
+def _drop_charts_from_scope(container: Any, chart_ids: set[str]) -> None:
+    """Remove ``chart_ids`` from a filter's or a cross-filter's scope."""
+    if not isinstance(container, dict):
+        return
+    if "chartsInScope" in container:
+        container["chartsInScope"] = _without_ids(container["chartsInScope"], chart_ids)
+    scope = container.get("scope")
+    if not isinstance(scope, dict):
+        return
+    if "excluded" in scope:
+        scope["excluded"] = _without_ids(scope["excluded"], chart_ids)
+    # deck.gl layers are selected by ``chart-<id>-layer-<n>`` keys
+    selected_layers = scope.get("selectedLayers")
+    if isinstance(selected_layers, (list, dict)):
+        layer_keys = {
+            str(key)
+            for key in selected_layers
+            if (match := CHART_KEY_RE.match(str(key)))
+            # the id of a layer key may be zero-padded
+            and str(int(match.group(1))) in chart_ids
+        }
+        scope["selectedLayers"] = _without_ids(selected_layers, layer_keys)
+
+
+def _drop_charts_from_position(position_json: str, chart_ids: set[str]) -> str:
+    """``position_json`` without the layout nodes of ``chart_ids``."""
+    position = json.loads(position_json)
+    if not isinstance(position, dict):
+        return position_json
+    removed = {
+        key
+        for key, node in position.items()
+        if isinstance(node, dict)
+        and isinstance(node.get("meta"), dict)
+        and str(node["meta"].get("chartId")) in chart_ids
+    }
+    if not removed:
+        return position_json
+    for key in removed:
+        del position[key]
+    for node in position.values():
+        if isinstance(node, dict) and isinstance(node.get("children"), list):
+            node["children"] = [
+                child for child in node["children"] if child not in removed
+            ]
+    return json.dumps(position)
+
+
+def _drop_charts_from_legacy_filters(
+    metadata: dict[str, Any], chart_ids: set[str]
+) -> None:
+    """Remove ``chart_ids`` from the filter-box scopes and default values."""
+    for columns in (metadata.get("filter_scopes") or {}).values():
+        for scope in columns.values() if isinstance(columns, dict) else []:
+            if isinstance(scope, dict) and "immune" in scope:
+                scope["immune"] = _without_ids(scope["immune"], chart_ids)
+    if not isinstance(default_filters := metadata.get("default_filters"), str):
+        return
+    try:
+        filters = json.loads(default_filters)
+    except json.JSONDecodeError:
+        return
+    if isinstance(filters, dict):
+        metadata["default_filters"] = json.dumps(_without_ids(filters, chart_ids))
+
+
+def _drop_charts_from_metadata(metadata: dict[str, Any], chart_ids: set[str]) -> None:
+    """Remove the entries ``metadata`` keeps per chart for ``chart_ids``."""
+    for key in (
+        "timed_refresh_immune_slices",
+        "filter_immune_slices",
+        "filter_immune_slice_fields",
+        "expanded_slices",
+        "filter_scopes",
+        "chart_configuration",
+    ):
+        if key in metadata:
+            metadata[key] = _without_ids(metadata[key], chart_ids)
+    _drop_charts_from_legacy_filters(metadata, chart_ids)
+    for chart_configuration in (metadata.get("chart_configuration") or {}).values():
+        if isinstance(chart_configuration, dict):
+            _drop_charts_from_scope(chart_configuration.get("crossFilters"), chart_ids)
+    _drop_charts_from_scope(metadata.get("global_chart_configuration"), chart_ids)
+    for key in ("native_filter_configuration", "chart_customization_config"):
+        if isinstance(items := metadata.get(key), list):
+            # A legacy-format display control has no scope, only the ``chartId``
+            # it is bound to: without that chart it would apply to every chart.
+            items[:] = [
+                item for item in items if not _is_bound_to_chart(item, chart_ids)
+            ]
+            for item in items:
+                _drop_charts_from_scope(item, chart_ids)
+
+
+def _drop_skipped_references(
+    copied_dashboard: Dashboard, chart_ids: set[int], dataset_ids: list[Any]
+) -> None:
+    """
+    Remove what an export copy says about the charts and the native filter
+    datasets its file leaves out.
+
+    The legacy importer keeps an id it has no mapping for, so a reference left
+    in the file would point at whichever chart or dataset has that id on the
+    instance importing it. Only ``copied_dashboard`` is changed, never the
+    dashboard it was copied from.
+    """
+    str_chart_ids = {str(chart_id) for chart_id in chart_ids}
+    if str_chart_ids and copied_dashboard.position_json:
+        copied_dashboard.position_json = _drop_charts_from_position(
+            copied_dashboard.position_json, str_chart_ids
+        )
+    metadata = json.loads(copied_dashboard.json_metadata or "{}")
+    if str_chart_ids:
+        _drop_charts_from_metadata(metadata, str_chart_ids)
+    for native_filter in metadata.get("native_filter_configuration") or []:
+        for target in native_filter.get("targets") or []:
+            if "datasetId" in target and target["datasetId"] in dataset_ids:
+                del target["datasetId"]
+    copied_dashboard.json_metadata = json.dumps(metadata)
 
 
 class _ChartLabelAccess:  # pylint: disable=too-few-public-methods
@@ -700,10 +848,12 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
                     )
                     continue
                 # Filter out unneeded fields from the datasource payload
+                declaration: ExplorableCapabilities | None = None
                 try:
                     payload: dict[str, Any] = dict(
                         datasource.data_for_slices(list(slices))
                     )
+                    declaration = declared_capabilities(datasource)
                 except AmbiguousDimensionError as ex:
                     if not isinstance(datasource, SemanticView):
                         raise
@@ -730,6 +880,7 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
                         type(ex).__name__,
                     )
                     continue
+                project_operation_flags(payload, declaration)
                 result.append(
                     (
                         datasource,
@@ -1041,11 +1192,61 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
             force=True,
         )
 
+    @staticmethod
+    def _native_filter_datasource_ids(
+        dashboard: Dashboard, skip: Callable[[str], None]
+    ) -> tuple[set[tuple[int, str]], list[Any]]:
+        """
+        The datasets the dashboard's native filters target, and the target
+        dataset ids that were skipped (and reported to ``skip``) because no
+        dataset can be loaded for them.
+        """
+        datasource_ids: set[tuple[int, str]] = set()
+        skipped_ids: list[Any] = []
+        json_metadata = json.loads(dashboard.json_metadata or "{}")
+        native_filter_configuration: list[dict[str, Any]] = (
+            json_metadata.get("native_filter_configuration") or []
+        )
+        for native_filter in native_filter_configuration:
+            for target in native_filter.get("targets") or []:
+                id_ = target.get("datasetId")
+                if id_ is None:
+                    continue
+                try:
+                    datasource = DatasourceDAO.get_datasource(
+                        utils.DatasourceType.TABLE, id_
+                    )
+                except (DatasourceNotFound, DatasourceValueIsIncorrect):
+                    skip(
+                        f"Skipping dataset {id_} of native filter "
+                        f"{native_filter.get('id')} in the export of dashboard "
+                        f"{dashboard.id}: there is no such dataset"
+                    )
+                    skipped_ids.append(id_)
+                    continue
+                datasource_ids.add((datasource.id, datasource.type))
+        return datasource_ids, skipped_ids
+
     @classmethod
     def export_dashboards(  # pylint: disable=too-many-locals
         cls,
         dashboard_ids: set[int],
+        skipped: list[str] | None = None,
     ) -> str:
+        """
+        The legacy JSON export of the dashboards, with their charts and datasets.
+
+        A chart with no dataset to export, and a native filter target whose
+        dataset can't be loaded, are left out with a warning rather than failing
+        the export, along with what the exported dashboard says about them. A
+        line for each is added to ``skipped`` when the caller passes a list.
+        """
+
+        def skip(message: str) -> None:
+            logger.warning("%s", message)
+            if skipped is not None:
+                skipped.append(message)
+
         copied_dashboards = []
         datasource_ids = set()
         for dashboard_id in dashboard_ids:
@@ -1059,7 +1260,17 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
             )
             # remove ids and relations (like editors, created by, slices, ...)
             copied_dashboard = dashboard.copy()
+            skipped_chart_ids: set[int] = set()
             for slc in dashboard.slices:
+                if slc.datasource is None:
+                    skip(
+                        f"Skipping chart {slc.id} ({slc.slice_name}) in the export "
+                        f"of dashboard {dashboard_id}: it has no dataset this "
+                        f"export can carry ({slc.datasource_type} "
+                        f"{slc.datasource_id})"
+                    )
+                    skipped_chart_ids.add(slc.id)
+                    continue
                 datasource_ids.add((slc.datasource_id, slc.datasource_type))
                 copied_slc = slc.copy()
                 # save original id into json
@@ -1076,19 +1287,14 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
                 slices = copied_dashboard.__dict__.setdefault("slices", [])
                 slices.append(copied_slc)
 
-            json_metadata = json.loads(dashboard.json_metadata)
-            native_filter_configuration: list[dict[str, Any]] = json_metadata.get(
-                "native_filter_configuration", []
+            filter_datasource_ids, skipped_dataset_ids = (
+                cls._native_filter_datasource_ids(dashboard, skip)
             )
-            for native_filter in native_filter_configuration:
-                for target in native_filter.get("targets", []):
-                    id_ = target.get("datasetId")
-                    if id_ is None:
-                        continue
-                    datasource = DatasourceDAO.get_datasource(
-                        utils.DatasourceType.TABLE, id_
-                    )
-                    datasource_ids.add((datasource.id, datasource.type))
+            datasource_ids |= filter_datasource_ids
+            if skipped_chart_ids or skipped_dataset_ids:
+                _drop_skipped_references(
+                    copied_dashboard, skipped_chart_ids, skipped_dataset_ids
+                )
 
             copied_dashboard.alter_params(remote_id=dashboard_id)
             copied_dashboards.append(copied_dashboard)
@@ -1104,10 +1310,21 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
                 remote_id=eager_datasource.id,
                 database_name=eager_datasource.database.name,
             )
+            for field_name in SqlaTable.export_children:
+                children = [
+                    child.copy() for child in getattr(eager_datasource, field_name)
+                ]
+                for child in children:
+                    # not a mapped field, so the importer can't pass it to the model
+                    child.__dict__.pop("_database", None)
+                # set children without creating ORM relations
+                copied_datasource.__dict__[field_name] = children
             eager_datasources.append(copied_datasource)
 
         return json.dumps(
             {"dashboards": copied_dashboards, "datasources": eager_datasources},
+            # A ``default`` function takes precedence over the encoder's own method
+            default=None,
             cls=json.DashboardEncoder,
             indent=4,
         )

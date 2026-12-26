@@ -37,9 +37,10 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
+from collections.abc import Iterable
 from decimal import Decimal, ROUND_HALF_UP
 from functools import lru_cache
-from typing import Any, Iterable
+from typing import Any
 
 from babel.numbers import format_currency, get_currency_symbol
 from flask import current_app
@@ -125,6 +126,9 @@ SI_PREFIXES: dict[int, str] = {
     7: "Z",
     8: "Y",
 }
+
+# Types d3-format knows, from ``d3-format/src/formatTypes.js``
+D3_FORMAT_TYPES: frozenset[str] = frozenset("%bcdefgoprsXx")
 
 # d3-format specifier grammar:
 # [[fill]align][sign][symbol][0][width][,][.precision][~][type]
@@ -295,11 +299,14 @@ def format_d3(d3_format: str, value: float) -> str:
     comma = "," if match.group(7) else ""
     precision = int(match.group(8)) if match.group(8) is not None else None
     trim = bool(match.group(9))
-    type_ = (match.group(10) or "").lower()
+    type_ = match.group(10) or ""
 
     if type_ == "n":
         comma = ","
         type_ = "g"
+    elif type_ not in D3_FORMAT_TYPES:
+        # d3 formats an unknown type, uppercase letters included, as no type
+        type_ = ""
 
     formatted = format_d3_magnitude(
         type_, abs(value), precision, trim, comma, d3_format

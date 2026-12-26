@@ -17,7 +17,8 @@
 
 from __future__ import annotations
 
-from typing import Callable, Generic, ParamSpec, TYPE_CHECKING, TypeVar
+from collections.abc import Callable
+from typing import Generic, ParamSpec, TYPE_CHECKING, TypeVar
 
 from superset_core.tasks.types import TaskContext, TaskScope
 

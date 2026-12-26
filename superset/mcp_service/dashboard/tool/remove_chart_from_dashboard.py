@@ -27,7 +27,7 @@ timed_refresh_immune_slices, filter_scopes, default_filters).
 """
 
 import logging
-from typing import Any, Dict
+from typing import Any
 
 from fastmcp import Context
 from sqlalchemy.exc import SQLAlchemyError
@@ -62,7 +62,7 @@ from superset.utils import json
 logger = logging.getLogger(__name__)
 
 
-def _find_chart_keys(layout: Dict[str, Any], chart_id: int) -> list[str]:
+def _find_chart_keys(layout: dict[str, Any], chart_id: int) -> list[str]:
     """Return all layout keys of CHART components referencing *chart_id*.
 
     A chart can legitimately appear more than once in a layout (e.g. under
@@ -77,7 +77,7 @@ def _find_chart_keys(layout: Dict[str, Any], chart_id: int) -> list[str]:
     ]
 
 
-def _remove_chart_from_layout(layout: Dict[str, Any], chart_id: int) -> list[str]:
+def _remove_chart_from_layout(layout: dict[str, Any], chart_id: int) -> list[str]:
     """Remove every CHART component for *chart_id* from the layout.
 
     Returns all removed layout keys (charts plus pruned containers).
@@ -102,7 +102,7 @@ def _remove_id_from_list(values: Any, chart_id: int) -> tuple[Any, bool]:
     return filtered, len(filtered) != len(values)
 
 
-def _clean_filter_scopes(filter_scopes: Dict[str, Any], chart_id: int) -> bool:
+def _clean_filter_scopes(filter_scopes: dict[str, Any], chart_id: int) -> bool:
     """Remove *chart_id* from filter_scopes and prune per-column immune lists.
 
     Mutates *filter_scopes* in place. Returns True if anything changed.
@@ -126,7 +126,7 @@ def _clean_filter_scopes(filter_scopes: Dict[str, Any], chart_id: int) -> bool:
     return changed
 
 
-def _clean_default_filters(metadata: Dict[str, Any], chart_key: str) -> bool:
+def _clean_default_filters(metadata: dict[str, Any], chart_key: str) -> bool:
     """Remove *chart_key* from ``default_filters`` and re-serialize to a JSON string.
 
     ``default_filters`` is normally a JSON-encoded string; this function also
@@ -152,7 +152,7 @@ def _clean_default_filters(metadata: Dict[str, Any], chart_key: str) -> bool:
     return False
 
 
-def _clean_json_metadata(metadata: Dict[str, Any], chart_id: int) -> bool:
+def _clean_json_metadata(metadata: dict[str, Any], chart_id: int) -> bool:
     """Remove stale references to *chart_id* from a json_metadata dict.
 
     Cleans ``expanded_slices`` (dict keyed by chart ID), ``filter_scopes``
@@ -328,13 +328,8 @@ def remove_chart_from_dashboard(  # noqa: C901 — complexity is structural (lay
             command = UpdateDashboardCommand(request.dashboard_id, update_data)
             updated_dashboard = command.run()
 
-        # Re-fetch the dashboard with eager-loaded relationships to avoid
-        # "Instance is not bound to a Session" errors when serializing
-        # chart tags.  The preceding command.run() commit may
-        # invalidate the session in multi-tenant environments; on failure,
-        # return a minimal response using only scalar attributes that are
-        # already loaded — relationship fields (tags, slices) would
-        # trigger lazy-loading on the same dead session.
+        # Return scalar fields if the re-fetch fails with a database error.
+        # See docs/decisions/mcp-post-commit-responses.md.
         from sqlalchemy.orm import subqueryload
 
         from superset.daos.dashboard import DashboardDAO

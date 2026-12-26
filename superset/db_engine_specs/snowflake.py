@@ -18,9 +18,10 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable
 from datetime import datetime
 from re import Pattern
-from typing import Any, Callable, cast, Optional, TYPE_CHECKING, TypedDict
+from typing import Any, cast, Optional, TYPE_CHECKING, TypedDict
 from urllib import parse
 
 import humanize
@@ -29,7 +30,7 @@ from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import serialization
 from flask import current_app as app, has_request_context
-from flask_babel import gettext as __
+from flask_babel import gettext as __, lazy_gettext as _
 from marshmallow import fields, Schema
 from sqlalchemy import text, types
 from sqlalchemy.engine.reflection import Inspector
@@ -117,6 +118,15 @@ OBJECT_DOES_NOT_EXIST_REGEX = re.compile(
 SYNTAX_ERROR_REGEX = re.compile(
     "syntax error line (?P<line>.+?) at position (?P<position>.+?) "
     "unexpected '(?P<syntax_error>.+?)'."
+)
+
+ACCOUNT_SUSPENDED_REGEX = re.compile(
+    r"account is suspended due to lack of payment method", re.IGNORECASE
+)
+
+TRIAL_EXPIRED_REGEX = re.compile(
+    r"Your free trial has ended and all of your virtual warehouses "
+    r"have been suspended"
 )
 
 logger = logging.getLogger(__name__)
@@ -365,6 +375,23 @@ class SnowflakeEngineSpec(PostgresBaseEngineSpec):
                 'near "%(syntax_error)s". Then, try running your query again.'
             ),
             SupersetErrorType.SYNTAX_ERROR,
+            {},
+        ),
+        ACCOUNT_SUSPENDED_REGEX: (
+            _(
+                "This Snowflake account is suspended due to a lack of payment "
+                "method. Please contact your Snowflake account administrator."
+            ),
+            SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR,
+            {},
+        ),
+        TRIAL_EXPIRED_REGEX: (
+            _(
+                "Your Snowflake trial has expired and your warehouses are "
+                "suspended. The Snowflake account owner needs to add billing "
+                "information in the Snowflake web UI to re-enable access."
+            ),
+            SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR,
             {},
         ),
     }
@@ -701,6 +728,26 @@ class SnowflakeEngineSpec(PostgresBaseEngineSpec):
         return cls._resolve_catalog_identifier(
             database.url_object.database.split("/")[0]
         )
+
+    @classmethod
+    def normalize_catalog(cls, database: "Database", catalog: str) -> str:
+        """
+        Fold every spelling of the default catalog onto its physical name.
+
+        Snowflake returns unquoted database names in uppercase, while the URI
+        may spell the same database in any case, and earlier versions stored the
+        URI identifier verbatim. A dataset or import that spells the default
+        catalog in another case means the same database. Quoted (case-sensitive)
+        names and other catalogs are left as given.
+        """
+        default_catalog = cls.get_default_catalog(database)
+        uri_catalog = database.url_object.database.split("/")[0]
+        if cls._resolve_catalog_identifier(catalog) == default_catalog or catalog in {
+            uri_catalog,
+            parse.unquote(uri_catalog),
+        }:
+            return default_catalog
+        return catalog
 
     @staticmethod
     def _resolve_catalog_identifier(identifier: str) -> str:

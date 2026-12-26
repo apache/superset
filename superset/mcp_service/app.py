@@ -23,7 +23,8 @@ mcp from here and use @mcp.tool decorators.
 """
 
 import logging
-from typing import Any, Callable, Dict, List, Sequence, Set
+from collections.abc import Callable, Sequence
+from typing import Any
 
 from fastmcp import FastMCP
 from fastmcp.server.middleware import Middleware
@@ -269,7 +270,7 @@ Chart Management:
 - get_chart_info: Get detailed chart information by ID, or the chart state behind an Explore permalink (permalink_key)
 - get_chart_performance: Data cache timeout and its source, and the cache backend, for a chart
 - get_chart_preview: Get a visual preview of a chart as formatted content or URL
-- get_chart_data: Get underlying chart data in text-friendly format
+- get_chart_data: Get underlying chart data in text-friendly format, by chart ID or from the chart state behind an Explore permalink (permalink_key)
 - get_chart_sql: Get the rendered SQL query for a chart (without executing it)
 - get_chart_type_schema: Get the JSON Schema and examples for a chart_type before calling generate_chart/update_chart
 - duplicate_chart: Copy a saved chart with native settings and optional update-style overrides; preview by default, save_chart=True creates a standalone copy (requires write access)
@@ -304,6 +305,7 @@ Canvases and widgets (requires CANVAS feature flag):
 - get_canvas: Get a canvas' published definition by ID or UUID
 - create_canvas: Create an empty canvas; initial ops go into a draft of it
 - update_canvas: Change a canvas' title, slug or description
+- convert_dashboard_to_canvas: Copy a dashboard into a new canvas, with a report of what was left out
 - create_canvas_draft: Start a private draft of a canvas and get its token and link
 - get_canvas_draft: Read a draft
 - apply_canvas_draft_ops: Change a draft through operations
@@ -543,7 +545,7 @@ Each chart returned by list_charts / get_chart_info includes a
 chart_type_display_name field with a human-readable name when available.
 This field is populated for chart types known to the MCP registry
 (xy, pie, sunburst, table, pivot_table, big_number, mixed_timeseries, handlebars,
-histogram, box_plot, funnel, heatmap_v2, radar, waterfall, gantt, bullet, bubble_v2, and interactive_pivot).
+histogram, box_plot, funnel, heatmap_v2, radar, sankey_v2, waterfall, gantt, bullet, bubble_v2, and interactive_pivot).
 Availability gates creation and schema discovery, not display names for
 existing charts.
 For all other viz_types (Gauge, Heatmap, etc.) it will be null —
@@ -770,14 +772,14 @@ def _build_mcp_kwargs(
     instructions: str,
     auth: Any | None,
     lifespan: Callable[..., Any] | None,
-    tools: List[Any] | None,
-    include_tags: Set[str] | None,
-    exclude_tags: Set[str] | None,
+    tools: list[Any] | None,
+    include_tags: set[str] | None,
+    exclude_tags: set[str] | None,
     middleware: Sequence[Middleware] | None = None,
     **kwargs: Any,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Build FastMCP constructor arguments."""
-    mcp_kwargs: Dict[str, Any] = {
+    mcp_kwargs: dict[str, Any] = {
         "name": name,
         "instructions": instructions,
     }
@@ -801,7 +803,7 @@ def _build_mcp_kwargs(
     return mcp_kwargs
 
 
-def _apply_config(mcp_instance: FastMCP, config: Dict[str, Any] | None) -> None:
+def _apply_config(mcp_instance: FastMCP, config: dict[str, Any] | None) -> None:
     """Apply additional configuration to FastMCP instance."""
     if config:
         for key, value in config.items():
@@ -811,8 +813,8 @@ def _apply_config(mcp_instance: FastMCP, config: Dict[str, Any] | None) -> None:
 def _log_instance_creation(
     name: str,
     auth: Any | None,
-    include_tags: Set[str] | None,
-    exclude_tags: Set[str] | None,
+    include_tags: set[str] | None,
+    exclude_tags: set[str] | None,
 ) -> None:
     """Log FastMCP instance creation details."""
     logger.info("Created FastMCP instance: %s", name)
@@ -832,10 +834,10 @@ def create_mcp_app(
     branding: str | None = None,
     auth: Any | None = None,
     lifespan: Callable[..., Any] | None = None,
-    tools: List[Any] | None = None,
-    include_tags: Set[str] | None = None,
-    exclude_tags: Set[str] | None = None,
-    config: Dict[str, Any] | None = None,
+    tools: list[Any] | None = None,
+    include_tags: set[str] | None = None,
+    exclude_tags: set[str] | None = None,
+    config: dict[str, Any] | None = None,
     middleware: Sequence[Middleware] | None = None,
     **kwargs: Any,
 ) -> FastMCP:
@@ -963,6 +965,7 @@ from superset.mcp_service.annotation_layer.tool import (  # noqa: F401, E402
 from superset.mcp_service.canvas.tool import (  # noqa: F401, E402
     apply_canvas_draft_ops,
     commit_canvas_draft,
+    convert_dashboard_to_canvas,
     create_canvas,
     create_canvas_draft,
     delete_canvas_draft,
@@ -1210,6 +1213,7 @@ CANVAS_TOOLS = (
     "get_canvas",
     "create_canvas",
     "update_canvas",
+    "convert_dashboard_to_canvas",
     "create_canvas_draft",
     "get_canvas_draft",
     "apply_canvas_draft_ops",
@@ -1236,8 +1240,9 @@ def _apply_config_guards(flask_app: Any) -> set[str]:
       IS_FEATURE_ENABLED_FUNC, etc.) are respected.
     - Canvas and widget tools: removed while the CANVAS feature flag is off,
       as the canvas and widget APIs answer 404 then.
-    - ``commit_canvas_draft``: removed while ``MCP_CANVAS_AGENT_PUBLISH`` is
-      off, so agents leave publishing to people in the UI.
+    - ``commit_canvas_draft`` and ``convert_dashboard_to_canvas``: removed
+      while ``MCP_CANVAS_AGENT_PUBLISH`` is off, so agents leave publishing to
+      people in the UI; a conversion publishes the canvas it creates.
     """
     removed: set[str] = set()
 
@@ -1253,8 +1258,9 @@ def _apply_config_guards(flask_app: Any) -> set[str]:
             _remove_tool_quietly(tool_name, "CANVAS not enabled")
             removed.add(tool_name)
     elif not flask_app.config.get("MCP_CANVAS_AGENT_PUBLISH", True):
-        _remove_tool_quietly("commit_canvas_draft", "MCP_CANVAS_AGENT_PUBLISH off")
-        removed.add("commit_canvas_draft")
+        for tool_name in ("commit_canvas_draft", "convert_dashboard_to_canvas"):
+            _remove_tool_quietly(tool_name, "MCP_CANVAS_AGENT_PUBLISH off")
+            removed.add(tool_name)
 
     return removed
 
@@ -1264,10 +1270,10 @@ def init_fastmcp_server(
     instructions: str | None = None,
     auth: Any | None = None,
     lifespan: Callable[..., Any] | None = None,
-    tools: List[Any] | None = None,
-    include_tags: Set[str] | None = None,
-    exclude_tags: Set[str] | None = None,
-    config: Dict[str, Any] | None = None,
+    tools: list[Any] | None = None,
+    include_tags: set[str] | None = None,
+    exclude_tags: set[str] | None = None,
+    config: dict[str, Any] | None = None,
     middleware: Sequence[Middleware] | None = None,
     **kwargs: Any,
 ) -> FastMCP:

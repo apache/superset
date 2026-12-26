@@ -174,6 +174,66 @@ def test_restore_is_a_new_save_that_drafts_cannot_overwrite(
         ApplyCanvasOperationsCommand(canvas.id, stale_revision, [], strict=True).run()
 
 
+def test_restore_from_a_stale_history_is_refused(
+    client: Any, full_api_access: None, canvas: Canvas
+) -> None:
+    save(canvas, {"op": "add", "id": "notes", "widgetType": "markdown"})
+    listing = client.get(f"{BASE}/{canvas.uuid}/versions/")
+    stale = listing.headers["ETag"]
+    first = listing.json["result"][1]["version_uuid"]
+    # Someone else saves after the history was opened.
+    save(canvas, {"op": "add", "id": "other", "widgetType": "markdown"})
+    live = client.get(f"{BASE}/{canvas.uuid}/versions/").headers["ETag"]
+    revision = canvas.revision
+
+    response = client.post(
+        f"{BASE}/{canvas.uuid}/versions/{first}/restore",
+        headers={"If-Match": stale},
+    )
+
+    assert response.status_code == 412
+    assert "canvas was saved after its history loaded" in response.json["message"]
+    assert response.headers["ETag"] == live
+    db.session.refresh(canvas)
+    assert canvas.revision == revision
+    assert json.loads(canvas.definition)["root"]["children"] == ["notes", "other"]
+
+
+def test_restore_with_a_current_etag_returns_the_new_one(
+    client: Any, full_api_access: None, canvas: Canvas
+) -> None:
+    save(canvas, {"op": "add", "id": "notes", "widgetType": "markdown"})
+    save(canvas, {"op": "remove", "id": "notes"})
+    listing = client.get(f"{BASE}/{canvas.uuid}/versions/")
+    current = listing.headers["ETag"]
+    first = listing.json["result"][1]["version_uuid"]
+
+    response = client.post(
+        f"{BASE}/{canvas.uuid}/versions/{first}/restore",
+        headers={"If-Match": current},
+    )
+
+    assert response.status_code == 200
+    assert json.loads(canvas.definition)["root"]["children"] == ["notes"]
+    assert response.headers["ETag"] not in (None, current)
+    assert response.headers["ETag"] == client.get(
+        f"{BASE}/{canvas.uuid}/versions/"
+    ).headers.get("ETag")
+
+
+def test_restore_without_if_match_is_unconditional(
+    client: Any, full_api_access: None, canvas: Canvas
+) -> None:
+    save(canvas, {"op": "add", "id": "notes", "widgetType": "markdown"})
+    first = versions(client, canvas)[1]["version_uuid"]
+    save(canvas, {"op": "add", "id": "other", "widgetType": "markdown"})
+
+    response = client.post(f"{BASE}/{canvas.uuid}/versions/{first}/restore")
+
+    assert response.status_code == 200
+    assert json.loads(canvas.definition)["root"]["children"] == ["notes"]
+
+
 def test_restore_leaves_out_widgets_that_are_gone_or_not_placeable(
     client: Any,
     full_api_access: None,
@@ -246,6 +306,12 @@ def test_only_editors_read_or_restore_versions(
     assert client.get(f"{BASE}/{canvas.uuid}/versions/{first}/").status_code == 403
     restore = client.post(f"{BASE}/{canvas.uuid}/versions/{first}/restore")
     assert restore.status_code == 403
+    stale = client.post(
+        f"{BASE}/{canvas.uuid}/versions/{first}/restore",
+        headers={"If-Match": '"00000000-0000-0000-0000-000000000000"'},
+    )
+    assert stale.status_code == 403
+    assert "ETag" not in stale.headers
     assert json.loads(canvas.definition)["root"]["children"] == ["notes"]
 
 

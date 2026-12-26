@@ -23,10 +23,11 @@ import re
 import time
 from abc import ABCMeta
 from collections import defaultdict, deque
+from collections.abc import Callable
 from datetime import datetime
 from re import Pattern
 from textwrap import dedent
-from typing import Any, Callable, cast, Optional, TYPE_CHECKING
+from typing import Any, cast, Optional, TYPE_CHECKING
 from urllib import parse
 
 import pandas as pd
@@ -38,7 +39,7 @@ from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.engine.result import Row as ResultRow
 from sqlalchemy.engine.url import URL
-from sqlalchemy.exc import NoSuchTableError
+from sqlalchemy.exc import NoResultFound, NoSuchTableError
 from sqlalchemy.sql.expression import ColumnClause, Select
 
 from superset import cache_manager, db, is_feature_enabled
@@ -616,20 +617,30 @@ class PrestoBaseEngineSpec(BaseEngineSpec, metaclass=ABCMeta):
                 l.append(f"{field} = '{escaped_value}'")
             where_clause = "WHERE " + " AND ".join(l)
 
+        # Quote both parts, escaping embedded double quotes by doubling
+        # them: a dot or quote inside a part (``"my.table"`` as named in a
+        # partition macro) belongs to that identifier, and interpolating it
+        # raw would read as extra qualifiers or close the identifier early.
+        def quote_identifier(name: str) -> str:
+            return '"' + name.replace('"', '""') + '"'
+
+        quoted_schema = quote_identifier(table.schema) if table.schema else None
+
         # Partition select syntax changed in v0.199, so check here.
         # Default to the new syntax if version is unset.
         presto_version = database.get_extra().get("version")
 
         if presto_version and Version(presto_version) < Version("0.199"):
+            quoted_table = quote_identifier(table.table)
             full_table_name = (
-                f"{table.schema}.{table.table}" if table.schema else table.table
+                f"{quoted_schema}.{quoted_table}" if quoted_schema else quoted_table
             )
             partition_select_clause = f"SHOW PARTITIONS FROM {full_table_name}"
         else:
-            system_table_name = f'"{table.table}$partitions"'
+            system_table_name = quote_identifier(f"{table.table}$partitions")
             full_table_name = (
-                f"{table.schema}.{system_table_name}"
-                if table.schema
+                f"{quoted_schema}.{system_table_name}"
+                if quoted_schema
                 else system_table_name
             )
             partition_select_clause = f"SELECT * FROM {full_table_name}"  # noqa: S608
@@ -866,13 +877,29 @@ class PrestoBaseEngineSpec(BaseEngineSpec, metaclass=ABCMeta):
         :return: a list of results that contain column info
                 (i.e. column name and data type)
         """
+        return cls._get_columns_from_show(
+            inspector, table, expand=is_feature_enabled("PRESTO_EXPAND_DATA")
+        )
+
+    @classmethod
+    def _get_columns_from_show(
+        cls, inspector: Inspector, table: Table, expand: bool
+    ) -> list[ResultSetColumnType]:
+        """
+        Get columns from a `SHOW COLUMNS` query.
+
+        :param inspector: object that performs database schema inspection
+        :param table: table instance
+        :param expand: whether to list the inner fields of rows and arrays as
+                columns of their own
+        :return: a list of results that contain column info
+                (i.e. column name and data type)
+        """
         columns = cls._show_columns(inspector, table)
         result: list[ResultSetColumnType] = []
         for column in columns:
             # parse column if it is a row or array
-            if is_feature_enabled("PRESTO_EXPAND_DATA") and (
-                "array" in column.Type or "row" in column.Type
-            ):
+            if expand and ("array" in column.Type or "row" in column.Type):
                 structural_column_index = len(result)
                 cls._parse_structural_column(column.Column, column.Type, result)
                 result[structural_column_index]["nullable"] = getattr(
@@ -1558,7 +1585,16 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
             # Update the object and wait for the kill signal.
             stats = polled.get("stats", {})
 
-            query = db.session.query(type(query)).filter_by(id=query_id).one()
+            try:
+                query = db.session.query(type(query)).filter_by(id=query_id).one()
+            except NoResultFound:
+                # Removing a running query from SQL Lab stops it, then deletes
+                # the row. If the delete lands first, the missing row is the
+                # only stop signal left. Raise rather than leave the loop, so
+                # the run always ends through ``_execute_query``'s handler,
+                # which treats the missing row as a stop.
+                cursor.cancel()
+                raise
             if query.status in [QueryStatus.STOPPED, QueryStatus.TIMED_OUT]:
                 cursor.cancel()
                 break

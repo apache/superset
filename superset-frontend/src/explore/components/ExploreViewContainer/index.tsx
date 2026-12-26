@@ -38,7 +38,6 @@ import {
   isMatrixifyEnabled,
   isFeatureEnabled,
   FeatureFlag,
-  SupersetClient,
   QueryFormData,
   JsonObject,
   MatrixifyFormData,
@@ -85,7 +84,10 @@ import { fetchDatasourceMetadata } from 'src/dashboard/actions/datasources';
 import { mergeExtraFormData } from 'src/dashboard/components/nativeFilters/utils';
 import { postFormData, putFormData } from 'src/explore/exploreUtils/formData';
 import { datasourcesActions } from 'src/explore/actions/datasourcesActions';
-import { mountExploreUrl } from 'src/explore/exploreUtils';
+import { mountExploreUrl, stopChartQuery } from 'src/explore/exploreUtils';
+import useStopChartQueriesOnLeave, {
+  getRunningChartQuery,
+} from 'src/components/Chart/useStopChartQueriesOnLeave';
 import {
   getChartStateFromHistoryState,
   isSameChartState,
@@ -112,7 +114,11 @@ import {
 } from 'src/explore/types';
 import { Slice } from 'src/types/Chart';
 import { User } from 'src/types/bootstrapTypes';
-import { selectIsChartVersionPreviewActive } from 'src/features/versionHistory/reducer';
+import {
+  selectIsChartVersionPreviewActive,
+  selectIsVersionHistoryPanelOpen,
+} from 'src/features/versionHistory/reducer';
+import { VERSION_HISTORY_PANEL_WIDTH } from 'src/features/versionHistory/constants';
 import ExploreChartPanel from '../ExploreChartPanel';
 import ConnectedControlPanelsContainer from '../ControlPanelsContainer';
 import SaveModal from '../SaveModal';
@@ -480,6 +486,14 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
   const isChartVersionPreviewActive = useSelector(
     selectIsChartVersionPreviewActive,
   );
+  const isVersionHistoryPanelOpen = useSelector(
+    selectIsVersionHistoryPanelOpen,
+  );
+  // ChartVersionPreview reserves the panel's width itself while previewing.
+  const reservesVersionHistorySpace =
+    isFeatureEnabled(FeatureFlag.VersionHistory) &&
+    isVersionHistoryPanelOpen &&
+    !isChartVersionPreviewActive;
 
   const { chartStatus, latestQueryFormData, queriesResponse } = props.chart;
   const { viz_type: vizType } = props.form_data;
@@ -715,22 +729,49 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
     }
 
     // Aborting only drops the response; the database keeps executing the query.
-    // Ask the backend to cancel it too. The backend resolves `client_id` within
-    // the requesting user's own in-flight queries, so this can only ever cancel
-    // our own query. A falsy `stopped` just means there was nothing running to
-    // cancel (or the engine has no cancel support), which is not an error.
+    // Ask the backend to cancel it too (see `stopChartQuery`).
     const clientId = props.chart?.latestQueryId;
     if (clientId) {
-      SupersetClient.post({
-        endpoint: '/api/v1/chart/data/stop',
-        body: JSON.stringify({ client_id: clientId }),
-        headers: { 'Content-Type': 'application/json' },
-      }).catch((error: unknown) => {
+      stopChartQuery(clientId).catch((error: unknown) => {
         logging.error('Failed to stop chart query', error);
         props.addDangerToast(t('Failed to stop query.'));
       });
     }
   }
+
+  // Leaving Explore (closing the tab, reloading, or navigating elsewhere in
+  // the app) while the chart is still loading would otherwise leave its query
+  // running in the database with nobody waiting for the result, so stop it the
+  // same way the Stop button does. If the browser later restores the page from
+  // its back/forward cache, run the chart again, through the same checks as
+  // the mount run: the chart posts the current controls, which may have changed
+  // since the run that was stopped.
+  useStopChartQueriesOnLeave(
+    () => {
+      const running = getRunningChartQuery(props.chart);
+      return running ? [running] : [];
+    },
+    {
+      onRestore: () => {
+        if (hasControlErrors) {
+          return;
+        }
+        if (limitsOn) {
+          // A user run already waiting for the time range check re-runs the
+          // chart when it goes out; replacing it with 'mount' would drop the
+          // history entry and the other steps `onQuery` takes.
+          if (props.timeRangeRunOnValid !== 'query') {
+            // `useExploreRunOnValid` records the queried controls when the
+            // held run goes out
+            props.actions.setTimeRangeRunOnValid('mount');
+          }
+          return;
+        }
+        props.actions.triggerQuery(true, props.chart.id);
+        setLastQueriedControls(props.controls);
+      },
+    },
+  );
 
   function toggleCollapse() {
     setIsCollapsed(!isCollapsed);
@@ -1457,6 +1498,19 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
             'main-explore-content',
             isCollapsed ? 'col-sm-9' : 'col-sm-7',
           )}
+          data-test="explore-chart-version-history-gate"
+          // The history overlay covers the column's right edge: reserve its
+          // width inside the border-box so nothing in the column sits under it
+          // without changing the column's outer width. Inline, so it beats the
+          // class rule.
+          style={
+            reservesVersionHistorySpace
+              ? {
+                  paddingRight:
+                    VERSION_HISTORY_PANEL_WIDTH + theme.sizeUnit * 4,
+                }
+              : undefined
+          }
         >
           {/* Inside the chart column, not above the row: above it this
               spans the data panel and the controls too, and pushes all

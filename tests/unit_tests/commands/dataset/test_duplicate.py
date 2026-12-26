@@ -126,7 +126,9 @@ def test_duplicate_dataset_access_check_passes_through() -> None:
 def test_duplicate_dataset_auth_check_drops_reserved_params() -> None:
     """
     The copy's SQL access check renders with the base's params minus the names
-    the template processor consumes structurally, matching execution.
+    the template processor takes as its own keyword arguments, matching
+    execution. A param named ``query`` is an ordinary template variable there,
+    so it is kept.
     """
     mock_dataset = MagicMock()
     mock_dataset.id = 1
@@ -153,7 +155,7 @@ def test_duplicate_dataset_auth_check_drops_reserved_params() -> None:
         ).validate()
 
     sql_call = next(c for c in mock_access.call_args_list if c.kwargs.get("sql"))
-    assert sql_call.kwargs["template_params"] == {"t": "a"}
+    assert sql_call.kwargs["template_params"] == {"t": "a", "query": 1}
 
 
 def test_duplicate_dataset_copy_requires_data_access() -> None:

@@ -111,16 +111,12 @@ def test_load_contents_builds_correct_import_structure():
         assert "__SQLALCHEMY_EXAMPLES_URI__" not in db_content
         assert test_examples_uri in db_content
 
-        # Verify metadata is present
         assert "metadata.yaml" in contents
 
-        # Verify dataset is discovered with correct key prefix
         assert "datasets/examples/test_example.yaml" in contents
 
-        # Verify dashboard is discovered with correct key prefix
         assert "dashboards/test_example.yaml" in contents
 
-        # Verify chart is discovered with correct key prefix
         assert "charts/test_example/test_chart.yaml" in contents
 
         # Verify schema normalization happened (main -> null)

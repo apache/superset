@@ -22,7 +22,7 @@ This tool adds a chart to an existing dashboard with automatic layout positionin
 """
 
 import logging
-from typing import Any, Dict
+from typing import Any
 
 from fastmcp import Context
 from sqlalchemy.exc import SQLAlchemyError
@@ -60,7 +60,7 @@ logger = logging.getLogger(__name__)
 
 
 def _add_chart_to_layout(
-    layout: Dict[str, Any],
+    layout: dict[str, Any],
     chart: Any,
     chart_id: int,
     row_key: str,
@@ -130,7 +130,7 @@ def _add_chart_to_layout(
 
 
 def _resolve_parent_container(
-    layout: Dict[str, Any],
+    layout: dict[str, Any],
     dashboard_id: int,
     target_tab: str | None,
 ) -> tuple[str, None] | tuple[None, AddChartToDashboardResponse]:
@@ -360,13 +360,8 @@ def add_chart_to_existing_dashboard(  # noqa: C901 — complexity is structural 
             command = UpdateDashboardCommand(request.dashboard_id, update_data)
             updated_dashboard = command.run()
 
-        # Re-fetch the dashboard with eager-loaded relationships to avoid
-        # "Instance is not bound to a Session" errors when serializing
-        # chart .tags and .editors.  The preceding command.run() commit may
-        # invalidate the session in multi-tenant environments; on failure,
-        # return a minimal response using only scalar attributes that are
-        # already loaded — relationship fields (editors, tags, slices) would
-        # trigger lazy-loading on the same dead session.
+        # Return scalar fields if the re-fetch fails with a database error.
+        # See docs/decisions/mcp-post-commit-responses.md.
         from sqlalchemy.orm import subqueryload
 
         from superset.daos.dashboard import DashboardDAO

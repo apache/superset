@@ -792,13 +792,16 @@ def intersect_time_ranges(
     scope_range: str,
     model_range: str | None,
     normalize_bound: Callable[[datetime], datetime] = normalize_time_bound,
+    now: datetime | None = None,
 ) -> str:
     """The window both ranges allow, as a time range string.
 
     The scope's own string is kept when the model adds nothing, so relative
     ranges keep their exact dataset semantics (grain alignment, timezone).
     normalize_bound must match the destination dataset's SQL interpretation;
-    without dataset settings, naive timestamps are treated as UTC.
+    without dataset settings, naive timestamps are treated as UTC. Relative
+    ranges resolve on ``now``, the destination dataset's clock when it has a
+    timezone, as its own queries do.
     """
     from superset.common.utils.time_range_utils import (
         get_since_until_from_time_range,
@@ -808,10 +811,10 @@ def intersect_time_ranges(
         return scope_range
     try:
         scope_since, scope_until = get_since_until_from_time_range(
-            time_range=scope_range
+            time_range=scope_range, now=now
         )
         model_since, model_until = get_since_until_from_time_range(
-            time_range=model_range
+            time_range=model_range, now=now
         )
     except ValueError as ex:
         raise MCPDashboardScopeError(
@@ -938,12 +941,14 @@ def _compose_chart_request(
     request: Any, scope: DashboardScope, *, returns_rows: bool
 ) -> Any:
     identifier = _field(request, "identifier")
-    if returns_rows and _field(request, "form_data_key"):
+    if returns_rows and (
+        _field(request, "form_data_key") or _field(request, "permalink_key")
+    ):
         # Unsaved Explore state can query any dataset with any filters; the
         # chart it was opened from says nothing about what it reads.
         raise MCPDashboardScopeError(
-            "unsaved chart state (form_data_key) is not part of the dashboard, "
-            "so the dashboard's filters cannot be mapped to it.",
+            "unsaved chart state (form_data_key or permalink_key) is not part "
+            "of the dashboard, so its filters cannot be mapped to that state.",
             _USE_CHART_TOOLS,
         )
     if identifier is None:
@@ -1037,6 +1042,7 @@ def scoped_dataset_query(
     time_range: str | None,
     time_column: str | None,
     normalize_bound: Callable[[datetime], datetime] = normalize_time_bound,
+    now: datetime | None = None,
 ) -> tuple[list[dict[str, Any]], str | None, str | None]:
     """AND the dashboard constraints into a name-based dataset query.
 
@@ -1080,7 +1086,7 @@ def scoped_dataset_query(
                 "the dashboard time range.",
             )
         time_range = intersect_time_ranges(
-            constraints.time_range, time_range, normalize_bound
+            constraints.time_range, time_range, normalize_bound, now
         )
         time_column = scope_column
 
@@ -1160,6 +1166,8 @@ def _rewrite_dataset_request(
     dataset: Any,
     make_filter: Callable[[dict[str, Any]], Any],
 ) -> Any:
+    from superset.common.utils.time_range_utils import get_dataset_now
+
     time_col = next(
         (col for col in dataset.columns if col.column_name == constraints.time_column),
         None,
@@ -1174,16 +1182,38 @@ def _rewrite_dataset_request(
         return cast(datetime, bound)
 
     request_filters = list(_field(request, "filters") or [])
+    original_time_column = _field(request, "time_column")
+    temporal_columns = {c.column_name for c in dataset.columns if c.is_dttm}
     filters, time_range, time_column = scoped_dataset_query(
         constraints,
         subject=f"dataset {getattr(dataset, 'table_name', dataset.id)!r}",
         columns={column.column_name for column in dataset.columns},
-        temporal_columns={c.column_name for c in dataset.columns if c.is_dttm},
+        temporal_columns=temporal_columns,
         filters=[_as_clause(f) for f in request_filters],
         time_range=_field(request, "time_range"),
-        time_column=_field(request, "time_column"),
+        time_column=original_time_column,
         normalize_bound=normalize_bound,
+        now=get_dataset_now(dataset),
     )
+    if (
+        _field(request, "time_grain")
+        and original_time_column is None
+        and time_column is not None
+    ):
+        requested_cols = _field(request, "columns") or []
+        requested_dttm = next(
+            (col for col in requested_cols if col in temporal_columns),
+            None,
+        )
+        if requested_dttm is not None and requested_dttm != time_column:
+            raise MCPDashboardScopeError(
+                f"time_grain on {requested_dttm!r} conflicts with the "
+                f"dashboard's time filter on {time_column!r}: rewriting "
+                f"time_column to {time_column!r} would bucket {time_column!r} "
+                f"instead of {requested_dttm!r}.",
+                f"Group by {time_column!r} instead, omit time_grain, or use "
+                "the dashboard's charts.",
+            )
     scope_filters = [make_filter(clause) for clause in filters[len(request_filters) :]]
     return _with_fields(
         request,
@@ -1340,6 +1370,7 @@ SCOPE_NEUTRAL_TOOLS = frozenset(
         # query as the viewer when rendered; these tools return no rows.
         "apply_canvas_draft_ops",
         "commit_canvas_draft",
+        "convert_dashboard_to_canvas",
         "create_canvas",
         "create_canvas_draft",
         "delete_canvas_draft",

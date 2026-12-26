@@ -14,10 +14,12 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import ast
 import io
 import re
 import subprocess
 from pathlib import Path
+from typing import Any
 from unittest import mock
 from urllib.error import HTTPError, URLError
 
@@ -399,6 +401,19 @@ def test_image_tag_compose_changes_trigger_python_tests() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset-frontend/src/features/canvas/gridCases.json",
+        "superset-frontend/src/dashboard/util/tabUrlNamesCases.json",
+    ],
+)
+def test_shared_test_fixtures_trigger_python_tests(path: str) -> None:
+    """Python tests read these frontend files, so editing one alone must
+    still run them."""
+    assert change_detector.detect_changes([path], change_detector.PATTERNS["python"])
+
+
 def test_docker_workflow_changes_trigger_docker_build() -> None:
     """A change to only the docker-build workflow file itself (no
     Dockerfile/docker-compose/app-code changes) must still be classified as
@@ -429,6 +444,84 @@ def test_grype_config_changes_trigger_docker_build() -> None:
         [".grype.yaml"],
         change_detector.PATTERNS["docker"],
     )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "requirements/base.txt",
+        "pyproject.toml",
+        "setup.py",
+        "superset-core/pyproject.toml",
+        "superset-extensions-cli/pyproject.toml",
+        "superset-frontend/package.json",
+        "superset-frontend/package-lock.json",
+        "superset-frontend/packages/superset-ui-core/package.json",
+        "superset-frontend/.npmrc",
+        "superset-websocket/package-lock.json",
+        "scripts/docker-build-plan.sh",
+        "scripts/docker-build-extra-flags.sh",
+        "scripts/docker-publish-guard.sh",
+        ".github/actions/setup-docker/action.yml",
+        ".github/actions/setup-supersetbot/action.yml",
+        ".dockerignore",
+        "superset-frontend/webpack.config.js",
+        "superset-frontend/webpack.proxy-config.js",
+        "superset-frontend/babel.config.js",
+        "superset-frontend/tsconfig.json",
+    ],
+)
+def test_dependency_manifests_trigger_pr_docker_build(path: str) -> None:
+    assert change_detector.detect_changes(
+        [path], change_detector.PATTERNS["docker-deps"]
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset/views/core.py",
+        "superset-frontend/src/views/App.tsx",
+        "superset-frontend/packages/superset-ui-core/src/index.ts",
+        "tests/unit_tests/conftest.py",
+        "superset-frontend/src/webpack.config.js",
+        "superset-frontend/packages/superset-ui-core/tsconfig.json",
+        "scripts/docker-build-plan.sh.bak",
+        ".github/actions/setup-backend/action.yml",
+    ],
+)
+def test_app_code_does_not_trigger_pr_docker_build(path: str) -> None:
+    assert not change_detector.detect_changes(
+        [path],
+        [*change_detector.PATTERNS["docker"], *change_detector.PATTERNS["docker-deps"]],
+    )
+
+
+@pytest.mark.parametrize(
+    ("job", "expected"),
+    [
+        # One reference for the pull_request branch, one for the push branch.
+        ("docker-build", 2),
+        # Runs on master pushes only.
+        ("docker-build-arm64", 1),
+    ],
+)
+def test_docker_jobs_build_on_docker_deps_for_every_event(
+    job: str, expected: int
+) -> None:
+    """A push changing only a "docker-deps" path (`.dockerignore`, `MANIFEST.in`,
+    ...) matches none of python/frontend/docker, so the image jobs have to read
+    the group themselves on pushes as well as on pull requests."""
+    # pylint: disable=import-outside-toplevel
+    import yaml
+
+    workflow = yaml.safe_load(
+        (
+            Path(change_detector.__file__).parents[1] / ".github/workflows/docker.yml"
+        ).read_text(encoding="utf-8")
+    )
+    condition = workflow["jobs"][job]["if"]
+    assert condition.count("needs.setup.outputs.docker-deps == 'true'") == expected
 
 
 def test_fetch_changed_files_push_uses_full_push_range() -> None:
@@ -615,6 +708,16 @@ def test_lease_backend_changes_trigger_semantic_cache_coordination(path: str) ->
         "requirements/base.txt",
         "tests/integration_tests/charts/data/api_tests.py",
         ".github/workflows/superset-python-presto-hive.yml",
+        ".github/workflows/bashlib.sh",
+        "superset/databases/api.py",
+        "tests/conftest.py",
+        "tests/common/query_context_generator.py",
+        "tests/example_data/data_loading/pandas/pandas_data_loader.py",
+        "tests/integration_tests/base_tests.py",
+        "tests/integration_tests/test_app.py",
+        "tests/integration_tests/constants.py",
+        "tests/integration_tests/fixtures/birth_names_dashboard.py",
+        "tests/integration_tests/fixtures/energy_dashboard.py",
     ],
 )
 def test_engine_flow_changes_trigger_presto_hive(path: str) -> None:
@@ -818,6 +921,9 @@ def test_sdk_changes_trigger_python_unit_workflow(path: str) -> None:
             "superset-frontend/playwright/tests/dashboard/dashboard-test-helpers.ts",
             True,
         ),
+        ("superset/charts/schemas.py", True),
+        ("superset/commands/chart/data/get_data_command.py", True),
+        ("superset-frontend/src/explore/exploreUtils/index.ts", True),
         ("superset-frontend/playwright/tests/explore/chart.spec.ts", False),
         ("superset/app.py", False),
         ("superset-frontend/src/dashboard/components/Header/index.tsx", False),
@@ -876,6 +982,79 @@ def test_last_evaluated_sha_skips_cancelled_and_newer_runs(
 
     api_mock.assert_called_once_with(RUNS_URL)
     assert base == "ran"
+
+
+def test_last_evaluated_sha_skip_failed_passes_over_failed_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed build published nothing, so the diff starts at the last run
+    that succeeded."""
+    _run_env(monkeypatch)
+    runs = {
+        "workflow_runs": [
+            {"id": 499, "head_sha": "failed", "conclusion": "failure"},
+            {"id": 498, "head_sha": "replaced", "conclusion": "cancelled"},
+            {"id": 497, "head_sha": "timed-out", "conclusion": "timed_out"},
+            {"id": 496, "head_sha": "built", "conclusion": "success"},
+        ]
+    }
+    with mock.patch.object(
+        change_detector, "fetch_files_github_api", return_value=runs
+    ):
+        base = change_detector.last_evaluated_sha(
+            "apache/superset", "this", "prev", skip_failed=True
+        )
+
+    assert base == "built"
+
+
+def test_last_evaluated_sha_skip_failed_passes_over_a_queued_rerun(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A re-run of a failed build keeps its run id and has no conclusion while
+    it waits behind this run, so it has published nothing yet: the diff starts
+    at the last run that succeeded, not at the re-run's head."""
+    _run_env(monkeypatch)
+    runs = {
+        "workflow_runs": [
+            {"id": 499, "head_sha": "rerun-of-failed", "conclusion": None},
+            {"id": 498, "head_sha": "built", "conclusion": "success"},
+        ]
+    }
+    with mock.patch.object(
+        change_detector, "fetch_files_github_api", return_value=runs
+    ):
+        base = change_detector.last_evaluated_sha(
+            "apache/superset", "this", "prev", skip_failed=True
+        )
+
+    assert base == "built"
+
+
+def test_main_push_skip_failed_runs_rebuilds_after_a_failed_code_push(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A docs-only push after a code push whose build failed still diffs from
+    the last successful run, so the code change is built."""
+    _run_env(monkeypatch)
+    monkeypatch.setenv("CHANGE_DETECTOR_SINCE_LAST_RUN", "true")
+    monkeypatch.setenv("CHANGE_DETECTOR_SKIP_FAILED_RUNS", "true")
+    monkeypatch.setattr(change_detector, "get_push_event", lambda: {"before": "failed"})
+    runs = {
+        "workflow_runs": [
+            {"id": 499, "head_sha": "failed", "conclusion": "failure"},
+            {"id": 498, "head_sha": "built", "conclusion": "success"},
+        ]
+    }
+    monkeypatch.setattr(change_detector, "fetch_files_github_api", lambda url: runs)
+    diff_mock = mock.MagicMock(return_value=["docs/README.md", "superset/app.py"])
+    monkeypatch.setattr(change_detector, "changed_files_push", diff_mock)
+
+    assert change_detector.push_changed_files("apache/superset", "this") == [
+        "docs/README.md",
+        "superset/app.py",
+    ]
+    diff_mock.assert_called_once_with("apache/superset", "this", "built")
 
 
 def test_last_evaluated_sha_counts_an_in_progress_run(
@@ -1103,6 +1282,9 @@ APP_ROOT_CASES = [
     ("superset-frontend/playwright/pages/DashboardPage.ts", True),
     ("superset-frontend/playwright/components/core/Modal.ts", True),
     ("superset-frontend/playwright/tests/explore/chart.spec.ts", True),
+    ("superset-frontend/src/explore/exploreUtils/index.ts", True),
+    ("tests/integration_tests/superset_test_config.py", True),
+    ("superset-frontend/src/SqlLab/components/ResultSet/index.tsx", True),
     ("superset/tasks/async_queries.py", False),
     ("superset/extensions/metastore_cache.py", False),
     ("superset-frontend/src/dashboard/components/Header/index.tsx", False),
@@ -1127,3 +1309,553 @@ def test_e2e_app_root_group_patterns_each_have_a_case() -> None:
         assert any(
             expected and re.match(pattern, path) for path, expected in APP_ROOT_CASES
         ), pattern
+
+
+def _groups_for(path: str) -> set[str]:
+    return {
+        group
+        for group, patterns in change_detector.PATTERNS.items()
+        if change_detector.detect_changes([path], patterns)
+    }
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset/translations/es/LC_MESSAGES/messages.po",
+        "superset/translations/pt_BR/LC_MESSAGES/messages.po",
+        "superset/translations/messages.pot",
+        "superset/translations/de/LC_MESSAGES/messages.mo",
+    ],
+)
+def test_catalog_only_change_runs_translations_but_no_app_suites(path: str) -> None:
+    """A catalog-only change runs the Translations checks (babel-extract and
+    the language-pack build) and nothing gated on "python" or "python-app"."""
+    groups = _groups_for(path)
+    assert "translations" in groups
+    assert "python" not in groups
+    assert "python-app" not in groups
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset/translations/utils.py",
+        "superset/translations/__init__.py",
+        "superset/translations/babel.cfg",
+        "superset/translations/do-not-translate.txt",
+        "superset/translations/empty_language_pack.json",
+        "superset/translations/requirements.txt",
+        "superset/views/core.py",
+    ],
+)
+def test_non_catalog_superset_files_still_run_python(path: str) -> None:
+    groups = _groups_for(path)
+    assert {"python", "python-app"} <= groups
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "scripts/translations/babel_update.sh",
+        ".github/workflows/superset-translations.yml",
+    ],
+)
+def test_translation_tooling_runs_translations(path: str) -> None:
+    assert "translations" in _groups_for(path)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "tests/unit_tests/sql/parse_tests.py",
+        "tests/unit_tests/conftest.py",
+        "tests/unit_tests/translations/sk_czech_letters_test.py",
+    ],
+)
+def test_unit_test_only_change_skips_app_suites(path: str) -> None:
+    """Python-Unit runs unit tests; Integration, E2E and App CLI don't."""
+    groups = _groups_for(path)
+    assert "python" in groups
+    assert "python-app" not in groups
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "tests/integration_tests/charts/api_tests.py",
+        "tests/integration_tests/superset_test_config.py",
+        "tests/conftest.py",
+        "tests/common/query_context_generator.py",
+        "tests/fixtures/birth_names.py",
+        "tests/example_data/data_loading/base_data_loader.py",
+        "tests/e2e_extensions/README.md",
+        "tests/unit_tests/fixtures/common.py",
+        "tests/unit_tests/annotation_layers/fixtures.py",
+        "tests/unit_tests/commands/report/execution_claim_test.py",
+        "tests/unit_tests/semantic_layers/conftest.py",
+        "tests/unit_tests/__init__.py",
+    ],
+)
+def test_shared_test_support_runs_app_suites(path: str) -> None:
+    groups = _groups_for(path)
+    assert {"python", "python-app"} <= groups
+
+
+def test_python_app_is_python_without_unit_tests_or_catalogs() -> None:
+    """Anything outside tests/unit_tests/ that sets "python" sets "python-app"
+    too, so the app suites never miss a change Python-Unit would see."""
+    for path in [
+        "superset-core/src/superset_core/api.py",
+        "scripts/python_tests.sh",
+        "requirements/base.txt",
+        "pyproject.toml",
+        "setup.py",
+        ".github/actions/setup-backend/action.yml",
+        ".github/workflows/superset-python-integrationtest.yml",
+        "docker-compose-image-tag.yml",
+    ]:
+        assert {"python", "python-app"} <= _groups_for(path), path
+
+
+def _imports(source: str, package: tuple[str, ...] = ()) -> set[str]:
+    """Every module name ``source`` pulls in: absolute imports, relative
+    imports resolved against ``package`` (the package the source sits in),
+    and the names pytest loads from ``pytest_plugins``.
+
+    Not seen: imports built at run time (``importlib``, ``__import__``),
+    names added with ``pytest_plugins += [...]``, and files read by path rather
+    than imported, such as JSON or YAML fixtures.
+    """
+    modules: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom):
+            parts = node.module.split(".") if node.module else []
+            if node.level:
+                if node.level - 1 > len(package):
+                    continue
+                parts = [*package[: len(package) - (node.level - 1)], *parts]
+            if not parts:
+                continue
+            module = ".".join(parts)
+            modules.add(module)
+            modules.update(f"{module}.{alias.name}" for alias in node.names)
+        elif isinstance(node, ast.Import):
+            modules.update(alias.name for alias in node.names)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(
+                isinstance(target, ast.Name) and target.id == "pytest_plugins"
+                for target in targets
+            ):
+                modules.update(
+                    item.value
+                    for item in ast.walk(node.value)
+                    if isinstance(item, ast.Constant) and isinstance(item.value, str)
+                )
+    return modules
+
+
+def _tests_imports(path: Path, root: Path) -> set[str]:
+    return {
+        name
+        for name in _imports(
+            path.read_text(encoding="utf-8"),
+            package=path.relative_to(root).parts[:-1],
+        )
+        if name.split(".")[0] == "tests"
+    }
+
+
+def test_tests_imports_sees_relative_imports_and_pytest_plugins(
+    tmp_path: Path,
+) -> None:
+    """The import walk has to see every way a test module pulls in another:
+    absolute and relative imports, and the names pytest loads from
+    ``pytest_plugins``."""
+    module = tmp_path / "tests" / "integration_tests" / "charts" / "api_tests.py"
+    module.parent.mkdir(parents=True)
+    module.write_text(
+        "import tests.common.logger\n"
+        "import os\n"
+        "from tests.fixtures import birth_names\n"
+        "from superset import db\n"
+        "from . import helpers\n"
+        "from .fixtures import chart\n"
+        "from ..base_tests import SupersetTestCase\n"
+        "from ...unit_tests.fixtures import common\n"
+        "from ..... import too_far\n"
+        'pytest_plugins = "tests.unit_tests.semantic_layers.models_test"\n',
+        encoding="utf-8",
+    )
+    assert _tests_imports(module, tmp_path) == {
+        "tests.common.logger",
+        "tests.fixtures",
+        "tests.fixtures.birth_names",
+        "tests.integration_tests.charts",
+        "tests.integration_tests.charts.helpers",
+        "tests.integration_tests.charts.fixtures",
+        "tests.integration_tests.charts.fixtures.chart",
+        "tests.integration_tests.base_tests",
+        "tests.integration_tests.base_tests.SupersetTestCase",
+        "tests.unit_tests.fixtures",
+        "tests.unit_tests.fixtures.common",
+        "tests.unit_tests.semantic_layers.models_test",
+    }
+
+    plugins = tmp_path / "tests" / "conftest.py"
+    plugins.write_text(
+        'pytest_plugins: list[str] = ["tests.fixtures", "other.plugin"]\n',
+        encoding="utf-8",
+    )
+    assert _tests_imports(plugins, tmp_path) == {"tests.fixtures"}
+
+
+def test_python_app_covers_unit_test_modules_the_app_suites_import() -> None:
+    """The integration suites import some modules from tests/unit_tests/.
+    A change to one of those has to keep running them, so every module they
+    reach (directly or through another module) must be in "python-app".
+
+    This follows what ``_imports`` can see. A file under tests/unit_tests/
+    that an app suite reads by path (a JSON or YAML fixture outside
+    tests/unit_tests/fixtures/) or imports at run time is not checked here."""
+    root = Path(change_detector.__file__).resolve().parents[1]
+
+    def module_file(module: str) -> Path | None:
+        base = root.joinpath(*module.split("."))
+        for candidate in (base / "__init__.py", base.with_suffix(".py")):
+            if candidate.is_file():
+                return candidate
+        return None
+
+    pending = [
+        path
+        for path in (root / "tests").rglob("*.py")
+        if not path.relative_to(root).as_posix().startswith("tests/unit_tests/")
+    ]
+    seen: set[Path] = set()
+    while pending:
+        path = pending.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        for module in _tests_imports(path, root):
+            parts = module.split(".")
+            for end in range(2, len(parts) + 1):
+                if (found := module_file(".".join(parts[:end]))) and found not in seen:
+                    pending.append(found)
+
+    reached = sorted(
+        path.relative_to(root).as_posix()
+        for path in seen
+        if path.relative_to(root).as_posix().startswith("tests/unit_tests/")
+    )
+    assert reached, "expected the integration suites to import some unit-test modules"
+    missing = [
+        path
+        for path in reached
+        if not change_detector.detect_changes(
+            [path], change_detector.PATTERNS["python-app"]
+        )
+    ]
+    assert not missing, (
+        "Add these to UNIT_TEST_MODULES_SHARED_WITH_APP_SUITES in "
+        f"scripts/change_detector.py: {missing}"
+    )
+
+
+def _workflow(name: str) -> dict[str, Any]:
+    # pylint: disable=import-outside-toplevel
+    import yaml
+
+    return yaml.safe_load(_workflow_path(name).read_text(encoding="utf-8"))
+
+
+def _workflow_path(name: str) -> Path:
+    return Path(change_detector.__file__).parents[1] / ".github/workflows" / name
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".github/workflows/superset-translations.yml",
+        ".github/workflows/superset-e2e.yml",
+        ".github/workflows/superset-app-cli.yml",
+        ".github/workflows/superset-python-integrationtest.yml",
+    ],
+)
+def test_workflows_these_tests_read_run_python_unit(path: str) -> None:
+    """The tests below pin gates in these workflow files. Python-Unit runs
+    them, so a change to one of the files has to set "python"."""
+    assert "python" in _groups_for(path)
+
+
+def test_babel_extract_runs_on_translation_changes() -> None:
+    """babel-extract is a required check: on a catalog-only change "python"
+    is unset, so every step that reads the change detector must also run on
+    "translations"."""
+    steps = _workflow("superset-translations.yml")["jobs"]["babel-extract"]["steps"]
+    gated = {
+        step["name"]: step["if"]
+        for step in steps
+        if "steps.check.outputs." in str(step.get("if", ""))
+    }
+    # The steps the check exists for: none may lose its gate, or be gated on
+    # something that doesn't read the detector.
+    assert {
+        "Setup Python",
+        "Check messages.pot matches a fresh extraction",
+        "Check the do-not-translate registry is respected",
+        "Run babel_update against PR source",
+        "Check for translation regression",
+    } <= set(gated)
+    for name, condition in gated.items():
+        if name == "Catalog unit tests":
+            # Runs only when Python-Unit doesn't.
+            assert condition == (
+                "steps.check.outputs.translations == 'true' && "
+                "steps.check.outputs.python != 'true'"
+            )
+            continue
+        # A term of its own: joined to another one by &&, it would not run the
+        # step on "translations" alone.
+        terms = [term.strip() for term in condition.split("||")]
+        assert "steps.check.outputs.translations == 'true'" in terms, name
+
+
+# Libraries the tests read .po/.pot catalogs with: polib, and Babel's
+# pofile reader (check_pot_drift_test.py uses ``babel.messages.pofile``).
+_CATALOG_READERS = ("polib", "babel.messages.pofile")
+
+
+# Calls that build a path from the object they are called on or their arguments.
+_PATH_CALLS = {"glob", "rglob", "join", "joinpath"}
+
+
+def _assigned_values(tree: ast.AST) -> dict[str, list[ast.expr]]:
+    """Every value assigned to each name in ``tree``, whatever the scope."""
+    assigned: dict[str, list[ast.expr]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    assigned.setdefault(target.id, []).append(node.value)
+    return assigned
+
+
+def _starts_from_file(
+    expression: ast.expr, assigned: dict[str, list[ast.expr]]
+) -> bool:
+    """Whether ``expression`` uses a ``__file__``, directly or through the
+    names in ``assigned``."""
+    pending = [expression]
+    seen: set[str] = set()
+    while pending:
+        for node in ast.walk(pending.pop()):
+            if isinstance(node, ast.Attribute) and node.attr == "__file__":
+                return True
+            if isinstance(node, ast.Name) and node.id not in seen:
+                if node.id == "__file__":
+                    return True
+                seen.add(node.id)
+                pending.extend(assigned.get(node.id, []))
+    return False
+
+
+def _path_parts(node: ast.AST) -> list[ast.expr]:
+    """What ``node`` adds to a path: the right side of a ``/``, or the
+    arguments of one of the ``_PATH_CALLS``."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        return [node.right]
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in _PATH_CALLS
+    ):
+        return node.args
+    return []
+
+
+def _refers_to_committed_catalog(source: str) -> bool:
+    """Whether ``source`` builds a path to a ``.po``/``.pot`` file starting
+    from a ``__file__``, e.g. ``_DIR / "messages.pot"`` or
+    ``_DIR.glob("*/LC_MESSAGES/messages.po")``, where ``_DIR`` may be assigned
+    in steps. A path under ``tmp_path`` or a bare path string doesn't count.
+    Names are matched across the whole module, whatever their scope."""
+    if ".po" not in source:
+        return False  # skips parsing nearly every test module
+    tree = ast.parse(source)
+    assigned = _assigned_values(tree)
+    return any(
+        isinstance(part, ast.Constant)
+        and isinstance(part.value, str)
+        and part.value.endswith((".po", ".pot"))
+        and _starts_from_file(node, assigned)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.expr)
+        for part in _path_parts(node)
+    )
+
+
+def _reads_catalogs(source: str) -> bool:
+    """Whether a test module reads catalogs: it imports one of the
+    ``_CATALOG_READERS``, in any form (``import polib``, ``from babel.messages
+    import pofile``, ``from babel.messages.pofile import read_po``), or refers
+    to a committed catalog by path, as a test handing it to a script does."""
+    return any(
+        name == reader or name.startswith(f"{reader}.")
+        for name in _imports(source)
+        for reader in _CATALOG_READERS
+    ) or _refers_to_committed_catalog(source)
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("import polib", True),
+        ("from polib import pofile", True),
+        ("import babel.messages.pofile", True),
+        ("from babel.messages import pofile", True),
+        ("from babel.messages.pofile import read_po", True),
+        ("from babel.messages.catalog import Catalog", False),
+        ("from babel.messages.mofile import write_mo", False),
+        ("import polibx", False),
+        # Paths built from __file__, directly or through assigned names.
+        ('Path(__file__).parents[3] / "superset" / "messages.pot"', True),
+        ('Path(change_detector.__file__).parent / "messages.po"', True),
+        ('A = Path(__file__)\nB = A / "translations"\nB / "messages.pot"', True),
+        ('A: Path = Path(__file__)\nA.glob("*/LC_MESSAGES/messages.po")', True),
+        ('A = Path(__file__)\nsorted(A.rglob("*.po"))', True),
+        ('Path(__file__).joinpath("translations", "messages.pot")', True),
+        ('os.path.join(os.path.dirname(__file__), "messages.po")', True),
+        # Throwaway catalogs, bare path strings and other files don't count.
+        ('A = Path(__file__)\ntmp_path / "messages.po"', False),
+        ('A = tmp_path / "es"\nA / "messages.po"', False),
+        ('A = A / "es"\nA / "messages.po"', False),
+        ('detect(["superset/translations/messages.pot"], __file__)', False),
+        ('Path(__file__).parent / "messages.json"', False),
+        ("", False),
+    ],
+)
+def test_reads_catalogs(source: str, expected: bool) -> None:
+    assert _reads_catalogs(source) is expected
+
+
+def test_catalog_unit_tests_cover_every_test_that_reads_a_catalog() -> None:
+    """Python-Unit skips a catalog-only change, so babel-extract runs the
+    tests that read the committed catalogs. Its target list is written out by
+    hand; every test module that reads a catalog, or refers to a committed one
+    by path, has to sit under one of them."""
+    root = Path(change_detector.__file__).resolve().parents[1]
+    steps = _workflow("superset-translations.yml")["jobs"]["babel-extract"]["steps"]
+    (command,) = [
+        step["run"] for step in steps if step.get("name") == "Catalog unit tests"
+    ]
+    targets = [word for word in command.split() if word.startswith("tests/")]
+    assert targets
+    for target in targets:
+        assert (root / target).is_dir(), target
+
+    readers = [
+        path.relative_to(root).as_posix()
+        for path in (root / "tests").rglob("*.py")
+        if _reads_catalogs(path.read_text(encoding="utf-8"))
+    ]
+    assert readers, "expected some tests to read the catalogs"
+    missing = [
+        path
+        for path in readers
+        if not any(path.startswith(f"{target}/") for target in targets)
+    ]
+    assert not missing, (
+        "Move these under a path the Catalog unit tests step runs, or add "
+        f"their path to it in superset-translations.yml: {missing}"
+    )
+
+
+def test_babel_extract_has_time_for_the_catalog_unit_tests() -> None:
+    """babel-extract is a required check. The catalog unit tests are a few
+    hundred serial tests on top of a job that took about as long without
+    them, so the 10 minutes it had before they were added is too tight."""
+    job = _workflow("superset-translations.yml")["jobs"]["babel-extract"]
+    assert any(step.get("name") == "Catalog unit tests" for step in job["steps"])
+    assert job["timeout-minutes"] >= 15
+
+
+APP_SUITE_WORKFLOWS = [
+    "superset-python-integrationtest.yml",
+    "superset-e2e.yml",
+    "superset-app-cli.yml",
+]
+
+
+@pytest.mark.parametrize("workflow_file", APP_SUITE_WORKFLOWS)
+def test_app_suites_gate_on_python_app(workflow_file: str) -> None:
+    """The app suites read "python-app", never "python", and compare it with
+    'true': the detector writes nothing for an unset group, and Actions would
+    treat any other non-empty string as true."""
+    text = _workflow_path(workflow_file).read_text(encoding="utf-8")
+    assert not re.search(r"outputs\.python(?![-\w])", text)
+
+    conditions = []
+    for job in _workflow(workflow_file)["jobs"].values():
+        conditions.append(str(job.get("if", "")))
+        conditions.extend(str(step.get("if", "")) for step in job["steps"])
+    readers = [
+        condition for condition in conditions if "outputs.python-app" in condition
+    ]
+    assert readers
+    for condition in readers:
+        assert len(re.findall(r"outputs\.python-app", condition)) == len(
+            re.findall(r"outputs\.python-app == 'true'", condition)
+        ), condition
+
+
+@pytest.mark.parametrize(
+    "workflow_file,job",
+    [
+        ("superset-python-integrationtest.yml", "test-mysql"),
+        ("superset-python-integrationtest.yml", "test-postgres"),
+        ("superset-python-integrationtest.yml", "test-sqlite"),
+        ("superset-e2e.yml", "testdata"),
+        ("superset-e2e.yml", "playwright-tests"),
+        ("superset-e2e.yml", "playwright-tests-gaq"),
+    ],
+)
+def test_app_suite_job_runs_on_python_app(workflow_file: str, job: str) -> None:
+    """A skipped job counts as passing, so each suite is pinned by name: one
+    gated on another group, or on nothing, would go unnoticed otherwise."""
+    condition = str(_workflow(workflow_file)["jobs"][job].get("if", ""))
+    assert "needs.changes.outputs.python-app == 'true'" in condition
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "docs/docs/intro.md",
+        "superset/db_engine_specs/postgres.py",
+        ".github/workflows/superset-docs-verify.yml",
+        ".github/actions/change-detector/action.yml",
+        "scripts/change_detector.py",
+        "README.md",
+        "superset-frontend/packages/superset-core/src/index.ts",
+        "superset-frontend/packages/superset-ui-core/src/components/Button/index.tsx",
+    ],
+)
+def test_docs_group_covers_docs_build_inputs(path: str) -> None:
+    assert change_detector.detect_changes([path], change_detector.PATTERNS["docs"])
+
+
+def test_docs_group_skips_unrelated_files() -> None:
+    assert not change_detector.detect_changes(
+        ["superset/views/core.py", "superset-frontend/src/views/App.tsx"],
+        change_detector.PATTERNS["docs"],
+    )
+
+
+def test_docs_build_runs_unless_the_detector_succeeded() -> None:
+    """A skipped check counts as passing, so a cancelled `changes` job (its own
+    timeout, for example) has to build too, not only a failed one."""
+    condition = _workflow("superset-docs-verify.yml")["jobs"]["build-on-pr"]["if"]
+    assert "needs.changes.result != 'success'" in condition

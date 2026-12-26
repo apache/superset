@@ -16,7 +16,8 @@
 # under the License.
 import functools
 import inspect
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
@@ -213,8 +214,10 @@ def monkeypatch_dialect() -> None:
     ``Inspector.has_table()`` and ``has_schema()`` pass ``info_cache=...`` to them,
     raising ``TypeError: ... got an unexpected keyword argument 'info_cache'``.
     Superset's ``Database.has_table()`` goes through the inspector, so adding a
-    Vertica dataset fails. Those methods are replaced with versions that accept
-    ``**kw`` and pass the names to the catalog queries as bound parameters.
+    Vertica dataset failed. Those methods are replaced with versions that accept
+    ``**kw`` and pass the names to the catalog queries as bound parameters;
+    ``has_table()`` and ``has_schema()`` report a name containing a single quote or
+    backslash as missing, since the reflection methods refuse such names.
 
     The dialect's other reflection methods build their catalog queries with the
     table and schema names placed inside string literals, so a name containing a

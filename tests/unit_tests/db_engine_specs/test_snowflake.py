@@ -412,6 +412,62 @@ def test_extract_errors() -> None:
         )
     ]
 
+    msg = (
+        "000666 (57014): 01c8e209-0002-8567-0002-2fc603f6a006: "
+        "Your account is suspended due to lack of payment method."
+    )
+    result = SnowflakeEngineSpec.extract_errors(Exception(msg))
+    assert result == [
+        SupersetError(
+            message=(
+                "This Snowflake account is suspended due to a lack of payment "
+                "method. Please contact your Snowflake account administrator."
+            ),
+            error_type=SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR,
+            level=ErrorLevel.ERROR,
+            extra={
+                "engine_name": "Snowflake",
+                "issue_codes": [
+                    {
+                        "code": 1017,
+                        "message": "Issue 1017 - User doesn't have the proper "
+                        "permissions.",
+                    }
+                ],
+            },
+        )
+    ]
+
+    msg = (
+        "390913 (08001): None: Failed to connect to DB: "
+        "example-account.snowflakecomputing.com:443. "
+        "Your free trial has ended and all of your virtual warehouses "
+        "have been suspended. Add billing information in the Snowflake "
+        "web UI to continue using the full set of Snowflake features."
+    )
+    result = SnowflakeEngineSpec.extract_errors(Exception(msg))
+    assert result == [
+        SupersetError(
+            message=(
+                "Your Snowflake trial has expired and your warehouses are "
+                "suspended. The Snowflake account owner needs to add billing "
+                "information in the Snowflake web UI to re-enable access."
+            ),
+            error_type=SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR,
+            level=ErrorLevel.ERROR,
+            extra={
+                "engine_name": "Snowflake",
+                "issue_codes": [
+                    {
+                        "code": 1017,
+                        "message": "Issue 1017 - User doesn't have the proper "
+                        "permissions.",
+                    }
+                ],
+            },
+        )
+    ]
+
 
 @mock.patch("sqlalchemy.engine.Engine.connect")
 def test_get_cancel_query_id(engine_mock: mock.Mock) -> None:
@@ -649,6 +705,38 @@ def test_default_catalog_resolves_only_unquoted_identifiers(
         sqlalchemy_uri=f"snowflake://user:pass@account/{identifier}{schema}",
     )
     assert SnowflakeEngineSpec.get_default_catalog(database) == expected
+
+
+@pytest.mark.parametrize(
+    "uri_catalog,catalog,expected",
+    [
+        # every spelling of an unquoted default folds onto its physical name
+        ("sales", "SALES", "SALES"),
+        ("sales", "sales", "SALES"),
+        ("sales", "Sales", "SALES"),
+        ("SALES", "sales", "SALES"),
+        ("Sales", "sales", "SALES"),
+        # a quoted default keeps its case; only that exact spelling matches
+        ('"sales"', "sales", "sales"),
+        ('"sales"', "SALES", "SALES"),
+        ("%22Sales%22", '"Sales"', "Sales"),
+        ("%22Sales%22", "%22Sales%22", "Sales"),
+        # other catalogs are left as given
+        ("sales", "marketing", "marketing"),
+        ("sales", "Marketing", "Marketing"),
+    ],
+)
+def test_normalize_catalog(uri_catalog: str, catalog: str, expected: str) -> None:
+    """Fold the default catalog's spellings onto its stored name, nothing else."""
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+    from superset.models.core import Database
+
+    database = Database(
+        database_name="my_db",
+        sqlalchemy_uri=f"snowflake://user:pass@account/{uri_catalog}/public",
+    )
+    assert SnowflakeEngineSpec.normalize_catalog(database, catalog) == expected
+    assert database.normalize_catalog(catalog) == expected
 
 
 @pytest.mark.parametrize(

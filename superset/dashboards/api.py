@@ -21,9 +21,10 @@ import os
 import tempfile
 import time
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from io import BytesIO
-from typing import Any, Callable, cast, ClassVar
+from typing import Any, cast, ClassVar
 from zipfile import is_zipfile, ZipFile
 
 import rison
@@ -56,6 +57,7 @@ from flask_appbuilder.const import (
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from flask_babel import gettext, ngettext
 from marshmallow import ValidationError
+from sqlalchemy.exc import DBAPIError
 from werkzeug.wrappers import Response as WerkzeugResponse
 from werkzeug.wsgi import ClosingIterator, FileWrapper
 
@@ -180,6 +182,7 @@ from superset.dashboards.schemas import (
     TimeRangeAdjustmentsImportErrorSchema,
     TimeRangeAdjustmentsResponseSchema,
 )
+from superset.databases.error_provenance import is_database_engine_error
 from superset.distributed_lock import DistributedLock
 from superset.exceptions import (
     AcquireDistributedLockFailedException,
@@ -269,6 +272,7 @@ from superset.utils.screenshots import (
     DEFAULT_DASHBOARD_WINDOW_SIZE,
     ScreenshotCacheError,
     ScreenshotCachePayload,
+    StatusValues,
 )
 from superset.utils.urls import get_url_path
 from superset.versioning.api_helpers import (
@@ -935,6 +939,8 @@ class DashboardRestApi(
               $ref: '#/components/responses/403'
             404:
               $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
         """
         try:
             # Reuse the same permission decision for labels and metadata narrowing.
@@ -958,6 +964,24 @@ class DashboardRestApi(
                 for datasource, payload in datasets
             ]
             return self.response(200, result=result)
+        except DBAPIError as ex:
+            # Building a dataset payload can open a live connection to the
+            # analytics database (e.g. to compile the select-star SQL). A
+            # failure there, such as bad credentials or a user without a
+            # default role, is a configuration problem rather than a bug.
+            # Errors that did not come from a Database model engine are
+            # re-raised so genuine defects still surface.
+            if not is_database_engine_error(ex):
+                raise
+            logger.warning(
+                "Error connecting to a database of dashboard %s to build its datasets",
+                id_or_slug,
+                exc_info=True,
+            )
+            return self.response(
+                422,
+                message=gettext("There was an error connecting to the database"),
+            )
         except (TypeError, ValueError) as err:
             raise DatasetValidationError(err) from err
 
@@ -2891,6 +2915,14 @@ class DashboardRestApi(
         def should_enqueue(cache_payload: ScreenshotCachePayload) -> bool:
             if force_needs_new_generation(cache_payload):
                 return True
+            # The read path only serves the current digest, so re-render a
+            # finished entry carrying another (or none). In-progress entries are
+            # left alone: the worker stamps the current digest when it renders.
+            if (
+                not cache_payload.is_in_progress()
+                and cache_payload.get_digest() != screenshot_obj.digest
+            ):
+                return True
             return cache_payload.should_enqueue_task(
                 force,
                 expected_scope=cache_scope,
@@ -2971,7 +3003,9 @@ class DashboardRestApi(
                         request_cache_key,
                         cache_key,
                     )
-                    cache_payload = ScreenshotCachePayload(scope=cache_scope)
+                    cache_payload = ScreenshotCachePayload(
+                        scope=cache_scope, digest=screenshot_obj.digest
+                    )
                     cache_payload.pending()
                     # A force-less staleness refresh of a still-valid capture must
                     # not publish an imageless successor: carry the prior
@@ -2979,18 +3013,22 @@ class DashboardRestApi(
                     # the read path keeps serving it while the refresh renders, and
                     # a failed render retains it (ERROR keeps the image) instead of
                     # leaving image_url at 404 for the error backoff. Any valid,
-                    # scope-matching retained image qualifies -- not only UPDATED --
-                    # so the image also survives a retry that rotates to a fresh
-                    # generation after a prior render failed (whose predecessor is
-                    # ERROR, still carrying the last-good bytes). The successor
-                    # stays PENDING, so concurrent producers still coalesce and the
-                    # worker still recomputes it. Skipped for an explicit force (the
-                    # caller asked to discard the capture) and for a scope mismatch
-                    # (must never serve another object's image).
+                    # scope- and digest-matching retained image qualifies -- not
+                    # only UPDATED -- so the image also survives a retry that
+                    # rotates to a fresh generation after a prior render failed
+                    # (whose predecessor is ERROR, still carrying the last-good
+                    # bytes). The successor stays PENDING, so concurrent producers
+                    # still coalesce and the worker still recomputes it. Skipped for
+                    # an explicit force (the caller asked to discard the capture),
+                    # for a scope mismatch (must never serve another object's
+                    # image), and for a digest mismatch (the worker stamps the
+                    # current digest on this entry before it renders, so only an
+                    # image produced under that same digest may be carried over).
                     if (
                         not force
                         and cached_payload is not None
                         and cached_payload.get_scope() == cache_scope
+                        and cached_payload.get_digest() == screenshot_obj.digest
                         and cached_payload.get_invalid_image_reason() is None
                     ):
                         try:
@@ -3240,6 +3278,19 @@ class DashboardRestApi(
                     404,
                     message=gettext("Not found"),
                     extra={"task_status": cache_payload.get_status()},
+                )
+            # Refuse an image not rendered under the current request's digest
+            # (mirrors the chart read path). A finished entry never becomes
+            # servable, so report Error to stop pollers; an in-progress one keeps
+            # its status because the worker stamps the current digest.
+            if cache_payload.get_digest() != dashboard.digest:
+                status = (
+                    cache_payload.get_status()
+                    if cache_payload.is_in_progress()
+                    else StatusValues.ERROR.value
+                )
+                return self.response(
+                    404, message=gettext("Not found"), extra={"task_status": status}
                 )
 
             filename = get_filename(
@@ -3792,6 +3843,10 @@ class DashboardRestApi(
         ---
         post:
           summary: Set a dashboard's embedded configuration
+          description: >-
+            Sets a dashboard's embedded configuration. Requires the
+            can_set_embedded permission and editorship of the dashboard;
+            dashboard view access alone is not sufficient.
           parameters:
           - in: path
             schema:
@@ -3816,11 +3871,15 @@ class DashboardRestApi(
                         $ref: '#/components/schemas/EmbeddedDashboardResponseSchema'
             401:
               $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
             500:
               $ref: '#/components/responses/500'
         put:
           description: >-
-            Sets a dashboard's embedded configuration.
+            Sets a dashboard's embedded configuration. Requires the
+            can_set_embedded permission and editorship of the dashboard;
+            dashboard view access alone is not sufficient.
           parameters:
           - in: path
             schema:
@@ -3845,9 +3904,19 @@ class DashboardRestApi(
                         $ref: '#/components/schemas/EmbeddedDashboardResponseSchema'
             401:
               $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
             500:
               $ref: '#/components/responses/500'
         """
+        # The can_set_embedded permission alone is not enough: changing the
+        # embedded configuration of a dashboard requires editorship of that
+        # dashboard, matching delete_embedded. Admins are deemed editors
+        # of every dashboard.
+        try:
+            security_manager.raise_for_editorship(dashboard)
+        except SupersetSecurityException:
+            return self.response_403()
         try:
             body = self.embedded_config_schema.load(request.json)
 

@@ -29,9 +29,9 @@ getChartTransformPropsRegistry().registerValue('filter_select', transformProps);
 export default {
   title: 'Components/Filter Plugins',
   argTypes: {
-    creatable: { control: 'boolean', defaultValue: true },
-    multiSelect: { control: 'boolean', defaultValue: true },
-    inverseSelection: { control: 'boolean', defaultValue: false },
+    creatable: { control: 'boolean' },
+    multiSelect: { control: 'boolean' },
+    inverseSelection: { control: 'boolean' },
   },
 };
 

@@ -22,7 +22,7 @@ This tool creates a new dashboard with specified charts and layout configuration
 """
 
 import logging
-from typing import Annotated, Any, Dict, List
+from typing import Annotated, Any
 
 from fastmcp import Context
 from flask import g
@@ -59,7 +59,7 @@ from superset.utils import json
 logger = logging.getLogger(__name__)
 
 
-def _create_dashboard_layout(chart_objects: List[Any]) -> Dict[str, Any]:
+def _create_dashboard_layout(chart_objects: list[Any]) -> dict[str, Any]:
     """
     Create a simple dashboard layout with charts arranged in a grid.
 
@@ -69,7 +69,7 @@ def _create_dashboard_layout(chart_objects: List[Any]) -> Dict[str, Any]:
     Args:
         chart_objects: List of Chart ORM objects (not IDs)
     """
-    layout: Dict[str, Any] = {}
+    layout: dict[str, Any] = {}
 
     # Grid configuration based on real Superset dashboard patterns
     # Use 2-chart rows with medium-sized charts (like existing dashboards)
@@ -152,7 +152,7 @@ _DEFAULT_DASHBOARD_TITLE = "Dashboard"
 _MAX_TITLE_LENGTH = 150
 
 
-def _generate_title_from_charts(chart_objects: List[Any]) -> str:
+def _generate_title_from_charts(chart_objects: list[Any]) -> str:
     """
     Build a descriptive dashboard title from the included chart names.
 
@@ -339,7 +339,7 @@ def generate_dashboard(  # noqa: C901
             # When the caller supplied json_metadata_overrides, merge those
             # in shallowly so the LLM can override label_colors / color_scheme
             # / cross_filters_enabled without re-specifying the whole shape.
-            json_metadata_dict: Dict[str, Any] = {
+            json_metadata_dict: dict[str, Any] = {
                 "filter_scopes": {},
                 "expanded_slices": {},
                 "refresh_frequency": 0,
@@ -490,13 +490,8 @@ def generate_dashboard(  # noqa: C901
             f"{get_superset_base_url()}/dashboard/{dashboard.slug or dashboard.id}/"
         )
 
-        # Re-fetch with eager-loaded relationships for serialization.
-        # The preceding commit may invalidate the session in multi-tenant
-        # environments, causing "Can't reconnect until invalid transaction
-        # is rolled back".  Wrap the DAO re-fetch in try/except; on failure,
-        # return a minimal response using only scalar attributes that are
-        # already loaded — relationship fields (editors, tags, slices) would
-        # trigger lazy-loading on the same dead session.
+        # Return scalar fields if the re-fetch fails with a database error.
+        # See docs/decisions/mcp-post-commit-responses.md.
         from superset.daos.dashboard import DashboardDAO
 
         try:

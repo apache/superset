@@ -52,7 +52,6 @@ InteractiveCopyToClipboard.args = {
 InteractiveCopyToClipboard.argTypes = {
   onCopyEnd: { action: 'onCopyEnd' },
   copyNode: {
-    defaultValue: 'Button',
     control: { type: 'radio' },
     options: ['Button', 'Icon', 'Text'],
   },

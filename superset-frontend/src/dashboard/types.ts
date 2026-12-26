@@ -197,6 +197,11 @@ export type DashboardInfo = {
   userId: string;
   dash_edit_perm: boolean;
   json_metadata: string;
+  // Display-only native filter names resolved for the viewer's locale
+  // (read-only), keyed by filter id. Only filters whose name actually
+  // translates appear; the canonical name in json_metadata is untouched.
+  // Absent/null when translation is off or nothing translates.
+  localized_native_filter_names?: Record<string, string> | null;
   metadata: {
     native_filter_configuration: FilterConfigItem[];
     chart_configuration: ChartConfiguration;
@@ -453,4 +458,5 @@ export enum MenuKeys {
   ExportPivotXlsx = 'export_pivot_xlsx',
   EmbedCode = 'embed_code',
   VersionHistory = 'version_history',
+  ConvertToCanvas = 'convert_to_canvas',
 }
