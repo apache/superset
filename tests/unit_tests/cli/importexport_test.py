@@ -382,6 +382,168 @@ def test_import_dashboards_overwrite_all(
     command.return_value.run.assert_called_once_with()
 
 
+@pytest.fixture
+def import_command(mocker: MockerFixture, tmp_path: Path) -> tuple[MagicMock, Path]:
+    mocker.patch("superset.cli.importexport.security_manager.find_user")
+    command = mocker.patch(
+        "superset.commands.dashboard.importers.dispatcher.ImportDashboardsCommand"
+    )
+    command.return_value.warnings = []
+    bundle = tmp_path / "dashboard.yaml"
+    bundle.write_text("key: value\n")
+    return command, bundle
+
+
+@pytest.mark.parametrize("answer", ["n\n", "\n"], ids=["no", "default"])
+def test_import_dashboards_overwrite_all_prompt_aborts(
+    mocker: MockerFixture,
+    app_context: None,
+    import_command: tuple[MagicMock, Path],
+    answer: str,
+) -> None:
+    """
+    In a terminal, ``--overwrite-all`` asks first, and anything but yes stops
+    the import before it touches the target.
+    """
+    command, bundle = import_command
+    mocker.patch("superset.cli.importexport._stdin_is_interactive", return_value=True)
+
+    result = CliRunner().invoke(
+        import_dashboards,
+        ["-p", str(bundle), "-u", "admin", "--overwrite-all"],
+        input=answer,
+    )
+
+    assert result.exit_code == 1, result.output
+    assert "deletes dataset columns, metrics and annotations" in result.output
+    assert "Aborted" in result.output
+    command.assert_not_called()
+
+
+def test_import_dashboards_overwrite_all_prompt_continues_on_yes(
+    mocker: MockerFixture,
+    app_context: None,
+    import_command: tuple[MagicMock, Path],
+) -> None:
+    """In a terminal, answering yes runs the import with ``overwrite_all``."""
+    command, bundle = import_command
+    mocker.patch("superset.cli.importexport._stdin_is_interactive", return_value=True)
+
+    result = CliRunner().invoke(
+        import_dashboards,
+        ["-p", str(bundle), "-u", "admin", "--overwrite-all"],
+        input="y\n",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "Continue?" in result.output
+    assert command.call_args.kwargs["overwrite_all"] is True
+    command.return_value.run.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    "args,interactive",
+    [
+        pytest.param(["--overwrite-all", "--yes"], True, id="yes"),
+        pytest.param(["--overwrite-all", "-y"], True, id="yes-short"),
+        pytest.param([], True, id="no-overwrite-all"),
+        pytest.param(["--yes"], True, id="yes-without-overwrite-all"),
+    ],
+)
+def test_import_dashboards_no_prompt(
+    mocker: MockerFixture,
+    app_context: None,
+    import_command: tuple[MagicMock, Path],
+    args: list[str],
+    interactive: bool,
+) -> None:
+    """
+    ``--yes`` skips the question, and an import without ``--overwrite-all``
+    never asks.
+    """
+    command, bundle = import_command
+    mocker.patch(
+        "superset.cli.importexport._stdin_is_interactive", return_value=interactive
+    )
+
+    result = CliRunner().invoke(
+        import_dashboards, ["-p", str(bundle), "-u", "admin", *args]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "Continue?" not in result.output
+    assert command.call_args.kwargs["overwrite_all"] is ("--overwrite-all" in args)
+    command.return_value.run.assert_called_once_with()
+
+
+def test_import_dashboards_overwrite_all_no_prompt_without_a_terminal(
+    app_context: None,
+    import_command: tuple[MagicMock, Path],
+) -> None:
+    """
+    Without a terminal on stdin (scripts, CI, ``docker exec`` without ``-t``),
+    ``--overwrite-all`` doesn't ask, so existing scripts keep working.
+    CliRunner's stdin is not a terminal, so the real check runs here.
+    """
+    command, bundle = import_command
+
+    result = CliRunner().invoke(
+        import_dashboards,
+        ["-p", str(bundle), "-u", "admin", "--overwrite-all"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "Continue?" not in result.output
+    assert command.call_args.kwargs["overwrite_all"] is True
+    command.return_value.run.assert_called_once_with()
+
+
+def test_import_dashboards_overwrite_all_no_prompt_with_stdin_closed(
+    monkeypatch: pytest.MonkeyPatch,
+    app_context: None,
+    import_command: tuple[MagicMock, Path],
+) -> None:
+    """
+    Python sets ``sys.stdin`` to ``None`` when the process starts with stdin
+    closed (``<&-``); the import runs without asking. CliRunner always supplies
+    a stdin, so the command is called directly.
+    """
+    command, bundle = import_command
+    monkeypatch.setattr("sys.stdin", None)
+
+    import_dashboards.main(
+        ["-p", str(bundle), "-u", "admin", "--overwrite-all"], standalone_mode=False
+    )
+
+    assert command.call_args.kwargs["overwrite_all"] is True
+    command.return_value.run.assert_called_once_with()
+
+
+def test_import_dashboards_overwrite_all_prompts_when_stdin_is_a_terminal(
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    app_context: None,
+    import_command: tuple[MagicMock, Path],
+) -> None:
+    """The real terminal check asks when ``sys.stdin`` reports a terminal."""
+    command, bundle = import_command
+    stdin = mocker.MagicMock()
+    stdin.isatty.return_value = True
+    monkeypatch.setattr("sys.stdin", stdin)
+    confirm = mocker.patch(
+        "superset.cli.importexport.click.confirm", side_effect=click.Abort
+    )
+
+    with pytest.raises(click.Abort):
+        import_dashboards.main(
+            ["-p", str(bundle), "-u", "admin", "--overwrite-all"],
+            standalone_mode=False,
+        )
+
+    confirm.assert_called_once()
+    command.assert_not_called()
+
+
 def _mock_legacy_export(mocker: MockerFixture, skipped: list[str]) -> MagicMock:
     """Stub the legacy export so it reports ``skipped`` and needs no metadata DB."""
 

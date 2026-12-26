@@ -465,7 +465,9 @@ export const ImportModal: FunctionComponent<ImportModelsModalProps> = ({
               checked={overwriteAll}
               onChange={e => setOverwriteAll(e.target.checked)}
             >
-              {t('Also overwrite all assets (charts, datasets and databases)')}
+              {t(
+                'Also overwrite all assets (charts, datasets, databases and annotation layers). Dataset columns, metrics and annotations missing from the file are deleted.',
+              )}
             </Checkbox>
           )}
         </StyledContainer>
