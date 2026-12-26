@@ -29,12 +29,11 @@ from marshmallow import ValidationError
 
 from superset.common.chart_data import ChartDataResultType
 from superset.common.utils.time_range_utils import (
-    get_dataset_now,
-    get_dataset_zone,
     get_offset_custom_or_inherit,
     get_since_until_from_query_object,
     get_since_until_from_time_range,
     get_time_offset_range,
+    get_zone_from_datasource,
     is_valid_date,
     is_valid_date_range,
 )
@@ -48,13 +47,16 @@ from superset.exceptions import QueryObjectValidationError
 from superset.extensions import feature_flag_manager, security_manager
 from superset.superset_typing import TimeWindow
 from superset.time_range_limits.policy import (
+    datasource_now,
+    datasource_timezone,
+    datasource_zone,
     date_range_failure,
     FEATURE_FLAG,
     get_effective_time_range_limits,
     load_global,
     load_level,
     naive_bound,
-    server_timezone,
+    ResolvedTimeRangeLimits,
     TimeRangeLimits,
     TimeRangeLimitsInvalidError,
     TimeRangeLimitsUnavailableError,
@@ -266,22 +268,8 @@ def get_query_ranges(
     ]
 
 
-def limits_now(datasource: Explorable) -> datetime:
-    """
-    The time the limits are measured from: the dataset's clock when it has a
-    timezone, as its relative ranges are resolved on that clock, else the server's.
-    """
-    return get_dataset_now(datasource) or datetime.now()
-
-
-def _limits_timezone(datasource: Explorable, now: datetime) -> str:
-    """The time zone ``limits_now`` reads, as a label to show."""
-    zone = get_dataset_zone(datasource)
-    return zone.key if zone is not None else server_timezone(now)
-
-
 def _filter_range(
-    value: str, query: Mapping[str, Any], now: datetime | None = None
+    value: str, query: Mapping[str, Any], datasource: Explorable | None = None
 ) -> tuple[datetime | None, datetime | None]:
     """The range of a time filter's ``value``, a query error when it can't be parsed."""
     try:
@@ -289,7 +277,7 @@ def _filter_range(
             time_range=value,
             time_shift=query.get("time_shift"),
             extras=query.get("extras"),
-            now=now,
+            datasource=datasource,
         )
     except ValueError as ex:
         raise UnparsableFilterRangeError(str(ex)) from ex
@@ -326,7 +314,6 @@ def get_sourced_query_ranges(
     column_names = {col.column_name for col in datasource.columns}
     dttm_col = granularity if granularity in column_names else None
 
-    now = get_dataset_now(datasource)
     ranges: list[ColumnRange] = []
     if granularity and result_type != ChartDataResultType.SAMPLES:
         since, until = query.get("from_dttm"), query.get("to_dttm")
@@ -347,11 +334,11 @@ def get_sourced_query_ranges(
     kind = "time_range" if from_time_range else "adhoc_filter"
     ranges.extend(
         _filter_ranges(
+            datasource,
             query_object,
             query,
             filters,
             lambda flt: ((kind, positions.get(id(flt))), *shifted),
-            now,
         )
     )
 
@@ -361,21 +348,26 @@ def get_sourced_query_ranges(
         ranges.append((None, None, None, None, ()))
 
     if query_object.time_offsets:
-        ranges.extend(_time_offset_ranges(query_object, filters, now))
+        ranges.extend(_time_offset_ranges(query_object, filters))
     if _is_templated(datasource):
         return [
-            (naive_bound(since), naive_bound(until), offset, origins)
+            (
+                naive_bound(since, datasource),
+                naive_bound(until, datasource),
+                offset,
+                origins,
+            )
             for _column, since, until, offset, origins in ranges
         ] + ranking_ranges
-    return [*_combine(ranges), *ranking_ranges]
+    return [*_combine(ranges, datasource), *ranking_ranges]
 
 
 def _filter_ranges(
+    datasource: Explorable,
     query_object: QueryObject,
     query: Mapping[str, Any],
     filters: list[tuple[str, dict[str, Any]]],
     origins_of: Callable[[dict[str, Any]], tuple[Origin, ...]],
-    now: datetime | None,
 ) -> list[ColumnRange]:
     """
     The range of each bounding filter, on its column. The pair an Interval
@@ -389,12 +381,12 @@ def _filter_ranges(
         if overlap and flt is overlap[1]:
             continue
         if overlap and flt is overlap[0]:
-            since, _open = _filter_range(overlap[1]["val"], query, now)
-            _open, until = _filter_range(flt["val"], query, now)
+            since, _open = _filter_range(overlap[1]["val"], query, datasource)
+            _open, until = _filter_range(flt["val"], query, datasource)
             origins = (*origins_of(flt), *origins_of(overlap[1]))
             ranges.append((column, since, until, None, tuple(dict.fromkeys(origins))))
         elif isinstance(value, str):
-            since, until = _filter_range(value, query, now)
+            since, until = _filter_range(value, query, datasource)
             ranges.append(
                 (
                     column,
@@ -475,7 +467,7 @@ def _inline_series_ranges(
         and spec.time_groupby_inline
     ):
         ranking_filters = [entry for entry in ranges if entry[4][0][0] != "granularity"]
-        return _combine(ranking_filters) or (
+        return _combine(ranking_filters, datasource) or (
             [(None, None, None, ())] if has_temporal_column(datasource) else []
         )
 
@@ -756,7 +748,9 @@ def _granularity(datasource: Explorable, query: Mapping[str, Any]) -> str | None
     return granularity
 
 
-def _combine(ranges: list[ColumnRange]) -> list[SourcedRange]:
+def _combine(
+    ranges: list[ColumnRange], datasource: Explorable | None = None
+) -> list[SourcedRange]:
     """
     The overlap of the ranges on each column, per time comparison, in the order
     each column first appears.
@@ -766,14 +760,20 @@ def _combine(ranges: list[ColumnRange]) -> list[SourcedRange]:
     comparison has a closed range: it adds no clause to the SQL. A column whose
     ranges don't overlap gives its ranges each alone. A range with no column stays
     on its own. A combined range names the origins of every range in it. A
-    bound with a UTC offset is combined as its naive UTC time, see
-    ``naive_bound``.
+    bound with a UTC offset is combined as ``naive_bound`` reads it for
+    ``datasource``.
     """
+    instant = ResolvedTimeRangeLimits(zone=get_zone_from_datasource(datasource)).instant
     groups: dict[Any, list[SourcedRange]] = {}
     for index, (column, since, until, offset, origins) in enumerate(ranges):
         key = index if column is None else (column, offset)
         groups.setdefault(key, []).append(
-            (naive_bound(since), naive_bound(until), offset, origins)
+            (
+                naive_bound(since, datasource),
+                naive_bound(until, datasource),
+                offset,
+                origins,
+            )
         )
 
     combined: dict[Any, SourcedRange] = {}
@@ -781,8 +781,8 @@ def _combine(ranges: list[ColumnRange]) -> list[SourcedRange]:
         sinces = [since for since, _until, _offset, _o in group if since is not None]
         untils = [until for _since, until, _offset, _o in group if until is not None]
         combined[key] = (
-            max(sinces) if sinces else None,
-            min(untils) if untils else None,
+            max(sinces, key=instant) if sinces else None,
+            min(untils, key=instant) if untils else None,
             group[0][2],
             tuple(
                 dict.fromkeys(origin for *_r, origins in group for origin in origins)
@@ -796,7 +796,7 @@ def _combine(ranges: list[ColumnRange]) -> list[SourcedRange]:
 
     result: list[SourcedRange] = []
     for key, (since, until, offset, origins) in combined.items():
-        if since is not None and until is not None and since > until:
+        if since is not None and until is not None and instant(since) > instant(until):
             result.extend(groups[key])
         elif not (
             isinstance(key, tuple)
@@ -811,7 +811,6 @@ def _combine(ranges: list[ColumnRange]) -> list[SourcedRange]:
 def _time_offset_ranges(
     query_object: QueryObject,
     filters: list[tuple[str, dict[str, Any]]],
-    now: datetime | None = None,
 ) -> list[ColumnRange]:
     outer_since, outer_until = get_since_until_from_query_object(query_object)
     if not outer_since or not outer_until:
@@ -842,7 +841,9 @@ def _time_offset_ranges(
                         column,
                         grain,
                         *get_since_until_from_time_range(
-                            time_range=value, time_shift=offset, now=now
+                            time_range=value,
+                            time_shift=offset,
+                            datasource=query_object.datasource,
                         ),
                     )
                 )
@@ -873,6 +874,7 @@ def _as_filter(
         time_range=f"{since} : {until}",
         time_shift=query_object.time_shift,
         extras=query_object.extras,
+        datasource=query_object.datasource,
     )
 
 
@@ -1354,7 +1356,7 @@ def _check_query_context(query_context: QueryContext) -> None:
     if not (checks := _query_checks(query_context)):
         return
 
-    now = limits_now(datasource)
+    now = datetime.now()
     form_data = query_context.form_data or {}
     filter_preview = form_data.get("type") == "NATIVE_FILTER" and not form_data.get(
         "native_filter_id"
@@ -1456,7 +1458,11 @@ def _bound_value_lists(
         limits = get_effective_time_range_limits(datasource, now, dashboard)
     except TimeRangeLimitsInvalidError:
         return checks, native
-    if limits is None or (window := value_list_window(limits, now)) is None:
+    if (
+        limits is None
+        or (window := value_list_window(limits, datasource_now(datasource, now)))
+        is None
+    ):
         return checks, native
     since, until = window
     bounded, allowed = [], []
@@ -1503,7 +1509,7 @@ def column_values_window(datasource: Explorable) -> TimeWindow | None:
         return None
     if (column := datasource.main_dttm_col) not in (datasource.dttm_cols or []):
         return None
-    now = limits_now(datasource)
+    now = datetime.now()
     with limit_scope(dataset_id=scope_dataset_id(datasource)):
         try:
             limits = get_effective_time_range_limits(datasource, now)
@@ -1514,12 +1520,16 @@ def column_values_window(datasource: Explorable) -> TimeWindow | None:
                 datasource.id,
             )
             raise limits_unavailable_error(datasource, None) from ex
-        if limits is None or (window := value_list_window(limits, now)) is None:
+        if (
+            limits is None
+            or (window := value_list_window(limits, datasource_now(datasource, now)))
+            is None
+        ):
             return None
         since, until = window
         if since == until:
             validate_date_range(
-                None, None, limits, timezone=_limits_timezone(datasource, now)
+                None, None, limits, timezone=datasource_timezone(datasource, now)
             )
     return column, since, until
 
@@ -1705,8 +1715,7 @@ def _check_limits(
         return
 
     dashboard_id = dashboard.id if dashboard is not None else None
-    timezone = _limits_timezone(datasource, now)
-    zone = get_dataset_zone(datasource)
+    timezone = datasource_timezone(datasource, now)
     for ranges, allow_open in checks:
         for since, until, offset in ranges:
             if allow_open and since is None and until is None:
@@ -1719,7 +1728,7 @@ def _check_limits(
                 dashboard_id=dashboard_id,
                 filter_preview=filter_preview,
                 timezone=timezone,
-                zone=zone,
+                zone=datasource_zone(datasource),
             )
 
 
@@ -1759,7 +1768,7 @@ def check_datasource_open_query(
         return
     with limit_scope(dataset_id=scope_dataset_id(datasource)):
         ranges = get_query_ranges(datasource, cast("QueryObject", _DictQuery({})), None)
-        _check_ranges(datasource, dashboard, limits_now(datasource), [(ranges, False)])
+        _check_ranges(datasource, dashboard, datetime.now(), [(ranges, False)])
 
 
 _TIME_FILTER_TYPES = {
@@ -2226,7 +2235,7 @@ def check_chart_date_ranges(
                 _check_ranges(
                     datasource,
                     dashboard,
-                    limits_now(datasource),
+                    datetime.now(),
                     [([(None, None, None)], False)],
                     filter_preview=on_report,
                 )
@@ -2335,11 +2344,16 @@ def _resolves_to(
     value: str,
     since: datetime | None,
     until: datetime | None,
-    now: datetime | None = None,
+    datasource: object | None,
 ) -> bool:
     try:
-        resolved = get_since_until_from_time_range(time_range=value, now=now)
-        return tuple(map(naive_bound, resolved)) == (since, until)
+        resolved = get_since_until_from_time_range(
+            time_range=value, datasource=datasource
+        )
+        return tuple(naive_bound(bound, datasource) for bound in resolved) == (
+            since,
+            until,
+        )
     except (ValueError, OverflowError, ValidationError):
         return False
 
@@ -2347,14 +2361,14 @@ def _resolves_to(
 def chart_range_label(
     chart: Slice,
     failing: tuple[datetime | None, datetime | None] | None = None,
-    now: datetime | None = None,
+    datasource: object | None = None,
 ) -> str | None:
     """
     The saved time range of ``chart`` to show, read from its ``params``: the
     ``TEMPORAL_RANGE`` filter value, or else the ``time_range``, that resolves
     to the ``failing`` range, else the first ``TEMPORAL_RANGE`` filter value,
     else ``time_range``. ``None`` when there is none or it is "No filter".
-    Relative values resolve on ``now``, the clock ``failing`` was read on.
+    Relative values resolve on the clock of ``datasource``, as ``failing`` was.
     """
     try:
         params = json.loads(chart.params or "{}")
@@ -2378,7 +2392,11 @@ def chart_range_label(
         if isinstance(time_range, str) and time_range != NO_TIME_RANGE:
             candidates.append(time_range)
         label = next(
-            (value for value in candidates if _resolves_to(value, *failing, now)),
+            (
+                value
+                for value in candidates
+                if _resolves_to(value, *failing, datasource)
+            ),
             label,
         )
     return (

@@ -99,7 +99,6 @@ from superset.common.grouping_sets import (
 )
 from superset.common.utils import dataframe_utils
 from superset.common.utils.time_range_utils import (
-    get_dataset_now,
     get_offset_custom_or_inherit,
     get_since_until_from_query_object,
     get_since_until_from_temporal_filter,
@@ -209,6 +208,7 @@ from superset.utils.date_parser import (
     is_constant_human_timedelta,
     normalize_time_delta,
     TimeDeltaAmbiguousError,
+    to_instant,
 )
 from superset.utils.dates import (
     datetime_to_epoch,
@@ -232,7 +232,9 @@ from superset.utils.rls import (
 from superset.utils.temporal_semantics import (
     CONFIG_DEFAULT_KEY,
     FEATURE_FLAG,
+    is_hour_or_less,
     parse_zone,
+    repeats_an_hour,
     resolve_temporal_semantics,
     TemporalSemantics,
 )
@@ -2549,6 +2551,19 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             feature_enabled=enabled,
         )
 
+    def _effective_timezone_name(self) -> Optional[str]:
+        """
+        The zone used for time range bounds and labels, or ``None``.
+
+        Falls back to the dataset's own zone when none resolves. With the feature
+        flag off that zone still applies to bounds and labels, as it did before SQL
+        bucketing existed.
+        """
+        semantics = self.temporal_semantics
+        if semantics.zone is not None:
+            return semantics.zone_name
+        return self.get_dataset_timezone()
+
     def get_fetch_values_predicate(
         self,
         template_processor: Optional[  # pylint: disable=unused-argument
@@ -3315,17 +3330,34 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         return str(fmt) if fmt else None
 
     def _is_date_only_column(self, column: str | None) -> bool:
-        """Return whether the column's type holds dates with no time of day (such
-        as ``DATE``), which the dataset timezone must not move. Reads from either
+        """Return whether the column holds dates with no time of day (such as
+        ``DATE``), which the dataset timezone must not move. Reads from either
         a column object or a dict, matching ``_python_date_format``."""
         if not hasattr(self, "get_column") or not (col := self.get_column(column)):
             return False
         column_type = (
             col.get("type") if isinstance(col, dict) else getattr(col, "type", None)
         )
-        return is_date_column_type(
-            self.db_engine_spec, column_type, db_extra=self.db_extra
+        # Not ``self._holds_dates``: tests bind this method to stand-in objects.
+        return ExploreMixin._holds_dates(
+            self, column_type, self._python_date_format(column)
         )
+
+    def _holds_dates(self, column_type: str | None, pdf: str | None) -> bool:
+        """
+        Whether a column of this type and ``python_date_format`` has no time of day.
+
+        Text such as ``2026-03-08`` counts once a zone resolves. Without one it
+        keeps being read as midnight UTC.
+        """
+        spec = self.db_engine_spec
+        if is_date_column_type(spec, column_type, db_extra=self.db_extra):
+            return True
+        semantics = getattr(self, "temporal_semantics", None)
+        if not isinstance(semantics, TemporalSemantics) or semantics.zone is None:
+            return False
+        sqla_type = spec.get_sqla_column_type(column_type, db_extra=self.db_extra)
+        return spec.has_no_time_of_day(sa.column("c", sqla_type), pdf)
 
     def _collect_dttm_labels(
         self, query_object: QueryObject
@@ -3389,7 +3421,13 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         since they cannot be safely interpreted as datetimes.
         See https://github.com/apache/superset/issues/23167.
         """
-        if not (self.offset or query_object.time_shift) or not hasattr(
+        # A resolved zone replaces the Hours offset for every temporal column.
+        semantics = getattr(self, "temporal_semantics", None)
+        zone_replaces_offset = (
+            isinstance(semantics, TemporalSemantics) and semantics.zone is not None
+        )
+        dataset_offset = 0 if zone_replaces_offset else self.offset
+        if not (dataset_offset or query_object.time_shift) or not hasattr(
             self, "get_column"
         ):
             return []
@@ -3414,7 +3452,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     DateColumn(
                         timestamp_format=None,
                         offset=(
-                            0 if label in sql_shifted_temporal_labels else self.offset
+                            0
+                            if label in sql_shifted_temporal_labels
+                            else dataset_offset
                         ),
                         time_shift=query_object.time_shift,
                         col_label=label,
@@ -3423,7 +3463,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 already_collected.add(label)
         return extra
 
-    def normalize_df(
+    def normalize_df(  # noqa: C901
         self,
         df: pd.DataFrame,
         query_object: QueryObject,
@@ -3459,15 +3499,29 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         # that bind only a subset of mixin methods onto a plain object (as some
         # unit tests do) won't have it, so fall back to "not configured" rather
         # than raising.
-        get_dataset_timezone = getattr(self, "get_dataset_timezone", None)
-        dataset_timezone = get_dataset_timezone() if get_dataset_timezone else None
+        get_timezone = getattr(self, "_effective_timezone_name", None) or getattr(
+            self, "get_dataset_timezone", None
+        )
+        dataset_timezone = get_timezone() if get_timezone else None
+        # A resolved zone replaces the legacy Hours offset entirely.
+        semantics = getattr(self, "temporal_semantics", None)
+        zone_resolved = (
+            isinstance(semantics, TemporalSemantics) and semantics.zone is not None
+        )
+        dataset_offset = 0 if zone_resolved else self.offset
         dttm_cols = [
             DateColumn(
                 timestamp_format=fmt,
-                offset=0 if label in sql_shifted_temporal_labels else self.offset,
+                offset=0 if label in sql_shifted_temporal_labels else dataset_offset,
                 time_shift=query_object.time_shift,
-                timezone=dataset_timezone,
-                date_only=bool(dataset_timezone) and self._is_date_only_column(label),
+                # A label in the set is already local; converting it again would
+                # shift it twice.
+                timezone=(
+                    None if label in sql_shifted_temporal_labels else dataset_timezone
+                ),
+                date_only=bool(dataset_timezone)
+                and label not in sql_shifted_temporal_labels
+                and self._is_date_only_column(label),
                 col_label=label,
             )
             for label, fmt in labels
@@ -3478,11 +3532,18 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 DateColumn.get_legacy_time_column(
                     timestamp_format=self._python_date_format(query_object.granularity),
                     offset=(
-                        0 if DTTM_ALIAS in sql_shifted_temporal_labels else self.offset
+                        0
+                        if DTTM_ALIAS in sql_shifted_temporal_labels
+                        else dataset_offset
                     ),
                     time_shift=query_object.time_shift,
-                    timezone=dataset_timezone,
+                    timezone=(
+                        None
+                        if DTTM_ALIAS in sql_shifted_temporal_labels
+                        else dataset_timezone
+                    ),
                     date_only=bool(dataset_timezone)
+                    and DTTM_ALIAS not in sql_shifted_temporal_labels
                     and self._is_date_only_column(query_object.granularity),
                 )
             )
@@ -3822,7 +3883,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                                 time_range=time_range,
                                 column=str(flt.get("col")),
                                 time_shift=offset,
-                                now=get_dataset_now(self),
+                                datasource=self,
                             )
                             flt["val"] = f"{new_outer_from_dttm} : {new_outer_to_dttm}"
                 else:
@@ -4002,7 +4063,17 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         query_object: QueryObject,
     ) -> str:
         """Measure displacement in the buckets returned by the SQL time axis."""
-        if sql_buckets is not None and sql_buckets.shifted_in_sql and self.offset:
+        semantics = getattr(self, "temporal_semantics", None)
+        # A resolved zone replaces the Hours offset.
+        zone_resolved = (
+            isinstance(semantics, TemporalSemantics) and semantics.zone is not None
+        )
+        if (
+            sql_buckets is not None
+            and sql_buckets.shifted_in_sql
+            and self.offset
+            and not zone_resolved
+        ):
             axis_column = (get_base_axis_columns(query_object.columns) or [DTTM_ALIAS])[
                 0
             ]
@@ -4633,8 +4704,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     timestamp_format=metadata.python_date_format,
                     offset=0 if label in shifted_labels else self.offset,
                     time_shift=query_object.time_shift,
-                    timezone=dataset_timezone,
+                    # A label in the set was already localized in SQL, so
+                    # relabelling it would apply the zone twice.
+                    timezone=None if label in shifted_labels else dataset_timezone,
                     date_only=bool(dataset_timezone)
+                    and label not in shifted_labels
                     and self._is_date_only_column(source),
                 )
             )
@@ -7187,7 +7261,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         against, rather than a copy of this logic that can drift.
         """
         tz = None
-        if dataset_timezone := self.get_dataset_timezone():
+        if dataset_timezone := self._effective_timezone_name():
             tz = parse_zone(dataset_timezone)
             if tz is None:
                 logger.warning(
@@ -7202,9 +7276,14 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             if column_type
             else None
         )
-        is_native_date = isinstance(sql_type, sa.Date) and not isinstance(
+        dates_stay = isinstance(sql_type, sa.Date) and not isinstance(
             sql_type, sa.DateTime
         )
+        if self._holds_dates(
+            column_type, time_col.python_date_format if time_col is not None else None
+        ):
+            # A resolved zone does not move a date kept as text either.
+            is_date = dates_stay = True
         offset_hours: float = 0
         if tz is None and (offset_hours := getattr(self, "offset", 0) or 0):
             offset_hours = get_effective_hours_offset(
@@ -7218,8 +7297,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 start_dttm,
                 dataset_timezone=tz,
                 offset_hours=offset_hours,
-                is_date=is_date
-                and (is_native_date or start_dttm.utcoffset() is not None),
+                is_date=is_date and (dates_stay or start_dttm.utcoffset() is not None),
             )
             if start_dttm is not None
             else None,
@@ -7227,12 +7305,73 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 end_dttm,
                 dataset_timezone=tz,
                 offset_hours=offset_hours,
-                is_date=is_date
-                and (is_native_date or end_dttm.utcoffset() is not None),
+                is_date=is_date and (dates_stay or end_dttm.utcoffset() is not None),
             )
             if end_dttm is not None
             else None,
         )
+
+    def _refuse_local_bucket_filter(self, time_col: "TableColumn") -> None:
+        """
+        Raise when a filter would compare the local buckets of ``time_col`` with
+        bounds in UTC, which returns the wrong rows.
+        """
+        semantics = self.temporal_semantics
+        if (
+            semantics.sql_bucketing
+            and not semantics.needs_no_conversion
+            and not self._holds_dates(time_col.type, time_col.python_date_format)
+        ):
+            raise QueryObjectValidationError(
+                _(
+                    "Cannot filter by a time bucket in the time zone %(zone)s. Remove "
+                    "the time grain of the filter.",
+                    zone=semantics.zone_name,
+                )
+            )
+
+    def _refuse_merged_hours(
+        self,
+        buckets: Iterable[tuple[Any, Any]],
+        ranges: Iterable[tuple[Any, Any]],
+        columns_by_name: dict[str, "TableColumn"],
+    ) -> None:
+        """
+        Raise when a bucket would count two different hours as one: it is an hour
+        or less, and clocks go back within the time range.
+
+        :param buckets: the column and the time grain of each bucket
+        :param ranges: the column and the ``(since, until)`` of each time range
+        """
+        semantics = self.temporal_semantics
+        zone = semantics.zone
+        if zone is None or not semantics.sql_bucketing or not repeats_an_hour(zone):
+            return
+        for column, grain in buckets:
+            time_col = columns_by_name.get(column)
+            if not is_hour_or_less(grain) or (
+                time_col is not None
+                and self._holds_dates(time_col.type, time_col.python_date_format)
+            ):
+                continue
+            bounds = [bound for name, bound in ranges if name == column]
+            sinces = [to_instant(since, zone) for since, _until in bounds if since]
+            untils = [to_instant(until, zone) for _since, until in bounds if until]
+            if repeats_an_hour(
+                zone, max(sinces, default=None), min(untils, default=None)
+            ):
+                # A local bucket has no UTC offset that could tell the hours apart.
+                raise QueryObjectValidationError(
+                    _(
+                        "Cannot group %(column)s by an hour or less in the time zone "
+                        "%(zone)s when its time range includes a day on which clocks "
+                        "go back: two different hours would be counted as one. Set a "
+                        "time range on %(column)s without such a day, or choose a "
+                        "longer time grain.",
+                        column=column,
+                        zone=semantics.zone_name,
+                    )
+                )
 
     def get_time_filter(  # pylint: disable=too-many-arguments
         self,
@@ -7255,6 +7394,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             )
         )
 
+        if time_grain:
+            self._refuse_local_bucket_filter(time_col)
         start_dttm, end_dttm = self.adjust_time_bounds(start_dttm, end_dttm, time_col)
 
         literal = self.dttm_sql_literal
@@ -8047,6 +8188,39 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         # templates before we decide whether to add time filters
         tbl, cte = self.get_from_clause(template_processor)
 
+        if self.temporal_semantics.sql_bucketing:
+            buckets = [
+                (col.get("sqlExpression"), col.get("timeGrain"))
+                for col in columns
+                if utils.is_adhoc_column(col)
+                # Not a category that kept the time grain of an earlier axis.
+                and get_column_name(col) in sql_shifted_temporal_labels
+            ]
+            if is_timeseries or granularity in columns:
+                buckets.append((granularity, time_grain))
+            self._refuse_merged_hours(
+                buckets,
+                [
+                    (granularity, (from_dttm, to_dttm)),
+                    *(
+                        (
+                            get_column_name(flt["col"]),
+                            get_since_until_from_temporal_filter(
+                                time_range=cast(str, flt["val"]),
+                                column=get_column_name(flt["col"]),
+                                time_shift=time_shift,
+                                extras=extras,
+                                datasource=self,
+                            ),
+                        )
+                        for flt in filter or []
+                        if flt.get("op") == utils.FilterOperator.TEMPORAL_RANGE
+                        and isinstance(flt.get("val"), str)
+                    ),
+                ],
+                columns_by_name,
+            )
+
         if granularity:
             if granularity not in columns_by_name or not dttm_col:
                 raise QueryObjectValidationError(
@@ -8440,6 +8614,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     and offset_column.is_dttm
                     and op in _DISPLAYED_BUCKET_OPERATORS
                 )
+                if displayed_bucket_shifted and offset_column is not None:
+                    self._refuse_local_bucket_filter(offset_column)
                 eq = (
                     val
                     if literal_filter
@@ -8457,6 +8633,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         temporal_offset_hours=(
                             (self.offset or 0)
                             if displayed_bucket_shifted
+                            # A resolved zone replaces the Hours offset.
+                            and self.temporal_semantics.zone is None
                             # A SQL-shifted grouping already matches the label.
                             and not (
                                 db_engine_spec.supports_temporal_column_shift
@@ -8928,10 +9106,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             column=get_column_name(flt_col),
                             time_shift=time_shift,
                             extras=extras,
+                            datasource=self,
                             time_range_normalizer=get_time_range_normalizer(
                                 self, col_obj.column_name
                             ),
-                            now=get_dataset_now(self),
                         )
                         _temporal_filter = self.get_time_filter(
                             time_col=col_obj,

@@ -3604,11 +3604,23 @@ msgid "Cannot delete theme that is set as system default or dark theme."
 msgstr ""
 
 #, python-format
+msgid "Cannot filter by a time bucket in the time zone %(zone)s. Remove the time grain of the filter."
+msgstr ""
+
+#, python-format
 msgid "Cannot find the table (%s) metadata."
 msgstr ""
 
 #, python-format
 msgid "Cannot flatten the result: the column(s) %(names)s are present both as an index level and as a column. Rename or remove the duplicate column or dimension."
+msgstr ""
+
+#, python-format
+msgid "Cannot group by %(grain)s in the time zone %(zone)s on %(engine)s: %(message)s"
+msgstr ""
+
+#, python-format
+msgid "Cannot group %(column)s by an hour or less in the time zone %(zone)s when its time range includes a day on which clocks go back: two different hours would be counted as one. Set a time range on %(column)s without such a day, or choose a longer time grain."
 msgstr ""
 
 msgid "Cannot have multiple credentials for the SSH Tunnel"
@@ -18214,6 +18226,10 @@ msgid "This database uses OAuth2 for authentication. Please click the link above
 msgstr ""
 
 msgid "This dataset has no time column, so time range limits don't apply."
+msgstr ""
+
+#, python-format
+msgid "This dataset has the time zone %(zone)s, but Superset cannot group by time in a time zone on %(engine)s. Remove the time zone of this dataset, or set it to UTC."
 msgstr ""
 
 msgid "This dataset is managed externally, and can't be edited in Superset"

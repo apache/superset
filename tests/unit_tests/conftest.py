@@ -18,6 +18,7 @@
 import functools
 import importlib
 import os
+import time
 import unittest.mock
 from collections.abc import Iterator
 from contextlib import ExitStack
@@ -366,6 +367,20 @@ def every_engine_supports_partition_filter_mapping(
     from superset.db_engine_specs.base import BaseEngineSpec
 
     monkeypatch.setattr(BaseEngineSpec, "supports_partition_filter_mapping", True)
+
+
+@pytest.fixture
+def server_clock_is_utc(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """
+    Pin the server's local zone. parsedatetime reads ``time.localtime`` and
+    freezegun does not apply the machine's zone to it, so tests that compare the
+    server's clock with a dataset's are otherwise different on every machine.
+    """
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
 
 
 @pytest.fixture

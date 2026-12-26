@@ -31,8 +31,8 @@ from typing import Any, Callable, cast, TYPE_CHECKING
 from marshmallow import ValidationError
 
 from superset.common.utils.time_range_utils import (
-    get_dataset_now,
     get_since_until_from_time_range,
+    get_zone_from_datasource,
 )
 from superset.constants import NO_TIME_RANGE
 from superset.extensions import feature_flag_manager
@@ -54,6 +54,7 @@ from superset.time_range_limits.enforcement import (
 from superset.time_range_limits.policy import (
     checked_policy,
     copy_relative_time_range,
+    datasource_now,
     date_range_failure,
     DateRangeFailure,
     editor_effective,
@@ -211,11 +212,13 @@ def _failure_fields(failure: DateRangeFailure) -> dict[str, Any]:
 
 
 def _resolve(
-    value: str, now: datetime | None = None
+    value: str, datasource: object | None = None
 ) -> tuple[datetime | None, datetime | None] | None:
     try:
-        since, until = get_since_until_from_time_range(time_range=value, now=now)
-        return naive_bound(since), naive_bound(until)
+        since, until = get_since_until_from_time_range(
+            time_range=value, datasource=datasource
+        )
+        return naive_bound(since, datasource), naive_bound(until, datasource)
     except (ValueError, OverflowError, ValidationError):
         return None
 
@@ -268,7 +271,7 @@ def _check_chart(
         dashboard_time_filter(dashboard, chart) if dashboard is not None else None
     )
     covered = (
-        _resolve(time_filter.value, get_dataset_now(chart.resolved_datasource))
+        _resolve(time_filter.value, chart.resolved_datasource)
         if time_filter is not None
         else None
     )
@@ -291,7 +294,7 @@ def _check_chart(
             "range": chart_range_label(
                 chart,
                 (since, until),
-                get_dataset_now(chart.resolved_datasource),
+                chart.resolved_datasource,
             ),
             "time_offset": offset,
             **_failure_fields(failure),
@@ -680,7 +683,8 @@ def dashboard_save_check(
                 ("dataset", dataset_limits),
                 ("dashboard", proposed),
             ],
-            get_dataset_now(datasource) or now,
+            datasource_now(datasource, now),
+            get_zone_from_datasource(datasource),
         )
         if limits is not None:
             _check_chart(chart, limits, result, dashboard)
@@ -728,7 +732,8 @@ def dataset_save_check(
         return {**result, "truncated": False}
     limits = resolve_time_range_limits(
         [("global", levels.global_limits), ("dataset", proposed)],
-        get_dataset_now(dataset) or now,
+        datasource_now(dataset, now),
+        get_zone_from_datasource(dataset),
     )
     if limits is None:
         return {**result, "truncated": False}

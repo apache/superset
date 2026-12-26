@@ -41,12 +41,14 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime, MAXYEAR, MINYEAR, timezone
+from datetime import datetime, MAXYEAR, MINYEAR, timedelta, timezone
 from enum import Enum
 from functools import lru_cache
+from itertools import pairwise
 from typing import Any
 from zoneinfo import available_timezones, ZoneInfo, ZoneInfoNotFoundError
 
+import isodate
 import pandas as pd
 
 logger = logging.getLogger(__name__)
@@ -59,7 +61,7 @@ FEATURE_FLAG = "DATASET_TIMEZONE_SQL_BUCKETING"
 
 #: Part of the cache key. Raise it with any change to the results of a dataset that
 #: has a zone, so that servers on two versions do not share cached results.
-SEMANTICS_VERSION = 1
+SEMANTICS_VERSION = 2
 
 
 class ZoneSource(str, Enum):
@@ -123,6 +125,57 @@ _UTC_NAMES = frozenset(
 def zone_needs_no_conversion(name: str | None) -> bool:
     """Whether a zone name is UTC (or an alias), so no engine support is needed."""
     return name in _UTC_NAMES
+
+
+@lru_cache(maxsize=1024)
+def _clocks_go_back(zone: ZoneInfo) -> tuple[datetime, ...]:
+    """
+    When clocks go back in ``zone``, from 2000 to 2037.
+
+    Older changes do not count, or a zone such as Asia/Shanghai, which last changed
+    its clocks in 1991, would lose hourly charts. A weekly step finds every change:
+    the shortest time between two, Ramadan in Morocco, is about a month.
+    """
+
+    def offset(value: datetime) -> timedelta:
+        return value.astimezone(zone).utcoffset() or timedelta(0)
+
+    start = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    changes = []
+    for before, after in pairwise(start + timedelta(weeks=n) for n in range(38 * 52)):
+        if (old := offset(before)) <= offset(after):
+            continue
+        while (seconds := int((after - before).total_seconds())) > 1:
+            middle = before + timedelta(seconds=seconds // 2)
+            before, after = (
+                (middle, after) if offset(middle) == old else (before, middle)
+            )
+        changes.append(after)
+    return tuple(changes)
+
+
+def is_hour_or_less(time_grain: Any) -> bool:
+    """Whether buckets of ``time_grain`` can count a repeated hour as one."""
+    try:
+        width = isodate.parse_duration(time_grain or "")
+    except (TypeError, ValueError):
+        # A week with an anchor date, or a grain that a deployment has named.
+        return False
+    return isinstance(width, timedelta) and width <= timedelta(hours=1)
+
+
+def repeats_an_hour(
+    zone: ZoneInfo, since: datetime | None = None, until: datetime | None = None
+) -> bool:
+    """
+    Whether clocks go back in ``zone`` between two instants. ``None`` is no limit.
+
+    Both passes of the repeated hour then have the same wall time.
+    """
+    return any(
+        (since is None or since < change) and (until is None or change < until)
+        for change in _clocks_go_back(zone)
+    )
 
 
 def series_to_local(series: pd.Series, zone: ZoneInfo) -> pd.Series:

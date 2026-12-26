@@ -792,7 +792,7 @@ def intersect_time_ranges(
     scope_range: str,
     model_range: str | None,
     normalize_bound: Callable[[datetime], datetime] = normalize_time_bound,
-    now: datetime | None = None,
+    dataset: Any = None,
 ) -> str:
     """The window both ranges allow, as a time range string.
 
@@ -800,8 +800,7 @@ def intersect_time_ranges(
     ranges keep their exact dataset semantics (grain alignment, timezone).
     normalize_bound must match the destination dataset's SQL interpretation;
     without dataset settings, naive timestamps are treated as UTC. Relative
-    ranges resolve on ``now``, the destination dataset's clock when it has a
-    timezone, as its own queries do.
+    dates are read in the time zone of ``dataset``, when it has one.
     """
     from superset.common.utils.time_range_utils import (
         get_since_until_from_time_range,
@@ -811,10 +810,10 @@ def intersect_time_ranges(
         return scope_range
     try:
         scope_since, scope_until = get_since_until_from_time_range(
-            time_range=scope_range, now=now
+            time_range=scope_range, datasource=dataset
         )
         model_since, model_until = get_since_until_from_time_range(
-            time_range=model_range, now=now
+            time_range=model_range, datasource=dataset
         )
     except ValueError as ex:
         raise MCPDashboardScopeError(
@@ -1042,7 +1041,7 @@ def scoped_dataset_query(
     time_range: str | None,
     time_column: str | None,
     normalize_bound: Callable[[datetime], datetime] = normalize_time_bound,
-    now: datetime | None = None,
+    dataset: Any = None,
 ) -> tuple[list[dict[str, Any]], str | None, str | None]:
     """AND the dashboard constraints into a name-based dataset query.
 
@@ -1086,7 +1085,7 @@ def scoped_dataset_query(
                 "the dashboard time range.",
             )
         time_range = intersect_time_ranges(
-            constraints.time_range, time_range, normalize_bound, now
+            constraints.time_range, time_range, normalize_bound, dataset
         )
         time_column = scope_column
 
@@ -1166,8 +1165,6 @@ def _rewrite_dataset_request(
     dataset: Any,
     make_filter: Callable[[dict[str, Any]], Any],
 ) -> Any:
-    from superset.common.utils.time_range_utils import get_dataset_now
-
     time_col = next(
         (col for col in dataset.columns if col.column_name == constraints.time_column),
         None,
@@ -1193,7 +1190,7 @@ def _rewrite_dataset_request(
         time_range=_field(request, "time_range"),
         time_column=original_time_column,
         normalize_bound=normalize_bound,
-        now=get_dataset_now(dataset),
+        dataset=dataset,
     )
     if (
         _field(request, "time_grain")

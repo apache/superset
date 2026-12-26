@@ -47,14 +47,20 @@ from superset.charts.data.dashboard_filter_context import apply_dashboard_filter
 from superset.charts.query_mode import is_tree_query_mode
 from superset.common.chart_data import ChartDataResultFormat
 from superset.common.db_query_status import QueryStatus
-from superset.common.utils.time_range_utils import get_since_until_from_time_range
+from superset.common.utils.time_range_utils import (
+    get_since_until_from_time_range,
+    get_zone_from_datasource,
+)
 from superset.exceptions import QueryObjectValidationError
+from superset.extensions import feature_flag_manager
 from superset.models.helpers import ExploreMixin
 from superset.utils.core import DatasourceType
 from superset.utils.date_parser import is_no_time_range
+from superset.utils.temporal_semantics import FEATURE_FLAG as TIMEZONE_FEATURE_FLAG
 
 if TYPE_CHECKING:
     from superset.common.query_context import QueryContext
+    from superset.connectors.sqla.models import SqlaTable
 
 TREE_ROWS = "tree_rows"
 EXPORT_FORMATS = {ChartDataResultFormat.CSV.value, ChartDataResultFormat.XLSX.value}
@@ -95,8 +101,36 @@ def _is_range(value: Any) -> bool:
     return isinstance(value, str) and bool(value) and not is_no_time_range(value)
 
 
-def _bounds(query: dict[str, Any], time_ranges: list[Any]) -> list[list[str | None]]:
-    """Resolve symbolic time ranges into ISO bounds for the fold."""
+def _zoned_dataset(form: dict[str, Any]) -> SqlaTable | None:
+    """The export's dataset, when it has a time zone in effect."""
+    # pylint: disable=import-outside-toplevel
+    from superset.daos.dataset import DatasetDAO
+
+    datasource = form.get("datasource")
+    if (
+        not feature_flag_manager.is_feature_enabled(TIMEZONE_FEATURE_FLAG)
+        or not isinstance(datasource, dict)
+        or datasource.get("type") != DatasourceType.TABLE
+        or (dataset_id := datasource.get("id")) is None
+    ):
+        return None
+    dataset = DatasetDAO.find_by_id(dataset_id, skip_base_filter=True)
+    return dataset if get_zone_from_datasource(dataset) else None
+
+
+def _bounds(
+    query: dict[str, Any],
+    time_ranges: list[Any],
+    dataset: SqlaTable | None = None,
+    time_column: str | None = None,
+) -> list[list[str | None]]:
+    """
+    Resolve symbolic time ranges into ISO bounds for the fold.
+
+    The fold compares column values, so the bounds of a ``dataset`` with a time zone
+    are converted as they are for its SQL filters. A column with a date format is
+    already in local time by then, and so its bounds stay local.
+    """
     present = [value for value in time_ranges if isinstance(value, str) and value]
     values = [value for value in present if _is_range(value)]
     if not present and _is_range(query.get("time_range")):
@@ -104,8 +138,28 @@ def _bounds(query: dict[str, Any], time_ranges: list[Any]) -> list[list[str | No
     bounds: list[list[str | None]] = []
     for value in values:
         since, until = get_since_until_from_time_range(
-            time_range=value, extras=query.get("extras")
+            time_range=value, extras=query.get("extras"), datasource=dataset
         )
+        if dataset is not None:
+            column = next(
+                (col for col in dataset.columns if col.column_name == time_column),
+                None,
+            )
+            zone = get_zone_from_datasource(dataset)
+            if (
+                column is not None
+                and column.is_dttm
+                and column.python_date_format
+                and not dataset._is_date_only_column(time_column)
+            ):
+                since, until = (
+                    bound.astimezone(zone).replace(tzinfo=None)
+                    if bound is not None and bound.utcoffset() is not None
+                    else bound
+                    for bound in (since, until)
+                )
+            else:
+                since, until = dataset.adjust_time_bounds(since, until, column)
         bounds.append(
             [
                 since.isoformat() if since else None,
@@ -136,15 +190,23 @@ def _move_child_filters_into_sql(
     ]
 
 
-def _fill_bounds(query: dict[str, Any]) -> None:
+def _fill_bounds(query: dict[str, Any], form: dict[str, Any]) -> None:
     """Keep child time columns only when the fold has active bounds."""
     for step in query.get("post_processing") or []:
         if step.get("operation") != TREE_ROWS:
             continue
         options = step.setdefault("options", {})
-        bounds = _bounds(query, options.pop("time_ranges", None) or [])
+        time_ranges = options.pop("time_ranges", None) or []
+        bounds = _bounds(query, time_ranges)
         if bounds:
             options["bounds"] = bounds
+            if (dataset := _zoned_dataset(form)) is not None:
+                # The columns can have different types, such as DATE and TIMESTAMP.
+                for level in options.get("levels", []):
+                    if time_column := level.get("time_column"):
+                        level["bounds"] = _bounds(
+                            query, time_ranges, dataset, time_column
+                        )
         else:
             for level in options.get("levels", []):
                 level.pop("time_column", None)
@@ -361,6 +423,6 @@ def apply_tree_export(
     ):
         _move_child_filters_into_sql(query, child_filters)
     else:
-        _fill_bounds(query)
+        _fill_bounds(query, form)
 
     return prepared
