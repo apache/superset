@@ -22,7 +22,7 @@ MCP tool: update_chart_preview
 import logging
 import time
 from copy import deepcopy
-from typing import Annotated, Any, cast, Dict
+from typing import Annotated, Any, cast
 
 from fastmcp import Context
 from pydantic import Field
@@ -83,7 +83,7 @@ from superset.utils import json as utils_json
 logger = logging.getLogger(__name__)
 
 
-def _finalize_response(response: Dict[str, Any]) -> UpdateChartPreviewResponse:
+def _finalize_response(response: dict[str, Any]) -> UpdateChartPreviewResponse:
     """Preflight every public update-preview response."""
     return cast(
         UpdateChartPreviewResponse, finalize_update_chart_preview_response(response)
@@ -98,7 +98,7 @@ INVALID_FORM_DATA_KEY_WARNING = (
 )
 
 
-def _validation_error_result(compile_result: Any) -> Dict[str, Any]:
+def _validation_error_result(compile_result: Any) -> dict[str, Any]:
     """Build the structured response used for preview validation failures."""
     if compile_result.error_obj is not None:
         error_payload = compile_result.error_obj.model_dump()
@@ -462,8 +462,8 @@ def update_chart_preview(  # noqa: C901
             high_contrast_available=False,
         )
 
-        previews: Dict[str, Any] = {}
-        preview_errors: Dict[str, Any] = {}
+        previews: dict[str, Any] = {}
+        preview_errors: dict[str, Any] = {}
         if request.generate_preview:
             try:
                 with event_logger.log_context(
@@ -501,7 +501,7 @@ def update_chart_preview(  # noqa: C901
                 logger.warning("Preview generation failed: %s", e)
 
         # Return enhanced data
-        result: Dict[str, Any] = {
+        result: dict[str, Any] = {
             "chart": {
                 "id": None,
                 "slice_name": chart_name,

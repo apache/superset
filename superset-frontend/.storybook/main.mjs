@@ -30,10 +30,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Filter out plugins that shouldn't be included in Storybook's static build
 // ReactRefreshWebpackPlugin adds Fast Refresh code that requires a dev server runtime,
 // which isn't available when serving the static storybook build
-// ForkTsCheckerWebpackPlugin causes TypeScript project reference errors in Storybook context
 const pluginsToExclude = [
   'ReactRefreshWebpackPlugin',
-  'ForkTsCheckerWebpackPlugin',
 ];
 const filteredPlugins = customConfig.plugins.filter(
   plugin => !pluginsToExclude.includes(plugin.constructor.name),
@@ -95,8 +93,8 @@ export default {
   ],
 
   addons: [
-    "@storybook/addon-links",
-    "@storybook/addon-docs"
+    getAbsolutePath('@storybook/addon-links'),
+    getAbsolutePath('@storybook/addon-docs')
   ],
 
   staticDirs: [
@@ -150,5 +148,6 @@ export default {
   framework: {
     name: getAbsolutePath("@storybook/react-webpack5"),
     options: {},
-  }
+  },
+  storySorts: [{ order: ['Superset Frontend', ['Controls', 'Display', 'Feedback', 'Input', '*'], ['Overview', 'Examples', '*'], 'Design System', ['Introduction', 'Foundations', 'Components', ['Overview', 'Examples', '*'], 'Patterns', '*'], ['Overview', 'Examples', '*'], '*'] }]
 };
