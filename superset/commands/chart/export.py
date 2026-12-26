@@ -234,7 +234,7 @@ class ExportChartsCommand(ExportModelsCommand):
         self, seen: set[str] | None = None
     ) -> Iterator[tuple[str, Callable[[], str]]]:
         is_root = seen is None
-        models = self._validated_models()
+        models = self._models_from_validate()
         yield from self._export_models(models, seen=seen)
         if not self.export_related:
             return

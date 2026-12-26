@@ -93,7 +93,9 @@ class PurgeArchivedCommand(BaseCommand):
         self._confirmed_impact_token: str | None = confirmed_impact_token
 
     def run(self) -> None:
-        model = self._validated_model()
+        model = self.validate()
+        if model is None:
+            model = self._validated_model()
         if self._binding.impact_collector is not None:
             impact: DatasetPurgeImpact = self._binding.impact_collector(
                 db.session, model
@@ -159,8 +161,8 @@ class PurgeArchivedCommand(BaseCommand):
                 or f"Purge was blocked for uuid={self._model_uuid!r}"
             )
 
-    def validate(self) -> None:
-        self._validated_model()
+    def validate(self) -> SoftDeleteMixin:  # type: ignore[override]
+        return self._validated_model()
 
     def _validated_model(self) -> SoftDeleteMixin:
         """Load the archived row and refuse a purge the caller cannot make."""

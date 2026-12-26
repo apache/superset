@@ -113,7 +113,7 @@ class ImportModelsCommand(BaseCommand):
 
     @transaction()
     def run(self) -> None:
-        configs, warnings = self._validated_configs()
+        configs, warnings = self._configs_from_validate()
         # Callers read ``command.warnings`` after ``run()``.
         self.warnings = warnings
 
@@ -144,8 +144,22 @@ class ImportModelsCommand(BaseCommand):
             except Exception as ex:
                 raise self.import_error() from ex
 
-    def validate(self) -> None:  # noqa: F811
-        self._validated_configs()
+    def validate(  # type: ignore[override]  # noqa: F811
+        self,
+    ) -> tuple[dict[str, Any], list[str]]:
+        return self._validated_configs()
+
+    def _configs_from_validate(self) -> tuple[dict[str, Any], list[str]]:
+        """Run ``validate()`` and return the configs and warnings it checked.
+
+        ``validate()`` stays the extension point, so a subclass that only
+        overrides it still has those checks run. The built-in ``validate()``
+        returns the checked pair, and ``run()`` uses that pair.
+        """
+        validated = self.validate()
+        if validated is None:
+            return self._validated_configs()
+        return validated
 
     def _validated_configs(self) -> tuple[dict[str, Any], list[str]]:
         """Parse and check the bundle without storing configs or warnings."""

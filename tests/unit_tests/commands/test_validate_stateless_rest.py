@@ -32,7 +32,9 @@ from pytest_mock import MockerFixture
 
 from superset.commands.annotation_layer.exceptions import AnnotationLayerNotFoundError
 from superset.commands.annotation_layer.export import ExportAnnotationLayersCommand
-from superset.commands.exceptions import CommandException
+from superset.commands.chart.exceptions import ChartNotFoundError
+from superset.commands.chart.export import ExportChartsCommand
+from superset.commands.exceptions import CommandException, CommandInvalidError
 from superset.commands.export.models import ExportModelsCommand
 from superset.commands.importers.v1 import ImportModelsCommand
 from superset.commands.importers.v1.assets import ImportAssetsCommand
@@ -51,7 +53,7 @@ def _assert_unchanged(command: Any) -> None:
         for key, value in before.items()
         if isinstance(value, (dict, list, set))
     }
-    assert command.validate() is None
+    command.validate()
     assert command.__dict__.keys() == before.keys()
     for key, value in before.items():
         if key in snapshots:
@@ -230,3 +232,53 @@ def test_purge_archived_validate_does_not_mutate_state(mocker: MockerFixture) ->
     _assert_unchanged(command)
     assert command._validated_model() is model
     assert "_model" not in command.__dict__
+
+
+def test_export_models_run_honors_a_validate_override(mocker: MockerFixture) -> None:
+    """A subclass that only overrides validate() still has that check run."""
+
+    class RefusingExport(_ExportThingsCommand):
+        def validate(self) -> None:  # type: ignore[override]
+            raise CommandException()
+
+    find_by_ids = mocker.patch.object(
+        RefusingExport.dao, "find_by_ids", return_value=[MagicMock()]
+    )
+
+    with pytest.raises(CommandException):
+        next(RefusingExport([1]).run())
+
+    find_by_ids.assert_not_called()
+
+
+def test_export_charts_run_honors_a_validate_override(mocker: MockerFixture) -> None:
+    """Chart export run() still goes through a validate() override."""
+
+    class RefusingCharts(ExportChartsCommand):
+        def validate(self) -> None:  # type: ignore[override]
+            raise ChartNotFoundError()
+
+    find_by_ids = mocker.patch.object(
+        ExportChartsCommand.dao, "find_by_ids", return_value=[MagicMock()]
+    )
+
+    with pytest.raises(ChartNotFoundError):
+        next(RefusingCharts([1]).run())
+
+    find_by_ids.assert_not_called()
+
+
+def test_import_models_run_honors_a_validate_override(mocker: MockerFixture) -> None:
+    """A subclass that only overrides validate() still has that check run."""
+
+    class RefusingImport(ImportModelsCommand):
+        def validate(self) -> None:  # type: ignore[override]
+            raise CommandInvalidError("refused")
+
+    load_configs = mocker.patch("superset.commands.importers.v1.load_configs")
+    command = RefusingImport({"metadata.yaml": "version: 1.0.0\n"})
+
+    with pytest.raises(CommandInvalidError, match="refused"):
+        ImportModelsCommand.run.__wrapped__(command)
+
+    load_configs.assert_not_called()

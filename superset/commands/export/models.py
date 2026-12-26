@@ -78,7 +78,19 @@ class ExportModelsCommand(BaseCommand):
     def run(
         self, seen: set[str] | None = None
     ) -> Iterator[tuple[str, Callable[[], str]]]:
-        yield from self._export_models(self._validated_models(), seen)
+        yield from self._export_models(self._models_from_validate(), seen)
+
+    def _models_from_validate(self) -> list[Model]:
+        """Run ``validate()`` and return the models it checked.
+
+        ``validate()`` stays the extension point, so a subclass that only
+        overrides it still has those checks run. The built-in ``validate()``
+        returns the checked models, and ``run()`` uses that list.
+        """
+        validated = self.validate()
+        if validated is None:
+            return self._validated_models()
+        return validated
 
     def _export_models(
         self,
@@ -116,8 +128,8 @@ class ExportModelsCommand(BaseCommand):
                     yield file_name, file_content
                     seen.add(file_name)
 
-    def validate(self) -> None:
-        self._validated_models()
+    def validate(self) -> list[Model]:  # type: ignore[override]
+        return self._validated_models()
 
     def _validated_models(self) -> list[Model]:
         """Load every requested model without storing it on the command."""

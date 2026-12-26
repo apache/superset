@@ -114,7 +114,9 @@ class SubmitTaskCommand(BaseCommand):
 
         # Extract and normalize parameters (no DB access). Done before
         # acquiring the lock so invalid input fails fast without taking a lock.
-        scope = self._validated_scope()
+        scope = self.validate()
+        if scope is None:
+            scope = self._validated_scope()
         task_type = self._properties["task_type"]
         task_key = self._properties.get("task_key") or generate_random_task_key()
         self._properties["task_key"] = task_key  # reuse the generated key downstream
@@ -348,9 +350,9 @@ class SubmitTaskCommand(BaseCommand):
 
         dao.add_dependencies(task.id, [prerequisites[u].id for u in uuids])
 
-    def validate(self) -> None:
+    def validate(self) -> str:  # type: ignore[override]
         """Validate command parameters."""
-        self._validated_scope()
+        return self._validated_scope()
 
     def _validated_scope(self) -> str:
         """Return the normalized scope without rewriting command properties."""

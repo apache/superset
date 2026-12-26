@@ -35,10 +35,13 @@ class DeleteSavedQueryCommand(BaseCommand):
 
     @transaction(on_error=partial(on_error, reraise=SavedQueryDeleteFailedError))
     def run(self) -> None:
-        SavedQueryDAO.delete(self._validated_models())
+        models = self.validate()
+        if models is None:
+            models = self._validated_models()
+        SavedQueryDAO.delete(models)
 
-    def validate(self) -> None:
-        self._validated_models()
+    def validate(self) -> list[SavedQuery]:  # type: ignore[override]
+        return self._validated_models()
 
     def _validated_models(self) -> list[SavedQuery]:
         """Load every selected saved query without storing it on the command."""

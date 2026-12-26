@@ -180,7 +180,7 @@ class ImportDashboardsCommand(ImportModelsCommand):
     # open to suggestions
     @transaction()
     def run(self) -> None:
-        configs, warnings = self._validated_configs()
+        configs, warnings = self._configs_from_validate()
         self.warnings = warnings
 
         with import_error_context("dashboard bundle"), deferred_data_loads():

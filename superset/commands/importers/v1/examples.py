@@ -128,7 +128,7 @@ class ImportExamplesCommand(ImportModelsCommand):
 
     @transaction()
     def run(self) -> None:
-        configs, warnings = self._validated_configs()
+        configs, warnings = self._configs_from_validate()
         self.warnings = warnings
 
         try:

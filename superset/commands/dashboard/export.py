@@ -422,7 +422,7 @@ class ExportDashboardsCommand(ExportModelsCommand):
     def run(
         self, seen: set[str] | None = None
     ) -> Iterator[tuple[str, Callable[[], str]]]:
-        models = self._validated_models()
+        models = self._models_from_validate()
         yield from self._export_models(models, seen=seen)
 
         # Tags are exported once for all requested dashboards (rather than per

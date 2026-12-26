@@ -53,7 +53,7 @@ class ExportTagsCommand(ExportModelsCommand):
         if not feature_flag_manager.is_feature_enabled("TAGGING_SYSTEM"):
             return
 
-        models = self._validated_models()
+        models = self._models_from_validate()
 
         dashboard_ids: list[Union[int, str]] = (
             [self.dashboard_ids]
