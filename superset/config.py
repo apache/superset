@@ -2865,6 +2865,17 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "deltaLakeCluster",
         "deltaLakeS3Cluster",
         "deltaLakeAzureCluster",
+        "hudi",
+        "hudiCluster",
+        "paimon",
+        "paimonS3",
+        "paimonAzure",
+        "paimonHDFS",
+        "paimonLocal",
+        "paimonCluster",
+        "paimonS3Cluster",
+        "paimonAzureCluster",
+        "paimonHDFSCluster",
     },
     # Oracle functions that run a query handed to them as text. Same blind spot
     # as PostgreSQL's XML and full-text families above: the statement they
