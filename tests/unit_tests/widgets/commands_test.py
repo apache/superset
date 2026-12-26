@@ -311,6 +311,26 @@ def test_create_fires_the_post_create_asset_hook(
     after_create.assert_called_once_with(widget, "widget")
 
 
+def test_create_hands_the_hook_a_flushed_widget(
+    tables: Session, make_user: MakeUser, mocker: MockerFixture
+) -> None:
+    alice_user, _ = make_user("alice", "Gamma")
+    tables.commit()
+    seen: list[tuple[Any, Any]] = []
+    mocker.patch.dict(
+        current_app.config,
+        {"AFTER_ASSET_CREATE": lambda widget, _: seen.append((widget.id, widget.uuid))},
+    )
+
+    with override_user(alice_user):
+        widget = CreateWidgetCommand(
+            {"widget_type": "markdown", "name": "Notes", "props": {"content": "Hi"}}
+        ).run()
+
+    assert seen == [(widget.id, widget.uuid)]
+    assert None not in seen[0]
+
+
 def test_create_without_a_version_reads_props_at_the_current_one() -> None:
     from superset.widgets.schemas import WidgetPostSchema
 
