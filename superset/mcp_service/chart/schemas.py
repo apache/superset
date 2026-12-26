@@ -377,6 +377,21 @@ DEFAULT_GET_CHART_INFO_COLUMNS: List[str] = [
 ]
 
 
+def normalize_explore_permalink_key(value: Any) -> Any:
+    """Return the bare key of an Explore permalink given a key or a full URL."""
+    from superset.mcp_service.utils.url_utils import extract_permalink_key_from_url
+
+    if isinstance(value, (bytes, bytearray)):
+        value = value.decode()
+    if isinstance(value, str) and "/" in value:
+        if key := extract_permalink_key_from_url(value):
+            return key
+        raise ValueError(
+            "permalink_key must be an Explore permalink key or a /explore/p/<key>/ URL"
+        )
+    return value
+
+
 class GetChartInfoRequest(BaseModel):
     """Request schema for get_chart_info with support for ID, UUID, or form_data_key.
 
@@ -463,20 +478,7 @@ class GetChartInfoRequest(BaseModel):
     @classmethod
     def _extract_permalink_key(cls, value: Any) -> Any:
         """Accept a full /explore/p/<key>/ URL as well as the bare key."""
-        from superset.mcp_service.utils.url_utils import (
-            extract_permalink_key_from_url,
-        )
-
-        if isinstance(value, (bytes, bytearray)):
-            value = value.decode()
-        if isinstance(value, str) and "/" in value:
-            if key := extract_permalink_key_from_url(value):
-                return key
-            raise ValueError(
-                "permalink_key must be an Explore permalink key or a "
-                "/explore/p/<key>/ URL"
-            )
-        return value
+        return normalize_explore_permalink_key(value)
 
     @model_validator(mode="after")
     def validate_identifier_or_form_data_key(self) -> "GetChartInfoRequest":
@@ -7091,6 +7093,8 @@ class GetChartDataRequest(QueryCacheControl):
 
     For unsaved charts (no chart ID), provide only form_data_key to query data using
     the current chart configuration from cache.
+
+    permalink_key queries the state captured in an Explore permalink.
     """
 
     model_config = ConfigDict(populate_by_name=True)
@@ -7099,26 +7103,44 @@ class GetChartDataRequest(QueryCacheControl):
         default=None,
         description=(
             "Chart identifier (ID, UUID). "
-            "Optional when form_data_key is provided (for unsaved charts)."
+            "Optional when form_data_key or permalink_key is provided."
         ),
         validation_alias=AliasChoices("identifier", "id", "chart_id"),
     )
     form_data_key: str | None = Field(
         default=None,
         description=(
-            "Cache key for retrieving unsaved chart state. When a user "
-            "edits a chart in Explore but hasn't saved, the current state is stored "
-            "with this key. If provided, the tool uses this configuration to query "
-            "data instead of the saved chart configuration. "
+            "The form_data_key= URL parameter for unsaved Explore state. "
+            "For /explore/p/<key>/ links use permalink_key instead. "
             "Can be used alone (without identifier) for unsaved charts."
         ),
     )
 
+    permalink_key: str | None = Field(
+        default=None,
+        description=(
+            "Explore permalink key (<key> in /explore/p/<key>/) or full URL. "
+            "Queries the state it captured; identifier is optional. Not "
+            "combinable with form_data_key."
+        ),
+    )
+
+    @field_validator("permalink_key", mode="before")
+    @classmethod
+    def _extract_permalink_key(cls, value: Any) -> Any:
+        """Accept a full /explore/p/<key>/ URL as well as the bare key."""
+        return normalize_explore_permalink_key(value)
+
     @model_validator(mode="after")
     def validate_identifier_or_form_data_key(self) -> "GetChartDataRequest":
-        if not self.identifier and not self.form_data_key:
+        if not self.identifier and not self.form_data_key and not self.permalink_key:
             raise ValueError(
-                "At least one of 'identifier' or 'form_data_key' must be provided."
+                "At least one of 'identifier', 'form_data_key' or 'permalink_key' "
+                "must be provided."
+            )
+        if self.form_data_key and self.permalink_key:
+            raise ValueError(
+                "Provide either 'form_data_key' or 'permalink_key', not both."
             )
         return self
 

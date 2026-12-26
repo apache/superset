@@ -455,6 +455,13 @@ test('sanitizeHeaderId should preserve alphanumeric, underscore, and hyphen', ()
   expect(sanitizeHeaderId('valid-name_123')).toBe('valid-name_123');
 });
 
+test('sanitizeHeaderId should preserve Unicode letters, marks, and numbers', () => {
+  expect(sanitizeHeaderId('बिक्री')).toBe('बिक्री');
+  expect(sanitizeHeaderId('लाभ')).toBe('लाभ');
+  expect(sanitizeHeaderId('销售')).toBe('销售');
+  expect(sanitizeHeaderId('मूल्य१२')).toBe('मूल्य१२');
+});
+
 test('sanitizeHeaderId should replace other special characters with underscore', () => {
   expect(sanitizeHeaderId('col@name!test')).toBe('col_name_test');
   expect(sanitizeHeaderId('test.column')).toBe('test_column');
@@ -1602,8 +1609,8 @@ test('plugin-chart-table transformProps TableChart should set meaningful header 
     expect(header.id).not.toMatch(/\s/);
     // IDs must not contain special chars like %, #, △
     expect(header.id).not.toMatch(/[%#△]/);
-    // IDs should only contain valid characters: alphanumeric, underscore, hyphen
-    expect(header.id).toMatch(/^header-[a-zA-Z0-9_-]+$/);
+    // IDs should only contain Unicode letters, marks, numbers, underscores, and hyphens
+    expect(header.id).toMatch(/^header-[\p{L}\p{M}\p{N}_-]+$/u);
   });
 });
 
@@ -1727,8 +1734,8 @@ test('plugin-chart-table transformProps TableChart should set meaningful header 
     expect(header.id).not.toMatch(/\s/);
     // IDs must not contain special chars like % (from %pct_nice column)
     expect(header.id).not.toMatch(/[%#△]/);
-    // IDs should only contain valid CSS selector characters
-    expect(header.id).toMatch(/^header-[a-zA-Z0-9_-]+$/);
+    // IDs should only contain valid Unicode identifier characters
+    expect(header.id).toMatch(/^header-[\p{L}\p{M}\p{N}_-]+$/u);
   });
 });
 
@@ -1742,6 +1749,128 @@ test('plugin-chart-table transformProps TableChart should validate ARIA referenc
       children: <TableChart {...props} sticky={false} />,
     }),
   );
+
+  expectValidAriaLabels(container);
+});
+
+test('plugin-chart-table should generate distinct IDs for Unicode column headers', () => {
+  const props = transformProps({
+    ...testData.basic,
+    queriesData: [
+      {
+        ...testData.basic.queriesData[0],
+        colnames: ['बिक्री', 'लाभ'],
+        collabels: ['बिक्री', 'लाभ'],
+        coltypes: [GenericDataType.String, GenericDataType.String],
+        data: [
+          {
+            बिक्री: 'sales-one',
+            लाभ: 'profit-one',
+          },
+          {
+            बिक्री: 'sales-two',
+            लाभ: 'profit-two',
+          },
+        ],
+      },
+    ],
+  });
+
+  const { container } = render(
+    ProviderWrapper({
+      children: <TableChart {...props} sticky={false} />,
+    }),
+  );
+
+  const headers = screen.getAllByRole('columnheader');
+
+  const salesHeader = headers.find(header =>
+    header.textContent?.includes('बिक्री'),
+  );
+  const profitHeader = headers.find(header =>
+    header.textContent?.includes('लाभ'),
+  );
+
+  expect(salesHeader).toBeDefined();
+  expect(profitHeader).toBeDefined();
+
+  expect(salesHeader?.id).toBe('header-बिक्री');
+  expect(profitHeader?.id).toBe('header-लाभ');
+  expect(salesHeader?.id).not.toBe(profitHeader?.id);
+
+  const salesCells = container.querySelectorAll(
+    'td[aria-labelledby="header-बिक्री"]',
+  );
+  const profitCells = container.querySelectorAll(
+    'td[aria-labelledby="header-लाभ"]',
+  );
+
+  expect(salesCells.length).toBeGreaterThan(0);
+  expect(profitCells.length).toBeGreaterThan(0);
+
+  expect(
+    Array.from(salesCells).some(cell =>
+      cell.textContent?.includes('sales-one'),
+    ),
+  ).toBe(true);
+
+  expect(
+    Array.from(profitCells).some(cell =>
+      cell.textContent?.includes('profit-one'),
+    ),
+  ).toBe(true);
+
+  expectValidAriaLabels(container);
+});
+
+test('plugin-chart-table should generate distinct IDs when column names sanitize identically', () => {
+  const props = transformProps({
+    ...testData.basic,
+    queriesData: [
+      {
+        ...testData.basic.queriesData[0],
+        colnames: ['a.b', 'a@b'],
+        collabels: ['a.b', 'a@b'],
+        coltypes: [GenericDataType.String, GenericDataType.String],
+        data: [
+          {
+            'a.b': 'first-column',
+            'a@b': 'second-column',
+          },
+        ],
+      },
+    ],
+  });
+
+  const { container } = render(
+    ProviderWrapper({
+      children: <TableChart {...props} sticky={false} />,
+    }),
+  );
+
+  const headers = screen.getAllByRole('columnheader');
+
+  const firstHeader = headers.find(header =>
+    header.textContent?.includes('a.b'),
+  );
+  const secondHeader = headers.find(header =>
+    header.textContent?.includes('a@b'),
+  );
+
+  expect(firstHeader).toBeDefined();
+  expect(secondHeader).toBeDefined();
+
+  expect(firstHeader?.id).toBe('header-a_b-0');
+  expect(secondHeader?.id).toBe('header-a_b-1');
+  expect(firstHeader?.id).not.toBe(secondHeader?.id);
+
+  expect(
+    container.querySelectorAll('td[aria-labelledby="header-a_b-0"]').length,
+  ).toBeGreaterThan(0);
+
+  expect(
+    container.querySelectorAll('td[aria-labelledby="header-a_b-1"]').length,
+  ).toBeGreaterThan(0);
 
   expectValidAriaLabels(container);
 });
