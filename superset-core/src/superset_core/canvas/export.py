@@ -35,7 +35,6 @@ Usage:
 """
 
 from collections.abc import Iterator, Mapping
-from contextlib import AbstractContextManager
 from typing import Any
 from uuid import UUID
 
@@ -142,20 +141,5 @@ def can_export_data() -> bool:
     Check whether the current user may export chart data.
 
     :returns: True if the user holds the export permission.
-    """
-    raise NotImplementedError("Function will be replaced during initialization")
-
-
-def as_user(user_id: int) -> AbstractContextManager[None]:
-    """
-    Run the enclosed block as the given user.
-
-    Background tasks use this because the task framework does not set a user.
-
-    :param user_id: The ID of the user to act as: the requester's ID, recorded
-        server-side when the request is made. Never pass a client-supplied value.
-    :returns: A context manager that restores the previous user on exit.
-    :raises ValueError: On entry, if no user has the given ID or the user is
-        inactive.
     """
     raise NotImplementedError("Function will be replaced during initialization")

@@ -192,6 +192,21 @@ def inject_canvas_export_implementations() -> None:
         iter_canvas_widget_results,
         run_canvas_widget,
     )
+
+    core_canvas_export_module.run_canvas_widget = run_canvas_widget
+    core_canvas_export_module.iter_canvas_widget_results = iter_canvas_widget_results
+    core_canvas_export_module.describe_canvas_export = describe_canvas_export
+    core_canvas_export_module.can_export_canvas = can_export_canvas
+    core_canvas_export_module.can_export_data = can_export_data
+
+
+def inject_user_implementations() -> None:
+    """
+    Replace abstract user functions in superset_core.common.users with concrete
+    implementations from Superset.
+    """
+    import superset_core.common.users as core_users_module
+
     from superset.daos.user import UserDAO
     from superset.utils.core import override_user
 
@@ -209,12 +224,7 @@ def inject_canvas_export_implementations() -> None:
     def as_user(user_id: int) -> AbstractContextManager[None]:
         return _as_user(user_id)
 
-    core_canvas_export_module.run_canvas_widget = run_canvas_widget
-    core_canvas_export_module.iter_canvas_widget_results = iter_canvas_widget_results
-    core_canvas_export_module.describe_canvas_export = describe_canvas_export
-    core_canvas_export_module.can_export_canvas = can_export_canvas
-    core_canvas_export_module.can_export_data = can_export_data
-    core_canvas_export_module.as_user = as_user
+    core_users_module.as_user = as_user
 
 
 def inject_rest_api_implementations() -> None:
@@ -622,6 +632,7 @@ def initialize_core_api_dependencies() -> None:
     inject_query_implementations()
     inject_task_implementations()
     inject_canvas_export_implementations()
+    inject_user_implementations()
     inject_rest_api_implementations()
     inject_semantic_layer_implementations()
     inject_widget_implementations()

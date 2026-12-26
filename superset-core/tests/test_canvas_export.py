@@ -34,7 +34,6 @@ from superset_core.canvas.export_types import (
         ("describe_canvas_export", (1, {}, {})),
         ("can_export_canvas", (UUID(int=1),)),
         ("can_export_data", ()),
-        ("as_user", (1,)),
     ],
 )
 def test_stub_raises_until_injected(name: str, args: tuple[object, ...]) -> None:

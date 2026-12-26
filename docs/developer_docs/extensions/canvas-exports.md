@@ -37,7 +37,6 @@ Import them from `superset_core.canvas.export`.
 | `describe_canvas_export(canvas_id: int \| UUID, filters: Mapping[str, Any], cross_filters: Mapping[str, Any]) -> CanvasExportInfo` | Returns the title, URL and applied filters that accompany a canvas export. |
 | `can_export_canvas(canvas_id: int \| UUID) -> bool` | Checks that the current user can read the canvas. |
 | `can_export_data() -> bool` | Checks that the current user holds the data export permission. |
-| `as_user(user_id: int) -> AbstractContextManager[None]` | Runs the enclosed block as the given user. Pass the requester's ID, recorded server-side when the request is made, never a client-supplied value. |
 
 ## Result types
 
@@ -74,7 +73,6 @@ The host raises its own exception classes, which extensions cannot import. Catch
 | `iter_canvas_widget_results` | A forbidden exception (HTTP 403 semantics) when the user lacks the data export permission, raised by the call itself, before any result is requested. Nothing for a failing widget, including one with an invalid filter value, which yields a result skipped with `SkipReason.GENERAL` instead. A missing or unreadable canvas yields no results; a Celery soft time limit propagates. |
 | `describe_canvas_export` | A not-found exception (HTTP 404 semantics) for a missing or unreadable canvas. |
 | `can_export_canvas` | Never raises; returns `False` when the canvas is missing or unreadable. |
-| `as_user` | A `ValueError` on entry when no user has the given ID or the user is inactive. |
 
 ## Permissions
 
@@ -84,14 +82,14 @@ Every function checks that the user can read the canvas. A canvas that is missin
 
 ## Background tasks
 
-The [task framework](./tasks.md) does not set a user in background tasks. Wrap the work in `as_user` so queries run with the permissions of the user who started the export. Take `user_id` from the request's authenticated user and store it with the task; never accept it from the client. Check `can_export_canvas` and `can_export_data` before queuing the task. Inside `as_user`, the run functions check the data export permission again, so a permission removed after the task was queued still stops the export.
+The [task framework](./tasks.md) does not set a user in background tasks. Wrap the work in `as_user`, from `superset_core.common.users`, so queries run with the permissions of the user who started the export. It raises a `ValueError` on entry when no user has the given ID or the user is inactive, so a deactivated account's queued export does not run. Take `user_id` from the request's authenticated user and store it with the task; never accept it from the client. Check `can_export_canvas` and `can_export_data` before queuing the task. Inside `as_user`, the run functions check the data export permission again, so a permission removed after the task was queued still stops the export.
 
 ```python
 from superset_core.canvas.export import (
-    as_user,
     describe_canvas_export,
     iter_canvas_widget_results,
 )
+from superset_core.common.users import as_user
 
 with as_user(user_id):
     info = describe_canvas_export(canvas_id, filters, cross_filters)

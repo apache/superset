@@ -22,8 +22,12 @@ import pytest
 from flask import g
 from pytest_mock import MockerFixture
 from superset_core.canvas import export as canvas_api
+from superset_core.common import users as users_api
 
-from superset.core.api.core_api_injection import inject_canvas_export_implementations
+from superset.core.api.core_api_injection import (
+    inject_canvas_export_implementations,
+    inject_user_implementations,
+)
 
 _CANVAS_STUB_NAMES = (
     "run_canvas_widget",
@@ -31,16 +35,17 @@ _CANVAS_STUB_NAMES = (
     "describe_canvas_export",
     "can_export_canvas",
     "can_export_data",
-    "as_user",
 )
 
 
 @pytest.fixture(autouse=True)
 def restore_canvas_export_stubs() -> Iterator[None]:
     originals = {name: getattr(canvas_api, name) for name in _CANVAS_STUB_NAMES}
+    as_user = users_api.as_user
     yield
     for name, original in originals.items():
         setattr(canvas_api, name, original)
+    users_api.as_user = as_user
 
 
 def test_inject_canvas_export_implementations(app_context: None) -> None:
@@ -49,10 +54,16 @@ def test_inject_canvas_export_implementations(app_context: None) -> None:
     inject_canvas_export_implementations()
 
     for name in _CANVAS_STUB_NAMES:
-        if name == "as_user":
-            assert canvas_api.as_user.__module__ != canvas_api.__name__
-        else:
-            assert getattr(canvas_api, name) is getattr(host, name)
+        assert getattr(canvas_api, name) is getattr(host, name)
+    assert not hasattr(canvas_api, "as_user")
+
+
+def test_inject_user_implementations(app_context: None) -> None:
+    stub = users_api.as_user
+
+    inject_user_implementations()
+
+    assert users_api.as_user is not stub
 
 
 def test_as_user_sets_and_restores_g_user(
@@ -60,9 +71,9 @@ def test_as_user_sets_and_restores_g_user(
 ) -> None:
     user = mocker.MagicMock()
     mocker.patch("superset.daos.user.UserDAO.find_by_id", return_value=user)
-    inject_canvas_export_implementations()
+    inject_user_implementations()
 
-    with canvas_api.as_user(3):
+    with users_api.as_user(3):
         assert g.user is user
     assert getattr(g, "user", None) is not user
 
@@ -73,11 +84,11 @@ def test_as_user_overrides_existing_user_and_restores_it(
     original: Any = mocker.MagicMock()
     other: Any = mocker.MagicMock()
     mocker.patch("superset.daos.user.UserDAO.find_by_id", return_value=other)
-    inject_canvas_export_implementations()
+    inject_user_implementations()
 
     g.user = original
     try:
-        with canvas_api.as_user(3):
+        with users_api.as_user(3):
             assert g.user is other
         assert g.user is original
     finally:
@@ -86,19 +97,19 @@ def test_as_user_overrides_existing_user_and_restores_it(
 
 def test_as_user_unknown_user_raises(app_context: None, mocker: MockerFixture) -> None:
     mocker.patch("superset.daos.user.UserDAO.find_by_id", return_value=None)
-    inject_canvas_export_implementations()
+    inject_user_implementations()
 
     with pytest.raises(ValueError, match="does not exist"):
-        with canvas_api.as_user(404):
+        with users_api.as_user(404):
             pass
 
 
 def test_as_user_inactive_user_raises(app_context: None, mocker: MockerFixture) -> None:
     user = mocker.MagicMock(active=False)
     mocker.patch("superset.daos.user.UserDAO.find_by_id", return_value=user)
-    inject_canvas_export_implementations()
+    inject_user_implementations()
 
     with pytest.raises(ValueError, match="is inactive"):
-        with canvas_api.as_user(3):
+        with users_api.as_user(3):
             pass
     assert getattr(g, "user", None) is not user
