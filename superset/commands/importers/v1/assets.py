@@ -44,6 +44,7 @@ from superset.commands.exceptions import (
 from superset.commands.importers.exceptions import IncorrectVersionError
 from superset.commands.importers.v1.data_loads import deferred_data_loads
 from superset.commands.importers.v1.utils import (
+    find_existing_for_import,
     get_resource_mappings_batched,
     import_tag,
     load_configs,
@@ -273,6 +274,26 @@ class ImportAssetsCommand(BaseCommand):
                     config.get("metadata") or {}, semantic_info
                 )
                 config = update_id_refs(config, chart_ids, dataset_info)
+                existing_active = False
+                if not overwrite:
+                    existing_dash = find_existing_for_import(Dashboard, config["uuid"])
+                    if (
+                        existing_dash is None
+                        and (incoming_slug := config.get("slug")) is not None
+                    ):
+                        existing_dash = (
+                            db.session.query(Dashboard)
+                            .filter(
+                                Dashboard.slug == incoming_slug,
+                                Dashboard.deleted_at.is_(None),
+                            )
+                            .one_or_none()
+                        )
+                    existing_active = (
+                        existing_dash is not None
+                        and existing_dash.deleted_at is None
+                    )
+
                 try:
                     dashboard, changes = import_dashboard(
                         config, overwrite=overwrite, default_viewers=default_viewers
@@ -285,16 +306,14 @@ class ImportAssetsCommand(BaseCommand):
                 # set ref in the dashboard_slices table
                 #
                 # Only reassign the chart associations when the caller is
-                # permitted to write this dashboard. ``import_dashboard`` applies
-                # a per-object write check and returns an *existing* dashboard
-                # unchanged when the caller lacks that permission (no
-                # ``can_write`` grant, or not an editor/admin of the dashboard);
-                # rewriting ``dashboard.slices`` here regardless would modify an
-                # existing dashboard's charts from the bundle position without
-                # going through the same check. Newly created dashboards (the
-                # caller is their editor) and dashboards the caller may edit are
-                # unaffected.
-                if _can_write_dashboard(dashboard):
+                # permitted to write this dashboard AND the dashboard is either
+                # newly created/restored or being overwritten. When
+                # ``overwrite=False``, ``import_dashboard`` returns an existing
+                # active dashboard untouched, so rewriting ``dashboard.slices``
+                # here would silently overwrite/wipe its charts.
+                if _can_write_dashboard(dashboard) and (
+                    overwrite or not existing_active
+                ):
                     # Use ORM-level reassignment instead of Core
                     # delete()/insert() so SQLAlchemy-Continuum's M2M tracker
                     # sees per-row changes through the ORM. Bulk DML via Core
@@ -426,21 +445,68 @@ class ImportAssetsCommand(BaseCommand):
                 .filter(model_cls.uuid.in_(incoming_uuids))
                 .all()
             }
-            if not existing_uuids:
-                continue
-            model_name = model_cls.__name__
-            for file_name, uuid in entries:
-                if uuid in existing_uuids:
-                    exceptions.append(
-                        ValidationError(
-                            {
-                                file_name: (
-                                    f"{model_name} already exists "
-                                    "and `overwrite=true` was not passed"
-                                ),
-                            }
+            if existing_uuids:
+                model_name = model_cls.__name__
+                for file_name, uuid in entries:
+                    if uuid in existing_uuids:
+                        exceptions.append(
+                            ValidationError(
+                                {
+                                    file_name: (
+                                        f"{model_name} already exists "
+                                        "and `overwrite=true` was not passed"
+                                    ),
+                                }
+                            )
                         )
-                    )
+
+            if model_cls is Dashboard:
+                # Dashboards are also identified by ``slug`` on import:
+                # ``import_dashboard()`` resolves a fresh-UUID config whose
+                # slug matches an active dashboard onto that row. Gate active
+                # slug collisions here just like UUID collisions; soft-deleted
+                # rows and UUID-matched configs are left to their respective
+                # paths.
+                slug_candidates: list[tuple[str, str, str]] = []
+                for file_name, uuid in entries:
+                    if uuid in existing_uuids:
+                        continue
+                    config = self._configs.get(file_name)
+                    if not isinstance(config, dict):
+                        continue
+                    slug = config.get("slug")
+                    if slug is None:
+                        continue
+                    if find_existing_for_import(Dashboard, uuid) is not None:
+                        continue
+                    slug_candidates.append((file_name, str(slug), uuid))
+
+                if slug_candidates:
+                    incoming_slugs = [slug for _, slug, _ in slug_candidates]
+                    slug_owners = {
+                        slug: str(owner_uuid)
+                        for slug, owner_uuid in db.session.query(
+                            Dashboard.slug, Dashboard.uuid
+                        )
+                        .filter(
+                            Dashboard.slug.in_(incoming_slugs),
+                            Dashboard.deleted_at.is_(None),
+                        )
+                        .all()
+                    }
+                    for file_name, slug, uuid in slug_candidates:
+                        owner_uuid = slug_owners.get(slug)
+                        if owner_uuid is not None and owner_uuid != uuid:
+                            exceptions.append(
+                                ValidationError(
+                                    {
+                                        file_name: (
+                                            "Dashboard already exists "
+                                            "and `overwrite=true` was not passed"
+                                        ),
+                                    }
+                                )
+                            )
 
     # Cross-references between bundle assets, as ``(referencing prefix,
     # reference field, referenced prefix, referenced model, referenced

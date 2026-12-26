@@ -1289,3 +1289,182 @@ def test_validate_logs_overwrite_rejection_at_debug(
     ]
     assert matching
     assert all(r.levelno == logging.DEBUG for r in matching)
+
+
+def test_import_assets_overwrite_false_rejects_dashboard_slug_collision(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    With overwrite=False, a dashboard carrying a fresh UUID but a slug owned by
+    an active dashboard must be rejected by validate() and must not wipe the
+    existing dashboard's slices.
+    """
+    import uuid
+
+    from superset import db, security_manager
+    from superset.commands.exceptions import CommandInvalidError
+    from superset.commands.importers.v1.assets import (
+        feature_flag_manager,
+        ImportAssetsCommand,
+    )
+    from superset.models.dashboard import Dashboard
+    from superset.models.slice import Slice
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch.object(security_manager, "can_access_all_databases", return_value=True)
+    mocker.patch.object(feature_flag_manager, "is_feature_enabled", return_value=False)
+
+    Slice.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+
+    chart = Slice(
+        slice_name="Existing Revenue Chart",
+        viz_type="big_number",
+        uuid=uuid.uuid4(),
+    )
+    existing_dash = Dashboard(
+        dashboard_title="Existing Sales Dashboard",
+        slug="sales-overview",
+        uuid=uuid.uuid4(),
+        published=True,
+        slices=[chart],
+    )
+    db.session.add(chart)
+    db.session.add(existing_dash)
+    db.session.commit()
+
+    contents = {
+        "metadata.yaml": yaml.safe_dump({"version": "1.0.0", "type": "assets"}),
+        "dashboards/sales.yaml": yaml.safe_dump(
+            {
+                "dashboard_title": "Incoming Dashboard",
+                "slug": "sales-overview",
+                "uuid": str(uuid.uuid4()),
+                "position": {
+                    "ROOT_ID": {"type": "ROOT", "id": "ROOT_ID", "children": []}
+                },
+                "metadata": {},
+                "version": "1.0.0",
+            }
+        ),
+    }
+
+    with pytest.raises(CommandInvalidError) as caught:
+        ImportAssetsCommand(contents, overwrite=False).run()
+
+    assert "already exists" in caught.value.message
+    db.session.refresh(existing_dash)
+    assert [s.id for s in existing_dash.slices] == [chart.id]
+
+
+def test_import_assets_direct_import_overwrite_false_preserves_slices(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    Even if ImportAssetsCommand._import(..., overwrite=False) is invoked directly
+    (bypassing validate()), it must not overwrite dashboard.slices on an
+    existing active dashboard matched by UUID or slug.
+    """
+    import uuid
+
+    from superset import db, security_manager
+    from superset.commands.importers.v1.assets import (
+        feature_flag_manager,
+        ImportAssetsCommand,
+    )
+    from superset.models.dashboard import Dashboard
+    from superset.models.slice import Slice
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch.object(security_manager, "can_access_all_databases", return_value=True)
+    mocker.patch.object(feature_flag_manager, "is_feature_enabled", return_value=False)
+
+    Slice.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+
+    chart = Slice(
+        slice_name="Existing Chart",
+        viz_type="big_number",
+        uuid=uuid.uuid4(),
+    )
+    existing_dash = Dashboard(
+        dashboard_title="Existing Dashboard",
+        slug="ops-overview",
+        uuid=uuid.uuid4(),
+        published=True,
+        slices=[chart],
+    )
+    db.session.add(chart)
+    db.session.add(existing_dash)
+    db.session.commit()
+
+    configs = {
+        "dashboards/ops.yaml": {
+            "dashboard_title": "Incoming Dashboard",
+            "slug": "ops-overview",
+            "uuid": str(uuid.uuid4()),
+            "position": {"ROOT_ID": {"type": "ROOT", "id": "ROOT_ID", "children": []}},
+            "metadata": {},
+            "version": "1.0.0",
+        }
+    }
+
+    ImportAssetsCommand._import(configs, overwrite=False)
+    db.session.refresh(existing_dash)
+    assert [s.id for s in existing_dash.slices] == [chart.id]
+
+
+def test_import_assets_overwrite_true_allows_slug_collision_update(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """With overwrite=True, slug collision still updates the dashboard."""
+    import uuid
+
+    from superset import db, security_manager
+    from superset.commands.importers.v1.assets import (
+        feature_flag_manager,
+        ImportAssetsCommand,
+    )
+    from superset.models.dashboard import Dashboard
+    from superset.models.slice import Slice
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch.object(security_manager, "can_access_all_databases", return_value=True)
+    mocker.patch.object(feature_flag_manager, "is_feature_enabled", return_value=False)
+
+    Slice.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+
+    chart = Slice(
+        slice_name="Existing Chart",
+        viz_type="big_number",
+        uuid=uuid.uuid4(),
+    )
+    existing_dash = Dashboard(
+        dashboard_title="Existing Dashboard",
+        slug="exec-overview",
+        uuid=uuid.uuid4(),
+        published=True,
+        slices=[chart],
+    )
+    db.session.add(chart)
+    db.session.add(existing_dash)
+    db.session.commit()
+
+    contents = {
+        "metadata.yaml": yaml.safe_dump({"version": "1.0.0", "type": "assets"}),
+        "dashboards/exec.yaml": yaml.safe_dump(
+            {
+                "dashboard_title": "Updated Dashboard",
+                "slug": "exec-overview",
+                "uuid": str(uuid.uuid4()),
+                "position": {
+                    "ROOT_ID": {"type": "ROOT", "id": "ROOT_ID", "children": []}
+                },
+                "metadata": {},
+                "version": "1.0.0",
+            }
+        ),
+    }
+
+    ImportAssetsCommand(contents, overwrite=True).run()
+    db.session.refresh(existing_dash)
+    assert existing_dash.dashboard_title == "Updated Dashboard"
+    assert existing_dash.slices == []
