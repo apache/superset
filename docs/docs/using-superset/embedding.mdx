@@ -83,6 +83,33 @@ Since all guests share that role, decide per user in your backend what each one 
 - `resources` lists only the dashboards that user should see.
 - `rls` adds row filters for that user, for example `[{"clause": "customer_id = 42"}]`.
 
+## Linking between embedded dashboards
+
+A link inside an embedded dashboard can open another dashboard in the same iframe, for example a hub dashboard whose cards open reports. The guest has no Superset login, so the setup differs from an ordinary dashboard link:
+
+1. Enable embedding on the hub and on every dashboard it links to.
+2. Point the links at `/embedded/<uuid>`, using the target's embedded ID (the one shown under **Embed dashboard**). A `/superset/dashboard/<id>/` link opens a page the guest token can't authenticate. Keep the link in the same frame, without `target="_blank"`.
+3. Request one guest token that lists the hub and all the dashboards it links to in `resources`. List only dashboards the user may see:
+
+```json
+{
+  "user": { "username": "embedded-viewer" },
+  "resources": [
+    { "type": "dashboard", "id": "hub-embedded-uuid" },
+    { "type": "dashboard", "id": "report-embedded-uuid" }
+  ],
+  "rls": []
+}
+```
+
+The `rls` clauses apply to every dashboard in the token, so check that they suit all of them.
+
+If a dashboard restricts **Allowed Domains**, add Superset's own origin as well as the host application's. After following a link, the browser sends Superset as the referrer, and the embedded page rejects a referrer that isn't listed. For the same reason, don't add `rel="noreferrer"` to these links. The same list controls which origins the embedded page accepts messages from, so this also trusts Superset's own origin there.
+
+Following a link needs an `@superset-ui/embedded-sdk` release later than 0.4.0, which calls `fetchGuestToken` again for the new page. With 0.4.0 the linked page stays blank.
+
+Filter selections don't carry over to the linked dashboard. The links work only inside the iframe: opened in Superset itself, `/embedded/<uuid>` shows a message that the page is meant to be embedded.
+
 ## Dashboard handle methods
 
 `embedDashboard()` returns a promise that resolves to a handle for the embedded dashboard. Use it to read the dashboard's state, react to filter changes, and control the iframe from the host application:
