@@ -249,6 +249,19 @@ def _validate_dataset_column(
         )
 
 
+def _validate_sort_metric(dataset_id: Any, sort_metric: str) -> None:
+    """Validate that the dataset has the saved metric a filter sorts by."""
+    from superset.mcp_service.privacy import user_can_view_data_model_metadata
+
+    dataset = _find_dataset_or_raise(dataset_id)
+    metric_names = [metric.metric_name for metric in dataset.metrics]
+    if sort_metric not in metric_names:
+        message = f"Metric '{sort_metric}' not found in dataset {dataset_id}."
+        if user_can_view_data_model_metadata():
+            message += f" Available metrics: {', '.join(sorted(metric_names))}."
+        raise _FilterValidationError(message)
+
+
 def _build_scope(
     scope_chart_ids: list[int] | None,
     dashboard_chart_ids: list[int],
@@ -271,7 +284,7 @@ def _build_scope(
     return {"rootPath": ["ROOT_ID"], "excluded": excluded}
 
 
-def _build_new_filter_config(
+def _build_new_filter_config(  # noqa: C901
     spec: (
         FilterSelectSpec
         | FilterTimeSpec
@@ -317,6 +330,9 @@ def _build_new_filter_config(
             control_values["autoSelectSingleValue"] = spec.auto_select_single_value
         if spec.sort_ascending is not None:
             control_values["sortAscending"] = spec.sort_ascending
+        if spec.sort_metric is not None:
+            _validate_sort_metric(spec.dataset_id, spec.sort_metric)
+            control_values["sortMetric"] = spec.sort_metric
         config: dict[str, Any] = {
             **base,
             "filterType": "filter_select",
@@ -326,6 +342,10 @@ def _build_new_filter_config(
             "controlValues": control_values,
             "defaultDataMask": _empty_data_mask(),
         }
+        if spec.default_to_first_item:
+            # The filter bar only applies the first item on load, rather than
+            # leaving it staged until Apply, for filters marked requiredFirst.
+            config["requiredFirst"] = True
 
         if (
             spec.default_value is not None
@@ -494,6 +514,38 @@ def _stored_default_is_stale(
     return target_changed or (spec.multi_select is False and stored_count > 1)
 
 
+def _merge_sort_metric(
+    spec: NativeFilterUpdateSpec, merged: dict[str, Any], target_changed: bool
+) -> None:
+    """Set or clear the sort metric, or drop one the new dataset lacks.
+
+    The config form stores the metric in ``controlValues``. Older dashboards may
+    hold it at the top level, which takes precedence when the filter loads its
+    options, so that copy is removed whenever the metric changes.
+    """
+    control_values = merged["controlValues"]
+    target = (merged.get("targets") or [{}])[0] or {}
+    if spec.sort_metric is None:
+        stored = merged.get("sortMetric") or control_values.get("sortMetric")
+        if not stored or spec.dataset_id is None or not target_changed:
+            return
+        dataset = _find_dataset_or_raise(spec.dataset_id)
+        if stored in {metric.metric_name for metric in dataset.metrics}:
+            return
+    elif spec.sort_metric:
+        if (target.get("datasourceType") or "table") != "table":
+            raise _FilterValidationError(
+                f"Filter '{spec.id}' does not target a SQL dataset, so "
+                "sort_metric cannot be set."
+            )
+        _validate_sort_metric(target.get("datasetId"), spec.sort_metric)
+
+    merged.pop("sortMetric", None)
+    control_values.pop("sortMetric", None)
+    if spec.sort_metric:
+        control_values["sortMetric"] = spec.sort_metric
+
+
 def _merge_default_data_mask(
     spec: NativeFilterUpdateSpec,
     existing: dict[str, Any],
@@ -601,6 +653,12 @@ def _merge_filter_update(  # noqa: C901
             if value is not None:
                 control_values[control_key] = value
         merged["controlValues"] = control_values
+        if merged.get("filterType") == "filter_select":
+            _merge_sort_metric(spec, merged, target_changed)
+        if spec.default_to_first_item is not None:
+            merged.pop("requiredFirst", None)
+            if spec.default_to_first_item:
+                merged["requiredFirst"] = True
 
         _merge_default_data_mask(spec, existing, merged, target_changed)
 
