@@ -24,7 +24,7 @@ from __future__ import annotations
 import logging
 from copy import deepcopy
 from functools import lru_cache
-from typing import Any, Dict
+from typing import Any
 
 from pydantic import TypeAdapter
 from superset_core.mcp.decorators import tool, ToolAnnotations
@@ -72,7 +72,7 @@ class ChartTypeSchemaResponse(TypedDict, total=False):
 
 
 # Module-level TypeAdapters — one per chart type, compiled once.
-_CHART_TYPE_ADAPTERS: Dict[str, TypeAdapter[Any]] = {
+_CHART_TYPE_ADAPTERS: dict[str, TypeAdapter[Any]] = {
     "country_map": TypeAdapter(CountryMapChartConfig),
     "world_map": TypeAdapter(WorldMapChartConfig),
     "deck_scatter": TypeAdapter(DeckScatterChartConfig),
@@ -102,7 +102,7 @@ _CHART_TYPE_ADAPTERS: Dict[str, TypeAdapter[Any]] = {
 VALID_CHART_TYPES = sorted(_CHART_TYPE_ADAPTERS.keys())
 
 # Per-type examples — lightweight inline examples for each chart type.
-_CHART_EXAMPLES: Dict[str, list[Dict[str, Any]]] = {
+_CHART_EXAMPLES: dict[str, list[dict[str, Any]]] = {
     "country_map": [
         {
             "chart_type": "country_map",

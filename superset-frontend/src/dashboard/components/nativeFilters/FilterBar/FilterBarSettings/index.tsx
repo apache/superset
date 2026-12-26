@@ -70,7 +70,11 @@ const renderSettingsPopup = (menu: ReactNode) => (
   </div>
 );
 
-const FilterBarSettings = () => {
+const FilterBarSettings = ({
+  onRestoreDefaults,
+}: {
+  onRestoreDefaults?: () => void;
+}) => {
   const theme = useTheme();
   const dispatch = useDispatch<AppDispatch>();
   const isCrossFiltersEnabled = useSelector<RootState, boolean>(
@@ -247,16 +251,24 @@ const FilterBarSettings = () => {
         ],
       });
     }
+    if (onRestoreDefaults) {
+      items.push({
+        key: 'restore-default-values',
+        label: t('Restore default values'),
+        onClick: onRestoreDefaults,
+      });
+    }
     return items;
   }, [
     selectedFilterBarOrientation,
+    onRestoreDefaults,
     canEdit,
     crossFiltersMenuItem,
     dashboardId,
     filterValues,
   ]);
 
-  if (!menuItems.length || !canEdit) {
+  if (!menuItems.length) {
     return null;
   }
 

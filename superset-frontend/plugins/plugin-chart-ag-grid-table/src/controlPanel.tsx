@@ -48,7 +48,7 @@ import {
   getHeaderGroupsControlProps,
   getTimeComparisonColumnKeys,
   getKnownColumnConfigKeys,
-  semanticViewOrderByChoices,
+  semanticViewOrderByProps,
 } from '@superset-ui/chart-controls';
 import { t } from '@apache-superset/core/translation';
 import {
@@ -341,7 +341,11 @@ const config: ControlPanelConfig = {
                   originalMapStateToProps?.(state, controlState) ?? {};
                 newState.externalValidationErrors = validateAggControlValues(
                   controls,
-                  [controls.metrics?.value, controlState.value],
+                  [
+                    controls.metrics?.value,
+                    controls.percent_metrics?.value,
+                    controlState.value,
+                  ],
                 );
 
                 return newState;
@@ -424,10 +428,11 @@ const config: ControlPanelConfig = {
                 datasource,
                 externalValidationErrors: validateAggControlValues(controls, [
                   controls.groupby?.value,
+                  controls.percent_metrics?.value,
                   controlState.value,
                 ]),
               }),
-              rerender: ['groupby'],
+              rerender: ['groupby', 'percent_metrics'],
             },
           },
           {
@@ -460,22 +465,10 @@ const config: ControlPanelConfig = {
               default: [],
               mapStateToProps: ({ datasource, controls }) => {
                 if (datasource?.type === DatasourceType.SemanticView) {
-                  // A viz switch first builds these controls against the
-                  // previous chart's controls, whose Columns are missing or
-                  // differ. Leave the choices unset there so the saved
-                  // Ordering is checked only against this chart's Columns.
-                  if (
-                    !controls?.all_columns ||
-                    (controls.viz_type &&
-                      controls.viz_type.value !== VizType.TableAgGrid)
-                  ) {
-                    return {};
-                  }
-                  return {
-                    choices: semanticViewOrderByChoices(
-                      controls?.all_columns?.value,
-                    ),
-                  };
+                  return semanticViewOrderByProps(
+                    controls,
+                    VizType.TableAgGrid,
+                  );
                 }
                 return {
                   choices: datasource?.hasOwnProperty('order_by_choices')
@@ -1082,10 +1075,28 @@ const config: ControlPanelConfig = {
                     },
                   );
                 }
-                const { colnames, coltypes } =
+                const { colnames: queryColnames, coltypes: queryColtypes } =
                   chart?.queriesResponse?.[0] ?? {};
-                const hasColumns =
-                  Array.isArray(colnames) && Array.isArray(coltypes);
+                const hasQueryColumns =
+                  Array.isArray(queryColnames) &&
+                  Array.isArray(queryColtypes) &&
+                  queryColnames.length > 0;
+                // Fall back to the dataset's columns when the query hasn't
+                // returned any (not run yet, failed, or came back empty), so
+                // the column picker isn't left blank.
+                const datasourceColumns = ensureIsArray(
+                  (explore?.datasource as Dataset)?.columns,
+                );
+                const colnames: string[] = hasQueryColumns
+                  ? queryColnames
+                  : datasourceColumns.map((col: ColumnMeta) => col.column_name);
+                const coltypes: GenericDataType[] = hasQueryColumns
+                  ? queryColtypes
+                  : datasourceColumns.map(
+                      (col: ColumnMeta) =>
+                        col.type_generic ?? GenericDataType.String,
+                    );
+                const hasColumns = colnames.length > 0;
                 const allColumns = hasColumns
                   ? [
                       {
@@ -1143,6 +1154,7 @@ const config: ControlPanelConfig = {
                   serverPagination: Boolean(
                     explore?.controls?.server_pagination?.value,
                   ),
+                  allowAdditionalCondition: true,
                 };
               },
             },
