@@ -20,9 +20,15 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
+import numpy as np
 from flask_babel import gettext as _
 from pandas import DataFrame, MultiIndex, Series
-from pandas.api.types import infer_dtype, is_bool_dtype, is_numeric_dtype
+from pandas.api.types import (
+    infer_dtype,
+    is_bool_dtype,
+    is_integer_dtype,
+    is_numeric_dtype,
+)
 
 from superset.exceptions import InvalidPostProcessingError
 from superset.utils.core import PostProcessingContributionOrientation, TIME_COMPARISON
@@ -228,9 +234,14 @@ def contribution(
                         total, numeric_df_view[col]
                     )
         else:
-            numeric_df_view = numeric_df_view / numeric_df_view.values.sum(
-                axis=0, keepdims=True
-            )
+            # Sum integers exactly before converting totals for division.
+            values = numeric_df_view.values
+            totals = values.sum(
+                axis=0,
+                keepdims=True,
+                dtype=object if np.issubdtype(values.dtype, np.integer) else None,
+            ).astype(np.result_type(values.dtype, np.float64))
+            numeric_df_view = numeric_df_view / totals
             contribution_df[rename_columns] = numeric_df_view
         return contribution_df
 
@@ -312,7 +323,11 @@ def calculate_row_contribution(
     )
 
     # calculate the row sum considering only the selected columns
-    row_sum_except_selected = source.sum(axis=1)
+    row_sum_except_selected = (
+        source.astype(object).sum(axis=1).astype(float)
+        if all(is_integer_dtype(dtype) for dtype in source.dtypes)
+        else source.sum(axis=1)
+    )
 
     # update the dataframe cells with the row contribution percentage
     df[rename_columns] = source.div(row_sum_except_selected, axis=0)
