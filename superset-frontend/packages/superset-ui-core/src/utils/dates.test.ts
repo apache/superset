@@ -17,12 +17,12 @@
  * under the License.
  */
 import {
-  fDuration,
-  now,
-  epochTimeXHoursAgo,
   epochTimeXDaysAgo,
+  epochTimeXHoursAgo,
   epochTimeXYearsAgo,
+  fDuration,
   extendedDayjs,
+  now,
 } from './dates';
 
 test('extendedDayjs returns dayjs object with extended methods', () => {
@@ -39,16 +39,6 @@ test('extendedDayjs returns dayjs object with extended methods', () => {
   ).toEqual('1969-05-02T18:02:03.000Z');
   expect(extendedDayjs).toHaveProperty('duration');
   expect(extendedDayjs).toHaveProperty('updateLocale');
-});
-
-test('fDuration is a function', () => {
-  expect(typeof fDuration).toBe('function');
-});
-
-test('fDuration returns a string', () => {
-  expect(typeof fDuration(new Date().getTime(), new Date().getTime())).toBe(
-    'string',
-  );
 });
 
 test('fDuration returns the expected output', () => {
@@ -74,40 +64,23 @@ test('fDuration preserves custom formats and escaped literals', () => {
   );
 });
 
-test('fDuration handles fractional and negative durations', () => {
+test('fDuration handles fractional, negative and non-finite durations', () => {
   expect(fDuration(0, 1.5)).toBe('00:00:00.001');
   expect(fDuration(5, 0)).toBe('-00:00:00.005');
   expect(fDuration(25 * 60 * 60 * 1000, 0)).toBe('-25:00:00.000');
+  expect(fDuration(0, Number.NaN)).toBe('Invalid date');
 });
 
-test('now is a function', () => {
-  expect(typeof now).toBe('function');
-});
+test('epoch helpers return the current time and past timestamps', () => {
+  const currentTime = new Date(2025, 0, 15, 12);
+  jest.useFakeTimers({ now: currentTime });
 
-test('now returns a number', () => {
-  expect(typeof now()).toBe('number');
-});
-
-test('epochTimeXHoursAgo is a function', () => {
-  expect(typeof epochTimeXHoursAgo).toBe('function');
-});
-
-test('epochTimeXHoursAgo returns a number', () => {
-  expect(typeof epochTimeXHoursAgo(1)).toBe('number');
-});
-
-test('epochTimeXDaysAgo is a function', () => {
-  expect(typeof epochTimeXDaysAgo).toBe('function');
-});
-
-test('epochTimeXDaysAgo returns a number', () => {
-  expect(typeof epochTimeXDaysAgo(1)).toBe('number');
-});
-
-test('epochTimeXYearsAgo is a function', () => {
-  expect(typeof epochTimeXYearsAgo).toBe('function');
-});
-
-test('epochTimeXYearsAgo returns a number', () => {
-  expect(typeof epochTimeXYearsAgo(1)).toBe('number');
+  try {
+    expect(now()).toBe(currentTime.getTime());
+    expect(epochTimeXHoursAgo(2)).toBe(new Date(2025, 0, 15, 10).getTime());
+    expect(epochTimeXDaysAgo(3)).toBe(new Date(2025, 0, 12, 12).getTime());
+    expect(epochTimeXYearsAgo(2)).toBe(new Date(2023, 0, 15, 12).getTime());
+  } finally {
+    jest.useRealTimers();
+  }
 });
