@@ -118,10 +118,25 @@ including after failure or client disconnection; inherited request contexts do
 not share their ORM user/session with the thread.
 
 `execute_sql` uses its request's `timeout` (default: 30 seconds). Tools without
-a timeout parameter use `SQLLAB_TIMEOUT`. The deadline covers the complete tool
-call, including composed queries, and returns a clear timeout error with a call
-ID. Superset requests warehouse cancellation using its engine cancellation
-hooks, including for connection prequeries, on a separate bounded pool.
+a timeout parameter use `SQLLAB_TIMEOUT` by default.
+
+To set a separate deadline for the built-in `query_dataset` and `get_chart_data`
+tools, set `MCP_ANALYTICS_TIMEOUT_SECONDS` in `superset_config.py` to a positive
+integer. The default (`None`) inherits `SQLLAB_TIMEOUT`.
+
+```python
+MCP_ANALYTICS_TIMEOUT_SECONDS = 90
+```
+
+Clients cannot override this deadline. The `cache_timeout` parameter only
+controls cache lifetime. Nested calls share the outer call's deadline. A longer
+timeout can keep warehouse worker slots occupied for longer.
+Impala enforces its own `SQLLAB_TIMEOUT` in `fetch_data()`, so it can time out earlier.
+
+The deadline covers the complete tool call, including composed queries.
+A timeout error includes the call ID. Superset requests warehouse cancellation
+using its engine cancellation hooks, including for connection prequeries, on a
+separate bounded pool.
 Cancellation connections run independently of the expired tool deadline, including
 connection prequeries such as PostgreSQL schema selection. Trino's client only
 learns a query's `queryId` once it is running and then blocks until results

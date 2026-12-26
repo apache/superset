@@ -68,6 +68,7 @@ from superset.mcp_service.composite_token_verifier import (
 from superset.mcp_service.guest_token_verifier import GUEST_TOKEN_CLAIM
 from superset.mcp_service.mcp_config import (
     default_user_resolver,
+    get_mcp_analytics_timeout,
     get_mcp_api_key_enabled,
     MCP_GUEST_ALLOWED_TOOLS,
     validate_multi_issuer_user_resolver,
@@ -1454,9 +1455,11 @@ def mcp_auth_hook(  # noqa: C901
         result = inner_wrapper(*args, **kwargs)
         return await result if is_async else result
 
-    from superset.mcp_service.worker import METADATA_ONLY_TOOLS
+    from superset.mcp_service.worker import ANALYTICS_READ_TOOLS, METADATA_ONLY_TOOLS
 
     metadata_only = tool_name in METADATA_ONLY_TOOLS
+    # Match the full registered name so extension tools keep their own timeouts.
+    analytics_read = tool_name in ANALYTICS_READ_TOOLS
 
     @functools.wraps(tool_func)
     async def worker_wrapper(*args: Any, **kwargs: Any) -> Any:
@@ -1464,14 +1467,18 @@ def mcp_auth_hook(  # noqa: C901
 
         bound = _tool_sig.bind_partial(*args, **kwargs)
         request = bound.arguments.get("request")
-        seconds = getattr(request, "timeout", None)
+        seconds = None if analytics_read else getattr(request, "timeout", None)
         if seconds is None:
             if has_app_context():
-                seconds = current_app.config.get("SQLLAB_TIMEOUT", 30)
+                config = current_app.config
             else:
                 from superset.mcp_service.flask_singleton import get_flask_app
 
-                seconds = get_flask_app().config.get("SQLLAB_TIMEOUT", 30)
+                config = get_flask_app().config
+            if analytics_read:
+                seconds = get_mcp_analytics_timeout(config)
+            if seconds is None:
+                seconds = config.get("SQLLAB_TIMEOUT", 30)
         # Bind ctx once on the transport loop, including positional callers.
         bound.arguments.update(_inject_ctx(dict(bound.arguments)))
         return await run_in_worker(

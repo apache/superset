@@ -316,6 +316,52 @@ def test_get_mcp_config_respects_app_config_override() -> None:
     assert config["MCP_DISABLED_TOOLS"] == custom
 
 
+def test_analytics_timeout_is_opt_in() -> None:
+    from superset.mcp_service.mcp_config import get_mcp_config
+
+    key = "MCP_ANALYTICS_TIMEOUT_SECONDS"
+    assert get_mcp_config()[key] is None
+    assert get_mcp_config({key: None})[key] is None
+    assert get_mcp_config({key: 90})[key] == 90
+
+
+@pytest.mark.parametrize(
+    "value",
+    [0, -1, True, False, 1.5, 30.0, "30", "", pytest.param(10**400, id="overflow")],
+)
+def test_reject_invalid_analytics_timeout(value: object) -> None:
+    from superset.mcp_service.mcp_config import (
+        get_mcp_config,
+        get_mcp_config_with_overrides,
+    )
+
+    for load in (get_mcp_config, get_mcp_config_with_overrides):
+        with pytest.raises(ValueError, match="MCP_ANALYTICS_TIMEOUT_SECONDS"):
+            load({"MCP_ANALYTICS_TIMEOUT_SECONDS": value})
+
+
+@pytest.mark.parametrize("embedded", [True, False], ids=["embedded", "standalone"])
+def test_invalid_analytics_timeout_fails_at_startup(embedded: bool) -> None:
+    from runpy import run_path
+
+    from flask import Flask
+
+    from superset.extensions import appbuilder
+    from superset.mcp_service import flask_singleton
+
+    app = Flask(__name__)
+    app.config["MCP_ANALYTICS_TIMEOUT_SECONDS"] = 0
+    with (
+        app.app_context(),
+        patch.object(appbuilder, "_session", object() if embedded else None),
+        patch("superset.app.create_app", return_value=app) as create_app,
+        patch("superset.mcp_service.chart.registry.configure"),
+        pytest.raises(ValueError, match="MCP_ANALYTICS_TIMEOUT_SECONDS"),
+    ):
+        run_path(flask_singleton.__file__)
+    assert create_app.call_count == (0 if embedded else 1)
+
+
 def test_get_mcp_config_structured_output_is_opt_in() -> None:
     """Text-only results remain the default for bridge compatibility."""
     from superset.mcp_service.mcp_config import get_mcp_config

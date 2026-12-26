@@ -22,7 +22,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import closing, contextmanager, ExitStack
-from contextvars import ContextVar
+from contextvars import Context, ContextVar
 from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
@@ -107,6 +107,176 @@ def server(app: Any, request: pytest.FixtureRequest) -> Iterator[FastMCP]:
         mcp.tool(mcp_auth_hook(query), name="sleep_query")
         mcp.tool(mcp_auth_hook(quick_query))
         yield mcp
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("configured, expected", [(None, 17), (90, 90), (5, 5)])
+async def test_analytics_timeout_by_registered_name(
+    app: Any, configured: int | None, expected: int
+) -> None:
+    from superset.mcp_service.sql_lab.schemas import ExecuteSqlRequest
+    from superset.mcp_service.worker import active_call
+
+    async def query_dataset(request: Any = None) -> float:
+        call = active_call()
+        assert call is not None
+        return call.seconds
+
+    with (
+        patch.dict(
+            app.config, SQLLAB_TIMEOUT=17, MCP_ANALYTICS_TIMEOUT_SECONDS=configured
+        ),
+        patch("superset.mcp_service.auth._setup_user_context", return_value=None),
+    ):
+        for name in ("query_dataset", "get_chart_data"):
+            read = mcp_auth_hook(query_dataset, tool_name=name)
+            assert await read(request=SleepRequest(timeout=999)) == expected
+            extension = mcp_auth_hook(
+                query_dataset, tool_name=f"extensions.org.demo.{name}"
+            )
+            assert await extension() == 17
+        assert await mcp_auth_hook(query_dataset)() == 17
+        assert await mcp_auth_hook(query_dataset, tool_name="get_chart_sql")() == 17
+        execute = mcp_auth_hook(query_dataset, tool_name="execute_sql")
+        sql = ExecuteSqlRequest(database_id=1, sql="SELECT 1")
+        assert await execute(sql) == 30
+        assert await execute(request=sql.model_copy(update={"timeout": 42})) == 42
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("configured, expected", [(None, 17), (90, 90)])
+async def test_analytics_timeout_through_call_tool(
+    app: Any, configured: int | None, expected: int
+) -> None:
+    """Use the registered tool and proxy, stopping before warehouse I/O."""
+    from superset.mcp_service.app import mcp
+    from superset.mcp_service.dataset.schemas import QueryDatasetResponse
+    from superset.mcp_service.server import _apply_tool_search_transform
+    from superset.mcp_service.worker import active_call
+
+    observed: list[float] = []
+
+    async def result(request: Any, ctx: Any) -> QueryDatasetResponse:
+        call = active_call()
+        assert call is not None
+        observed.append(call.seconds)
+        return QueryDatasetResponse(dataset_id=request.dataset_id, dataset_name="demo")
+
+    server = FastMCP("analytics timeout")
+    tool = await mcp.get_tool("query_dataset")
+    assert tool is not None
+    server.add_tool(tool)
+    _apply_tool_search_transform(server, {"strategy": "bm25"})
+    request = {
+        "dataset_id": 1,
+        "columns": ["city"],
+        "cache_timeout": 600,
+        "timeout": 999,
+    }
+    with (
+        patch.dict(
+            app.config, SQLLAB_TIMEOUT=17, MCP_ANALYTICS_TIMEOUT_SECONDS=configured
+        ),
+        patch("superset.mcp_service.auth._setup_user_context", return_value=None),
+        patch(
+            "superset.mcp_service.dataset.tool.query_dataset._finalized_query_dataset",
+            result,
+        ),
+    ):
+        async with Client(server) as client:
+            await client.call_tool(
+                "call_tool",
+                {"name": "query_dataset", "arguments": {"request": request}},
+            )
+        assert observed == [expected]
+
+
+@pytest.mark.asyncio
+async def test_analytics_timeout_without_app_context(app: Any) -> None:
+    """Standalone calls read and validate the Flask singleton's config."""
+    from superset.mcp_service.worker import active_call
+
+    async def read() -> float:
+        call = active_call()
+        assert call is not None
+        return call.seconds
+
+    tool = mcp_auth_hook(read, tool_name="get_chart_data")
+    with (
+        patch.dict(app.config, MCP_ANALYTICS_TIMEOUT_SECONDS=45),
+        patch("superset.mcp_service.flask_singleton.get_flask_app", return_value=app),
+        patch("superset.mcp_service.auth._setup_user_context", return_value=None),
+    ):
+        assert await Context().run(asyncio.create_task, tool()) == 45
+        app.config.pop("MCP_ANALYTICS_TIMEOUT_SECONDS")
+        app.config.pop("SQLLAB_TIMEOUT", None)
+        assert await Context().run(asyncio.create_task, tool()) == 30
+        app.config["MCP_ANALYTICS_TIMEOUT_SECONDS"] = 0
+        with pytest.raises(ValueError, match="MCP_ANALYTICS_TIMEOUT_SECONDS"):
+            await Context().run(asyncio.create_task, tool())
+
+
+@pytest.mark.asyncio
+async def test_nested_analytics_read_keeps_outer_deadline(app: Any) -> None:
+    from superset.mcp_service.worker import active_call, run_in_worker
+
+    async def deadline() -> float:
+        call = active_call()
+        assert call is not None
+        return call.deadline
+
+    async def outer() -> None:
+        original = await deadline()
+        assert await mcp_auth_hook(deadline, tool_name="get_chart_data")() == original
+        assert await deadline() == original
+
+    with (
+        patch.dict(app.config, MCP_ANALYTICS_TIMEOUT_SECONDS=90),
+        patch("superset.mcp_service.auth._setup_user_context", return_value=None),
+    ):
+        await run_in_worker(outer, (), {}, 2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_abandoned_analytics_read_retains_slot(app: Any, cancel: bool) -> None:
+    from superset.mcp_service.worker import active_call, WorkerPool
+
+    pool = WorkerPool(1)
+    entered = threading.Event()
+    abandoned = threading.Event()
+    release = threading.Event()
+
+    async def blocked() -> None:
+        call = active_call()
+        assert call is not None
+        call.on_abandon(abandoned.set)
+        entered.set()
+        release.wait(5)
+
+    read = mcp_auth_hook(blocked, tool_name="get_chart_data")
+    try:
+        with (
+            patch.dict(app.config, SQLLAB_TIMEOUT=3, MCP_ANALYTICS_TIMEOUT_SECONDS=1),
+            patch("superset.mcp_service.auth._setup_user_context", return_value=None),
+            patch("superset.mcp_service.worker._get_pool", return_value=pool),
+        ):
+            task = asyncio.create_task(read())
+            assert await asyncio.to_thread(entered.wait, 2)
+            if cancel:
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            else:
+                with pytest.raises(ToolError, match="timed out after 1 seconds"):
+                    await task
+            assert abandoned.is_set()
+            with pytest.raises(ToolError, match="MCP server busy"):
+                await read()
+    finally:
+        release.set()
+        await asyncio.to_thread(pool.executor.shutdown)
+        pool.cancellations.shutdown()
 
 
 @pytest.mark.asyncio
