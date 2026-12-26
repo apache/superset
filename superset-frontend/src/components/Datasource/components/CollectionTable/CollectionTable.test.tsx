@@ -29,6 +29,25 @@ const props = {
   sortColumns: [],
 };
 
+test('the toolbar shares one row with Add item, above the table', () => {
+  render(
+    <CollectionTable
+      {...props}
+      allowAddItem
+      toolbar={<input aria-label="Search" />}
+    />,
+  );
+
+  const search = screen.getByRole('textbox', { name: 'Search' });
+  const addItem = screen.getByTestId('add-item-button');
+  // eslint-disable-next-line testing-library/no-node-access
+  expect(search.parentElement).toBe(addItem.parentElement);
+  expect(
+    search.compareDocumentPosition(screen.getByTestId('crud-table')) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
 test('keeps tie order stable when pagination reapplies a descending sort', () => {
   const collection = Array.from({ length: 30 }, (_, i) => ({
     id: i + 1,

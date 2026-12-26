@@ -813,6 +813,17 @@ class PartitionMappingPreviewSchema(Schema):
             )
         },
     )
+    validation_auto_keys = fields.Boolean(
+        load_default=False,
+        metadata={
+            "description": (
+                "Check the rows within an hour of the first sample value, in "
+                "the partitions between the keys the transform gives a day "
+                "before and a day after it. Ignored when "
+                "validation_partition_values is given."
+            )
+        },
+    )
     operator = fields.String(
         # `=` mirrors under any transform, so the default is meaningful on its
         # own. A range default would refuse unless `is_monotonic` came with it.
@@ -833,6 +844,20 @@ class PartitionMappingPreviewSchema(Schema):
             "description": (
                 "Whether the owner has declared the transform order-preserving. "
                 "Range operators only mirror when they have."
+            )
+        },
+    )
+    range_end = fields.String(
+        load_default=None,
+        allow_none=True,
+        validate=Length(1, 250),
+        metadata={
+            "description": (
+                "Preview a time range instead of one operator: the first "
+                "sample value is the start, this is the exclusive end, and "
+                "the response carries the predicate both bounds produce, the "
+                "way a chart's time range resolves them. `operator` is "
+                "ignored."
             )
         },
     )

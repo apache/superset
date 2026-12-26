@@ -83,7 +83,7 @@ test('resets the default time filter to the instance default and keeps other met
 
 const routeProps = { history: {}, location: {}, match: {} };
 
-test('sizes the default time filter button from theme tokens to match the Select', async () => {
+test('sizes the default time filter button to controlHeight like the other editor controls', async () => {
   const props = createProps();
   const theme = {
     ...supersetTheme,
@@ -120,6 +120,7 @@ test('sizes the default time filter button from theme tokens to match the Select
     )
     .map(rule => rule.style.height)
     .filter(Boolean);
-  // sizeXL 32 + controlHeight 48 - round(16 * 1.5) = 56
-  expect(heights).toEqual(['56px']);
+  // The editor gives its selects antd's own line-height, so every control,
+  // this button included, is controlHeight.
+  expect(heights).toEqual(['48px']);
 });

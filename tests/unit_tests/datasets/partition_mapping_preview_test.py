@@ -133,7 +133,7 @@ def test_preview_returns_the_emitted_predicate(
     assert response.json["result"] == {
         "data_validation": {"status": "not_checked"},
         "valid": True,
-        "sample_input": "event_time == '2026-01-15 00:00:00'",
+        "sample_input": "event_time = '2026-01-15 00:00:00'",
         "emitted_predicate": "dt_epoch = 1768435200 OR dt_epoch IS NULL",
     }
 
@@ -218,7 +218,7 @@ def test_preview_refuses_a_range_when_the_transform_is_not_monotonic(
 
     result = response.json["result"]
     assert result["valid"] is False
-    assert "preserves ordering" in result["error"]
+    assert "keeps date order" in result["error"]
 
 
 def test_preview_names_the_comparison_when_text_equality_cannot_mirror(
@@ -248,8 +248,8 @@ def test_preview_names_the_comparison_when_text_equality_cannot_mirror(
     result = response.json["result"]
     assert result["valid"] is False
     assert result["reason"] == "operator"
-    assert "preserves ordering" not in result["error"]
-    assert "case or trailing spaces" in result["error"]
+    assert "keeps date order" not in result["error"]
+    assert "text column" in result["error"]
 
 
 def test_preview_mirrors_in_element_wise(
@@ -386,8 +386,8 @@ def test_preview_refuses_a_transform_whose_result_the_key_cannot_hold(
     assert result["valid"] is False
     assert result["reason"] == "type"
     assert "dt_epoch" in result["error"]
-    assert "CAST" in result["error"]
-    assert result["sample_input"] == "event_time == '2026-01-15 00:00:00'"
+    assert "is BIGINT" in result["error"]
+    assert result["sample_input"] == "event_time = '2026-01-15 00:00:00'"
 
 
 def test_preview_refuses_a_number_against_a_text_partition_key(
@@ -420,7 +420,7 @@ def test_preview_refuses_a_number_against_a_text_partition_key(
     assert result["valid"] is False
     assert result["reason"] == "type"
     assert "region_key" in result["error"]
-    assert "string" in result["error"]
+    assert "is VARCHAR" in result["error"]
 
 
 def test_preview_mirrors_text_against_a_text_partition_key(
@@ -716,7 +716,7 @@ def test_a_probed_string_is_quoted_and_escaped_by_the_dialect(
     assert result["emitted_predicate"] == "region_key = 'o''hara' OR region_key IS NULL"
     # The sample input is display-only but still reads as SQL, so the value it
     # echoes back is quoted and escaped the same way.
-    assert result["sample_input"] == "country == 'O''Hara'"
+    assert result["sample_input"] == "country = 'O''Hara'"
 
 
 def test_an_over_long_transform_is_rejected_before_the_engine(
@@ -912,9 +912,7 @@ def test_preview_declines_on_an_engine_without_partition_filter_mapping(
     assert response.status_code == 200
     assert response.json["result"]["valid"] is False
     assert response.json["result"]["reason"] == "engine"
-    assert (
-        "doesn't support partition filter mapping" in (response.json["result"]["error"])
-    )
+    assert "doesn't support partition filters" in (response.json["result"]["error"])
     assert "emitted_predicate" not in response.json["result"]
 
 
@@ -1299,7 +1297,7 @@ def test_preview_explains_a_transform_whose_answer_cannot_be_written(
     result = response.json["result"]
     assert result["valid"] is False
     assert result["reason"] == "transform_escaping"
-    assert "backslash" in result["error"]
+    assert "can't write back exactly" in result["error"]
     assert "emitted_predicate" not in result
     # The transform did reach the engine; this is a verdict on its answer.
     probe.assert_called_once()
@@ -1653,3 +1651,209 @@ def test_preview_refuses_a_templated_partition_column(
     assert result["reason"] == "validation"
     assert "Jinja" in result["error"]
     probe.assert_not_called()
+
+
+def test_a_range_preview_returns_both_bounds_from_one_probe(
+    client: Any, full_api_access: None, dataset: Any
+) -> None:
+    """
+    The editor's example line shows a time range, which the query path mirrors
+    as two bounds resolved in a single probe. One request carries both, so the
+    example costs one unit of the preview budget, and the predicate is the one
+    the chart emits: a non-strict upper bound and the NULL partition.
+    """
+    with patch(PROBE, return_value=[1767225600, 1769904000]) as probe:
+        response = client.post(
+            f"/api/v1/dataset/{dataset.id}/partition_mapping/preview/",
+            json={
+                "mapped_column": "event_time",
+                "value_transform": "unix_timestamp(:value)",
+                "sample_values": ["2026-01-01 00:00:00"],
+                "range_end": "2026-02-01 00:00:00",
+                "is_monotonic": True,
+            },
+        )
+
+    assert response.status_code == 200
+    assert response.json["result"] == {
+        "data_validation": {"status": "not_checked"},
+        "valid": True,
+        "sample_input": (
+            "event_time >= '2026-01-01 00:00:00' AND event_time < '2026-02-01 00:00:00'"
+        ),
+        "emitted_predicate": (
+            "dt_epoch >= 1767225600 AND dt_epoch <= 1769904000 OR dt_epoch IS NULL"
+        ),
+    }
+    probe.assert_called_once()
+    assert len(probe.call_args.args[4]) == 2
+
+
+def test_a_range_preview_is_refused_without_order_preservation(
+    client: Any, full_api_access: None, dataset: Any
+) -> None:
+    """A time range does not mirror unless the transform keeps order."""
+    with patch(PROBE, side_effect=AssertionError("probe must not run")):
+        response = client.post(
+            f"/api/v1/dataset/{dataset.id}/partition_mapping/preview/",
+            json={
+                "mapped_column": "event_time",
+                "value_transform": "unix_timestamp(:value)",
+                "sample_values": ["2026-01-01 00:00:00"],
+                "range_end": "2026-02-01 00:00:00",
+                "is_monotonic": False,
+            },
+        )
+
+    result = response.json["result"]
+    assert result["valid"] is False
+    assert result["reason"] == "operator"
+    assert result["sample_input"].endswith("event_time < '2026-02-01 00:00:00'")
+
+
+@pytest.mark.parametrize(
+    "range_end", ["02/01/2026", "2026-02-01T00:00:00+01:00", "next month"]
+)
+def test_a_range_preview_declines_a_bound_it_cannot_read(
+    client: Any, full_api_access: None, dataset: Any, range_end: str
+) -> None:
+    """Only offset-free ISO 8601 bounds, the shape a chart's time range has."""
+    with patch(PROBE, side_effect=AssertionError("probe must not run")):
+        response = client.post(
+            f"/api/v1/dataset/{dataset.id}/partition_mapping/preview/",
+            json={
+                "mapped_column": "event_time",
+                "value_transform": "unix_timestamp(:value)",
+                "sample_values": ["2026-01-01 00:00:00"],
+                "range_end": range_end,
+                "is_monotonic": True,
+            },
+        )
+
+    result = response.json["result"]
+    assert result["valid"] is False
+    assert result["reason"] == "validation"
+
+
+@pytest.mark.parametrize(
+    "timezone,start,end",
+    [
+        # The UTC conversion moves year 1 back off the calendar...
+        ("Asia/Tokyo", "0001-01-01", "2026-02-01 00:00:00"),
+        # ...and year 9999 forward off it.
+        ("America/New_York", "2026-01-01 00:00:00", "9999-12-31 23:00:00"),
+    ],
+)
+def test_a_range_preview_at_the_edge_of_the_calendar_is_a_verdict_not_a_500(
+    client: Any,
+    full_api_access: None,
+    dataset: Any,
+    timezone: str,
+    start: str,
+    end: str,
+) -> None:
+    """The bounds the dataset timezone cannot represent are a range it cannot
+    express, which is the owner's input to fix, not a server fault."""
+    from superset.utils import json
+
+    dataset.extra = json.dumps({"timezone": timezone})
+    db.session.flush()
+    with patch(PROBE, side_effect=AssertionError("probe must not run")):
+        response = client.post(
+            f"/api/v1/dataset/{dataset.id}/partition_mapping/preview/",
+            json={
+                "mapped_column": "event_time",
+                "value_transform": "unix_timestamp(:value)",
+                "sample_values": [start],
+                "range_end": end,
+                "is_monotonic": True,
+            },
+        )
+
+    assert response.status_code == 200
+    result = response.json["result"]
+    assert result["valid"] is False
+    assert result["reason"] == "validation"
+
+
+def test_a_range_preview_refuses_bounds_in_the_wrong_order(
+    client: Any, full_api_access: None, dataset: Any
+) -> None:
+    """Said as such, rather than as whatever the engine makes of it."""
+    with patch(PROBE, side_effect=AssertionError("probe must not run")):
+        response = client.post(
+            f"/api/v1/dataset/{dataset.id}/partition_mapping/preview/",
+            json={
+                "mapped_column": "event_time",
+                "value_transform": "unix_timestamp(:value)",
+                "sample_values": ["2026-01-01 00:00:00"],
+                "range_end": "2025-01-01 00:00:00",
+                "is_monotonic": True,
+            },
+        )
+
+    result = response.json["result"]
+    assert result["valid"] is False
+    assert result["reason"] == "validation"
+    assert result["error"] == "The range has to end after it starts."
+
+
+def test_a_range_preview_still_validates_the_transform_first(
+    client: Any, full_api_access: None, dataset: Any
+) -> None:
+    """Range mode skips nothing the single-operator preview checks first."""
+    with patch(PROBE, side_effect=AssertionError("probe must not run")):
+        response = client.post(
+            f"/api/v1/dataset/{dataset.id}/partition_mapping/preview/",
+            json={
+                "mapped_column": "event_time",
+                "value_transform": "unix_timestamp(:value",
+                "sample_values": ["2026-01-01 00:00:00"],
+                "range_end": "2026-02-01 00:00:00",
+                "is_monotonic": True,
+            },
+        )
+
+    assert response.json["result"]["reason"] == "parse"
+
+
+@pytest.mark.parametrize(
+    "extra,keys",
+    [
+        # One click: the partitions around the example.
+        ({"validation_auto_keys": True}, None),
+        # Keys the owner typed win.
+        (
+            {"validation_auto_keys": True, "validation_partition_values": ["7"]},
+            ["7"],
+        ),
+    ],
+)
+def test_data_validation_checks_the_example_or_the_given_keys(
+    client: Any,
+    full_api_access: None,
+    dataset: Any,
+    extra: dict[str, Any],
+    keys: list[str] | None,
+) -> None:
+    with (
+        patch(PROBE, return_value=[1768435200]),
+        patch(
+            "superset.datasets.api.validate_partition_data",
+            return_value={"status": "matched"},
+        ) as validate,
+    ):
+        response = client.post(
+            f"/api/v1/dataset/{dataset.id}/partition_mapping/preview/",
+            json={
+                "mapped_column": "event_time",
+                "value_transform": "unix_timestamp(:value)",
+                "sample_values": ["2026-01-15 10:47:23"],
+                **extra,
+            },
+        )
+
+    assert response.status_code == 200
+    assert response.json["result"]["data_validation"] == {"status": "matched"}
+    assert validate.call_args.kwargs["partition_values"] == keys
+    assert validate.call_args.kwargs["example_value"] == "2026-01-15 10:47:23"

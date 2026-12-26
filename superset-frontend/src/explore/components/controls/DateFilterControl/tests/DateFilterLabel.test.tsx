@@ -705,7 +705,7 @@ test('without a partition mapping the trigger is not wrapped in a flex row', asy
   ).not.toBeInTheDocument();
 });
 
-test('with a partition mapping the glyph sits beside a trigger that fills the row', async () => {
+test('with a partition mapping the glyph sits with a trigger that still fills the row', async () => {
   const partitionMapping: PartitionFilterMapping = {
     partition_column: 'dt',
     mapped_column: 'event_time',
@@ -716,10 +716,13 @@ test('with a partition mapping the glyph sits beside a trigger that fills the ro
   };
   render(setup({ ...defaultProps, partitionMapping }));
   const trigger = await screen.findByTestId(DateFilterTestKey.PopoverOverlay);
-  const row = trigger.closest('.ant-flex');
-  expect(row).not.toBeNull();
+  // Drawn inside the box rather than beside it, so the trigger is not made a
+  // flex item that would shrink to its label.
+  expect(trigger.closest('.ant-flex')).toBeNull();
+  // eslint-disable-next-line testing-library/no-node-access
+  const box = trigger.parentElement as HTMLElement;
   expect(
-    within(row as HTMLElement).getByTestId('partition-pruning-indicator'),
+    within(box).getByTestId('partition-pruning-indicator'),
   ).toBeInTheDocument();
 });
 

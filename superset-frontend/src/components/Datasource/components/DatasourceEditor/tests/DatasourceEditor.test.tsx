@@ -1305,9 +1305,10 @@ const limitsSection = (global: Policy = NO_LIMIT, globalLabels = NO_LABELS) => (
 const withLimits = (section = limitsSection()) =>
   ({ ...createProps(), timeRangeLimits: section }) as DatasourceEditorProps;
 
-const settingsRowOf = (title: string) =>
-  // eslint-disable-next-line testing-library/no-node-access
-  screen.getByRole('heading', { level: 5, name: title }).closest('.ant-row');
+const settingsLayout = () => screen.getByTestId('settings-layout');
+
+const headingIn = (container: HTMLElement, title: string) =>
+  within(container).queryByRole('heading', { level: 5, name: title });
 
 test('settings tab shows the time range limits section', async () => {
   await asyncRender(withLimits());
@@ -1346,18 +1347,19 @@ test('settings tab shows the time range limits section', async () => {
   ]);
 });
 
-test('the time range limits card sits in the Basic / Advanced row, 16 px below them', async () => {
+test('the time range limits card sits below the Basic / Advanced pair, 16 px below them', async () => {
   await asyncRender(withLimits());
 
   await userEvent.click(screen.getByRole('tab', { name: /settings/i }));
 
-  const settingsRow = settingsRowOf('Basic');
-  expect(settingsRowOf('Advanced')).toBe(settingsRow);
-  expect(settingsRowOf('Time range limits')).toBe(settingsRow);
-  expect(settingsRow).toHaveAttribute(
-    'style',
-    'margin-inline: -8px; row-gap: 16px;',
-  );
+  const layout = settingsLayout();
+  expect(layout).toHaveStyle({ gap: '16px' });
+  // eslint-disable-next-line testing-library/no-node-access
+  const [pair, limits] = Array.from(layout.children) as HTMLElement[];
+  expect(headingIn(pair, 'Basic')).toBeInTheDocument();
+  expect(headingIn(pair, 'Advanced')).toBeInTheDocument();
+  expect(headingIn(pair, 'Time range limits')).not.toBeInTheDocument();
+  expect(headingIn(limits, 'Time range limits')).toBeInTheDocument();
 });
 
 test('the time range limits section follows a new slot value', async () => {
@@ -1388,14 +1390,16 @@ test('the time range limits section follows a new slot value', async () => {
   );
 });
 
-test('without the slot the settings row keeps the default gutter', async () => {
+test('without the slot the Basic / Advanced pair is all the settings tab holds', async () => {
   await asyncRender(createProps());
 
   await userEvent.click(screen.getByRole('tab', { name: /settings/i }));
 
-  const settingsRow = settingsRowOf('Basic');
-  expect(settingsRowOf('Advanced')).toBe(settingsRow);
-  expect(settingsRow).toHaveAttribute('style', 'margin-inline: -8px;');
+  // eslint-disable-next-line testing-library/no-node-access
+  const children = Array.from(settingsLayout().children) as HTMLElement[];
+  expect(children).toHaveLength(1);
+  expect(headingIn(children[0], 'Basic')).toBeInTheDocument();
+  expect(headingIn(children[0], 'Advanced')).toBeInTheDocument();
 });
 
 test('settings tab has no time range limits section without the slot', async () => {
@@ -1464,9 +1468,8 @@ test('partition mapping UI is withheld on an engine that does not support it', a
 });
 
 test('the partition column section is shown when the engine supports it', async () => {
-  // The "Partition column" / "Maps to partition" block in Default Column
-  // Settings is a second render site that must honour the same engine gate as
-  // the per-column tag above.
+  // The Partition filter card in Default Column Settings is a second render
+  // site that must honour the same engine gate as the per-column tag above.
   (isFeatureEnabled as jest.Mock).mockImplementation(
     flag => flag === FeatureFlag.PartitionFilterMapping,
   );
@@ -1483,7 +1486,7 @@ test('the partition column section is shown when the engine supports it', async 
   await userEvent.click(screen.getByTestId('collection-tab-Columns'));
 
   expect(
-    await screen.findByTestId('partition-column-fields'),
+    await screen.findByTestId('partition-filter-fields'),
   ).toBeInTheDocument();
 });
 
@@ -1511,7 +1514,7 @@ test('the partition column section is hidden on an engine that does not support 
     await screen.findByPlaceholderText('Search columns by name'),
   ).toBeInTheDocument();
   expect(
-    screen.queryByTestId('partition-column-fields'),
+    screen.queryByTestId('partition-filter-fields'),
   ).not.toBeInTheDocument();
 });
 

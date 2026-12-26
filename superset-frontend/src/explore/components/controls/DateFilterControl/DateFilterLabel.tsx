@@ -36,7 +36,6 @@ import {
   Divider,
   Tooltip,
   Select,
-  Flex,
   Typography,
 } from '@superset-ui/core/components';
 import ControlHeader from 'src/explore/components/ControlHeader';
@@ -603,23 +602,40 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
         {...props}
         onDescriptionHoverChange={setIsDescriptionHovered}
       />
-      {/* The glyph sits outside the popover trigger so clicking it opens the
-          tooltip rather than the time-range editor. Only with a mapping: the
-          wrapper makes the trigger a flex item, so without one the markup stays
-          exactly what it was and the Time Range box keeps filling its
-          container. With one, the trigger is told to fill the row too. */}
+      {/* The glyph is drawn inside the Time Range box, at its end before the
+          calendar icon, as on a filter chip, so the box keeps the width of
+          every other control. It is laid over the trigger rather than put in
+          it: clicking it opens View query, not the time-range editor, and a
+          button cannot hold another. Without a mapping the markup stays
+          exactly what it was. */}
       {props.partitionMapping ? (
-        <Flex align="center" gap={theme.sizeUnit}>
-          <div
+        <div
+          css={css`
+            position: relative;
+            /* Room for the glyph between the range and the calendar icon: the
+               glyph (an icon with a size unit either side) and a size unit
+               of space on each side of it. */
+            .date-label-content + span[role='img'] {
+              padding-left: ${theme.sizeUnit * 4 + theme.fontSizeSM}px;
+            }
+          `}
+        >
+          {popoverContent}
+          <span
             css={css`
-              flex: 1;
-              min-width: 0;
+              position: absolute;
+              top: 0;
+              bottom: 0;
+              /* The box's border and padding, its calendar icon and a size
+                 unit. */
+              right: ${theme.lineWidth + theme.sizeUnit * 4 + theme.fontSizeSM}px;
+              display: flex;
+              align-items: center;
             `}
           >
-            {popoverContent}
-          </div>
-          <PartitionPruningIndicator mapping={props.partitionMapping} />
-        </Flex>
+            <PartitionPruningIndicator mapping={props.partitionMapping} />
+          </span>
+        </div>
       ) : (
         popoverContent
       )}

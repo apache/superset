@@ -17,6 +17,7 @@
  * under the License.
  */
 import type { ReactNode } from 'react';
+import type { PartitionValueTransformPreset } from 'src/components/Datasource/components/DatasourceEditor/components/PartitionFilterMapping/types';
 
 export type DatabaseValue = {
   label: ReactNode;
@@ -26,7 +27,7 @@ export type DatabaseValue = {
   backend?: string;
   supports_schemas?: boolean;
   supports_partition_filter_mapping?: boolean;
-  partition_value_transform_default?: string | null;
+  partition_value_transform_presets?: PartitionValueTransformPreset[];
 };
 
 export type DatabaseObject = {
@@ -36,7 +37,7 @@ export type DatabaseObject = {
   allow_multi_catalog?: boolean;
   supports_schemas?: boolean;
   supports_partition_filter_mapping?: boolean;
-  partition_value_transform_default?: string | null;
+  partition_value_transform_presets?: PartitionValueTransformPreset[];
 };
 
 export interface DatabaseSelectorProps {

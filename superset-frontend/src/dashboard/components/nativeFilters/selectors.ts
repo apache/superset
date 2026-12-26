@@ -388,7 +388,13 @@ export const selectChartCrossFilters = (
               appliedColumns,
             });
 
-      return { ...filterIndicator, status: filterStatus };
+      // The emitting chart, which is whose data mask holds the filter; the
+      // path is a layout path and does not name it.
+      return {
+        ...filterIndicator,
+        emitterId: Number(chartConfig.id),
+        status: filterStatus,
+      };
     })
     .filter(
       filter =>
