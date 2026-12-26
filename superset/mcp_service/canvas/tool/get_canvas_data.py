@@ -266,8 +266,9 @@ def get_canvas_data(
     ``filters`` narrows the queries the way the canvas's filters do, one
     ``{datasetId, column, values}`` per select filter or
     ``{datasetId, column, timeRange}`` per time range filter (``semanticViewId``
-    for a semantic view); filters on other sources don't apply. For one
-    widget's rendered output, use ``preview_widget``.
+    and its ``semanticSelectionVersion`` for a semantic view); filters on other
+    sources don't apply. For one widget's rendered output, use
+    ``preview_widget``.
     """
     return GetCanvasDataResponse.model_validate(
         _get_canvas_data_impl(

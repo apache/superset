@@ -42,8 +42,9 @@ def widget_write(mocker: MockerFixture) -> Any:
     return mocker.patch.object(
         security_manager,
         "can_access",
-        side_effect=lambda permission, view: (permission, view)
-        == ("can_write", "Widget"),
+        side_effect=lambda permission, view: (
+            (permission, view) == ("can_write", "Widget")
+        ),
     )
 
 

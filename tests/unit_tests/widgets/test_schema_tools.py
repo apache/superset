@@ -145,3 +145,56 @@ def test_an_array_whose_items_take_several_object_shapes_is_collapsed() -> None:
     filters = minimal["properties"]["dataBinding"]["properties"]["filters"]
     assert filters["x-collapsed"] is True
     assert filters["x-path"] == "dataBinding/filters"
+
+
+def test_an_optional_nested_model_collapses_through_its_nullable_any_of() -> None:
+    """`Model | None` serves `anyOf: [$ref, null]`; it is still a nested object."""
+    schema = {
+        "type": "object",
+        "properties": {
+            "currency": {
+                "anyOf": [{"$ref": "#/$defs/Currency"}, {"type": "null"}],
+                "default": None,
+                "description": "Optional currency.",
+            },
+            "either": {
+                "anyOf": [{"$ref": "#/$defs/Currency"}, {"type": "string"}],
+                "default": None,
+            },
+            "label": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        },
+        "$defs": {
+            "Currency": {
+                "type": "object",
+                "properties": {"symbol": {"type": "string"}},
+                "required": ["symbol"],
+            }
+        },
+    }
+
+    properties = prune_to_minimal_viable(schema)["properties"]
+
+    assert properties["currency"] == {
+        "type": "object",
+        "x-collapsed": True,
+        "x-path": "currency",
+        "description": "Optional currency.",
+    }
+    # Only a single shape plus null is unwrapped; other unions stay inline.
+    assert "x-collapsed" not in properties["either"]
+    assert properties["label"] == {"anyOf": [{"type": "string"}, {"type": "null"}]}
+    assert get_subtree(schema, "currency/symbol") == {"type": "string"}
+    assert get_subtree(schema, "currency")["anyOf"][1] == {"type": "null"}
+
+
+@pytest.mark.parametrize("widget_type", ["metric-tile", "ag-grid-table"])
+def test_optional_display_currency_is_a_drill_in(widget_type: str) -> None:
+    widget = registry.get(widget_type)
+    assert widget is not None
+    schema = widget.get_control_schema(None, None)
+
+    currency = prune_to_minimal_viable(schema)["properties"]["currencyFormat"]
+
+    assert currency["x-collapsed"] is True
+    assert currency["x-path"] == "currencyFormat"
+    assert get_subtree(schema, "currencyFormat/symbol")["type"] == "string"

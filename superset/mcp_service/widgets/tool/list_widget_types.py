@@ -20,7 +20,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List
+from typing import Any
 
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
@@ -30,11 +30,11 @@ from superset.mcp_service.widgets.utils import canvas_definition_version, regist
 logger = logging.getLogger(__name__)
 
 
-def _canvas_facts(cls: Any) -> Dict[str, Any]:
+def _canvas_facts(cls: Any) -> dict[str, Any]:
     """The non-default parts of a widget type's canvas behavior, kept short
     since every type is listed at once."""
     behavior, ui = cls.behavior, cls.ui
-    facts: Dict[str, Any] = {
+    facts: dict[str, Any] = {
         "container": behavior.container,
         "structural": behavior.structural,
         "acceptedChildren": sorted(behavior.accepted_children)
@@ -52,12 +52,12 @@ def _canvas_facts(cls: Any) -> Dict[str, Any]:
     return {key: value for key, value in facts.items() if value}
 
 
-def _required_props(cls: Any) -> List[str] | None:
+def _required_props(cls: Any) -> list[str] | None:
     schema = cls.controls_class.model_json_schema(by_alias=True)
     return schema.get("required") or None
 
 
-def _list_widget_types_impl(canvas: bool = True) -> List[Dict[str, Any]]:
+def _list_widget_types_impl(canvas: bool = True) -> list[dict[str, Any]]:
     """Pure logic: the registered schema-driven widget types, with how each
     takes part in a canvas unless ``canvas`` is off."""
     return [

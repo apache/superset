@@ -21,6 +21,8 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict, Field
 
 from superset.widgets.data import (
+    FILTER_VERSION_CHANGED,
+    FILTER_VERSION_MISSING,
     PlacementData,
     query_context_payload,
     QUERY_OPERATOR,
@@ -32,10 +34,14 @@ from superset.widgets.data import (
     source_of,
     TABLE,
     temporal_columns,
+    VIEW_PROVIDER_MISSING,
+    VIEW_VERSION_CHANGED,
 )
 
 __all__ = (
     "PlacementDataRequest",
+    "FILTER_VERSION_CHANGED",
+    "FILTER_VERSION_MISSING",
     "PlacementData",
     "RuntimeFilter",
     "QUERY_OPERATOR",
@@ -47,6 +53,8 @@ __all__ = (
     "run_binding",
     "source_of",
     "temporal_columns",
+    "VIEW_PROVIDER_MISSING",
+    "VIEW_VERSION_CHANGED",
 )
 
 

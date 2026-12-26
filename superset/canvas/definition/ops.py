@@ -82,13 +82,19 @@ from superset.widgets.validation import (
     bound_sources as bound_sources,
     checked_props as checked_props,
     current_props,
+    current_selection_version as current_selection_version,
     entity_props as entity_props,
+    installed_semantic_providers as installed_semantic_providers,
     newly_unreadable,
     pointer,
+    retitled_only,
     saved_props as saved_props,
     unreadable_datasets as unreadable_datasets,
     unreadable_semantic_views as unreadable_semantic_views,
+    unsupported_bindings,
+    unsupported_semantic_views as unsupported_semantic_views,
     WidgetContentError as WidgetContentError,
+    with_selection_versions,
 )
 
 
@@ -416,7 +422,7 @@ class _Applier:
         )
         props = current_props(widget, op.props, op.schema_version, previous)
         self.check_bindings(props, previous)
-        node["props"] = props
+        node["props"] = with_selection_versions(props, previous)
         node["schemaVersion"] = widget.schema_version
         return AppliedOperation(logged, [Touch(op.id, FieldGroup.PROPS)])
 
@@ -436,7 +442,9 @@ class _Applier:
         props = current_props(widget, op.props, op.schema_version, previous)
         self.check_bindings(props, previous)
         self.pending[widget_id] = dataclasses.replace(
-            stored, props=props, schema_version=widget.schema_version
+            stored,
+            props=with_selection_versions(props, previous),
+            schema_version=widget.schema_version,
         )
         return AppliedOperation(
             {**logged, "widgetId": widget_id},
@@ -581,6 +589,7 @@ class _Applier:
                 raise ValueError(f"unknown widget {op.widget_type!r}")
             props = current_props(widget, op.props or {}, op.schema_version)
             self.check_bindings(props, None)
+            props = with_selection_versions(props)
             title = props.get("title")
             name = title if isinstance(title, str) and title.strip() else widget.name
             node: dict[str, Any]
@@ -633,6 +642,10 @@ class _Applier:
             raise ValueError(
                 f"unknown {min(denied).label}, or no access to it",
             )
+        if retitled_only(props, previous):
+            return
+        if unsupported := unsupported_bindings(props):
+            raise ValueError(min(unsupported.values()))
 
     def widget_of(self, node_id: str) -> tuple[str, StoredWidget]:
         widget_id = self.node(node_id)["widgetId"]

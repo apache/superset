@@ -142,14 +142,14 @@ ctx = get_context()
 
 # Store job progress with a 5-minute TTL
 ctx.storage.ephemeral.set(
-    'job_progress', {'pct': 42, 'status': 'running'}, EphemeralSetOptions(ttl=300)
+    "job_progress", {"pct": 42, "status": "running"}, EphemeralSetOptions(ttl=300)
 )
 
 # Retrieve
-progress = ctx.storage.ephemeral.get('job_progress')
+progress = ctx.storage.ephemeral.get("job_progress")
 
 # Remove
-ctx.storage.ephemeral.remove('job_progress')
+ctx.storage.ephemeral.remove("job_progress")
 ```
 
 ### Shared State
@@ -176,9 +176,9 @@ from superset_core.extensions.storage.ephemeral import EphemeralSetOptions
 ctx = get_context()
 
 ctx.storage.ephemeral.shared.set(
-    'shared_result', {'data': [1, 2, 3]}, EphemeralSetOptions(ttl=3600)
+    "shared_result", {"data": [1, 2, 3]}, EphemeralSetOptions(ttl=3600)
 )
-result = ctx.storage.ephemeral.shared.get('shared_result')
+result = ctx.storage.ephemeral.shared.get("shared_result")
 ```
 
 ### When to Use Tier 2
@@ -230,13 +230,13 @@ from superset_core.extensions.context import get_context
 ctx = get_context()
 
 # Store a saved SQL snippet
-ctx.storage.persistent.set('snippet:top_customers', {'sql': 'SELECT ...'})
+ctx.storage.persistent.set("snippet:top_customers", {"sql": "SELECT ..."})
 
 # Retrieve
-snippet = ctx.storage.persistent.get('snippet:top_customers')
+snippet = ctx.storage.persistent.get("snippet:top_customers")
 
 # Remove
-ctx.storage.persistent.remove('snippet:top_customers')
+ctx.storage.persistent.remove("snippet:top_customers")
 ```
 
 ### Shared State
@@ -257,8 +257,8 @@ from superset_core.extensions.context import get_context
 
 ctx = get_context()
 
-ctx.storage.persistent.shared.set('global_config', {'version': 2})
-config = ctx.storage.persistent.shared.get('global_config')
+ctx.storage.persistent.shared.set("global_config", {"version": 2})
+config = ctx.storage.persistent.shared.get("global_config")
 ```
 
 ### Listing Entries
@@ -329,7 +329,9 @@ from superset_core.extensions.storage.dao import ExtensionStorageDAO
 entries = ExtensionStorageDAO.filter_by(resource_type="my-resource-type")
 
 # Bulk-delete rows for resources that no longer exist
-orphaned = [e for e in entries if e.resource_uuid not in my_extension_live_resource_ids()]
+orphaned = [
+    e for e in entries if e.resource_uuid not in my_extension_live_resource_ids()
+]
 ExtensionStorageDAO.delete(orphaned)
 ```
 
@@ -369,12 +371,12 @@ ctx = get_context()
 
 # Frontend-readable.
 ctx.storage.persistent.shared.set(
-    'display_config', {'theme': 'dark'}, PersistentSetOptions(frontend_access='read')
+    "display_config", {"theme": "dark"}, PersistentSetOptions(frontend_access="read")
 )
 # Backend-only: the REST routes act as if the key did not exist.
-ctx.storage.persistent.shared.set('internal_state', {'cursor': 42})
+ctx.storage.persistent.shared.set("internal_state", {"cursor": 42})
 ctx.storage.ephemeral.shared.set(
-    'live_status', 'ok', EphemeralSetOptions(ttl=60, frontend_access='read')
+    "live_status", "ok", EphemeralSetOptions(ttl=60, frontend_access="read")
 )
 ```
 
@@ -405,12 +407,12 @@ from superset_core.extensions.storage.persistent import PersistentSetOptions
 
 ctx = get_context()
 
-with open('logo.png', 'rb') as f:
+with open("logo.png", "rb") as f:
     png_bytes = f.read()
 
-ctx.storage.persistent.set('logo', png_bytes, PersistentSetOptions(codec='binary'))
+ctx.storage.persistent.set("logo", png_bytes, PersistentSetOptions(codec="binary"))
 
-stored = ctx.storage.persistent.get('logo')  # raw bytes back, unchanged
+stored = ctx.storage.persistent.get("logo")  # raw bytes back, unchanged
 ```
 
 ### Frontend
@@ -501,8 +503,8 @@ from superset_core.extensions.storage.persistent import PersistentSetOptions
 
 ctx = get_context()
 
-ctx.storage.persistent.set('api_token', 'sk-...', PersistentSetOptions(encrypt=True))
-token = ctx.storage.persistent.get('api_token')
+ctx.storage.persistent.set("api_token", "sk-...", PersistentSetOptions(encrypt=True))
+token = ctx.storage.persistent.get("api_token")
 ```
 
 Encryption reuses Superset's existing `EncryptedType` (from `sqlalchemy-utils`) rather than a separate mechanism — the same infrastructure used for database connection credentials. The key is not configured directly: user-scoped values are encrypted with a key derived per-user via HMAC-SHA256 from the deployment's `SECRET_KEY`, so ciphertext for one user cannot be decrypted as another's; shared/global values (written via `.shared`) use `SECRET_KEY` directly. The encryption engine (AES-CBC by default) can be changed for the whole deployment via the existing `SQLALCHEMY_ENCRYPTED_FIELD_ENGINE` config, the same setting that controls encryption for database credentials elsewhere in Superset — there is no separate key list or rotation mechanism specific to extension storage. When `SECRET_KEY` is rotated, extension storage rows are re-encrypted by the existing `SecretsMigrator` tooling alongside database credentials, with no extension-specific steps required.

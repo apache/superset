@@ -117,18 +117,15 @@ InteractiveIcons.args = {
 InteractiveIcons.argTypes = {
   showNames: {
     name: 'Show names',
-    defaultValue: true,
     control: { type: 'boolean' },
   },
   iconSize: {
-    defaultValue: 'xl',
     control: { type: 'inline-radio' },
     options: ['s', 'm', 'l', 'xl', 'xxl'],
     description:
       'Size of the icons: s (12px), m (16px), l (20px), xl (24px), xxl (32px).',
   },
   iconColor: {
-    defaultValue: null,
     control: { type: 'select' },
     options: palette,
   },
