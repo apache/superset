@@ -16,7 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useEffect, useRef, useState, type FC } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type FC,
+} from 'react';
 import { styled } from '@apache-superset/core/theme';
 import { logging } from '@apache-superset/core/utils';
 import {
@@ -89,9 +96,15 @@ const StyledVirtualTable = styled(
 `,
 );
 
-const HtmlVirtualTable = (props: VirtualTableProps<object>) => (
-  <StyledVirtualTable {...props} allowHTML />
-);
+// The body reads allowHTML instead of being picked by it: switching it then
+// keeps the body mounted, and with it the header cells the column resize and
+// reorder listeners are bound to.
+const AllowHtmlContext = createContext(false);
+
+const HostVirtualTable = (props: VirtualTableProps<object>) => {
+  const allowHTML = useContext(AllowHtmlContext);
+  return <StyledVirtualTable {...props} allowHTML={allowHTML} />;
+};
 
 export function Table<RecordType extends object>({
   columns,
@@ -159,22 +172,18 @@ export function Table<RecordType extends object>({
 
   return (
     <div ref={wrapperRef}>
-      <CoreTable<RecordType>
-        {...props}
-        columns={derivedColumns}
-        loading={
-          typeof loading === 'object'
-            ? { indicator: <Loading />, ...loading }
-            : { spinning: loading, indicator: <Loading /> }
-        }
-        virtualTable={
-          virtualize
-            ? allowHTML
-              ? HtmlVirtualTable
-              : StyledVirtualTable
-            : virtualTable
-        }
-      />
+      <AllowHtmlContext.Provider value={allowHTML}>
+        <CoreTable<RecordType>
+          {...props}
+          columns={derivedColumns}
+          loading={
+            typeof loading === 'object'
+              ? { indicator: <Loading />, ...loading }
+              : { spinning: loading, indicator: <Loading /> }
+          }
+          virtualTable={virtualize ? HostVirtualTable : virtualTable}
+        />
+      </AllowHtmlContext.Provider>
     </div>
   );
 }

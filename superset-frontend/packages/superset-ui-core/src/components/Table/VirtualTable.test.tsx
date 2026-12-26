@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { render, screen, waitFor } from '@superset-ui/core/spec';
+import { fireEvent, render, screen, waitFor } from '@superset-ui/core/spec';
 import type { ColumnsType } from 'antd/es/table';
 import { Table } from './index';
 import { OnResizeCallback } from 'react-resize-detector';
@@ -287,4 +287,25 @@ test('virtualized table renders a cell as markup only with allowHTML', async () 
   expect(
     await screen.findByRole('link', { name: 'a link' }),
   ).toBeInTheDocument();
+});
+
+test('switching allowHTML keeps the header cells reorderable', async () => {
+  const props = {
+    columns: testColumns,
+    data: testData,
+    virtualize: true,
+    reorderable: true,
+    height: 200,
+    usePagination: false,
+  };
+  const { rerender } = render(<Table {...props} />);
+  const [before] = await screen.findAllByRole('columnheader');
+
+  rerender(<Table {...props} allowHTML />);
+
+  // The listeners the table bound on mount stay on the cells shown.
+  const [after] = screen.getAllByRole('columnheader');
+  expect(after).toBe(before);
+  fireEvent.mouseDown(after);
+  expect(after).toHaveProperty('draggable', true);
 });
