@@ -45,16 +45,15 @@ import { chat, setActiveCanvas, setWidgets, useChat } from 'src/core';
 import CrudThemeProvider from 'src/components/CrudThemeProvider';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
 import injectCustomCss from 'src/dashboard/util/injectCustomCss';
-import { useApiV1Resource } from 'src/hooks/apiResources';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
 import {
   emptyScopeValues,
   EventValues,
   ScopeValues,
 } from 'src/features/canvas/CanvasGrid';
-import { CanvasMetadata } from 'src/features/canvas/types';
 import CanvasShareModal from 'src/features/canvas/CanvasShareModal';
 import { useCanvasDefinition } from 'src/features/canvas/useCanvasDefinition';
+import { useCanvasMetadata } from 'src/features/canvas/useCanvasMetadata';
 import { useDraftToken } from 'src/features/canvas/useDraftToken';
 import { registerBuiltinRenderers } from 'src/features/canvas/builtinRenderers';
 import { useCanvasId } from 'src/features/canvas/useCanvasId';
@@ -179,7 +178,7 @@ function CanvasBodyWithValues(
 }
 
 function CanvasContent({ id }: { id: number }) {
-  const metadata = useApiV1Resource<CanvasMetadata>(`/api/v1/canvas/${id}`);
+  const metadata = useCanvasMetadata(id);
   const draft = useDraftToken();
   // `reload` is how a rejected layout write resyncs (see `useCanvasLayout`).
   const { state, reload } = useCanvasDefinition(id, draft.token);
