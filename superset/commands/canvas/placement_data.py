@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from superset_core.canvas import StoredWidget
+from superset_core.canvas import StoredWidget, WidgetResolver
 
 from superset.canvas.data import (
     PlacementData,
@@ -85,6 +85,16 @@ def load_placement(
         definition = version_snapshot(canvas, version_uuid)["definition"]
     else:
         definition = CanvasDAO.load(canvas)
+    return placement_in(definition, placement_id, resolver)
+
+
+def placement_in(
+    definition: dict[str, Any], placement_id: str, resolver: WidgetResolver
+) -> StoredPlacement:
+    """
+    A placement of an already loaded definition, its saved widget read through
+    ``resolver``. Raises ``CanvasPlacementNotFoundError``.
+    """
     node = definition["nodes"].get(placement_id)
     if node is None:
         raise CanvasPlacementNotFoundError()
