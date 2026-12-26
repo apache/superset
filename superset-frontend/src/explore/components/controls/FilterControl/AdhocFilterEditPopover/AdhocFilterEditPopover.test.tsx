@@ -17,6 +17,8 @@
  * under the License.
  */
 import type React from 'react';
+import fetchMock from 'fetch-mock';
+import { addTranslation } from '@apache-superset/core/translation';
 import {
   render,
   screen,
@@ -264,4 +266,34 @@ test('a drilled bucket cannot be converted to raw Custom SQL that loses its grai
   expect(
     screen.queryByRole('tab', { name: 'Custom SQL' }),
   ).not.toBeInTheDocument();
+});
+
+test('translates the "All" layer option and still saves it as -1', async () => {
+  addTranslation('All', ['Tous']);
+  fetchMock.get('glob:*/api/v1/chart/?q=*', {
+    result: [{ id: 7, slice_name: 'Scatter layer' }],
+  });
+  const onChange = jest.fn();
+  renderPopover({
+    onChange,
+    adhocFilter: new AdhocFilter({ ...simpleAdhocFilter, deck_slices: [7] }),
+  });
+
+  // Selected by default, before the layers load
+  expect(screen.getByText('Tous')).toBeInTheDocument();
+
+  const layerSelect = screen.getAllByRole('combobox').at(-1)!;
+  await userEvent.click(layerSelect);
+  await userEvent.click(
+    await screen.findByRole('option', { name: 'Scatter layer' }),
+  );
+  expect(screen.getByRole('option', { name: 'Tous' })).toBeInTheDocument();
+  expect(screen.queryByText('All')).not.toBeInTheDocument();
+
+  // Picking "All" again replaces the individual layer
+  await userEvent.click(screen.getByRole('option', { name: 'Tous' }));
+  await userEvent.click(screen.getByRole('button', { name: /save/i }));
+  expect(onChange).toHaveBeenCalledWith(
+    expect.objectContaining({ layerFilterScope: [-1] }),
+  );
 });
