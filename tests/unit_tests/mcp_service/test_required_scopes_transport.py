@@ -366,3 +366,29 @@ async def test_documented_jwt_scopes(app: SupersetApp, document: str) -> None:
         assert verified is not None
         assert set(REQUIRED).issubset(verified.scopes)
         assert set(verified.scopes) <= {*REQUIRED, "superset:chart:write"}
+
+
+@pytest.mark.asyncio
+async def test_required_provider_scope_refuses_api_keys_even_when_ignored(
+    app: SupersetApp,
+) -> None:
+    """A required identity-provider scope refuses every API key, and listing it
+    in MCP_IGNORED_SCOPES (a per-tool check only) does not change that."""
+    _configure(app, ["openid"])
+    app.config["MCP_IGNORED_SCOPES"] = {"openid"}
+    async with _client(app, api_key_scopes=["superset:dashboard:read"]) as client:
+        _assert_insufficient_scope(await _initialize(client, "sst_dashboard_key"))
+
+
+def test_documentation_scopes_the_gate_to_http_and_states_the_key_limit() -> None:
+    """The docs name the HTTP transports as the scope gate, exclude stdio, and
+    say API keys store only ``superset:`` scopes."""
+    root = Path(__file__).parents[3]
+    security = (root / "superset/mcp_service/SECURITY.md").read_text(encoding="utf-8")
+    assert "The stdio entry point runs without an auth provider" in security
+    assert re.search(r"Streamable HTTP and SSE", security)
+    admin = (root / "docs/admin_docs/configuration/mcp-server.mdx").read_text(
+        encoding="utf-8"
+    )
+    assert "API keys can only store `superset:` scopes" in admin
+    assert "even if you also\nlist that scope in `MCP_IGNORED_SCOPES`" in admin
