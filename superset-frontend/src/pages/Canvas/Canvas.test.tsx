@@ -1076,6 +1076,44 @@ test('clearing the title keeps the saved one', async () => {
   ).toHaveLength(0);
 });
 
+test('a rename from elsewhere still shows after the page renamed the canvas', async () => {
+  // The page shows its own rename without rereading the canvas, but a reread
+  // that the canvas' change nudge sets off is newer than it.
+  const notify: ((payload: unknown) => void)[] = [];
+  jest.mocked(subscribeRealtime).mockImplementation((_topic, handler) => {
+    notify.push(handler);
+    return jest.fn();
+  });
+  let saved = TITLE;
+  fetchMock.removeRoutes();
+  fetchMock.get(metadataEndpoint, () => ({ result: { id: 7, title: saved } }));
+  fetchMock.put(metadataEndpoint, ({ options }) => {
+    saved = JSON.parse(options.body as string).title;
+    return { id: 7, result: {} };
+  });
+  window.location.hash = '#draft=tok-a';
+  serveDrafts({ 'tok-a': [draftDefinition(0)] });
+
+  renderPage();
+  await screen.findByLabelText('Canvas title');
+  typeTitle('Sales');
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls(metadataEndpoint, { method: 'PUT' }),
+    ).toHaveLength(1),
+  );
+  await settle();
+  expect(canvas.getActiveCanvas()).toMatchObject({ title: 'Sales' });
+
+  saved = 'Revenue';
+  notify.forEach(handler => handler({ entity_type: 'canvas', id: 7 }));
+
+  await waitFor(() =>
+    expect(screen.getByLabelText('Canvas title')).toHaveValue('Revenue'),
+  );
+  expect(canvas.getActiveCanvas()).toMatchObject({ title: 'Revenue' });
+});
+
 test('the title is not editable outside a draft', async () => {
   fetchMock.get(definitionEndpoint, definition([], 1, true));
 
