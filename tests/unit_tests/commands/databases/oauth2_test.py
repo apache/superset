@@ -84,10 +84,10 @@ def test_validate_success(
     )
 
     command = OAuth2StoreTokenCommand(mock_parameters)
-    command.validate()
+    state, database = command._validate_and_load()
 
-    assert command._database == mock_database
-    assert command._state == decode_oauth2_state(mock_state)
+    assert database == mock_database
+    assert state == decode_oauth2_state(mock_state)
 
 
 def test_validate_database_not_found(

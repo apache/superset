@@ -165,9 +165,14 @@ def test_validate_resolves_default_schema(
 ) -> None:
     model = _stub_passing_checks(mocker)
     model.get_default_schema.return_value = "public"
+    schema_allows = mocker.patch(
+        "superset.commands.database.uploaders.base.schema_allows_file_upload",
+        return_value=True,
+    )
     command = _command(_file(b"x"), schema=None)
     command.validate()
-    assert command._schema == "public"
+    # the resolved default schema is what the upload-permission check receives
+    assert schema_allows.call_args.args[1] == "public"
     model.get_default_schema.assert_called_once_with(None)
 
 
@@ -175,9 +180,14 @@ def test_validate_keeps_explicit_schema(
     app_context: None, mocker: MockerFixture
 ) -> None:
     model = _stub_passing_checks(mocker)
+    schema_allows = mocker.patch(
+        "superset.commands.database.uploaders.base.schema_allows_file_upload",
+        return_value=True,
+    )
     command = _command(_file(b"x"), schema="other")
     command.validate()
-    assert command._schema == "other"
+    # an explicit schema is passed through unchanged to the upload-permission check
+    assert schema_allows.call_args.args[1] == "other"
     model.get_default_schema.assert_not_called()
 
 
@@ -186,9 +196,13 @@ def test_validate_treats_empty_string_schema_as_unset(
 ) -> None:
     model = _stub_passing_checks(mocker)
     model.get_default_schema.return_value = "public"
+    schema_allows = mocker.patch(
+        "superset.commands.database.uploaders.base.schema_allows_file_upload",
+        return_value=True,
+    )
     command = _command(_file(b"x"), schema="")
     command.validate()
-    assert command._schema == "public"
+    assert schema_allows.call_args.args[1] == "public"
 
 
 def test_validate_default_schema_resolution_failure_falls_back_to_none(
@@ -196,9 +210,14 @@ def test_validate_default_schema_resolution_failure_falls_back_to_none(
 ) -> None:
     model = _stub_passing_checks(mocker)
     model.get_default_schema.side_effect = Exception("no inspector")
+    schema_allows = mocker.patch(
+        "superset.commands.database.uploaders.base.schema_allows_file_upload",
+        return_value=True,
+    )
     command = _command(_file(b"x"), schema=None)
     command.validate()  # must not raise
-    assert command._schema is None
+    # resolution failed, so the upload-permission check receives None
+    assert schema_allows.call_args.args[1] is None
 
 
 def test_validate_resolved_schema_checked_against_allowlist(
