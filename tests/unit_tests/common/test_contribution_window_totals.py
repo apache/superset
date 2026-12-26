@@ -18,6 +18,9 @@
 
 from __future__ import annotations
 
+import copy
+import sqlite3
+from contextlib import closing
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -50,6 +53,7 @@ from superset.semantic_layers.mapper import (
     ValidatedQueryObject,
 )
 from superset.semantic_layers.models import SemanticView
+from superset.utils import json
 
 
 def _contribution(window_row_limit: int | None = None) -> dict[str, Any]:
@@ -706,3 +710,239 @@ def test_sql_window_serves_pages_with_different_metrics(app_context: None) -> No
 
     assert normalize_contribution_totals(queries, cache_values) == ([0, 1], 2)
     assert queries[2].metric_names == ["revenue"]
+
+
+# --- page cache keys --------------------------------------------------------
+
+
+def _page_and_window(
+    window_metrics: list[Any],
+    page_metrics: list[Any] | None = None,
+) -> tuple[list[QueryObject], dict[str, Any]]:
+    """One page of revenue shares over a window on ``window_metrics``, and
+    their cache values."""
+    datasource = MagicMock()
+    datasource.uid = "1__table"
+    datasource.database = None
+    datasource.verbose_map = {}
+    shared: dict[str, Any] = {"datasource": datasource, "columns": ["region"]}
+    queries = [
+        QueryObject(
+            metrics=list(page_metrics or ["units", "revenue"]),
+            row_limit=2,
+            post_processing=[_contribution(3)],
+            **shared,
+        ),
+        QueryObject(
+            metrics=list(window_metrics), row_limit=3, is_window_totals=True, **shared
+        ),
+    ]
+    # Copies, as from a request's JSON: the query and its cache values entry
+    # each need the page's window.
+    return queries, {"queries": [copy.deepcopy(query.to_dict()) for query in queries]}
+
+
+def _page_keys(window_metrics: list[Any], select_page_metrics: bool) -> tuple[str, str]:
+    """The page's cache key, from its ``QueryObject`` and from its cache values
+    entry, once normalized."""
+    queries, cache_values = _page_and_window(window_metrics)
+    normalize_contribution_totals(queries, cache_values, select_page_metrics)
+    raw_page = QueryObject(
+        datasource=queries[0].datasource, **cache_values["queries"][0]
+    )
+    return queries[0].cache_key(), raw_page.cache_key()
+
+
+@pytest.mark.parametrize("select_page_metrics", [False, True], ids=["sql", "semantic"])
+def test_page_cache_key_names_the_window_metrics(
+    app_context: None, select_page_metrics: bool
+) -> None:
+    """The page's shares divide by the window's sums, so two requests whose
+    pages differ only in the window's metrics must not share a cached page."""
+    revenue = _page_keys(["revenue"], select_page_metrics)
+    revenue_and_cost = _page_keys(["revenue", "cost"], select_page_metrics)
+
+    assert revenue[0] != revenue_and_cost[0]
+    assert revenue[1] != revenue_and_cost[1]
+
+
+def test_page_cache_key_names_window_metrics_by_definition(
+    app_context: None,
+) -> None:
+    """Two window metrics with one label are still different metrics. (A
+    semantic view's window selects the page's metric under that label instead,
+    so there the two windows are the same.)"""
+    assert _page_keys([_sql_metric("SUM(revenue)")], False) != (
+        _page_keys([_sql_metric("AVG(revenue)")], False)
+    )
+
+
+def test_semantic_page_cache_key_ignores_percentage_metric_order(
+    app_context: None,
+) -> None:
+    """A semantic view's window selects the page's metrics first, in the page's
+    order. A request that only lists its percentage metrics in another order
+    gives the same window, so the page's key is the same."""
+    assert _page_keys(["revenue", "cost"], True) == _page_keys(
+        ["cost", "revenue"], True
+    )
+
+
+def test_sql_page_cache_key_names_the_window_metric_order(
+    app_context: None, mocker: MockerFixture
+) -> None:
+    """A series limit with no metric of its own ranks the groups by the query's
+    first metric. Two windows on the same metrics in another order then keep
+    other groups and sum other totals, so their pages must not share a key."""
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+    from superset.models.core import Database
+
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.get_guest_rls_filters",
+        return_value=[],
+    )
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.is_guest_user",
+        return_value=False,
+    )
+    dataset = SqlaTable(
+        id=1,
+        table_name="sales",
+        columns=[TableColumn(column_name="region", type="TEXT")],
+        metrics=[
+            SqlMetric(metric_name="revenue", expression="SUM(revenue)"),
+            SqlMetric(metric_name="cost", expression="SUM(cost)"),
+        ],
+        database=Database(id=1, database_name="sales", sqlalchemy_uri="sqlite://"),
+    )
+
+    def revenue_total_and_page_keys(metrics: list[Any]) -> tuple[float, str, str]:
+        shared: dict[str, Any] = {"datasource": dataset, "columns": ["region"]}
+        queries = [
+            QueryObject(
+                metrics=["revenue"],
+                row_limit=2,
+                post_processing=[_contribution(10)],
+                **shared,
+            ),
+            QueryObject(
+                metrics=metrics,
+                row_limit=10,
+                series_columns=["region"],
+                series_limit=2,
+                is_window_totals=True,
+                **shared,
+            ),
+        ]
+        cache_values: dict[str, Any] = {
+            "queries": [copy.deepcopy(query.to_dict()) for query in queries]
+        }
+        normalize_contribution_totals(queries, cache_values)
+        sql = dataset.get_query_str_extended(queries[1].to_dict()).sql
+        with closing(sqlite3.connect(":memory:")) as con:
+            con.execute("CREATE TABLE sales (region TEXT, revenue REAL, cost REAL)")
+            con.executemany(
+                "INSERT INTO sales VALUES (?, ?, ?)",
+                [("a", 40, 1), ("b", 30, 2), ("c", 10, 50), ("d", 5, 60)],
+            )
+            window = pd.read_sql_query(sql, con)
+        raw_page = QueryObject(datasource=dataset, **cache_values["queries"][0])
+        return window["revenue"].sum(), queries[0].cache_key(), raw_page.cache_key()
+
+    by_revenue = revenue_total_and_page_keys(["revenue", "cost"])
+    by_cost = revenue_total_and_page_keys(["cost", "revenue"])
+
+    # The top two regions by revenue, then by cost.
+    assert (by_revenue[0], by_cost[0]) == (70, 15)
+    assert by_revenue[1] != by_cost[1]
+    assert by_revenue[2] != by_cost[2]
+
+
+@pytest.mark.parametrize("select_page_metrics", [False, True], ids=["sql", "semantic"])
+def test_page_cache_key_is_stable_across_normalizations(
+    app_context: None, select_page_metrics: bool
+) -> None:
+    """Normalization runs more than once per request; the page's key is the
+    same after each run, on the query and in its cache values."""
+    queries, cache_values = _page_and_window(["revenue", "cost"])
+    keys = []
+    for _ in range(3):
+        normalize_contribution_totals(queries, cache_values, select_page_metrics)
+        keys.append(
+            (
+                queries[0].cache_key(),
+                json.dumps(cache_values["queries"][0], sort_keys=True, default=str),
+            )
+        )
+
+    assert keys[0] == keys[1] == keys[2]
+
+
+def test_page_without_a_window_keeps_its_rule() -> None:
+    """Only pages that declare a window are given the window's metrics: an
+    "All records" chart's contribution rule, and so its key, is unchanged."""
+    rule = _contribution()
+    queries = [
+        _query(post_processing=[rule]),
+        _query(columns=[], row_limit=0),  # all records
+    ]
+
+    normalize_contribution_totals(queries, {"queries": []})
+
+    assert rule == _contribution()
+
+
+def test_contribution_accepts_the_window_metrics_option() -> None:
+    """The option is part of the page's key only: the shares are the same."""
+    from superset.utils.pandas_postprocessing import contribution
+
+    df = pd.DataFrame({"m": [1.0, 3.0]})
+    options = {
+        "columns": ["m"],
+        "rename_columns": ["%m"],
+        "contribution_totals": {"m": 8.0},
+        "window_row_limit": 3,
+    }
+
+    with_metrics = contribution(df, **options, window_metrics=["m", "n"])
+
+    pd.testing.assert_frame_equal(with_metrics, contribution(df, **options))
+    assert with_metrics["%m"].tolist() == [0.125, 0.375]
+
+
+@pytest.mark.parametrize("sql", [True, False], ids=["sql", "semantic"])
+def test_chart_data_page_keys_differ_by_window_metrics(
+    app_context: None, mocker: MockerFixture, sql: bool
+) -> None:
+    """Through ``QueryContext``, which normalizes on construction, and the
+    processor's cache key, which keys the cached page."""
+    from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
+    from superset.connectors.sqla.models import SqlaTable
+
+    mocker.patch(
+        "superset.common.query_context_processor.security_manager.get_rls_cache_key",
+        return_value=[],
+    )
+
+    def page_key(window_metrics: list[str]) -> str | None:
+        datasource = MagicMock(spec=SqlaTable) if sql else MagicMock()
+        datasource.uid = "1__table"
+        datasource.database = None
+        datasource.changed_on = None
+        datasource.verbose_map = {}
+        datasource.get_extra_cache_keys.return_value = []
+        queries, cache_values = _page_and_window(window_metrics)
+        for query in queries:
+            query.datasource = datasource
+        context = QueryContext(
+            datasource=datasource,
+            queries=queries,
+            slice_=None,
+            form_data=None,
+            result_type=ChartDataResultType.FULL,
+            result_format=ChartDataResultFormat.JSON,
+            cache_values=cache_values,
+        )
+        return context.query_cache_key(context.queries[0])
+
+    assert page_key(["revenue"]) != page_key(["revenue", "cost"])

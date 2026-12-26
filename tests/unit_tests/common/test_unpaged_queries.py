@@ -50,3 +50,22 @@ def test_unpage_queries_drops_window_row_limit_and_passes_non_dicts() -> None:
     assert result[1]["post_processing"] == [
         {"operation": "contribution", "options": {}}
     ]
+
+
+def test_unpage_queries_drops_the_window_metrics() -> None:
+    """A single query holds every row, so the window a page's rule was given
+    (its row limit and its metrics) no longer applies."""
+    rule = {
+        "operation": "contribution",
+        "options": {
+            "columns": ["m"],
+            "window_row_limit": 10,
+            "window_metrics": ["m"],
+        },
+    }
+
+    result = unpage_queries([{"post_processing": [rule]}], 0)
+
+    assert result[0]["post_processing"] == [
+        {"operation": "contribution", "options": {"columns": ["m"]}}
+    ]
