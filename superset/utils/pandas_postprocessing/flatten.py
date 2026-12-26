@@ -90,9 +90,9 @@ def flatten(
     2  2021-01-03        1        1        1        1
     """
     if _is_multi_index_on_columns(df):
-        df.columns = df.columns.droplevel(drop_levels)
+        columns = df.columns.droplevel(drop_levels)
         _columns = []
-        for series in df.columns.to_flat_index():
+        for series in columns.to_flat_index():
             _cells = []
             for cell in series if is_sequence(series) else [series]:
                 if pd.notnull(cell):
@@ -100,6 +100,8 @@ def flatten(
                     _cells.append(escape_separator(str(cell)))
             _columns.append(FLAT_COLUMN_SEPARATOR.join(_cells))
 
+        if pd.Index(_columns).duplicated().sum() > df.columns.duplicated().sum():
+            raise InvalidPostProcessingError(_("Label already exists"))
         df.columns = _columns
 
     if reset_index and not isinstance(df.index, pd.RangeIndex):

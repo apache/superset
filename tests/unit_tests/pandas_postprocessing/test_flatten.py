@@ -206,3 +206,19 @@ def test_flat_should_raise_on_index_column_name_collision():
     df = pd.DataFrame(index=index, data={"planned": [1, 2, 3], "metric": [4, 5, 6]})
     with pytest.raises(InvalidPostProcessingError, match='"planned"'):
         pp.flatten(df)
+
+
+@pytest.mark.parametrize(
+    ("labels", "drop_levels"),
+    [
+        ([("sales", 1), ("sales", "1")], ()),
+        ([("sales", None, "x"), ("sales", "x", None)], ()),
+        ([("sales", "a"), ("sales", "b")], (1,)),
+    ],
+)
+def test_flat_should_raise_on_duplicate_flattened_labels(
+    labels: list[tuple[object, ...]], drop_levels: tuple[int, ...]
+) -> None:
+    df = pd.DataFrame([[10, 20]], columns=pd.MultiIndex.from_tuples(labels))
+    with pytest.raises(InvalidPostProcessingError, match="Label already exists"):
+        pp.flatten(df, drop_levels=drop_levels)
