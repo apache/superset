@@ -30,9 +30,9 @@ needs:
 
 - identifiers are quoted with backticks and text types are ``STRING``;
 - string literals take single or double quotes and are regenerated
-  single-quoted, with quotes escaped by a backslash. Other backslash sequences
-  are kept as written (see ``Odps.UNESCAPED_SEQUENCES`` and
-  ``Odps.Generator.escape_str``);
+  single-quoted, with single quotes escaped by a backslash; a double quote is
+  written bare. Other backslash sequences are kept as written (see
+  ``Odps.UNESCAPED_SEQUENCES`` and ``Odps.Generator.escape_str``);
 - ``DATEDIFF`` and ``TO_CHAR`` calls are kept as written. The base dialect
   would unquote the ``DATEDIFF`` unit (``'mm'`` becomes ``MM``) and turn
   ``TO_CHAR(dt, fmt)`` into a cast;
@@ -64,7 +64,17 @@ _STRING_UNIT = re.compile(r"\\\\|\\\Z|\\.|.", re.DOTALL)
 
 # Operands that bind more loosely than ``RLIKE`` and need parentheses around
 # them when a ``REGEXP_LIKE(...)`` call is written as an operator.
-_LOOSER_THAN_RLIKE = (exp.Connector, exp.Not, exp.Predicate)
+_LOOSER_THAN_RLIKE = (exp.Connector, exp.Escape, exp.Not, exp.Predicate)
+
+# Operators that take ``RLIKE`` as an operand without parentheses: it binds
+# more tightly than ``AND``, ``OR`` and ``NOT``, and an ``ESCAPE`` clause is a
+# suffix of the predicate it follows, which can't be parenthesized.
+_LOOSER_PARENTS = (exp.Connector, exp.Escape, exp.Not, exp.Paren)
+
+# Every other operator. As an operand of one of these, ``RLIKE`` is
+# parenthesized. That includes the comparisons: an engine that gives ``=`` and
+# ``RLIKE`` the same precedence reads ``b = a RLIKE 'x'`` left to right.
+_OPERATORS = (exp.Binary, exp.Unary, exp.Bracket, exp.Between, exp.In)
 
 
 def _anonymous_datediff(args: list[exp.Expr]) -> exp.Anonymous:
@@ -95,18 +105,28 @@ def _rlike_sql(self: generator.Generator, expression: exp.RegexpLike) -> str:
     The arguments of a ``REGEXP_LIKE(...)`` call can be expressions that bind
     more loosely than the operator (``REGEXP_LIKE(a OR b, 'x')``). Those are
     parenthesized, so the operator applies to the same operands as the call.
+
+    The call can also be an operand itself (``REGEXP_LIKE(a, 'x') || 'y'``).
+    Under any operator other than ``AND``, ``OR`` and ``NOT`` the generated
+    ``a RLIKE 'x'`` is parenthesized, so it stays one operand.
     """
     if expression.args.get("flag"):
         return self.function_fallback_sql(expression)
+
+    parent = expression.parent
+    is_operand = isinstance(parent, _OPERATORS) and not isinstance(
+        parent, _LOOSER_PARENTS
+    )
 
     operands = [
         exp.Paren(this=operand) if isinstance(operand, _LOOSER_THAN_RLIKE) else operand
         for operand in (expression.this.copy(), expression.expression.copy())
     ]
-    return self.binary(
+    sql = self.binary(
         exp.RegexpLike(this=operands[0], expression=operands[1]),
         "RLIKE",
     )
+    return f"({sql})" if is_operand else sql
 
 
 def _instr_sql(self: generator.Generator, expression: exp.StrPosition) -> str:
