@@ -85,6 +85,7 @@ from superset.time_range_limits.policy import (
     TimeRangeLimitsUnavailableError,
 )
 from superset.utils import json
+from superset.utils.cache import default_data_cache_timeout, effective_cache_timeout
 from superset.utils.cache_keys import add_impersonation_cache_key_if_needed
 from superset.utils.core import (
     apply_max_row_limit,
@@ -187,6 +188,15 @@ def _column_values_cache_key(
     return "col_values:" + hash_from_dict(material)
 
 
+def _datasource_cache_timeout(datasource: Any) -> int:
+    """The data cache timeout for a datasource, where 0 means never expire."""
+    # A SQL Lab query has no timeout setting; its ``cache_timeout`` is a fixed
+    # 0, so it falls back to the default rather than never expiring.
+    if isinstance(datasource, Query):
+        return default_data_cache_timeout(app.config)[0]
+    return effective_cache_timeout(None, datasource, app.config)[0]
+
+
 def get_cached_column_values(
     datasource: BaseDatasource | SemanticView,
     *,
@@ -245,9 +255,7 @@ def get_cached_column_values(
             ),
         },
     )
-    timeout: int = datasource.cache_timeout or app.config.get(
-        "CACHE_DEFAULT_TIMEOUT", 300
-    )
+    timeout: int = _datasource_cache_timeout(datasource)
     cached: list[Any] | None
     if (
         timeout != CACHE_DISABLED_TIMEOUT
@@ -284,7 +292,11 @@ def get_cached_column_values(
 
     # Bound each distinct search term's lifetime instead of retaining one
     # entry per keystroke for the full default timeout.
-    timeout = min(timeout, SEARCH_CACHE_TIMEOUT) if search else timeout
+    # A timeout of 0 means "never expire", so it is bounded too.
+    if search:
+        timeout = (
+            SEARCH_CACHE_TIMEOUT if timeout == 0 else min(timeout, SEARCH_CACHE_TIMEOUT)
+        )
     if timeout != CACHE_DISABLED_TIMEOUT:
         cache_manager.data_cache.set(cache_key, payload, timeout=timeout)
     logger.debug("column-values cache MISS: uid=%s col=%s", datasource.uid, column_name)
@@ -999,9 +1011,7 @@ class DatasourceRestApi(BaseSupersetApi):
             }
         )
 
-        timeout: int = datasource.cache_timeout or app.config.get(
-            "CACHE_DEFAULT_TIMEOUT", 300
-        )
+        timeout: int = _datasource_cache_timeout(datasource)
         evidence_started: float = time.monotonic()
         created_at: float = time.time()
         evidence: CompatibilityEvidence | None = (
@@ -1124,9 +1134,17 @@ class DatasourceRestApi(BaseSupersetApi):
                         "_created_at": created_at,
                         # The entry never outlives its TTL; bound before float math.
                         "_expires_at": created_at
-                        + min(evidence.valid_for_ms, timeout * 1000) / 1000,
+                        + (
+                            evidence.valid_for_ms
+                            if timeout == 0
+                            else min(evidence.valid_for_ms, timeout * 1000)
+                        )
+                        / 1000,
                     },
-                    timeout=min(timeout, max(1, valid_for_ms // 1000)),
+                    # A timeout of 0 never expires, so only the evidence bounds it.
+                    timeout=max(1, valid_for_ms // 1000)
+                    if timeout == 0
+                    else min(timeout, max(1, valid_for_ms // 1000)),
                 )
         elif timeout != CACHE_DISABLED_TIMEOUT:
             cache_manager.data_cache.set(cache_key, result, timeout=timeout)
