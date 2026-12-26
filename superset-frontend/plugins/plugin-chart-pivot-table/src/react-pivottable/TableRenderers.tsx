@@ -160,6 +160,13 @@ interface PivotSettings {
 }
 
 /**
+ * Length of the longest key. Not Math.max(...lengths): spreading a large array
+ * overflows the call stack.
+ */
+const maxKeyLength = (keys: string[][]): number =>
+  keys.reduce((max, k) => Math.max(max, Array.isArray(k) ? k.length : 0), 0);
+
+/**
  * Computes the initial collapsed-state map for a set of keys and a depth.
  *
  * Semantics:
@@ -191,7 +198,7 @@ export function computeCollapsedMap(
 
   const effectiveMaxDepth = Number.isInteger(maxDepth)
     ? (maxDepth as number)
-    : Math.max(0, ...keys.map(k => (Array.isArray(k) ? k.length : 0)));
+    : maxKeyLength(keys);
   if (effectiveMaxDepth <= collapseDepth) {
     return {};
   }
@@ -1109,9 +1116,9 @@ export function TableRenderer(props: TableRendererProps) {
 
   const pivotSettings: PivotSettings = {
     visibleRowKeys,
-    maxRowVisible: Math.max(...visibleRowKeys.map((k: string[]) => k.length)),
+    maxRowVisible: maxKeyLength(visibleRowKeys),
     visibleColKeys,
-    maxColVisible: Math.max(...visibleColKeys.map((k: string[]) => k.length)),
+    maxColVisible: maxKeyLength(visibleColKeys),
     rowAttrSpans: calcAttrSpans(visibleRowKeys, rowAttrs.length),
     colAttrSpans: calcAttrSpans(visibleColKeys, colAttrs.length),
     visibleRowCount: visibleRowKeys.length + (colTotals ? 1 : 0),
