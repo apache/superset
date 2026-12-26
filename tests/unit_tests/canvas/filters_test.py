@@ -242,8 +242,9 @@ def as_list_caller(mocker: MockerFixture, can_write: bool) -> None:
     mocker.patch("superset.subjects.utils.get_user_subject_ids", return_value=[1])
     mocker.patch(
         "superset.canvas.api.security_manager.can_access",
-        side_effect=lambda permission, view: can_write
-        or (permission, view) != ("can_write", "Canvas"),
+        side_effect=lambda permission, view: (
+            can_write or (permission, view) != ("can_write", "Canvas")
+        ),
     )
 
 
