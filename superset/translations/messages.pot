@@ -3607,6 +3607,10 @@ msgstr ""
 msgid "Cannot find the table (%s) metadata."
 msgstr ""
 
+#, python-format
+msgid "Cannot flatten the result: the column(s) %(names)s are present both as an index level and as a column. Rename or remove the duplicate column or dimension."
+msgstr ""
+
 msgid "Cannot have multiple credentials for the SSH Tunnel"
 msgstr ""
 
@@ -6801,6 +6805,9 @@ msgstr ""
 msgid "Drag columns and metrics here to customize tooltip content. Order matters - items will appear in the same order in tooltips. Click the button to manually select columns and metrics."
 msgstr ""
 
+msgid "Drag to move"
+msgstr ""
+
 msgid "Drag to reorder"
 msgstr ""
 
@@ -8074,6 +8081,10 @@ msgid "Failed to export chart data. Please try again or contact your administrat
 msgstr ""
 
 msgid "Failed to fetch API keys"
+msgstr ""
+
+#, python-format
+msgid "Failed to fetch user info: %s"
 msgstr ""
 
 msgid "Failed to generate chart edit URL"
@@ -11169,6 +11180,9 @@ msgstr ""
 msgid "New"
 msgstr ""
 
+msgid "New canvas"
+msgstr ""
+
 msgid "New chart"
 msgstr ""
 
@@ -12064,9 +12078,6 @@ msgid "Options"
 msgstr ""
 
 msgid "Options outside the time range limit are disabled."
-msgstr ""
-
-msgid "Options unavailable: the semantic view has changed"
 msgstr ""
 
 msgid "Or choose from all databases"
@@ -16581,6 +16592,13 @@ msgstr ""
 msgid "The canvas was replaced since this draft started, so all your changes were reapplied to it without checking what they overwrite. Review them, then save."
 msgstr ""
 
+msgid "The canvas was saved after its history loaded, so the restore was cancelled to keep that save. Reload the history and choose the version to restore again."
+msgstr ""
+
+#, python-format
+msgid "The canvas could not be renamed: %s"
+msgstr ""
+
 #, python-format
 msgid "The canvas will be restored to %s."
 msgstr ""
@@ -17544,6 +17562,9 @@ msgstr ""
 msgid "The values overlap other breakpoint values"
 msgstr ""
 
+msgid "The version list could not be reloaded, so Restore is unavailable."
+msgstr ""
+
 msgid "The version of the service"
 msgstr ""
 
@@ -18261,6 +18282,9 @@ msgid "This filter needs a value before the changes can be applied: %s"
 msgid_plural "These filters need a value before the changes can be applied: %s"
 msgstr[0] ""
 msgstr[1] ""
+
+msgid "This filter's semantic view changed; an editor has to update the filter."
+msgstr ""
 
 msgid "This folder is currently empty"
 msgstr ""

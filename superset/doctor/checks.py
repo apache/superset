@@ -26,8 +26,9 @@ query no database and write nothing.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, replace
-from typing import Any, Callable
+from typing import Any
 
 from cachelib.redis import RedisCache
 from flask import current_app

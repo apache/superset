@@ -23,10 +23,11 @@ import re
 import time
 from abc import ABCMeta
 from collections import defaultdict, deque
+from collections.abc import Callable
 from datetime import datetime
 from re import Pattern
 from textwrap import dedent
-from typing import Any, Callable, cast, Optional, TYPE_CHECKING
+from typing import Any, cast, Optional, TYPE_CHECKING
 from urllib import parse
 
 import pandas as pd
@@ -876,13 +877,29 @@ class PrestoBaseEngineSpec(BaseEngineSpec, metaclass=ABCMeta):
         :return: a list of results that contain column info
                 (i.e. column name and data type)
         """
+        return cls._get_columns_from_show(
+            inspector, table, expand=is_feature_enabled("PRESTO_EXPAND_DATA")
+        )
+
+    @classmethod
+    def _get_columns_from_show(
+        cls, inspector: Inspector, table: Table, expand: bool
+    ) -> list[ResultSetColumnType]:
+        """
+        Get columns from a `SHOW COLUMNS` query.
+
+        :param inspector: object that performs database schema inspection
+        :param table: table instance
+        :param expand: whether to list the inner fields of rows and arrays as
+                columns of their own
+        :return: a list of results that contain column info
+                (i.e. column name and data type)
+        """
         columns = cls._show_columns(inspector, table)
         result: list[ResultSetColumnType] = []
         for column in columns:
             # parse column if it is a row or array
-            if is_feature_enabled("PRESTO_EXPAND_DATA") and (
-                "array" in column.Type or "row" in column.Type
-            ):
+            if expand and ("array" in column.Type or "row" in column.Type):
                 structural_column_index = len(result)
                 cls._parse_structural_column(column.Column, column.Type, result)
                 result[structural_column_index]["nullable"] = getattr(

@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import Annotated, Any, List, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -62,7 +62,7 @@ class RoleFilter(ColumnOperator):
         ...,
         description="Operator to use.",
     )
-    value: str | int | float | bool | List[str | int | float | bool] = Field(
+    value: str | int | float | bool | list[str | int | float | bool] = Field(
         ..., description="Value to filter by (type depends on col and opr)"
     )
 
@@ -94,7 +94,7 @@ class RoleInfo(BaseModel):
 
 
 class RoleList(PaginatedResponse[RoleFilter]):
-    roles: List[RoleInfo]
+    roles: list[RoleInfo]
 
 
 class ListRolesRequest(PaginatedListRequest[RoleFilter]):

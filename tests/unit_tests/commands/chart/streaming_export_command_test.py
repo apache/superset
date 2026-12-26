@@ -16,8 +16,9 @@
 # under the License.
 """Unit tests for Chart Streaming CSV Export Command."""
 
+from collections.abc import Iterator
 from types import SimpleNamespace
-from typing import Any, Iterator
+from typing import Any
 
 import pytest
 from flask import g

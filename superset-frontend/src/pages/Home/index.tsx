@@ -289,44 +289,47 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
           if (!isStale) setDashboardData(r);
           return Promise.resolve();
         })
-        .catch((err: unknown) => {
-          if (!isStale) {
+        .catch(
+          createErrorHandler((errMsg: unknown) => {
+            if (isStale) return;
             setDashboardData([]);
             addDangerToast(
-              t('There was an issue fetching your dashboards: %s', err),
+              t('There was an issue fetching your dashboards: %s', errMsg),
             );
-          }
-          return Promise.resolve();
-        }),
+          }),
+        ),
       getUserEditableObjects(id, 'chart')
         .then(r => {
           if (!isStale) setChartData(r);
           return Promise.resolve();
         })
-        .catch((err: unknown) => {
-          if (!isStale) {
+        .catch(
+          createErrorHandler((errMsg: unknown) => {
+            if (isStale) return;
             setChartData([]);
             addDangerToast(
-              t('There was an issue fetching your chart: %s', err),
+              t('There was an issue fetching your chart: %s', errMsg),
             );
-          }
-          return Promise.resolve();
-        }),
+          }),
+        ),
       canReadSavedQueries
         ? getUserEditableObjects(id, 'saved_query', ownSavedQueryFilters)
             .then(r => {
               if (!isStale) setQueryData(r);
               return Promise.resolve();
             })
-            .catch((err: unknown) => {
-              if (!isStale) {
+            .catch(
+              createErrorHandler((errMsg: unknown) => {
+                if (isStale) return;
                 setQueryData([]);
                 addDangerToast(
-                  t('There was an issue fetching your saved queries: %s', err),
+                  t(
+                    'There was an issue fetching your saved queries: %s',
+                    errMsg,
+                  ),
                 );
-              }
-              return Promise.resolve();
-            })
+              }),
+            )
         : Promise.resolve(),
     ]).then(() => {
       if (!isStale) setIsFetchingActivityData(false);

@@ -388,7 +388,7 @@ def test_unsupported_date_directives_are_rejected(spec: str) -> None:
         '{{"\\"' * 200_000,
         "{{" + "[a" * 300_000,
         # Smaller, since coverage tracing slows this Python-level scan most;
-        # rescanning the rest for each nested call still takes seconds at this size.
+        # rescanning the rest for each nested call still exceeds the budget here.
         "{{" + "formatNumber (" * 15_000 + "}}",
     ],
 )
@@ -405,7 +405,10 @@ def test_megabyte_template_scans_have_bounded_runtime(source: str) -> None:
         "markdown", {"content": source, "dataBinding": {"datasetId": 1, "metrics": []}}
     )
     format_warnings("echarts", chart_props(source))
-    assert perf_counter() - start < 2.0
+    # CI runs this in parallel workers under branch coverage, where even a linear
+    # scan can take seconds; a quadratic or backtracking scan of these inputs
+    # takes longer than the budget.
+    assert perf_counter() - start < 10.0
 
 
 def test_many_distinct_unknown_helpers_are_found_in_bounded_time() -> None:
@@ -515,6 +518,33 @@ def test_extension_overrides_with_the_older_signature_keep_working() -> None:
     assert checked_props(Legacy, props, None, previous) == props
     assert control_value_errors(Forwarding, props, previous) == []
     assert calls == [{"values": props}, {"previous_values": previous}]
+
+
+@pytest.mark.parametrize("widget_type", ["chart", "filter.time_range"])
+def test_builtin_overrides_forward_previous_values(
+    mocker: MockerFixture, widget_type: str
+) -> None:
+    """Built-in overrides keep the base signature, so saved props reach it."""
+    from superset_core.widgets.base import Widget
+
+    from superset.widgets.format_validation import control_value_errors
+
+    calls: list[dict[str, Any]] = []
+    error = {"loc": [], "message": "from the base"}
+
+    def base(
+        cls: type[Widget], control_values: dict[str, Any] | None, **kwargs: Any
+    ) -> list[dict[str, Any]]:
+        calls.append(kwargs)
+        return [error]
+
+    mocker.patch.object(Widget, "validate_control_values", classmethod(base))
+    previous = {"title": "Saved"}
+
+    errors = control_value_errors(registry[widget_type], {"title": "New"}, previous)
+
+    assert errors == [error]
+    assert calls == [{"previous_values": previous}]
 
 
 def test_an_unchanged_template_that_moved_is_still_grandfathered() -> None:

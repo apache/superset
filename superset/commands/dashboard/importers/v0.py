@@ -16,11 +16,12 @@
 # under the License.
 import logging
 import time
+from collections.abc import Callable
 from copy import copy
 from dataclasses import replace
 from datetime import datetime
 from functools import partial
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from flask_babel import lazy_gettext as _
 from marshmallow import ValidationError
@@ -345,7 +346,7 @@ def import_dashboard(  # noqa: C901
         if not native_filter_configuration:
             return
         for native_filter in native_filter_configuration:
-            for target in native_filter.get("targets", []):
+            for target in native_filter.get("targets") or []:
                 old_dataset_id = target.get("datasetId")
                 if dataset_id_mapping and old_dataset_id is not None:
                     target["datasetId"] = dataset_id_mapping.get(

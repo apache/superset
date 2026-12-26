@@ -19,9 +19,10 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from datetime import datetime
 from io import BytesIO
-from typing import Any, Callable, ClassVar, TYPE_CHECKING
+from typing import Any, ClassVar, TYPE_CHECKING
 from zipfile import is_zipfile, ZipFile
 
 from flask import current_app as app, request, Response
@@ -42,8 +43,10 @@ from superset.commands.dataset.create import CreateDatasetCommand
 from superset.commands.dataset.delete import DeleteDatasetCommand
 from superset.commands.dataset.duplicate import DuplicateDatasetCommand
 from superset.commands.dataset.exceptions import (
+    DatasetAccessDeniedError,
     DatasetCreateFailedError,
     DatasetDeleteFailedError,
+    DatasetDuplicateFailedError,
     DatasetForbiddenError,
     DatasetInvalidError,
     DatasetLogicalDuplicateError,
@@ -1412,6 +1415,8 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         try:
             new_model = DuplicateDatasetCommand(item).run()
             return self.response(201, id=new_model.id, result=item)
+        except DatasetAccessDeniedError:
+            return self.response_403()
         except DatasetInvalidError as ex:
             return self.response_422(
                 message=(
@@ -1420,7 +1425,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                     else str(ex)
                 )
             )
-        except DatasetCreateFailedError as ex:
+        except (DatasetCreateFailedError, DatasetDuplicateFailedError) as ex:
             logger.warning(
                 "Error creating model %s: %s",
                 self.__class__.__name__,

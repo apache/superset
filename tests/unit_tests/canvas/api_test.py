@@ -781,8 +781,8 @@ def test_placement_and_preview_query_error_contract(
     render.assert_not_called()
     assert not {"sample_rows", "query", "columns", "option", "image"} & preview.keys()
     if family == "missing-datasource":
-        assert response.json == {"message": "Not found"}
-        expected = "Datasource does not exist"
+        expected = "This widget's dataset or semantic view no longer exists."
+        assert response.json == {"message": expected}
     elif category == "DatasetNotAccessible":
         expected = str(GENERIC_ACCESS_MESSAGE)
     elif (guest and family != "safe-security") or family == "unexpected":
