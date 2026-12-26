@@ -576,9 +576,141 @@ INFO_TOOLS = frozenset(
         "get_chart_info",
         "get_dataset_info",
         "get_dashboard_info",
+        "get_dashboard_layout",
         "get_instance_info",
     }
 )
+
+# Info tools that accept ``identifier`` and ``select_columns``: a cut list
+# can be re-read on its own.
+_SELECTABLE_INFO_TOOLS = frozenset(
+    {"get_chart_info", "get_dataset_info", "get_dashboard_info"}
+)
+_CONTINUATION_PAGE_SIZE = 100
+_EMPTY_PAGE_RETRY_LIMIT = 10
+_DASHBOARD_CHART_TOOLS = frozenset({"get_dashboard_info", "get_dashboard_layout"})
+
+
+def _request_arguments(params: dict[str, Any] | None) -> dict[str, Any]:
+    """The tool's own arguments, unwrapping ``{"request": {...}}``."""
+    from superset.utils import json
+
+    request: Any = (params or {}).get("request", params or {})
+    if isinstance(request, str):
+        try:
+            request = json.loads(request)
+        except (TypeError, ValueError):
+            request = {}
+    return request if isinstance(request, dict) else {}
+
+
+def _component_continuation(
+    request: dict[str, Any], returned: int
+) -> dict[str, Any] | None:
+    """Advance by the retained prefix, or shrink an empty page until it fits."""
+    offset = request.get("components_offset")
+    limit = returned
+    if not limit:
+        previous = request.get("components_limit", 100)
+        if not isinstance(previous, int) or previous <= 1:
+            return None
+        limit = min(_EMPTY_PAGE_RETRY_LIMIT, previous // 2)
+    return {
+        "tool": "get_dashboard_layout",
+        "arguments": {
+            **request,
+            "components_offset": (offset if isinstance(offset, int) else 0) + returned,
+            "components_limit": limit,
+        },
+    }
+
+
+def _list_continuation(
+    tool_name: str,
+    field: str,
+    returned: int,
+    payload: dict[str, Any],
+    params: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """The tool call that returns the rest of a list the size guard cut."""
+    request = _request_arguments(params)
+    identifier = payload.get("id")
+    if identifier is None:
+        identifier = request.get("identifier")
+    if tool_name == "get_dataset_info" and field in {"columns", "metrics"}:
+        return {
+            "tool": "get_dataset_info",
+            "arguments": {
+                "identifier": identifier,
+                "discovery": {
+                    "section": field,
+                    "page": 1,
+                    "page_size": _CONTINUATION_PAGE_SIZE,
+                },
+            },
+        }
+    if field == "charts" and tool_name in {
+        "get_dashboard_info",
+        "get_dashboard_layout",
+    }:
+        return {
+            "tool": "list_charts",
+            "arguments": {
+                "filters": [{"col": "dashboards", "opr": "eq", "value": identifier}],
+                "page_size": _CONTINUATION_PAGE_SIZE,
+            },
+        }
+    if tool_name == "get_dashboard_layout":
+        if field == "components":
+            return _component_continuation(request, returned)
+        if field in {"tabs", "tab_tree"}:
+            if request.get("tabs_only"):
+                return None
+            return {
+                "tool": "get_dashboard_layout",
+                "arguments": {"identifier": identifier, "tabs_only": True},
+            }
+    if (
+        tool_name in _SELECTABLE_INFO_TOOLS
+        and identifier is not None
+        and request.get("select_columns") != [field]
+    ):
+        return {
+            "tool": tool_name,
+            "arguments": {"identifier": identifier, "select_columns": [field]},
+        }
+    return None
+
+
+def describe_truncated_lists(
+    tool_name: str,
+    original: dict[str, Any],
+    truncated: dict[str, Any],
+    params: dict[str, Any] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Report each top-level list the size guard cut, and how to read the rest.
+
+    ``original`` is the payload before truncation. Each entry gives the items
+    returned, the items the payload had, and a ``continuation`` tool call
+    (``{"tool": ..., "arguments": ...}``) or null when no tool can page it.
+    """
+    report: dict[str, dict[str, Any]] = {}
+    for field, value in original.items():
+        kept = truncated.get(field)
+        if not isinstance(value, list) or not isinstance(kept, list):
+            continue
+        if len(kept) >= len(value):
+            continue
+        continuation = _list_continuation(tool_name, field, len(kept), original, params)
+        if continuation is not None:
+            continuation["arguments"] = {"request": continuation["arguments"]}
+        report[field] = {
+            "returned": len(kept),
+            "total": len(value),
+            "continuation": continuation,
+        }
+    return report
+
 
 # Data-query tools that return tabular results.  When the response exceeds the
 # byte limit, these tools are truncated by dropping tail rows rather than
@@ -1308,19 +1440,26 @@ def _truncate_chart_query_results(
 
     original_count = sum(len(rows) for rows in originals[1:])
     counted_results = [data, *results_with_data]
-    original_counts = [
-        {"row_count": result["row_count"]} if "row_count" in result else {}
+    metadata_keys = ("row_count", "truncated")
+    original_metadata = [
+        {key: result[key] for key in metadata_keys if key in result}
         for result in counted_results
     ]
 
     def apply_cap(cap: int) -> int:
         """Update rows and their exact response-wide truncation metadata."""
-        for rows, original in zip(row_lists, originals, strict=False):
+        kept_count = sum(min(cap, len(rows)) for rows in originals[1:])
+        for result, rows, original, metadata in zip(
+            counted_results, row_lists, originals, original_metadata, strict=True
+        ):
             rows[:] = original[:cap]
-        kept_count = sum(len(rows) for rows in row_lists[1:])
-        data["row_count"] = len(row_lists[0])
-        for result in results_with_data:
-            result["row_count"] = len(result["data"])
+            result["row_count"] = len(rows)
+            if "truncated" in metadata:
+                result["truncated"] = (
+                    len(rows) < len(original)
+                    or (result is data and kept_count < original_count)
+                    or metadata["truncated"]
+                )
         data["_response_truncated"] = True
         data["_truncation_notes"] = [
             f"Result truncated: {kept_count} of {original_count} rows returned "
@@ -1342,7 +1481,7 @@ def _truncate_chart_query_results(
     if kept_count >= original_count:
         del data["_response_truncated"]
         del data["_truncation_notes"]
-        for result, counts in zip(counted_results, original_counts, strict=False):
+        for result, counts in zip(counted_results, original_metadata, strict=True):
             result.pop("row_count", None)
             result.update(counts)
         return None

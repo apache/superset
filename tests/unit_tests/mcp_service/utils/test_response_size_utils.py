@@ -1494,3 +1494,62 @@ def test_layout_component_size_advice_omits_inactive_flag(
     )
     assert "include_components=false" not in message
     assert "components_limit" not in message
+
+
+@pytest.mark.parametrize("limit", [1, 2, 10, 100])
+def test_empty_component_retry_shrinks_or_stops(limit: int) -> None:
+    """An empty page must not loop or skip components."""
+    from superset.mcp_service.utils.response_size_utils import _list_continuation
+
+    request = {"identifier": 1, "components_offset": 7, "components_limit": limit}
+    call = _list_continuation("get_dashboard_layout", "components", 0, {}, request)
+    if limit == 1:
+        assert call is None
+    else:
+        assert call is not None
+        assert call["arguments"]["components_offset"] == 7
+        assert 1 <= call["arguments"]["components_limit"] < limit
+
+
+def test_tabs_only_truncation_has_no_repeat_call() -> None:
+    """The tab tree has no pagination parameters."""
+    from superset.mcp_service.utils.response_size_utils import _list_continuation
+
+    request = {"identifier": 1, "tabs_only": True}
+    for field in ("tabs", "tab_tree"):
+        assert _list_continuation("get_dashboard_layout", field, 1, {}, request) is None
+
+
+@pytest.mark.parametrize(
+    "tool", ["get_chart_info", "get_dashboard_info", "get_dataset_info"]
+)
+def test_single_field_truncation_has_no_repeat_call(tool: str) -> None:
+    """Re-selecting the same field would return the same truncated list."""
+    from superset.mcp_service.utils.response_size_utils import _list_continuation
+
+    request = {"identifier": 1, "select_columns": ["tags"]}
+    assert _list_continuation(tool, "tags", 1, {}, request) is None
+    assert _list_continuation(tool, "tags", 1, {"id": 1}, {}) == {
+        "tool": tool,
+        "arguments": request,
+    }
+
+
+def test_size_cut_marks_only_shortened_chart_results() -> None:
+    """The chart aggregates cuts without changing complete sibling results."""
+    result, cut, _ = truncate_query_result(
+        {
+            "data": [],
+            "truncated": False,
+            "query_results": [
+                {"data": [{"value": "x" * 10000}], "truncated": False},
+                {"data": [], "truncated": False},
+            ],
+        },
+        1000,
+        tool_name="get_chart_data",
+    )
+    assert cut
+    assert isinstance(result, dict)
+    assert result["truncated"] is True
+    assert [item["truncated"] for item in result["query_results"]] == [True, False]

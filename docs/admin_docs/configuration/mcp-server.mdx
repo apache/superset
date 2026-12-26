@@ -2230,6 +2230,67 @@ failure such as a warehouse timeout is not replayed after it clears. Dashboard
 results where every chart reports an error are also excluded from caching,
 unless every error is `NoData` (the chart's query ran and matched no rows).
 
+### Result evidence in the other data tools
+
+- `get_table` and `get_chart_data` report `truncated`, `row_limit` and
+  `total_rows`. As with `query_dataset`, a null `truncated` means the tool
+  could not determine whether more rows matched. Chart
+  queries take the probe row only when their post-processing cannot be changed
+  by it (no pivot, aggregation, sorting, ranking, contribution or time
+  comparison); otherwise a result that fills its limit reports `truncated:
+  null`. Multi-query charts report `truncated` per query in `query_results` and
+  overall at the top level. The extra row changes the cache key, so reading a
+  chart after rendering its dashboard can trigger a fresh warehouse query.
+- `get_dashboard_data` reports `fetch_row_limit` and `sample_rows_limit` per
+  chart. Its `truncated` flag is also true when input coverage is unverified.
+- `get_chart_preview` does not report `truncated`, `row_limit` or `total_rows`.
+  Use `get_chart_data` to check whether a chart result is complete.
+- `execute_sql` probes past an explicit `limit` and
+  reports `truncated` for the last statement and at the top level.
+- `get_table`, `get_chart_data`, `get_dashboard_data` and `get_chart_preview`
+  report `filter_status`.
+  It lists each requested filter (for charts, each
+  `extra_form_data` filter; an extra `time_range` is reported as
+  `__time_range`) as `applied`, `rejected` or `unresolved` from the engine
+  payload, never from the request. A chart is only as filtered as its worst
+  query reports. The `url` format of `get_chart_preview` runs no query, so its
+  filters are `unresolved`. With `strict_filters: true`, `get_table`,
+  `get_chart_data` and `get_chart_preview` return a `FilterNotApplied` error
+  instead of rows when any filter is not `applied`. `get_dashboard_data` applies
+  it per chart: a chart with an unconfirmed filter is listed with
+  `error_type: "FilterNotApplied"` and no rows, and the other charts are still
+  returned.
+- `apply_dashboard_filters` lists each filter's `chart_scope`: `in_scope`,
+  `out_of_scope` or `excluded`, from the filter's saved scope. An in-scope
+  chart still filters only if its dataset has the column; `get_dashboard_data`
+  reports what the engine applied.
+- `from_dttm` is inclusive and `to_dttm` exclusive. `timezone` names the zone
+  of the bounds; when `naive_time_bounds` is `true` the bounds carry no offset,
+  relative ranges were resolved on the server clock in that zone, and the
+  bounds are compared with column values as wall-clock literals. For semantic
+  views, both timezone fields are null because the provider determines how to
+  interpret the bounds. For a report
+  period pass `start_date`/`end_date` (both inclusive) to `query_dataset` or
+  `get_table`; an explicit range ending on the last day of a month warns that
+  the day is excluded.
+- `query_dataset` and `get_table` return `metric_definitions` (each requested
+  metric's expression when available: SQL for datasets, or a provider-specific
+  expression that may not be SQL for semantic views). `cache_status.cache_key`
+  is the full query cache key when available. It reflects the query, the
+  datasource version and the caller's security context. Compare keys only
+  when both are non-null. A match does not establish that the underlying
+  data stayed the same. `cache_status.queried_at` is
+  when the rows were fetched, which is query freshness, not source-data
+  freshness. Multi-query charts report `cache_status` per query.
+- When the response size guard cuts a list in an info tool,
+  `_truncated_lists` names it with `returned`, `total` and a `continuation`
+  tool call, or null if no narrower call is available (for example, a truncated
+  tab tree in `tabs_only` mode). Pass the continuation's `arguments` directly to
+  the named tool; they already include the `request` wrapper.
+  `get_dataset_info` also reports `total_column_count`,
+  `total_metric_count`, `columns_truncated` and `metrics_truncated`, and
+  `get_dashboard_info` reports `native_filter_count`.
+
 ### Overriding a saved chart's time grain
 
 Pass `extra_form_data={"time_grain_sqla": "P1M"}` to `get_chart_data` or

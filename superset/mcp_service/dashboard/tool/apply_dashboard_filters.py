@@ -48,6 +48,7 @@ from superset.mcp_service.dashboard.schemas import (
     ApplyDashboardFiltersRequest,
     ApplyDashboardFiltersResponse,
     ApplyFilterValueSpec,
+    FilterChartScope,
     FilterSelectValue,
 )
 from superset.mcp_service.dashboard.tool.manage_native_filters import (
@@ -1027,6 +1028,57 @@ def _apply_one(  # noqa: C901
     return filter_id, data_mask, summary
 
 
+def _chart_scopes(conf: dict[str, Any], dashboard: Any) -> list[FilterChartScope]:
+    """Evaluate one native filter's ``scope`` against each dashboard chart.
+
+    Uses the saved ``scope`` (``rootPath`` and ``excluded``), as the chart
+    data API does, not the denormalized ``chartsInScope`` cache.
+    """
+    from superset.charts.data.dashboard_filter_context import (
+        _is_filter_in_scope_for_chart,
+    )
+
+    raw_position = getattr(dashboard, "position_json", None)
+    try:
+        position = json.loads(raw_position) if isinstance(raw_position, str) else {}
+    except (TypeError, ValueError):
+        position = {}
+    if not isinstance(position, dict):
+        position = {}
+    charts = getattr(dashboard, "slices", None)
+    if not isinstance(charts, (list, tuple)):
+        charts = []
+    raw_scope = conf.get("scope")
+    scope: dict[str, Any] = raw_scope if isinstance(raw_scope, dict) else {}
+    excluded = set(scope.get("excluded") or [])
+    scopes: list[FilterChartScope] = []
+    for chart in sorted(charts, key=lambda slc: slc.id):
+        if chart.id in excluded:
+            status = "excluded"
+        elif _is_filter_in_scope_for_chart(conf, chart.id, position):
+            status = "in_scope"
+        else:
+            status = "out_of_scope"
+        scopes.append(
+            FilterChartScope(
+                chart_id=chart.id, chart_name=chart.slice_name, status=status
+            )
+        )
+    return scopes
+
+
+def _add_chart_scopes(
+    summaries: list[AppliedFilterSummary],
+    configs: list[dict[str, Any]],
+    dashboard: Any,
+) -> None:
+    """Attach each applied filter's per-chart scope to its summary."""
+    confs = {conf.get("id"): conf for conf in configs}
+    for summary in summaries:
+        if (conf := confs.get(summary.id)) is not None:
+            summary.chart_scope = _chart_scopes(conf, dashboard)
+
+
 def _build_data_mask(
     request: ApplyDashboardFiltersRequest,
     configs: list[dict[str, Any]],
@@ -1181,6 +1233,7 @@ async def apply_dashboard_filters(
 
         try:
             data_mask, summaries = _build_data_mask(request, configs, dashboard.id)
+            _add_chart_scopes(summaries, configs, dashboard)
         except _FilterApplyError as exc:
             await ctx.warning("Filter values could not be applied: %s" % (exc,))
             return ApplyDashboardFiltersResponse(

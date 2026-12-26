@@ -50,12 +50,31 @@ from superset.mcp_service.chart.response_preflight import (
     finalize_get_table_response,
 )
 from superset.mcp_service.chart.schemas import PerformanceMetadata
+from superset.mcp_service.common.evidence_schemas import (
+    FilterStatus,
+    metric_definitions,
+    MetricDefinition,
+)
+from superset.mcp_service.common.result_evidence import (
+    capped_limit_warnings,
+    describe_unapplied,
+    drop_probe_row,
+    exclusive_end_warning,
+    filter_statuses,
+    probe_limits,
+    RequestedFilter,
+    resolve_truncation,
+    strict_filter_error,
+    time_bounds_timezone,
+    truncation_warning,
+)
 from superset.mcp_service.privacy import (
     DATA_MODEL_METADATA_ERROR_TYPE,
     requires_data_model_metadata_access,
     user_can_view_data_model_metadata,
 )
 from superset.mcp_service.semantic_layer.schemas import (
+    GetTableFilter,
     GetTableRequest,
     GetTableResponse,
     SemanticLayerError,
@@ -117,6 +136,8 @@ class _ResolvedDatasource:
     grain_column: str | None = None
     valid_grains: dict[str, dict[str, str]] | None = None
     temporal_columns: set[str] = field(default_factory=set)
+    # Source metric objects, to report each requested metric's definition.
+    metrics: list[Any] = field(default_factory=list)
 
 
 def _time_column_error(
@@ -200,6 +221,7 @@ def _resolve_builtin_dataset(
         valid_columns,
         valid_metrics,
         temporal_columns=valid_dttm_columns,
+        metrics=list(dataset.metrics or []),
     )
 
 
@@ -556,6 +578,7 @@ def _resolve_external_view_metadata(
         grain_column=grain_column,
         valid_grains=valid_grains,
         temporal_columns=valid_dttm_columns,
+        metrics=list(view.metrics or []),
     )
 
 
@@ -603,6 +626,7 @@ def _build_query_dict(
     request: GetTableRequest,
     time_col: str | None,
     grain_column: str | None = None,
+    limit: int | None = None,
 ) -> dict[str, Any]:
     """Assemble the query dict for QueryContextFactory."""
     query: dict[str, Any] = build_query_dict(
@@ -622,7 +646,7 @@ def _build_query_dict(
         ],
         time_range=request.time_range,
         semantic_selection_version=request.semantic_selection_version,
-        limit=request.row_limit,
+        limit=limit or request.row_limit,
         order=[(name, request.order_desc) for name in request.order_by],
         order_desc=request.order_desc,
         rewrite_one_sided_time_range=request.view_id is not None,
@@ -654,6 +678,31 @@ def _is_temporal_result_column(
     )
 
 
+@dataclass
+class _Completeness:
+    """Row, filter and metric evidence for one get_table result."""
+
+    row_limit: int
+    truncated: bool | None
+    filter_status: list[FilterStatus] = field(default_factory=list)
+    applied_filters: list[GetTableFilter] = field(default_factory=list)
+    metric_definitions: list[MetricDefinition] = field(default_factory=list)
+
+
+def _requested_filters(
+    request: GetTableRequest, time_col: str | None
+) -> list[RequestedFilter]:
+    """The caller's filters, plus time_range as a TEMPORAL_RANGE on time_col."""
+    requested = [
+        RequestedFilter(item.col, item.op, item.val) for item in request.filters
+    ]
+    if request.time_range and time_col:
+        requested.append(
+            RequestedFilter(time_col, "TEMPORAL_RANGE", request.time_range)
+        )
+    return requested
+
+
 def _build_response(
     request: GetTableRequest,
     is_builtin: bool,
@@ -663,9 +712,25 @@ def _build_response(
     warnings: list[str],
     temporal_columns: set[str] | None = None,
     valid_grains: dict[str, dict[str, str]] | None = None,
+    completeness: _Completeness | None = None,
 ) -> GetTableResponse:
     """Format the query result into a GetTableResponse."""
     data = query_result.get("data", [])
+    zone, naive = time_bounds_timezone(
+        query_result.get("from_dttm"),
+        query_result.get("to_dttm"),
+        semantic_view=not is_builtin,
+    )
+    bounds: dict[str, Any] = {"timezone": zone, "naive_time_bounds": naive}
+    evidence: dict[str, Any] = {}
+    if completeness is not None:
+        evidence = {
+            "row_limit": completeness.row_limit,
+            "truncated": completeness.truncated,
+            "filter_status": completeness.filter_status,
+            "applied_filters": completeness.applied_filters,
+            "metric_definitions": completeness.metric_definitions,
+        }
     raw_columns = query_result.get("colnames", [])
     coltypes = query_result.get("coltypes", [])
     cache_status = get_cache_status_from_result(
@@ -687,10 +752,12 @@ def _build_response(
         return GetTableResponse(
             from_dttm=query_result.get("from_dttm"),
             to_dttm=query_result.get("to_dttm"),
+            **bounds,
             columns=columns_meta,
             data=[],
             row_count=0,
             total_rows=0,
+            **{**evidence, "truncated": False} if evidence else {},
             summary=f"'{display_name}': query returned no data.",
             source="builtin" if is_builtin else "external",
             dataset_id=request.dataset_id,
@@ -706,18 +773,23 @@ def _build_response(
         )
 
     cache_label = "cached" if cache_status and cache_status.cache_hit else "fresh"
+    truncated = completeness.truncated if completeness is not None else None
+    cut = {True: ", truncated", None: ", may be incomplete"}.get(truncated, "")
     summary = (
-        f"'{display_name}': {len(data)} rows, "
+        f"'{display_name}': {len(data)} rows{cut}, "
         f"{len(raw_columns)} columns ({cache_label})."
     )
 
     return GetTableResponse(
         from_dttm=query_result.get("from_dttm"),
         to_dttm=query_result.get("to_dttm"),
+        **bounds,
         columns=columns_meta,
         data=data,
         row_count=len(data),
-        total_rows=query_result.get("rowcount"),
+        # The engine rowcount counts rows already cut at the limit.
+        total_rows=len(data) if truncated is False else None,
+        **evidence,
         summary=summary,
         source="builtin" if is_builtin else "external",
         dataset_id=request.dataset_id,
@@ -731,6 +803,60 @@ def _build_response(
         cache_status=cache_status,
         warnings=warnings,
     )
+
+
+def _completeness(
+    request: GetTableRequest,
+    resolved: _ResolvedDatasource,
+    is_builtin: bool,
+    query_result: dict[str, Any],
+    more_rows_matched: bool,
+    probe_limit: int,
+) -> _Completeness:
+    """Truncation and engine filter status of one executed get_table query."""
+    row_limit = min(request.row_limit, probe_limit)
+    statuses = filter_statuses(
+        _requested_filters(request, resolved.time_col),
+        [query_result],
+        time_column=resolved.time_col,
+        effective_time_column=resolved.time_col,
+        column_report_suffices=not is_builtin,
+    )
+    truncated = resolve_truncation(
+        more_rows_matched,
+        probe_limit,
+        row_limit,
+        len(query_result.get("data") or []),
+    )
+    applied = list(request.filters)
+    if request.time_range and resolved.time_col:
+        applied.append(
+            GetTableFilter(
+                col=resolved.time_col, op="TEMPORAL_RANGE", val=request.time_range
+            )
+        )
+    return _Completeness(
+        row_limit,
+        truncated,
+        statuses,
+        applied,
+        metric_definitions(resolved.metrics, request.metrics),
+    )
+
+
+def _request_warnings(
+    request: GetTableRequest, resolved: _ResolvedDatasource, row_limit: int
+) -> list[str]:
+    """Caveats known before the query runs: a capped limit, an excluded end."""
+    warnings = list(resolved.warnings) + capped_limit_warnings(
+        request.row_limit, row_limit
+    )
+    # A range derived from the inclusive end_date ends the day after it.
+    if request.end_date is None and (
+        end_warning := exclusive_end_warning(request.time_range)
+    ):
+        warnings.append(end_warning)
+    return warnings
 
 
 async def _run_get_table_query(
@@ -784,7 +910,11 @@ async def _run_get_table_query(
             )
 
     await ctx.report_progress(3, 5, "Building query")
-    query_dict = _build_query_dict(request, resolved.time_col, resolved.grain_column)
+    probe_limit, row_limit = probe_limits(request.row_limit)
+    warnings: list[str] = _request_warnings(request, resolved, row_limit)
+    query_dict = _build_query_dict(
+        request, resolved.time_col, resolved.grain_column, limit=probe_limit
+    )
 
     await ctx.debug("Query dict: %s" % (sorted(query_dict.keys()),))
     await ctx.report_progress(4, 5, "Executing query")
@@ -801,6 +931,7 @@ async def _run_get_table_query(
         )
     query_duration_ms = int((time.time() - start_time) * 1000)
 
+    more_rows_matched = drop_probe_row(result, row_limit)
     if result_error := validate_query_result_envelope(result):
         if result_error.error_type == "InvalidQueryResult":
             logger.warning(
@@ -836,15 +967,27 @@ async def _run_get_table_query(
 
     await ctx.report_progress(5, 5, "Formatting results")
     query_result = result["queries"][0]
+    completeness = _completeness(
+        request, resolved, is_builtin, query_result, more_rows_matched, probe_limit
+    )
+    if request.strict_filters and (
+        refusal := strict_filter_error(completeness.filter_status)
+    ):
+        await ctx.warning("Strict filter check failed")
+        return SemanticLayerError.create(error=refusal, error_type="FilterNotApplied")
+    warnings.extend(describe_unapplied(completeness.filter_status))
+    if warning := truncation_warning(completeness.truncated, row_limit):
+        warnings.append(warning)
     response = _build_response(
         request,
         is_builtin,
         resolved.display_name,
         query_result,
         query_duration_ms,
-        resolved.warnings,
+        warnings,
         resolved.temporal_columns,
         resolved.valid_grains,
+        completeness,
     )
     await ctx.info(
         "get_table complete: rows=%d, columns=%d, duration=%dms"

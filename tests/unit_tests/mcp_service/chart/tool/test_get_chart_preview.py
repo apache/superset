@@ -743,6 +743,17 @@ class TestPreviewXAxisInQueryContext:
         assert columns == ["territory", "year"]
 
 
+def _assert_template_filter_status(result: Any, strict: bool) -> None:
+    """A template-consumed filter is unresolved; strict mode refuses rows."""
+    if strict:
+        assert isinstance(result, ChartError)
+        assert result.error_type == "FilterNotApplied"
+        return
+    assert isinstance(result, ChartPreview)
+    assert [status.status for status in result.filter_status] == ["unresolved"]
+    assert "template" in (result.filter_status[0].reason or "")
+
+
 class TestGetChartPreview:
     """Tests for get_chart_preview MCP tool."""
 
@@ -1507,6 +1518,183 @@ class TestGetChartPreview:
             "val": "girl",
             "isExtra": True,
         } in query["filters"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("preview_format", ["table", "ascii", "vega_lite"])
+    @pytest.mark.parametrize("strict", [False, True])
+    async def test_preview_reports_engine_filter_status(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        preview_format: str,
+        strict: bool,
+    ) -> None:
+        """A filter a virtual dataset template consumed is unresolved, and
+        strict_filters refuses the preview, in every render format."""
+        from contextlib import nullcontext
+
+        get_chart_preview_module = importlib.import_module(
+            "superset.mcp_service.chart.tool.get_chart_preview"
+        )
+        query_context_factory_module = importlib.import_module(
+            "superset.common.query_context_factory"
+        )
+        get_data_command_module = importlib.import_module(
+            "superset.commands.chart.data.get_data_command"
+        )
+
+        class AsyncContext:
+            async def debug(self, *args: Any, **kwargs: Any) -> None:
+                pass
+
+            async def error(self, *args: Any, **kwargs: Any) -> None:
+                pass
+
+            async def info(self, *args: Any, **kwargs: Any) -> None:
+                pass
+
+            async def report_progress(self, *args: Any, **kwargs: Any) -> None:
+                pass
+
+            async def warning(self, *args: Any, **kwargs: Any) -> None:
+                pass
+
+        captured_query_contexts: list[dict[str, Any]] = []
+
+        class QueryContextFactory:
+            def create(self, **kwargs: Any) -> object:
+                captured_query_contexts.append(kwargs)
+                return object()
+
+        class ChartDataCommand:
+            def __init__(self, query_context: object) -> None:
+                self.query_context = query_context
+
+            def validate(self) -> None:
+                pass
+
+            def run(self) -> dict[str, Any]:
+                result = chart_data_command_result(
+                    [{"gender": "girl", "count": 1}],
+                    columns=["gender", "count"],
+                    coltypes=[GenericDataType.STRING, GenericDataType.NUMERIC],
+                )
+                result["queries"][0]["applied_template_filters"] = ["gender"]
+                return result
+
+        chart = SimpleNamespace(
+            id=42,
+            slice_name="Saved Chart Preview",
+            viz_type="table",
+            datasource_id=1,
+            datasource_type="table",
+            params=utils_json.dumps(
+                {
+                    "viz_type": "table",
+                    "groupby": ["gender"],
+                    "metrics": ["count"],
+                    "adhoc_filters": [],
+                }
+            ),
+        )
+
+        monkeypatch.setattr(
+            get_chart_preview_module,
+            "find_chart_by_identifier",
+            lambda identifier: chart,
+        )
+        monkeypatch.setattr(
+            get_chart_preview_module,
+            "validate_chart_dataset",
+            lambda *args, **kwargs: SimpleNamespace(
+                is_valid=True,
+                warnings=[],
+                error=None,
+            ),
+        )
+        monkeypatch.setattr(
+            get_chart_preview_module.db.session,
+            "refresh",
+            lambda chart: None,
+        )
+        monkeypatch.setattr(
+            get_chart_preview_module.event_logger,
+            "log_context",
+            lambda **kwargs: nullcontext(),
+        )
+        monkeypatch.setattr(
+            query_context_factory_module,
+            "QueryContextFactory",
+            QueryContextFactory,
+        )
+        monkeypatch.setattr(
+            get_data_command_module,
+            "ChartDataCommand",
+            ChartDataCommand,
+        )
+
+        result = await get_chart_preview_module._get_chart_preview_internal(
+            GetChartPreviewRequest(
+                identifier=42,
+                format=preview_format,
+                extra_form_data={
+                    "filters": [{"col": "gender", "op": "==", "val": "girl"}]
+                },
+                strict_filters=strict,
+            ),
+            AsyncContext(),
+        )
+
+        _assert_template_filter_status(result, strict)
+
+    @pytest.mark.parametrize("strict", [False, True])
+    def test_url_preview_reports_filters_unresolved(
+        self, monkeypatch: pytest.MonkeyPatch, strict: bool
+    ) -> None:
+        """A url preview runs no query, so its extra filters are unresolved
+        and strict_filters refuses it, as in the formats that query."""
+        get_chart_preview_module = importlib.import_module(
+            "superset.mcp_service.chart.tool.get_chart_preview"
+        )
+        monkeypatch.setattr(
+            get_chart_preview_module,
+            "get_superset_base_url",
+            lambda: "https://bi.example.test",
+        )
+        chart = SimpleNamespace(id=42, datasource_id=1, datasource_type="table")
+        generator = get_chart_preview_module.PreviewFormatGenerator(
+            chart,
+            GetChartPreviewRequest(
+                identifier=42,
+                format="url",
+                extra_form_data={
+                    "filters": [{"col": "gender", "op": "==", "val": "girl"}],
+                    "time_range": "No filter",
+                },
+                strict_filters=strict,
+            ),
+        )
+
+        content = generator.generate()
+
+        assert [
+            (status.col, status.status, status.reason)
+            for status in generator.filter_status
+        ] == [
+            (
+                "gender",
+                "unresolved",
+                "a url preview runs no query and its link does not carry "
+                "extra_form_data",
+            ),
+            ("__time_range", "applied", None),
+        ]
+        if strict:
+            assert isinstance(content, ChartError)
+            assert content.error_type == "FilterNotApplied"
+            assert "gender" in content.error
+        else:
+            assert isinstance(content, URLPreview)
+            assert content.preview_url.endswith("/explore/?slice_id=42")
 
     @pytest.mark.asyncio
     async def test_preview_dimensions(self):

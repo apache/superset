@@ -124,6 +124,13 @@ from superset.mcp_service.common.cache_schemas import (
     EditedByMeMixin,
     MetadataCacheControl,
 )
+from superset.mcp_service.common.evidence_schemas import (
+    FilterStatus,
+    FROM_DTTM_DESCRIPTION,
+    NAIVE_TIME_BOUNDS_DESCRIPTION,
+    TIMEZONE_DESCRIPTION,
+    TO_DTTM_DESCRIPTION,
+)
 from superset.mcp_service.common.pagination_schemas import (
     PaginatedListRequest,
     PaginatedResponse,
@@ -167,7 +174,11 @@ from superset.mcp_service.utils.schema_utils import (
     OmittedMeansUnchanged,
 )
 from superset.mcp_service.utils.serialization import JsonSafeRows, OptionalRowCount
-from superset.mcp_service.utils.url_utils import get_superset_base_url
+from superset.mcp_service.utils.url_utils import (
+    chart_explore_url,
+    get_superset_base_url,
+    resolvable_url,
+)
 from superset.utils.core import DatasourceType
 from superset.utils.json import loads as json_loads
 
@@ -895,6 +906,13 @@ class DashboardInfo(BaseModel):
     )
 
     # Structured filter information extracted from json_metadata
+    native_filter_count: int | None = Field(
+        None,
+        description=(
+            "Number of native filters the dashboard defines; compare with "
+            "len(native_filters) to detect a cut list"
+        ),
+    )
     native_filters: list[NativeFilterSummary] = Field(
         default_factory=list,
         description=(
@@ -997,13 +1015,20 @@ class DashboardInfo(BaseModel):
         """
         # Get full serialization
         data = filter_user_directory_fields(serializer(self))
+        # Only the dashboard info builders count filters; elsewhere omit it.
+        if data.get("native_filter_count") is None:
+            data.pop("native_filter_count", None)
 
         # Check if we have a context with select_columns
         if info.context and isinstance(info.context, dict):
             select_columns = info.context.get("select_columns")
             if select_columns:
+                selected = set(select_columns)
+                # The count travels with the list it describes.
+                if "native_filters" in selected:
+                    selected.add("native_filter_count")
                 # Filter to only requested fields
-                return {k: v for k, v in data.items() if k in select_columns}
+                return {k: v for k, v in data.items() if k in selected}
 
         return data
 
@@ -2510,9 +2535,9 @@ def serialize_chart_summary(
         return None
 
     chart_id = getattr(chart, "id", None)
-    chart_url = None
-    if chart_id is not None:
-        chart_url = f"{get_superset_base_url()}/explore/?slice_id={chart_id}"
+    # A dashboard can list a chart the caller cannot open or that is in the
+    # trash; only return a link that resolves for the caller.
+    chart_url = chart_explore_url(chart, check_access=True)
 
     return DashboardChartSummary(
         id=chart_id,
@@ -2700,14 +2725,17 @@ def dashboard_serializer(dashboard: "Dashboard") -> DashboardInfo:
         changed_on=dashboard.changed_on,
         uuid=str(dashboard.uuid) if dashboard.uuid else None,
         embedded_uuid=str(dashboard.embedded[0].uuid) if dashboard.embedded else None,
-        url=absolute_url,
+        url=resolvable_url(dashboard, absolute_url),
         created_on_humanized=dashboard.created_on_humanized,
         changed_on_humanized=dashboard.changed_on_humanized,
         chart_count=len(dashboard.slices) if dashboard.slices else 0,
-        native_filters=_extract_native_filters(
-            json_metadata_str,
-            include_data_model_metadata=include_data_model_metadata,
+        native_filters=(
+            native_filters := _extract_native_filters(
+                json_metadata_str,
+                include_data_model_metadata=include_data_model_metadata,
+            )
         ),
+        native_filter_count=len(native_filters),
         cross_filters_enabled=_extract_cross_filters_enabled(json_metadata_str),
         omitted_fields=_build_omitted_fields(
             json_metadata_str,
@@ -2763,7 +2791,7 @@ def serialize_dashboard_object(dashboard: Any) -> DashboardInfo:
         id=dashboard_id,
         dashboard_title=getattr(dashboard, "dashboard_title", None),
         slug=slug or "",
-        url=dashboard_url,
+        url=resolvable_url(dashboard, dashboard_url),
         published=getattr(dashboard, "published", None),
         changed_on=getattr(dashboard, "changed_on", None),
         changed_on_humanized=humanize_timestamp(getattr(dashboard, "changed_on", None)),
@@ -2774,10 +2802,13 @@ def serialize_dashboard_object(dashboard: Any) -> DashboardInfo:
         certified_by=getattr(dashboard, "certified_by", None),
         certification_details=getattr(dashboard, "certification_details", None),
         deleted_at=getattr(dashboard, "deleted_at", None),
-        native_filters=_extract_native_filters(
-            json_metadata_str,
-            include_data_model_metadata=include_data_model_metadata,
+        native_filters=(
+            native_filters := _extract_native_filters(
+                json_metadata_str,
+                include_data_model_metadata=include_data_model_metadata,
+            )
         ),
+        native_filter_count=len(native_filters),
         cross_filters_enabled=_extract_cross_filters_enabled(json_metadata_str),
         omitted_fields=_build_omitted_fields(json_metadata_str, position_json_str),
         is_managed_externally=getattr(dashboard, "is_managed_externally", None),
@@ -3856,6 +3887,20 @@ class ApplyDashboardFiltersRequest(BaseModel):
     )
 
 
+class FilterChartScope(BaseModel):
+    """Whether a native filter targets one chart on the dashboard."""
+
+    chart_id: int = Field(description="Chart id")
+    chart_name: str | None = Field(None, description="Chart name")
+    status: Literal["in_scope", "out_of_scope", "excluded"] = Field(
+        description=(
+            "in_scope: the filter targets this chart. out_of_scope: the chart "
+            "is outside the filter's scope root. excluded: the filter's scope "
+            "lists the chart as excluded"
+        )
+    )
+
+
 class AppliedFilterSummary(BaseModel):
     """One filter's resolved value in an apply_dashboard_filters result."""
 
@@ -3886,6 +3931,14 @@ class AppliedFilterSummary(BaseModel):
             "Applied time column, for a filter_timecolumn filter ([] when "
             "cleared). A selected column is omitted for callers without "
             "data-model metadata access, as on read."
+        ),
+    )
+    chart_scope: list[FilterChartScope] = Field(
+        default_factory=list,
+        description=(
+            "Per chart on the dashboard: whether this filter targets it. An "
+            "in_scope chart still filters only if its dataset has the column; "
+            "get_dashboard_data reports what the engine applied"
         ),
     )
 
@@ -4355,6 +4408,13 @@ class GetDashboardDataRequest(BaseModel):
             "charts_truncated; at least one chart is always attempted."
         ),
     )
+    strict_filters: bool = Field(
+        default=False,
+        description=(
+            "If true, a chart whose applied_filters the engine did not confirm "
+            "returns a FilterNotApplied error instead of rows. Use for reporting."
+        ),
+    )
 
     @field_validator("identifier", mode="before")
     @classmethod
@@ -4446,7 +4506,21 @@ class DashboardChartData(BaseModel):
         ),
     )
     filtered: bool = Field(
-        False, description="Whether active filters were applied to this chart"
+        False,
+        description=(
+            "Whether the query engine applied at least one of this chart's "
+            "applied_filters; see filter_status"
+        ),
+    )
+    filter_status: list[FilterStatus] = Field(
+        default_factory=list,
+        description="Engine status of each of this chart's applied_filters",
+    )
+    from_dttm: datetime | None = Field(None, description=FROM_DTTM_DESCRIPTION)
+    to_dttm: datetime | None = Field(None, description=TO_DTTM_DESCRIPTION)
+    timezone: str | None = Field(None, description=TIMEZONE_DESCRIPTION)
+    naive_time_bounds: bool | None = Field(
+        None, description=NAIVE_TIME_BOUNDS_DESCRIPTION
     )
     ignored_extra_form_data_keys: list[str] = Field(
         default_factory=list,

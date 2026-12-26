@@ -24,6 +24,45 @@ assists people when migrating to a new version.
 
 ## Next
 
+- MCP data tools report what the query engine did, as `query_dataset` already
+  does. `get_table`, `get_chart_data` and `execute_sql` report the effective
+  `row_limit` and `truncated` (`true`, `false`, or `null` when the tool cannot
+  check for more rows). `get_table` and `get_chart_data` report `total_rows`
+  only when known, rather than using a potentially capped engine row count.
+  `get_chart_data` `row_count` now counts the
+  rows it returns. `execute_sql` runs an explicit `limit` as `limit + 1` (the
+  extra row is never returned), so query history shows that limit. A probed
+  chart or table query is cached under its own key (limit + 1), so MCP reads no
+  longer reuse a result the UI cached for the same chart, and the reverse.
+- MCP `get_table`, `get_chart_data`, `get_chart_preview` and
+  `get_dashboard_data` report `filter_status` per requested filter from the
+  engine payload and accept `strict_filters`; `get_dashboard_data` applies
+  `strict_filters` per chart, marking a chart with an unconfirmed filter
+  `error_type: "FilterNotApplied"` and still returning the others, and the
+  `url` preview format reports its filters `unresolved` because it runs no
+  query. `get_dashboard_data` `charts[].filtered` now means the engine applied
+  at least one of the chart's filters instead of echoing the request. `apply_dashboard_filters` reports
+  each filter's per-chart scope (`in_scope`, `out_of_scope`, `excluded`).
+- MCP `get_dataset_info` reports `total_column_count`, `total_metric_count`,
+  `columns_truncated` and `metrics_truncated`; `get_dashboard_info` reports
+  `native_filter_count`. When the response size guard cuts a list it names the
+  list in `_truncated_lists` with its counts and a continuation call when
+  available. An oversized `get_dashboard_layout` is now truncated like the other
+  info tools instead of failing.
+- MCP data tools report `timezone` and `naive_time_bounds` with their time
+  bounds (both null for semantic views); `get_chart_data` and
+  `get_dashboard_data` charts also return
+  `from_dttm`/`to_dttm`. `query_dataset` accepts inclusive `start_date` and
+  `end_date`, and an explicit range ending on the last day of a month warns
+  that the day is excluded.
+- MCP `query_dataset` and `get_table` return `metric_definitions`, and
+  `get_table` its `applied_filters`. `cache_status` carries the query
+  `cache_key` (it binds the caller's security context) and `queried_at`;
+  multi-query charts report cache status per query, and a naive cache
+  timestamp is read as UTC instead of reporting no age. Chart, dataset and
+  dashboard links are omitted for objects in the trash, and dashboard chart
+  links for charts the caller cannot open.
+
 - With the `CANVAS` flag enabled (off by default), new or changed format-bearing widget props reject
   malformed literal d3 number formats and `formatDate` arguments without a
   percent directive or a supported named format (an empty format still means

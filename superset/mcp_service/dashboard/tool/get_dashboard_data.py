@@ -110,12 +110,20 @@ def _summarize_chart_data(
         )
 
     def coverage(
-        row_count: int, total: int | None, limit_reached: bool, query_index: int
+        row_count: int,
+        total: int | None,
+        limit_reached: bool,
+        query_index: int,
+        truncated: bool | None = None,
     ) -> tuple[int | None, bool]:
         """Keep the chart tool's verdict for a cut query: its null total means
-        unknown, which recomputing from the returned rows reads as complete."""
+        unknown, which recomputing from the returned rows reads as complete.
+        A probe-proven complete query stays complete even when it fills its
+        limit, which recomputing from the counts would read as possibly cut."""
         if limit_reached:
             return total, True
+        if truncated is False:
+            return (total if total is not None else row_count), False
         return _completeness(
             row_count, total, query_limit(query_index), operations(query_index)
         )
@@ -129,13 +137,21 @@ def _summarize_chart_data(
         sample_data = primary.data[: request.sample_rows]
         row_count = primary.row_count
         total_rows, _ = coverage(
-            row_count, primary.total_rows, primary.limit_reached, primary.query_index
+            row_count,
+            primary.total_rows,
+            primary.limit_reached,
+            primary.query_index,
+            primary.truncated,
         )
         # Any capped or unverified layer makes chart coverage unverified.
         truncated = any(
-            coverage(lyr.row_count, lyr.total_rows, lyr.limit_reached, lyr.query_index)[
-                1
-            ]
+            coverage(
+                lyr.row_count,
+                lyr.total_rows,
+                lyr.limit_reached,
+                lyr.query_index,
+                lyr.truncated,
+            )[1]
             for lyr in layers
         )
     else:
@@ -143,7 +159,7 @@ def _summarize_chart_data(
         sample_data = result.data[: request.sample_rows]
         row_count = result.row_count
         total_rows, truncated = coverage(
-            row_count, result.total_rows, result.limit_reached, 0
+            row_count, result.total_rows, result.limit_reached, 0, result.truncated
         )
     queries: list[DashboardChartQueryData] | None = None
     if len(layers) > 1:
@@ -154,6 +170,7 @@ def _summarize_chart_data(
                 layer.total_rows,
                 layer.limit_reached,
                 layer.query_index,
+                layer.truncated,
             )
             queries.append(
                 DashboardChartQueryData(
@@ -192,7 +209,14 @@ def _summarize_chart_data(
         truncated=truncated,
         queries=queries,
         headline=result.headline,
-        filtered=bool(set(extra or {}) - set(result.ignored_extra_form_data_keys)),
+        # From the engine's report, not the request: a filter it dropped or
+        # left unresolved does not make the chart filtered.
+        filtered=any(status.status == "applied" for status in result.filter_status),
+        filter_status=result.filter_status,
+        from_dttm=result.from_dttm,
+        to_dttm=result.to_dttm,
+        timezone=result.timezone,
+        naive_time_bounds=result.naive_time_bounds,
         ignored_extra_form_data_keys=result.ignored_extra_form_data_keys,
     )
 
@@ -305,6 +329,7 @@ async def get_dashboard_data(
                 identifier=slc.id,
                 extra_form_data=extra or None,
                 limit=request.fetch_row_limit,
+                strict_filters=request.strict_filters,
             )
         except ValidationError as exc:
             # The messages are validators' own text; show them so the caller can
@@ -314,7 +339,7 @@ async def get_dashboard_data(
                     chart_id=slc.id,
                     chart_name=slc.slice_name or "",
                     chart_type=slc.viz_type or "unknown",
-                    filtered=bool(extra),
+                    filtered=False,
                     error="; ".join(
                         str(err["msg"]).removeprefix("Value error, ")
                         for err in exc.errors()
@@ -341,7 +366,7 @@ async def get_dashboard_data(
                     chart_id=slc.id,
                     chart_name=slc.slice_name or "",
                     chart_type=slc.viz_type or "unknown",
-                    filtered=bool(extra),
+                    filtered=False,
                     error=chart_error,
                 )
             )
@@ -355,7 +380,7 @@ async def get_dashboard_data(
                     chart_id=slc.id,
                     chart_name=slc.slice_name or "",
                     chart_type=slc.viz_type or "unknown",
-                    filtered=bool(extra),
+                    filtered=False,
                     error=result.message,
                     error_type=result.error_type,
                 )

@@ -17,6 +17,7 @@
 
 """Unit tests for the get_dashboard_data MCP tool."""
 
+from datetime import datetime
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
@@ -35,6 +36,7 @@ from superset.mcp_service.chart.schemas import (
     DataColumn,
     PerformanceMetadata,
 )
+from superset.mcp_service.common.evidence_schemas import FilterStatus
 from superset.utils import json
 from superset.utils.class_utils import _Unset
 from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
@@ -209,7 +211,13 @@ async def test_applies_filters_only_to_scoped_chart(mock_dao, mock_exec, mcp_ser
     mock_dao.return_value = _dashboard(
         6, "D", [_slice(56, "Gender"), _slice(99, "Age")]
     )
-    mock_exec.side_effect = [_chart_data(56, "Gender"), _chart_data(99, "Age")]
+    gender = _chart_data(56, "Gender")
+    # The engine's report for the scoped chart, as get_chart_data returns it.
+    gender.filter_status = [FilterStatus(col="gender", op="IN", status="applied")]
+    gender.from_dttm = datetime(2024, 1, 1)
+    gender.to_dttm = datetime(2024, 2, 1)
+    gender.timezone, gender.naive_time_bounds = "UTC", True
+    mock_exec.side_effect = [gender, _chart_data(99, "Age")]
     gender_filter = {"filters": [{"col": "gender", "op": "IN", "val": ["Female"]}]}
 
     async with Client(mcp_server) as client:
@@ -219,7 +227,17 @@ async def test_applies_filters_only_to_scoped_chart(mock_dao, mock_exec, mcp_ser
 
     by_id = {c["chart_id"]: c for c in data["charts"]}
     assert by_id[56]["filtered"] is True
+    assert by_id[56]["filter_status"] == [
+        {"col": "gender", "op": "IN", "status": "applied", "reason": None}
+    ]
+    # Each chart carries its own engine time bounds and their timezone.
+    assert by_id[56]["from_dttm"] == "2024-01-01T00:00:00"
+    assert by_id[56]["to_dttm"] == "2024-02-01T00:00:00"
+    assert by_id[56]["timezone"] == "UTC"
+    assert by_id[56]["naive_time_bounds"] is True
+    assert by_id[99]["from_dttm"] is None
     assert by_id[99]["filtered"] is False
+    assert by_id[99]["filter_status"] == []
 
     # Only the scoped chart's query received the extra_form_data.
     passed = {
@@ -230,6 +248,100 @@ async def test_applies_filters_only_to_scoped_chart(mock_dao, mock_exec, mcp_ser
     assert passed[99] is None
     # fetch_row_limit is the per-chart bound; pin that it reaches the query.
     assert {call.args[0].limit for call in mock_exec.call_args_list} == {100}
+
+
+@patch(EXEC, new_callable=AsyncMock)
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_requested_filter_the_engine_did_not_apply_is_not_filtered(
+    mock_dao, mock_exec, mcp_server
+):
+    """filtered comes from the engine report, never from the request alone."""
+    mock_dao.return_value = _dashboard(6, "D", [_slice(56, "Gender")])
+    gender = _chart_data(56, "Gender")
+    gender.filter_status = [
+        FilterStatus(
+            col="gender",
+            op="IN",
+            status="rejected",
+            reason="not_in_datasource",
+        )
+    ]
+    mock_exec.return_value = gender
+    gender_filter = {"filters": [{"col": "gender", "op": "IN", "val": ["Female"]}]}
+
+    async with Client(mcp_server) as client:
+        data = await _call(
+            client, {"identifier": 6, "applied_filters": {"56": gender_filter}}
+        )
+
+    chart = data["charts"][0]
+    assert chart["filtered"] is False
+    assert chart["filter_status"][0]["status"] == "rejected"
+
+
+@patch(EXEC, new_callable=AsyncMock)
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_strict_filters_reaches_each_chart_query(mock_dao, mock_exec, mcp_server):
+    mock_dao.return_value = _dashboard(6, "D", [_slice(56, "Gender")])
+    mock_exec.return_value = ChartError(
+        error_type="FilterNotApplied", message="strict_filters is set"
+    )
+
+    async with Client(mcp_server) as client:
+        data = await _call(
+            client,
+            {
+                "identifier": 6,
+                "strict_filters": True,
+                "applied_filters": {"56": {"time_range": "Last year"}},
+            },
+        )
+
+    assert mock_exec.call_args.args[0].strict_filters is True
+    assert data["charts"][0]["error_type"] == "FilterNotApplied"
+    assert data["charts"][0]["sample_data"] == []
+
+
+@patch(EXEC, new_callable=AsyncMock)
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_strict_filters_refuses_only_the_unconfirmed_chart(
+    mock_dao, mock_exec, mcp_server
+):
+    """strict_filters is per chart: the dashboard call succeeds, the chart
+    with an unconfirmed filter carries FilterNotApplied, the others keep rows."""
+    mock_dao.return_value = _dashboard(
+        6, "D", [_slice(56, "Gender"), _slice(99, "Total")]
+    )
+
+    async def run(request: Any, ctx: Any, **kwargs: Any) -> Any:
+        if request.identifier == 56:
+            return ChartError(
+                error_type="FilterNotApplied", message="strict_filters is set"
+            )
+        return _chart_data(99, "Total")
+
+    mock_exec.side_effect = run
+    gender_filter = {"filters": [{"col": "gender", "op": "IN", "val": ["Female"]}]}
+
+    async with Client(mcp_server) as client:
+        data = await _call(
+            client,
+            {
+                "identifier": 6,
+                "strict_filters": True,
+                "applied_filters": {"56": gender_filter},
+            },
+        )
+
+    assert "error_type" not in data or data["error_type"] is None
+    by_id = {chart["chart_id"]: chart for chart in data["charts"]}
+    assert by_id[56]["error_type"] == "FilterNotApplied"
+    assert by_id[56]["sample_data"] == []
+    assert by_id[99]["error_type"] is None
+    assert by_id[99]["sample_data"]
 
 
 @patch(
@@ -340,7 +452,8 @@ async def test_malformed_filter_is_recorded_not_fatal(mock_dao, mock_exec, mcp_s
 
     by_id = {c["chart_id"]: c for c in data["charts"]}
     assert by_id[56]["error"] is not None
-    assert by_id[56]["filtered"] is True
+    # The request asked for a filter, but no engine ran it.
+    assert by_id[56]["filtered"] is False
     # The malformed chart never reaches execute_chart_data; the other still runs.
     assert {call.args[0].identifier for call in mock_exec.call_args_list} == {99}
     assert by_id[99]["error"] is None
@@ -1463,3 +1576,30 @@ async def test_dashboard_data_carries_saved_chart_labels_end_to_end(
         data = await _call(client, {"identifier": 6})
 
     assert data["charts"][0]["column_labels"] == {"sum__net": "Net Revenue (USD)"}
+
+
+def test_probe_proven_complete_chart_at_fetch_limit_stays_complete() -> None:
+    """A chart whose probe row did not come back is complete even at the limit."""
+    from superset.mcp_service.chart.tool.get_chart_data import (
+        _RowProbe,
+        _with_query_post_processing,
+    )
+    from superset.mcp_service.dashboard.schemas import GetDashboardDataRequest
+    from superset.mcp_service.dashboard.tool.get_dashboard_data import (
+        _summarize_chart_data,
+    )
+
+    rows = [{"value": i} for i in range(10)]
+    result = _with_query_post_processing(
+        _chart_data(1, "Exactly full", rows=rows),
+        SimpleNamespace(queries=[SimpleNamespace(row_limit=10, post_processing=[])]),
+        [{"data": rows, "rowcount": 10, "sql_rowcount": 10}],
+        probes={0: _RowProbe(row_limit=10, probe_limit=11, hit=False)},
+    )
+    assert result.truncated is False
+
+    summary = _summarize_chart_data(
+        result, None, GetDashboardDataRequest(identifier=1, fetch_row_limit=10)
+    )
+    assert summary.truncated is False
+    assert summary.total_rows == 10

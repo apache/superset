@@ -21,7 +21,7 @@ Pydantic schemas for dataset-related responses
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -50,6 +50,14 @@ from superset.mcp_service.common.cache_schemas import (
     MetadataCacheControl,
     QueryCacheControl,
 )
+from superset.mcp_service.common.evidence_schemas import (
+    FilterStatus,
+    METRIC_DEFINITIONS_DESCRIPTION,
+    MetricDefinition,
+    NAIVE_TIME_BOUNDS_DESCRIPTION,
+    STRICT_FILTERS_DESCRIPTION,
+    TIMEZONE_DESCRIPTION,
+)
 from superset.mcp_service.common.metric_currency import (
     DiscoveredMetricCurrency,
     MetricCurrency,
@@ -59,8 +67,11 @@ from superset.mcp_service.common.pagination_schemas import (
     PaginatedResponse,
 )
 from superset.mcp_service.common.time_range_validation import (
+    calendar_dates_to_time_range,
+    END_DATE_DESCRIPTION,
     EXPLICIT_RANGE_EXAMPLE,
     normalize_time_grain,
+    START_DATE_DESCRIPTION,
     validate_time_range,
 )
 from superset.mcp_service.privacy import (
@@ -213,6 +224,13 @@ class SqlMetricInfo(BaseModel):
     )
 
 
+# Count and truncation fields reported alongside each member list.
+_MEMBER_COUNT_FIELDS: dict[str, tuple[str, ...]] = {
+    "columns": ("total_column_count", "columns_truncated"),
+    "metrics": ("total_metric_count", "metrics_truncated"),
+}
+
+
 class DatasetInfo(BaseModel):
     id: int | None = Field(None, description="Dataset ID")
     table_name: str | None = Field(None, description="Table name")
@@ -283,6 +301,34 @@ class DatasetInfo(BaseModel):
     is_favorite: bool | None = Field(
         None, description="Whether this dataset is favorited by the current user"
     )
+    total_column_count: int | None = Field(
+        None,
+        description=(
+            "Number of columns the dataset has; compare with len(columns) and "
+            "columns_truncated"
+        ),
+    )
+    total_metric_count: int | None = Field(
+        None,
+        description=(
+            "Number of saved metrics the dataset has; compare with len(metrics) "
+            "and metrics_truncated"
+        ),
+    )
+    columns_truncated: bool = Field(
+        False,
+        description=(
+            "True when the response size guard returned fewer columns than "
+            "total_column_count; _truncated_lists names how to page the rest"
+        ),
+    )
+    metrics_truncated: bool = Field(
+        False,
+        description=(
+            "True when the response size guard returned fewer metrics than "
+            "total_metric_count; _truncated_lists names how to page the rest"
+        ),
+    )
     model_config = ConfigDict(
         from_attributes=True,
         ser_json_timedelta="iso8601",
@@ -304,12 +350,21 @@ class DatasetInfo(BaseModel):
         # but the DAO column and API convention is 'schema'
         if "schema_name" in data:
             data["schema"] = data.pop("schema_name")
+        # Only get_dataset_info counts members; elsewhere omit the fields.
+        for count, truncated in _MEMBER_COUNT_FIELDS.values():
+            if data.get(count) is None:
+                data.pop(count, None)
+                data.pop(truncated, None)
 
         # Check if we have a context with select_columns
         if info.context and isinstance(info.context, dict):
             select_columns = info.context.get("select_columns")
             if select_columns:
                 requested_fields = set(select_columns)
+                # The counts travel with the lists they describe.
+                for member, extras in _MEMBER_COUNT_FIELDS.items():
+                    if member in requested_fields:
+                        requested_fields.update(extras)
 
                 # Filter to only requested fields
                 return {k: v for k, v in data.items() if k in requested_fields}
@@ -1620,25 +1675,8 @@ class QueryDatasetFilter(BaseModel):
         return self
 
 
-FILTER_APPLIED = "applied"
-FILTER_REJECTED = "rejected"
-FILTER_UNRESOLVED = "unresolved"
-
-
-class QueryDatasetFilterStatus(BaseModel):
-    """What the query engine reported for one requested filter.
-
-    ``applied``: the engine reported the filter in the generated query.
-    ``rejected``: the engine dropped it (for example, the column is not on the
-    datasource or there is no temporal column for a time range).
-    ``unresolved``: the engine did not confirm it, or a dataset Jinja template
-    consumed it, so the tool cannot verify how it constrained the rows.
-    """
-
-    col: str
-    op: str
-    status: Literal["applied", "rejected", "unresolved"] = Field(...)
-    reason: str | None = Field(None, description="Why not applied")
+# Kept as the public name of the shared filter status model.
+QueryDatasetFilterStatus = FilterStatus
 
 
 class QueryDatasetRequest(QueryCacheControl):
@@ -1675,10 +1713,13 @@ class QueryDatasetRequest(QueryCacheControl):
             "Time range filter. Use Superset relative shorthands like "
             "'Last 7 days', 'Last month', 'Last year', 'Last quarter', "
             "'Current week', 'previous calendar year', or an ISO-8601 range "
-            f"like {EXPLICIT_RANGE_EXAMPLE}. Requires a temporal column "
-            "on the dataset. '[year]'-style shorthands mean 'Last <unit>'."
+            f"like {EXPLICIT_RANGE_EXAMPLE}; for calendar dates use start_date "
+            "and end_date instead. Requires a temporal column on the dataset. "
+            "'[year]'-style shorthands mean 'Last <unit>'."
         ),
     )
+    start_date: date | None = Field(default=None, description=START_DATE_DESCRIPTION)
+    end_date: date | None = Field(default=None, description=END_DATE_DESCRIPTION)
     time_column: str | None = Field(
         default=None,
         description=(
@@ -1709,13 +1750,7 @@ class QueryDatasetRequest(QueryCacheControl):
         le=50000,
         description="Maximum number of rows to return (default 1000, max 50000).",
     )
-    strict_filters: bool = Field(
-        default=False,
-        description=(
-            "If true, return a FilterNotApplied error instead of rows unless "
-            "the engine applied every filter. Use for reporting."
-        ),
-    )
+    strict_filters: bool = Field(default=False, description=STRICT_FILTERS_DESCRIPTION)
 
     @field_validator("time_range")
     @classmethod
@@ -1727,6 +1762,14 @@ class QueryDatasetRequest(QueryCacheControl):
     def _normalize_time_grain(cls, value: str | None) -> str | None:
         """Normalize grain names while leaving durations for dataset validation."""
         return normalize_time_grain(value)
+
+    @model_validator(mode="after")
+    def _apply_calendar_dates(self) -> "QueryDatasetRequest":
+        """Turn inclusive start_date/end_date into a half-open time_range."""
+        self.time_range = calendar_dates_to_time_range(
+            self.time_range, self.start_date, self.end_date
+        )
+        return self
 
     @model_validator(mode="after")
     def validate_metrics_or_columns(self) -> "QueryDatasetRequest":
@@ -1782,6 +1825,13 @@ class QueryDatasetResponse(BaseModel):
             "On cache hits, these are current-request bounds; cached rows can reflect "
             "an earlier relative range. Check cache_status.cache_hit."
         ),
+    )
+    metric_definitions: list[MetricDefinition] = Field(
+        default_factory=list, description=METRIC_DEFINITIONS_DESCRIPTION
+    )
+    timezone: str | None = Field(None, description=TIMEZONE_DESCRIPTION)
+    naive_time_bounds: bool | None = Field(
+        None, description=NAIVE_TIME_BOUNDS_DESCRIPTION
     )
     summary: str = Field("", description="Human-readable summary of the results")
     performance: PerformanceMetadata | None = Field(
@@ -1853,7 +1903,10 @@ def serialize_dataset_object(dataset: Any) -> DatasetInfo | None:
     if not dataset:
         return None
 
-    from superset.mcp_service.utils.url_utils import get_superset_base_url
+    from superset.mcp_service.utils.url_utils import (
+        get_superset_base_url,
+        resolvable_url,
+    )
 
     params = getattr(dataset, "params", None)
     if isinstance(params, str):
@@ -1921,11 +1974,13 @@ def serialize_dataset_object(dataset: Any) -> DatasetInfo | None:
         else None,
         deleted_at=getattr(dataset, "deleted_at", None),
         schema_perm=getattr(dataset, "schema_perm", None),
-        url=(
+        # A trashed dataset has no Explore page.
+        url=resolvable_url(
+            dataset,
             f"{get_superset_base_url()}/explore/"
             f"?datasource_type=table&datasource_id={getattr(dataset, 'id', None)}"
             if getattr(dataset, "id", None)
-            else None
+            else None,
         ),
         sql=getattr(dataset, "sql", None),
         main_dttm_col=getattr(dataset, "main_dttm_col", None),

@@ -39,6 +39,7 @@ Covers:
 
 import itertools
 from collections.abc import Callable, Iterator
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, patch
 
@@ -244,6 +245,7 @@ async def test_apply_select_values_by_name(
             "range": None,
             "time_grain": None,
             "time_column": None,
+            "chart_scope": [],
         }
     ]
 
@@ -1126,6 +1128,7 @@ async def test_apply_timecolumn(mcp_server: object) -> None:
             "range": None,
             "time_grain": None,
             "time_column": ["ship_date"],
+            "chart_scope": [],
         }
     ]
     entry = captured["state"]["dataMask"]["NATIVE_FILTER-time-column"]
@@ -5001,3 +5004,64 @@ async def test_shared_search_term_preserves_bounded_denial(
             assert "has no values 'Oceanic', 'Oceanski'" in data["error"]
             assert data["applied_filters"] == []
     dataset.values_for_column.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# Per-chart scope
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_applied_filter_reports_scope_per_chart(mcp_server: object) -> None:
+    """A chart excluded from, or outside, the filter's scope is named as such."""
+    captured: dict[str, Any] = {}
+    config = {
+        **SELECT_FILTER,
+        "scope": {"rootPath": ["TAB-sales"], "excluded": [12]},
+        # A stale denormalized cache that must not decide scope.
+        "chartsInScope": [11, 12, 13],
+    }
+    dashboard = _mock_dashboard([config])
+    dashboard.position_json = json.dumps(
+        {
+            "CHART-11": {
+                "type": "CHART",
+                "meta": {"chartId": 11},
+                "parents": ["ROOT_ID", "TAB-sales"],
+            },
+            "CHART-12": {
+                "type": "CHART",
+                "meta": {"chartId": 12},
+                "parents": ["ROOT_ID", "TAB-sales"],
+            },
+            "CHART-13": {
+                "type": "CHART",
+                "meta": {"chartId": 13},
+                "parents": ["ROOT_ID", "TAB-costs"],
+            },
+        }
+    )
+    dashboard.slices = [
+        SimpleNamespace(id=13, slice_name="Costs"),
+        SimpleNamespace(id=11, slice_name="Sales"),
+        SimpleNamespace(id=12, slice_name="Excluded sales"),
+    ]
+
+    with (
+        patch(DAO_GET, return_value=dashboard),
+        patch(CREATE_PERMALINK, side_effect=_mock_permalink_command(captured)),
+    ):
+        data = await _call(
+            mcp_server,
+            {
+                "dashboard_id": 1,
+                "filters": [{"filter_name_or_id": "Region", "values": ["EMEA"]}],
+            },
+        )
+
+    assert data["error"] is None
+    assert data["applied_filters"][0]["chart_scope"] == [
+        {"chart_id": 11, "chart_name": "Sales", "status": "in_scope"},
+        {"chart_id": 12, "chart_name": "Excluded sales", "status": "excluded"},
+        {"chart_id": 13, "chart_name": "Costs", "status": "out_of_scope"},
+    ]

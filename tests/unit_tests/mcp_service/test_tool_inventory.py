@@ -100,14 +100,18 @@ TOOL_BUDGETS = {
     "get_chart_data": 3_200,
     "get_chart_info": 3_600,
     "get_chart_performance": 2_100,
-    "get_chart_preview": 3_400,
+    # Includes strict_filters: 3,507 bytes, rounded up plus the standard
+    # 100-byte headroom.
+    "get_chart_preview": 3_700,
     "get_chart_sql": 2_100,
     "get_chart_type_schema": 900,
     "get_compatible_dimensions": 1_500,
     # Includes dimension_grains: 1,591 bytes, rounded up plus the standard
     # 100-byte headroom.
     "get_compatible_metrics": 1_700,
-    "get_dashboard_data": 2_400,
+    # Includes strict_filters: 2,537 bytes, rounded up plus the standard
+    # 100-byte headroom.
+    "get_dashboard_data": 2_700,
     "get_dashboard_datasets": 1_100,
     # Includes bounded dropdown discovery/proposal schemas: 4,926 bytes,
     # with an explicit 5,000-byte budget for the full snapshot guidance.
@@ -126,9 +130,10 @@ TOOL_BUDGETS = {
     "get_saved_query_info": 1_200,
     "get_schema": 1_100,
     # Includes semantic_selection_version, explicit-reselection guidance,
-    # dimension_grains, filter grain and the inclusive start_date/end_date
-    # pair: 4,535 bytes, rounded up plus the standard 100-byte headroom.
-    "get_table": 4_700,
+    # dimension_grains, filter grain, the inclusive start_date/end_date
+    # pair and strict_filters: 4,719 bytes, rounded up plus the standard
+    # 100-byte headroom.
+    "get_table": 4_900,
     "get_tag_info": 1_000,
     "get_task_info": 1_100,
     "get_theme_info": 1_000,
@@ -170,7 +175,9 @@ TOOL_BUDGETS = {
     # 100-byte headroom.
     "manage_native_filters": 12_500,
     "open_sql_lab_with_context": 1_800,
-    "query_dataset": 4_100,
+    # Includes strict_filters and the inclusive start_date/end_date pair:
+    # 4,367 bytes, rounded up plus the standard 100-byte headroom.
+    "query_dataset": 4_500,
     "remove_chart_from_dashboard": 1_300,
     "restore_chart": 1_100,
     "restore_chart_version": 1_300,

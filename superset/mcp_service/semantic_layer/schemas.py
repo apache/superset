@@ -28,6 +28,14 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from superset.mcp_service.chart.schemas import DataColumn, PerformanceMetadata
 from superset.mcp_service.common.cache_schemas import CacheStatus
 from superset.mcp_service.common.error_schemas import MCPBaseError
+from superset.mcp_service.common.evidence_schemas import (
+    FilterStatus,
+    METRIC_DEFINITIONS_DESCRIPTION,
+    MetricDefinition,
+    NAIVE_TIME_BOUNDS_DESCRIPTION,
+    STRICT_FILTERS_DESCRIPTION,
+    TIMEZONE_DESCRIPTION,
+)
 from superset.mcp_service.common.metric_currency import DiscoveredMetricCurrency
 from superset.mcp_service.common.time_range_validation import (
     calendar_dates_to_time_range,
@@ -395,6 +403,7 @@ class GetTableRequest(BaseModel):
         default=False,
         description="Force a cache refresh even when cached results exist.",
     )
+    strict_filters: bool = Field(default=False, description=STRICT_FILTERS_DESCRIPTION)
 
     @field_validator("time_range")
     @classmethod
@@ -415,7 +424,31 @@ class GetTableResponse(BaseModel):
     columns: list[DataColumn]
     data: JsonSafeRows
     row_count: RowCount
-    total_rows: OptionalRowCount = None
+    total_rows: OptionalRowCount = Field(
+        None, description="Matching rows if known: row_count unless truncated"
+    )
+    row_limit: int | None = Field(None, description="Row limit the query ran with")
+    truncated: bool | None = Field(
+        None,
+        description=(
+            "True: not every matching row is returned. False: all rows "
+            "returned. Null: unknown (server or response-validation row cap)."
+        ),
+    )
+    applied_filters: list[GetTableFilter] = Field(
+        default_factory=list,
+        description=(
+            "Requested filters, with time_range last as a TEMPORAL_RANGE filter "
+            "on the time column; see filter_status"
+        ),
+    )
+    filter_status: list[FilterStatus] = Field(
+        default_factory=list,
+        description=(
+            "Engine status of each requested filter, in order, with time_range "
+            "last as a TEMPORAL_RANGE filter on the time column"
+        ),
+    )
     from_dttm: datetime | None = Field(
         None,
         description=(
@@ -436,6 +469,13 @@ class GetTableResponse(BaseModel):
             "On cache hits, these are current-request bounds; cached rows can reflect "
             "an earlier relative range. Check cache_status.cache_hit."
         ),
+    )
+    metric_definitions: list[MetricDefinition] = Field(
+        default_factory=list, description=METRIC_DEFINITIONS_DESCRIPTION
+    )
+    timezone: str | None = Field(None, description=TIMEZONE_DESCRIPTION)
+    naive_time_bounds: bool | None = Field(
+        None, description=NAIVE_TIME_BOUNDS_DESCRIPTION
     )
     summary: str
     source: Literal["builtin", "external"]
