@@ -200,6 +200,9 @@ def inject_canvas_export_implementations() -> None:
         user = UserDAO.find_by_id(user_id)
         if user is None:
             raise ValueError(f"User {user_id} does not exist")
+        # A deactivated account can't log in, so it doesn't act in tasks either.
+        if not user.active:
+            raise ValueError(f"User {user_id} is inactive")
         with override_user(user, force=True):
             yield
 

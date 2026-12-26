@@ -74,7 +74,7 @@ The host raises its own exception classes, which extensions cannot import. Catch
 | `iter_canvas_widget_results` | A forbidden exception (HTTP 403 semantics) when the user lacks the data export permission, raised by the call itself, before any result is requested. Nothing for a failing widget, including one with an invalid filter value, which yields a result skipped with `SkipReason.GENERAL` instead. A missing or unreadable canvas yields no results; a Celery soft time limit propagates. |
 | `describe_canvas_export` | A not-found exception (HTTP 404 semantics) for a missing or unreadable canvas. |
 | `can_export_canvas` | Never raises; returns `False` when the canvas is missing or unreadable. |
-| `as_user` | A `ValueError` on entry when no user has the given ID. |
+| `as_user` | A `ValueError` on entry when no user has the given ID or the user is inactive. |
 
 ## Permissions
 

@@ -155,6 +155,7 @@ def as_user(user_id: int) -> AbstractContextManager[None]:
     :param user_id: The ID of the user to act as: the requester's ID, recorded
         server-side when the request is made. Never pass a client-supplied value.
     :returns: A context manager that restores the previous user on exit.
-    :raises ValueError: On entry, if no user has the given ID.
+    :raises ValueError: On entry, if no user has the given ID or the user is
+        inactive.
     """
     raise NotImplementedError("Function will be replaced during initialization")

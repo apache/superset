@@ -91,3 +91,14 @@ def test_as_user_unknown_user_raises(app_context: None, mocker: MockerFixture) -
     with pytest.raises(ValueError, match="does not exist"):
         with canvas_api.as_user(404):
             pass
+
+
+def test_as_user_inactive_user_raises(app_context: None, mocker: MockerFixture) -> None:
+    user = mocker.MagicMock(active=False)
+    mocker.patch("superset.daos.user.UserDAO.find_by_id", return_value=user)
+    inject_canvas_export_implementations()
+
+    with pytest.raises(ValueError, match="is inactive"):
+        with canvas_api.as_user(3):
+            pass
+    assert getattr(g, "user", None) is not user
