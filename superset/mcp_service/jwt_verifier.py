@@ -37,6 +37,7 @@ from typing import Any, cast
 
 import fastmcp
 import httpx
+import httpx2
 from authlib.jose import JsonWebToken
 from authlib.jose.errors import JoseError
 from fastmcp.server.auth.auth import AccessToken
@@ -558,8 +559,8 @@ class DetailedJWTVerifier(MCPJWTVerifier):
             # is expected to normalize transport failures (timeouts, connection
             # errors, non-200 responses, SSRF blocks) into ValueError. We do not
             # rely on that normalization alone: any retrieval failure — including
-            # a raw httpx error, an asyncio timeout, or an OS-level connection
-            # error that escapes the upstream conversion — must fail CLOSED and
+            # a raw httpx or httpx2 error, an asyncio timeout, or an OS-level
+            # connection error that escapes conversion — must fail CLOSED and
             # reject the token, never fall through to "skip verification" or a
             # 500. Catching these here guarantees a fetch failure can never be
             # treated as a successful (or skipped) signature check.
@@ -567,6 +568,7 @@ class DetailedJWTVerifier(MCPJWTVerifier):
                 verification_key = await self._get_verification_key(token)
             except (
                 httpx.HTTPError,
+                httpx2.HTTPError,
                 asyncio.TimeoutError,
                 ConnectionError,
                 OSError,

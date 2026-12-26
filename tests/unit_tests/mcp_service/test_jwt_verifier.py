@@ -24,6 +24,7 @@ import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
+import httpx2
 import pytest
 from authlib.jose.errors import BadSignatureError, DecodeError, ExpiredTokenError
 
@@ -533,6 +534,7 @@ async def test_verification_key_failure(hs256_verifier):
         httpx.ConnectError("connection refused"),
         httpx.ConnectTimeout("connect timed out"),
         httpx.ReadTimeout("read timed out"),
+        httpx2.ReadError("connection closed while reading JWKS"),
         httpx.HTTPStatusError(
             "500 Server Error",
             request=httpx.Request("GET", "https://idp.example/jwks"),
@@ -546,6 +548,7 @@ async def test_verification_key_failure(hs256_verifier):
         "connect_error",
         "connect_timeout",
         "read_timeout",
+        "httpx2_read_error",
         "http_500",
         "asyncio_timeout",
         "connection_error",
