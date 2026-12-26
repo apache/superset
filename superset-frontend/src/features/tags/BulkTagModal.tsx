@@ -18,7 +18,7 @@
  */
 import { useState, useEffect, FC } from 'react';
 import { ModalTitleWithIcon } from 'src/components/ModalTitleWithIcon';
-import { t } from '@apache-superset/core/translation';
+import { t, tn } from '@apache-superset/core/translation';
 import { SupersetClient } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
 import {
@@ -45,6 +45,20 @@ interface BulkTagModalProps {
   selected: any[];
   resourceName: string;
 }
+
+/** A count with the type of the selected objects, such as "2 saved queries". */
+const objectCount = (resourceName: string, count: number) => {
+  switch (resourceName) {
+    case 'chart':
+      return tn('%s chart', '%s charts', count, count);
+    case 'dashboard':
+      return tn('%s dashboard', '%s dashboards', count, count);
+    case 'query':
+      return tn('%s saved query', '%s saved queries', count, count);
+    default:
+      return tn('%s item', '%s items', count, count);
+  }
+};
 
 const BulkTagModal: FC<BulkTagModalProps> = ({
   show,
@@ -75,15 +89,19 @@ const BulkTagModal: FC<BulkTagModalProps> = ({
         const skipped = json.result.objects_skipped;
         const tagged = json.result.objects_tagged;
         if (skipped.length > 0) {
-          addSuccessToast(
+          addDangerToast(
             t(
-              '%s items could not be tagged because you don’t have edit permissions to all selected objects.',
-              skipped.length,
-              resourceName,
+              '%s could not be tagged because you don’t have edit permissions to all selected objects.',
+              objectCount(resourceName, skipped.length),
             ),
           );
         }
-        addSuccessToast(t('Tagged %s %ss', tagged.length, resourceName));
+        if (tagged.length > 0) {
+          addSuccessToast(
+            // i18n: %s is a count with a type, such as "2 charts"
+            t('Tagged %s', objectCount(resourceName, tagged.length)),
+          );
+        }
       })
       .catch(() => {
         addDangerToast(t('Failed to tag items'));
@@ -123,7 +141,10 @@ const BulkTagModal: FC<BulkTagModalProps> = ({
     >
       <BulkTagModalContainer>
         <div className="bulk-tag-text">
-          {t('You are adding tags to %s %ss', selected.length, resourceName)}
+          {t(
+            'You are adding tags to %s',
+            objectCount(resourceName, selected.length),
+          )}
         </div>
         <FormLabel>{t('Tags')}</FormLabel>
         <AsyncSelect
