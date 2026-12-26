@@ -4952,6 +4952,58 @@ def test_ensure_totals_available_runs_the_totals_query_cancellably() -> None:
     query_context.get_query_result.assert_called_once_with(totals_query)
 
 
+@pytest.mark.parametrize("error_message", ["Query timeout", None])
+def test_ensure_totals_available_raises_when_all_records_totals_query_fails(
+    error_message: str | None,
+) -> None:
+    """A failed all-records totals query must raise instead of caching page totals."""
+    from datetime import timedelta
+
+    from superset.common.db_query_status import QueryStatus
+    from superset.common.query_object import QueryObject
+    from superset.models.helpers import QueryResult
+
+    mock_datasource = MagicMock()
+    mock_datasource.database = MagicMock()
+    page_options: dict[str, Any] = {"columns": ["metric"]}
+    page_pp: list[dict[str, Any] | None] = [
+        {"operation": "contribution", "options": page_options}
+    ]
+    page_query = QueryObject(
+        datasource=mock_datasource,
+        columns=["state"],
+        metrics=["metric"],
+        post_processing=page_pp,
+    )
+    totals_query = QueryObject(datasource=mock_datasource, metrics=["metric"])
+    query_context = MagicMock()
+    query_context.client_id = "client-1"
+    query_context.honor_stop_intent = False
+    query_context.queries = [page_query, totals_query]
+    query_context.get_query_result.return_value = QueryResult(
+        df=pd.DataFrame(),
+        query="SELECT SUM(metric) FROM t",
+        duration=timedelta(seconds=0),
+        status=QueryStatus.FAILED,
+        error_message=error_message,
+    )
+    processor = QueryContextProcessor(query_context)
+    processor._qc_datasource = mock_datasource
+
+    with (
+        patch.object(processor, "get_cache_timeout", return_value=300),
+        patch.object(processor, "query_cache_key", return_value="key"),
+        patch.object(processor, "_resolve_forced_query", return_value=False),
+        pytest.raises(
+            QueryObjectValidationError,
+            match=f"Could not compute contribution totals: {error_message}",
+        ),
+    ):
+        processor.ensure_totals_available(queries_needing_totals=[0], totals_idx=1)
+
+    assert "contribution_totals" not in page_options
+
+
 def test_main_query_runs_inside_the_cancel_scope() -> None:
     """The main query is wrapped so Stop cancels the warehouse query itself."""
     from superset.common.query_object import QueryObject
