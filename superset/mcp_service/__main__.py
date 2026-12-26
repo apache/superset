@@ -60,13 +60,18 @@ if os.environ.get("FASTMCP_TRANSPORT", "stdio") == "stdio":
 
 from superset.mcp_service.app import init_fastmcp_server, mcp
 from superset.mcp_service.caching import create_response_caching_middleware
-from superset.mcp_service.mcp_config import MCP_STRUCTURED_OUTPUT_ENABLED
+from superset.mcp_service.mcp_config import (
+    MCP_RESULT_CONTRACT_ENABLED,
+    MCP_STRUCTURED_OUTPUT_ENABLED,
+)
 from superset.mcp_service.middleware import create_response_size_guard_middleware
 from superset.mcp_service.server import build_middleware_list
 
 
 def _add_default_middlewares(
-    *, structured_output_enabled: bool = MCP_STRUCTURED_OUTPUT_ENABLED
+    *,
+    structured_output_enabled: bool = MCP_STRUCTURED_OUTPUT_ENABLED,
+    result_contract_enabled: bool = MCP_RESULT_CONTRACT_ENABLED,
 ) -> None:
     """Add the standard middleware stack to the MCP instance.
 
@@ -81,9 +86,14 @@ def _add_default_middlewares(
     outermost-first order.
     """
     for middleware in build_middleware_list(
-        structured_output_enabled=structured_output_enabled
+        structured_output_enabled=structured_output_enabled,
+        result_contract_enabled=result_contract_enabled,
     ):
         mcp.add_middleware(middleware)
+    if result_contract_enabled:
+        from superset.mcp_service.result_contract import advertise_result_contract
+
+        advertise_result_contract(mcp)
 
     # Response size guard is innermost (added last), then response caching.
     if size_guard := create_response_size_guard_middleware():
@@ -152,7 +162,10 @@ def main() -> None:
             _add_default_middlewares(
                 structured_output_enabled=flask_app.config.get(
                     "MCP_STRUCTURED_OUTPUT_ENABLED", MCP_STRUCTURED_OUTPUT_ENABLED
-                )
+                ),
+                result_contract_enabled=flask_app.config.get(
+                    "MCP_RESULT_CONTRACT_ENABLED", MCP_RESULT_CONTRACT_ENABLED
+                ),
             )
 
         # Log captured output to stderr for debugging (optional)
@@ -189,7 +202,10 @@ def main() -> None:
         _add_default_middlewares(
             structured_output_enabled=flask_app.config.get(
                 "MCP_STRUCTURED_OUTPUT_ENABLED", MCP_STRUCTURED_OUTPUT_ENABLED
-            )
+            ),
+            result_contract_enabled=flask_app.config.get(
+                "MCP_RESULT_CONTRACT_ENABLED", MCP_RESULT_CONTRACT_ENABLED
+            ),
         )
 
         # Run with specified transport

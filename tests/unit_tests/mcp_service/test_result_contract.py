@@ -1,0 +1,527 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""The opt-in result contract: classification table, wiring and client rules."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import mcp.types as mt
+import pytest
+from fastmcp import Client, FastMCP
+from fastmcp.exceptions import ToolError
+from fastmcp.tools import ToolResult
+from pydantic import BaseModel, ConfigDict
+
+from superset.mcp_service.middleware import (
+    GlobalErrorHandlerMiddleware,
+    LoggingMiddleware,
+    ResponseSizeGuardMiddleware,
+    ToolResultCompatibilityMiddleware,
+)
+from superset.mcp_service.result_contract import (
+    advertise_result_contract,
+    build_result_status,
+    client_action,
+    CLIENT_RULES,
+    error_code_for,
+    RESULT_CONTRACT_CAPABILITY,
+    RESULT_CONTRACT_INSTRUCTIONS,
+    RESULT_STATUS_META_KEY,
+    ResultContractExceptionMiddleware,
+    ResultContractMiddleware,
+    schema_forbids_extra_properties,
+)
+from superset.mcp_service.server import build_middleware_list
+from superset.utils import json
+
+ROWS = [{"region": "east", "count": 3}, {"region": "west", "count": 4}]
+FILTERED = {"request": {"filters": [{"col": "region", "op": "==", "val": "east"}]}}
+
+
+def _tool_result(payload: Any) -> ToolResult:
+    return ToolResult(content=[mt.TextContent(type="text", text=json.dumps(payload))])
+
+
+def _status(
+    payload: dict[str, Any],
+    tool: str = "query_dataset",
+    arguments: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return build_result_status(
+        tool, arguments or {}, _tool_result(payload), json.loads(json.dumps(payload))
+    )
+
+
+# --- Classification table ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("error_type", "code"),
+    [
+        ("QueryError", "query_failed"),
+        ("DatabaseError", "query_failed"),
+        ("ValidationError", "invalid_request"),
+        ("ValueError", "invalid_request"),
+        ("EmptyQuery", "invalid_request"),
+        ("NotFound", "not_found"),
+        ("TableNotFoundError", "not_found"),
+        ("DataModelMetadataRestricted", "permission_denied"),
+        ("PermissionDenied", "permission_denied"),
+        ("OAuth2Redirect", "auth_required"),
+        ("OAuth2Error", "auth_required"),
+        ("InvalidQueryResult", "invalid_result"),
+        ("InvalidGaugeResult", "invalid_result"),
+        ("llm_rate_limit", "rate_limited"),
+        ("time_budget", "timeout"),
+        ("FilterNotApplied", "filter_not_applied"),
+        ("InternalError", "internal_error"),
+        ("DatasetExistsError", "invalid_request"),
+        ("MetadataError", "tool_error"),
+        ("InvalidDataError", "invalid_request"),
+        (None, "tool_error"),
+    ],
+)
+def test_error_codes_are_stable(error_type: Any, code: str) -> None:
+    assert error_code_for(error_type) == code
+
+
+@pytest.mark.parametrize(
+    ("label", "tool", "arguments", "payload", "expected"),
+    [
+        (
+            "rows-without-proof",
+            "query_dataset",
+            {},
+            {"data": ROWS, "row_count": 2},
+            {
+                "status": "success",
+                "error_code": None,
+                "completeness": {
+                    "status": "unknown",
+                    "row_count": 2,
+                    "row_limit": None,
+                    "reasons": [],
+                },
+                "filters": {"status": "none_requested"},
+            },
+        ),
+        (
+            "verified-complete",
+            "query_dataset",
+            FILTERED,
+            {
+                "data": ROWS,
+                "row_count": 2,
+                "truncated": False,
+                "filter_status": [{"col": "region", "op": "==", "status": "applied"}],
+            },
+            {
+                "status": "success",
+                "error_code": None,
+                "completeness": {
+                    "status": "complete",
+                    "row_count": 2,
+                    "row_limit": None,
+                    "reasons": [],
+                },
+                "filters": {
+                    "status": "verified",
+                    "applied": ["region"],
+                    "rejected": [],
+                    "unresolved": [],
+                },
+            },
+        ),
+        (
+            "no-rows",
+            "query_dataset",
+            {},
+            {"data": [], "row_count": 0},
+            {"status": "empty", "error_code": None},
+        ),
+        (
+            "no-data-error",
+            "get_chart_data",
+            {},
+            {"error": "No data", "error_type": "NoData"},
+            {"status": "empty", "error_code": None},
+        ),
+        (
+            "row-cut",
+            "query_dataset",
+            {"request": {"row_limit": 2}},
+            {"data": ROWS, "row_count": 2, "truncated": True},
+            {"status": "partial", "error_code": None},
+        ),
+        (
+            "rejected-filter",
+            "query_dataset",
+            FILTERED,
+            {
+                "data": ROWS,
+                "row_count": 2,
+                "truncated": False,
+                "filter_status": [{"col": "region", "op": "==", "status": "rejected"}],
+            },
+            {"status": "partial", "error_code": None},
+        ),
+        (
+            "echoed-filter-is-unverified",
+            "query_dataset",
+            FILTERED,
+            {"data": ROWS, "row_count": 2, "applied_filters": ["region"]},
+            {"status": "success", "error_code": None},
+        ),
+        (
+            "size-guard-cut",
+            "get_dataset_info",
+            {},
+            {"id": 7, "_response_truncated": True},
+            {
+                "status": "partial",
+                "error_code": None,
+                "completeness": {
+                    "status": "truncated",
+                    "reasons": ["response_size_limit"],
+                },
+            },
+        ),
+        (
+            "returned-query-error",
+            "query_dataset",
+            {},
+            {"error": "boom", "error_type": "QueryError"},
+            {"status": "failure", "error_code": "query_failed"},
+        ),
+        (
+            "mutation-error",
+            "update_chart",
+            {},
+            {"success": False, "error": {"error_type": "PermissionDenied"}},
+            {"status": "failure", "error_code": "permission_denied"},
+        ),
+        (
+            "metadata-success",
+            "get_dataset_info",
+            {},
+            {"id": 7, "table_name": "orders"},
+            {"status": "success", "error_code": None},
+        ),
+        (
+            "dashboard-partial",
+            "get_dashboard_data",
+            {},
+            {
+                "dashboard_id": 1,
+                "row_count": 2,
+                "charts": [
+                    {"chart_id": 1, "error": "No data", "error_type": "NoData"},
+                    {"chart_id": 2, "error": "failed", "error_type": "DataError"},
+                ],
+            },
+            {"status": "partial", "error_code": None},
+        ),
+        (
+            "dashboard-all-failed",
+            "get_dashboard_data",
+            {},
+            {
+                "dashboard_id": 1,
+                "charts": [
+                    {"chart_id": 2, "error": "failed", "error_type": "DataError"},
+                ],
+            },
+            {"status": "failure", "error_code": "query_failed"},
+        ),
+    ],
+    ids=lambda value: value if isinstance(value, str) else "",
+)
+def test_classification_table(
+    label: str,
+    tool: str,
+    arguments: dict[str, Any],
+    payload: dict[str, Any],
+    expected: dict[str, Any],
+) -> None:
+    envelope = _status(payload, tool, arguments)
+    assert envelope["contract_version"] == "1"
+    for key, value in expected.items():
+        assert envelope[key] == value, (label, key, envelope)
+
+
+# --- Middleware wiring ---------------------------------------------------------
+
+
+class _Closed(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: int
+
+
+def _server(*, search: bool = False, max_bytes: int = 50_000) -> FastMCP:
+    """Tools behind the stack ``build_middleware_list`` builds when enabled."""
+    server = FastMCP("result-contract")
+
+    @server.tool(output_schema=None)
+    def query_dataset() -> dict[str, Any]:
+        return {"data": ROWS, "row_count": 2}
+
+    @server.tool(output_schema=None)
+    def get_chart_data() -> dict[str, Any]:
+        return {"error": "Query failed", "error_type": "QueryError"}
+
+    @server.tool(output_schema=None)
+    def generate_chart() -> dict[str, Any]:
+        raise ToolError("chart could not be saved")
+
+    @server.tool(output_schema=None)
+    def get_dataset_info() -> dict[str, Any]:
+        return {
+            "id": 7,
+            "columns": [{"column_name": f"c{i}", "x": "y" * 200} for i in range(400)],
+        }
+
+    @server.tool
+    def get_catalog() -> _Closed:
+        return _Closed(id=1)
+
+    @server.tool
+    def get_instance_info() -> str:
+        return "plain text"
+
+    middleware = build_middleware_list(result_contract_enabled=True)
+    # The size guard is appended innermost, as run_server does.
+    middleware.append(ResponseSizeGuardMiddleware(max_bytes=max_bytes))
+    for item in middleware:
+        server.add_middleware(item)
+    if search:
+        from superset.mcp_service.server import _apply_tool_search_transform
+
+        _apply_tool_search_transform(server, {"strategy": "regex"})
+    return server
+
+
+async def _call(
+    server: FastMCP, tool: str, search: bool = False
+) -> tuple[Any, dict[str, Any] | None]:
+    async with Client(server) as client:
+        result = await client.call_tool(
+            "call_tool" if search else tool,
+            {"name": tool, "arguments": {}} if search else {},
+            raise_on_error=False,
+        )
+    try:
+        payload = json.loads(result.content[0].text)
+    except ValueError:
+        payload = None
+    return result, payload
+
+
+def test_disabled_by_default() -> None:
+    from superset.mcp_service.mcp_config import MCP_RESULT_CONTRACT_ENABLED
+
+    assert MCP_RESULT_CONTRACT_ENABLED is False
+    assert not any(
+        isinstance(item, (ResultContractMiddleware, ResultContractExceptionMiddleware))
+        for item in build_middleware_list()
+    )
+
+
+def test_enabled_contract_wraps_the_stack() -> None:
+    middleware = build_middleware_list(result_contract_enabled=True)
+    assert isinstance(middleware[0], ResultContractMiddleware)
+    assert isinstance(middleware[1], ToolResultCompatibilityMiddleware)
+    assert isinstance(middleware[-1], ResultContractExceptionMiddleware)
+    assert any(isinstance(item, LoggingMiddleware) for item in middleware)
+    assert any(isinstance(item, GlobalErrorHandlerMiddleware) for item in middleware)
+
+
+@pytest.mark.parametrize("search", [False, True], ids=["direct", "call-tool"])
+async def test_success_carries_one_envelope(search: bool) -> None:
+    result, payload = await _call(_server(search=search), "query_dataset", search)
+    assert result.is_error is False
+    assert payload is not None
+    assert payload["result_status"]["status"] == "success"
+    assert result.meta[RESULT_STATUS_META_KEY] == payload["result_status"]
+    # Added once even though a proxy call runs the chain twice.
+    assert result.content[0].text.count('"result_status"') == 1
+
+
+@pytest.mark.parametrize("search", [False, True], ids=["direct", "call-tool"])
+async def test_returned_error_is_an_mcp_tool_error(search: bool) -> None:
+    result, payload = await _call(_server(search=search), "get_chart_data", search)
+    assert result.is_error is True
+    assert payload is not None
+    assert payload["result_status"]["status"] == "failure"
+    assert payload["result_status"]["error_code"] == "query_failed"
+
+
+@pytest.mark.parametrize("search", [False, True], ids=["direct", "call-tool"])
+async def test_raised_error_keeps_text_and_reports_status_in_meta(
+    search: bool,
+) -> None:
+    result, payload = await _call(_server(search=search), "generate_chart", search)
+    assert result.is_error is True
+    assert payload is None
+    assert "chart could not be saved" in result.content[0].text
+    assert result.meta[RESULT_STATUS_META_KEY]["status"] == "failure"
+
+
+async def test_size_guard_cut_is_partial() -> None:
+    result, payload = await _call(_server(max_bytes=5_000), "get_dataset_info")
+    status = result.meta[RESULT_STATUS_META_KEY]
+    if payload is not None and payload.get("_response_truncated"):
+        assert status["status"] == "partial"
+        assert status["completeness"]["reasons"] == ["response_size_limit"]
+    else:
+        # The guard refused instead of trimming: a failure with its own code.
+        assert status == {
+            "contract_version": "1",
+            "status": "failure",
+            "error_code": "response_size_limit",
+        }
+
+
+async def test_closed_output_schema_keeps_envelope_out_of_structured_content() -> None:
+    result, payload = await _call(_server(), "get_catalog")
+    assert result.meta[RESULT_STATUS_META_KEY]["status"] == "success"
+    assert "result_status" not in (result.structured_content or {})
+    assert schema_forbids_extra_properties(_Closed.model_json_schema())
+
+
+async def test_plain_text_result_is_unchanged() -> None:
+    result, payload = await _call(_server(), "get_instance_info")
+    assert payload is None
+    assert result.content[0].text == "plain text"
+    assert result.meta[RESULT_STATUS_META_KEY]["status"] == "success"
+
+
+# --- Client discovery and rules ------------------------------------------------
+
+
+async def test_client_detects_the_contract_at_initialize() -> None:
+    server = _server()
+    advertise_result_contract(server)
+    advertise_result_contract(server)
+    async with Client(server) as client:
+        initialize = client.initialize_result
+    capability = (initialize.capabilities.experimental or {})[
+        RESULT_CONTRACT_CAPABILITY
+    ]
+    assert capability["contract_version"] == "1"
+    assert capability["result_key"] == "result_status"
+    assert capability["meta_key"] == RESULT_STATUS_META_KEY
+    assert capability["statuses"] == ["success", "empty", "partial", "failure"]
+    assert "query_failed" in capability["error_codes"]
+    assert capability["client_rules"] == CLIENT_RULES
+    assert (initialize.instructions or "").count(RESULT_CONTRACT_INSTRUCTIONS) == 1
+
+
+def _env(status: str, **fields: Any) -> dict[str, Any]:
+    return {"contract_version": "1", "status": status, "error_code": None, **fields}
+
+
+UNKNOWN = {"status": "unknown", "row_count": 2, "row_limit": 10, "reasons": []}
+COMPLETE = {"status": "complete", "row_count": 2, "row_limit": 10, "reasons": []}
+CUT = {**UNKNOWN, "status": "truncated", "reasons": ["row_limit"]}
+NO_FILTERS = {"status": "none_requested"}
+UNVERIFIED = {"status": "unverified", "applied": [], "rejected": [], "unresolved": []}
+
+
+@pytest.mark.parametrize(
+    ("envelope", "strict", "action", "reasons"),
+    [
+        (_env("success", completeness=COMPLETE), False, "continue", []),
+        ({**_env("failure"), "error_code": "query_failed"}, False, "block",
+         ["query_failed"]),
+        (_env("failure"), True, "block", ["tool_error"]),
+        (_env("partial", completeness=CUT), False, "warn", ["row_limit"]),
+        (_env("partial", completeness=CUT), True, "warn", ["row_limit"]),
+        (_env("partial", filters={**UNVERIFIED, "status": "verified",
+                                  "rejected": ["x"]}),
+         False, "warn", ["filters_rejected"]),
+        (_env("partial"), False, "warn", ["partial"]),
+        (_env("success", completeness=UNKNOWN), False, "warn",
+         ["completeness_unknown"]),
+        (_env("success", completeness=UNKNOWN), True, "block",
+         ["completeness_unknown"]),
+        (_env("success", filters=UNVERIFIED), False, "warn", ["filters_unverified"]),
+        (_env("success", filters=UNVERIFIED), True, "block", ["filters_unverified"]),
+        (_env("empty", completeness=COMPLETE, filters=NO_FILTERS), False,
+         "continue", ["no_rows"]),
+        (None, False, "warn", ["no_result_status"]),
+        (None, True, "block", ["no_result_status"]),
+        ({**_env("success"), "contract_version": "2"}, True, "block",
+         ["no_result_status"]),
+    ],
+)  # fmt: skip
+def test_client_rules_are_deterministic(
+    envelope: Any, strict: bool, action: str, reasons: list[str]
+) -> None:
+    assert client_action(envelope, strict=strict) == (action, reasons)
+
+
+def test_client_rules_over_the_fixture_corpus() -> None:
+    """No missed failure and no false block in reporting mode; strict mode
+    never lets a failure through."""
+    corpus: list[tuple[dict[str, Any], dict[str, Any], bool]] = [
+        ({}, {"data": ROWS, "row_count": 2}, False),
+        (
+            FILTERED,
+            {
+                "data": ROWS,
+                "row_count": 2,
+                "truncated": False,
+                "filter_status": [{"col": "region", "op": "==", "status": "applied"}],
+            },
+            False,
+        ),
+        ({}, {"data": [], "row_count": 0}, False),
+        ({}, {"error": "No data", "error_type": "NoData"}, False),
+        ({}, {"data": ROWS, "row_count": 2, "truncated": True}, False),
+        (FILTERED, {"data": ROWS, "row_count": 2}, False),
+        ({}, {"data": ROWS, "row_count": 2, "_response_truncated": True}, False),
+        ({}, {"success": False, "error": "x"}, True),
+        *(
+            ({}, {"error": "failed", "error_type": error_type}, True)
+            for error_type in (
+                "QueryError",
+                "DatabaseError",
+                "ValidationError",
+                "PermissionDenied",
+                "OAuth2Redirect",
+                "time_budget",
+                "NotFound",
+                "InternalError",
+                "InvalidQueryResult",
+                "FilterNotApplied",
+                None,
+            )
+        ),
+    ]
+    missed, false_blocks, strict_missed = [], [], []
+    for index, (arguments, payload, failed) in enumerate(corpus):
+        envelope = _status(payload, "query_dataset", arguments)
+        action, _ = client_action(envelope)
+        strict_action, _ = client_action(envelope, strict=True)
+        if failed and action != "block":
+            missed.append(index)
+        if not failed and action == "block":
+            false_blocks.append(index)
+        if failed and strict_action != "block":
+            strict_missed.append(index)
+    assert (missed, false_blocks, strict_missed) == ([], [], [])

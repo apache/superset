@@ -39,6 +39,7 @@ from superset.mcp_service.app import init_fastmcp_server
 from superset.mcp_service.jwt_verifier import BrowserHelloMiddleware
 from superset.mcp_service.mcp_config import (
     MCP_NATIVE_TOOL_LIST_CONFIG,
+    MCP_RESULT_CONTRACT_ENABLED,
     MCP_STATELESS_HTTP,
     MCP_STORE_CONFIG,
     MCP_STRUCTURED_OUTPUT_ENABLED,
@@ -1009,7 +1010,9 @@ def _create_auth_provider(flask_app: Any) -> Any | None:
 
 
 def build_middleware_list(
-    *, structured_output_enabled: bool = MCP_STRUCTURED_OUTPUT_ENABLED
+    *,
+    structured_output_enabled: bool = MCP_STRUCTURED_OUTPUT_ENABLED,
+    result_contract_enabled: bool = MCP_RESULT_CONTRACT_ENABLED,
 ) -> list[Middleware]:
     """Build the core MCP middleware list in the correct order.
 
@@ -1023,8 +1026,13 @@ def build_middleware_list(
        (with outputSchema) before results are returned
     3. LoggingMiddleware — logs tool calls with success/failure status
     4. GlobalErrorHandler — catches tool exceptions, raises ToolError
+
+    With ``result_contract_enabled``, ``ResultContractMiddleware`` wraps the
+    whole stack, so every error conversion reaches the same result boundary,
+    and ``ResultContractExceptionMiddleware`` sits innermost to record the type
+    of a raised exception before it is converted to text.
     """
-    return [
+    middleware: list[Middleware] = [
         ToolResultCompatibilityMiddleware(
             structured_output_enabled=structured_output_enabled
         ),
@@ -1032,6 +1040,25 @@ def build_middleware_list(
         LoggingMiddleware(),
         GlobalErrorHandlerMiddleware(),
     ]
+    if result_contract_enabled:
+        from superset.mcp_service.result_contract import (
+            ResultContractExceptionMiddleware,
+            ResultContractMiddleware,
+        )
+
+        middleware = [
+            ResultContractMiddleware(),
+            *middleware,
+            ResultContractExceptionMiddleware(),
+        ]
+    return middleware
+
+
+def _result_contract_enabled(flask_app: Any) -> bool:
+    """Resolve the result-contract setting for server-managed startup paths."""
+    return bool(
+        flask_app.config.get("MCP_RESULT_CONTRACT_ENABLED", MCP_RESULT_CONTRACT_ENABLED)
+    )
 
 
 def _structured_output_enabled(flask_app: Any) -> bool:
@@ -1141,8 +1168,10 @@ def run_server(
     flask_app = get_flask_app()
     auth_provider = _create_auth_provider(flask_app)
 
+    result_contract_enabled = _result_contract_enabled(flask_app)
     middleware_list = build_middleware_list(
-        structured_output_enabled=_structured_output_enabled(flask_app)
+        structured_output_enabled=_structured_output_enabled(flask_app),
+        result_contract_enabled=result_contract_enabled,
     )
 
     # Add optional middleware (innermost, closest to tool)
@@ -1157,6 +1186,10 @@ def run_server(
         auth=auth_provider,
         middleware=middleware_list or None,
     )
+    if result_contract_enabled:
+        from superset.mcp_service.result_contract import advertise_result_contract
+
+        advertise_result_contract(mcp_instance)
 
     # Apply tool search transform if configured
     tool_search_config = flask_app.config.get(
