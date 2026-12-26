@@ -31,6 +31,7 @@ from superset.app import SupersetApp
 from superset.canvas.data import PlacementData
 from superset.mcp_service.canvas.schemas import PreviewWidgetResponse
 from superset.mcp_service.canvas.tool.preview_widget import (
+    _loggable_url,
     _preview_widget_impl,
     NO_RENDERER_MESSAGE,
     RENDERER_FAILURE_MESSAGE,
@@ -186,6 +187,22 @@ def test_a_type_the_renderer_does_not_draw_is_logged_for_the_operator(
     )
     for secret in ("bot:", "s3cret", "token=abc", "#top"):
         assert secret not in message
+
+
+@pytest.mark.parametrize(
+    ("url", "logged"),
+    [
+        (
+            "https://bot:s3cret@renderer.internal:8443/v1/?token=abc#top",
+            "https://renderer.internal:8443/v1/",
+        ),
+        ("http://renderer.internal/v1", "http://renderer.internal/v1"),
+        # urlparse refuses an unclosed IPv6 host.
+        ("http://[::1/v1/", "(unparsable URL)"),
+    ],
+)
+def test_the_renderer_url_is_redacted_for_logs(url: str, logged: str) -> None:
+    assert _loggable_url(url) == logged
 
 
 def test_echarts_requests_and_answers_keep_their_shape() -> None:

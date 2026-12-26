@@ -57,6 +57,7 @@ from superset.mcp_service.canvas.tool.canvas_ops_common import (
 )
 from superset.models.canvas import Canvas
 from superset.utils import json
+from superset.utils.urls import sanitize_url_for_logging
 from superset.widgets.controls import FUNCTION_ALTERNATIVES, javascript_functions
 from superset.widgets.format_validation import format_warnings
 
@@ -99,11 +100,9 @@ class UnsupportedWidgetTypeError(Exception):
 def _loggable_url(url: str) -> str:
     """``url`` without credentials, query string or fragment."""
     try:
-        parts = urlsplit(url)
+        return sanitize_url_for_logging(url)
     except ValueError:
         return "(unparsable URL)"
-    host = parts.netloc.rpartition("@")[2]
-    return urlunsplit((parts.scheme, host, parts.path, "", ""))
 
 
 def _render_url(url: str, widget_type: str) -> str:
