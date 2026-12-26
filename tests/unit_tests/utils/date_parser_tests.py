@@ -1090,6 +1090,40 @@ def test_parse_human_datetime() -> None:
     )
 
 
+def test_parse_human_datetime_quarters() -> None:
+    # Neither dateutil nor parsedatetime understands quarters, so
+    # "1 quarter ago" used to fail to parse while "1 quarter from now"
+    # silently resolved to the current time. Quarter phrases must
+    # behave like the equivalent month phrases.
+    with reference_now(datetime(2026, 12, 26, 9, 40)):
+        assert parse_human_datetime("1 quarter ago") == datetime(2026, 9, 26)
+        assert parse_human_datetime("2 quarters ago") == datetime(2026, 6, 26)
+        assert parse_human_datetime("1 quarter later") == datetime(2027, 3, 26)
+        assert parse_human_datetime("1 QUARTER ago") == datetime(2026, 9, 26)
+        assert parse_human_datetime("1 quarter from now") == parse_human_datetime(
+            "3 months from now"
+        )
+        assert parse_human_datetime("0 quarters ago") == datetime(2026, 12, 26)
+        # a bare quarter phrase stays ambiguous, as with other units
+        with pytest.raises(TimeRangeAmbiguousError):
+            parse_human_datetime("1 quarter")
+        # a unit that merely starts with "quarter" is not a quarter phrase
+        with pytest.raises(TimeRangeParseFailError):
+            parse_human_datetime("1 quartersx ago")
+        # out-of-range shifts must fail instead of silently becoming now
+        with pytest.raises(DateArithmeticOutOfRangeError):
+            parse_human_datetime("10000 quarters ago")
+        with pytest.raises(DateArithmeticOutOfRangeError):
+            parse_human_datetime("10000 years from now")
+
+
+def test_get_since_until_quarter_bounds() -> None:
+    with reference_now(datetime(2026, 12, 26, 9, 40)):
+        since, until = get_since_until("1 quarter ago : now")
+        assert since == datetime(2026, 9, 26)
+        assert until == datetime(2026, 12, 26, 9, 40)
+
+
 def test_date_range_migration() -> None:
     params = '{"time_range": "   8 days     : 2020-03-10T00:00:00"}'
     assert re.search(DateRangeMigration.x_dateunit_in_since, params)
