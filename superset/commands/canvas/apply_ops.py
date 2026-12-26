@@ -23,6 +23,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 from uuid import UUID
 
+from flask import current_app
 from sqlalchemy.exc import IntegrityError, NoResultFound, SQLAlchemyError
 from sqlalchemy.orm.exc import StaleDataError
 from superset_core.canvas import StoredWidget, WidgetResolver
@@ -429,7 +430,9 @@ def save_widgets(
     """
     Create the new widgets in ``pending`` and write the changed ones, each only
     if nobody saved other content to it since it was loaded. A new widget is
-    edited by the canvas's editors and read through the canvases that place it.
+    edited by the canvas's editors and read through the canvases that place it,
+    and is passed to ``AFTER_ASSET_CREATE`` as a ``"widget"`` once it is
+    flushed.
 
     A widget saved since with other content is a ``DraftConflictError``, before
     any other check. One saved since with its copy's content is left as it is:
@@ -450,6 +453,7 @@ def save_widgets(
             canvas.revision, widgets=changed, current_canvas_revision=canvas.revision
         )
     updated: list[str] = []
+    created: list[Widget] = []
     changes: list[AppliedOperation] = []
     # A persisted draft is also a saved version: publishing it edits no formats.
     # Other schema checks still run, including for drafts made before an upgrade.
@@ -464,17 +468,17 @@ def save_widgets(
         widgets_to_write(pending, rows), previous_props
     ).items():
         if widget.revision is None:
-            db.session.add(
-                Widget(
-                    uuid=UUID(widget_id),
-                    widget_type=widget.widget_type,
-                    schema_version=widget.schema_version,
-                    name=widget.name,
-                    props=widget.props,
-                    revision=1,
-                    editors=list(canvas.editors),
-                )
+            new_widget = Widget(
+                uuid=UUID(widget_id),
+                widget_type=widget.widget_type,
+                schema_version=widget.schema_version,
+                name=widget.name,
+                props=widget.props,
+                revision=1,
+                editors=list(canvas.editors),
             )
+            db.session.add(new_widget)
+            created.append(new_widget)
             continue
         row = rows[widget_id]
         try:
@@ -497,6 +501,9 @@ def save_widgets(
         raise DraftConflictError(
             revision, widgets=sorted(updated), current_canvas_revision=revision
         ) from ex
+    if after_create := current_app.config.get("AFTER_ASSET_CREATE"):
+        for new_widget in created:
+            after_create(new_widget, "widget")
     return changes
 
 

@@ -18,6 +18,7 @@
 
 from typing import Any
 
+from flask import current_app
 from flask_babel import lazy_gettext as _
 from sqlalchemy import false, or_
 from sqlalchemy.orm.query import Query
@@ -26,6 +27,7 @@ from superset import db, security_manager
 from superset.subjects.filters import EditableFilter
 from superset.subjects.models import widget_editors, widget_viewers
 from superset.utils.core import get_user_id
+from superset.utils.filters import apply_extra_access_exclusions
 from superset.views.base import BaseFilter
 from superset.widgets.models import Widget
 
@@ -35,13 +37,19 @@ class WidgetFilter(BaseFilter):  # pylint: disable=too-few-public-methods
     Base filter for the widgets a user may read.
 
     Admins see every widget; other users see the widgets where one of their
-    subjects (user, role or group) is an editor or a viewer. Embedded guests see
-    none, because no embedded surface exposes saved widgets.
+    subjects (user, role or group) is an editor or a viewer, and those a
+    deployment adds through ``EXTRA_ACCESS_QUERY_FILTERS["widgets"]``. The
+    widgets a deployment names in ``EXTRA_ACCESS_QUERY_EXCLUSIONS["widgets"]``
+    are withheld from everyone, admins included. Embedded guests see none,
+    because no embedded surface exposes saved widgets.
     """
 
     def apply(self, query: Query, value: Any) -> Query:
         if security_manager.is_guest_user():
             return query.filter(false())
+        # Before the admin short-circuit, as charts, dashboards and canvases
+        # apply it.
+        query = apply_extra_access_exclusions(query, "widgets", Widget.id)
 
         if security_manager.is_admin():
             return query
@@ -59,9 +67,11 @@ class WidgetFilter(BaseFilter):  # pylint: disable=too-few-public-methods
         viewer_widget_ids = db.session.query(widget_viewers.c.widget_id).filter(
             widget_viewers.c.subject_id.in_(subject_ids)
         )
-        return query.filter(
-            or_(Widget.id.in_(editor_widget_ids), Widget.id.in_(viewer_widget_ids))
-        )
+        filters = [Widget.id.in_(editor_widget_ids), Widget.id.in_(viewer_widget_ids)]
+        extra_filters = current_app.config.get("EXTRA_ACCESS_QUERY_FILTERS", {})
+        if extra_widgets_filter := extra_filters.get("widgets"):
+            filters.append(Widget.id.in_(extra_widgets_filter(user_id)))
+        return query.filter(or_(*filters))
 
 
 class WidgetEditableFilter(EditableFilter):  # pylint: disable=too-few-public-methods

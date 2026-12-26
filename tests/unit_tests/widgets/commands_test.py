@@ -20,7 +20,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import create_engine, event, update
+from flask import current_app
+from pytest_mock import MockerFixture
+from sqlalchemy import create_engine, event, literal, select, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm.session import Session
 
@@ -191,6 +193,37 @@ def test_non_editors_cannot_update_or_delete(
             DeleteWidgetCommand(str(widget.uuid)).run()
 
 
+def test_a_deployment_hook_grants_reading_not_editing(
+    tables: Session,
+    mocker: MockerFixture,
+    make_user: MakeUser,
+    make_widget: MakeWidget,
+) -> None:
+    _, alice = make_user("alice", "Gamma")
+    carol_user, _ = make_user("carol", "Gamma")
+    widget = make_widget("Notes", editors=[alice])
+    tables.commit()
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "EXTRA_ACCESS_QUERY_FILTERS": {
+                "widgets": lambda _: select(literal(widget.id))
+            }
+        },
+    )
+
+    # The hook makes the widget readable, so it is found; editing still needs
+    # an editor.
+    with override_user(carol_user):
+        with pytest.raises(WidgetForbiddenError):
+            UpdateWidgetCommand(str(widget.uuid), {"name": "Mine"}).run()
+        with pytest.raises(WidgetForbiddenError):
+            DeleteWidgetCommand(str(widget.uuid)).run()
+
+    tables.expire_all()
+    assert tables.get(Widget, widget.id).name == "Notes"
+
+
 def test_unreadable_widgets_are_not_found(
     tables: Session, make_user: MakeUser, make_widget: MakeWidget
 ) -> None:
@@ -260,6 +293,22 @@ def test_update_without_dataset_access_can_only_rename_a_bound_widget(
             ).run()
 
     assert updated.name == "Renamed"
+
+
+def test_create_fires_the_post_create_asset_hook(
+    tables: Session, make_user: MakeUser, mocker: MockerFixture
+) -> None:
+    alice_user, _ = make_user("alice", "Gamma")
+    tables.commit()
+    after_create = mocker.Mock()
+    mocker.patch.dict(current_app.config, {"AFTER_ASSET_CREATE": after_create})
+
+    with override_user(alice_user):
+        widget = CreateWidgetCommand(
+            {"widget_type": "markdown", "name": "Notes", "props": {"content": "Hi"}}
+        ).run()
+
+    after_create.assert_called_once_with(widget, "widget")
 
 
 def test_create_without_a_version_reads_props_at_the_current_one() -> None:

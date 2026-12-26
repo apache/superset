@@ -3919,20 +3919,26 @@ EXTRA_DYNAMIC_QUERY_FILTERS: ExtraDynamicQueryFilters = {}
 
 
 # Extra access query filters inject additional OR conditions into
-# ChartFilter, DashboardAccessFilter and CanvasAccessFilter, enabling external
-# systems (e.g. folder permissions) to grant asset visibility.
-# The callable receives the current user ID and returns a subquery of asset IDs.
-# Canvas applies this to single fetches as well as lists, since its DAO runs
-# CanvasAccessFilter as a base filter.
+# ChartFilter, DashboardAccessFilter, CanvasAccessFilter and WidgetFilter,
+# enabling external systems (e.g. folder permissions) to grant asset visibility.
+# The callable receives the current user ID and returns a subquery of asset IDs,
+# the integer primary keys even where the REST API addresses assets by UUID.
+# Canvases and saved widgets apply this to single fetches as well as lists,
+# since their DAOs run those filters as base filters. Their hooks are never
+# called for embedded guests or anonymous users.
 class ExtraAccessQueryFilters(TypedDict, total=False):
     charts: Callable[[int], Query]
     dashboards: Callable[[int], Query]
     canvases: Callable[[int], Query]
+    widgets: Callable[[int], Query]
 
 
 # Extra access query exclusions inject an AND NOT condition into ChartFilter,
-# DashboardAccessFilter and CanvasAccessFilter, letting a deployment *withhold*
-# asset visibility.
+# DashboardAccessFilter, CanvasAccessFilter and WidgetFilter, letting a
+# deployment *withhold* asset visibility. Canvases and saved widgets withhold
+# from single fetches as well as lists, and a withheld saved widget can't be
+# placed on a canvas; the canvases that already place it still show it, since a
+# canvas grants read access to the widgets it places.
 # ``EXTRA_ACCESS_QUERY_FILTERS`` can only widen a result set, because its
 # conditions are OR'd with the role paths -- so a deployment that needs to keep
 # an asset out of the list, an export or a related-field lookup has no way to
@@ -3956,19 +3962,20 @@ class ExtraAccessQueryExclusions(TypedDict, total=False):
     charts: ExclusionEntry
     dashboards: ExclusionEntry
     canvases: ExclusionEntry
-    # Narrower than the two above: assets selectable as the target of a
-    # scheduled report, which renders as the configured executor rather than
-    # as the user who created it. A deployment may hold assets a user can read
-    # but cannot schedule a report on.
+    widgets: ExclusionEntry
+    # Narrower than ``charts`` and ``dashboards``: assets selectable as the
+    # target of a scheduled report, which renders as the configured executor
+    # rather than as the user who created it. A deployment may hold assets a
+    # user can read but cannot schedule a report on.
     report_target_charts: ExclusionEntry
     report_target_dashboards: ExclusionEntry
 
 
 # Extension hooks for deployments to plug in custom access logic.
-# Additional query filters for chart/dashboard/canvas access.
+# Additional query filters for chart/dashboard/canvas/saved widget access.
 EXTRA_ACCESS_QUERY_FILTERS: ExtraAccessQueryFilters = {}
-# Asset IDs to withhold from chart/dashboard list views, exports and
-# related-field lookups. See ``ExtraAccessQueryExclusions`` above.
+# Asset IDs to withhold from chart/dashboard/canvas/saved widget list views,
+# exports and related-field lookups. See ``ExtraAccessQueryExclusions`` above.
 EXTRA_ACCESS_QUERY_EXCLUSIONS: ExtraAccessQueryExclusions = {}
 # Bypass raise_for_access for specific assets. Return True to skip checks.
 # The hook receives the complete query context, so setting it turns off the
@@ -3978,8 +3985,10 @@ EXTRA_RAISE_FOR_ACCESS_BYPASS: Callable[..., bool] | None = None
 # Resolve additional editor subjects for a resource. Also used for editorship
 # checks and lockout-prevention logic.
 EXTRA_EDITORS_RESOLVER: Callable[..., list[Any]] | None = None
-# Post-create hook for charts/dashboards/canvases. Receives
-# (model, asset_type), where asset_type is "chart", "dashboard" or "canvas".
+# Post-create hook for charts/dashboards/canvases/saved widgets. Receives
+# (model, asset_type), where asset_type is "chart", "dashboard", "canvas" or
+# "widget". A saved widget fires it whether it is created through the widget
+# API or saved with a canvas.
 AFTER_ASSET_CREATE: Callable[[Any, str], None] | None = None
 # Contribute extra fields to a chart or dashboard export. Receives
 # (model, asset_type) and returns a mapping serialised under the "extra" key of
