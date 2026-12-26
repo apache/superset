@@ -21,6 +21,7 @@ import fetchMock from 'fetch-mock';
 import {
   act,
   createEvent,
+  createStore,
   defaultStore as store,
   fireEvent,
   render,
@@ -29,6 +30,9 @@ import {
   waitFor,
   within,
 } from 'spec/helpers/testing-library';
+import reducerIndex from 'spec/helpers/reducerIndex';
+import { addTranslation } from '@apache-superset/core/translation';
+import { ToastType } from 'src/components/MessageToasts/types';
 import { api } from 'src/hooks/apiResources/queryApi';
 import { EmptyState } from '@superset-ui/core/components';
 import { DatabaseSelector, DatabaseSelectorPopover } from '.';
@@ -245,6 +249,47 @@ test('Refresh should work', async () => {
     expect(props.onSchemaChange).toHaveBeenCalledTimes(0);
   });
 });
+
+test.each([
+  ['catalogs', catalogApiRoute, 0],
+  ['schemas', schemaApiRoute, 1],
+])(
+  'shows a translated toast after refreshing the %s',
+  async (_name, route, buttonIndex) => {
+    addTranslation('List updated', ['Liste mise à jour']);
+    const toastStore = createStore({}, reducerIndex);
+    render(
+      <DatabaseSelector
+        {...createProps()}
+        db={{
+          id: 1,
+          database_name: 'test',
+          backend: 'test-postgresql',
+          allow_multi_catalog: true,
+        }}
+      />,
+      { useRedux: true, store: toastStore },
+    );
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls(route)).toHaveLength(1),
+    );
+
+    await userEvent.click(
+      screen.getAllByRole('button', { name: 'sync' })[buttonIndex],
+    );
+
+    await waitFor(() =>
+      expect(
+        (toastStore.getState() as Record<string, unknown>).messageToasts,
+      ).toEqual([
+        expect.objectContaining({
+          toastType: ToastType.Success,
+          text: 'Liste mise à jour',
+        }),
+      ]),
+    );
+  },
+);
 
 test('Should database select display options', async () => {
   const props = createProps();

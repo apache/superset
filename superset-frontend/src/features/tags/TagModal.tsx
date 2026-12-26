@@ -137,7 +137,7 @@ const TagModal: FC<TagModalProps> = ({
           setSavedQueriesToTag(resourceMap[TaggableResources.SavedQuery]);
         },
         (_error: Response) => {
-          addDangerToast('Error Fetching Tagged Objects');
+          addDangerToast(t('Error Fetching Tagged Objects'));
         },
       );
       setTagName(editTag.name);

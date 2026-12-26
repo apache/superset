@@ -141,7 +141,7 @@ function AllEntities() {
   const fetchTaggedObjects = () => {
     setLoading(true);
     if (!tag) {
-      addDangerToast('Error tag object is not referenced!');
+      addDangerToast(t('Error tag object is not referenced!'));
       return;
     }
     fetchObjectsByTagIds(
@@ -156,7 +156,7 @@ function AllEntities() {
         setLoading(false);
       },
       () => {
-        addDangerToast('Error Fetching Tagged Objects');
+        addDangerToast(t('Error Fetching Tagged Objects'));
         setLoading(false);
       },
     );
