@@ -569,6 +569,29 @@ assists people when migrating to a new version.
   users who had chosen dark mode are returned to light mode. Define
   `THEME_DARK` again to keep dark mode available.
 
+- https://github.com/apache/superset/pull/47080 : SQL Server and SAP ASE
+  connections with **Allow DML** disabled reject bare stored-procedure calls
+  such as `sp_help 'x'`, as well as explicit `EXEC`/`EXECUTE` calls. Superset
+  cannot determine whether a procedure writes data. On SQL Server and SAP ASE,
+  unknown commands, incomplete queries, and unclassified opaque scripting bodies
+  are also blocked, even if a token scan finds no known writes; BigQuery opaque
+  scripting is blocked too. Enable **Allow DML** only
+  for connections where procedure execution is intended. SQL Anywhere has its
+  own engine key, `sybase_sqlany`. Operator-configured
+  `DISALLOWED_SQL_TABLES["sybase"]` entries no longer apply to SQL Anywhere
+  connections; add those entries under `DISALLOWED_SQL_TABLES["sybase_sqlany"]`
+  to retain the same restrictions. Older example bundles used
+  `source_db_engine: sybase` for both products. This marker retains generic SQL
+  semantics. For ASE row versions, change it to `source_db_engine: sybase_ase`
+  before importing the bundle. Cross-dialect temporal casts with explicit
+  precision up to six digits use ASE `BIGDATETIME`/`BIGTIME` without a precision
+  suffix; zone-free `TIMESTAMP_NTZ` and `DATETIME2` use `BIGDATETIME`. Time-zone-aware
+  types, nanosecond types, `DATETIME64`, and precision above six digits require
+  explicit conversion rather than silently losing information or emitting
+  non-ASE types. The examples importer retains
+  its warning-and-original-SQL fallback on transpilation failure; those datasets
+  require manual adaptation before execution on ASE.
+
 - The default Superset Docker image now uses Python 3.12.
 - [47111](https://github.com/apache/superset/pull/47111): The `pip` bundled with the system Python is
   removed from the Docker images, and the `lean` and default (`superset`) images no longer ship `pip` at

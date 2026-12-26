@@ -141,10 +141,9 @@ def is_export_sql_read_only(sql: str, engine: str) -> bool:
             or script.has_mutation()
         )
     except SupersetParseError:
-        # Unsupported BigQuery scripting syntax may hide writes. Other engines
-        # retain their export fallback rather than treating a parse failure as
-        # proof of mutation (e.g. dialect-specific metadata commands).
-        return engine != "bigquery"
+        # Unparsed BigQuery scripts and T-SQL batches may contain writes.
+        # Other engines retain their fallback for dialect-specific commands.
+        return engine not in {"bigquery", "mssql", "sybase", "sybase_sqlany"}
 
 
 def validate_export_sql(sql: str, engine: str) -> None:
@@ -154,8 +153,8 @@ def validate_export_sql(sql: str, engine: str) -> None:
             SupersetError(
                 message=__(
                     "Export cannot re-execute scripts that modify data or schema, "
-                    "opaque control-flow blocks on any engine, or BigQuery statements "
-                    "that cannot be fully parsed. Export stored results instead; "
+                    "opaque control-flow blocks on any engine, or unparseable "
+                    "BigQuery or T-SQL statements. Export stored results instead; "
                     "if unavailable, run a standalone read-only query to export "
                     "the data."
                 ),

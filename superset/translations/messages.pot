@@ -7860,7 +7860,7 @@ msgstr ""
 msgid "Export cancelled"
 msgstr ""
 
-msgid "Export cannot re-execute scripts that modify data or schema, opaque control-flow blocks on any engine, or BigQuery statements that cannot be fully parsed. Export stored results instead; if unavailable, run a standalone read-only query to export the data."
+msgid "Export cannot re-execute scripts that modify data or schema, opaque control-flow blocks on any engine, or unparseable BigQuery or T-SQL statements. Export stored results instead; if unavailable, run a standalone read-only query to export the data."
 msgstr ""
 
 msgid "Export dashboards?"

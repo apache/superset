@@ -60,6 +60,46 @@ to all databases by default, **Gamma** users need to be given access on a per da
 The **sql_lab** role covers estimating query cost and formatting SQL, so `can_estimate_query_cost` and
 `can_format_sql` on `SQLLab` don't need to be granted separately.
 
+For Microsoft SQL Server and SAP ASE statements supported by the SQL parser,
+read-only classification allows cursor result-set management (`DECLARE CURSOR`, including
+`LOCAL FAST_FORWARD` and `FOR UPDATE`, `OPEN`, `FETCH` with or without `INTO @variable`,
+`CLOSE`, and `DEALLOCATE`). These operations do not modify user tables or schema;
+an updatable cursor declaration does not itself execute an update. Supported reads
+also include `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH` with read-only
+bodies, `SET STATISTICS IO ON`, `SET STATISTICS TIME ON`, and
+`SET ROWCOUNT 10 SELECT ...`. A cursor fetch
+can omit `FROM` when assigning variables (`FETCH c INTO @x`). A read-only
+`SELECT` can follow session options such as `SET ANSI_NULLS ON`,
+`SET QUOTED_IDENTIFIER ON`, or `SET DATEFIRST 1` without a semicolon. Scalar
+`DECLARE` statements support multiple variables, types such as `VARCHAR`, `DATE`,
+and `DATETIME`, and initializers; variable assignments (`SET @x = 1`) may also
+precede a read. Prefix chains are classified without repeatedly parsing their
+remaining SQL.
+Superset classifies `SELECT ... INTO` a table or temporary table and writes
+nested in a batch or control-flow block as mutations, even without semicolon
+terminators. Unreserved column names with implicit aliases, such as
+`SELECT move conversation FROM t` and `SELECT rename object FROM t`, remain
+read-only inside supported batches, as do table aliases in joins such as
+`SELECT * FROM a JOIN b AS send ON conversation.id = b.id` and columns used as
+operands such as `SELECT a FROM t WHERE receive > 1`. Bare table aliases such as
+`SELECT * FROM t receive` also remain reads inside supported batches. Use database-level
+permissions to enforce read-only access in addition to Superset's SQL classification.
+
+SQL Anywhere retains generic SQL parsing and shares the Transact-SQL batch scan
+for unmodeled writes, database switches, and transaction control.
+
+With **Allow DML** disabled, Microsoft SQL Server and SAP ASE unclassified
+statements are blocked even when no known write keyword is found. This includes
+unknown commands, incomplete queries, and opaque bodies that cannot be fully
+classified. BigQuery opaque control-flow scripts also remain blocked even if a
+token scan finds no writes. Other dialects retain name-based classification for
+opaque commands, so metadata reads such as `SHOW TABLES` and `SHOW PARTITIONS`
+remain read-only without a dialect-specific read allowlist. Known mutation command
+names, including `SYSTEM`, `OPTIMIZE`, `ATTACH`, and `EXCHANGE`, remain classified
+as mutations across dialects. Export reruns use this classification and additionally
+refuse opaque control-flow bodies on every engine. If parsing fails, export
+will not rerun a BigQuery, Microsoft SQL Server, SAP ASE, or SQL Anywhere statement.
+
 ### Public
 
 The **Public** role is the most restrictive built-in role, designed specifically for anonymous/unauthenticated
@@ -534,6 +574,10 @@ For embedded dashboards, grant these permissions to the role named by `GUEST_ROL
 ### SQL Execution Security Considerations
 
 Apache Superset includes features designed to provide safeguards when interacting with connected databases, such as the `DISALLOWED_SQL_FUNCTIONS` and `DISALLOWED_SQL_TABLES` configuration settings. These aim to prevent the execution of potentially harmful database functions or system variables, and queries against selected system catalog tables (including several PostgreSQL `information_schema` views by default), directly from Superset interfaces like SQL Lab. `SQL_MAX_PARSE_LENGTH` caps the size of SQL handed to the parser (1 MB by default). See [Configuring Superset](/admin-docs/configuration/configuring-superset#configuring-disallowed-sql-tables) for how to change them.
+
+For SQL Server (`mssql`) and SAP ASE (`sybase`), these checks recognize bare `USER`
+as both `USER` and `USER_NAME`. Quoted or table-qualified `user` column references
+are not treated as function calls.
 
 However, it is crucial to understand the following:
 
