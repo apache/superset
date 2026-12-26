@@ -326,7 +326,7 @@ teradata = ["teradatasql>=20.0.0.76"]
 timescaledb = ["apache-superset[postgres]"]
 thumbnails = [] # deprecated, will be removed in 7.0
 vertica = ["sqlalchemy-vertica-python>= 0.6.3, < 0.7"]
-netezza = ["nzalchemy>= 11.1.2, < 11.2"]
+netezza = ["nzalchemy>= 11.1.3, < 11.2"]
 starrocks = ["starrocks>=1.3.4, <2"]
 doris = ["pydoris>=1.2.0, <2.0.0"]
 # No `oceanbase` extra is published here: oceanbase_py pins
