@@ -23,6 +23,9 @@ check. Legacy YAML files remain importable via the dedicated
 directly.
 """
 
+import io
+from typing import Any
+
 import pytest
 from pytest_mock import MockerFixture
 
@@ -52,3 +55,43 @@ def test_dataset_import_dispatcher_propagates_refusal_without_error_log(
         dispatcher.ImportDatasetsCommand({}).run()
 
     mock_logger.exception.assert_not_called()
+
+
+def test_dataset_import_dispatcher_logs_access_denial_as_warning(
+    mocker: MockerFixture,
+) -> None:
+    """An access denial must propagate as a 403-class error, logged at WARNING
+    rather than as an unexpected error."""
+    from superset.commands.dataset.exceptions import DatasetAccessDeniedError
+    from superset.commands.dataset.importers import dispatcher
+
+    command = mocker.MagicMock()
+    command.return_value.run.side_effect = DatasetAccessDeniedError()
+    mocker.patch.object(dispatcher, "command_versions", [command])
+    mock_logger = mocker.patch.object(dispatcher, "logger")
+
+    with pytest.raises(DatasetAccessDeniedError):
+        dispatcher.ImportDatasetsCommand({}).run()
+
+    mock_logger.exception.assert_not_called()
+    mock_logger.warning.assert_called_once()
+
+
+def test_dataset_import_api_returns_403_on_access_denial(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """POST /api/v1/dataset/import/ returns 403, not 500, when access is denied."""
+    from superset.commands.dataset.exceptions import DatasetAccessDeniedError
+
+    mocker.patch(
+        "superset.commands.dataset.importers.v1.ImportDatasetsCommand.run",
+        side_effect=DatasetAccessDeniedError(),
+    )
+    response = client.post(
+        "/api/v1/dataset/import/",
+        data={"formData": (io.BytesIO(b"table_name: t\n"), "dataset.yaml")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 403
