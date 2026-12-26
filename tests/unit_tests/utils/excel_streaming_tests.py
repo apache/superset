@@ -132,6 +132,20 @@ def test_sheet_name_utf16_dedupe_and_workbook_acceptance(tmp_path: Path) -> None
     assert Path(out_path).stat().st_size > 0
 
 
+def test_sheet_name_strips_xml_control_characters(tmp_path: Path) -> None:
+    # Control characters forbidden by XML 1.0 (e.g. \x01, \x0b) must be stripped
+    # so xl/workbook.xml remains valid XML and openpyxl can reopen the file.
+    assert sanitize_sheet_name("1 - A\x01B\x0bC", set()) == "1 - ABC"
+
+    out_path = str(tmp_path / "control_chars.xlsx")
+    writer = StreamingXlsxWriter(out_path)
+    writer.add_sheet("1 - A\x01B", ["col"], [[1]])
+    writer.close()
+
+    sheets = _read_workbook(out_path)
+    assert list(sheets.keys()) == ["1 - AB"]
+
+
 # --- _sanitize_cell ---
 
 
