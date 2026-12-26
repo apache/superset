@@ -695,6 +695,29 @@ test('plugin-chart-table buildQuery orders by the first metric descending in agg
   expect(query.orderby).toEqual([['first_metric', false]]);
 });
 
+test('plugin-chart-table buildQuery keeps an explicit orderby over the metric default in aggregate mode', () => {
+  const [query] = buildQueryCached({
+    ...basicFormData,
+    query_mode: QueryMode.Aggregate,
+    groupby: ['col1'],
+    metrics: ['first_metric', 'sort_metric'],
+    timeseries_limit_metric: 'sort_metric',
+    orderby: [['col1', true]],
+  }).queries;
+  expect(query.orderby).toEqual([['col1', true]]);
+});
+
+test('plugin-chart-table buildQuery ignores stale raw-mode order_by_cols when picking the aggregate default', () => {
+  const [query] = buildQueryCached({
+    ...basicFormData,
+    query_mode: QueryMode.Aggregate,
+    groupby: ['col1'],
+    metrics: ['first_metric'],
+    order_by_cols: ['["col1", true]'],
+  }).queries;
+  expect(query.orderby).toEqual([['first_metric', false]]);
+});
+
 test('plugin-chart-table buildQuery maps order_by_cols to orderby in raw records mode', () => {
   const [query] = buildQueryCached({
     ...basicFormData,

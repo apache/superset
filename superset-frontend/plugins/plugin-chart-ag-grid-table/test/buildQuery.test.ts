@@ -1615,6 +1615,24 @@ test('plugin-chart-ag-grid-table buildQuery - metrics handling in different quer
   expect(query.metrics).toEqual([]);
 });
 
+test('plugin-chart-ag-grid-table buildQuery - metrics handling in different query modes should keep an explicit orderby over the metric default in aggregate mode', () => {
+  const [query] = buildQueryUncached({
+    ...basicFormData,
+    orderby: [['state', true]],
+  }).queries;
+
+  expect(query.orderby).toEqual([['state', true]]);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - metrics handling in different query modes should default to the first metric when only raw-mode order_by_cols is set', () => {
+  const [query] = buildQueryUncached({
+    ...basicFormData,
+    order_by_cols: ['["state", true]'],
+  }).queries;
+
+  expect(query.orderby).toEqual([['count', false]]);
+});
+
 test('plugin-chart-ag-grid-table buildQuery - label-to-SQL resolution in WHERE/HAVING should resolve inline SQL metric labels in WHERE clause', () => {
   const [query] = buildQuery(
     {
