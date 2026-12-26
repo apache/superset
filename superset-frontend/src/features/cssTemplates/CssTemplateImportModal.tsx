@@ -101,9 +101,10 @@ const CssTemplateImportModal: FunctionComponent<
         onCssTemplatesImport(json.message ?? t('CSS templates imported'));
       },
       createErrorHandler(errMsg => {
+        const reason = typeof errMsg === 'string' ? errMsg : t('Unknown error');
         const message = t(
           'An error occurred while importing CSS templates: %s',
-          typeof errMsg === 'string' ? errMsg : t('Unknown error'),
+          reason,
         );
         if (importId !== importIdRef.current) {
           // The modal was closed (and possibly reopened) while the import was

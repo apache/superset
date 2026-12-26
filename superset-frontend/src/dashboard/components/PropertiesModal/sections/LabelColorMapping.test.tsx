@@ -66,6 +66,21 @@ test('renders existing mappings from jsonMetadata', async () => {
   });
 });
 
+test('names each color picker after its label, or "new label" when it is empty', async () => {
+  render(
+    <LabelColorMapping
+      {...defaultProps}
+      jsonMetadata={JSON.stringify({ label_colors: { Revenue: '#20a7c9' } })}
+    />,
+  );
+  fireEvent.click(screen.getByText('+ Add more'));
+
+  expect(await screen.findByLabelText('Color for Revenue')).toBeInTheDocument();
+  expect(
+    await screen.findByLabelText('Color for new label'),
+  ).toBeInTheDocument();
+});
+
 test('calls onJsonMetadataChange when a new mapping is added', async () => {
   render(<LabelColorMapping {...defaultProps} />);
 

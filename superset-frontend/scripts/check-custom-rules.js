@@ -242,6 +242,46 @@ function checkI18nTemplates(ast, filepath) {
 }
 
 /**
+ * Functions whose string arguments `pybabel extract` reads from the frontend.
+ */
+const TRANSLATION_FUNCTIONS = new Set(['t', 'tn', 'tct']);
+
+function isTranslationCall(node) {
+  return (
+    node.type === 'CallExpression' &&
+    node.callee.type === 'Identifier' &&
+    TRANSLATION_FUNCTIONS.has(node.callee.name)
+  );
+}
+
+/**
+ * Check for a translation call inside the arguments of another one, at any
+ * depth. `pybabel extract` reads only the outer call, so the inner string never
+ * reaches `messages.pot` unless another call happens to use the same string.
+ * The template drift check cannot report this, because its own extraction
+ * misses the string too.
+ */
+function checkNestedTranslations(ast, filepath) {
+  traverse(ast, {
+    CallExpression(path) {
+      if (!isTranslationCall(path.node)) return;
+      const outer = path.findParent(parent => isTranslationCall(parent.node));
+      if (!outer) return;
+
+      const inner = path.node.callee.name;
+      // eslint-disable-next-line no-console
+      console.error(
+        `${RED}✖${RESET} ${filepath}:${path.node.loc?.start.line ?? '?'}: ` +
+          `${inner}() inside the arguments of ${outer.node.callee.name}(). ` +
+          `String extraction reads only the outer call, so the inner string ` +
+          `cannot be translated. Assign the ${inner}() result to a variable first.`,
+      );
+      errorCount += 1;
+    },
+  });
+}
+
+/**
  * Check for eager t()/tn() calls in `label` / `description` properties of
  * config objects evaluated at module load (e.g., controlPanel files). The
  * translation is captured at module-evaluation time, before i18n has loaded,
@@ -767,6 +807,7 @@ function processFile(filepath) {
   checkNoFaIcons(ast, filepath);
   checkNoDirectAntdImports(ast, filepath);
   checkI18nTemplates(ast, filepath);
+  checkNestedTranslations(ast, filepath);
   checkEagerTranslationsInConfig(ast, filepath);
   checkUntranslatedStrings(ast, filepath);
 }
@@ -965,6 +1006,7 @@ export default {
   checkNoFaIcons,
   checkNoDirectAntdImports,
   checkI18nTemplates,
+  checkNestedTranslations,
   checkUntranslatedStrings,
   checkTypeScriptOnlySource,
   checkAwaitedUserEvent,

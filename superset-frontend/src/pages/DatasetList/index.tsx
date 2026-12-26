@@ -393,6 +393,27 @@ const AffectedObjectsList: FunctionComponent<DatasetRelatedObjects> = ({
   </>
 );
 
+/** Explain which dependent objects a bulk delete will break. */
+const bulkDeleteImpact = (
+  typeLabel: string,
+  chartCount: number,
+  dashboardCount: number,
+) => {
+  const charts = tn('%s chart', '%s charts', chartCount, chartCount);
+  const dashboards = tn(
+    '%s dashboard',
+    '%s dashboards',
+    dashboardCount,
+    dashboardCount,
+  );
+  return t(
+    'The selected %s are linked to %s and %s. Deleting them will break those objects.',
+    typeLabel,
+    charts,
+    dashboards,
+  );
+};
+
 // `undefined` means the stored JSON did not parse; a missing or null
 // `extra` parses to itself.
 const parseDatasetExtra = (
@@ -2243,21 +2264,10 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
                           bulkRelatedLookup.related.dashboards.count,
                           true,
                         )
-                      : t(
-                          'The selected %s are linked to %s and %s. Deleting them will break those objects.',
+                      : bulkDeleteImpact(
                           datasetsLabelLower(),
-                          tn(
-                            '%s chart',
-                            '%s charts',
-                            bulkRelatedLookup.related.charts.count,
-                            bulkRelatedLookup.related.charts.count,
-                          ),
-                          tn(
-                            '%s dashboard',
-                            '%s dashboards',
-                            bulkRelatedLookup.related.dashboards.count,
-                            bulkRelatedLookup.related.dashboards.count,
-                          ),
+                          bulkRelatedLookup.related.charts.count,
+                          bulkRelatedLookup.related.dashboards.count,
                         )}
                   </p>
                   <AffectedObjectsList

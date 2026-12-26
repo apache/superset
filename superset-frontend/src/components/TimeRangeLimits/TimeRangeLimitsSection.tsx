@@ -250,19 +250,18 @@ function SaveCheckWarning({
 
   let message: string;
   if (singleSpanSummary) {
+    const chartNames = charts.map(chart =>
+      t('%(chart)s (%(range)s)', {
+        chart: chart.slice_name,
+        range: rangeLabel(chart.range),
+      }),
+    );
     message = tn(
       '%(charts)s uses its own time range, longer than %(limit)s. Viewers see "Waiting for a valid time range" on it until you change it.',
       '%(charts)s use their own time range, longer than %(limit)s. Viewers see "Waiting for a valid time range" on them until you change it.',
       charts.length,
       {
-        charts: joinNames(
-          charts.map(chart =>
-            t('%(chart)s (%(range)s)', {
-              chart: chart.slice_name,
-              range: rangeLabel(chart.range),
-            }),
-          ),
-        ),
+        charts: joinNames(chartNames),
         limit: span?.label,
       },
     );

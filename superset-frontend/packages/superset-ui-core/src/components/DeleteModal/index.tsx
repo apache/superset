@@ -91,6 +91,8 @@ export function DeleteModal({
     setConfirmation(targetValue);
   };
 
+  const confirmationWord = t('DELETE');
+
   const onPressEnter = () => {
     if (!disableChange && !confirmationBlocked) {
       confirm();
@@ -124,7 +126,7 @@ export function DeleteModal({
       {showConfirmationInput && (
         <StyledDiv>
           <FormLabel htmlFor="delete">
-            {t('Type "%s" to confirm', t('DELETE'))}
+            {t('Type "%s" to confirm', confirmationWord)}
           </FormLabel>
           <Input
             data-test="delete-modal-input"

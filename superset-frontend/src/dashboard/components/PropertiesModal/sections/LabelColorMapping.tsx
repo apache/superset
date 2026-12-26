@@ -407,6 +407,7 @@ const LabelColorMapping = ({
 
       {rows.map(row => {
         const currentLabel = row.label.trim();
+        const colorLabel = row.label || t('new label');
 
         const availableOptions = allKnownLabels
           .filter(
@@ -447,7 +448,7 @@ const LabelColorMapping = ({
 
               <ColorPickerWrapper>
                 <ColorPickerControl
-                  ariaLabel={t('Color for %s', row.label || t('new label'))}
+                  ariaLabel={t('Color for %s', colorLabel)}
                   value={row.color}
                   outputFormat="hex"
                   onChange={color => {
