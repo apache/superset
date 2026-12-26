@@ -162,3 +162,30 @@ def test_update_columns_and_metrics_apply_certification_metadata(
     assert json.loads(dataset.metrics[0].extra) == {
         "certification": {"details": "Reviewed"}
     }
+
+
+def test_hard_delete_tolerates_editor_rows_already_removed(
+    session_with_data: Session,
+) -> None:
+    """
+    Deleting a dataset must not raise StaleDataError when its editor association
+    rows were removed after the ``editors`` collection was loaded.
+    """
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.daos.dataset import DatasetDAO
+    from superset.subjects.models import sqlatable_editors, Subject
+    from superset.subjects.types import SubjectType
+
+    subject = Subject(label="editor", type=SubjectType.USER, active=True)
+    session_with_data.add(subject)
+    dataset = session_with_data.query(SqlaTable).one()
+    dataset.editors = [subject]
+    session_with_data.flush()
+
+    # A concurrent request removes the association rows behind the ORM's back.
+    session_with_data.execute(sqlatable_editors.delete())
+
+    DatasetDAO.hard_delete([dataset])
+    session_with_data.flush()
+
+    assert session_with_data.query(SqlaTable).count() == 0

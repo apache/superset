@@ -20,7 +20,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import NoSuchTableError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, Query
 from sqlalchemy.sql.elements import ColumnElement
@@ -100,6 +100,30 @@ class DatasetDAO(BaseDAO[SqlaTable]):
     """
 
     base_filter = DatasourceFilter
+
+    @classmethod
+    def hard_delete(cls, items: list[SqlaTable]) -> None:
+        """
+        Delete datasets together with their editor association rows.
+
+        The association rows are removed with a direct ``DELETE`` and the loaded
+        ``editors`` collection is expired afterwards. Otherwise the flush would
+        delete the rows a second time from the in-memory collection, and a
+        concurrent removal of those rows raises ``StaleDataError``.
+
+        :param items: The datasets to delete
+        """
+        from superset.subjects.models import sqlatable_editors
+
+        if table_ids := [item.id for item in items if item.id is not None]:
+            db.session.execute(
+                delete(sqlatable_editors).where(
+                    sqlatable_editors.c.table_id.in_(table_ids)
+                )
+            )
+        for item in items:
+            db.session.expire(item, ["editors"])
+        super().hard_delete(items)
 
     @classmethod
     def apply_column_operators(
