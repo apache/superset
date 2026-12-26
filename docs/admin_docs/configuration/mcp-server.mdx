@@ -413,7 +413,9 @@ While a scope with active filters is present:
   as SQL that could read tables it cannot see: opaque statements, functions
   the SQL parser does not model, and table functions. For `execute_sql`, template
   syntax in SQL or dashboard filter values is refused rather than rendered after
-  scoping.
+  scoping. If the database is missing or not visible to the caller, including
+  when excluded by `EXTRA_DYNAMIC_QUERY_FILTERS["databases"]`, `execute_sql`
+  refuses the request before running any SQL.
   For all three tools, the time-filter column is resolved from the affected
   dashboard charts' temporal filters (or legacy chart time-column settings),
   after dashboard overrides. The charts must agree on one column. A chart with

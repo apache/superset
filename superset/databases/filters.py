@@ -23,7 +23,7 @@ from sqlalchemy.orm import Query
 from sqlalchemy.sql.expression import cast
 from sqlalchemy.sql.sqltypes import JSON
 
-from superset import security_manager
+from superset import db, security_manager
 from superset.models.core import Database
 from superset.views.base import BaseFilter
 
@@ -32,29 +32,41 @@ def can_access_databases(view_menu_name: str) -> set[str]:
     """
     Return names of databases available in `view_menu_name`.
     """
-    return {
-        vm.split(".")[0][1:-1]
-        for vm in security_manager.user_view_menu_names(view_menu_name)
-    }
+    permissions = security_manager.user_view_menu_names(view_menu_name)
+    if not permissions:
+        return set()
+
+    # Permission components are not escaped, so brackets inside names cannot be
+    # parsed by balancing them. Match registered names, longest first, to avoid
+    # granting a shorter database name that is a prefix of the intended one.
+    names = sorted(
+        (name for (name,) in db.session.query(Database.database_name).all()),
+        key=len,
+        reverse=True,
+    )
+    separator = "].(id:" if view_menu_name == "database_access" else "].["
+    database_names: set[str] = set()
+    for permission in permissions:
+        for name in names:
+            if permission.startswith(f"[{name}{separator}"):
+                database_names.add(name)
+                break
+    return database_names
 
 
-class DatabaseFilter(BaseFilter):  # pylint: disable=too-few-public-methods
+class DatabaseFilter(BaseFilter):
     # TODO(bogdan): consider caching.
 
-    def apply(self, query: Query, value: Any) -> Query:
-        """
-        Dynamic Filters need to be applied to the Query before we filter
-        databases with anything else. This way you can show/hide databases using
-        Feature Flags for example in conjunction with the regular role filtering.
-        If not, if an user has access to all Databases it would skip this dynamic
-        filtering.
-        """
-
+    @staticmethod
+    def apply_dynamic_filters(query: Query) -> Query:
+        """Deployment filters apply even when grants cover all databases."""
         if dynamic_filters := current_app.config["EXTRA_DYNAMIC_QUERY_FILTERS"]:
             if dynamic_databases_filter := dynamic_filters.get("databases"):
                 query = dynamic_databases_filter(query)
+        return query
 
-        # We can proceed with default filtering now
+    def apply(self, query: Query, value: Any) -> Query:
+        query = self.apply_dynamic_filters(query)
         if security_manager.can_access_all_databases():
             return query
 

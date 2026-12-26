@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import pytest
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from pytest_mock import MockerFixture
 from sqlalchemy import create_engine
@@ -28,6 +29,11 @@ def test_can_access_databases(mocker: MockerFixture) -> None:
     """
     Test the `can_access_databases` function.
     """
+    mocker.patch(
+        "superset.databases.filters.db.session.query"
+    ).return_value.all.return_value = [
+        (name,) for name in ["my_db", "my_other_db", "third_db"]
+    ]
     mocker.patch.object(
         security_manager,
         "user_view_menu_names",
@@ -50,6 +56,42 @@ def test_can_access_databases(mocker: MockerFixture) -> None:
     assert can_access_databases("database_access") == {"my_db", "my_other_db"}
     assert can_access_databases("catalog_access") == {"my_db"}
     assert can_access_databases("schema_access") == {"my_db", "third_db"}
+
+
+@pytest.mark.parametrize(
+    ("permission", "suffix"),
+    [
+        ("database_access", "(id:42)"),
+        ("catalog_access", "[catalog]"),
+        ("schema_access", "[catalog].[schema]"),
+        ("datasource_access", "[catalog].[schema].[table](id:1)"),
+    ],
+)
+@pytest.mark.parametrize(
+    "database_name",
+    [
+        "warehouse",
+        "warehouse [prod].eu",
+        "warehouse [prod].[eu]",
+        "q]",
+        "a[b",
+        "warehouse [prod].[eu",
+        "warehouse [prod].eu]",
+    ],
+)
+def test_can_access_databases_preserves_bracket_dot(
+    mocker: MockerFixture, permission: str, suffix: str, database_name: str
+) -> None:
+    """Preserve literal brackets rather than interpreting them as nesting."""
+    mocker.patch(
+        "superset.databases.filters.db.session.query"
+    ).return_value.all.return_value = [("warehouse [prod",), (database_name,)]
+    mocker.patch.object(
+        security_manager,
+        "user_view_menu_names",
+        return_value={f"[{database_name}].{suffix}"},
+    )
+    assert can_access_databases(permission) == {database_name}
 
 
 def test_database_filter_full_db_access(mocker: MockerFixture) -> None:
@@ -86,6 +128,11 @@ def test_database_filter(mocker: MockerFixture) -> None:
         "can_access_all_databases",
         return_value=False,
     )
+    mocker.patch(
+        "superset.databases.filters.db.session.query"
+    ).return_value.all.return_value = [
+        (name,) for name in ["my_db", "my_other_db", "third_db"]
+    ]
     mocker.patch.object(
         security_manager,
         "user_view_menu_names",
@@ -121,3 +168,25 @@ def test_database_filter(mocker: MockerFixture) -> None:
         str(compiled_query)
         == "SELECT dbs.id, dbs.verbose_name, dbs.database_name, dbs.sqlalchemy_uri, dbs.password, dbs.cache_timeout, dbs.select_as_create_table_as, dbs.expose_in_sqllab, dbs.configuration_method, dbs.allow_run_async, dbs.allow_file_upload, dbs.allow_ctas, dbs.allow_cvas, dbs.allow_dml, dbs.force_ctas_schema, dbs.extra, dbs.encrypted_extra, dbs.impersonate_user, dbs.server_cert, dbs.is_managed_externally, dbs.external_url, dbs.created_on, dbs.changed_on, dbs.created_by_fk, dbs.changed_by_fk, dbs.uuid, ssh_tunnels_1.id AS id_1, ssh_tunnels_1.database_id, ssh_tunnels_1.server_address, ssh_tunnels_1.server_port, ssh_tunnels_1.username, ssh_tunnels_1.password AS password_1, ssh_tunnels_1.private_key, ssh_tunnels_1.private_key_password, ssh_tunnels_1.server_host_key, ssh_tunnels_1.created_on AS created_on_1, ssh_tunnels_1.changed_on AS changed_on_1, ssh_tunnels_1.created_by_fk AS created_by_fk_1, ssh_tunnels_1.changed_by_fk AS changed_by_fk_1, ssh_tunnels_1.extra_json, ssh_tunnels_1.uuid AS uuid_1 \nFROM dbs LEFT OUTER JOIN ssh_tunnels AS ssh_tunnels_1 ON dbs.id = ssh_tunnels_1.database_id \nWHERE ('[' || dbs.database_name || '].(id:' || CAST(dbs.id AS VARCHAR) || ')') IN ('[my_db].(id:42)', '[my_other_db].(id:43)') OR dbs.database_name IN ('my_db', 'my_other_db', 'third_db')"  # noqa: E501
     )
+
+
+def test_can_access_databases_ignores_unregistered_names(mocker: MockerFixture) -> None:
+    """Stale permissions must not invent database names from bracket delimiters."""
+    query = mocker.patch("superset.databases.filters.db.session.query")
+    query.return_value.all.return_value = [("unrelated",)]
+    mocker.patch.object(
+        security_manager,
+        "user_view_menu_names",
+        return_value={"[missing].[schema]"},
+    )
+    assert can_access_databases("schema_access") == set()
+
+
+def test_can_access_databases_without_grants_skips_lookup(
+    mocker: MockerFixture,
+) -> None:
+    """Avoid querying registered names when there are no grants to match."""
+    query = mocker.patch("superset.databases.filters.db.session.query")
+    mocker.patch.object(security_manager, "user_view_menu_names", return_value=set())
+    assert can_access_databases("schema_access") == set()
+    query.assert_not_called()

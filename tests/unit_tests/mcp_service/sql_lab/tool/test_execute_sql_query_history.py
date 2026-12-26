@@ -74,6 +74,10 @@ def caller(user: User) -> Iterator[None]:
             "superset.security.SupersetSecurityManager.can_access_all_queries",
             return_value=False,
         ),
+        patch(
+            "superset.security.SupersetSecurityManager.can_access_all_datasources",
+            return_value=True,
+        ),
     ):
         yield
 
