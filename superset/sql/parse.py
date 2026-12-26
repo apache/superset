@@ -54,6 +54,9 @@ from sqlglot.optimizer.scope import (
     ScopeType,
     traverse_scope,
 )
+from sqlglot.parser import Parser
+from sqlglot.parsers.duckdb import DuckDBParser
+from sqlglot.parsers.postgres import PostgresParser
 from sqlglot.tokens import Token, Tokenizer, TokenType
 
 from superset.exceptions import QueryClauseValidationException, SupersetParseError
@@ -611,6 +614,74 @@ def _normalized_generator(
         {"MULTI_ARG_DISTINCT": True},
     )
     return normalized_cls(dialect=dialect, pretty=pretty, comments=comments)
+
+
+def _build_generate_series(args: list[exp.Expression]) -> exp.Expression:
+    """
+    ``GENERATE_SERIES`` with a step that is kept if it is an interval without a unit.
+
+    sqlglot's builder parses the text of such a step again, unquoted, which fails for
+    a literal like ``'1 day 12:00'``.
+    """
+    if (
+        len(args) == 3
+        and isinstance(args[2], exp.Interval)
+        and not args[2].args.get("unit")
+    ):
+        return exp.ExplodingGenerateSeries.from_arg_list(args)
+    return PostgresParser.FUNCTIONS["GENERATE_SERIES"](args)
+
+
+@lru_cache(maxsize=None)
+def _normalized_parser_class(parser_class: type[Parser]) -> type[Parser]:
+    """
+    Parser class that keeps interval literals it can't fully represent.
+
+    sqlglot reads ``INTERVAL '1 day'`` as the number ``1`` and the unit ``DAY``. It
+    looks for that pair anywhere in the literal and drops the rest, so regenerating
+    the SQL turns ``INTERVAL '1 day 02:30:00'`` into ``INTERVAL '1 DAY'``, ``'1 day
+    ago'`` into one day ahead and ``'P1M'`` (a month) into one minute. Split only
+    literals made of a single number and unit, and keep any other one as written, the
+    way sqlglot already does for literals with several units.
+    """
+
+    def _parse_interval_span(
+        self: Parser, this: exp.Expression, parse_function_unit: bool = True
+    ) -> exp.Interval:
+        if (
+            this
+            and this.is_string
+            and len(exp.INTERVAL_STRING_RE.findall(this.name)) == 1
+            and not exp.INTERVAL_STRING_RE.fullmatch(this.name)
+        ):
+            return self.expression(exp.Interval(this=this))
+        return parser_class._parse_interval_span(self, this, parse_function_unit)
+
+    overrides: dict[str, Any] = {"_parse_interval_span": _parse_interval_span}
+    if (
+        parser_class.FUNCTIONS.get("GENERATE_SERIES")
+        is PostgresParser.FUNCTIONS["GENERATE_SERIES"]
+    ):
+        overrides["FUNCTIONS"] = {
+            **parser_class.FUNCTIONS,
+            "GENERATE_SERIES": _build_generate_series,
+        }
+    return type(f"Normalized{parser_class.__name__}", (parser_class,), overrides)
+
+
+def _normalizing_dialect(dialect_name: DialectType) -> Dialect:
+    """
+    The dialect to parse SQL with when the same dialect writes it back.
+
+    Only PostgreSQL, the dialects based on it and DuckDB are adjusted: they take the
+    unit inside the interval literal. Others, like MySQL, need it after the literal.
+    """
+    dialect = Dialect.get_or_raise(dialect_name)
+    if issubclass(dialect.parser_class, (PostgresParser, DuckDBParser)):
+        # copied, since a dialect configured as an instance is returned as is
+        dialect = copy.copy(dialect)
+        dialect.parser_class = _normalized_parser_class(dialect.parser_class)
+    return dialect
 
 
 class RLSMethod(enum.Enum):
@@ -2408,7 +2479,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         _check_script_length(script, engine)
         dialect = SQLGLOT_DIALECTS.get(engine)
         try:
-            statements = sqlglot.parse(script, dialect=dialect)
+            statements = sqlglot.parse(script, dialect=_normalizing_dialect(dialect))
         except sqlglot.errors.ParseError as ex:
             # If parsing fails with base dialect (or no dialect for unknown engines)
             # and the script contains backticks, retry with MySQL dialect which
@@ -4536,7 +4607,9 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         """
         _check_script_length(predicate, self.engine)
         try:
-            return sqlglot.parse_one(predicate, dialect=self._dialect)
+            return sqlglot.parse_one(
+                predicate, dialect=_normalizing_dialect(self._dialect)
+            )
         except sqlglot.errors.ParseError as ex:
             kwargs = (
                 {
@@ -6422,7 +6495,10 @@ class _CommentNormalizer:
             reparsed = [
                 statement
                 for statement in _collect_sql_statements(
-                    sqlglot.parse(self._prefix + output, dialect=self._lexer)
+                    sqlglot.parse(
+                        self._prefix + output,
+                        dialect=_normalizing_dialect(self._lexer),
+                    )
                 )
                 if statement
             ]
@@ -6538,6 +6614,8 @@ def transpile_to_dialect(
 
     try:
         _check_script_length(sql, source_engine)
+        if source_dialect == target_dialect:
+            source_dialect = _normalizing_dialect(source_dialect)
         parsed = sqlglot.parse_one(sql, dialect=source_dialect)
         return Dialect.get_or_raise(target_dialect).generate(
             parsed,
