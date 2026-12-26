@@ -109,7 +109,7 @@ dependencies = [
     "sshtunnel>=0.5.1, <0.6",
     "simplejson>=4.3.0",
     "slack_sdk>=3.46.0, <4",
-    "sqlalchemy>=2.0.57, <2.1",
+    "sqlalchemy>=2.0.59, <2.1",
     "sqlalchemy-continuum>=2.0.0, <3.0.0",
     "sqlalchemy-utils>=0.43.0, <0.44", # expanding lowerbound to work with pydoris
     # Dialect-specific gaps/bugs against this pin are worked around in
@@ -231,7 +231,7 @@ fastmcp = [
     "joserfc>=1.8.0",
     # Security: CVE-2026-53537, CVE-2026-53538, CVE-2026-53539, CVE-2026-53540
     # - python-multipart (pulled in transitively via fastmcp-slim and mcp).
-    "python-multipart>=0.0.33",
+    "python-multipart>=0.0.37",
     # The PNG chart preview kills a timed-out capture's browser process tree.
     "psutil>=5.9.0,<8.0",
 ]
@@ -584,6 +584,9 @@ section-order = [
 banned-api = { json = { msg = "Use superset.utils.json instead" }, simplejson = { msg = "Use superset.utils.json instead" } }
 
 [tool.ruff.format]
+# Skip formatting in frozen doc snapshot, generated for each release.
+exclude = ["docs/*_versioned_docs/**"]
+
 # Like Black, use double quotes for strings.
 quote-style = "double"
 

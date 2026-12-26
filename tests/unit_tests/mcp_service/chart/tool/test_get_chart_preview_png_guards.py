@@ -345,8 +345,10 @@ async def test_cancellation_kills_the_browser_and_releases_the_slot(
     with capture_environment(hang_in_browser, browser_manager=ChromiumStandIn):
         task = asyncio.create_task(module._generate_png_preview(104, request()))
         await wait_until(
-            lambda: bool(ChromiumStandIn.instances)
-            and ChromiumStandIn.instances[0].process is not None
+            lambda: (
+                bool(ChromiumStandIn.instances)
+                and ChromiumStandIn.instances[0].process is not None
+            )
         )
         process = ChromiumStandIn.instances[0].process
         assert process is not None
@@ -682,8 +684,10 @@ async def preview_through_auth_hook() -> Any:
 
 async def first_browser() -> subprocess.Popen[bytes]:
     await wait_until(
-        lambda: bool(ChromiumStandIn.instances)
-        and ChromiumStandIn.instances[0].process is not None
+        lambda: (
+            bool(ChromiumStandIn.instances)
+            and ChromiumStandIn.instances[0].process is not None
+        )
     )
     process = ChromiumStandIn.instances[0].process
     assert process is not None

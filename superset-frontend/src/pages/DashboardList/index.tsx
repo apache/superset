@@ -179,6 +179,246 @@ const DASHBOARD_COLUMNS_TO_FETCH = [
     : []),
 ];
 
+// Defined at module scope so the cells keep a stable component type across
+// renders; nested definitions would remount the cells on every render
+// (see #45312).
+function DashboardNameCell({
+  row: {
+    original: {
+      id,
+      url,
+      dashboard_title: canonicalTitle,
+      localized_title: localizedTitle,
+      certified_by: certifiedBy,
+      certification_details: certificationDetails,
+      description,
+    },
+  },
+}: any) {
+  // Master's i18n hook supplies `localized_title`; the link and its
+  // tooltip both read the localized one when there is one.
+  const dashboardTitle = localizedTitle ?? canonicalTitle;
+  return (
+    <ListViewTitleCell
+      trailing={
+        <>
+          {description && <InfoTooltip tooltip={description} />}
+          <ViewListExtension
+            viewId={ViewLocations.listView.dashboard.nameCell}
+            viewProps={{ assetId: id }}
+          />
+        </>
+      }
+    >
+      <Link to={url} title={dashboardTitle}>
+        {certifiedBy && (
+          <>
+            <CertifiedBadge
+              certifiedBy={certifiedBy}
+              details={certificationDetails}
+            />{' '}
+          </>
+        )}
+        {dashboardTitle}
+      </Link>
+    </ListViewTitleCell>
+  );
+}
+
+function DashboardStatusCell({
+  row: {
+    original: { status, id },
+  },
+}: any) {
+  return (
+    <>
+      <PublishedLabel isPublished={status === DashboardStatus.PUBLISHED} />
+      <ViewListExtension
+        viewId={ViewLocations.listView.dashboard.statusCell}
+        viewProps={{ assetId: id }}
+      />
+    </>
+  );
+}
+
+function DashboardTagsCell({
+  row: {
+    original: { tags = [] },
+  },
+}: {
+  row: {
+    original: {
+      tags: TagType[];
+    };
+  };
+}) {
+  // Only show custom type tags
+  return (
+    <TagsList
+      tags={tags.filter(
+        (tag: TagType) =>
+          tag.type === 'TagTypes.custom' || tag.type === TagTypeEnum.Custom,
+      )}
+      maxTags={3}
+    />
+  );
+}
+
+function DashboardEditorsCell({
+  row: {
+    original: { editors = [] },
+  },
+}: any) {
+  return <SubjectPile subjects={editors} />;
+}
+
+function DashboardViewersCell({
+  row: {
+    original: { viewers = [], published },
+  },
+}: any) {
+  return <ViewersCell viewers={viewers} published={published} />;
+}
+
+function DashboardModifiedCell({
+  row: {
+    original: { changed_on_delta_humanized: changedOn, changed_by: changedBy },
+  },
+}: any) {
+  return <ModifiedInfo date={changedOn} user={changedBy} />;
+}
+
+function DashboardActionsCell({
+  original,
+  user,
+  canEdit,
+  canExport,
+  canDelete,
+  softDelete,
+  refreshData,
+  addSuccessToast,
+  addDangerToast,
+  openDashboardEditModal,
+  handleBulkDashboardExport,
+}: {
+  original: Dashboard;
+  user: DashboardListProps['user'];
+  canEdit: boolean;
+  canExport: boolean;
+  canDelete: boolean;
+  softDelete: boolean;
+  refreshData: () => void;
+  addSuccessToast: DashboardListProps['addSuccessToast'];
+  addDangerToast: DashboardListProps['addDangerToast'];
+  openDashboardEditModal: (dashboard: Dashboard) => void;
+  handleBulkDashboardExport: (dashboardsToExport: Dashboard[]) => void;
+}) {
+  const allowEdit = isUserEditorOrAdmin(
+    user,
+    original.editors,
+    original.extra_editors,
+  );
+  const handleDelete = () =>
+    handleDashboardDelete(
+      original,
+      refreshData,
+      addSuccessToast,
+      addDangerToast,
+    );
+  const handleEdit = () => openDashboardEditModal(original);
+  const handleExport = () => handleBulkDashboardExport([original]);
+
+  return (
+    <Actions className="actions">
+      {canEdit && (
+        <ActionButton
+          label={t('Edit')}
+          tooltip={
+            allowEdit
+              ? t('Edit')
+              : t(
+                  'You must be a dashboard editor in order to edit. Please reach out to a dashboard editor to request modifications or edit access.',
+                )
+          }
+          placement="bottom"
+          icon={<Icons.EditOutlined data-test="edit-alt" iconSize="l" />}
+          dataTest="dashboard-row-edit"
+          disabled={!allowEdit}
+          onClick={handleEdit}
+        />
+      )}
+      {canExport && (
+        <ActionButton
+          label={t('Export')}
+          tooltip={t('Export')}
+          placement="bottom"
+          icon={<Icons.DownloadOutlined iconSize="l" />}
+          dataTest="dashboard-row-export"
+          onClick={handleExport}
+        />
+      )}
+      {canDelete && (
+        <ConfirmStatusChange
+          recoverable={softDelete}
+          title={
+            softDelete
+              ? archiveTitle(original.dashboard_title)
+              : t('Please confirm')
+          }
+          description={
+            <>
+              {softDelete ? (
+                archiveConfirmContent('dashboard', t('dashboard'))
+              ) : (
+                <>
+                  {t('Are you sure you want to delete')}{' '}
+                  <b>{original.dashboard_title}</b>?
+                </>
+              )}
+              <ViewListExtension
+                viewId={ViewLocations.listView.dashboard.deleteConfirmation}
+                viewProps={{ assetId: original.id }}
+              />
+            </>
+          }
+          onConfirm={handleDelete}
+        >
+          {confirmDelete => (
+            <ActionButton
+              label={deleteActionLabel()}
+              tooltip={
+                allowEdit
+                  ? deleteActionLabel()
+                  : softDelete
+                    ? t(
+                        'You must be a dashboard editor in order to archive. Please reach out to a dashboard editor to request modifications or edit access.',
+                      )
+                    : t(
+                        'You must be a dashboard editor in order to delete. Please reach out to a dashboard editor to request modifications or edit access.',
+                      )
+              }
+              placement="bottom"
+              icon={
+                <Icons.DeleteOutlined
+                  iconSize="l"
+                  data-test="dashboard-list-trash-icon"
+                />
+              }
+              dataTest="dashboard-row-delete"
+              disabled={!allowEdit}
+              onClick={confirmDelete}
+            />
+          )}
+        </ConfirmStatusChange>
+      )}
+      <ViewListExtension
+        viewId={ViewLocations.listView.dashboard.actions}
+        viewProps={{ assetId: original.id }}
+      />
+    </Actions>
+  );
+}
+
 function DashboardList(props: DashboardListProps) {
   const { addDangerToast, addSuccessToast, user } = props;
   const isMobile = useIsMobile();
@@ -388,21 +628,56 @@ function DashboardList(props: DashboardListProps) {
     );
   }
 
+  const renderFaveStarCell = useCallback(
+    ({
+      row: {
+        original: { id },
+      },
+    }: CellProps<Dashboard>) =>
+      user?.userId && (
+        <FaveStar
+          itemId={id}
+          saveFaveStar={saveFavoriteStatus}
+          isStarred={favoriteStatus[id]}
+        />
+      ),
+    [user, saveFavoriteStatus, favoriteStatus],
+  );
+
+  const renderActionsCell = useCallback(
+    ({ row: { original } }: CellProps<Dashboard>) => (
+      <DashboardActionsCell
+        original={original}
+        user={user}
+        canEdit={canEdit}
+        canExport={canExport}
+        canDelete={canDelete}
+        softDelete={softDelete}
+        refreshData={refreshData}
+        addSuccessToast={addSuccessToast}
+        addDangerToast={addDangerToast}
+        openDashboardEditModal={openDashboardEditModal}
+        handleBulkDashboardExport={handleBulkDashboardExport}
+      />
+    ),
+    [
+      user,
+      canEdit,
+      canExport,
+      canDelete,
+      softDelete,
+      refreshData,
+      addSuccessToast,
+      addDangerToast,
+      openDashboardEditModal,
+      handleBulkDashboardExport,
+    ],
+  );
+
   const columns = useMemo<ListViewColumn<Dashboard>[]>(
     () => [
       {
-        Cell: ({
-          row: {
-            original: { id },
-          },
-        }: any) =>
-          user?.userId && (
-            <FaveStar
-              itemId={id}
-              saveFaveStar={saveFavoriteStatus}
-              isStarred={favoriteStatus[id]}
-            />
-          ),
+        Cell: renderFaveStarCell,
         Header: '',
         id: 'id',
         disableSortBy: true,
@@ -410,69 +685,14 @@ function DashboardList(props: DashboardListProps) {
         hidden: !user?.userId,
       },
       {
-        Cell: ({
-          row: {
-            original: {
-              id,
-              url,
-              dashboard_title: canonicalTitle,
-              localized_title: localizedTitle,
-              certified_by: certifiedBy,
-              certification_details: certificationDetails,
-              description,
-            },
-          },
-        }: any) => {
-          // Master's i18n hook supplies `localized_title`; the link and its
-          // tooltip both read the localized one when there is one.
-          const dashboardTitle = localizedTitle ?? canonicalTitle;
-          return (
-            <ListViewTitleCell
-              trailing={
-                <>
-                  {description && <InfoTooltip tooltip={description} />}
-                  <ViewListExtension
-                    viewId={ViewLocations.listView.dashboard.nameCell}
-                    viewProps={{ assetId: id }}
-                  />
-                </>
-              }
-            >
-              <Link to={url} title={dashboardTitle}>
-                {certifiedBy && (
-                  <>
-                    <CertifiedBadge
-                      certifiedBy={certifiedBy}
-                      details={certificationDetails}
-                    />{' '}
-                  </>
-                )}
-                {dashboardTitle}
-              </Link>
-            </ListViewTitleCell>
-          );
-        },
+        Cell: DashboardNameCell,
         Header: t('Name'),
         accessor: 'dashboard_title',
         layout: 'title',
         id: 'dashboard_title',
       },
       {
-        Cell: ({
-          row: {
-            original: { status, id },
-          },
-        }: any) => (
-          <>
-            <PublishedLabel
-              isPublished={status === DashboardStatus.PUBLISHED}
-            />
-            <ViewListExtension
-              viewId={ViewLocations.listView.dashboard.statusCell}
-              viewProps={{ assetId: id }}
-            />
-          </>
-        ),
+        Cell: DashboardStatusCell,
         Header: t('Status'),
         accessor: 'published',
         layout: 'status',
@@ -480,27 +700,7 @@ function DashboardList(props: DashboardListProps) {
         className: 'no-ellipsis',
       },
       {
-        Cell: ({
-          row: {
-            original: { tags = [] },
-          },
-        }: {
-          row: {
-            original: {
-              tags: TagType[];
-            };
-          };
-        }) => (
-          // Only show custom type tags
-          <TagsList
-            tags={tags.filter(
-              (tag: TagType) =>
-                tag.type === 'TagTypes.custom' ||
-                tag.type === TagTypeEnum.Custom,
-            )}
-            maxTags={3}
-          />
-        ),
+        Cell: DashboardTagsCell,
         Header: t('Tags'),
         accessor: 'tags',
         disableSortBy: true,
@@ -509,11 +709,7 @@ function DashboardList(props: DashboardListProps) {
         id: 'tags',
       },
       {
-        Cell: ({
-          row: {
-            original: { editors = [] },
-          },
-        }: any) => <SubjectPile subjects={editors} />,
+        Cell: DashboardEditorsCell,
         Header: t('Editors'),
         accessor: 'editors',
         disableSortBy: true,
@@ -523,13 +719,7 @@ function DashboardList(props: DashboardListProps) {
       ...(isFeatureEnabled(FeatureFlag.EnableViewers)
         ? [
             {
-              Cell: ({
-                row: {
-                  original: { viewers = [], published },
-                },
-              }: any) => (
-                <ViewersCell viewers={viewers} published={published} />
-              ),
+              Cell: DashboardViewersCell,
               Header: t('Viewers'),
               accessor: 'viewers',
               disableSortBy: true,
@@ -539,130 +729,14 @@ function DashboardList(props: DashboardListProps) {
           ]
         : []),
       {
-        Cell: ({
-          row: {
-            original: {
-              changed_on_delta_humanized: changedOn,
-              changed_by: changedBy,
-            },
-          },
-        }: any) => <ModifiedInfo date={changedOn} user={changedBy} />,
+        Cell: DashboardModifiedCell,
         Header: t('Last modified'),
         accessor: 'changed_on_delta_humanized',
         layout: 'dateRelative',
         id: 'changed_on_delta_humanized',
       },
       {
-        Cell: ({ row: { original } }: CellProps<Dashboard>) => {
-          const allowEdit = isUserEditorOrAdmin(
-            user,
-            original.editors,
-            original.extra_editors,
-          );
-          const handleDelete = () =>
-            handleDashboardDelete(
-              original,
-              refreshData,
-              addSuccessToast,
-              addDangerToast,
-            );
-          const handleEdit = () => openDashboardEditModal(original);
-          const handleExport = () => handleBulkDashboardExport([original]);
-
-          return (
-            <Actions className="actions">
-              {canEdit && (
-                <ActionButton
-                  label={t('Edit')}
-                  tooltip={
-                    allowEdit
-                      ? t('Edit')
-                      : t(
-                          'You must be a dashboard editor in order to edit. Please reach out to a dashboard editor to request modifications or edit access.',
-                        )
-                  }
-                  placement="bottom"
-                  icon={
-                    <Icons.EditOutlined data-test="edit-alt" iconSize="l" />
-                  }
-                  dataTest="dashboard-row-edit"
-                  disabled={!allowEdit}
-                  onClick={handleEdit}
-                />
-              )}
-              {canExport && (
-                <ActionButton
-                  label={t('Export')}
-                  tooltip={t('Export')}
-                  placement="bottom"
-                  icon={<Icons.DownloadOutlined iconSize="l" />}
-                  dataTest="dashboard-row-export"
-                  onClick={handleExport}
-                />
-              )}
-              {canDelete && (
-                <ConfirmStatusChange
-                  recoverable={softDelete}
-                  title={
-                    softDelete
-                      ? archiveTitle(original.dashboard_title)
-                      : t('Please confirm')
-                  }
-                  description={
-                    <>
-                      {softDelete ? (
-                        archiveConfirmContent('dashboard', t('dashboard'))
-                      ) : (
-                        <>
-                          {t('Are you sure you want to delete')}{' '}
-                          <b>{original.dashboard_title}</b>?
-                        </>
-                      )}
-                      <ViewListExtension
-                        viewId={
-                          ViewLocations.listView.dashboard.deleteConfirmation
-                        }
-                        viewProps={{ assetId: original.id }}
-                      />
-                    </>
-                  }
-                  onConfirm={handleDelete}
-                >
-                  {confirmDelete => (
-                    <ActionButton
-                      label={deleteActionLabel()}
-                      tooltip={
-                        allowEdit
-                          ? deleteActionLabel()
-                          : softDelete
-                            ? t(
-                                'You must be a dashboard editor in order to archive. Please reach out to a dashboard editor to request modifications or edit access.',
-                              )
-                            : t(
-                                'You must be a dashboard editor in order to delete. Please reach out to a dashboard editor to request modifications or edit access.',
-                              )
-                      }
-                      placement="bottom"
-                      icon={
-                        <Icons.DeleteOutlined
-                          iconSize="l"
-                          data-test="dashboard-list-trash-icon"
-                        />
-                      }
-                      dataTest="dashboard-row-delete"
-                      disabled={!allowEdit}
-                      onClick={confirmDelete}
-                    />
-                  )}
-                </ConfirmStatusChange>
-              )}
-              <ViewListExtension
-                viewId={ViewLocations.listView.dashboard.actions}
-                viewProps={{ assetId: original.id }}
-              />
-            </Actions>
-          );
-        },
+        Cell: renderActionsCell,
         Header: t('Actions'),
         id: 'actions',
         layout: 'actions',
@@ -680,13 +754,8 @@ function DashboardList(props: DashboardListProps) {
       canEdit,
       canDelete,
       canExport,
-      saveFavoriteStatus,
-      favoriteStatus,
-      refreshData,
-      addSuccessToast,
-      addDangerToast,
-      handleBulkDashboardExport,
-      openDashboardEditModal,
+      renderFaveStarCell,
+      renderActionsCell,
     ],
   );
 

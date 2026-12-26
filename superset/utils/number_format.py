@@ -37,9 +37,10 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
+from collections.abc import Iterable
 from decimal import Decimal, ROUND_HALF_UP
 from functools import lru_cache
-from typing import Any, Iterable
+from typing import Any
 
 from babel.numbers import format_currency, get_currency_symbol
 from flask import current_app
