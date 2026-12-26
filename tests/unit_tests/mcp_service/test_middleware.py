@@ -1955,6 +1955,81 @@ class TestToolResultWrapping:
         assert result.meta == original.meta
 
     @pytest.mark.asyncio
+    async def test_info_byte_limit_includes_truncation_notes(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """The columns fit after clipping, but the detailed note puts them over."""
+        from fastmcp.tools import ToolResult
+
+        from superset.mcp_service.dataset.schemas import DatasetInfo, TableColumnInfo
+
+        guard = ResponseSizeGuardMiddleware()
+        context = MagicMock()
+        context.message.name = "get_dataset_info"
+        payload = DatasetInfo(
+            id=10,
+            table_name="sales",
+            columns=[
+                TableColumnInfo(column_name=f"c{i:03d}", description="x" * 339)
+                for i in range(120)
+            ],
+        ).model_dump(mode="json", by_alias=True)
+        original = ToolResult(structured_content=payload)
+        with (
+            patch("superset.mcp_service.middleware.get_user_id", return_value=1),
+            patch(
+                "superset.mcp_service.middleware.event_logger", new_callable=MagicMock
+            ) as logger,
+        ):
+            result = await guard.on_call_tool(context, AsyncMock(return_value=original))
+
+        text = result.content[0].text
+        size = len(text.encode("utf-8"))
+        assert size <= guard.max_bytes
+        assert result.structured_content == utils_json.loads(text)
+        assert result.structured_content["_response_truncated"] is True
+        assert result.structured_content["_truncation_notes"]
+        assert (
+            result.structured_content["columns"]
+            == payload["columns"][: guard.max_list_items]
+        )
+        audit = logger.log.call_args.kwargs["curated_payload"]
+        assert audit["truncated_bytes"] == size
+        assert "columns" in audit["truncation_notes"][0]
+        assert (
+            audit["truncation_notes"] != result.structured_content["_truncation_notes"]
+        )
+        assert audit["truncation_notes"][0] in caplog.text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param({"id": 1, "description": "x" * 1000}, id="warning-too-large"),
+            pytest.param(
+                {"id": 1, **{f"field_{i}": i for i in range(10)}},
+                id="nothing-to-truncate",
+            ),
+        ],
+    )
+    async def test_info_rejects_payload_that_cannot_fit(
+        self, payload: dict[str, Any]
+    ) -> None:
+        guard = ResponseSizeGuardMiddleware(max_bytes=100)
+        context = MagicMock()
+        context.message.name = "get_dataset_info"
+        context.message.arguments = {}
+        original = self._make_tool_result(payload)
+        with (
+            patch("superset.mcp_service.middleware.get_user_id", return_value=1),
+            patch(
+                "superset.mcp_service.middleware.event_logger", new_callable=MagicMock
+            ),
+            pytest.raises(ToolError),
+        ):
+            await guard.on_call_tool(context, AsyncMock(return_value=original))
+
+    @pytest.mark.asyncio
     async def test_info_tool_result_is_truncated_and_rewrapped(self) -> None:
         """Truncate a ToolResult-wrapped info response and return a ToolResult."""
         from fastmcp.tools import ToolResult
