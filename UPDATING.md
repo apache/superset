@@ -267,6 +267,13 @@ assists people when migrating to a new version.
   unknown column, table, schema or object or a syntax error, such as SQLite's
   `no such column` (#47987). The 422 body carries the driver's message.
   Connection and other server-side failures still return 500.
+- The bootstrap payload (`menu_data.navbar_right.version_string`) now includes
+  the release version string for signed-in users only; for anonymous users,
+  such as on the login page, it is an empty string. The `/version` endpoint is
+  unchanged. To include the version string for anonymous users again, set
+  `EXPOSE_BUILD_DETAILS_TO_USERS = True` in `superset_config.py` (or the
+  `SUPERSET_EXPOSE_BUILD_DETAILS` environment variable), which also sends the
+  git SHA and build number to every user.
 - Strict table-name matching (SQL Lab, alert/report SQL, MCP `execute_sql` and
   the Superset meta database) now considers only physical datasets. A role
   whose only grant on a table is `datasource_access` on a virtual (SQL-backed)
@@ -3657,7 +3664,7 @@ When the MCP service has JWT auth enabled (`MCP_AUTH_ENABLED = True`), an audien
 
 ### Build details (git SHA / build number) are admin-only by default
 
-The git SHA and build number surfaced in the "About" section, the bootstrap payload, and the public `/version` endpoint are now only included for admin users by default; the release version string is still shown to everyone. To expose the build details to all users (the previous behavior), set the `SUPERSET_EXPOSE_BUILD_DETAILS` environment variable (or `EXPOSE_BUILD_DETAILS_TO_USERS = True` in `superset_config.py`).
+The git SHA and build number surfaced in the "About" section, the bootstrap payload, and the public `/version` endpoint are now only included for admin users by default. The release version string is still shown to signed-in users, and the `/version` endpoint still returns it to everyone, but the bootstrap payload leaves it out for anonymous users. To expose the build details to all users (the previous behavior), set the `SUPERSET_EXPOSE_BUILD_DETAILS` environment variable (or `EXPOSE_BUILD_DETAILS_TO_USERS = True` in `superset_config.py`).
 
 ### Helm chart adopts Kubernetes recommended labels (breaking upgrade)
 

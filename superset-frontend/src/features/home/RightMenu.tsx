@@ -982,10 +982,11 @@ const RightMenu = ({
         </StyledAnchor>
       )}
       <TelemetryPixel
-        version={navbarRight.version_string}
-        // Build details may be redacted to empty/null for non-admins; fall back
-        // to the component's "unknown" defaults instead of emitting empty path
-        // segments in the Scarf pixel URL.
+        // Version details may be blank (the version string for signed-out
+        // users, build details for non-admins); fall back to the component's
+        // "unknown" defaults instead of emitting empty values in the Scarf
+        // pixel URL.
+        version={navbarRight.version_string || undefined}
         sha={navbarRight.version_sha || undefined}
         build={navbarRight.build_number || undefined}
         enabled={SCARF_ANALYTICS !== false}
