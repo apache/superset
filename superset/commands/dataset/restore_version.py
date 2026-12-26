@@ -19,13 +19,21 @@ previous version."""
 
 from __future__ import annotations
 
+from typing import Any
+
 from superset.commands.dataset.exceptions import (
     DatasetForbiddenError,
+    DatasetLogicalDuplicateError,
     DatasetNotFoundError,
     DatasetUpdateFailedError,
+    DatasetVersionRestoreDuplicateError,
 )
 from superset.commands.version_restore import BaseRestoreVersionCommand
 from superset.connectors.sqla.models import SqlaTable
+from superset.daos.dataset import DatasetDAO
+from superset.extensions import db
+from superset.models.core import Database
+from superset.sql.parse import Table
 from superset.time_range_limits.policy import check_restored_limits
 
 
@@ -40,9 +48,51 @@ class RestoreDatasetVersionCommand(BaseRestoreVersionCommand):
     not_found_exc = DatasetNotFoundError
     forbidden_exc = DatasetForbiddenError
     failed_exc = DatasetUpdateFailedError
+    conflict_exc = DatasetLogicalDuplicateError
 
     def _before_revert(self, entity: SqlaTable) -> str | None:
         return entity.extra
+
+    def _validate_snapshot(self, entity: SqlaTable, snapshot: Any) -> None:
+        # The snapshot carries the physical identity (database, catalog,
+        # schema, table_name), and another dataset may have claimed it
+        # since. Every other write path refuses that twin — create and
+        # update via validate_uniqueness, the importer's overwrite path
+        # likewise — so a version restore must too. There is no physical
+        # unique constraint on ``tables`` to catch a miss (see
+        # ``SqlaTable.__table_args__``), so this check is the only guard
+        # against landing two datasets on one physical table.
+        if (
+            snapshot.database_id,
+            snapshot.catalog,
+            snapshot.schema,
+            snapshot.table_name,
+        ) == (
+            entity.database_id,
+            entity.catalog,
+            entity.schema,
+            entity.table_name,
+        ):
+            # The restore does not move the dataset, so it cannot reclaim
+            # anything — even if a twin already shares the identity, a
+            # content-only revert must stay possible.
+            return
+        database = db.session.get(Database, snapshot.database_id)
+        if database is None:
+            # The snapshot's database is gone; the revert's own FK
+            # handling reports that failure.
+            return
+        # Hand the DAO a plain identity, not a probe ``SqlaTable``:
+        # constructing one with ``database=`` hooks it into
+        # ``Database.tables``, marks the database dirty, and evicts its
+        # engine cache on every restore. ``validate_update_uniqueness``
+        # is the update path's predicate — it bypasses the soft-delete
+        # visibility filter, so a soft-deleted twin blocks the reclaim
+        # exactly as it blocks an update (moving onto its identity would
+        # permanently block its own restore from trash).
+        identity = Table(snapshot.table_name, snapshot.schema, snapshot.catalog)
+        if not DatasetDAO.validate_update_uniqueness(database, identity, entity.id):
+            raise DatasetVersionRestoreDuplicateError(snapshot.table_name)
 
     def _after_revert(self, entity: SqlaTable, live: str | None) -> None:
         check_restored_limits(entity.extra, live, "dataset", "extra.time_range_limits")

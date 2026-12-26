@@ -114,6 +114,20 @@ def _restore_context(entity: MagicMock) -> Iterator[None]:
     query.filter_by.return_value = query
     query.with_for_update.return_value = query
     query.one_or_none.return_value = entity
+    # The base fetches the target snapshot once through
+    # filter(...).one_or_none() and hands it to the identity check and
+    # the engine. Give it the live entity's own identity so the check
+    # is a no-op here (the restore does not move the entity); the
+    # refusal itself is covered by the dedicated tests below.
+    snapshot = MagicMock()
+    snapshot.operation_type = 1
+    snapshot.slug = entity.slug
+    snapshot.database_id = entity.database_id
+    snapshot.catalog = entity.catalog
+    snapshot.schema = entity.schema
+    snapshot.table_name = entity.table_name
+    query.filter.return_value.one_or_none.return_value = snapshot
+    entity._snapshot = snapshot
     with (
         _validate_context(entity),
         patch("superset.commands.version_restore.db.session.query", return_value=query),
@@ -152,7 +166,9 @@ def test_registry_lookup_error_maps_to_failed_exc(
             cmd.run()
 
     assert excinfo.value.__cause__ is lookup
-    restore.assert_called_once_with(cmd.model_cls, cmd._uuid, 123, entity=entity)
+    restore.assert_called_once_with(
+        cmd.model_cls, cmd._uuid, 123, entity=entity, target_version=entity._snapshot
+    )
 
 
 @pytest.mark.parametrize("command_cls", _COMMAND_CLASSES)
@@ -181,7 +197,9 @@ def test_other_exceptions_still_pass_through_untranslated(
             cmd.run()
 
     assert excinfo.value is error
-    restore.assert_called_once_with(cmd.model_cls, cmd._uuid, 123, entity=entity)
+    restore.assert_called_once_with(
+        cmd.model_cls, cmd._uuid, 123, entity=entity, target_version=entity._snapshot
+    )
 
 
 _LIMITS_GLOBAL = span_policy(12)
@@ -300,3 +318,179 @@ def test_restore_checks_no_time_range_limits_while_the_flag_is_off(
     command_cls: type[BaseRestoreVersionCommand], app_context: None
 ) -> None:
     _restore_to(command_cls, _limits_text(9), _limits_text(13))
+
+
+@pytest.mark.parametrize(
+    "command_cls, module, dao_name, dao_method, claimed, message_fragment",
+    [
+        (
+            RestoreDashboardVersionCommand,
+            "superset.commands.dashboard.restore_version",
+            "DashboardDAO",
+            "validate_update_slug_uniqueness",
+            False,
+            "slug 'claimed-slug' is already in use",
+        ),
+        (
+            RestoreDatasetVersionCommand,
+            "superset.commands.dataset.restore_version",
+            "DatasetDAO",
+            "validate_update_uniqueness",
+            False,
+            "table 'claimed_table' is already in use",
+        ),
+    ],
+    ids=["dashboard", "dataset"],
+)
+def test_validate_snapshot_refuses_claimed_identity(
+    command_cls: type[BaseRestoreVersionCommand],
+    module: str,
+    dao_name: str,
+    dao_method: str,
+    claimed: bool,
+    message_fragment: str,
+    app_context: None,
+) -> None:
+    """A snapshot whose identity another row has since claimed is refused
+    with the command's conflict error — the check must actually run, not
+    merely be skippable. The message names the claimed field and value, so
+    the API response tells the user exactly what to rename."""
+    snapshot = MagicMock()
+    snapshot.slug = "claimed-slug"
+    snapshot.database_id = 1
+    snapshot.catalog = None
+    snapshot.schema = None
+    snapshot.table_name = "claimed_table"
+
+    entity = MagicMock()
+    entity.id = 1
+    entity.slug = "live-slug"
+    entity.database_id = 1
+    entity.catalog = None
+    entity.schema = None
+    entity.table_name = "live_table"
+
+    with (
+        patch(f"{module}.db") as mock_db,
+        patch(f"{module}.{dao_name}") as mock_dao,
+    ):
+        mock_db.session.get.return_value = MagicMock()
+        getattr(mock_dao, dao_method).return_value = claimed
+
+        with pytest.raises(command_cls.conflict_exc) as excinfo:
+            command_cls(uuid4(), uuid4())._validate_snapshot(entity, snapshot)
+
+        assert message_fragment in str(excinfo.value)
+        getattr(mock_dao, dao_method).assert_called_once()
+
+
+def test_identity_conflict_errors_without_a_value_keep_generic_message() -> None:
+    """A missing slug/table name cannot be named in the message, so the
+    conflict errors fall back to their generic wording instead of
+    rendering ``None``."""
+    from superset.commands.dashboard.exceptions import DashboardSlugConflictError
+    from superset.commands.dataset.exceptions import (
+        DatasetLogicalDuplicateError,
+        DatasetVersionRestoreDuplicateError,
+    )
+
+    assert "slug is now used" in str(DashboardSlugConflictError())
+    assert "slug is now used" in str(DashboardSlugConflictError(None))
+    # The base error keeps its original active-only wording for the trash
+    # restore; the version-restore subclass carries the archived-aware
+    # wording, generic when no table name is known.
+    assert "another active dataset" in str(DatasetLogicalDuplicateError())
+    assert "archived dataset still holds" in str(DatasetVersionRestoreDuplicateError())
+    assert "archived dataset still holds" in str(
+        DatasetVersionRestoreDuplicateError(None)
+    )
+    assert isinstance(
+        DatasetVersionRestoreDuplicateError("t"), DatasetLogicalDuplicateError
+    )
+    assert "None" not in str(DashboardSlugConflictError(None))
+    assert "None" not in str(DatasetVersionRestoreDuplicateError(None))
+
+
+@pytest.mark.parametrize(
+    "command_cls, module, dao_name, dao_method",
+    [
+        (
+            RestoreDashboardVersionCommand,
+            "superset.commands.dashboard.restore_version",
+            "DashboardDAO",
+            "validate_update_slug_uniqueness",
+        ),
+        (
+            RestoreDatasetVersionCommand,
+            "superset.commands.dataset.restore_version",
+            "DatasetDAO",
+            "validate_update_uniqueness",
+        ),
+    ],
+    ids=["dashboard", "dataset"],
+)
+def test_validate_snapshot_skips_identity_unchanged_restore(
+    command_cls: type[BaseRestoreVersionCommand],
+    module: str,
+    dao_name: str,
+    dao_method: str,
+    app_context: None,
+) -> None:
+    """When the snapshot identity equals the live one the restore moves
+    nothing, so it cannot reclaim anything: the probe is skipped even
+    if a twin already shares the identity, keeping content-only
+    reverts possible."""
+    snapshot = MagicMock()
+    snapshot.slug = "same-slug"
+    snapshot.database_id = 1
+    snapshot.catalog = None
+    snapshot.schema = None
+    snapshot.table_name = "same_table"
+
+    entity = MagicMock()
+    entity.id = 1
+    entity.slug = "same-slug"
+    entity.database_id = 1
+    entity.catalog = None
+    entity.schema = None
+    entity.table_name = "same_table"
+
+    with (
+        patch(f"{module}.db") as mock_db,
+        patch(f"{module}.{dao_name}") as mock_dao,
+    ):
+        mock_db.session.get.return_value = MagicMock()
+        # The identity is claimed, so the check would refuse if it ran.
+        getattr(mock_dao, dao_method).return_value = False
+
+        command_cls(uuid4(), uuid4())._validate_snapshot(entity, snapshot)
+
+        getattr(mock_dao, dao_method).assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "command_cls", [RestoreDashboardVersionCommand, RestoreDatasetVersionCommand]
+)
+@pytest.mark.parametrize("operation_type, checked", [(1, True), (2, False)])
+def test_run_checks_identity_except_for_delete_versions(
+    command_cls: type[BaseRestoreVersionCommand],
+    operation_type: int,
+    checked: bool,
+    app_context: None,
+) -> None:
+    """run() refuses a claimed identity, but a DELETE version stays not-found."""
+    entity = MagicMock(is_managed_externally=False)
+    cmd = command_cls(uuid4(), uuid4())
+    assert command_cls.conflict_exc is not None
+    expected = command_cls.conflict_exc if checked else command_cls.not_found_exc
+    with (
+        _restore_context(entity),
+        patch(
+            "superset.commands.version_restore.resolve_version", return_value=(0, 123)
+        ),
+        patch("superset.commands.version_restore.restore_version", return_value=None),
+        patch.object(cmd, "_validate_snapshot", side_effect=command_cls.conflict_exc()),
+    ):
+        entity._snapshot.operation_type = operation_type
+        with pytest.raises(expected):
+            cmd.run()

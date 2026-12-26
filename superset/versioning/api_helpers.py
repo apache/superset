@@ -607,6 +607,17 @@ def restore_version_endpoint(
         RecycledChildIdentityError,
     )
 
+    # Fail-closed refusals answered 422 with the exception's own message,
+    # including the command's identity-conflict error (dataset physical
+    # table / dashboard slug claimed since the snapshot) when it has one.
+    conflict_exc = getattr(command_cls, "conflict_exc", None)
+    refused_errors: tuple[type[Exception], ...] = (
+        MissingDatasourceError,
+        PrunedChildHistoryError,
+        RecycledChildIdentityError,
+        *((conflict_exc,) if isinstance(conflict_exc, type) else ()),
+    )
+
     try:
         result = command_cls(
             entity_uuid,
@@ -630,18 +641,21 @@ def restore_version_endpoint(
         return api.response_404()
     except command_cls.forbidden_exc:
         return api.response_403()
-    except (
-        MissingDatasourceError,
-        PrunedChildHistoryError,
-        RecycledChildIdentityError,
-    ) as ex:
-        # Fail-closed refusals: a chart snapshot's datasource no longer
+    except refused_errors as ex:
+        # A chart snapshot's datasource no longer
         # exists, needed child history was pruned by retention,
         # or a snapshot child id belongs to a different live
         # child; the entity was left unchanged. The
         # exception's message is user-facing. Passes through the
         # command's @transaction untouched (on_error re-raises
-        # non-SQLAlchemy exceptions as-is).
+        # non-SQLAlchemy exceptions as-is). Log it: a false refusal here
+        # would otherwise be invisible in the field.
+        logger.warning(
+            "Refused %s version restore for %s: %s",
+            model_cls.__name__,
+            entity_uuid,
+            ex,
+        )
         return api.response_422(message=str(ex))
     except ChartPurgedDuringRestoreError as ex:
         # A chart the restore was linking or unlinking was purged concurrently;

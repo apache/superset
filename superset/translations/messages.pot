@@ -5607,6 +5607,10 @@ msgstr ""
 msgid "Dashboard cannot be restored because its slug is now used by another active dashboard. Rename one of the dashboards and retry."
 msgstr ""
 
+#, python-format
+msgid "Dashboard cannot be restored because slug '%(slug)s' is already in use by another active dashboard. Rename one of the dashboards and retry."
+msgstr ""
+
 msgid "Dashboard cannot be unfavorited."
 msgstr ""
 
@@ -5890,6 +5894,13 @@ msgid "Dataset already exists."
 msgstr ""
 
 msgid "Dataset cannot be restored because another active dataset already references the same physical table (same database, catalog, schema, and table name). Delete the duplicate or rename the table before restoring."
+msgstr ""
+
+msgid "Dataset cannot be restored because another dataset already references the same physical table (same database, catalog, schema, and table name). Rename the duplicate's table, or delete it permanently — an archived dataset still holds its table until then — before restoring."
+msgstr ""
+
+#, python-format
+msgid "Dataset cannot be restored because table '%(table_name)s' is already in use: another dataset already references the same physical table (same database, catalog, schema, and table name). Rename the duplicate's table, or delete it permanently — an archived dataset still holds its table until then — before restoring."
 msgstr ""
 
 msgid "Dataset changed since you opened it"

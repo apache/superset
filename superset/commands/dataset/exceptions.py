@@ -285,6 +285,45 @@ class DatasetLogicalDuplicateError(CommandException):
     )
 
 
+class DatasetVersionRestoreDuplicateError(DatasetLogicalDuplicateError):
+    """Version-restore variant of the logical-duplicate conflict.
+
+    Unlike the trash restore, which only looks at active datasets, a
+    version restore is also blocked by an archived dataset holding the
+    table, so its wording must not promise that archiving the duplicate
+    is enough. It subclasses the base error so existing conflict
+    handling (``conflict_exc``, the MCP restore tool) still matches.
+    """
+
+    message = _(
+        "Dataset cannot be restored because another dataset already "
+        "references the same physical table (same database, catalog, schema, "
+        "and table name). Rename the duplicate's table, or delete it "
+        "permanently — an archived dataset still holds its table until "
+        "then — before restoring."
+    )
+
+    def __init__(self, table_name: str | None = None) -> None:
+        # Name the claimed table when the caller knows it, so the response
+        # says exactly which identity is taken; without one keep the
+        # generic class message.
+        if table_name is not None:
+            super().__init__(
+                _(
+                    "Dataset cannot be restored because table "
+                    "'%(table_name)s' is already in use: another dataset "
+                    "already references the same physical table (same "
+                    "database, catalog, schema, and table name). Rename the "
+                    "duplicate's table, or delete it permanently — an "
+                    "archived dataset still holds its table until then — "
+                    "before restoring.",
+                    table_name=table_name,
+                ),
+            )
+            return
+        super().__init__()
+
+
 class DatasetDeleteFailedError(DeleteFailedError):
     message = _("Datasets could not be deleted.")
 
