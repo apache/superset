@@ -507,7 +507,9 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         """
         super().pre_get_list(data)
         ids = data.get("ids", [])
-        editable = _editable(CanvasDAO.find_by_ids(ids))
+        # Iterated only past the can_write check, so a caller without it
+        # reads nothing.
+        editable = _editable(CanvasDAO.find_for_editorship(ids))
         for row, row_id in zip(data.get("result", []), ids, strict=False):
             row["can_edit"] = row_id in editable
 
