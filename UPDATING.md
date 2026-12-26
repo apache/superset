@@ -24,6 +24,17 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [48559](https://github.com/apache/superset/pull/48559): SQL Lab CTAS/CVAS
+  queries now enforce the exact effective row limit (`query.limit` /
+  `SQL_MAX_ROW`) on the target `SELECT` when `SQLLAB_CTAS_NO_LIMIT = False`
+  (the default), without adding the `+ 1` probe row that regular `SELECT`
+  queries use for truncation detection. Previously, `apply_limit()` ran after
+  `apply_ctas()`, so `CREATE TABLE/VIEW ... AS` was treated as mutating and
+  skipped row limits altogether. Deployments with `SQLLAB_CTAS_NO_LIMIT = False`
+  will now cap newly created CTAS tables and CVAS views at the configured
+  limit; set `SQLLAB_CTAS_NO_LIMIT = True` to preserve unrestricted automatic
+  CTAS/CVAS execution.
+
 - With the `CANVAS` flag enabled (off by default), new or changed format-bearing widget props reject
   malformed literal d3 number formats and `formatDate` arguments without a
   percent directive or a supported named format (an empty format still means
@@ -50,6 +61,7 @@ assists people when migrating to a new version.
   (`{b}`, `{c}`, `{value}`) is rejected too: templates are plain text and fill
   in only their `{{…}}` expressions, so a tooltip read
   `Avg Order Value<br/>{b}: $19,696.56`.
+
 - Canvas ECharts, KPI tiles and tables use widget schema version 4 for explicit
   number, currency and date controls and readable monthly chart labels. A single
   chained v3-to-v4 props migrator removes previously ignored
