@@ -156,7 +156,8 @@ The destination's `DATETIME` range and precision apply; see the
 SQL Anywhere (`sybase_sqlany`) does not use this ASE mapping.
 
 Older example bundles used `source_db_engine: sybase` for both products.
-Imports treat this ambiguous marker as generic SQL, so SQL Anywhere
+Imports into either ASE or SQL Anywhere leave this SQL untouched. For other
+targets, imports treat this ambiguous marker as generic SQL, so SQL Anywhere
 `TIMESTAMP` casts remain date-times when imported into PostgreSQL. For an
 older **ASE** bundle, change the marker in the virtual dataset YAML to
 `source_db_engine: sybase_ase` to preserve binary row versions. New exports

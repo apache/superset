@@ -3639,6 +3639,57 @@ def test_has_mutation_tsql_set_list_ends_after_comma() -> None:
     assert statement.is_mutating()  # Incomplete SET cannot be classified as a read.
 
 
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize("prefix_count", [1, 30])
+@pytest.mark.parametrize("has_tail", [False, True])
+@pytest.mark.parametrize(
+    "separator", [" ", " -- option\n", " /* outer /* nested */ comment */ "]
+)
+def test_tsql_set_prefix_chain_parses_tail_once(
+    mocker: MockerFixture,
+    engine: str,
+    prefix_count: int,
+    has_tail: bool,
+    separator: str,
+) -> None:
+    """Count parses rather than timing a batch whose query dwarfs its prefixes."""
+    tail = (
+        "SELECT " + ", ".join(f"{i} AS col_{i}" for i in range(1000))
+        if has_tail
+        else ""
+    )
+    parse = mocker.spy(sqlglot, "parse")
+    sql = ("SET NOCOUNT ON" + separator) * prefix_count + tail
+
+    assert not SQLScript(sql, engine).has_mutation()
+
+    assert parse.call_count == (2 if has_tail else 1)
+    if has_tail:
+        assert parse.call_args_list[-1].args[0] == tail
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "tail, expected",
+    [
+        ("SELECT 1", False),
+        ("", False),
+        ("UPDATE t SET a = 1", True),
+        ("SELECT 1 INTO t", True),
+        ("SET NOCOUNT,", True),
+        ("unknown_command", True),
+        ("RAISERROR ('message', 16, 1) WITH NOWAIT", False),
+        ("RAISERROR ('message', 16, 1) WITH LOG", True),
+    ],
+)
+def test_tsql_mixed_set_prefix_chain_classifies_tail(
+    engine: str, tail: str, expected: bool
+) -> None:
+    """Stripping session options must preserve complete-tail classification."""
+    prefix = "SET NOCOUNT ON\nset ANSI_NULLS off\tSET STATISTICS IO ON SET ROWCOUNT 2 "
+    assert SQLScript(prefix * 30 + tail, engine).has_mutation() is expected
+
+
 def test_tsql_before_top_operand_edges() -> None:
     """No operand ends before the first token or at an unbalanced `)`."""
     tokens = [Token(TokenType.VAR, "CALL"), Token(TokenType.R_PAREN, ")")]

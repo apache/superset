@@ -2923,13 +2923,26 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             if re.fullmatch(rf"{lifecycle}(?:\s+{lifecycle})*", body, re.I):
                 return True
             return is_read(body)
-        if match := re.fullmatch(
+        # Advance offsets without copying or re-parsing the remaining batch for
+        # each option. Only the first non-option tail needs SQL classification.
+        set_prefix = re.compile(
             r"SET\s+(?:(?:NOCOUNT|ANSI_NULLS|STATISTICS\s+IO)\s+(?:ON|OFF)|"
-            r"ROWCOUNT\s+\d+)(?:\s+(.+))?",
-            sql,
+            r"ROWCOUNT\s+\d+)(?:\s+|$)",
             re.I | re.S,
-        ):
-            return match[1] is None or is_read(match[1])
+        )
+        offset = 0
+        tokens: Iterator[Token] | None = None
+        while match := set_prefix.match(sql, offset):
+            offset = match.end()
+            if sql.startswith(("--", "/*"), offset):
+                # One token walk skips intervening comments, including nested
+                # block comments, without re-scanning the tail for each prefix.
+                if tokens is None:
+                    tokens = iter(_TSQLStatementTokenizer().tokenize(sql))
+                token = next((token for token in tokens if token.start >= offset), None)
+                offset = token.start if token else len(sql)
+        if offset:
+            return offset == len(sql) or is_read(sql[offset:])
         # Without FROM, require an INTO list so a lone unknown argument
         # cannot turn an opaque FETCH command into a classified read.
         direction = r"(?:NEXT|PRIOR|FIRST|LAST|(?:ABSOLUTE|RELATIVE)\s+[+-]?\d+)"
@@ -3217,8 +3230,8 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
 
         return False
 
-    # Engines that speak Transact-SQL: SQL Server and SAP ASE.
-    _TSQL_ENGINES: frozenset[str] = frozenset({"mssql", "sybase"})
+    # SQL Anywhere keeps generic parsing but shares the Transact-SQL batch scan.
+    _TSQL_ENGINES: frozenset[str] = frozenset({"mssql", "sybase", "sybase_sqlany"})
 
     # Transact-SQL reserved words that only start statements which write data,
     # change schema, permissions or session identity, or administer the server.

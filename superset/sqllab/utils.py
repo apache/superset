@@ -143,7 +143,7 @@ def is_export_sql_read_only(sql: str, engine: str) -> bool:
     except SupersetParseError:
         # Unparsed BigQuery scripts and T-SQL batches may contain writes.
         # Other engines retain their fallback for dialect-specific commands.
-        return engine not in {"bigquery", "mssql", "sybase"}
+        return engine not in {"bigquery", "mssql", "sybase", "sybase_sqlany"}
 
 
 def validate_export_sql(sql: str, engine: str) -> None:

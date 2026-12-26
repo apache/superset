@@ -26,7 +26,7 @@ from superset.sql.parse import SQLGLOT_DIALECTS, SQLScript
 
 
 def test_sqlany_keeps_generic_parser() -> None:
-    """SQL Anywhere must not inherit ASE's T-SQL parsing or mutation scan."""
+    """SQL Anywhere keeps generic parsing even when sharing the batch scan."""
     spec = get_engine_spec("sybase_sqlany")
     assert spec.engine == "sybase_sqlany"
     assert SQLGLOT_DIALECTS.get(spec.engine) is None
@@ -34,6 +34,25 @@ def test_sqlany_keeps_generic_parser() -> None:
     script = SQLScript(sql, spec.engine)
     assert not script.has_mutation()
     assert script.format() == SQLScript(sql, "base").format()
+
+
+@pytest.mark.parametrize("engine", ["sybase", "sybase_sqlany"])
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        ("USE scratch_db", True),
+        ("BEGIN TRANSACTION", True),
+        ("ROLLBACK", True),
+        ("SET NOCOUNT ON DELETE FROM t", True),
+        ("SET NOCOUNT ON SELECT 1", False),
+        ("OPEN scratch_cursor", False),
+        ("SELECT FIRST col FROM t", False),
+    ],
+)
+def test_sqlany_shares_sybase_batch_scan(engine: str, sql: str, expected: bool) -> None:
+    """Splitting the engine key preserves SQL Anywhere's inherited batch checks."""
+    spec = get_engine_spec(engine)
+    assert SQLScript(sql, spec.engine).has_mutation() is expected
 
 
 def test_sqlany_top_keeps_generic_parse_error() -> None:

@@ -61,6 +61,25 @@ def test_legacy_sql_anywhere_timestamp_to_postgres(mocker: MockerFixture) -> Non
     assert config["sql"] == "SELECT CAST(x AS TIMESTAMP) FROM t"
 
 
+@pytest.mark.parametrize("target_engine", ["sybase", "sybase_sqlany"])
+def test_legacy_sybase_bundle_keeps_sql_on_sybase_targets(
+    mocker: MockerFixture, target_engine: str
+) -> None:
+    """A legacy same-family import must not reinterpret double-quoted strings."""
+    from superset.commands.importers.v1 import examples
+
+    mock_db = mocker.patch("superset.commands.importers.v1.examples.db")
+    mock_db.session.get.return_value.db_engine_spec.engine = target_engine
+    transpile = mocker.spy(examples, "transpile_to_dialect")
+    sql = 'SELECT a FROM t WHERE b = "x"'
+    config = {"table_name": "t", "sql": sql, "source_db_engine": "sybase"}
+
+    transpile_virtual_dataset_sql(config, 1)
+
+    assert config["sql"] == sql
+    transpile.assert_not_called()
+
+
 def test_transpile_virtual_dataset_sql_no_sql():
     """Test that configs without SQL are unchanged."""
     config = {"table_name": "my_table", "sql": None}

@@ -78,6 +78,9 @@ read-only inside supported batches, as do table aliases in joins such as
 operands such as `SELECT a FROM t WHERE receive > 1`. Use database-level
 permissions to enforce read-only access in addition to Superset's SQL classification.
 
+SQL Anywhere retains generic SQL parsing and shares the Transact-SQL batch scan
+for unmodeled writes, database switches, and transaction control.
+
 With **Allow DML** disabled, Microsoft SQL Server and SAP ASE unclassified
 statements are blocked even when no known write keyword is found. This includes
 unknown commands, incomplete queries, and opaque bodies that cannot be fully
@@ -88,7 +91,7 @@ remain read-only without a dialect-specific read allowlist. Known mutation comma
 names, including `SYSTEM`, `OPTIMIZE`, `ATTACH`, and `EXCHANGE`, remain classified
 as mutations across dialects. Export reruns use this classification and additionally
 refuse opaque control-flow bodies on every engine. If parsing fails, export
-will not rerun a BigQuery, Microsoft SQL Server, or SAP ASE statement.
+will not rerun a BigQuery, Microsoft SQL Server, SAP ASE, or SQL Anywhere statement.
 
 ### Public
 

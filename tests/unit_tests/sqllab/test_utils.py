@@ -97,6 +97,15 @@ def test_export_sql_parse_failure_policy_is_engine_scoped(engine: str) -> None:
     assert is_export_sql_read_only("SELECT (", engine) is (engine == "postgresql")
 
 
+@pytest.mark.parametrize("engine", ["sybase", "sybase_sqlany"])
+def test_sqlany_export_keeps_sybase_parse_failure_policy(engine: str) -> None:
+    """The separate SQL Anywhere key must not relax the export fallback."""
+    from superset.sqllab.utils import is_export_sql_read_only
+
+    assert not is_export_sql_read_only("SELECT (", engine)
+    assert is_export_sql_read_only("SELECT 1", engine)
+
+
 @pytest.mark.parametrize(
     "engine, sql",
     [
