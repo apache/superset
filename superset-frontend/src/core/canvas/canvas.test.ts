@@ -207,3 +207,54 @@ test('widgets rebuilt with the same content are not reported again', () => {
   expect(listener).toHaveBeenCalledTimes(2);
   subscription.dispose();
 });
+
+test('a widget carrying a typed-array value is copied and reported', () => {
+  const range = new Float64Array([1, 2]);
+  setWidgets([
+    {
+      canvasId: 1,
+      nodeId: 'kpi',
+      widgetType: 'extensions.acme.kpi.kpi',
+      filters: [{ filterNodeId: 'range', value: range }],
+      crossFilters: [],
+    },
+  ]);
+
+  const { filters } = canvas.getWidget('kpi')!;
+  expect(filters[0].value).toEqual(range);
+  expect(filters[0].value).not.toBe(range);
+  expect(Object.isFrozen(filters[0])).toBe(true);
+  setWidgets([]);
+});
+
+test('a widget carrying a self-referencing value is copied, frozen and reported once', () => {
+  const listener = jest.fn();
+  const subscription = canvas.onDidChangeWidgets(listener);
+  const kpi = () => {
+    const selection: Record<string, unknown> = { label: 'FR' };
+    selection.self = selection;
+    return {
+      canvasId: 1,
+      nodeId: 'kpi',
+      widgetType: 'extensions.acme.kpi.kpi',
+      filters: [],
+      crossFilters: [{ filterNodeId: 'map', value: selection }],
+    };
+  };
+  const shown = kpi();
+
+  setWidgets([shown]);
+  setWidgets([kpi()]);
+
+  const copied = canvas.getWidget('kpi')!.crossFilters[0].value as Record<
+    string,
+    unknown
+  >;
+  expect(listener).toHaveBeenCalledTimes(1);
+  expect(copied.self).toBe(copied);
+  expect(Object.isFrozen(copied)).toBe(true);
+  // The grid's own value is left as it was.
+  expect(Object.isFrozen(shown.crossFilters[0].value)).toBe(false);
+  setWidgets([]);
+  subscription.dispose();
+});

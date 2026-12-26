@@ -22,7 +22,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -114,18 +113,27 @@ export function useExtensionItems(
   );
 }
 
+/** Who set a placement's keys: the widget type, and the renderer drawing it. */
+interface MenuContextOwner {
+  widgetType: string;
+  renderer?: unknown;
+}
+
 type MenuContexts = Readonly<
-  Record<string, { widgetType: string; keys: readonly string[] }>
+  Record<string, MenuContextOwner & { keys: readonly string[] }>
 >;
+
+const sameOwner = (a: MenuContextOwner, b: MenuContextOwner) =>
+  a.widgetType === b.widgetType && a.renderer === b.renderer;
 
 const sameKeys = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((key, index) => key === b[index]);
 
 /**
  * The context keys each widget's renderer set with `setMenuContext`, by
- * placement: each kept with the widget type it was set for, and dropped once
- * the placement leaves the canvas or changes type, so that a placement id
- * reused later starts with none.
+ * placement: each kept with the widget type and renderer it was set for, read
+ * back only for that pair, and dropped once the placement leaves the canvas or
+ * changes type, so that a placement id reused later starts with none.
  */
 export function useMenuContexts(
   widgetTypes: Readonly<Record<string, string | undefined>>,
@@ -134,7 +142,7 @@ export function useMenuContexts(
   const setters = useRef(
     new Map<
       string,
-      { widgetType: string; setter: (keys: readonly string[]) => void }
+      MenuContextOwner & { setter: (keys: readonly string[]) => void }
     >(),
   );
   useEffect(() => {
@@ -150,33 +158,39 @@ export function useMenuContexts(
         : Object.fromEntries(kept);
     });
   }, [widgetTypes]);
-  const setterOf = useCallback((nodeId: string, widgetType: string) => {
-    const held = setters.current.get(nodeId);
-    if (held?.widgetType === widgetType) return held.setter;
-    const setter = (keys: readonly string[]) =>
-      setContexts(previous => {
-        const current = previous[nodeId];
-        // Clearing never claims the id: a renderer of the type that took the
-        // placement over may already have set its keys.
-        if (
-          current?.widgetType === widgetType
-            ? sameKeys(current.keys, keys)
-            : keys.length === 0
-        ) {
-          return previous;
-        }
-        return {
-          ...previous,
-          [nodeId]: { widgetType, keys: Object.freeze([...keys]) },
-        };
-      });
-    setters.current.set(nodeId, { widgetType, setter });
-    return setter;
-  }, []);
+  const setterOf = useCallback(
+    (nodeId: string, widgetType: string, renderer?: unknown) => {
+      const owner = { widgetType, renderer };
+      const held = setters.current.get(nodeId);
+      if (held && sameOwner(held, owner)) return held.setter;
+      const setter = (keys: readonly string[]) =>
+        setContexts(previous => {
+          const current = previous[nodeId];
+          // Clearing never claims the id: the renderer that took the
+          // placement over may already have set its keys.
+          if (
+            current && sameOwner(current, owner)
+              ? sameKeys(current.keys, keys)
+              : keys.length === 0
+          ) {
+            return previous;
+          }
+          return {
+            ...previous,
+            [nodeId]: { ...owner, keys: Object.freeze([...keys]) },
+          };
+        });
+      setters.current.set(nodeId, { ...owner, setter });
+      return setter;
+    },
+    [],
+  );
   const keysOf = useCallback(
-    (nodeId: string, widgetType: string) => {
+    (nodeId: string, widgetType: string, renderer?: unknown) => {
       const current = contexts[nodeId];
-      return current?.widgetType === widgetType ? current.keys : NO_KEYS;
+      return current && sameOwner(current, { widgetType, renderer })
+        ? current.keys
+        : NO_KEYS;
     },
     [contexts],
   );
@@ -185,22 +199,24 @@ export function useMenuContexts(
 
 /**
  * Wraps a widget's renderer so the context keys it set leave with it: a
- * renderer that is unmounted, by an error boundary or by another renderer of
- * the same type taking its place, sets none itself.
+ * renderer that is unmounted, by an error boundary or by another renderer
+ * taking its place, sets none itself. Pass the setter from
+ * `useMenuContexts().setterOf` for the renderer inside: each renderer gets its
+ * own, so a replaced one's cleanup never clears its successor's keys, however
+ * the two renderers' effects are ordered.
+ *
+ * A passive effect, not a layout one: React also runs layout cleanups when a
+ * Suspense fallback hides the canvas, and a renderer that set its keys in
+ * `useEffect` would not set them again once the canvas is shown.
  */
 export function MenuContextScope({
   setMenuContext,
-  renderer,
   children,
 }: {
   setMenuContext: (keys: readonly string[]) => void;
-  /** The renderer inside, so replacing it clears what it set. */
-  renderer?: unknown;
   children: ReactNode;
 }) {
-  // A layout cleanup runs before the next renderer's effects, layout ones
-  // included, so it never wipes the keys that renderer sets.
-  useLayoutEffect(() => () => setMenuContext([]), [setMenuContext, renderer]);
+  useEffect(() => () => setMenuContext([]), [setMenuContext]);
   return <>{children}</>;
 }
 
