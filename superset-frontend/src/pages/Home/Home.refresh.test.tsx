@@ -162,6 +162,58 @@ const renderHome = async () => {
   return { deleteButton, store };
 };
 
+test.each([
+  [
+    'dashboards',
+    dashboardsEndpoint,
+    [
+      'There was an issue fetching your dashboards: Access is denied',
+      'There was an error fetching the filtered charts and dashboards: Access is denied',
+    ],
+  ],
+  [
+    'charts',
+    chartsEndpoint,
+    [
+      'There was an issue fetching your chart: Access is denied',
+      'There was an error fetching the filtered charts and dashboards: Access is denied',
+    ],
+  ],
+  [
+    'saved queries',
+    savedQueryEndpoint,
+    ['There was an issue fetching your saved queries: Access is denied'],
+  ],
+])(
+  'shows the reason when the %s fail to load',
+  async (_name, failingEndpoint, expectedToasts) => {
+    fetchMock.removeRoutes();
+    [
+      chartsEndpoint,
+      dashboardsEndpoint,
+      savedQueryEndpoint,
+      recentActivityEndpoint,
+    ].forEach(endpoint =>
+      fetchMock.get(
+        endpoint,
+        endpoint === failingEndpoint
+          ? { status: 403, body: { message: 'Access is denied' } }
+          : { result: [] },
+      ),
+    );
+    const { store } = await renderHome();
+
+    await waitFor(() => {
+      const { messageToasts } = store.getState() as unknown as {
+        messageToasts: { text: string }[];
+      };
+      expect(messageToasts.map(toast => toast.text).sort()).toEqual(
+        [...expectedToasts].sort(),
+      );
+    });
+  },
+);
+
 test('delete refetches recents without resetting the selected tab', async () => {
   recentResponder = () => ({ result: [recentItem('Viewed dash', 1)] });
   const { deleteButton } = await renderHome();

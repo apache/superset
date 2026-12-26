@@ -113,9 +113,9 @@
     "react-syntax-highlighter": "^16.1.2"
   },
   "devDependencies": {
-    "@babel/cli": "^7.29.17",
-    "@babel/core": "^7.29.17",
-    "@babel/preset-env": "^7.29.17",
+    "@babel/cli": "^7.29.20",
+    "@babel/core": "^7.29.20",
+    "@babel/preset-env": "^7.29.20",
     "@babel/preset-react": "^7.29.17",
     "@babel/preset-typescript": "^7.29.17",
     "@emotion/styled": "^11.14.1",
@@ -126,7 +126,7 @@
     "@types/lodash": "^4.17.27",
     "@types/react": "*",
     "@types/react-syntax-highlighter": "^15.5.13",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   },
   "peerDependencies": {
     "@emotion/cache": "^11.4.0",
