@@ -17,7 +17,7 @@
 
 
 import logging
-from typing import Any, Optional
+from typing import Any
 
 from flask_babel import gettext as _
 from marshmallow import ValidationError
@@ -41,16 +41,12 @@ class UpdateRLSRuleCommand(BaseCommand):
     def __init__(self, model_id: int, data: dict[str, Any]):
         self._model_id = model_id
         self._properties = data.copy()
-        self._tables = self._properties.get("tables", [])
-        self._subjects = self._properties.get("subjects", [])
-        self._model: Optional[RowLevelSecurityFilter] = None
 
     @transaction()
     def run(self) -> Any:
-        self.validate()
-        assert self._model
+        model, properties = self._validated_model_and_properties()
         try:
-            updated_model = RLSDAO.update(self._model, self._properties)
+            updated_model = RLSDAO.update(model, properties)
             db.session.flush()
         except IntegrityError as ex:
             # Name uniqueness is enforced by the database's unique constraint.
@@ -63,41 +59,55 @@ class UpdateRLSRuleCommand(BaseCommand):
         return updated_model
 
     def validate(self) -> None:
-        self._model = RLSDAO.find_by_id(int(self._model_id))
-        if not self._model:
+        self._validated_model_and_properties()
+
+    def _validated_model_and_properties(
+        self,
+    ) -> tuple[RowLevelSecurityFilter, dict[str, Any]]:
+        """
+        Load the rule and normalize a copy of the submitted payload.
+
+        Tables and subjects are resolved on the copy. ``self._properties``
+        stays the submitted payload.
+        """
+        model = RLSDAO.find_by_id(int(self._model_id))
+        if not model:
             raise RLSRuleNotFoundError()
+
+        properties = dict(self._properties)
 
         # Any update mutates the rule, including one that rebinds it to other
         # tables, which lifts the filter from the tables it leaves. The caller
         # must therefore access the rule's current tables, archived ones
         # included, and the new ones when ``tables`` is present.
-        current_tables = RLSDAO.get_tables(self._model)
+        current_tables = RLSDAO.get_tables(model)
         raise_for_datasource_access(current_tables)
-        if "tables" in self._properties:
+        if "tables" in properties:
+            table_ids = properties["tables"]
             tables = (
                 db.session.query(SqlaTable)
-                .filter(SqlaTable.id.in_(self._tables))  # type: ignore[attr-defined]
+                .filter(SqlaTable.id.in_(table_ids))  # type: ignore[attr-defined]
                 .all()
             )
-            if len(tables) != len(self._tables):
+            if len(tables) != len(table_ids):
                 raise DatasourceNotFoundValidationError()
             raise_for_datasource_access(tables)
-            self._properties["tables"] = tables
+            properties["tables"] = tables
 
         # Only resolve and overwrite the relationships that are actually present
         # in the request body. A partial update (e.g. changing only the name)
         # must leave the rule's existing tables/subjects bindings untouched
         # rather than replacing them with empty lists.
-        if "subjects" in self._properties:
+        if "subjects" in properties:
             subjects = populate_subject_list(
-                self._subjects,
+                properties["subjects"],
                 default_to_user=False,
             )
-            self._properties["subjects"] = subjects
+            properties["subjects"] = subjects
         else:
-            subjects = list(self._model.subjects)
+            subjects = list(model.subjects)
 
-        filter_type = self._properties.get("filter_type", self._model.filter_type)
+        filter_type = properties.get("filter_type", model.filter_type)
         filter_type_value = getattr(filter_type, "value", filter_type)
         if (
             filter_type_value == RowLevelSecurityFilterType.REGULAR.value
@@ -106,3 +116,4 @@ class UpdateRLSRuleCommand(BaseCommand):
             raise ValidationError(
                 {"subjects": ["Regular RLS filters require at least one subject."]}
             )
+        return model, properties

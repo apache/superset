@@ -39,14 +39,12 @@ logger = logging.getLogger(__name__)
 class CreateRLSRuleCommand(BaseCommand):
     def __init__(self, data: dict[str, Any]):
         self._properties = data.copy()
-        self._tables = self._properties.get("tables", [])
-        self._subjects = self._properties.get("subjects", [])
 
     @transaction()
     def run(self) -> Any:
-        self.validate()
+        properties = self._validated_properties()
         try:
-            new_model = RLSDAO.create(attributes=self._properties)
+            new_model = RLSDAO.create(attributes=properties)
             db.session.flush()
         except IntegrityError as ex:
             # Name uniqueness is enforced by the database's unique constraint.
@@ -59,28 +57,40 @@ class CreateRLSRuleCommand(BaseCommand):
         return new_model
 
     def validate(self) -> None:
+        self._validated_properties()
+
+    def _validated_properties(self) -> dict[str, Any]:
+        """
+        Return the RLS rule attributes to persist.
+
+        Tables and subjects are resolved on a copy. ``self._properties`` stays
+        the submitted payload.
+        """
+        properties = dict(self._properties)
+        table_ids = properties.get("tables", [])
+        subject_ids = properties.get("subjects", [])
+
         tables = (
             db.session.query(SqlaTable)
-            .filter(SqlaTable.id.in_(self._tables))  # type: ignore[attr-defined]
+            .filter(SqlaTable.id.in_(table_ids))  # type: ignore[attr-defined]
             .all()
         )
-        if len(tables) != len(self._tables):
+        if len(tables) != len(table_ids):
             raise DatasourceNotFoundValidationError()
         raise_for_datasource_access(tables)
-        self._properties["tables"] = tables
+        properties["tables"] = tables
 
         if (
-            self._properties.get("filter_type")
-            == RowLevelSecurityFilterType.REGULAR.value
-            and not self._subjects
+            properties.get("filter_type") == RowLevelSecurityFilterType.REGULAR.value
+            and not subject_ids
         ):
             raise ValidationError(
                 {"subjects": ["Regular RLS filters require at least one subject."]}
             )
 
-        if self._subjects:
-            subjects = populate_subject_list(
-                self._subjects,
+        if subject_ids:
+            properties["subjects"] = populate_subject_list(
+                subject_ids,
                 default_to_user=False,
             )
-            self._properties["subjects"] = subjects
+        return properties
