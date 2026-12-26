@@ -407,8 +407,8 @@ def test_unmarked_database_error_with_stored_connection_stays_500(
         # describe the failure.
         (True, "stored-name", "A database operation failed", logging.ERROR),
         # Otherwise the imported file's own name and engine describe it. The
-        # failure still came from the stored connection, so the log level
-        # matches the accessible case.
+        # failure still came from the stored connection, so with these
+        # differing engines the log level matches the accessible case.
         (
             False,
             "imported-name",
@@ -463,3 +463,118 @@ def test_existing_connection_context_follows_database_access(
     assert expected_recovery in caught.value.message
     assert "hidden-" not in caught.value.message
     assert "stored-host" not in caught.value.message
+
+
+@pytest.mark.parametrize(
+    "stored_uri,matched,can_access,cause,expected_name,expected_level",
+    [
+        # Same engine, classified driver error, matched connection accessible:
+        # the stored URI classifies it as a credentials problem the caller can
+        # fix, so it logs a warning.
+        pytest.param(
+            "mysql://user@stored-host/db",
+            True,
+            True,
+            "access-denied",
+            "stored-name",
+            logging.WARNING,
+            id="accessible-classified",
+        ),
+        # The same failure when the caller can't access the matched connection
+        # logs at ERROR: they can't repair that connection.
+        pytest.param(
+            "mysql://user@stored-host/db",
+            True,
+            False,
+            "access-denied",
+            "imported-name",
+            logging.ERROR,
+            id="inaccessible-classified",
+        ),
+        # A failure that isn't a driver error keeps its usual level even when
+        # the matched connection is inaccessible.
+        pytest.param(
+            "postgresql://user@stored-host/db",
+            True,
+            False,
+            "forbidden",
+            "imported-name",
+            logging.WARNING,
+            id="inaccessible-not-driver",
+        ),
+        # No connection matches the UUID: the imported file describes the
+        # failure, and no access check runs.
+        pytest.param(
+            "postgresql://user@stored-host/db",
+            False,
+            True,
+            "access-denied",
+            "imported-name",
+            logging.WARNING,
+            id="unmatched-uuid",
+        ),
+    ],
+)
+def test_existing_connection_log_level_and_context(
+    mocker: MockerFixture,
+    session: Session,
+    caplog: pytest.LogCaptureFixture,
+    stored_uri: str,
+    matched: bool,
+    can_access: bool,
+    cause: str,
+    expected_name: str,
+    expected_level: int,
+) -> None:
+    """Pin the log level, name and log detail for each UUID match state."""
+    from superset import db, security_manager
+    from superset.models.core import Database
+
+    Database.metadata.create_all(db.session.get_bind())
+    stored_id = 987654
+    db.session.add(
+        Database(
+            id=stored_id,
+            database_name="stored-name",
+            sqlalchemy_uri=stored_uri,
+            uuid="b8a1ccd3-779d-4ab7-8ad8-9ab119d7fe89",
+        )
+    )
+    db.session.flush()
+    can_access_database = mocker.patch.object(
+        security_manager, "can_access_database", return_value=can_access
+    )
+    config = {
+        "uuid": (
+            "b8a1ccd3-779d-4ab7-8ad8-9ab119d7fe89"
+            if matched
+            else "0f5f3d0e-2c1a-4b7e-9d3c-5a6b7c8d9e0f"
+        ),
+        "database_name": "imported-name",
+        "sqlalchemy_uri": "mysql://user@host/db",
+    }
+    error = (
+        ForbiddenError("Cannot create charts.")
+        if cause == "forbidden"
+        else _connection_error(
+            None, None, "Access denied for user 'hidden-user'@'hidden-host'"
+        )
+    )
+    with caplog.at_level(logging.WARNING), pytest.raises(ImportAssetError) as caught:
+        with import_error_context("datasets/example.yaml", config):
+            raise error
+    assert caught.value.status == (403 if cause == "forbidden" else 400)
+    assert can_access_database.called is matched
+    records = [r for r in caplog.records if "Import failed for" in r.getMessage()]
+    assert [r.levelno for r in records] == [expected_level]
+    message = caught.value.message
+    assert f'(database "{expected_name}")' in message
+    if expected_name != "stored-name":
+        assert "stored-name" not in message
+    assert "stored-host" not in message
+    assert "hidden-" not in message
+    # Only the server log names the matched connection the caller can't see.
+    stand_in = matched and not can_access
+    assert (f"connection id {stored_id}" in records[0].getMessage()) is stand_in
+    assert str(stored_id) not in message
+    assert "connection id" not in message

@@ -322,7 +322,8 @@ def import_error_context(
     # Importers consume fields such as sqlalchemy_uri from the input mapping.
     # Retain the engine identity for errors raised after that mutation.
     config = (database_config or {}).copy()
-    stand_in_uri = False
+    # ID of a matched connection the caller can't access, for server logs only.
+    stand_in_for: int | None = None
     if config:
         # A UUID match can reuse a connection whose name and URI differ from
         # the source export. Resolve context before an import can mutate it.
@@ -352,15 +353,15 @@ def import_error_context(
         if accessible:
             config["sqlalchemy_uri"] = accessible.sqlalchemy_uri
         else:
-            stand_in_uri = existing is not None
+            stand_in_for = existing.id if existing is not None else None
     try:
         yield
     except CommandException as ex:
         if not isinstance(ex, ForbiddenError):
             raise
-        raise _asset_error(ex, asset, config, stand_in_uri=stand_in_uri) from ex
+        raise _asset_error(ex, asset, config, stand_in_for=stand_in_for) from ex
     except Exception as ex:
-        raise _asset_error(ex, asset, config, stand_in_uri=stand_in_uri) from ex
+        raise _asset_error(ex, asset, config, stand_in_for=stand_in_for) from ex
 
 
 def import_databases(
@@ -412,16 +413,24 @@ def _asset_error(
     asset: str,
     config: dict[str, Any],
     *,
-    stand_in_uri: bool = False,
+    stand_in_for: int | None = None,
 ) -> ImportAssetError:
-    """Log the original failure and return only approved text to the client."""
+    """Log the original failure and return only approved text to the client.
+
+    ``stand_in_for`` is the ID of a connection matched by UUID that the caller
+    can't access, when the bundle's URI stood in for its URI. It goes into the
+    server log only.
+    """
     reference = uuid4().hex
     recovery = None if _is_metadata_storage_error(ex) else _recovery_message(ex, config)
     # A driver error classified from a stand-in URI came from the stored
     # connection, which the caller can't inspect or repair. Keep the client
-    # text, but mark it server-side so the log level doesn't depend on who
-    # ran the import.
-    if recovery and stand_in_uri and _is_driver_error(ex):
+    # text, but mark it server-side so it logs at ERROR. When the stored and
+    # bundle engines differ, this keeps the level the same as for a caller who
+    # can access the connection. When they match and the error is classified
+    # (rejected credentials, say), that caller logs a warning and this one
+    # logs at ERROR, since only an administrator can repair the connection.
+    if recovery and stand_in_for is not None and _is_driver_error(ex):
         recovery = _ServerSideMessage(recovery)
     status = (
         403
@@ -433,14 +442,20 @@ def _asset_error(
     # need ERROR-level logging, since that's what external log-based alerting
     # (e.g. an error monitor's log handler) treats as a reportable event. The
     # exception is a 4xx whose cause is server-side (pool exhaustion, or an
-    # unclassified database error): the client text is kept, but it is logged
-    # at ERROR so it stays visible to that alerting.
+    # unclassified database error, or a driver error from a matched connection
+    # the caller can't access): the client text is kept, but it is logged at
+    # ERROR so it stays visible to that alerting.
+    log_message = "Import failed for %s (reference %s)"
+    log_args: list[Any] = [asset, reference]
+    if stand_in_for is not None:
+        # The asset names the bundle's connection, which may not exist here;
+        # name the stored one for whoever reads the log.
+        log_message = "Import failed for %s (reference %s, matched connection id %s)"
+        log_args.append(stand_in_for)
     if status >= 500 or isinstance(recovery, _ServerSideMessage):
-        logger.exception("Import failed for %s (reference %s)", asset, reference)
+        logger.exception(log_message, *log_args)
     else:
-        logger.warning(
-            "Import failed for %s (reference %s)", asset, reference, exc_info=True
-        )
+        logger.warning(log_message, *log_args, exc_info=True)
     error = ImportAssetError(
         _(
             "Could not import %(asset)s. %(recovery)s Reference: %(reference)s",
