@@ -651,6 +651,17 @@ _COLUMN_HINT = (
         ),
         ("no such column: private_column", OperationalError, False, _COLUMN_HINT),
         ("syntax error near FROM", ProgrammingError, False, DATABASE_ERROR_MESSAGE),
+        ("statement timeout", OperationalError, False, DATABASE_ERROR_MESSAGE),
+        (
+            "syntax error in SELECT 'connection refused', 'db: connection refused'",
+            ProgrammingError,
+            False,
+            DATABASE_ERROR_MESSAGE,
+        ),
+        ("connection timed out", OperationalError, True, DATABASE_ERROR_MESSAGE),
+        ("could not connect", OperationalError, True, DATABASE_ERROR_MESSAGE),
+        ("connection refused", OperationalError, True, DATABASE_ERROR_MESSAGE),
+        ("lost connection to server", OperationalError, True, DATABASE_ERROR_MESSAGE),
         (
             "connection to server on socket '/private/db' failed: Connection refused",
             OperationalError,

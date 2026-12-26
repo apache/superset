@@ -101,10 +101,15 @@ _MISSING_COLUMN_ERROR = (
     "A referenced column does not exist in the underlying source. "
     "Check dataset columns and metadata freshness."
 )
-# A query payload can retain only libpq's message, without its exception type.
+# Flattened errors lose the driver type. Match the connection diagnostics in
+# databases.utils.is_connection_failure only at the start, never inside SQL.
 _CONNECTION_FAILED = re.compile(
-    r"\b(?:connection to server(?: (?:at|on socket) .+)? failed\b|"
-    r"could not connect to server:)|(?:^|: )connection refused\b",
+    r"(?:\[Errno \d+\] |FATAL:\s*)?"
+    r"(?:connection to server(?: (?:at|on socket) .+)? failed|"
+    r"too many connections|(?:sorry, )?too many clients|could not connect|"
+    r"can't connect|connection refused|connection timed out|"
+    r"server closed the connection|lost connection|(?:MySQL )?server has gone away|"
+    r"remaining connection slots|(?:password )?authentication failed)\b",
     re.IGNORECASE,
 )
 
@@ -627,6 +632,17 @@ def _classify_as_database_error(
     return None
 
 
+def _first_diagnostic(message: str) -> str:
+    """Strip chart and driver prefixes, ignoring any SQL or hints that follow."""
+    return re.sub(
+        r"^(?:Chart query(?: \d+)? failed: )?(?:Error: )?"
+        r"(?:[\w.+-]+ error: )?(?:\([\w.]+\) )?",
+        "",
+        message.partition("\n")[0],
+        flags=re.IGNORECASE,
+    )
+
+
 def _query_error_details(error: BaseException) -> str:
     """Return fixed guidance only, never driver text, SQL or parameters."""
     driver = error.orig if isinstance(error, DBAPIError) else error
@@ -634,15 +650,7 @@ def _query_error_details(error: BaseException) -> str:
     if state == "42703" or type(driver).__name__ == "UndefinedColumn":
         return _MISSING_COLUMN_ERROR
 
-    # ChartDataCommand can flatten an exception into a query payload. Only
-    # match the first diagnostic line, never the SQL or hints that follow.
-    diagnostic = re.sub(
-        r"^(?:Chart query(?: \d+)? failed: )?(?:Error: )?"
-        r"(?:(?:postgresql|sqlite) error: )?(?:\([\w.]+\) )?",
-        "",
-        str(driver).partition("\n")[0],
-        flags=re.IGNORECASE,
-    )
+    diagnostic = _first_diagnostic(str(driver))
     if re.fullmatch(
         r"function (?:sum|avg|min|max)\([^)]+\) does not exist", diagnostic, re.I
     ):
@@ -660,7 +668,7 @@ def _query_error_details(error: BaseException) -> str:
 def _is_connection_error(error: SupersetError) -> bool:
     """The generic engine fallback covers unrecognized SQL errors too."""
     if error.error_type == SupersetErrorType.GENERIC_DB_ENGINE_ERROR:
-        return bool(_CONNECTION_FAILED.search(error.message.partition("\n")[0]))
+        return bool(_CONNECTION_FAILED.match(_first_diagnostic(error.message)))
     return error.error_type in CONNECTION_ERROR_TYPES
 
 
