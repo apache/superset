@@ -89,3 +89,13 @@ test('should handle negative values', () => {
   expect(result).toBeTruthy();
   expect(typeof result).toBe('string');
 });
+
+test('should return null for null value with both bounds', () => {
+  expect(colorFromBounds(null, [-100, 0])).toBeNull();
+});
+
+test('should color actual zero with both bounds', () => {
+  const result = colorFromBounds(0, [-100, 0]);
+
+  expect(result).toBe('rgb(5, 113, 176)');
+});

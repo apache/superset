@@ -19,9 +19,10 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from datetime import datetime
 from io import BytesIO
-from typing import Any, Callable, ClassVar, TYPE_CHECKING
+from typing import Any, ClassVar, TYPE_CHECKING
 from zipfile import is_zipfile, ZipFile
 
 from flask import current_app as app, request, Response

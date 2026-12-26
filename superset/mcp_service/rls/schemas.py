@@ -22,7 +22,7 @@ Pydantic schemas for row level security filter responses.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any, Dict, List, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -61,7 +61,7 @@ class RlsColumnFilter(ColumnOperator):
         description="Column to filter on.",
     )
     opr: ColumnOperatorEnum = Field(..., description="Operator to use.")
-    value: str | int | float | bool | List[str | int | float | bool] = Field(
+    value: str | int | float | bool | list[str | int | float | bool] = Field(
         ..., description="Value to filter by"
     )
 
@@ -84,10 +84,10 @@ class RlsFilterInfo(BaseModel):
     id: int | None = Field(None, description="RLS filter ID")
     name: str | None = Field(None, description="RLS filter name")
     filter_type: str | None = Field(None, description="Filter type: Regular or Base")
-    tables: List[RlsTableRef] | None = Field(
+    tables: list[RlsTableRef] | None = Field(
         None, description="Tables this filter applies to"
     )
-    subjects: List[RlsSubjectRef] | None = Field(
+    subjects: list[RlsSubjectRef] | None = Field(
         None, description="Subjects this filter applies to"
     )
     clause: str | None = Field(None, description="SQL WHERE clause")
@@ -104,7 +104,7 @@ class RlsFilterInfo(BaseModel):
     )
 
     @model_serializer(mode="wrap")
-    def _filter_fields_by_context(self, serializer: Any, info: Any) -> Dict[str, Any]:
+    def _filter_fields_by_context(self, serializer: Any, info: Any) -> dict[str, Any]:
         data = serializer(self)
         if info.context and isinstance(info.context, dict):
             select_columns = info.context.get("select_columns")
@@ -115,7 +115,7 @@ class RlsFilterInfo(BaseModel):
 
 
 class RlsFilterList(PaginatedResponse[RlsColumnFilter]):
-    rls_filters: List[RlsFilterInfo]
+    rls_filters: list[RlsFilterInfo]
 
 
 class ListRlsFiltersRequest(PaginatedListRequest[RlsColumnFilter]):

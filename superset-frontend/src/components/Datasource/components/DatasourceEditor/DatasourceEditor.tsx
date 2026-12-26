@@ -586,6 +586,103 @@ const checkboxGenerator = (
     }}
   />
 );
+
+const renderDataType = (d: unknown): ReactNode =>
+  d ? <Label>{String(d)}</Label> : null;
+
+const renderAdvancedDataType = (d: unknown): ReactNode => (
+  <Label>{d as string}</Label>
+);
+
+const renderMetricName = (
+  v: unknown,
+  onItemChange: (value: unknown) => void,
+  _: string,
+  record: Metric & { is_certified?: boolean },
+): ReactNode => (
+  <FlexRowContainer>
+    {record.is_certified && (
+      <CertifiedBadge
+        certifiedBy={record.certified_by}
+        details={record.certification_details}
+      />
+    )}
+    {record.warning_markdown && (
+      <WarningIconWithTooltip warningMarkdown={record.warning_markdown} />
+    )}
+    <EditableTitle
+      canEdit
+      title={v as string}
+      onSaveTitle={onItemChange}
+      maxWidth={300}
+    />
+  </FlexRowContainer>
+);
+
+const renderTextControl = (
+  v: unknown,
+  onItemChange: (value: unknown) => void,
+): ReactNode => <TextControl value={v as string} onChange={onItemChange} />;
+
+const renderMetricExpression = (v: unknown): ReactNode => (
+  <Tooltip title={t('Expand row to edit')}>
+    <Typography.Text
+      code
+      ellipsis
+      css={css`
+        cursor: default;
+      `}
+    >
+      {v as string}
+    </Typography.Text>
+  </Tooltip>
+);
+
+function StackedField({ label, formElement }: StackedFieldProps): JSX.Element {
+  return (
+    <div>
+      <div>
+        <strong>{label}</strong>
+      </div>
+      <div>{formElement}</div>
+    </div>
+  );
+}
+
+const renderStackedTextControl = (
+  v: unknown,
+  onItemChange: (value: unknown) => void,
+  label: string,
+): ReactNode => (
+  <StackedField
+    label={label}
+    formElement={renderTextControl(v, onItemChange)}
+  />
+);
+
+const renderSpatialName = (
+  d: unknown,
+  onChange: (value: unknown) => void,
+): ReactNode => (
+  <EditableTitle canEdit title={d as string} onSaveTitle={onChange} />
+);
+
+const renderSpatialConfig = (
+  v: unknown,
+  onChange: (value: unknown) => void,
+  allCols: DatasourceObject['all_cols'],
+): ReactNode => (
+  <SpatialControl
+    value={
+      v as {
+        type: 'latlong' | 'delimited' | 'geohash';
+      }
+    }
+    onChange={onChange}
+    choices={allCols?.map(col => [col, col] as [string, string])}
+  />
+);
+
 const PYTHON_DATETIME_FORMAT_URL =
   'https://docs.python.org/3/library/datetime.html#strftime-strptime-behavior';
 const ISO_8601_URL = 'https://en.wikipedia.org/wiki/ISO_8601';
@@ -949,8 +1046,8 @@ function ColumnCollectionTable({
           isFeatureEnabled(FeatureFlag.EnableAdvancedDataTypes)
             ? {
                 column_name: renderColumnName('editableTitle'),
-                type: d => (d ? <Label>{String(d)}</Label> : null),
-                advanced_data_type: d => <Label>{d as string}</Label>,
+                type: renderDataType,
+                advanced_data_type: renderAdvancedDataType,
                 expression: renderExpressionCell,
                 is_dttm: checkboxGenerator,
                 filterable: checkboxGenerator,
@@ -958,7 +1055,7 @@ function ColumnCollectionTable({
               }
             : {
                 column_name: renderColumnName('textControl'),
-                type: d => (d ? <Label>{String(d)}</Label> : null),
+                type: renderDataType,
                 expression: renderExpressionCell,
                 is_dttm: checkboxGenerator,
                 filterable: checkboxGenerator,
@@ -967,17 +1064,6 @@ function ColumnCollectionTable({
         }
       />
     </StyledColumnsTableWrapper>
-  );
-}
-
-function StackedField({ label, formElement }: StackedFieldProps): JSX.Element {
-  return (
-    <div>
-      <div>
-        <strong>{label}</strong>
-      </div>
-      <div>{formElement}</div>
-    </div>
   );
 }
 
@@ -3345,59 +3431,11 @@ function DatasourceEditor({
             expression: () => ({ className: 'datasource-sql-cell' }),
           }}
           itemRenderers={{
-            metric_name: (v, onItemChange, _, record) => (
-              <FlexRowContainer>
-                {record.is_certified && (
-                  <CertifiedBadge
-                    certifiedBy={record.certified_by}
-                    details={record.certification_details}
-                  />
-                )}
-                {record.warning_markdown && (
-                  <WarningIconWithTooltip
-                    warningMarkdown={record.warning_markdown}
-                  />
-                )}
-                <EditableTitle
-                  canEdit
-                  title={v as string}
-                  onSaveTitle={onItemChange}
-                  maxWidth={300}
-                />
-              </FlexRowContainer>
-            ),
-            verbose_name: (v, onItemChange) => (
-              <TextControl value={v as string} onChange={onItemChange} />
-            ),
-            expression: (v: unknown) => (
-              <Tooltip title={t('Expand row to edit')}>
-                <Typography.Text
-                  code
-                  ellipsis
-                  css={css`
-                    cursor: default;
-                  `}
-                >
-                  {v as string}
-                </Typography.Text>
-              </Tooltip>
-            ),
-            description: (v, onItemChange, label) => (
-              <StackedField
-                label={label}
-                formElement={
-                  <TextControl value={v as string} onChange={onItemChange} />
-                }
-              />
-            ),
-            d3format: (v, onItemChange, label) => (
-              <StackedField
-                label={label}
-                formElement={
-                  <TextControl value={v as string} onChange={onItemChange} />
-                }
-              />
-            ),
+            metric_name: renderMetricName,
+            verbose_name: renderTextControl,
+            expression: renderMetricExpression,
+            description: renderStackedTextControl,
+            d3format: renderStackedTextControl,
           }}
           allowDeletes
           stickyHeader
@@ -3435,24 +3473,8 @@ function DatasourceEditor({
           collection={spatials ?? []}
           allowDeletes
           itemRenderers={{
-            name: (d, onChange) => (
-              <EditableTitle
-                canEdit
-                title={d as string}
-                onSaveTitle={onChange}
-              />
-            ),
-            config: (v, onChange) => (
-              <SpatialControl
-                value={
-                  v as {
-                    type: 'latlong' | 'delimited' | 'geohash';
-                  }
-                }
-                onChange={onChange}
-                choices={allCols?.map(col => [col, col] as [string, string])}
-              />
-            ),
+            name: renderSpatialName,
+            config: (v, onChange) => renderSpatialConfig(v, onChange, allCols),
           }}
         />
       ),

@@ -23,7 +23,7 @@ import datetime as dt
 import logging
 import math
 import time
-from typing import Any, Dict, List, NamedTuple
+from typing import Any, NamedTuple
 from uuid import UUID
 
 import pandas as pd
@@ -71,6 +71,11 @@ from superset.mcp_service.chart.chart_utils import (
     DatasetValidationResult,
     validate_chart_dataset,
     validate_chart_semantic_view,
+)
+from superset.mcp_service.chart.permalink_helpers import (
+    get_explore_permalink,
+    permalink_chart_id,
+    permalink_query_form_data,
 )
 from superset.mcp_service.chart.query_result import (
     normalize_chart_query_result,
@@ -714,6 +719,15 @@ def _build_query_results(
     return results
 
 
+def _unsaved_query_warning(request: GetChartDataRequest) -> str:
+    """Identify the Explore state used to rebuild the query context."""
+    source = "permalink_key" if request.permalink_key else "form_data_key"
+    return (
+        f"Querying unsaved form_data ({source}), which has no "
+        "query_context. Data may not match the chart visualization exactly."
+    )
+
+
 async def _get_chart_data(  # noqa: C901
     request: GetChartDataRequest,
     ctx: Context,
@@ -752,7 +766,41 @@ async def _get_chart_data(  # noqa: C901
 
         chart = None
 
-        # Handle unsaved chart (form_data_key only, no identifier)
+        # An Explore permalink is resolved server-side to the form_data it
+        # captured, then queried like unsaved state.
+        permalink_state: dict[str, Any] | None = None
+        permalink_chart_id_value: int | None = None
+        if request.permalink_key:
+            # The permalink store is not dashboard-scoped, so guests can't use it.
+            if guest_scope.is_guest_read():
+                return ChartError(
+                    error="permalink_key is not supported for embedded guest access.",
+                    error_type="PermalinkAccessDenied",
+                )
+            with event_logger.log_context(action="mcp.get_chart_data.permalink"):
+                permalink = get_explore_permalink(request.permalink_key)
+            if isinstance(permalink, ChartError):
+                await ctx.warning(
+                    "Explore permalink lookup failed: %s" % (permalink.error_type,)
+                )
+                return permalink
+            permalink_state = permalink_query_form_data(permalink)
+            permalink_chart_id_value = permalink_chart_id(permalink)
+            if not request.identifier and permalink_chart_id_value:
+                request = request.model_copy(
+                    update={"identifier": permalink_chart_id_value}
+                )
+
+        # Handle unsaved chart (form_data_key or permalink only, no identifier)
+        if not request.identifier and permalink_state is not None:
+            with event_logger.log_context(
+                action="mcp.get_chart_data.unsaved_chart_from_permalink"
+            ):
+                await ctx.info(
+                    "No chart identifier - querying data from explore permalink"
+                )
+                return await _query_from_form_data(permalink_state, request, ctx)
+
         if not request.identifier and request.form_data_key:
             # The unsaved-chart cache is not dashboard-scoped, so guests can't
             # use it.
@@ -776,7 +824,8 @@ async def _get_chart_data(  # noqa: C901
                     )
                     return ChartError(
                         error="No cached chart data found for form_data_key. "
-                        "The cache may have expired.",
+                        "The cache may have expired. For /explore/p/<key>/ "
+                        "links, pass the key as permalink_key.",
                         error_type="NotFound",
                     )
                 try:
@@ -863,6 +912,21 @@ async def _get_chart_data(  # noqa: C901
             # internal-session error instead of chart data. Plain locals are
             # immune to both expiry and detachment.
             chart_id = chart.id
+            if permalink_state is not None and permalink_chart_id_value != chart_id:
+                # Merging another chart's (or an unsaved session's) form_data
+                # into this chart would describe a chart that does not exist.
+                owner = (
+                    f"chart {permalink_chart_id_value}"
+                    if permalink_chart_id_value
+                    else "an unsaved Explore session"
+                )
+                return ChartError(
+                    error=(
+                        f"The permalink belongs to {owner}, not chart {chart_id}. "
+                        "Omit identifier to query the permalink."
+                    ),
+                    error_type="PermalinkChartMismatch",
+                )
             chart_name = chart.slice_name
             chart_viz_type = chart.viz_type
             chart_datasource_id = chart.datasource_id
@@ -950,7 +1014,7 @@ async def _get_chart_data(  # noqa: C901
         # Track whether we're using unsaved state
         using_unsaved_state = False
         cached_form_data_dict = None
-        # Cached form_data may point the query at another datasource.
+        # Explore form_data may point the query at another datasource.
         query_datasource_type = chart_datasource_type
 
         try:
@@ -961,7 +1025,11 @@ async def _get_chart_data(  # noqa: C901
             # Guests always read the saved chart config: the cache isn't
             # dashboard-scoped and its payload could point the query at another
             # datasource.
-            if request.form_data_key and not guest_scope.is_guest_read():
+            if permalink_state is not None:
+                cached_form_data_dict = permalink_state
+                using_unsaved_state = True
+                await ctx.info("Using explore permalink form_data for data query")
+            elif request.form_data_key and not guest_scope.is_guest_read():
                 with event_logger.log_context(
                     action="mcp.get_chart_data.unsaved_state_override"
                 ):
@@ -996,7 +1064,8 @@ async def _get_chart_data(  # noqa: C901
                         await ctx.warning(
                             "form_data_key provided but no cached data found. "
                             "The cache may have expired. Using saved chart "
-                            "configuration."
+                            "configuration. For /explore/p/<key>/ links, pass "
+                            "the key as permalink_key."
                         )
 
             # Use the chart's saved query_context - this is the key!
@@ -1028,12 +1097,15 @@ async def _get_chart_data(  # noqa: C901
             if using_unsaved_state:
                 # Cached state may query another dataset than the saved chart.
                 display_labels = {}
+                # JSON uses the local type; CSV and Excel read the chart snapshot.
+                chart_viz_type = form_data.get("viz_type") or chart_viz_type
+                chart_facts = chart_facts._replace(viz_type=chart_viz_type)
             else:
                 form_data["viz_type"] = chart_viz_type or form_data.get("viz_type")
             query_datasource_id = chart_datasource_id
             query_datasource_type = chart_datasource_type
 
-            # If using cached form_data, we need to build query_context from it
+            # If using Explore form_data, we need to build query_context from it
             if using_unsaved_state and cached_form_data_dict is not None:
                 cached_datasource_id, cached_datasource_type = (
                     resolve_form_data_datasource(cached_form_data_dict)
@@ -1041,7 +1113,7 @@ async def _get_chart_data(  # noqa: C901
                 if not isinstance(cached_datasource_id, (int, str)):
                     return ChartError(
                         error=(
-                            "Cached form_data does not contain datasource information."
+                            "Explore form_data does not contain datasource information."
                         ),
                         error_type="InvalidFormData",
                     )
@@ -1077,16 +1149,12 @@ async def _get_chart_data(  # noqa: C901
                     custom_cache_timeout=request.cache_timeout,
                 )
                 await ctx.debug(
-                    "Built query_context from cached form_data (unsaved state)"
+                    "Built query_context from Explore form_data (unsaved state)"
                 )
-                # Cached (unsaved) form_data has no query_context of its own,
+                # Explore (unsaved) form_data has no query_context of its own,
                 # so this always goes through the same buildQuery-skipping
                 # fallback as the no-saved-query_context case below.
-                query_context_accuracy_warning = (
-                    "Querying unsaved form_data (form_data_key), which has no "
-                    "query_context. Data may not match the chart visualization "
-                    "exactly."
-                )
+                query_context_accuracy_warning = _unsaved_query_warning(request)
                 await ctx.warning(query_context_accuracy_warning)
             elif chart_query_context:
                 try:
@@ -1662,26 +1730,24 @@ async def _get_chart_data(  # noqa: C901
 
 
 async def _query_from_form_data(  # noqa: C901
-    form_data: Dict[str, Any],
+    form_data: dict[str, Any],
     request: GetChartDataRequest,
     ctx: Context,
 ) -> ChartData | ChartError:
-    """Query chart data using only cached form_data (no saved chart).
-
-    Used for unsaved charts where we only have form_data_key.
-    """
+    """Query an unsaved chart from cached or permalink form_data."""
     from superset.commands.chart.data.get_data_command import ChartDataCommand
 
+    state_source = "permalink_key" if request.permalink_key else "form_data_key"
     datasource_id, datasource_type = resolve_form_data_datasource(form_data)
 
     if not datasource_id:
         logger.warning(
-            "get_chart_data: cached form_data has no datasource information "
-            "(form_data_key=%s)",
-            request.form_data_key,
+            "get_chart_data: Explore form_data has no datasource information "
+            "(source=%s)",
+            state_source,
         )
         return ChartError(
-            error="Cached form_data does not contain datasource information.",
+            error="Explore form_data does not contain datasource information.",
             error_type="InvalidFormData",
         )
 
@@ -1700,13 +1766,9 @@ async def _query_from_form_data(  # noqa: C901
     form_data = _non_paginated_request_form_data(form_data, request, row_limit)
     viz_type = form_data.get("viz_type", "unknown")
     effective_force = _compute_effective_force(request)
-    # Cached form_data has no query_context of its own, so this path always
+    # Explore form_data has no query_context of its own, so this path always
     # goes through the buildQuery-skipping fallback.
-    query_context_accuracy_warning = (
-        "Querying unsaved form_data (form_data_key), which has no "
-        "query_context. Data may not match the chart visualization "
-        "exactly."
-    )
+    query_context_accuracy_warning = _unsaved_query_warning(request)
 
     try:
         query_context = build_query_context_from_form_data(
@@ -1755,9 +1817,8 @@ async def _query_from_form_data(  # noqa: C901
 
         if not result or "queries" not in result or len(result["queries"]) == 0:
             logger.warning(
-                "get_chart_data: empty query results for unsaved chart "
-                "(form_data_key=%s)",
-                request.form_data_key,
+                "get_chart_data: empty query results for unsaved chart (source=%s)",
+                state_source,
             )
             return ChartError(
                 error="No query results returned for unsaved chart.",
@@ -1777,8 +1838,8 @@ async def _query_from_form_data(  # noqa: C901
             query.get("data") for query in result["queries"]
         ):
             logger.warning(
-                "get_chart_data: no data for unsaved chart (form_data_key=%s)",
-                request.form_data_key,
+                "get_chart_data: no data for unsaved chart (source=%s)",
+                state_source,
             )
             return ChartError(
                 error="No data available for unsaved chart.",
@@ -1851,7 +1912,9 @@ async def _query_from_form_data(  # noqa: C901
             summary=summary,
             insights=[
                 query_context_accuracy_warning,
-                "This is an unsaved chart queried from cached form_data.",
+                "This is an unsaved chart queried from an Explore permalink."
+                if request.permalink_key
+                else "This is an unsaved chart queried from cached form_data.",
             ],
             data_quality=format_data_quality(columns, len(data)),
             recommended_visualizations=[],
@@ -1892,8 +1955,8 @@ async def _query_from_form_data(  # noqa: C901
 
 def _export_data_as_csv(
     chart: "_ChartFacts",
-    data: List[Dict[str, Any]],
-    columns: List[str],
+    data: list[dict[str, Any]],
+    columns: list[str],
     cache_status: Any,
     performance: Any,
     *,
@@ -1953,8 +2016,8 @@ def _export_data_as_csv(
 
 def _export_data_as_excel(
     chart: "_ChartFacts",
-    data: List[Dict[str, Any]],
-    columns: List[str],
+    data: list[dict[str, Any]],
+    columns: list[str],
     cache_status: Any,
     performance: Any,
     temporal_columns: frozenset[str] = frozenset(),
@@ -1990,8 +2053,8 @@ def _export_data_as_excel(
 
 def _create_excel_with_openpyxl(
     chart: "_ChartFacts",
-    data: List[Dict[str, Any]],
-    columns: List[str],
+    data: list[dict[str, Any]],
+    columns: list[str],
     temporal_columns: frozenset[str] = frozenset(),
 ) -> str:
     """Create Excel file using openpyxl."""
@@ -2016,7 +2079,7 @@ def _create_excel_with_openpyxl(
     return base64.b64encode(output.read()).decode()
 
 
-def _write_excel_headers(ws: Any, columns: List[str]) -> None:
+def _write_excel_headers(ws: Any, columns: list[str]) -> None:
     """Write headers to Excel worksheet."""
     for idx, col in enumerate(columns, 1):
         _set_openpyxl_cell(ws, 1, idx, col)
@@ -2124,8 +2187,8 @@ def _excel_scalar(value: Any, temporal: bool) -> Any:
 
 def _write_excel_data(
     ws: Any,
-    data: List[Dict[str, Any]],
-    columns: List[str],
+    data: list[dict[str, Any]],
+    columns: list[str],
     temporal_columns: frozenset[str] = frozenset(),
 ) -> None:
     """Write data to Excel worksheet."""
@@ -2141,8 +2204,8 @@ def _write_excel_data(
 
 def _try_xlsxwriter_fallback(
     chart: "_ChartFacts",
-    data: List[Dict[str, Any]],
-    columns: List[str],
+    data: list[dict[str, Any]],
+    columns: list[str],
     cache_status: Any,
     performance: Any,
     temporal_columns: frozenset[str] = frozenset(),
@@ -2178,8 +2241,8 @@ def _try_xlsxwriter_fallback(
 
 def _create_excel_with_xlsxwriter(
     chart: "_ChartFacts",
-    data: List[Dict[str, Any]],
-    columns: List[str],
+    data: list[dict[str, Any]],
+    columns: list[str],
     temporal_columns: frozenset[str] = frozenset(),
 ) -> str:
     """Create Excel file using xlsxwriter."""
@@ -2214,10 +2277,10 @@ def _create_excel_with_xlsxwriter(
 
 def _write_xlsxwriter_data(
     worksheet: Any,
-    data: List[Dict[str, Any]],
-    columns: List[str],
+    data: list[dict[str, Any]],
+    columns: list[str],
     temporal_columns: frozenset[str] = frozenset(),
-    temporal_formats: Dict[type, Any] | None = None,
+    temporal_formats: dict[type, Any] | None = None,
 ) -> None:
     """Write data to xlsxwriter worksheet."""
     # Write headers
@@ -2252,7 +2315,7 @@ def _write_xlsxwriter_cell(worksheet: Any, row: int, col: int, value: Any) -> No
 
 def _create_excel_chart_data(
     chart: "_ChartFacts",
-    data: List[Dict[str, Any]],
+    data: list[dict[str, Any]],
     excel_b64: str,
     performance: Any,
     cache_status: Any,
@@ -2292,7 +2355,7 @@ def _create_excel_chart_data(
 
 def _create_excel_chart_data_xlsxwriter(
     chart: "_ChartFacts",
-    data: List[Dict[str, Any]],
+    data: list[dict[str, Any]],
     excel_b64: str,
     performance: Any,
     cache_status: Any,
@@ -2397,7 +2460,7 @@ async def execute_chart_data(
 async def get_chart_data(
     request: GetChartDataRequest, ctx: Context
 ) -> ChartData | ChartError:
-    """Get chart data by ID or UUID.
+    """Get chart data by ID, UUID, Explore cache key or permalink.
 
     Returns the actual data behind a chart for LLM analysis without image rendering.
 
@@ -2407,6 +2470,7 @@ async def get_chart_data(
     - Cache control: use_cache, force_refresh, cache_timeout
     - Optional row limit override (respects chart's configured limits)
     - form_data_key: retrieves data using unsaved chart configuration from Explore
+    - permalink_key: retrieves data using the state captured in an Explore permalink
 
     When form_data_key is provided, the tool uses the cached (unsaved) chart
     configuration to query data, allowing you to get data for what the user
@@ -2420,6 +2484,6 @@ async def get_chart_data(
     The data rows alone are not that number, so report `headline.value`; when it
     is null, `headline.reason` says why and the chart's value is unknown. The
     "Overall value" (raw) aggregation needs the chart's saved query context, so
-    it has no headline for unsaved state or a `form_data_key`.
+    it has no headline with `form_data_key` or `permalink_key`.
     """
     return await execute_chart_data(request, ctx)

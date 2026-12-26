@@ -1134,12 +1134,14 @@ def _compose_chart_request(
     request: Any, scope: DashboardScope, *, returns_rows: bool
 ) -> Any:
     identifier = _field(request, "identifier")
-    if returns_rows and _field(request, "form_data_key"):
+    if returns_rows and (
+        _field(request, "form_data_key") or _field(request, "permalink_key")
+    ):
         # Unsaved Explore state can query any dataset with any filters; the
         # chart it was opened from says nothing about what it reads.
         raise MCPDashboardScopeError(
-            "unsaved chart state (form_data_key) is not part of the dashboard, "
-            "so the dashboard's filters cannot be mapped to it.",
+            "unsaved chart state (form_data_key or permalink_key) is not part "
+            "of the dashboard, so its filters cannot be mapped to that state.",
             _USE_CHART_TOOLS,
         )
     if identifier is None:

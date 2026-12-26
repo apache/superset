@@ -27,7 +27,7 @@ import logging
 import math
 import re
 import uuid
-from collections.abc import Hashable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
@@ -35,7 +35,6 @@ from enum import Enum
 from functools import cache, partial
 from typing import (
     Any,
-    Callable,
     cast,
     ClassVar,
     Literal,
@@ -5740,10 +5739,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             if discovery:
                 return processor.render_for_discovery(
                     raw_sql,
-                    overrides={
-                        name: stub
-                        for name in JinjaTemplateProcessor.REQUEST_CONTROLLABLE_MACROS
-                    },
+                    overrides=dict.fromkeys(
+                        JinjaTemplateProcessor.REQUEST_CONTROLLABLE_MACROS, stub
+                    ),
                 )
             return processor.process_template(raw_sql)
         except Exception:  # pylint: disable=broad-except  # noqa: BLE001
@@ -9507,22 +9505,22 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             qry = sa.select(*sums).select_from(window)
             labels_expected = [metric.key for metric in metrics_exprs]
 
-        filter_columns = [flt.get("col") for flt in filter] if filter else []
+        filter_columns = [
+            col
+            for flt in filter or []
+            if (col := flt.get("col")) and not is_adhoc_column(col)
+        ]
+        column_names = self.column_names if filter_columns else []
         rejected_filter_columns = [
             col
             for col in filter_columns
-            if col
-            and not is_adhoc_column(col)
-            and col not in self.column_names
-            and col not in applied_template_filters
+            if col not in column_names and col not in applied_template_filters
         ] + rejected_adhoc_filters_columns
 
         applied_filter_columns = [
             col
             for col in filter_columns
-            if col
-            and not is_adhoc_column(col)
-            and (col in self.column_names or col in applied_template_filters)
+            if col in column_names or col in applied_template_filters
         ] + applied_adhoc_filters_columns
 
         return SqlaQuery(

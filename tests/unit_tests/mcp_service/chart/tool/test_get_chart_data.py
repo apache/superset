@@ -22,12 +22,13 @@ Tests for the get_chart_data request schema and chart type fallback handling.
 import asyncio
 import importlib
 import logging
+from collections.abc import Callable
 from contextlib import nullcontext
 from datetime import datetime, time as dt_time, timezone
 from decimal import Decimal
 from enum import Enum
 from types import SimpleNamespace
-from typing import Any, Callable, cast
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 from uuid import UUID
 
