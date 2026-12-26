@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-import json  # noqa: TID251
+import json
 import re
 import shutil
 import subprocess
@@ -70,10 +70,10 @@ def validate_npm() -> None:
         sys.exit(1)
 
     try:
-        result = subprocess.run(  # noqa: S603
-            ["npm", "-v"],  # noqa: S607
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+        result = subprocess.run(
+            ["npm", "-v"],
+            capture_output=True,
+            check=False,
             text=True,
         )
         if result.returncode != 0:
@@ -87,7 +87,7 @@ def validate_npm() -> None:
         npm_version = result.stdout.strip()
         if semver.compare(npm_version, MIN_NPM_VERSION) < 0:
             click.secho(
-                f"❌ npm version {npm_version} is lower than the required {MIN_NPM_VERSION}.",  # noqa: E501
+                f"❌ npm version {npm_version} is lower than the required {MIN_NPM_VERSION}.",
                 err=True,
                 fg="red",
             )
@@ -123,9 +123,10 @@ def init_frontend_deps(frontend_dir: Path) -> None:
             error_msg = "❌ `npm i` failed. Aborting."
 
         validate_npm()
-        res = subprocess.run(  # noqa: S603
-            npm_command,  # noqa: S607
+        res = subprocess.run(
+            npm_command,
             cwd=frontend_dir,
+            check=False,
             text=True,
         )
         if res.returncode != 0:
@@ -196,9 +197,10 @@ def write_manifest(cwd: Path, manifest: Manifest) -> None:
 def run_frontend_build(frontend_dir: Path) -> subprocess.CompletedProcess[str]:
     click.echo()
     click.secho("⚙️  Building frontend assets…", fg="cyan")
-    return subprocess.run(  # noqa: S603
-        ["npm", "run", "build"],  # noqa: S607
+    return subprocess.run(
+        ["npm", "run", "build"],
         cwd=frontend_dir,
+        check=False,
         text=True,
     )
 
@@ -327,7 +329,7 @@ def validate() -> None:
 
     try:
         extension = ExtensionConfig.model_validate(extension_data)
-    except Exception as e:
+    except ValueError as e:
         click.secho(f"❌ Invalid extension.json: {e}", err=True, fg="red")
         sys.exit(1)
 
@@ -471,7 +473,7 @@ def update(version_opt: str | None, license_opt: str | None) -> None:
 
     try:
         extension = ExtensionConfig.model_validate(extension_data)
-    except Exception as e:
+    except ValueError as e:
         click.secho(f"❌ Invalid extension.json: {e}", err=True, fg="red")
         sys.exit(1)
 
@@ -506,7 +508,7 @@ def update(version_opt: str | None, license_opt: str | None) -> None:
     if ext_changed:
         try:
             ExtensionConfig.model_validate(extension_data)
-        except Exception as e:
+        except ValueError as e:
             click.secho(f"❌ Invalid value: {e}", err=True, fg="red")
             sys.exit(1)
         write_json(extension_json_path, extension_data)
@@ -625,7 +627,7 @@ def bundle(ctx: click.Context, output: Path | None) -> None:
                 if file.is_file():
                     arcname = file.relative_to(dist_dir)
                     zipf.write(file, arcname)
-    except Exception as ex:
+    except Exception as ex:  # noqa: BLE001
         click.secho(f"❌ Failed to create bundle: {ex}", err=True, fg="red")
         sys.exit(1)
 
@@ -656,10 +658,12 @@ def dev(ctx: click.Context) -> None:
     write_manifest(cwd, manifest)
 
     def frontend_watcher() -> None:
-        if frontend_dir.exists():
-            if (remote_entry := rebuild_frontend(cwd, frontend_dir)) is not None:
-                manifest = build_manifest(cwd, remote_entry)
-                write_manifest(cwd, manifest)
+        if (
+            frontend_dir.exists()
+            and (remote_entry := rebuild_frontend(cwd, frontend_dir)) is not None
+        ):
+            manifest = build_manifest(cwd, remote_entry)
+            write_manifest(cwd, manifest)
 
     def backend_watcher() -> None:
         if backend_dir.exists():
@@ -854,7 +858,7 @@ def init(
 
     # Set up Jinja environment
     templates_dir = Path(__file__).parent / "templates"
-    env = Environment(loader=FileSystemLoader(templates_dir))  # noqa: S701
+    env = Environment(loader=FileSystemLoader(templates_dir))
     ctx = {
         **names,  # Include all name variants
         "include_frontend": include_frontend,
