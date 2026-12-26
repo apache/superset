@@ -16,7 +16,16 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useEffect, useCallback, useMemo, useRef, useState } from 'react';
+import {
+  MutableRefObject,
+  ReactNode,
+  forwardRef,
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { EditableTabs } from '@superset-ui/core/components/Tabs';
 import { connect } from 'react-redux';
 import type { QueryEditor, SqlLabRootState } from 'src/SqlLab/types';
@@ -121,6 +130,45 @@ const LoadingIcon = (
   />
 );
 
+// `forwardRef` because antd clones the popup element with a ref it
+// calls `focus()` on for autoFocus; both that ref and `popupRef` (used
+// for the outside-click check in NewTabButton) must land on the div.
+const NewTabPopup = forwardRef<
+  HTMLDivElement,
+  {
+    popupRef: MutableRefObject<HTMLDivElement | null>;
+    children: ReactNode;
+  }
+>(({ popupRef, children }, ref) => (
+  // The popup is DOM-portaled to document.body, but it's still a
+  // React-tree descendant of this button — and antd's Tabs wraps
+  // addIcon in its own <button onClick={() => onEdit('add')}>.
+  // React's synthetic events bubble along the React tree (piercing
+  // straight through the portal), so without this, clicking any
+  // item here also fires that ancestor button's onEdit('add'),
+  // creating an unwanted second plain tab alongside whatever was
+  // actually picked.
+  // Pure event-boundary wrapper: only stops the click from reaching
+  // antd's ancestor add-tab button, not itself interactive.
+  // eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events
+  <div
+    ref={node => {
+      popupRef.current = node;
+      if (typeof ref === 'function') {
+        ref(node);
+      } else if (ref) {
+        ref.current = node;
+      }
+    }}
+    onClick={e => e.stopPropagation()}
+    // Focusable so antd's focus() on the forwarded ref actually lands
+    // (a plain div silently ignores it); -1 keeps it out of tab order.
+    tabIndex={-1}
+  >
+    {children}
+  </div>
+));
+
 function NewTabButton({ onAddSqlEditor }: { onAddSqlEditor: () => void }) {
   const [open, setOpen] = useState(false);
   // Until this is true, menus.getMenu(sqllab.newTab) can't be trusted to
@@ -203,7 +251,12 @@ function NewTabButton({ onAddSqlEditor }: { onAddSqlEditor: () => void }) {
   }, [extensionsReady, onAddSqlEditor]);
 
   const anchorRef = useRef<HTMLSpanElement>(null);
-  const popupRef = useRef<HTMLDivElement>(null);
+  const popupRef = useRef<HTMLDivElement | null>(null);
+
+  const renderPopup = useCallback(
+    (node: ReactNode) => <NewTabPopup popupRef={popupRef}>{node}</NewTabPopup>,
+    [],
+  );
 
   useEffect(() => {
     if (!open) {
@@ -272,22 +325,7 @@ function NewTabButton({ onAddSqlEditor }: { onAddSqlEditor: () => void }) {
         onOpenChange={setOpen}
         menu={{ items: dropdownItems }}
         trigger={[]}
-        popupRender={node => (
-          // The popup is DOM-portaled to document.body, but it's still a
-          // React-tree descendant of this button — and antd's Tabs wraps
-          // addIcon in its own <button onClick={() => onEdit('add')}>.
-          // React's synthetic events bubble along the React tree (piercing
-          // straight through the portal), so without this, clicking any
-          // item here also fires that ancestor button's onEdit('add'),
-          // creating an unwanted second plain tab alongside whatever was
-          // actually picked.
-          // Pure event-boundary wrapper: only stops the click from reaching
-          // antd's ancestor add-tab button, not itself interactive.
-          // eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events
-          <div ref={popupRef} onClick={e => e.stopPropagation()}>
-            {node}
-          </div>
-        )}
+        popupRender={renderPopup}
       >
         <span ref={anchorRef}>{extensionsReady ? PlusIcon : LoadingIcon}</span>
       </Dropdown>
