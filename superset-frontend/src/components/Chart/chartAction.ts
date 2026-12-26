@@ -35,8 +35,9 @@ import {
   stringifyWithBigInt,
 } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
+import { logging } from '@apache-superset/core/utils';
 import type { ControlStateMapping } from '@superset-ui/chart-controls';
-import { getControlsState } from 'src/explore/store';
+import { applyDefaultFormData, getControlsState } from 'src/explore/store';
 import {
   getAnnotationJsonUrl,
   buildV1ChartDataPayload,
@@ -139,6 +140,7 @@ export const RENDER_TRIGGERED = 'RENDER_TRIGGERED' as const;
 export const UPDATE_QUERY_FORM_DATA = 'UPDATE_QUERY_FORM_DATA' as const;
 export const UPDATE_CHART_ID = 'UPDATE_CHART_ID' as const;
 export const ADD_CHART = 'ADD_CHART' as const;
+export const UPDATE_CHART_FORM_DATA = 'UPDATE_CHART_FORM_DATA' as const;
 
 // Action interfaces
 export interface ChartUpdateStartedAction {
@@ -243,6 +245,13 @@ export interface AddChartAction {
   key: string | number;
 }
 
+export interface UpdateChartFormDataAction {
+  type: typeof UPDATE_CHART_FORM_DATA;
+  /** The chart's saved definition, rebuilt as on dashboard hydration. */
+  formData: QueryFormData;
+  key: string | number;
+}
+
 export type ChartAction =
   | ChartUpdateStartedAction
   | ChartUpdateSucceededAction
@@ -259,7 +268,8 @@ export type ChartAction =
   | RenderTriggeredAction
   | UpdateQueryFormDataAction
   | UpdateChartIdAction
-  | AddChartAction;
+  | AddChartAction
+  | UpdateChartFormDataAction;
 
 // Type for thunk actions
 export type ChartThunkDispatch = ThunkDispatch<RootState, undefined, AnyAction>;
@@ -735,6 +745,13 @@ export function addChart(
   return { type: ADD_CHART, chart, key };
 }
 
+export function updateChartFormData(
+  formData: QueryFormData,
+  key: string | number,
+): UpdateChartFormDataAction {
+  return { type: UPDATE_CHART_FORM_DATA, formData, key };
+}
+
 // An async-flow chart-data body is `{result: [...]}`, or the results themselves
 // when a caller (e.g. a chart component in superset-ui-core) has already
 // unwrapped them.
@@ -1139,18 +1156,95 @@ export function redirectSQLLab(
   };
 }
 
+// Fetches a chart's saved definition and rebuilds its `form_data` the way
+// dashboard hydration does (see `hydrateDashboard`): the saved `params` plus
+// the columns `Slice.form_data` adds on the server (`slice_id`, `viz_type`,
+// `datasource`, `cache_timeout`), run through
+// `applyDefaultFormData`. It replaces the old definition outright, so a
+// setting the save removed (e.g. `groupby` on a Table saved as a Big Number)
+// is gone, as on a page reload. `url_params` come from the page, so the
+// dashboard's are kept. Returns `null` when the definition can't be fetched
+// or parsed, so a refresh still runs with the cached form data.
+async function fetchChartFormData(
+  chartId: string | number,
+  currentFormData: Partial<QueryFormData> | undefined,
+): Promise<QueryFormData | null> {
+  try {
+    const { json } = await SupersetClient.get({
+      endpoint: `/api/v1/chart/${chartId}`,
+    });
+    const result = json?.result ?? {};
+    if (typeof result.params !== 'string') {
+      return null;
+    }
+    const savedParams: JsonObject = JSON.parse(result.params);
+    if (!savedParams || typeof savedParams !== 'object') {
+      return null;
+    }
+    const datasource =
+      result.datasource_id != null && result.datasource_type
+        ? `${result.datasource_id}__${result.datasource_type}`
+        : (currentFormData?.datasource ?? savedParams.datasource);
+    const formData: JsonObject = {
+      ...savedParams,
+      slice_id: currentFormData?.slice_id ?? Number(chartId),
+      viz_type: result.viz_type ?? savedParams.viz_type,
+      datasource,
+    };
+    if (result.cache_timeout) {
+      formData.cache_timeout = Number(result.cache_timeout);
+    }
+    if (currentFormData?.url_params !== undefined) {
+      formData.url_params = currentFormData.url_params;
+    }
+    return applyDefaultFormData(
+      formData as Parameters<typeof applyDefaultFormData>[0],
+    ) as QueryFormData;
+  } catch (error) {
+    logging.warn(
+      `Could not re-fetch the definition of chart ${chartId}; refreshing with the cached one`,
+      error,
+    );
+    return null;
+  }
+}
+
 export function refreshChart(
   chartKey: string | number,
   force: boolean,
   dashboardId?: number,
+  // Given by the single-chart "Force refresh" action only: the chart's saved
+  // definition is re-fetched first, so a save made from Explore in another
+  // tab is reflected here, and this builds the query from it the way the
+  // dashboard renders the chart (`getFormDataWithExtraFilters`, with the
+  // dashboard's filters and customizations). `force` alone is also used for
+  // whole-dashboard and periodic refreshes, where re-fetching every chart's
+  // definition on every tick would be wasteful.
+  deriveQueryFormData?: (chartFormData: QueryFormData) => QueryFormData,
 ): ChartThunkAction<Promise<void>> {
-  return (
+  return async (
     dispatch: ChartThunkDispatch,
     getState: () => RootState,
   ): Promise<void> => {
+    const initialChart = (getState().charts || {})[chartKey];
+    if (!initialChart) {
+      return;
+    }
+
+    let chartFormData: QueryFormData | null = null;
+    if (deriveQueryFormData && initialChart.id) {
+      chartFormData = await fetchChartFormData(
+        initialChart.id,
+        initialChart.form_data as Partial<QueryFormData> | undefined,
+      );
+    }
+
+    // Everything below reads the state after the fetch: a filter applied
+    // while the request was in flight has already updated the dashboard, and
+    // the time range limits (and this chart's hold) may have changed too.
     const chart = (getState().charts || {})[chartKey];
     if (!chart) {
-      return Promise.resolve();
+      return;
     }
     const timeout =
       getState().dashboardInfo.common.conf.SUPERSET_WEBSERVER_TIMEOUT;
@@ -1169,6 +1263,9 @@ export function refreshChart(
       chart.triggerQuery &&
       hold?.status === 'unavailable'
     ) {
+      if (chartFormData) {
+        dispatch(updateChartFormData(chartFormData, chartKey));
+      }
       return (
         dispatch(
           checkChartRanges(
@@ -1184,9 +1281,13 @@ export function refreshChart(
       !chart.latestQueryFormData ||
       Object.keys(chart.latestQueryFormData).length === 0
     ) {
-      return Promise.resolve();
+      return;
     }
-    const { latestQueryFormData } = chart;
+    let { latestQueryFormData } = chart;
+    if (chartFormData && deriveQueryFormData) {
+      dispatch(updateChartFormData(chartFormData, chartKey));
+      latestQueryFormData = deriveQueryFormData(chartFormData);
+    }
     const post = () =>
       dispatch(
         postChartFormData(
@@ -1209,7 +1310,7 @@ export function refreshChart(
       (hold?.status === 'valid' || hold?.status === 'queried') &&
       hold.signature === chartSignature(latestQueryFormData);
     if (chart.triggerQuery || (holdMode !== 'on' && !ranThisRequest)) {
-      return Promise.resolve();
+      return;
     }
     return (
       dispatch(

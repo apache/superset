@@ -141,6 +141,11 @@ export default function chartReducer(
     [actions.UPDATE_QUERY_FORM_DATA](state) {
       return { ...state, latestQueryFormData: action.value };
     },
+    // Replaces the chart's definition with one re-fetched on Force refresh.
+    // The query that follows sets `latestQueryFormData` as usual.
+    [actions.UPDATE_CHART_FORM_DATA](state) {
+      return { ...state, form_data: action.formData };
+    },
     [actions.ANNOTATION_QUERY_STARTED](state) {
       if (state.annotationQuery?.[action.annotation.name]) {
         state.annotationQuery[action.annotation.name].abort();

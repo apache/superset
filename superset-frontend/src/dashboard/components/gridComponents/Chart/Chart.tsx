@@ -494,77 +494,91 @@ const Chart = (props: ChartProps) => {
     ),
   );
 
-  const formData = useMemo(() => {
-    const filteredFormData = getFormDataWithExtraFilters({
+  // Builds the form data a chart queries and renders with from its saved
+  // definition: the dashboard's filters, customizations and colors on top.
+  // Force refresh calls it with a definition it just re-fetched.
+  const deriveFormData = useCallback(
+    (chartFormData: RootState['charts'][number]['form_data']) => {
+      const filteredFormData = getFormDataWithExtraFilters({
+        sourceDatasources,
+        chart: { id: chart?.id ?? props.id, form_data: chartFormData }, // avoid passing the whole chart object
+        chartConfiguration,
+        chartCustomizationItems:
+          chartCustomizationItems as ChartCustomization[],
+        filters: getAppliedFilterValues(props.id),
+        colorScheme,
+        colorNamespace,
+        sliceId: props.id,
+        nativeFilters,
+        allSliceIds,
+        dataMask,
+        extraControls: (props.extraControls || {}) as Record<
+          string,
+          string | boolean | null
+        >,
+        labelsColor,
+        labelsColorMap,
+        sharedLabelsColors,
+        ownColorScheme,
+      });
+      if (
+        (chartFormData?.viz_type !== VizType.Table &&
+          chartFormData?.viz_type !== VizType.TableAgGrid) ||
+        !chartFormData.datasource?.endsWith(`__${DatasourceType.SemanticView}`)
+      ) {
+        return filteredFormData;
+      }
+
+      // Saved dashboard form data may predate the current semantic view schema.
+      // Missing metadata is unknown, never proof that an axis is non-temporal.
+      const currentDatasource =
+        currentDashboardDatasets?.dashboardId === props.dashboardId
+          ? currentDashboardDatasets.datasets.find(
+              candidate =>
+                candidate.uid === chartFormData.datasource &&
+                candidate.type === DatasourceType.SemanticView,
+            )
+          : undefined;
+      const temporalColumnsLookup = currentDatasource
+        ? Object.fromEntries(
+            (currentDatasource.columns ?? [])
+              .filter(column => typeof column.is_dttm === 'boolean')
+              .map(column => [column.column_name, column.is_dttm]),
+          )
+        : undefined;
+      return {
+        ...filteredFormData,
+        temporal_columns_lookup: temporalColumnsLookup,
+      };
+    },
+    [
       sourceDatasources,
-      chart: { id: chart?.id ?? props.id, form_data: chart?.form_data }, // avoid passing the whole chart object
+      chart?.id,
       chartConfiguration,
-      chartCustomizationItems: chartCustomizationItems as ChartCustomization[],
-      filters: getAppliedFilterValues(props.id),
+      chartCustomizationItems,
+      props.id,
+      props.extraControls,
       colorScheme,
       colorNamespace,
-      sliceId: props.id,
       nativeFilters,
       allSliceIds,
       dataMask,
-      extraControls: (props.extraControls || {}) as Record<
-        string,
-        string | boolean | null
-      >,
       labelsColor,
       labelsColorMap,
       sharedLabelsColors,
       ownColorScheme,
-    });
-    if (
-      (chart?.form_data?.viz_type !== VizType.Table &&
-        chart?.form_data?.viz_type !== VizType.TableAgGrid) ||
-      !chart.form_data.datasource?.endsWith(`__${DatasourceType.SemanticView}`)
-    ) {
-      return filteredFormData;
-    }
-
-    // Saved dashboard form data may predate the current semantic view schema.
-    // Missing metadata is unknown, never proof that an axis is non-temporal.
-    const currentDatasource =
-      currentDashboardDatasets?.dashboardId === props.dashboardId
-        ? currentDashboardDatasets.datasets.find(
-            candidate =>
-              candidate.uid === chart.form_data.datasource &&
-              candidate.type === DatasourceType.SemanticView,
-          )
-        : undefined;
-    const temporalColumnsLookup = currentDatasource
-      ? Object.fromEntries(
-          (currentDatasource.columns ?? [])
-            .filter(column => typeof column.is_dttm === 'boolean')
-            .map(column => [column.column_name, column.is_dttm]),
-        )
-      : undefined;
-    return {
-      ...filteredFormData,
-      temporal_columns_lookup: temporalColumnsLookup,
-    };
-  }, [
-    sourceDatasources,
-    chart?.id,
-    chart?.form_data,
-    chartConfiguration,
-    chartCustomizationItems,
-    props.id,
-    props.extraControls,
-    colorScheme,
-    colorNamespace,
-    nativeFilters,
-    allSliceIds,
-    dataMask,
-    labelsColor,
-    labelsColorMap,
-    sharedLabelsColors,
-    ownColorScheme,
-    currentDashboardDatasets,
-    props.dashboardId,
-  ]);
+      currentDashboardDatasets,
+      props.dashboardId,
+    ],
+  );
+  const formData = useMemo(
+    () => deriveFormData(chart?.form_data),
+    [deriveFormData, chart?.form_data],
+  );
+  // Read when a Force refresh's fetch returns, so filters changed meanwhile
+  // are used.
+  const deriveFormDataRef = useRef(deriveFormData);
+  deriveFormDataRef.current = deriveFormData;
 
   // The first query must use the metadata snapshot, not consume its trigger
   // while the lookup needed to classify a saved duration is still loading.
@@ -812,6 +826,10 @@ const Chart = (props: ChartProps) => {
       chart?.id ?? props.id,
       true,
       props.dashboardId,
+      chartFormData =>
+        deriveFormDataRef.current(
+          chartFormData as Parameters<typeof deriveFormData>[0],
+        ) as unknown as QueryFormData,
     );
   }, [
     boundActionCreators.refreshChart,

@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { JsonObject } from '@superset-ui/core';
+import { JsonObject, QueryFormData } from '@superset-ui/core';
 import chartReducer, { chart } from 'src/components/Chart/chartReducer';
 import * as actions from 'src/components/Chart/chartAction';
 import { HYDRATE_DASHBOARD } from 'src/dashboard/actions/hydrate';
@@ -150,4 +150,55 @@ test('still adds a chart that is not yet in state', () => {
   );
   expect(newState[newChartKey].id).toEqual(newChartKey);
   expect(newState[chartKey]).toEqual(testChart);
+});
+
+test('CHART_UPDATE_SUCCEEDED leaves the chart definition untouched', () => {
+  const definition = { slice_id: chartKey, metric: 'count' };
+  const newState = chartReducer(
+    {
+      [chartKey]: {
+        ...testChart,
+        form_data: definition,
+        latestQueryFormData: {
+          ...definition,
+          extra_form_data: { time_range: 'Last week' },
+        },
+      },
+    },
+    actions.chartUpdateSucceeded([], chartKey),
+  );
+  expect(newState[chartKey].form_data).toBe(definition);
+});
+
+test('UPDATE_CHART_FORM_DATA replaces the chart definition and leaves the last query alone', () => {
+  const latestQueryFormData = {
+    slice_id: chartKey,
+    viz_type: 'table',
+    groupby: ['country'],
+    extra_form_data: { time_range: 'Last week' },
+  };
+  const definition = {
+    slice_id: chartKey,
+    viz_type: 'big_number_total',
+    metric: 'count',
+  };
+  const newState = chartReducer(
+    {
+      [chartKey]: {
+        ...testChart,
+        form_data: {
+          slice_id: chartKey,
+          viz_type: 'table',
+          groupby: ['country'],
+        },
+        latestQueryFormData,
+      },
+    },
+    actions.updateChartFormData(
+      definition as unknown as QueryFormData,
+      chartKey,
+    ),
+  );
+  expect(newState[chartKey].form_data).toBe(definition);
+  expect(newState[chartKey].latestQueryFormData).toBe(latestQueryFormData);
 });
