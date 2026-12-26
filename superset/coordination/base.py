@@ -535,9 +535,9 @@ class CoordinationService:
         return SignalListener(thread, stop_event, wake=wake)
 
     @staticmethod
-    def _capture_background_context() -> (
-        Callable[[], contextlib.AbstractContextManager[Any]]
-    ):
+    def _capture_background_context() -> Callable[
+        [], contextlib.AbstractContextManager[Any]
+    ]:
         """Snapshot caller-thread context for a background thread to re-enter.
 
         Resolves ``BACKGROUND_THREAD_CONTEXT_FACTORY`` on the calling thread (where
