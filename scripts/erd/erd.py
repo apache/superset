@@ -29,8 +29,6 @@ from typing import Any, Optional
 import click
 import jinja2
 
-from superset import db
-
 GROUPINGS: dict[str, Iterable[str]] = {
     "Core": [
         "css_templates",
@@ -81,6 +79,21 @@ def sort_data_structure(data):  # type: ignore
     return sorted_data
 
 
+def relationship_column_pairs(relationship: Any) -> list[tuple[str, str]]:
+    """Return qualified column pairs, including association table columns."""
+    pairs = list(getattr(relationship, "local_remote_pairs", None) or [])
+    if relationship.secondary is not None:
+        pairs = list(getattr(relationship, "synchronize_pairs", None) or []) + list(
+            getattr(relationship, "secondary_synchronize_pairs", None) or []
+        )
+    return [
+        (f"{local.table.name}.{local.name}", f"{remote.table.name}.{remote.name}")
+        for local, remote in pairs
+        if getattr(local, "table", None) is not None
+        and getattr(remote, "table", None) is not None
+    ]
+
+
 def introspect_sqla_model(mapper: Any, seen: set[str]) -> dict[str, Any]:
     """
     Introspects a SQLAlchemy model and returns a data structure that
@@ -104,17 +117,22 @@ def introspect_sqla_model(mapper: Any, seen: set[str]) -> dict[str, Any]:
     }
     # Collect fields (columns) and their types
     for column in mapper.columns:
-        field_info: dict[str, str] = {
+        field_info: dict[str, Any] = {
             "field_name": column.key,
             "type": str(column.type),
+            "primary_key": bool(getattr(column, "primary_key", False)),
         }
         model_info["fields"].append(field_info)
 
     # Collect relationships and identify types
     for attr, relationship in mapper.relationships.items():
         related_table = relationship.mapper.persist_selectable.name
-        # Create a unique identifier for the relationship to avoid duplicates
-        relationship_id = "-".join(sorted([table_name, related_table]))
+        # Use column pairs to distinguish multiple relationships between tables.
+        column_pairs = relationship_column_pairs(relationship)
+        if column_pairs:
+            relationship_id = json.dumps(sorted(sorted(pair) for pair in column_pairs))
+        else:
+            relationship_id = "-".join(sorted([table_name, related_table]))
 
         if relationship_id not in seen:
             seen.add(relationship_id)
@@ -122,12 +140,16 @@ def introspect_sqla_model(mapper: Any, seen: set[str]) -> dict[str, Any]:
             if relationship.direction.name == "MANYTOONE":
                 squiggle = "}|--||"
 
-            relationship_info: dict[str, str] = {
+            relationship_info: dict[str, Any] = {
                 "relationship_name": attr,
                 "related_model": relationship.mapper.class_.__name__,
                 "type": relationship.direction.name,
                 "related_table": related_table,
             }
+            if column_pairs:
+                relationship_info["column_label"] = ", ".join(
+                    f"{local} = {remote}" for local, remote in column_pairs
+                )
             # Identify many-to-many by checking for secondary table
             if relationship.secondary is not None:
                 squiggle = "}|--|{"
@@ -148,9 +170,11 @@ def introspect_models() -> dict[str, list[dict[str, Any]]]:
     --------
     Dict[str, List[Dict[str, Any]]]: data structure for jinja2 template
     """
+    from flask_appbuilder import Model
+
     data: dict[str, list[dict[str, Any]]] = defaultdict(list)
     seen_models: set[str] = set()
-    for model in db.Model.registry.mappers:
+    for model in Model.registry.mappers:
         group_name = (
             TABLE_TO_GROUP_MAP.get(model.mapper.persist_selectable.name)
             or "Uncategorized Models"
