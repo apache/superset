@@ -27,6 +27,8 @@ import humanize
 import pandas as pd
 import sqlalchemy as sa
 from flask_babel import gettext as __
+from sqlalchemy.engine.reflection import Inspector
+from sqlalchemy.engine.url import URL
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.types import NVARCHAR
 
@@ -104,6 +106,11 @@ class RedshiftEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
     engine_name = "Amazon Redshift"
     max_column_name_length = 127
     default_driver = "psycopg2"
+
+    # Select the database on the connection. Qualifying tables with a catalog
+    # would turn schema-less tables into ambiguous two-part names.
+    supports_catalog = True
+    supports_dynamic_catalog = True
 
     # Unlike PostgreSQL, Redshift ignores trailing blanks when it compares
     # character values -- for ``VARCHAR`` as well as ``CHAR`` -- so ``'US '``
@@ -269,6 +276,81 @@ class RedshiftEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
             {"invalid": ["database"]},
         ),
     }
+
+    @staticmethod
+    def _iam_catalog(database: Database) -> str | None:
+        # Superset mints temporary credentials for this specific database.
+        extra = json.loads(database.encrypted_extra or "{}")
+        iam = extra.get("aws_iam") or {}
+        return iam.get("db_name") if iam.get("enabled") else None
+
+    @classmethod
+    def get_catalog_for_connection(
+        cls, database: Database, uri: URL, catalog: str | None
+    ) -> str | None:
+        fixed = cls._iam_catalog(database)
+        if fixed and catalog and catalog != fixed:
+            raise ValueError(__("Redshift IAM credentials are database-specific."))
+        return fixed or catalog
+
+    @classmethod
+    def adjust_engine_params(
+        cls,
+        uri: URL,
+        connect_args: dict[str, Any],
+        catalog: str | None = None,
+        schema: str | None = None,
+    ) -> tuple[URL, dict[str, Any]]:
+        """
+        Set the catalog (database).
+        """
+        if catalog:
+            uri = uri.set(database=catalog)
+            # IAM connections pass the database in connect_args instead
+            if "database" in connect_args:
+                connect_args["database"] = catalog
+
+        return uri, connect_args
+
+    @classmethod
+    def get_default_catalog(cls, database: Database) -> str | None:
+        """
+        Return the default catalog for a given database.
+
+        IAM connections may leave the URL database empty and pass it in
+        ``connect_args`` instead.
+        """
+        if fixed := cls._iam_catalog(database):
+            return fixed
+        if database.url_object.database:
+            return database.url_object.database
+
+        connect_args = (
+            database.get_extra().get("engine_params", {}).get("connect_args", {})
+        )
+        return connect_args.get("database")
+
+    @classmethod
+    def get_catalog_names(
+        cls,
+        database: Database,
+        inspector: Inspector,
+    ) -> set[str]:
+        """
+        Return all catalogs.
+
+        In Redshift, a catalog is called a "database". SVV_REDSHIFT_DATABASES
+        also lists databases created from datashares, which pg_database does not.
+        """
+        if fixed := cls._iam_catalog(database):
+            return {fixed}
+        with inspector.engine.connect() as conn:
+            return {
+                catalog
+                for (catalog,) in conn.execute(
+                    sa.text("SELECT database_name FROM svv_redshift_databases")
+                )
+            }
 
     @classmethod
     def normalize_table_name_for_upload(
