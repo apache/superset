@@ -67,13 +67,16 @@ TOOL_BUDGETS = {
     # 6,336 bytes, rounded up plus the standard 100-byte headroom.
     "create_canvas": 6_800,
     "get_canvas": 700,
-    "get_canvas_data": 1_600,
+    # Runtime filters carry the semantic view selection version their column
+    # was picked under: 1,817 bytes, rounded up plus the standard headroom.
+    "get_canvas_data": 2_000,
     "get_widget_control_schema": 1_100,
     "list_canvases": 800,
     "list_widget_types": 700,
-    # Includes the include_outline and include_image layer switches: 1,619
-    # bytes, rounded up plus the standard 100-byte headroom.
-    "preview_widget": 1_800,
+    # Same runtime filter shape as get_canvas_data, plus the include_outline
+    # and include_image layer switches: 1,879 bytes, rounded up plus the
+    # standard 100-byte headroom.
+    "preview_widget": 2_000,
     "update_canvas": 900,
     "apply_dashboard_filters": 4_100,
     "create_dataset": 1_800,
@@ -96,7 +99,7 @@ TOOL_BUDGETS = {
     "generate_explore_link": 2_100,
     "get_annotation_layer_info": 1_000,
     "get_catalog": 1_600,
-    "get_chart_data": 2_900,
+    "get_chart_data": 3_200,
     "get_chart_info": 3_600,
     "get_chart_performance": 2_100,
     "get_chart_preview": 3_400,
