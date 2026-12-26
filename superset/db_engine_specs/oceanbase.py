@@ -16,8 +16,9 @@
 # under the License.
 import logging
 import re
+from collections.abc import Callable
 from re import Pattern
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from flask_babel import gettext as __
 from sqlalchemy import Numeric, TEXT, types
