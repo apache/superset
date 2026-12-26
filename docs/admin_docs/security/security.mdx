@@ -415,7 +415,7 @@ that needs an asset to be unreadable rather than merely unlisted enforces that t
 through a custom security manager. The two are complementary: the check makes the asset
 unreadable, the exclusion keeps it out of the places it would otherwise be offered. A canvas that
 already places a withheld saved widget still shows it, because a canvas grants read access to the
-widgets it places.
+widgets it places, and the widget's editors can still change it from that canvas.
 
 The `report_target_charts` and `report_target_dashboards` keys are a narrower variant, consulted
 only where a scheduled report's target is chosen or validated. A report is rendered by whichever

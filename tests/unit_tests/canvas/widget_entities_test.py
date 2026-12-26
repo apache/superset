@@ -192,6 +192,35 @@ def test_changing_a_placed_widget_saves_the_widget_not_the_canvas(
     ]
 
 
+def test_a_withheld_widget_stays_editable_from_a_canvas_that_places_it(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    session: Session,
+    mocker: MockerFixture,
+) -> None:
+    from flask import current_app
+    from sqlalchemy import literal, select
+
+    apply_ops(1, {"op": "add", "id": "sales", "widgetType": "chart"})
+    widget_id = json.loads(canvas.definition)["nodes"]["sales"]["widgetId"]
+    withheld = saved_widget(session, widget_id).id
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "EXTRA_ACCESS_QUERY_EXCLUSIONS": {
+                "widgets": lambda _: select(literal(withheld))
+            }
+        },
+    )
+
+    # The widget API no longer offers it, but the canvas placing it still
+    # changes it for its editors: an exclusion is not an access check.
+    assert client.get(f"/api/v1/widget/{widget_id}").status_code == 404
+    apply_ops(2, {"op": "set_props", "id": "sales", "props": {"metric": "avg"}})
+    assert saved_widget(session, widget_id).props == {"metric": "avg"}
+
+
 def test_renaming_a_placed_widget_saves_its_name(
     client: Any, full_api_access: None, canvas: Any, session: Session
 ) -> None:
