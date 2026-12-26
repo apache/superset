@@ -391,4 +391,6 @@ def test_documentation_scopes_the_gate_to_http_and_states_the_key_limit() -> Non
         encoding="utf-8"
     )
     assert "API keys can only store `superset:` scopes" in admin
-    assert "even if you also\nlist that scope in `MCP_IGNORED_SCOPES`" in admin
+    assert "even if you also list that scope in `MCP_IGNORED_SCOPES`" in " ".join(
+        admin.split()
+    )
