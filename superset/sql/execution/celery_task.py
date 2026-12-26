@@ -29,7 +29,7 @@ import logging
 import traceback
 import uuid
 from collections.abc import Callable
-from typing import Any, TYPE_CHECKING
+from typing import Any, TYPE_CHECKING, TypedDict
 
 import msgpack
 from celery.exceptions import SoftTimeLimitExceeded
@@ -162,6 +162,8 @@ def _prepare_statement_blocks(
     db_engine_spec: Any,
     database: Database,
     validated_mutation_count: int | None = None,
+    *,
+    read_only: bool = False,
 ) -> tuple[SQLScript, list[str]]:
     """
     Parse SQL and build statement blocks for execution.
@@ -174,7 +176,11 @@ def _prepare_statement_blocks(
     """
     parsed_script = SQLScript(rendered_query, engine=db_engine_spec.engine)
     return build_statement_blocks(
-        parsed_script, db_engine_spec, database, validated_mutation_count
+        parsed_script,
+        db_engine_spec,
+        database,
+        validated_mutation_count,
+        read_only=read_only,
     )
 
 
@@ -422,13 +428,21 @@ def _serialize_result_set(
     return (data, result_set.columns)
 
 
+class ReadOnlyQuery(TypedDict):
+    """String-only workers reject this payload inside their query error handler."""
+
+    read_only_sql: str
+
+
 @celery_app.task(name="query_execution.execute_sql")
 def execute_sql_task(
     query_id: int,
-    rendered_query: str,
+    rendered_query: str | ReadOnlyQuery,
     username: str | None = None,
     start_time: float | None = None,
     validated_mutation_count: int | None = None,
+    *,
+    read_only: bool = False,
 ) -> dict[str, Any] | None:
     """
     Execute SQL query asynchronously via Celery.
@@ -461,6 +475,9 @@ def execute_sql_task(
                 from superset.utils.oauth2 import execute_with_oauth2_retry
 
                 query = _get_query(query_id=query_id)
+                if isinstance(rendered_query, dict):
+                    read_only = True
+                    rendered_query = rendered_query["read_only_sql"]
                 return execute_with_oauth2_retry(
                     query.database,
                     lambda: _execute_sql_statements(
@@ -469,6 +486,7 @@ def execute_sql_task(
                         start_time=start_time,
                         validated_mutation_count=validated_mutation_count,
                         on_results_key=track_results_key,
+                        read_only=read_only,
                     ),
                     can_retry=lambda: not query.progress,
                 )
@@ -600,6 +618,8 @@ def _execute_sql_statements(
     start_time: float | None,
     validated_mutation_count: int | None = None,
     on_results_key: Callable[[str], None] | None = None,
+    *,
+    read_only: bool = False,
 ) -> dict[str, Any] | None:
     """
     Execute SQL statements and store results.
@@ -635,7 +655,11 @@ def _execute_sql_statements(
 
     # Parse transformed SQL (with RLS, limits, etc.)
     parsed_script, blocks = _prepare_statement_blocks(
-        rendered_query, db_engine_spec, database, validated_mutation_count
+        rendered_query,
+        db_engine_spec,
+        database,
+        validated_mutation_count,
+        read_only=read_only,
     )
     writes = parsed_script.has_mutation() or query.select_as_cta
 
@@ -664,6 +688,7 @@ def _execute_sql_statements(
                 # `blocks` is a single un-split block when the engine runs multiple
                 # statements as one; otherwise each block is an individual statement.
                 is_split=not db_engine_spec.run_multiple_statements_as_one,
+                read_only=read_only,
             )
         except SoftTimeLimitExceeded as ex:
             query.status = QueryStatus.TIMED_OUT

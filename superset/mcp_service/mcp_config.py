@@ -190,6 +190,9 @@ MCP_RBAC_ENABLED = True
 #   MCP_DISABLED_TOOLS = {"extensions.myorg.myext.some_tool"}
 MCP_DISABLED_TOOLS: set[str] = set()
 
+# Apply the executor's read-only policy to every execute_sql tool call.
+MCP_SQL_READ_ONLY = False
+
 # Whether agents may publish canvases: commit_canvas_draft, and
 # convert_dashboard_to_canvas, whose canvas is published as it is created.
 # With False both tools are removed and agents hand drafts to people to
@@ -1067,6 +1070,7 @@ def get_mcp_config(app_config: dict[str, Any] | None = None) -> dict[str, Any]:
         "MCP_STATELESS_HTTP": MCP_STATELESS_HTTP,
         "MCP_RBAC_ENABLED": MCP_RBAC_ENABLED,
         "MCP_DISABLED_TOOLS": set(MCP_DISABLED_TOOLS),
+        "MCP_SQL_READ_ONLY": MCP_SQL_READ_ONLY,
         "MCP_PNG_PREVIEW_ENABLED": MCP_PNG_PREVIEW_ENABLED,
         "MCP_PNG_PREVIEW_TIMEOUT_SECONDS": MCP_PNG_PREVIEW_TIMEOUT_SECONDS,
         "MCP_PNG_PREVIEW_MAX_CONCURRENT": MCP_PNG_PREVIEW_MAX_CONCURRENT,
