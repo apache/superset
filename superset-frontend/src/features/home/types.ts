@@ -30,14 +30,6 @@ export enum WelcomeTable {
 
 export type WelcomePageLastTab = 'examples' | 'all' | [string, Filter[]];
 
-export interface ExtensionConfigs {
-  ALLOWED_EXTENSIONS: Array<any>;
-  CSV_EXTENSIONS: Array<any>;
-  COLUMNAR_EXTENSIONS: Array<any>;
-  EXCEL_EXTENSIONS: Array<any>;
-  HAS_GSHEETS_INSTALLED: boolean;
-  SCARF_ANALYTICS?: boolean;
-}
 export interface RightMenuProps {
   align: 'flex-start' | 'flex-end';
   settings: MenuObjectProps[];
@@ -55,9 +47,6 @@ export enum GlobalMenuDataOptions {
   GoogleSheets = 'gsheets',
   DbConnection = 'dbconnection',
   DatasetCreation = 'datasetCreation',
-  CSVUpload = 'csvUpload',
-  ExcelUpload = 'excelUpload',
-  ColumnarUpload = 'columnarUpload',
 }
 
 /**
