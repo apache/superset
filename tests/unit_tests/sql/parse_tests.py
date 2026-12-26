@@ -3770,6 +3770,65 @@ def test_bigquery_export_data_is_mutating() -> None:
     assert no_query.tables == set()
 
 
+def test_redshift_unload_is_mutating() -> None:
+    """
+    Redshift `UNLOAD ('SELECT ...') TO 's3://...'` writes the query result
+    to external storage (for example an S3 bucket the caller controls), so
+    it is a mutating statement even though sqlglot models it as an opaque
+    command carrying the query as a string literal. The tables the inner
+    query reads are extracted for the data-access check, with CTE
+    references resolved to the tables behind them, and the table-name form
+    exposes the table it unloads. A plain SELECT stays a read.
+    """
+    statement = SQLStatement(
+        "UNLOAD ('SELECT * FROM my_schema.my_table') "
+        "TO 's3://bucket/prefix' "
+        "IAM_ROLE 'arn:aws:iam::123456789012:role/my-role' ALLOWOVERWRITE",
+        "redshift",
+    )
+    assert statement.is_mutating()
+    assert statement.tables == {Table("my_table", "my_schema")}
+
+    cte_statement = SQLStatement(
+        "UNLOAD ('WITH recent AS (SELECT * FROM my_schema.my_table) "
+        "SELECT * FROM recent') "
+        "TO 's3://bucket/prefix' "
+        "IAM_ROLE 'arn:aws:iam::123456789012:role/my-role'",
+        "redshift",
+    )
+    assert cte_statement.is_mutating()
+    assert cte_statement.tables == {Table("my_table", "my_schema")}
+
+    partitioned = SQLStatement(
+        "UNLOAD ('SELECT * FROM my_schema.my_table') "
+        "TO 's3://bucket/prefix' "
+        "IAM_ROLE 'arn:aws:iam::123456789012:role/my-role' "
+        "PARTITION BY (region) ALLOWOVERWRITE",
+        "redshift",
+    )
+    assert partitioned.is_mutating()
+    assert partitioned.tables == {Table("my_table", "my_schema")}
+
+    table_form = SQLStatement(
+        "UNLOAD (my_schema.my_table) "
+        "TO 's3://bucket/prefix' "
+        "IAM_ROLE 'arn:aws:iam::123456789012:role/my-role'",
+        "redshift",
+    )
+    assert table_form.is_mutating()
+    assert table_form.tables == {Table("my_table", "my_schema")}
+
+    assert SQLScript(
+        "UNLOAD ('SELECT * FROM my_schema.my_table') "
+        "TO 's3://bucket/prefix' "
+        "IAM_ROLE 'arn:aws:iam::123456789012:role/my-role'",
+        "redshift",
+    ).has_mutation()
+    assert not SQLStatement(
+        "SELECT * FROM my_schema.my_table", "redshift"
+    ).is_mutating()
+
+
 def test_import_database_pragma_is_mutating() -> None:
     """
     DuckDB `PRAGMA import_database('<dir>')` replays `EXPORT DATABASE` scripts,
