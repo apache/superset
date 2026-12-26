@@ -155,7 +155,6 @@ def test_is_odps_partitioned_table_partitioned() -> None:
     mock_partition = MagicMock()
     mock_partition.name = "month"
     mock_table = MagicMock()
-    mock_table.exist_partition = True
     mock_table.table_schema.partitions = [mock_partition]
 
     mock_odps_client = MagicMock()
@@ -168,7 +167,10 @@ def test_is_odps_partitioned_table_partitioned() -> None:
     assert result == (True, ["month"])
 
 
-def test_is_odps_partitioned_table_not_partitioned() -> None:
+@pytest.mark.parametrize("partitions", [[], None])
+def test_is_odps_partitioned_table_not_partitioned(
+    partitions: list[Any] | None,
+) -> None:
     """Returns (False, []) for a non-partitioned ODPS table."""
     database = MagicMock()
     database.backend = "odps"
@@ -178,7 +180,7 @@ def test_is_odps_partitioned_table_not_partitioned() -> None:
     database.password = "mysecret"  # noqa: S105
 
     mock_table = MagicMock()
-    mock_table.exist_partition = False
+    mock_table.table_schema.partitions = partitions
     mock_odps_client = MagicMock()
     mock_odps_client.get_table.return_value = mock_table
     mock_odps_class = MagicMock(return_value=mock_odps_client)
@@ -228,7 +230,6 @@ def test_is_odps_partitioned_table_passes_schema(
     mock_partition = MagicMock()
     mock_partition.name = "pt"
     mock_table = MagicMock()
-    mock_table.exist_partition = True
     mock_table.table_schema.partitions = [mock_partition]
     mock_odps_client = MagicMock()
     mock_odps_client.get_table.return_value = mock_table
@@ -283,7 +284,7 @@ def test_is_odps_partitioned_table_reads_connect_args(
     )
 
     mock_table = MagicMock()
-    mock_table.exist_partition = False
+    mock_table.table_schema.partitions = []
     mock_odps_client = MagicMock()
     mock_odps_client.get_table.return_value = mock_table
 
@@ -319,7 +320,7 @@ def test_is_odps_partitioned_table_unreadable_extra(extra: str) -> None:
     )
 
     mock_table = MagicMock()
-    mock_table.exist_partition = False
+    mock_table.table_schema.partitions = []
     mock_odps_client = MagicMock()
     mock_odps_client.get_table.return_value = mock_table
 
@@ -441,7 +442,6 @@ def test_is_odps_partitioned_table_reads_uri_parameters_in_any_order(
     mock_partition = MagicMock()
     mock_partition.name = "pt"
     mock_table = MagicMock()
-    mock_table.exist_partition = True
     mock_table.table_schema.partitions = [mock_partition]
     mock_odps_client = MagicMock()
     mock_odps_client.get_table.return_value = mock_table
