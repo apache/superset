@@ -33,14 +33,25 @@ tier(s) appropriate for its SLA.
 from __future__ import annotations
 
 import logging
+import re
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import (
+    DBAPIError,
+    DisconnectionError,
+    OperationalError,
+    SQLAlchemyError,
+)
 
 from superset.commands.exceptions import CommandException
-from superset.errors import SupersetErrorType
+from superset.databases.utils import is_connection_failure
+from superset.db_engine_specs.exceptions import (
+    SupersetDBAPIConnectionError,
+    SupersetDBAPIError,
+)
+from superset.errors import SupersetError, SupersetErrorType
 from superset.exceptions import QueryObjectValidationError
 from superset.mcp_service.chart.chart_helpers import canonicalize_operation_form_data
 from superset.mcp_service.chart.query_result import (
@@ -67,6 +78,7 @@ from superset.mcp_service.common.error_schemas import (
 )
 from superset.mcp_service.constants import CONNECTION_ERROR_TYPES
 from superset.mcp_service.utils.tool_errors import (
+    DATABASE_ERROR_MESSAGE,
     log_tool_exception,
     safe_error,
     tool_error_message,
@@ -81,6 +93,25 @@ logger = logging.getLogger(__name__)
 
 _COMPILE_FAILED_SUMMARY = "Chart compile check failed"
 _COMPILE_DATABASE_SUMMARY = "Database connection error"
+_AGGREGATE_TYPE_ERROR = (
+    "The aggregate function is incompatible with the column type. "
+    "Check the column type or use an appropriate cast."
+)
+_MISSING_COLUMN_ERROR = (
+    "A referenced column does not exist in the underlying source. "
+    "Check dataset columns and metadata freshness."
+)
+# Flattened errors lose the driver type. Match the connection diagnostics in
+# databases.utils.is_connection_failure only at the start, never inside SQL.
+_CONNECTION_FAILED = re.compile(
+    r"(?:\[Errno \d+\] |FATAL:\s*)?"
+    r"(?:connection to server(?: (?:at|on socket) .+)? failed|"
+    r"too many connections|(?:sorry, )?too many clients|could not connect|"
+    r"can't connect|connection refused|connection timed out|"
+    r"server closed the connection|lost connection|(?:MySQL )?server has gone away|"
+    r"remaining connection slots|(?:password )?authentication failed)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -173,6 +204,9 @@ def _compile_chart(  # noqa: C901
             result,
             temporal_json_numbers=temporal_json_numbers(form_data.get("viz_type")),
         ):
+            if query_failure.error_type == "QueryError":
+                # Apply the same classification to failures returned in a payload.
+                raise ChartDataQueryFailedError(query_failure.error)
             error_str = query_failure.error
             return CompileResult(
                 success=False,
@@ -239,26 +273,34 @@ def _compile_chart(  # noqa: C901
             tier="compile",
             error_obj=time_range_limit_generation_error(exc),
         )
-    except (ChartDataQueryFailedError, ChartDataCacheLoadError) as exc:
-        database_failure = (
-            _classify_as_database_error(exc, form_data, dataset_id)
-            if datasource_type == DatasourceType.TABLE.value
-            else None
+    except (
+        ChartDataQueryFailedError,
+        ChartDataCacheLoadError,
+        SQLAlchemyError,
+        SupersetDBAPIError,
+    ) as exc:
+        if datasource_type != DatasourceType.TABLE.value or not (
+            failure := _find_database_failure(exc)
+        ):
+            return _compile_failure(exc, dataset_id, datasource_type)
+        source = _classify_as_database_error(failure, form_data, dataset_id)
+        # A command may have copied SQL, parameters or a URI into its message.
+        summary = _COMPILE_DATABASE_SUMMARY if source else _COMPILE_FAILED_SUMMARY
+        details = (
+            DATABASE_ERROR_MESSAGE if source else _query_error_details(failure.error)
         )
-        if database_failure is not None:
-            log_tool_exception(_COMPILE_DATABASE_SUMMARY, exc, dataset_id=dataset_id)
-            message = tool_error_message(_COMPILE_DATABASE_SUMMARY, exc, query=True)
-            return CompileResult(
-                success=False,
-                error=message,
-                error_code="CHART_COMPILE_FAILED",
-                tier="compile",
-                error_obj=_build_database_error(
-                    safe_error(exc, query=True).message,
-                    annotation=database_failure == "annotation",
-                ),
-            )
-        return _compile_failure(exc, dataset_id, datasource_type)
+        logger.warning(
+            "%s (dataset %s, %s)", summary, dataset_id, type(failure.error).__name__
+        )
+        return CompileResult(
+            success=False,
+            error=f"{summary}: {details}",
+            error_code="CHART_COMPILE_FAILED",
+            tier="compile",
+            error_obj=_build_database_error(details, annotation=source == "annotation")
+            if source
+            else _build_compile_error(details),
+        )
     except (
         CommandException,
         QueryObjectValidationError,
@@ -266,16 +308,6 @@ def _compile_chart(  # noqa: C901
         KeyError,
     ) as exc:
         return _compile_failure(exc, dataset_id, datasource_type)
-    except SQLAlchemyError as exc:
-        log_tool_exception(_COMPILE_DATABASE_SUMMARY, exc, dataset_id=dataset_id)
-        message = tool_error_message(_COMPILE_DATABASE_SUMMARY, exc)
-        return CompileResult(
-            success=False,
-            error=message,
-            error_code="CHART_COMPILE_FAILED",
-            tier="compile",
-            error_obj=_build_database_error(safe_error(exc).message),
-        )
 
 
 def _compile_failure(
@@ -498,8 +530,6 @@ class _DatabaseFailure:
     """A database failure found in an exception's ``__cause__`` chain."""
 
     error: BaseException
-    # SQLAlchemy errors are database failures without engine pattern matching.
-    typed: bool
     # Found beneath a validation wrapper, as annotation query failures are.
     wrapped: bool
 
@@ -514,14 +544,13 @@ def _find_database_failure(exc: BaseException) -> _DatabaseFailure | None:
         ChartDataQueryFailedError,
         ChartDataQueryValidationError,
     )
-    from superset.db_engine_specs.exceptions import SupersetDBAPIError
 
     # A non-validation outer error (e.g. a cache load failure) keeps the engine
     # pattern fallback even when no typed database error is in its chain.
     failure = (
         None
         if isinstance(exc, (ChartDataQueryValidationError, QueryObjectValidationError))
-        else _DatabaseFailure(exc, typed=False, wrapped=False)
+        else _DatabaseFailure(exc, wrapped=False)
     )
     wrapped = False
     seen: set[int] = set()
@@ -529,13 +558,13 @@ def _find_database_failure(exc: BaseException) -> _DatabaseFailure | None:
     while current is not None and id(current) not in seen:
         seen.add(id(current))
         if isinstance(current, SQLAlchemyError):
-            return _DatabaseFailure(current, typed=True, wrapped=wrapped)
+            return _DatabaseFailure(current, wrapped=wrapped)
         if isinstance(
             current, (ChartDataQueryValidationError, QueryObjectValidationError)
         ):
             wrapped = True
         elif isinstance(current, (ChartDataQueryFailedError, SupersetDBAPIError)):
-            failure = _DatabaseFailure(current, typed=False, wrapped=wrapped)
+            failure = _DatabaseFailure(current, wrapped=wrapped)
         current = current.__cause__
     return failure
 
@@ -554,29 +583,20 @@ def _chart_annotation_layers(form_data: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def _annotation_engine_specs(form_data: dict[str, Any]) -> tuple[list[Any], bool]:
-    """Return the engine specs of the charts the annotation layers query.
-
-    The flag is True when the failing layer's engine is certain: every chart
-    layer resolved to the same engine. The exception does not name the layer
-    that raised it, so with several engines (or an unresolved chart) any of
-    them could be the failing one.
-    """
+def _annotation_engine_specs(form_data: dict[str, Any]) -> list[Any]:
+    """Return the engine specs of the charts the annotation layers query."""
     from superset.daos.chart import ChartDAO
 
     specs: list[Any] = []
-    unresolved = False
     for layer in _chart_annotation_layers(form_data):
         if not isinstance(chart_id := layer.get("value"), (int, str)):
             continue
         chart = ChartDAO.find_by_id(chart_id)
         database = getattr(getattr(chart, "datasource", None), "database", None)
         spec = getattr(database, "db_engine_spec", None)
-        if spec is None:
-            unresolved = True
-        elif spec not in specs:
+        if spec is not None and spec not in specs:
             specs.append(spec)
-    return specs, len(specs) == 1 and not unresolved
+    return specs
 
 
 def _has_chart_annotation_layers(form_data: dict[str, Any]) -> bool:
@@ -585,37 +605,81 @@ def _has_chart_annotation_layers(form_data: dict[str, Any]) -> bool:
 
 
 def _classify_as_database_error(
-    exc: BaseException, form_data: dict[str, Any], dataset_id: int
+    failure: _DatabaseFailure, form_data: dict[str, Any], dataset_id: int
 ) -> Literal["dataset", "annotation"] | None:
-    """Classify *exc* as a database connection failure, or return None.
-
-    Returns whether the failure came from the chart's own dataset or from an
-    annotation layer's chart. Walks the ``__cause__`` chain for typed database
-    errors, then falls back to the engine spec's ``extract_errors`` regex
-    patterns, the same classification the Superset UI uses. An annotation
-    failure is matched against the annotation charts' engines. Unless a single
-    engine is certain to be the failing one, only specific connection patterns
-    count: an engine's generic fallback would turn any error into a connection
-    failure.
-    """
-    failure = _find_database_failure(exc)
-    if failure is None:
-        return None
+    """Identify the source only when there is evidence of a connection failure."""
     source: Literal["dataset", "annotation"] = (
         "annotation"
         if failure.wrapped and _has_chart_annotation_layers(form_data)
         else "dataset"
     )
-    if failure.typed:
+    error: BaseException | None = failure.error
+    if isinstance(error, (DisconnectionError, SupersetDBAPIConnectionError)):
         return source
-    if not isinstance(failure.error, Exception):
-        return None
+    if isinstance(error, DBAPIError) and error.connection_invalidated:
+        return source
+    if isinstance(error, SQLAlchemyError):
+        if not isinstance(error, OperationalError):
+            return None
+        if is_connection_failure(error):
+            return source
+        # Do not match connection patterns in the SQL or bound parameters.
+        error = error.orig
+    if isinstance(error, Exception) and _matches_connection_error(
+        error, source, form_data, dataset_id
+    ):
+        return source
+    return None
 
+
+def _first_diagnostic(message: str) -> str:
+    """Strip chart and driver prefixes, ignoring any SQL or hints that follow."""
+    return re.sub(
+        r"^(?:Chart query(?: \d+)? failed: )?(?:Error: )?"
+        r"(?:[\w.+-]+ error: )?(?:\([\w.]+\) )?",
+        "",
+        message.partition("\n")[0],
+        flags=re.IGNORECASE,
+    )
+
+
+def _query_error_details(error: BaseException) -> str:
+    """Return fixed guidance only, never driver text, SQL or parameters."""
+    driver = error.orig if isinstance(error, DBAPIError) else error
+    state = getattr(driver, "sqlstate", None) or getattr(driver, "pgcode", None)
+    if state == "42703" or type(driver).__name__ == "UndefinedColumn":
+        return _MISSING_COLUMN_ERROR
+
+    diagnostic = _first_diagnostic(str(driver))
+    if re.fullmatch(
+        r"function (?:sum|avg|min|max)\([^)]+\) does not exist", diagnostic, re.I
+    ):
+        return _AGGREGATE_TYPE_ERROR
+    # PostgreSQL also uses 42883 for missing scalar functions and operators.
+    if (state == "42883" or type(driver).__name__ == "UndefinedFunction") and not (
+        diagnostic.lower().startswith(("function ", "operator "))
+    ):
+        return _AGGREGATE_TYPE_ERROR
+    if re.fullmatch(r'column ".+" does not exist|no such column: .+', diagnostic, re.I):
+        return _MISSING_COLUMN_ERROR
+    return DATABASE_ERROR_MESSAGE
+
+
+def _is_connection_error(error: SupersetError) -> bool:
+    """The generic engine fallback covers unrecognized SQL errors too."""
+    if error.error_type == SupersetErrorType.GENERIC_DB_ENGINE_ERROR:
+        return bool(_CONNECTION_FAILED.match(_first_diagnostic(error.message)))
+    return error.error_type in CONNECTION_ERROR_TYPES
+
+
+def _matches_connection_error(
+    error: Exception, source: str, form_data: dict[str, Any], dataset_id: int
+) -> bool:
+    """Require specific evidence even when the failing engine is known."""
     try:
         specs: list[Any] = []
-        exact = source != "annotation"
         if source == "annotation":
-            specs, exact = _annotation_engine_specs(form_data)
+            specs = _annotation_engine_specs(form_data)
         if not specs:
             from superset.daos.dataset import DatasetDAO
 
@@ -623,23 +687,16 @@ def _classify_as_database_error(
             if dataset and dataset.database:
                 specs = [dataset.database.db_engine_spec]
         for spec in specs:
-            errors = spec.extract_errors(failure.error)
-            if any(
-                e.error_type in CONNECTION_ERROR_TYPES
-                and (exact or e.error_type != SupersetErrorType.GENERIC_DB_ENGINE_ERROR)
-                for e in errors
-            ):
-                return source
+            if any(_is_connection_error(e) for e in spec.extract_errors(error)):
+                return True
     except Exception:  # pylint: disable=broad-except
         logger.debug(
-            "Failed to classify %s error via candidate engine specs "
-            "(main dataset %s): %s",
+            "Failed to classify %s error via candidate engine specs (main dataset %s)",
             source,
             dataset_id,
-            exc,
         )
 
-    return None
+    return False
 
 
 def _build_database_error(

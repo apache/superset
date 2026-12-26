@@ -610,7 +610,9 @@ class TestCompileChart:
         result = _compile_chart({"metrics": []}, dataset_id=1)
 
         assert result.success is False
-        assert "bad_col" in (result.error or "")
+        assert result.error_obj is not None
+        assert result.error_obj.error_type == "compile_error"
+        assert "bad_col" not in repr(result)
 
     @patch("superset.commands.chart.data.get_data_command.ChartDataCommand")
     @patch("superset.common.query_context_factory.QueryContextFactory")
@@ -628,7 +630,9 @@ class TestCompileChart:
         result = _compile_chart({"metrics": []}, dataset_id=1)
 
         assert result.success is False
-        assert "syntax error" in (result.error or "")
+        assert result.error_obj is not None
+        assert result.error_obj.error_type == "compile_error"
+        assert "syntax error near FROM" not in repr(result)
 
     @patch("superset.commands.chart.data.get_data_command.ChartDataCommand")
     @patch("superset.common.query_context_factory.QueryContextFactory")
