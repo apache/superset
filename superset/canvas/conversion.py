@@ -30,7 +30,9 @@ content, so most of a dashboard maps one to one:
 - a ``CHART`` becomes a ``chart`` widget holding the saved chart, ``MARKDOWN``,
   ``HEADER`` and ``DIVIDER`` become ``markdown``;
 - native filters become filter widgets in a ``filter.bar`` at the top, their
-  scope ``auto`` when it was the whole dashboard and an explicit list otherwise;
+  scope ``auto`` when it was the whole dashboard and an explicit list otherwise.
+  A select filter keeps single selection and "inverse selection"; a time range
+  filter sets each chart's own time range, as on the dashboard;
 - page settings map to canvas settings. No canvas widget emits cross-filters,
   so a dashboard with cross-filtering on gets one report entry for it.
 
@@ -49,6 +51,7 @@ from typing import Any
 
 from superset.canvas.definition.placements import new_placement_id
 from superset.canvas.definition.schemas import ROOT_ID
+from superset.utils import json
 from superset.widgets.filter_bar_layout import vertical_bar_rows
 
 # Dashboard layout: 12 columns, heights in 8px units (``GRID_BASE_UNIT``).
@@ -60,6 +63,8 @@ DASHBOARD_DEFAULT_HEIGHT = 50
 CANVAS_COLUMNS = 24
 CANVAS_ROW_UNIT = 40
 CANVAS_GAP = 16
+# A canvas card's padding on each side (``CARD_PADDING_UNITS`` in the frontend).
+CARD_PADDING_PX = 16
 # The tab bar the canvas adds above a tabs container's children.
 TABS_CHROME_ROWS = 1
 # Filters on the bar: the ``filter.select`` default size.
@@ -68,10 +73,17 @@ FILTER_ROW_SPAN = 2
 # A vertical bar, as the dashboard's left panel: its width on the root grid,
 # about the panel's 250px on a typical screen.
 FILTER_BAR_COLUMNS = 4
-# The row a manual bar keeps for its Apply and Clear all buttons.
-FILTER_BAR_BUTTON_ROWS = 1
 
 HEADER_LEVELS = {"LARGE_HEADER": "#", "MEDIUM_HEADER": "##", "SMALL_HEADER": "###"}
+# A header or divider card: one row is all padding, so it would show nothing.
+TEXT_ROWS = 2
+
+# Native filter types, as the dashboard's filter config modal names them.
+FILTER_TYPE_NAMES = {
+    "filter_range": "numerical range",
+    "filter_timecolumn": "time column",
+    "filter_timegrain": "time grain",
+}
 
 # Dashboard metadata that a canvas has no equivalent for; reported when set.
 UNSUPPORTED_METADATA = {
@@ -129,6 +141,18 @@ def rows_for_height(height: Any) -> int:
     units = height if isinstance(height, (int, float)) and height > 0 else None
     pixels = (units or DASHBOARD_DEFAULT_HEIGHT) * DASHBOARD_BASE_UNIT
     return max(1, round((pixels + CANVAS_GAP) / (CANVAS_ROW_UNIT + CANVAS_GAP)))
+
+
+def text_rows_for_height(height: Any) -> int:
+    """
+    Canvas rows giving a markdown block at least the dashboard's height for
+    its text: a canvas card's padding comes on top, so text that filled the
+    dashboard's block isn't pushed out of view.
+    """
+    units = height if isinstance(height, (int, float)) and height > 0 else None
+    pixels = (units or DASHBOARD_DEFAULT_HEIGHT) * DASHBOARD_BASE_UNIT
+    pixels += 2 * CARD_PADDING_PX
+    return max(1, math.ceil((pixels + CANVAS_GAP) / (CANVAS_ROW_UNIT + CANVAS_GAP)))
 
 
 def span_for_width(width: Any, columns: int, of: int) -> int:
@@ -333,7 +357,7 @@ class _Converter:
             return self.place_chart(meta, parent, layout, path, component_id)
 
         if kind == "MARKDOWN":
-            rows = rows_for_height(meta.get("height"))
+            rows = text_rows_for_height(meta.get("height"))
             self.add(
                 {
                     "id": self.new_id("markdown"),
@@ -353,11 +377,11 @@ class _Converter:
                     "id": self.new_id(f"heading-{text}" if text else "heading"),
                     "widgetType": "markdown",
                     "props": {"content": f"{level} {text}".rstrip()},
-                    "layout": {**layout, "rowSpan": 1},
+                    "layout": {**layout, "rowSpan": TEXT_ROWS},
                     "parent": parent,
                 }
             )
-            return 1
+            return TEXT_ROWS
 
         if kind == "DIVIDER":
             self.add(
@@ -365,11 +389,11 @@ class _Converter:
                     "id": self.new_id("divider"),
                     "widgetType": "markdown",
                     "props": {"content": "---"},
-                    "layout": {**layout, "rowSpan": 1},
+                    "layout": {**layout, "rowSpan": TEXT_ROWS},
                     "parent": parent,
                 }
             )
-            return 1
+            return TEXT_ROWS
 
         if kind == "COLUMN":
             return self.place_column(component, parent, layout, path)
@@ -381,9 +405,10 @@ class _Converter:
             # A row nested where a band is expected: its children fill it.
             return self.place_row(component, parent, columns, width_units, row, path)
 
+        what = str(kind or "unknown").replace("_", " ").lower()
         self.report(
             "unsupported_component",
-            f"Component type {kind!r} has no canvas equivalent and was left out.",
+            f"A {what} component has no canvas equivalent and was left out.",
             component_id or None,
         )
         return 0
@@ -555,7 +580,8 @@ class _Converter:
                 "col": 1,
                 "row": 1,
                 "colSpan": CANVAS_COLUMNS,
-                "rowSpan": rows + FILTER_BAR_BUTTON_ROWS,
+                # Its buttons sit beside the filters, as on a dashboard.
+                "rowSpan": rows,
             }
         bar: dict[str, Any] = {
             "id": bar_id,
@@ -628,6 +654,7 @@ class _Converter:
             props: dict[str, Any] = {"datasetId": dataset_id, "column": column}
             if selection := self.select_default(config, name, filter_id):
                 props["defaultSelection"] = selection
+            props.update(self.select_settings(config, name, filter_id))
             node_id = self.new_id(f"filter-{name}")
             self.filter_nodes[filter_id] = node_id
             return {
@@ -639,14 +666,10 @@ class _Converter:
                 "parent": bar_id,
             }
         if filter_type == "filter_time":
-            # A dashboard's time range filter names no column: it reaches each
-            # chart's own time column, which the canvas filter does too when
-            # it has no dataset and column.
-            props = (
-                {"datasetId": dataset_id, "column": column}
-                if isinstance(dataset_id, int) and isinstance(column, str)
-                else {}
-            )
+            # A dashboard's time range filter sets each chart's own time range,
+            # whatever column its target names, which the canvas filter does
+            # with no dataset and column.
+            props = {}
             default = (
                 (config.get("defaultDataMask") or {}).get("filterState") or {}
             ).get("value")
@@ -662,19 +685,74 @@ class _Converter:
                 "layout": layout,
                 "parent": bar_id,
             }
+        what = FILTER_TYPE_NAMES.get(
+            str(filter_type), str(filter_type or "unknown").removeprefix("filter_")
+        )
         self.report(
             "unsupported_filter",
-            f"Filter {name!r} of type {filter_type!r} has no canvas widget; left out.",
+            f"Filter {name!r} is a {what} filter, which a canvas has no widget "
+            "for; left out.",
             filter_id or None,
         )
         return None
 
+    def select_settings(
+        self, config: dict[str, Any], name: str, filter_id: str
+    ) -> dict[str, Any]:
+        """
+        The ``filter.select`` props for a select filter's settings, reporting
+        by name the ones a canvas filter has no equivalent for.
+        """
+        controls = config.get("controlValues") or {}
+        props: dict[str, Any] = {}
+        if controls.get("multiSelect") is False:
+            props["multiple"] = False
+        if controls.get("inverseSelection"):
+            props["exclude"] = True
+        dropped = [
+            what
+            for key, what in (
+                ("enableEmptyFilter", "a value is required"),
+                ("defaultToFirstItem", "selects the first value by default"),
+                ("searchAllOptions", "searches all options on the database"),
+                ("creatable", "accepts values not in the list"),
+            )
+            if controls.get(key)
+        ]
+        if controls.get("sortAscending") is False:
+            dropped.append("sorts its values descending")
+        if config.get("sortMetric"):
+            dropped.append("sorts its values by a metric")
+        if [p for p in config.get("cascadeParentIds") or [] if p]:
+            dropped.append("depends on another filter's selection")
+        if config.get("adhoc_filters") or (config.get("time_range") or "") not in (
+            "",
+            "No filter",
+        ):
+            dropped.append("limits its values with a pre-filter")
+        for what in dropped:
+            self.report(
+                "unsupported_filter_setting",
+                f"Filter {name!r} {what}; the canvas filter does not.",
+                filter_id or None,
+            )
+        return props
+
     def select_default(
         self, config: dict[str, Any], name: str, filter_id: str
     ) -> list[str] | None:
-        default = ((config.get("defaultDataMask") or {}).get("filterState") or {}).get(
-            "value"
-        )
+        mask = config.get("defaultDataMask") or {}
+        default = (mask.get("filterState") or {}).get("value")
+        if default is None:
+            # Some dashboards keep a default only as the query filter it makes.
+            default = next(
+                (
+                    f.get("val")
+                    for f in (mask.get("extraFormData") or {}).get("filters") or []
+                    if isinstance(f, dict) and f.get("op") in ("IN", "NOT IN")
+                ),
+                None,
+            )
         if isinstance(default, (str, int, float)):
             default = [default]
         if not isinstance(default, list) or not default:
@@ -784,12 +862,25 @@ class _Converter:
 
     def unsupported_metadata(self) -> None:
         for key, what in UNSUPPORTED_METADATA.items():
-            if self.metadata.get(key):
+            if is_set(self.metadata.get(key)):
                 self.report(
                     "unsupported_setting",
-                    f"The dashboard's {what} ({key}) have no canvas equivalent.",
+                    f"The dashboard's {what} have no canvas equivalent.",
                     key,
                 )
+
+
+def is_set(value: Any) -> bool:
+    """
+    Whether a metadata value holds anything. Some keys hold JSON as a string,
+    and a dashboard saves ``"{}"`` for an empty one.
+    """
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (TypeError, ValueError):
+            return bool(value.strip())
+    return bool(value)
 
 
 def default_selection(values: list[Any]) -> list[str] | None:

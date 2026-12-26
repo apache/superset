@@ -23,6 +23,7 @@ import { render, screen, waitFor } from 'spec/helpers/testing-library';
 import ChartRenderer, {
   chartFilters,
   chartFormData,
+  savedChartParams,
   type SavedChart,
 } from './ChartRenderer';
 
@@ -109,6 +110,53 @@ test("a global time range becomes the chart's own time_range", () => {
   ).toEqual([]);
 });
 
+test('an excluding filter keeps the values it does not name', () => {
+  expect(
+    chartFilters(
+      [
+        filter('state', {
+          datasetId: 3,
+          column: 'state',
+          values: ['other'],
+          exclude: true,
+        }),
+      ],
+      chart,
+    ),
+  ).toEqual([{ col: 'state', op: 'NOT IN', val: ['other'] }]);
+});
+
+test("a time range on the chart's own time column becomes its time_range", () => {
+  // The server replaces a TEMPORAL_RANGE filter on the time column with the
+  // chart's own range, so as a filter it would be dropped.
+  const timed = {
+    ...chart,
+    params: { ...chart.params, granularity_sqla: 'ds' },
+  };
+  expect(
+    chartFormData(
+      timed,
+      [
+        { col: 'ds', op: 'TEMPORAL_RANGE', val: '1990 : 2005' },
+        { col: 'region', op: 'IN', val: ['EU'] },
+      ],
+      { timeRange: 'Last year' },
+    ).extra_form_data,
+  ).toEqual({
+    filters: [{ col: 'region', op: 'IN', val: ['EU'] }],
+    time_range: '1990 : 2005',
+  });
+  // On another temporal column it stays a filter.
+  expect(
+    chartFormData(
+      { ...chart, params: { ...chart.params, x_axis: 'created' } },
+      [{ col: 'ds', op: 'TEMPORAL_RANGE', val: 'Last week' }],
+    ).extra_form_data,
+  ).toEqual({
+    filters: [{ col: 'ds', op: 'TEMPORAL_RANGE', val: 'Last week' }],
+  });
+});
+
 test('the form data keeps the saved params, fills control defaults and names the chart and dataset', () => {
   const formData = chartFormData(chart, [
     { col: 'region', op: 'IN', val: ['EU'] },
@@ -192,4 +240,37 @@ test('a widget without a chart id says so instead of querying', () => {
 
   expect(screen.getByText('This widget names no chart.')).toBeInTheDocument();
   expect(fetchMock.callHistory.calls()).toHaveLength(0);
+});
+
+test('legacy since and until become the time range a dashboard reads', () => {
+  expect(
+    savedChartParams(
+      JSON.stringify({ since: '2014-01-01', until: 'now', metric: 'count' }),
+    ),
+  ).toEqual({ time_range: '2014-01-01 : now', metric: 'count' });
+  expect(savedChartParams(JSON.stringify({ until: '2010' }))).toEqual({
+    time_range: ' : 2010',
+  });
+});
+
+test('a time column filtered by "No filter" queries all time', () => {
+  const adhoc = [{ subject: 'ds', comparator: 'No filter' }];
+  expect(
+    savedChartParams(
+      JSON.stringify({ granularity_sqla: 'ds', adhoc_filters: adhoc }),
+    ),
+  ).toEqual({
+    granularity_sqla: 'ds',
+    adhoc_filters: adhoc,
+    time_range: 'No filter',
+  });
+  expect(
+    savedChartParams(
+      JSON.stringify({
+        granularity_sqla: 'ds',
+        adhoc_filters: adhoc,
+        time_range: 'Last week',
+      }),
+    ).time_range,
+  ).toBe('Last week');
 });

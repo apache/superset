@@ -1200,6 +1200,16 @@ class FilterSelectControls(SourceControls):
         ),
         json_schema_extra={"x-hidden": True},
     )
+    multiple: bool = Field(
+        default=True,
+        title="Multiple values",
+        description="Whether a viewer can pick more than one value.",
+    )
+    exclude: bool = Field(
+        default=False,
+        title="Exclude selected values",
+        description=("Filter out the selected values instead of keeping only them."),
+    )
 
 
 def parse_time_range(value: str) -> str:

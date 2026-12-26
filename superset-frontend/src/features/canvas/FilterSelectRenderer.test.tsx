@@ -44,13 +44,17 @@ jest.mock('@superset-ui/core/components', () => ({
     placeholder,
     disabled,
     oneLine,
+    mode,
+    ariaLabel,
   }: {
     options: { value: string; label: string }[];
-    value: string[];
+    value: string[] | string | undefined;
     onChange: (value: string[]) => void;
     placeholder: string;
     disabled?: boolean;
     oneLine?: boolean;
+    mode?: string;
+    ariaLabel: string;
   }) => (
     <>
       <select
@@ -60,7 +64,9 @@ jest.mock('@superset-ui/core/components', () => ({
         // Layout is beyond jsdom; what it can hold is that the filter asks
         // for the collapsed control. See the reason beside the prop.
         data-one-line={String(Boolean(oneLine))}
-        value={value}
+        data-mode={mode ?? 'single'}
+        data-label={ariaLabel}
+        value={Array.isArray(value) ? value : value ? [value] : []}
         onChange={event =>
           onChange(
             Array.from(event.target.selectedOptions, option => option.value),
@@ -126,7 +132,21 @@ function deferredResult() {
   });
   return { promise, resolve };
 }
-const response = (result: string[]): JsonResponse => ({
+// A dataset filter's options, as the placement data route returns its rows.
+const response = (result: (string | null)[]): JsonResponse => ({
+  response: new Response(),
+  json: {
+    result: {
+      datasets: [
+        {
+          inline_data: result.map(value => ({ region: value, country: value })),
+        },
+      ],
+    },
+  },
+});
+// A semantic view's options, from the column values endpoint.
+const values = (result: string[]): JsonResponse => ({
   response: new Response(),
   json: { result },
 });
@@ -141,7 +161,7 @@ test.each([
   async (_name, source) => {
     const next = deferredResult();
     jest
-      .spyOn(SupersetClient, 'get')
+      .spyOn(SupersetClient, 'post')
       .mockResolvedValueOnce(response(['north', 'south']))
       .mockReturnValue(next.promise);
     const initial = {
@@ -180,7 +200,7 @@ test.each([
 test('lists and publishes the values of a semantic view dimension', async () => {
   const get = jest
     .spyOn(SupersetClient, 'get')
-    .mockResolvedValue(response(['north', 'south']));
+    .mockResolvedValue(values(['north', 'south']));
   render(
     <FilterSelectRenderer
       {...widget}
@@ -284,7 +304,7 @@ test('preserves selection on prop edits and applies defaults on a new source', (
 test('ignores late option results from the previous source', async () => {
   const old = deferredResult();
   jest
-    .spyOn(SupersetClient, 'get')
+    .spyOn(SupersetClient, 'post')
     .mockReturnValueOnce(old.promise)
     .mockResolvedValueOnce(response(['current']));
   const { rerender } = render(<FilterSelectRenderer {...widget} />);
@@ -304,7 +324,7 @@ test('ignores late option results from the previous source', async () => {
 
 test('clears fetched values when switching between static and fetched options', async () => {
   jest
-    .spyOn(SupersetClient, 'get')
+    .spyOn(SupersetClient, 'post')
     .mockResolvedValueOnce(response(['old fetched']))
     .mockReturnValue(new Promise<JsonResponse>(() => {}));
   const { rerender } = render(<FilterSelectRenderer {...widget} />);
@@ -321,8 +341,8 @@ test('clears fetched values when switching between static and fetched options', 
 });
 
 test('keeps selection when entering and leaving a draft with an unchanged binding', async () => {
-  const get = jest
-    .spyOn(SupersetClient, 'get')
+  const post = jest
+    .spyOn(SupersetClient, 'post')
     .mockResolvedValue(response(['old', 'chosen']));
   let token: string | undefined;
   const Wrapper = ({ children }: { children: ReactNode }) => (
@@ -344,11 +364,11 @@ test('keeps selection when entering and leaving a draft with an unchanged bindin
   jest.mocked(widget.setFilterValue).mockClear();
   token = 'draft-token';
   rerender(<FilterSelectRenderer {...initial} />);
-  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
   expect(screen.getByTestId('selection')).toHaveTextContent('["chosen"]');
   token = undefined;
   rerender(<FilterSelectRenderer {...initial} />);
-  await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
   expect(screen.getByTestId('selection')).toHaveTextContent('["chosen"]');
   expect(widget.setFilterValue).not.toHaveBeenCalled();
 });
@@ -359,7 +379,7 @@ test('retains options during refresh and clears them after denial', async () => 
     reject = fail;
   });
   jest
-    .spyOn(SupersetClient, 'get')
+    .spyOn(SupersetClient, 'post')
     .mockResolvedValueOnce(response(['restricted']))
     .mockReturnValueOnce(pending);
   const { rerender } = render(<FilterSelectRenderer {...widget} />);
@@ -375,7 +395,7 @@ test('retains options during refresh and clears them after denial', async () => 
 test('replaces options only when a refresh succeeds', async () => {
   const pending = deferredResult();
   jest
-    .spyOn(SupersetClient, 'get')
+    .spyOn(SupersetClient, 'post')
     .mockResolvedValueOnce(response(['old']))
     .mockReturnValueOnce(pending.promise);
   const { rerender } = render(<FilterSelectRenderer {...widget} />);
@@ -416,7 +436,7 @@ test.each(['draft', 'version'])(
   async context => {
     const pending = deferredResult();
     jest
-      .spyOn(SupersetClient, 'get')
+      .spyOn(SupersetClient, 'post')
       .mockResolvedValueOnce(response(['north']))
       .mockReturnValueOnce(pending.promise);
     let value: string | undefined;
@@ -442,3 +462,54 @@ test.each(['draft', 'version'])(
     expect(screen.getByRole('option', { name: 'west' })).toBeInTheDocument();
   },
 );
+
+test("reads a dataset filter's options from its placement, as the viewer", async () => {
+  const post = jest
+    .spyOn(SupersetClient, 'post')
+    .mockResolvedValue(response(['north', null, 'south']));
+  render(<FilterSelectRenderer {...widget} />, {
+    wrapper: ({ children }) => (
+      <CanvasDraftContext.Provider value="draft-token">
+        {children}
+      </CanvasDraftContext.Provider>
+    ),
+  });
+
+  await screen.findByRole('option', { name: 'south' });
+  // Not the column values endpoint, whose permission a viewer may lack.
+  expect(post).toHaveBeenCalledWith(
+    expect.objectContaining({
+      endpoint: '/api/v1/canvas/1/placement/filter/data',
+      headers: { 'X-Canvas-Draft': 'draft-token' },
+      jsonPayload: { runtime_filters: [] },
+    }),
+  );
+  expect(screen.getAllByRole('option')).toHaveLength(2);
+});
+
+test('an excluding single-value filter says so and publishes the exclusion', async () => {
+  render(
+    <FilterSelectRenderer
+      {...widget}
+      title="State"
+      props={{
+        ...widget.props,
+        options: ['other', 'CA'],
+        defaultSelection: ['other'],
+        exclude: true,
+        multiple: false,
+      }}
+    />,
+  );
+
+  const select = screen.getByRole('listbox');
+  expect(select).toHaveAttribute('data-mode', 'single');
+  expect(select).toHaveAttribute('data-label', 'State (excluded)');
+  expect(screen.getByTestId('selection')).toHaveTextContent('"other"');
+  expect(widget.setFilterValue).toHaveBeenLastCalledWith({
+    datasetId: 13,
+    column: 'region',
+    values: ['other'],
+    exclude: true,
+  });
+});

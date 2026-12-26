@@ -44,6 +44,32 @@ test('sends the select filter values that have a selection', () => {
   ).toEqual([{ datasetId: 13, column: 'country', values: ['USA', 'France'] }]);
 });
 
+test('sends an excluding select filter as an exclusion', () => {
+  expect(
+    runtimeFilters([
+      {
+        value: {
+          datasetId: 13,
+          column: 'state',
+          values: ['other'],
+          exclude: true,
+        },
+      },
+      {
+        value: {
+          datasetId: 13,
+          column: 'region',
+          values: ['EU'],
+          exclude: false,
+        },
+      },
+    ]),
+  ).toEqual([
+    { datasetId: 13, column: 'state', values: ['other'], exclude: true },
+    { datasetId: 13, column: 'region', values: ['EU'] },
+  ]);
+});
+
 test('sends the time range filter values that have a range', () => {
   expect(
     runtimeFilters([

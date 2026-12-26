@@ -33,8 +33,8 @@
  *
  * - An explicitly placed child (`col`/`row` set) that overlaps something
  *   resolved before it moves aside: along its own row while there is room to
- *   its right, and only down once the row is full, back at the column it
- *   asked for.
+ *   its right, and only down once the row is full or when what it overlaps
+ *   reaches into its top from above, back at the column it asked for.
  * - An auto-placed child (`col`/`row` omitted) takes the first free slot that
  *   fits its span, scanning from a cursor that only moves forward.
  *
@@ -109,14 +109,21 @@ export function resolveGrid(
         found = blocker(rect, placed)
       ) {
         const right = found.col + found.colSpan;
-        if (right + colSpan - 1 <= columns) {
+        // Reaching down into its top from above -- a container grown taller,
+        // say -- is not being beside it.
+        const fromAbove =
+          found.row < rect.row &&
+          found.row + found.rowSpan < rect.row + rect.rowSpan;
+        if (!fromAbove && right + colSpan - 1 <= columns) {
           // Room beside it on this row: a widget dropped on the left half of
           // a row slides its neighbour into the free right half, rather than
           // sending it to a row of its own and leaving that half empty.
           rect = { ...rect, col: right };
         } else {
-          // The row is full to the right, so down it goes -- back at the
-          // column it asked for.
+          // The row is full to the right, or the blocker reaches into it from
+          // above, so down it goes -- back at the column it asked for. Sliding
+          // sideways from above would send a widget under a grown container
+          // across the canvas.
           rect = {
             ...rect,
             col: home,

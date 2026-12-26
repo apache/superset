@@ -52,6 +52,43 @@ const parseParams = (params: unknown): Record<string, unknown> => {
   }
 };
 
+const savedTimeColumnRange = (
+  params: Record<string, unknown>,
+): Record<string, unknown> => {
+  const column = params.granularity_sqla;
+  const filters = Array.isArray(params.adhoc_filters)
+    ? (params.adhoc_filters as { subject?: unknown; comparator?: unknown }[])
+    : [];
+  if (
+    column &&
+    params.time_range === undefined &&
+    filters.some(
+      filter =>
+        filter?.subject === column && filter?.comparator === 'No filter',
+    )
+  ) {
+    return { ...params, time_range: 'No filter' };
+  }
+  return params;
+};
+
+/**
+ * The saved params as a dashboard reads them (`Slice.form_data`): a legacy
+ * `since`/`until` pair becomes `time_range`, and a time column filtered by
+ * "No filter" gets that range, so the chart queries the same period.
+ */
+export function savedChartParams(raw: unknown): Record<string, unknown> {
+  const params = parseParams(raw);
+  if ('since' in params || 'until' in params) {
+    const { since, until, ...rest } = params;
+    return savedTimeColumnRange({
+      ...rest,
+      time_range: `${since || ''} : ${until || ''}`,
+    });
+  }
+  return savedTimeColumnRange(params);
+}
+
 export async function fetchSavedChart(chartId: number): Promise<SavedChart> {
   const { json } = await SupersetClient.get({
     endpoint: `/api/v1/chart/${chartId}`,
@@ -68,7 +105,7 @@ export async function fetchSavedChart(chartId: number): Promise<SavedChart> {
     vizType: result.viz_type ?? '',
     datasourceId: result.datasource_id ?? 0,
     datasourceType: result.datasource_type ?? 'table',
-    params: parseParams(result.params),
+    params: savedChartParams(result.params),
   };
 }
 
@@ -89,9 +126,23 @@ export function chartFilters(
     .map((filter): QueryObjectFilterClause =>
       'timeRange' in filter
         ? { col: filter.column, op: 'TEMPORAL_RANGE', val: filter.timeRange }
-        : { col: filter.column, op: 'IN', val: filter.values },
+        : {
+            col: filter.column,
+            op: filter.exclude ? 'NOT IN' : 'IN',
+            val: filter.values,
+          },
     );
 }
+
+/** The column a saved chart's `time_range` applies to, if it names one. */
+const timeColumnOf = (params: SavedChart['params']): string | undefined => {
+  const { granularity_sqla: granularity, x_axis: xAxis } = params as {
+    granularity_sqla?: unknown;
+    x_axis?: unknown;
+  };
+  if (typeof granularity === 'string' && granularity) return granularity;
+  return typeof xAxis === 'string' && xAxis ? xAxis : undefined;
+};
 
 /**
  * The form data the chart is drawn from: its saved params with the control
@@ -104,6 +155,9 @@ export function chartFilters(
  * column, as a dashboard's time range filter does, unless a time range
  * filter on the chart's dataset already applies: the server rewrites every
  * TEMPORAL_RANGE filter to `time_range`, so the global one would override it.
+ * A time range filter on the chart's own time column becomes its `time_range`
+ * too: the server replaces a TEMPORAL_RANGE filter on that column with the
+ * chart's own range, which would drop the canvas's.
  */
 export function chartFormData(
   chart: SavedChart,
@@ -128,6 +182,18 @@ export function chartFormData(
       ? (saved.label_colors as Record<string, string>)
       : {};
   const labelColors = colors?.labelColors ?? {};
+  const timeColumn = timeColumnOf(chart.params);
+  const onTimeColumn = (clause: QueryObjectFilterClause) =>
+    clause.op === 'TEMPORAL_RANGE' && clause.col === timeColumn;
+  const ownRange = filters
+    .filter(onTimeColumn)
+    .map(clause => ('val' in clause ? clause.val : undefined))
+    .pop();
+  const queryFilters =
+    ownRange === undefined
+      ? filters
+      : filters.filter(clause => !onTimeColumn(clause));
+  const range = typeof ownRange === 'string' ? ownRange : timeRange;
   return {
     ...saved,
     ...(chartId ? { slice_id: chartId } : {}),
@@ -137,9 +203,9 @@ export function chartFormData(
       : {}),
     extra_form_data: {
       ...extra,
-      ...(filters.length ? { filters } : {}),
-      ...(timeRange && !filters.some(({ op }) => op === 'TEMPORAL_RANGE')
-        ? { time_range: timeRange }
+      ...(queryFilters.length ? { filters: queryFilters } : {}),
+      ...(range && !queryFilters.some(({ op }) => op === 'TEMPORAL_RANGE')
+        ? { time_range: range }
         : {}),
     },
   } as QueryFormData;

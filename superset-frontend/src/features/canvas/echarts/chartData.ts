@@ -124,6 +124,8 @@ export interface SelectFilterValue {
   semanticSelectionVersion?: string;
   column: string;
   values: string[];
+  /** Keep the rows whose value is not one of `values`. */
+  exclude?: boolean;
 }
 
 /**
@@ -192,9 +194,12 @@ const columnFilterSource = (
 const toRuntimeFilter = (value: unknown): RuntimeFilterValue | null => {
   const source = columnFilterSource(value);
   if (!source) return null;
-  const { values } = value as Partial<SelectFilterValue>;
+  const { values, exclude } = value as Partial<SelectFilterValue>;
   if (Array.isArray(values)) {
-    return values.length ? { ...source, values } : null;
+    if (!values.length) return null;
+    return exclude
+      ? { ...source, values, exclude: true }
+      : { ...source, values };
   }
   const { timeRange } = value as Partial<TimeRangeFilterValue>;
   return typeof timeRange === 'string' && timeRange

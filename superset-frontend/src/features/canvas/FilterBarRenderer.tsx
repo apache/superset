@@ -29,6 +29,12 @@ import { CanvasBareCardsContext } from './widgetChrome';
  * dashboard converter sizes the bar from this number.
  */
 export const VERTICAL_BAR_ROW_UNIT = 56;
+/**
+ * A horizontal bar's row: a filter spans two, which with the gap between
+ * them is its label over its control, so a line of filters fits the panel
+ * and its padding inside the bar's own two rows.
+ */
+export const HORIZONTAL_BAR_ROW_UNIT = 20;
 
 const Bar = styled.div`
   display: flex;
@@ -52,19 +58,40 @@ const Panel = styled(Bar)`
   `}
 `;
 
-// Not stretched: the buttons sit right under the filters, as on a dashboard,
-// however tall the bar is.
+/**
+ * A horizontal bar keeps its buttons beside its filters, as a dashboard's
+ * does, so they take no row of their own.
+ */
+// One strip, as the dashboard's horizontal bar: the filters and, level
+// with their controls, the buttons.
+const Row = styled(Panel)`
+  ${({ theme }) => css`
+    flex-direction: row;
+    align-items: center;
+    gap: ${theme.sizeUnit * 4}px;
+    padding: ${theme.sizeUnit * 2}px ${theme.sizeUnit * 4}px;
+
+    > :first-child {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+  `}
+`;
+
+// Not stretched: a vertical bar's buttons sit right under the filters, as on
+// a dashboard, however tall the bar is.
 const Grid = styled.div`
   min-height: 0;
 `;
 
+// Down by a filter's label and the gap under it, so the buttons line up
+// with the controls rather than the labels.
 const Actions = styled.div`
   ${({ theme }) => css`
+    flex: 0 0 auto;
     display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
     gap: ${theme.sizeUnit * 2}px;
-    padding: ${theme.sizeUnit}px ${theme.sizeUnit * 2}px;
+    margin-top: ${theme.fontSizeSM * theme.lineHeightSM + theme.sizeUnit}px;
   `}
 `;
 
@@ -101,14 +128,14 @@ export default function FilterBarRenderer({
   const manual = props?.applyMode === 'manual';
   const vertical = props?.orientation === 'vertical';
   const { api, dirty, apply, clearAll } = useFilterBar(manual);
-  const Surface = vertical ? Panel : Bar;
+  const Surface = vertical ? Panel : Row;
   const grid = (
-    <CanvasBareCardsContext.Provider value={vertical}>
+    <CanvasBareCardsContext.Provider value>
       <Grid>
         {renderGrid(
           vertical
             ? { rowUnit: VERTICAL_BAR_ROW_UNIT, stacked: true }
-            : undefined,
+            : { rowUnit: HORIZONTAL_BAR_ROW_UNIT },
         )}
       </Grid>
     </CanvasBareCardsContext.Provider>
@@ -129,19 +156,10 @@ export default function FilterBarRenderer({
           </VerticalActions>
         ) : (
           <Actions data-test="canvas-filter-bar-actions">
-            <Button
-              buttonStyle="secondary"
-              buttonSize="small"
-              onClick={clearAll}
-            >
+            <Button buttonStyle="secondary" onClick={clearAll}>
               {t('Clear all')}
             </Button>
-            <Button
-              buttonStyle="primary"
-              buttonSize="small"
-              onClick={apply}
-              disabled={!dirty}
-            >
+            <Button buttonStyle="primary" onClick={apply} disabled={!dirty}>
               {t('Apply')}
             </Button>
           </Actions>

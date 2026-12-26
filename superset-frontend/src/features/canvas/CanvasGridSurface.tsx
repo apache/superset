@@ -97,6 +97,7 @@ import {
   type Aim,
   changesAnything,
   chooseDrop,
+  clearOf,
   type GridState,
 } from './dragStates';
 import type { LayoutGesture } from './useCanvasLayout';
@@ -1319,11 +1320,17 @@ export default function CanvasGridSurface({
         there.childIds.map(id => there.layouts[id] ?? {}),
         over.columns,
       );
+      // Grazing what is already there is a matter of aim, as within a grid:
+      // put back into the slot it came from, a filter must not push the bar's
+      // other filters onto a row of their own and the bar down the page.
+      const landed = over.stacked
+        ? placement
+        : (clearOf(placement, resolved, over.columns) ?? placement);
       return {
         nodeId: current.nodeId,
         parentId: over.parentId,
-        placement,
-        index: insertIndex(resolved, placement),
+        placement: landed,
+        index: insertIndex(resolved, landed),
       };
     },
     [columns, drag, parentId, stacked, gap, rowUnit, constraints],

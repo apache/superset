@@ -162,15 +162,20 @@ def resolve_grid(
             while blocker := _blocker(rect, placed):
                 # Every column short of the blocker's right edge still
                 # overlaps it, so the slide skips straight past it.
-                if blocker.right + col_span - 1 <= columns:
+                # Reaching down into its top from above -- a container grown
+                # taller, say -- is not being beside it.
+                from_above = blocker.row < rect.row and blocker.bottom < rect.bottom
+                if not from_above and blocker.right + col_span - 1 <= columns:
                     # Room beside it on this row: a widget dropped on the left
                     # half of a row should slide its neighbour into the free
                     # right half, not send it to a row of its own and leave
                     # that half empty.
                     rect = Rect(blocker.right, rect.row, col_span, row_span)
                 else:
-                    # The row is full to the right, so down it goes -- back at
-                    # the column it asked for.
+                    # The row is full to the right, or the blocker reaches
+                    # into it from above, so down it goes -- back at the
+                    # column it asked for. Sliding sideways from above would
+                    # send a widget under a grown container across the canvas.
                     row = _next_row(rect.row, row_span, placed)
                     rect = Rect(home, row, col_span, row_span)
             stored.append({**layout, "col": rect.col, "row": rect.row})

@@ -41,6 +41,7 @@ from superset.commands.canvas.exceptions import (
     CanvasCreateFailedError,
     DefinitionInvalidError,
 )
+from superset.daos.canvas import CanvasDAO
 from superset.daos.dashboard import DashboardDAO
 from superset.models.canvas import Canvas
 from superset.models.dashboard import Dashboard
@@ -103,9 +104,20 @@ class ConvertDashboardToCanvasCommand(BaseCommand):
             },
             readable_datasets=dataset_ids - unreadable_datasets(dataset_ids),
         )
+        title = self._title or dashboard.dashboard_title or "Untitled"
+        # Converting again makes another canvas; say so rather than leave two
+        # with one name to tell apart.
+        if CanvasDAO.filter_by(title=title):
+            conversion.report.append(
+                Issue(
+                    "duplicate_title",
+                    f"You can already see a canvas named {title!r}; this one "
+                    "has the same name.",
+                )
+            )
         canvas = CreateCanvasCommand(
             {
-                "title": self._title or dashboard.dashboard_title or "Untitled",
+                "title": title,
                 **({"slug": self._slug} if self._slug else {}),
                 **(
                     {"description": dashboard.description}

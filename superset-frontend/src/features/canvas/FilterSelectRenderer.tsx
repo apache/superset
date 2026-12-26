@@ -19,10 +19,12 @@
 import { useContext, useEffect, useMemo, useState } from 'react';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import { t } from '@apache-superset/core/translation';
+import { css, styled } from '@apache-superset/core/theme';
 import { getClientErrorObject, SupersetClient } from '@superset-ui/core';
 import { Select, Typography } from '@superset-ui/core/components';
 import {
   datasourceOf,
+  fetchPlacementData,
   filterSourceOf,
   type DataSource,
   type SelectFilterValue,
@@ -32,6 +34,20 @@ import { CanvasDraftContext, CanvasVersionContext } from './useWidgetRows';
 import { useCanvasLogger } from './useCanvasLogger';
 import FilterField, { filterLabel } from './FilterField';
 import { useFilterPublisher } from './filterBar';
+
+/**
+ * The shared Select gives a single-value control a 32px line height inside
+ * its padding, which makes it 10px taller than a multi-value one; the body
+ * text's line height keeps both at the control height, so a single-select
+ * filter fits the same slot.
+ */
+const SelectFrame = styled.div`
+  ${({ theme }) => css`
+    .ant-select-single {
+      line-height: ${theme.lineHeight};
+    }
+  `}
+`;
 
 const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.map(String) : [];
@@ -49,6 +65,52 @@ function valuesEndpoint(
     ? `?semantic_selection_version=${encodeURIComponent(version)}`
     : '';
   return `/api/v1/datasource/${type}/${id}/column/${encodeURIComponent(column)}/values/${query}`;
+}
+
+/**
+ * A dataset filter's options. On a canvas they come from the placement data
+ * route, which runs the filter's own query through the chart data pipeline,
+ * as a dashboard select filter's options do: a viewer needs the dataset, not
+ * the column values permission. A semantic view, or a filter outside a
+ * canvas, reads the column values endpoint.
+ */
+async function fetchOptions({
+  source,
+  column,
+  canvasId,
+  nodeId,
+  draftToken,
+  versionUuid,
+}: {
+  source: DataSource;
+  column: string;
+  canvasId?: number;
+  nodeId: string;
+  draftToken?: string;
+  versionUuid?: string;
+}): Promise<{ values: string[]; unavailable?: boolean } | undefined> {
+  if (canvasId && source.datasetId) {
+    const { rows } = await fetchPlacementData({
+      canvasId,
+      placementId: nodeId,
+      draftToken,
+      versionUuid,
+      filters: [],
+    });
+    return {
+      values: rows
+        .map(row => row[column])
+        .filter(value => value !== null && value !== undefined)
+        .map(String),
+    };
+  }
+  const endpoint = valuesEndpoint(source, column);
+  if (!endpoint) return undefined;
+  const { json } = await SupersetClient.get({ endpoint });
+  return {
+    values: strings(json?.result).filter(value => value !== 'null'),
+    unavailable: json?.suggestions_status === 'unavailable_versioned_view',
+  };
 }
 
 function FilterSelect({
@@ -91,18 +153,21 @@ function FilterSelect({
     setFetched(previous =>
       previous.key === optionsKey ? previous : { key: optionsKey, values: [] },
     );
-    const endpoint = valuesEndpoint(source, column);
-    if (staticOptions.length || !endpoint) return undefined;
+    if (staticOptions.length || !datasourceOf(source) || !column) {
+      return undefined;
+    }
     let cancelled = false;
-    SupersetClient.get({ endpoint })
-      .then(({ json }) => {
-        if (!cancelled) {
-          setFetched({
-            key: optionsKey,
-            values: strings(json?.result).filter(value => value !== 'null'),
-            unavailable:
-              json?.suggestions_status === 'unavailable_versioned_view',
-          });
+    fetchOptions({
+      source,
+      column,
+      canvasId,
+      nodeId,
+      draftToken,
+      versionUuid,
+    })
+      .then(options => {
+        if (!cancelled && options) {
+          setFetched({ key: optionsKey, ...options });
         }
       })
       .catch(async response => {
@@ -130,9 +195,11 @@ function FilterSelect({
   const publishValue = useFilterPublisher(nodeId, setFilterValue, () =>
     setSelected([]),
   );
+  const exclude = props?.exclude === true;
+  const multiple = props?.multiple !== false;
   const publish = (values: string[]) => {
     const value: SelectFilterValue | null = values.length
-      ? { ...source, column, values }
+      ? { ...source, column, values, ...(exclude ? { exclude } : {}) }
       : null;
     publishValue(value);
   };
@@ -165,25 +232,40 @@ function FilterSelect({
     [fetched, optionsKey],
   );
 
-  const label = filterLabel(title, column);
+  const name = filterLabel(title, column);
+  const label = exclude ? t('%s (excluded)', name) : name;
   return (
     <FilterField label={label}>
-      <Select
-        ariaLabel={label}
-        mode="multiple"
-        // Collapsed like the horizontal filter bar, so the control's height
-        // is independent of the selection and the title stays in view.
-        oneLine
-        allowClear
-        disabled={unavailable}
-        placeholder={t('All')}
-        options={options}
-        value={unavailable ? [] : selected}
-        onChange={value => {
-          const values = strings(value);
-          setSelected(values);
-        }}
-      />
+      <SelectFrame>
+        <Select
+          ariaLabel={label}
+          mode={multiple ? 'multiple' : undefined}
+          // Collapsed like the horizontal filter bar, so the control's height
+          // is independent of the selection and the title stays in view.
+          oneLine
+          allowClear
+          disabled={unavailable}
+          placeholder={t('All')}
+          options={options}
+          value={
+            unavailable
+              ? multiple
+                ? []
+                : undefined
+              : multiple
+                ? selected
+                : selected[0]
+          }
+          onChange={value => {
+            const values = Array.isArray(value)
+              ? strings(value)
+              : value === undefined || value === null
+                ? []
+                : [String(value)];
+            setSelected(values);
+          }}
+        />
+      </SelectFrame>
       {unavailable && (
         <Typography.Text type="warning">
           {t(

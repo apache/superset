@@ -25,6 +25,7 @@ from superset.canvas.conversion import (
     convert_dashboard,
     rows_for_height,
     span_for_width,
+    text_rows_for_height,
 )
 
 # Reported for every dashboard with charts and cross-filtering on, which is
@@ -132,10 +133,16 @@ def test_headers_and_dividers_become_markdown() -> None:
     placed = adds(convert_dashboard(position, {}, CHARTS).ops)
 
     assert placed["heading-overview"]["props"] == {"content": "# Overview"}
-    assert placed["heading-overview"]["layout"]["colSpan"] == 24
+    # Two rows: a one-row card is all padding and shows nothing.
+    assert placed["heading-overview"]["layout"] == {
+        "col": 1,
+        "row": 1,
+        "colSpan": 24,
+        "rowSpan": 2,
+    }
     assert placed["divider"]["props"] == {"content": "---"}
-    assert placed["divider"]["layout"]["row"] == 2
-    assert placed["revenue-trend"]["layout"]["row"] == 3
+    assert placed["divider"]["layout"]["row"] == 3
+    assert placed["revenue-trend"]["layout"]["row"] == 5
 
 
 def test_a_column_stacks_its_children_in_its_columns() -> None:
@@ -163,12 +170,13 @@ def test_a_column_stacks_its_children_in_its_columns() -> None:
         "colSpan": 12,
         "rowSpan": 3,
     }
-    # Half the column's width, under the first child.
+    # Half the column's width, under the first child, with room for the
+    # card's padding on top of the dashboard's height.
     assert placed["markdown"]["layout"] == {
         "col": 1,
         "row": 4,
         "colSpan": 6,
-        "rowSpan": 3,
+        "rowSpan": 4,
     }
     # The band beside the column is as tall as the stack.
     assert placed["orders"]["layout"] == {
@@ -320,15 +328,106 @@ def test_a_horizontal_dashboard_bar_stays_a_band_above_the_content() -> None:
 
     bar = placed["filters"]
     assert bar["props"] == {"orientation": "horizontal", "applyMode": "manual"}
-    # One row of filters plus the row for Apply and Clear all.
-    assert bar["layout"] == {"col": 1, "row": 1, "colSpan": 24, "rowSpan": 3}
+    # One row of filters; Apply and Clear all sit beside them.
+    assert bar["layout"] == {"col": 1, "row": 1, "colSpan": 24, "rowSpan": 2}
     assert placed["filter-region"]["layout"] == {"colSpan": 6, "rowSpan": 2}
     assert placed["revenue-trend"]["layout"] == {
         "col": 1,
-        "row": 4,
+        "row": 3,
         "colSpan": 8,
         "rowSpan": 7,
     }
+
+
+def test_select_filter_settings_carry_over_or_are_reported() -> None:
+    position = dashboard(
+        component("ROW", "ROW-1", ["CHART-1"]),
+        **{"CHART-1": component("CHART", "CHART-1", chartId=1)},
+    )
+    target = [{"datasetId": 7, "column": {"name": "state"}}]
+    metadata = {
+        "native_filter_configuration": [
+            {
+                "id": "not-other",
+                "name": "State",
+                "filterType": "filter_select",
+                "targets": target,
+                "controlValues": {"inverseSelection": True, "multiSelect": False},
+                # An inverse selection's default, kept only as its query filter.
+                "defaultDataMask": {
+                    "extraFormData": {
+                        "filters": [{"col": "state", "op": "NOT IN", "val": ["other"]}]
+                    }
+                },
+            },
+            {
+                "id": "picky",
+                "name": "Year",
+                "filterType": "filter_select",
+                "targets": target,
+                "cascadeParentIds": ["not-other"],
+                "sortMetric": "count",
+                "controlValues": {
+                    "enableEmptyFilter": True,
+                    "defaultToFirstItem": True,
+                    "sortAscending": False,
+                },
+                "defaultDataMask": {"filterState": {"value": [2008, 2009.0]}},
+            },
+        ]
+    }
+    result = convert_dashboard(position, metadata, CHARTS)
+    placed = adds(result.ops)
+
+    # Excluding "other" stays an exclusion, never a filter on "other" alone.
+    assert placed["filter-state"]["props"] == {
+        "datasetId": 7,
+        "column": "state",
+        "defaultSelection": ["other"],
+        "multiple": False,
+        "exclude": True,
+    }
+    assert placed["filter-year"]["props"]["defaultSelection"] == ["2008", "2009"]
+    assert [
+        (i.code, i.source, i.message)
+        for i in result.report
+        if i.code == "unsupported_filter_setting"
+    ] == [
+        (
+            "unsupported_filter_setting",
+            "picky",
+            f"Filter 'Year' {what}; the canvas filter does not.",
+        )
+        for what in (
+            "a value is required",
+            "selects the first value by default",
+            "sorts its values descending",
+            "sorts its values by a metric",
+            "depends on another filter's selection",
+        )
+    ]
+
+
+def test_a_time_range_filter_on_a_column_sets_each_charts_time_range() -> None:
+    position = dashboard(
+        component("ROW", "ROW-1", ["CHART-1"]),
+        **{"CHART-1": component("CHART", "CHART-1", chartId=1)},
+    )
+    metadata = {
+        "native_filter_configuration": [
+            {
+                "id": "t",
+                "name": "Years",
+                "filterType": "filter_time",
+                "targets": [{"datasetId": 7, "column": {"name": "year"}}],
+                "defaultDataMask": {"filterState": {"value": "1990 : 2005"}},
+            }
+        ]
+    }
+    placed = adds(convert_dashboard(position, metadata, CHARTS).ops)
+
+    # As on the dashboard, where the filter sets each chart's ``time_range``.
+    assert placed["filter-years"]["props"] == {"defaultTimeRange": "1990 : 2005"}
 
 
 def test_filters_without_a_usable_target_leave_no_bar() -> None:
@@ -355,6 +454,11 @@ def test_filters_without_a_usable_target_leave_no_bar() -> None:
         "unsupported_filter",
         "unsupported_setting",
     ]
+    # Named as the dashboard's filter config names the type.
+    assert result.report[0].message == (
+        "Filter 'Range' is a numerical range filter, which a canvas has no "
+        "widget for; left out."
+    )
 
 
 def test_cross_filter_scopes_and_settings_carry_over() -> None:
@@ -405,9 +509,22 @@ def test_cross_filter_scopes_and_settings_carry_over() -> None:
         {"op": "set_settings", "key": "display", "value": {"showTimestamps": True}},
         {"op": "set_settings", "key": "crossFilters", "value": {"enabled": False}},
     ]
+    # An empty ``default_filters`` (``"{}"``, as dashboards save it) is not set.
     assert [(issue.code, issue.source) for issue in result.report] == [
         ("unsupported_setting", "expanded_slices"),
-        ("unsupported_setting", "default_filters"),
+    ]
+    assert result.report[0].message == (
+        "The dashboard's expanded charts have no canvas equivalent."
+    )
+
+
+def test_legacy_default_filters_are_reported_when_set() -> None:
+    result = convert_dashboard(
+        dashboard(), {"default_filters": '{"1": {"region": ["EU"]}}'}, CHARTS
+    )
+
+    assert [(i.code, i.source) for i in result.report] == [
+        ("unsupported_setting", "default_filters")
     ]
 
 
@@ -426,6 +543,9 @@ def test_missing_and_unknown_components_are_reported() -> None:
         ("missing_chart", "CHART-9"),
         ("unsupported_component", "DYNAMIC-1"),
     ]
+    assert result.report[-1].message == (
+        "A dynamic component has no canvas equivalent and was left out."
+    )
 
 
 def test_an_empty_dashboard_converts_to_no_operations() -> None:
@@ -587,3 +707,11 @@ def test_a_chart_placed_twice_keeps_every_placement_in_scopes_and_refresh() -> N
             "value": {"interval": 60, "exempt": ["revenue-trend", "revenue-trend-2"]},
         },
     ]
+
+
+def test_markdown_keeps_the_dashboards_height_for_its_text() -> None:
+    # 40 units are 320px of text; the card's padding comes on top: 352px
+    # needs 7 rows (6 rows are 320px).
+    assert text_rows_for_height(40) == 7
+    assert text_rows_for_height(40) > rows_for_height(40)
+    assert text_rows_for_height(None) == 8
