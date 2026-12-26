@@ -43,6 +43,8 @@ from superset.utils.core import (
     GenericDataType,
     QueryObjectFilterClause,
 )
+from superset.exceptions import QueryObjectValidationError
+from superset.constants import NULL_STRING
 from tests.unit_tests.conftest import with_feature_flags
 
 if TYPE_CHECKING:
@@ -9212,3 +9214,60 @@ def test_get_sqla_query_reads_column_names_at_most_once(
     assert result.rejected_filter_columns == [
         col for col in filter_columns if col == "missing"
     ]
+
+
+@pytest.mark.parametrize(
+    "value,operator",
+    [
+        ("abc", FilterOperator.EQUALS),
+        ("abc", FilterOperator.NOT_EQUALS),
+        ("abc", FilterOperator.IN),
+        ("abc", FilterOperator.NOT_IN),
+        ("not-a-number", FilterOperator.GREATER_THAN),
+        ("", FilterOperator.EQUALS),
+        ("  ", FilterOperator.EQUALS),
+    ],
+)
+def test_filter_values_handler_non_numeric_value_on_numeric_column_raises(
+    value: str, operator: FilterOperator
+) -> None:
+    """Non-numeric values on numeric columns raise instead of silently becoming IS NULL."""
+    from superset.models.helpers import ExploreMixin
+
+    with pytest.raises(QueryObjectValidationError):
+        ExploreMixin.filter_values_handler(
+            values=value,
+            operator=operator,
+            target_generic_type=GenericDataType.NUMERIC,
+        )
+
+
+def test_filter_values_handler_numeric_strings_and_null_still_work() -> None:
+    """Valid numeric strings, NULL sentinel, and numeric values keep working."""
+    from superset.models.helpers import ExploreMixin
+
+    assert ExploreMixin.filter_values_handler(
+        values="5", operator=FilterOperator.EQUALS, target_generic_type=GenericDataType.NUMERIC
+    ) == 5
+    assert ExploreMixin.filter_values_handler(
+        values="5.2", operator=FilterOperator.EQUALS, target_generic_type=GenericDataType.NUMERIC
+    ) == 5.2
+    assert ExploreMixin.filter_values_handler(
+        values="-3", operator=FilterOperator.EQUALS, target_generic_type=GenericDataType.NUMERIC
+    ) == -3
+    assert ExploreMixin.filter_values_handler(
+        values=NULL_STRING, operator=FilterOperator.EQUALS, target_generic_type=GenericDataType.NUMERIC
+    ) is None
+
+
+def test_filter_values_handler_in_list_rejects_non_numeric_element() -> None:
+    """IN filter with a non-numeric element raises."""
+    from superset.models.helpers import ExploreMixin
+
+    with pytest.raises(QueryObjectValidationError):
+        ExploreMixin.filter_values_handler(
+            values=["1", "abc"],
+            operator=FilterOperator.IN,
+            target_generic_type=GenericDataType.NUMERIC,
+            is_list_target=True,
+        )

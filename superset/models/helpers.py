@@ -5970,9 +5970,21 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         utils.FilterOperator.NOT_LIKE,
                     }
                 ):
+                    if value == NULL_STRING:
+                        return None
+                    if value == EMPTY_STRING:
+                        return ""
                     # For backwards compatibility and edge cases
                     # where a column data type might have changed
-                    return utils.cast_to_num(value)
+                    casted = utils.cast_to_num(value)
+                    if casted is None:
+                        raise QueryObjectValidationError(
+                            _(
+                                "Value %(value)s is not a valid number for a numeric column",
+                                value=value,
+                            )
+                        )
+                    return casted
                 if value == NULL_STRING:
                     return None
                 if value == EMPTY_STRING:
