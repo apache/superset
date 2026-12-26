@@ -633,6 +633,24 @@ def test_predicate_form_engines_are_refused(database: Any) -> None:
         scoped(database, "SELECT SUM(amount) FROM (orders)")
 
 
+def test_splice_engines_use_the_subquery_form(
+    database: Any, warehouse: sa.engine.Engine
+) -> None:
+    """Engines that splice predicates are scoped with the sub-query form."""
+    from superset.sql.parse import RLSMethod
+
+    sql = "SELECT SUM(amount) FROM (orders)"
+    expected = scoped(database, sql)
+    with patch.object(
+        database.db_engine_spec,
+        "get_rls_method",
+        return_value=RLSMethod.AS_PREDICATE_SPLICE,
+    ):
+        spliced = scoped(database, sql)
+    assert spliced == expected
+    assert run(warehouse, spliced) == [(30,)]
+
+
 def test_rewrite_errors_refuse_instead_of_running_the_original(database: Any) -> None:
     from superset.sql.parse import SQLStatement
 

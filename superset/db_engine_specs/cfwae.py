@@ -28,6 +28,7 @@ from sqlalchemy.sql.compiler import IdentifierPreparer
 from superset.constants import TimeGrain
 from superset.db_engine_specs.base import BaseEngineSpec, DatabaseCategory
 from superset.exceptions import QueryObjectValidationError
+from superset.sql.parse import RLSMethod
 from superset.utils.hashing import hash_from_str
 
 if TYPE_CHECKING:
@@ -53,6 +54,7 @@ class CloudflareWorkersAnalyticsEngineSpec(BaseEngineSpec):
     allows_joins = False
     # Superset names derived tables. WAE only accepts unnamed subqueries.
     allows_subqueries = False
+    rls_method = RLSMethod.AS_PREDICATE
     allows_hidden_orderby_agg = False
     select_alias_shadows_source_column = True
 

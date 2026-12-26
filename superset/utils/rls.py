@@ -499,10 +499,13 @@ def apply_rls(
         outer query.
     :returns: True if any RLS predicates were actually applied, False otherwise.
     """
-    # There are two ways to insert RLS: either replacing the table with a subquery
-    # that has the RLS, or appending the RLS to the ``WHERE`` clause. The former is
-    # safer, but not supported in all databases.
-    method = database.db_engine_spec.get_rls_method()
+    # There are three ways to insert RLS:
+    #   - replace the table with a subquery containing the RLS (safest, but not
+    #     supported in all databases)
+    #   - append the RLS to the ``WHERE`` clause via AST transformation
+    #   - splice the RLS into the original SQL string (preserves dialect-specific
+    #     syntax that the sqlglot generator would otherwise transpile)
+    method = database.db_engine_spec.rls_method
 
     predicates, subquery_predicates = get_rls_predicates(
         database,
@@ -514,22 +517,20 @@ def apply_rls(
         include_global_guest_rls=include_global_guest_rls,
     )
 
-    def parse(rules: dict[Table, list[str]]) -> dict[Table, list[Any]]:
+    # Predicates stay raw SQL strings: ``apply_rls`` parses them for the AST
+    # methods, and splice mode injects them as text.
+    def non_empty(rules: dict[Table, list[str]]) -> dict[Table, list[str]]:
         return {
-            table: [
-                parsed_statement.parse_predicate(predicate)
-                for predicate in table_predicates
-                if predicate
-            ]
+            table: [predicate for predicate in table_predicates if predicate]
             for table, table_predicates in rules.items()
         }
 
     return parsed_statement.apply_rls(
         catalog,
         _rls_key_schema(schema),
-        parse(predicates),
+        non_empty(predicates),
         method,
-        None if subquery_predicates is None else parse(subquery_predicates),
+        None if subquery_predicates is None else non_empty(subquery_predicates),
         get_catalog_schemas(database, [parsed_statement]),
     )
 
