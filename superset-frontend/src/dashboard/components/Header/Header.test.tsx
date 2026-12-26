@@ -1660,3 +1660,22 @@ test('hides cached data age on mobile', () => {
     restoreMatchMedia();
   }
 });
+
+test('shows editor subject labels in the dashboard creator tooltip', async () => {
+  setup({
+    dashboardInfo: {
+      ...initialState.dashboardInfo,
+      editors: [
+        { id: 1, label: 'Ada Lovelace', type: 1 },
+        { id: 2, label: 'Analytics team', type: 3 },
+      ],
+    },
+  });
+
+  await userEvent.hover(
+    screen.getByText(getUserName(initialState.dashboardInfo.created_by)),
+  );
+  const tooltip = await screen.findByRole('tooltip');
+  expect(within(tooltip).getByText('Ada Lovelace')).toBeInTheDocument();
+  expect(within(tooltip).getByText('Analytics team')).toBeInTheDocument();
+});
