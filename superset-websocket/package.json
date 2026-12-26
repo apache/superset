@@ -40,5 +40,10 @@
   "engines": {
     "node": "^26.14.0",
     "npm": "^11.21.3"
+  },
+  "allowScripts": {
+    "esbuild": false,
+    "fsevents": false,
+    "unix-dgram": false
   }
 }
