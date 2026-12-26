@@ -3001,6 +3001,30 @@ def test_get_time_filter_unparseable_default_raises_template_error() -> None:
             cache.get_time_filter(default="not a date : also not a date")
 
 
+def test_get_time_filter_unparseable_default_with_strftime_raises_template_error() -> (
+    None
+):
+    """
+    An unparseable ``default`` combined with ``strftime`` surfaces as a
+    ``SupersetTemplateException`` rather than an unhandled error.
+    """
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(
+        table_name="my_dataset",
+        columns=[TableColumn(column_name="dt", is_dttm=1, type="DATE")],
+        main_dttm_col="dt",
+        database=database,
+    )
+
+    with (
+        freeze_time("2024-09-03"),
+        current_app.test_request_context(json={"queries": None}),
+    ):
+        cache = ExtraCache(database=database, table=table)
+        with pytest.raises(SupersetTemplateException):
+            cache.get_time_filter(strftime="%Y-%m-%d", default="not a time range")
+
+
 def test_jinja2_template_syntax_error_handling(mocker: MockerFixture) -> None:
     """Test TemplateSyntaxError handling with proper error message and 422 status"""
     from superset.errors import SupersetErrorType
