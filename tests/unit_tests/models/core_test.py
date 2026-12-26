@@ -53,6 +53,7 @@ from sqlalchemy.sql import Select
 
 from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.databases.error_provenance import mark_database_engine_error
+from superset.db_engine_specs.exceptions import SupersetDBAPIOperationalError
 from superset.errors import SupersetErrorType
 from superset.exceptions import (
     LockAlreadyHeldException,
@@ -3164,6 +3165,22 @@ def test_function_names_warns_when_database_unreachable(
     spec = mocker.MagicMock()
     spec.get_function_names.side_effect = sqlalchemy.exc.OperationalError(
         "SELECT 1", {}, Exception("HTTP status 503")
+    )
+    database.get_db_engine_spec = mocker.MagicMock(return_value=spec)
+    logger = mocker.patch("superset.models.core.logger")
+
+    assert database.function_names == []
+    assert logger.warning.called
+    assert not logger.error.called
+
+
+def test_function_names_warns_on_superset_dbapi_operational_error(
+    mocker: MockerFixture,
+) -> None:
+    database = Database(database_name="db", sqlalchemy_uri="sqlite://")
+    spec = mocker.MagicMock()
+    spec.get_function_names.side_effect = SupersetDBAPIOperationalError(
+        "failed to execute: Read timed out"
     )
     database.get_db_engine_spec = mocker.MagicMock(return_value=spec)
     logger = mocker.patch("superset.models.core.logger")
