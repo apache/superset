@@ -956,6 +956,35 @@ def _fetch_metadata_table(mocker: MockerFixture, **kwargs: Any) -> SqlaTable:
     return table
 
 
+def test_fetch_metadata_reads_each_source_column_name_a_bounded_number_of_times(
+    mocker: MockerFixture,
+) -> None:
+    """Refreshing a wide table must not rescan the source for every old column."""
+    reads = 0
+
+    class CountingColumn(dict[str, Any]):
+        def __getitem__(self, key: str) -> Any:
+            nonlocal reads
+            reads += key == "column_name"
+            return super().__getitem__(key)
+
+    names = [f"col_{i}" for i in range(100)]
+    table = _fetch_metadata_table(mocker)
+    table.columns = [TableColumn(column_name=name, type="INTEGER") for name in names]
+    mocker.patch.object(
+        table,
+        "external_metadata",
+        return_value=[
+            CountingColumn(column_name=name, type="INTEGER") for name in names[1:]
+        ],
+    )
+
+    result = table.fetch_metadata()
+
+    assert result.removed == ["col_0"]
+    assert reads <= 10 * len(names)
+
+
 def test_fetch_metadata_does_not_default_onto_the_partition_column(
     mocker: MockerFixture,
 ) -> None:
@@ -3670,3 +3699,41 @@ def test_get_templatable_statements_covers_every_rendered_snippet(
     ):
         assert any(snippet in sql for sql in rendered), snippet
         assert snippet in statements, snippet
+
+
+def test_data_for_slices_builds_verbose_map_once(mocker: MockerFixture) -> None:
+    """Test the dataset labels are not rebuilt for every metric of every chart."""
+    database = mocker.MagicMock()
+    database.id = 1
+
+    table = SqlaTable(
+        table_name="test_table",
+        database=database,
+        columns=[TableColumn(column_name="state")],
+        metrics=[
+            SqlMetric(metric_name="cnt", verbose_name="Count", expression="COUNT(*)"),
+            SqlMetric(metric_name="total", expression="SUM(1)"),
+        ],
+    )
+    mock_slice = mocker.MagicMock()
+    mock_slice.form_data = {
+        "metrics": [
+            "cnt",
+            "total",
+            {"expressionType": "SQL", "sqlExpression": "1", "label": "adhoc"},
+        ],
+        "percent_metrics": ["cnt"],
+    }
+    mock_slice.query_context = None
+    build = BaseDatasource.__dict__["verbose_map"].fget
+    reads = mocker.patch.object(
+        SqlaTable,
+        "verbose_map",
+        new_callable=PropertyMock,
+        side_effect=lambda: build(table),
+    )
+
+    result = table.data_for_slices([mock_slice, mock_slice])
+
+    assert reads.call_count == 1
+    assert [metric["metric_name"] for metric in result["metrics"]] == ["cnt", "total"]
