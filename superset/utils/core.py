@@ -2233,10 +2233,14 @@ def _process_datetime_column(
     """Process a single datetime column with format detection."""
     if col.timestamp_format in EPOCH_FORMATS:
         dttm_series = df[col.col_label]
-        # A DECIMAL or NUMERIC column arrives as ``Decimal`` objects, which pandas
-        # keeps in an object column and ``pd.Timestamp`` rejects.
-        if is_object_dtype(dttm_series) and any(
-            isinstance(value, Decimal) for value in dttm_series
+        # Nullable integer columns from Arrow (``integer_object_nulls=True``)
+        # and DECIMAL/NUMERIC columns (``Decimal``) arrive with ``object`` dtype;
+        # ``is_numeric_dtype`` is False for them, so coerce numeric or
+        # Decimal-bearing object series before epoch unit conversion.
+        if is_object_dtype(dttm_series) and (
+            infer_dtype(dttm_series, skipna=True)
+            in ("integer", "floating", "mixed-integer-float", "decimal")
+            or any(isinstance(value, Decimal) for value in dttm_series)
         ):
             dttm_series = pd.to_numeric(dttm_series)
         if is_numeric_dtype(dttm_series):
