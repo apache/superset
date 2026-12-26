@@ -19,8 +19,9 @@ from __future__ import annotations
 import contextlib
 import logging
 import re
+from collections.abc import Callable
 from datetime import datetime
-from typing import Any, Callable, TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 
 from flask import (
     current_app as app,
@@ -1138,7 +1139,11 @@ class ChartDataRestApi(ChartRestApi):
         try:
             schema: ChartDataQueryContextSchema = ChartDataQueryContextSchema()
             schema.query_context_factory = QueryContextFactory(
-                authorize_semantic_before_metadata=True
+                authorize_semantic_before_metadata=True,
+                # Dashboard chart requests carry the dashboard id in the query
+                # string; Explore's never do, even for a chart opened from one.
+                dashboard_render=has_request_context()
+                and "dashboard_id" in request.args,
             )
             extra_form_data = (
                 dashboard_filter_context.extra_form_data

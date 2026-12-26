@@ -21,7 +21,7 @@ import os
 import re
 import subprocess
 import time
-from typing import Any, List, Optional
+from typing import Any, Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -53,14 +53,39 @@ RETRYABLE_STATUS_CODES: frozenset[int] = frozenset({429})
 # of the repository's workflow runs share. The GitHub API is only the fallback.
 GIT_TIMEOUT_SECONDS: int = 120
 
+# Translation catalogs under superset/translations/. The app never reads
+# them from the repository (images compile the .mo files at build time), and
+# the Translations workflow checks them on their own, so a change touching
+# only catalogs leaves the "python" and "python-app" groups alone. Only .po
+# and .pot files are committed; .mo is listed so a compiled catalog that does
+# get committed is treated the same way.
+TRANSLATION_CATALOGS = r"translations/.+\.(po|pot|mo)$"
+
+# Modules under tests/unit_tests/ that the integration suites import. They
+# stay in "python-app" so a change to one still runs the suites that use it;
+# test_python_app_covers_unit_test_modules_the_app_suites_import keeps this
+# list in step with the imports.
+UNIT_TEST_MODULES_SHARED_WITH_APP_SUITES = [
+    r"^tests/unit_tests/__init__\.py$",
+    r"^tests/unit_tests/fixtures/",
+    r"^tests/unit_tests/annotation_layers/(__init__|fixtures)\.py$",
+    r"^tests/unit_tests/commands/(__init__|report/__init__)\.py$",
+    r"^tests/unit_tests/commands/report/execution_claim_test\.py$",
+    r"^tests/unit_tests/semantic_layers/conftest\.py$",
+]
+
 # Define patterns for each group of files you're interested in
 PATTERNS = {
     "python": [
         r"^\.github/workflows/.*python",
         r"^\.github/workflows/frontend-bundle-size-nightly\.yml$",
+        # tests/unit_tests/scripts/change_detector_test.py reads these
+        # workflows to pin their gates, so a change to one runs Python-Unit. They
+        # land in "python-app" too, so it also starts the app suites.
+        r"^\.github/workflows/superset-(translations|e2e|app-cli)\.yml$",
         r"^docker-compose-image-tag\.yml$",
         r"^tests/",
-        r"^superset/",
+        rf"^superset/(?!{TRANSLATION_CATALOGS})",
         r"^superset-core/",
         r"^scripts/",
         r"^setup\.py",
@@ -140,6 +165,13 @@ PATTERNS = {
         r"^tests/integration_tests/fixtures/",
         r"^tests/integration_tests/databases/api_tests\.py$",
         r"^tests/integration_tests/db_engine_specs/hive_tests\.py$",
+    ],
+    # The Translations workflow's catalog checks (babel-extract, and the
+    # frontend language-pack build, which reads the .po files).
+    "translations": [
+        r"^superset/translations/",
+        r"^scripts/translations/",
+        r"^\.github/workflows/superset-translations\.yml$",
     ],
     "docker": [
         r"^Dockerfile$",
@@ -256,6 +288,15 @@ PATTERNS = {
         r"^superset-frontend/packages/superset-ui-core/src/connection/",
     ],
 }
+# What the app-level suites (Integration, E2E, App CLI) need: "python" minus
+# unit tests, which only the Python-Unit workflow runs. Shared test support
+# (tests/conftest.py, tests/common/, tests/fixtures/, tests/example_data/,
+# tests/integration_tests/, ...) stays in, along with the unit-test modules
+# the integration suites import.
+PATTERNS["python-app"] = [
+    r"^tests/(?!unit_tests/)" if pattern == r"^tests/" else pattern
+    for pattern in PATTERNS["python"]
+] + UNIT_TEST_MODULES_SHARED_WITH_APP_SUITES
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN")
 
 # Maps each PATTERNS group to the CodeQL language(s) its files are written
@@ -289,7 +330,7 @@ LANGUAGE_EXTENSIONS: dict[str, str] = {
 }
 
 
-def detect_languages(files: Optional[List[str]]) -> List[str]:
+def detect_languages(files: Optional[list[str]]) -> list[str]:
     """Returns the CodeQL languages actually touched, by file extension.
 
     Unlike the PATTERNS groups above, this ignores which directory a file
@@ -399,7 +440,7 @@ def _is_shallow() -> bool:
 
 def fetch_changed_files_git(
     base: str, head: str, fetch: tuple[str, ...] = ()
-) -> Optional[List[str]]:
+) -> Optional[list[str]]:
     """Lists the files that differ between two commits, using git only.
 
     `fetch` names commits to fetch first when they are not already present.
@@ -427,7 +468,7 @@ def fetch_changed_files_git(
     return [path for path in output.split("\0") if path]
 
 
-def fetch_changed_files_pr(repo: str, pr_number: str) -> List[str]:
+def fetch_changed_files_pr(repo: str, pr_number: str) -> list[str]:
     """Fetches files changed in a PR using the GitHub API."""
 
     # NOTE: limited to 100 files ideally should page-through but instead resorting
@@ -439,7 +480,7 @@ def fetch_changed_files_pr(repo: str, pr_number: str) -> List[str]:
 
 def fetch_changed_files_push(
     repo: str, sha: str, before_sha: Optional[str] = None
-) -> List[str]:
+) -> list[str]:
     """Fetches files changed in a push event using GitHub API."""
     if before_sha:
         compare_url = (
@@ -461,7 +502,7 @@ def fetch_changed_files_push(
     return [file["filename"] for file in comparison_data["files"]]
 
 
-def changed_files_pr(repo: str, pr_number: str, sha: str) -> List[str]:
+def changed_files_pr(repo: str, pr_number: str, sha: str) -> list[str]:
     """Files a PR changes, from git when possible, else from the GitHub API.
 
     For pull_request events the checked-out SHA is GitHub's test merge
@@ -476,7 +517,7 @@ def changed_files_pr(repo: str, pr_number: str, sha: str) -> List[str]:
 
 def changed_files_push(
     repo: str, sha: str, before_sha: Optional[str] = None
-) -> List[str]:
+) -> list[str]:
     """Files a push changes, from git when possible, else from the GitHub API."""
     files = None
     if before_sha:
@@ -486,7 +527,7 @@ def changed_files_push(
     return files
 
 
-def detect_changes(files: List[str], check_patterns: List) -> bool:  # type: ignore
+def detect_changes(files: list[str], check_patterns: list) -> bool:  # type: ignore
     """Detects if any of the specified files match the provided patterns."""
     for file in files:
         for pattern in check_patterns:
@@ -495,7 +536,7 @@ def detect_changes(files: List[str], check_patterns: List) -> bool:  # type: ign
     return False
 
 
-def print_files(files: List[str]) -> None:
+def print_files(files: list[str]) -> None:
     print("\n".join([f"- {s}" for s in files]))
 
 
@@ -583,7 +624,7 @@ def last_evaluated_sha(
     return before_sha
 
 
-def push_changed_files(repo: str, sha: str) -> Optional[List[str]]:
+def push_changed_files(repo: str, sha: str) -> Optional[list[str]]:
     """Files a push event changes, or None when every group should run."""
     event = get_push_event()
     before_sha = event.get("before")
@@ -620,7 +661,7 @@ def main(event_type: str, sha: str, repo: str) -> None:
     """Main function to check for file changes based on event context."""
     print("SHA:", sha)
     print("EVENT_TYPE", event_type)
-    files: Optional[List[str]] = []
+    files: Optional[list[str]] = []
     if event_type == "pull_request":
         pr_number = os.getenv("GITHUB_REF", "").split("/")[-2]
         if is_int(pr_number):

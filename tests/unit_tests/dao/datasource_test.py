@@ -298,6 +298,7 @@ def _names_without_full_access(
     )
     db.session.flush()
     granted_perm = granted.perm
+    assert granted_perm is not None
 
     def view_menu_names(permission_name: str) -> set[str]:
         if permission_name == "datasource_access":

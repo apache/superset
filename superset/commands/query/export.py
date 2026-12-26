@@ -18,7 +18,7 @@
 
 import logging
 from collections.abc import Iterator
-from typing import Callable
+from collections.abc import Callable
 
 import yaml
 from werkzeug.utils import secure_filename
@@ -63,6 +63,9 @@ class ExportSavedQueriesCommand(ExportModelsCommand):
             include_defaults=True,
             export_uuids=True,
         )
+        # Older versions reject unknown keys, so only write it when set.
+        if payload.get("template_parameters") is None:
+            payload.pop("template_parameters", None)
         payload["version"] = EXPORT_VERSION
         payload["database_uuid"] = str(model.database.uuid)
 

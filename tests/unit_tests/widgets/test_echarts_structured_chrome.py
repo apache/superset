@@ -89,6 +89,16 @@ def test_axis_rotate_is_bounded() -> None:
     assert chrome_def["properties"]["yAxisRotate"]["maximum"] == 90
 
 
+def test_axis_rotate_descriptions_match_the_zero_means_automatic_contract() -> None:
+    """0 lets Canvas lay category labels out; a non-zero rotation opts out."""
+    properties = _echarts_schema()["$defs"]["EchartsChrome"]["properties"]
+    for key in ("xAxisRotate", "yAxisRotate"):
+        description = properties[key]["description"]
+        assert "Canvas may" in description
+        assert "non-zero value" in description
+        assert "turns that automatic layout off" in description
+
+
 def test_valid_chrome_control_values_pass_strict_validation() -> None:
     widget = registry.get("echarts")
     assert widget is not None
