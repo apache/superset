@@ -412,7 +412,8 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
             .one_or_none()
         )
         uri = f"api/v1/chart/{chart.id}"
-        rv = self.client.delete(uri)
+        with self.assertLogs("superset.charts.api", level="INFO") as captured_logs:
+            rv = self.client.delete(uri)
         response = json.loads(rv.data.decode("utf-8"))
         assert rv.status_code == 422
         expected_response = {
@@ -422,6 +423,10 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
             )
         }
         assert response == expected_response
+        # This is an expected, user-caused validation failure, not an unhandled
+        # error, so it should be logged at INFO (not ERROR with a traceback)
+        # to avoid tripping error-alerting/APM capture.
+        assert all(record.levelname != "ERROR" for record in captured_logs.records)
 
     def test_delete_bulk_charts_not_found(self):
         """
