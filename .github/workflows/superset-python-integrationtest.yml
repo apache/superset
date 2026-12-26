@@ -113,11 +113,12 @@ jobs:
   # pass unseen.
   #
   # On pull requests, test-mysql and test-sqlite also need `db-backends`:
-  # Postgres runs the full suite on every Python change, and the other two
-  # backends run when the PR touches backend-sensitive code (the group's
-  # comment in scripts/change_detector.py). Pushes to master and release
-  # branches run all three on any Python change, so a MySQL- or SQLite-only
-  # break outside those paths shows up on the next master run.
+  # Postgres runs the full suite on every app-level Python change
+  # (`python-app`), and the other two backends run when the PR touches
+  # backend-sensitive code (the group's comment in scripts/change_detector.py).
+  # Pushes to master and release branches run all three on any app-level Python
+  # change, so a MySQL- or SQLite-only break outside those paths shows up on the
+  # next master run.
   test-mysql:
     needs: changes
     if: >-

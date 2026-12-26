@@ -169,7 +169,7 @@ PATTERNS = {
         r"^tests/integration_tests/db_engine_specs/hive_tests\.py$",
     ],
     # Scopes the MySQL and SQLite integration legs on pull requests. Postgres
-    # runs the full suite on every Python change; these two run on a pull
+    # runs the full suite on every "python-app" change; these two run on a pull
     # request only when it touches code whose behavior depends on the
     # database backend: dialect-specific SQL, the ORM models and queries,
     # migrations, the commands, DAOs and security code where MySQL's
