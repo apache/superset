@@ -47,7 +47,7 @@ export const loadTags = async (
   pageSize: number,
 ) => {
   const searchColumn = 'name';
-  const query = rison.encode({
+  const query = rison.encode_uri({
     filters: [
       { col: searchColumn, opr: 'ct', value: search },
       { col: 'type', opr: 'custom_tag', value: true },

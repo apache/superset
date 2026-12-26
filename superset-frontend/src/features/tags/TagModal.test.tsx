@@ -214,3 +214,29 @@ test('requires a non-blank name to edit a tag', () => {
   fireEvent.change(name, { target: { value: '   ' } });
   expect(save).toBeDisabled();
 });
+
+test('keeps special characters in the chart search', async () => {
+  const chartRoute = 'glob:*/api/v1/chart/?q=*';
+  // More charts than one page holds, so the search has to reach the API.
+  fetchMock.get(chartRoute, {
+    count: 200,
+    result: [{ id: 1, slice_name: 'Sales chart' }],
+  });
+
+  render(<TagModal {...mockedProps} />);
+  await userEvent.type(
+    screen.getByRole('combobox', { name: 'Select charts' }),
+    'R&D #1 C++',
+  );
+
+  await waitFor(() => {
+    const searches = fetchMock.callHistory
+      .calls(chartRoute)
+      .map(({ url }) => rison.decode(new URL(url).searchParams.get('q')!));
+    expect(searches).toContainEqual(
+      expect.objectContaining({
+        filters: [{ col: 'slice_name', opr: 'ct', value: 'R&D #1 C++' }],
+      }),
+    );
+  });
+});

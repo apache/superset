@@ -225,7 +225,7 @@ const createFetchDatasets = async (
   const filters = filterValue
     ? { filters: [{ col: 'table_name', opr: 'sw', value: filterValue }] }
     : {};
-  const queryParams = rison.encode({
+  const queryParams = rison.encode_uri({
     columns: ['datasource_name', 'datasource_id'],
     keys: ['none'],
     order_column: 'table_name',
@@ -508,7 +508,7 @@ function ChartList(props: ChartListProps) {
             ],
           }
         : {};
-      const queryParams = rison.encode({
+      const queryParams = rison.encode_uri({
         select_columns: ['dashboard_title', 'id'],
         keys: ['none'],
         order_column: 'dashboard_title',

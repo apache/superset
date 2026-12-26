@@ -92,7 +92,7 @@ const SubjectPicker = ({
 
   const loadOptions = useCallback(
     (input = '', page: number, pageSize: number) => {
-      const query = rison.encode({
+      const query = rison.encode_uri({
         filter: input,
         page,
         page_size: pageSize,

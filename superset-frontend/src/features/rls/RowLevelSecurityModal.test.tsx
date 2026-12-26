@@ -17,6 +17,7 @@
  * under the License.
  */
 import fetchMock from 'fetch-mock';
+import rison from 'rison';
 import {
   act,
   render,
@@ -137,7 +138,9 @@ const mockGetTablesResult = {
 
 fetchMock.get(getRuleEndpoint, mockGetRuleResult, { name: 'getRule' });
 fetchMock.get(getRelatedSubjectsEndpoint, mockGetSubjectsResult);
-fetchMock.get(getRelatedTablesEndpoint, mockGetTablesResult);
+fetchMock.get(getRelatedTablesEndpoint, mockGetTablesResult, {
+  name: 'getTables',
+});
 fetchMock.post(postRuleEndpoint, {}, { name: postRuleEndpoint });
 fetchMock.put(putRuleEndpoint, {});
 
@@ -254,6 +257,29 @@ test('Does not allow to create rule without name, tables and clause', async () =
   await userEvent.type(clause, 'gender="girl"');
 
   expect(addButton).toBeEnabled();
+});
+
+test('keeps special characters in the table search', async () => {
+  // More tables than one page holds, so the search has to reach the API.
+  fetchMock.modifyRoute('getTables', {
+    response: { ...mockGetTablesResult, count: 1000 },
+  });
+  await renderAndWait(addNewRuleDefaultProps);
+
+  await userEvent.type(
+    screen.getByRole('combobox', { name: 'Tables' }),
+    'R&D #1 C++',
+  );
+
+  await waitFor(() => {
+    const searches = fetchMock.callHistory
+      .calls(getRelatedTablesEndpoint)
+      .map(({ url }) => rison.decode(new URL(url).searchParams.get('q')!));
+    expect(searches).toContainEqual(
+      expect.objectContaining({ filter: 'R&D #1 C++' }),
+    );
+  });
+  fetchMock.modifyRoute('getTables', { response: mockGetTablesResult });
 });
 
 test('Creates a new rule', async () => {

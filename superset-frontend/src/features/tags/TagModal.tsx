@@ -154,7 +154,7 @@ const TagModal: FC<TagModalProps> = ({
     orderColumn: string,
     endpoint: string,
   ) => {
-    const queryParams = rison.encode({
+    const queryParams = rison.encode_uri({
       columns,
       filters: [
         {

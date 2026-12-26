@@ -215,3 +215,17 @@ test('maintains correct order specification', async () => {
     expect(decodedQuery.order_direction).toBe('asc');
   });
 });
+
+test('keeps special characters in the tag search', async () => {
+  await runLoadTagsTest(async () => {
+    fetchMock.get('glob:*/api/v1/tag/*', { result: [], count: 0 });
+
+    await loadTags('R&D #1 C++', 0, 25);
+
+    const [{ url }] = fetchMock.callHistory.calls();
+    const query = rison.decode(new URL(url).searchParams.get('q')!);
+    expect(query).toMatchObject({
+      filters: [{ col: 'name', opr: 'ct', value: 'R&D #1 C++' }, {}],
+    });
+  });
+});
