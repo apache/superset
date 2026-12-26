@@ -8627,6 +8627,651 @@ def test_date_range_and_relative_comparisons_on_a_series_chart_in_either_order(
     assert df[RELATIVE_COMPARISON_COLUMN].tolist() == expected
 
 
+@pytest.mark.parametrize("row_offset", [0, 2])
+def test_time_comparison_keeps_groups_outside_offset_period_top_rows(
+    database: Database, row_offset: int
+) -> None:
+    """
+    A row limit selects the main period's top groups, so the comparison query
+    must not re-apply that limit under the offset period's own ordering.
+
+    The main page holds groups ``a`` and ``b``. In the previous period ``b``
+    and ``c`` outrank ``a``, so limiting the offset query to the page size
+    drops ``a`` and its comparison value comes back null even though the
+    previous period has a value for it. The stub honours the filters, ordering
+    and limit it is handed, the way the real query would.
+    """
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.helpers import QueryResult
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="events",
+        columns=[
+            TableColumn(column_name="event_ts", is_dttm=True, type="TIMESTAMP"),
+            TableColumn(column_name="grp", type="TEXT"),
+        ],
+    )
+    metric: AdhocMetric = {
+        "expressionType": "SQL",
+        "sqlExpression": "COUNT(*)",
+        "label": "COUNT(*)",
+    }
+    query_object = QueryObject(
+        datasource=table,
+        columns=[
+            {
+                "label": "event_ts",
+                "sqlExpression": "event_ts",
+                "columnType": "BASE_AXIS",
+                "timeGrain": "P1D",
+            },
+            "grp",
+        ],
+        metrics=[metric],
+        orderby=[(metric, False)],
+        row_limit=2,
+        row_offset=row_offset,
+        time_offsets=["1 week ago"],
+        filters=[
+            {
+                "col": "event_ts",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-06-12 : 2026-06-13",
+            }
+        ],
+    )
+    main_df = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-12", "2026-06-12"]),
+            "grp": ["a", "b"],
+            "COUNT(*)": [100, 90],
+        }
+    )
+    previous = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-05"] * 3),
+            "grp": ["a", "b", "c"],
+            "COUNT(*)": [40, 90, 80],
+        }
+    )
+    seen: list[dict[str, Any]] = []
+
+    def fake_query(query_dict: dict[str, Any]) -> QueryResult:
+        seen.append(query_dict)
+        frame = previous
+        for flt in query_dict.get("filter", []):
+            if flt.get("op") == FilterOperator.IN:
+                frame = frame[frame[flt["col"]].isin(flt["val"])]
+        if query_dict.get("orderby"):
+            frame = frame.sort_values("COUNT(*)", ascending=False)
+        if query_dict.get("row_limit"):
+            frame = frame.iloc[: query_dict["row_limit"]]
+        return QueryResult(
+            df=frame.reset_index(drop=True),
+            query="SELECT 1",
+            duration=timedelta(0),
+            sql_shifted_temporal_labels=set(),
+        )
+
+    with patch.object(table, "query", side_effect=fake_query):
+        result = table.processing_time_offsets(main_df.copy(), query_object)
+
+    df = result["df"].sort_values("grp").reset_index(drop=True)
+    assert df["grp"].tolist() == ["a", "b"]
+    assert df[RELATIVE_COMPARISON_COLUMN].tolist() == [40, 90]
+    assert seen[0]["row_limit"] is None
+    assert seen[0]["row_offset"] == 0
+    assert not seen[0].get("orderby")
+
+
+@pytest.mark.parametrize(
+    "big,expect_big_filter",
+    [
+        # A nullable BIGINT reaches the frame as float64; at this magnitude
+        # the float is a rounded value no stored integer equals, so filtering
+        # the offset query on it would drop the group it means to keep.
+        (3.334664809862924e17, False),
+        # Exactly representable floats still bound the offset query.
+        (1000.0, True),
+    ],
+)
+def test_time_comparison_skips_in_filter_for_inexact_float_groups(
+    database: Database, big: float, expect_big_filter: bool
+) -> None:
+    """The main-page IN filter is skipped only for inexact float groups."""
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.helpers import QueryResult
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="events",
+        columns=[
+            TableColumn(column_name="event_ts", is_dttm=True, type="TIMESTAMP"),
+            TableColumn(column_name="grp", type="TEXT"),
+            TableColumn(column_name="big", type="BIGINT"),
+        ],
+    )
+    metric: AdhocMetric = {
+        "expressionType": "SQL",
+        "sqlExpression": "COUNT(*)",
+        "label": "COUNT(*)",
+    }
+    query_object = QueryObject(
+        datasource=table,
+        columns=[
+            {
+                "label": "event_ts",
+                "sqlExpression": "event_ts",
+                "columnType": "BASE_AXIS",
+                "timeGrain": "P1D",
+            },
+            "grp",
+            "big",
+        ],
+        metrics=[metric],
+        row_limit=2,
+        time_offsets=["1 week ago"],
+        filters=[
+            {
+                "col": "event_ts",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-06-12 : 2026-06-13",
+            }
+        ],
+    )
+    main_df = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-12"]),
+            "grp": ["a"],
+            "big": [big],
+            "COUNT(*)": [100],
+        }
+    )
+    previous = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-05"]),
+            "grp": ["a"],
+            "big": [big],
+            "COUNT(*)": [40],
+        }
+    )
+    seen: list[dict[str, Any]] = []
+
+    def fake_query(query_dict: dict[str, Any]) -> QueryResult:
+        seen.append(query_dict)
+        return QueryResult(
+            df=previous.copy(),
+            query="SELECT 1",
+            duration=timedelta(0),
+            sql_shifted_temporal_labels=set(),
+        )
+
+    with patch.object(table, "query", side_effect=fake_query):
+        result = table.processing_time_offsets(main_df.copy(), query_object)
+
+    in_filters = {
+        flt["col"]: flt["val"]
+        for flt in seen[0].get("filter", [])
+        if flt.get("op") == FilterOperator.IN
+    }
+    assert in_filters["grp"] == ["a"]
+    assert ("big" in in_filters) is expect_big_filter
+    # Only when every dimension got its filter is the offset query
+    # unbounded; a skipped dimension keeps the row cap as the bound.
+    assert seen[0]["row_limit"] == (None if expect_big_filter else 2)
+    assert result["df"][RELATIVE_COMPARISON_COLUMN].tolist() == [40]
+
+
+def _offset_query_dict(
+    database: Database,
+    *,
+    columns: list[Any],
+    main_df: Any,
+    metric: AdhocMetric | None = None,
+    row_limit: int = 2,
+    **query_kwargs: Any,
+) -> dict[str, Any]:
+    """Run ``processing_time_offsets`` against a stub and return its query."""
+    from datetime import timedelta
+
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.helpers import QueryResult
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="events",
+        columns=[
+            TableColumn(column_name="event_ts", is_dttm=True, type="TIMESTAMP"),
+            TableColumn(column_name="grp", type="TEXT"),
+        ],
+    )
+    metric = metric or {
+        "expressionType": "SQL",
+        "sqlExpression": "COUNT(*)",
+        "label": "COUNT(*)",
+    }
+    query_object = QueryObject(
+        datasource=table,
+        columns=columns,
+        metrics=[metric],
+        orderby=[(metric, False)],
+        row_limit=row_limit,
+        time_offsets=["1 week ago"],
+        filters=[
+            {
+                "col": "event_ts",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-06-12 : 2026-06-13",
+            }
+        ],
+        **query_kwargs,
+    )
+    seen: list[dict[str, Any]] = []
+
+    def fake_query(query_dict: dict[str, Any]) -> QueryResult:
+        seen.append(query_dict)
+        return QueryResult(
+            df=main_df.copy(),
+            query="SELECT 1",
+            duration=timedelta(0),
+            sql_shifted_temporal_labels=set(),
+        )
+
+    with patch.object(table, "query", side_effect=fake_query):
+        table.processing_time_offsets(main_df.copy(), query_object)
+    return seen[0]
+
+
+_BASE_AXIS: AdhocColumn = {
+    "label": "event_ts",
+    "sqlExpression": "event_ts",
+    "columnType": "BASE_AXIS",
+    "timeGrain": "P1D",
+}
+
+
+@pytest.mark.parametrize(
+    "columns,query_kwargs",
+    [
+        # Adhoc-only groupby: no dimension can take an IN filter.
+        (
+            [
+                _BASE_AXIS,
+                {"label": "grp", "sqlExpression": "UPPER(grp)"},
+            ],
+            {},
+        ),
+        # No dimension besides the time axis.
+        ([_BASE_AXIS], {}),
+        # The series column is skipped under "group others".
+        (
+            [_BASE_AXIS, "grp"],
+            {"series_columns": ["grp"], "group_others_when_limit_reached": True},
+        ),
+    ],
+    ids=["adhoc-only", "time-only", "group-others"],
+)
+def test_time_comparison_keeps_row_cap_when_unbounded(
+    database: Database,
+    columns: list[Any],
+    query_kwargs: dict[str, Any],
+) -> None:
+    """
+    When no IN filter can bound the offset query to the main page, the
+    previous ``row_limit + row_offset`` cap (with the chart ordering) stays
+    as the bound instead of pulling every group in the offset period.
+    """
+    import pandas as pd
+
+    main_df = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-12", "2026-06-12"]),
+            "grp": ["a", "b"],
+            "COUNT(*)": [100, 90],
+        }
+    )
+    query_dict = _offset_query_dict(
+        database, columns=columns, main_df=main_df, **query_kwargs
+    )
+
+    assert query_dict["row_limit"] == 2
+    assert query_dict["row_offset"] == 0
+    assert query_dict.get("orderby")
+    assert not [
+        flt
+        for flt in query_dict.get("filter", [])
+        if flt.get("op") == FilterOperator.IN
+    ]
+
+
+def test_time_comparison_keeps_row_cap_for_oversized_in_list(
+    database: Database,
+) -> None:
+    """
+    Oracle rejects IN lists longer than 1,000 items, so a main page wider
+    than that keeps the capped, unrestricted offset query instead of
+    failing on such engines.
+    """
+    import pandas as pd
+
+    main_df = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-12"] * 1001),
+            "grp": [f"g{i}" for i in range(1001)],
+            "COUNT(*)": [1] * 1001,
+        }
+    )
+    query_dict = _offset_query_dict(
+        database, columns=[_BASE_AXIS, "grp"], main_df=main_df, row_limit=2000
+    )
+
+    assert query_dict["row_limit"] == 2000
+    assert not [
+        flt
+        for flt in query_dict.get("filter", [])
+        if flt.get("op") == FilterOperator.IN
+    ]
+
+
+def test_time_comparison_keeps_row_cap_for_cross_group_metric(
+    database: Database,
+) -> None:
+    """
+    A ratio-to-total metric aggregates across groups; restricting the
+    offset query to the main page in its WHERE clause would change its
+    denominator, so it keeps the capped, unrestricted offset query.
+    """
+    import pandas as pd
+
+    metric: AdhocMetric = {
+        "expressionType": "SQL",
+        "sqlExpression": "COUNT(*) * 1.0 / SUM(COUNT(*)) OVER ()",
+        "label": "share",
+    }
+    main_df = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-12", "2026-06-12"]),
+            "grp": ["a", "b"],
+            "share": [0.6, 0.4],
+        }
+    )
+    query_dict = _offset_query_dict(
+        database, columns=[_BASE_AXIS, "grp"], main_df=main_df, metric=metric
+    )
+
+    assert query_dict["row_limit"] == 2
+    assert not [
+        flt
+        for flt in query_dict.get("filter", [])
+        if flt.get("op") == FilterOperator.IN
+    ]
+
+
+def test_time_comparison_keeps_row_cap_for_full_range(database: Database) -> None:
+    """A full-range comparison gets no group filters, so the cap still applies."""
+    import pandas as pd
+
+    query = _offset_query_dict(
+        database,
+        columns=["grp"],
+        main_df=pd.DataFrame({"grp": ["a", "b"], "COUNT(*)": [3, 2]}),
+        time_compare_full_range=True,
+    )
+    assert query["row_limit"] == 2
+    assert query["row_offset"] == 0
+    assert query["orderby"]
+    assert not [
+        flt for flt in query.get("filter", []) if flt.get("op") == FilterOperator.IN
+    ]
+
+
+def test_time_comparison_skips_in_filter_for_datetime_dimension(
+    database: Database,
+) -> None:
+    """
+    A time column grouped with no time grain sits in the main frame as
+    datetimes; filtering the offset query to those main-period timestamps
+    would match nothing in the offset period, so it is left unfiltered
+    (and the row cap stays as the bound) while plain dimensions still
+    get their IN filter.
+    """
+    import pandas as pd
+
+    main_df = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-12", "2026-06-12"]),
+            "grp": ["a", "b"],
+            "other_ts": pd.to_datetime(["2026-06-12 08:00", "2026-06-12 09:00"]),
+            "COUNT(*)": [100, 90],
+        }
+    )
+    query_dict = _offset_query_dict(
+        database, columns=[_BASE_AXIS, "grp", "other_ts"], main_df=main_df
+    )
+
+    in_filters = {
+        flt["col"]: flt["val"]
+        for flt in query_dict.get("filter", [])
+        if flt.get("op") == FilterOperator.IN
+    }
+    assert in_filters == {"grp": ["a", "b"]}
+    assert query_dict["row_limit"] == 2
+
+
+def test_time_comparison_keeps_offset_only_grouping_column(
+    database: Database,
+) -> None:
+    """
+    A column the offset query groups by but the main frame does not carry
+    must stay in the offset grouping.
+
+    The main frame groups by ``a`` only, while the query (and therefore the
+    offset clone) groups by ``a`` and ``b``. There are no main-page values
+    for ``b`` to bound it with, but dropping ``b`` from the offset grouping
+    -- or keeping the main page's row cap, which is sized in ``a`` groups --
+    loses ``b`` groups in the offset period and the rows no longer line up
+    with the main frame. Bounding ``a`` to the main page is enough to drop
+    the cap, the way the time axis needs no IN filter either.
+    """
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.helpers import QueryResult
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="events",
+        columns=[
+            TableColumn(column_name="event_ts", is_dttm=True, type="TIMESTAMP"),
+            TableColumn(column_name="a", type="TEXT"),
+            TableColumn(column_name="b", type="TEXT"),
+        ],
+    )
+    metric: AdhocMetric = {
+        "expressionType": "SQL",
+        "sqlExpression": "COUNT(*)",
+        "label": "COUNT(*)",
+    }
+    query_object = QueryObject(
+        datasource=table,
+        columns=[_BASE_AXIS, "a", "b"],
+        metrics=[metric],
+        orderby=[(metric, False)],
+        row_limit=2,
+        time_offsets=["1 week ago"],
+        filters=[
+            {
+                "col": "event_ts",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-06-12 : 2026-06-13",
+            }
+        ],
+    )
+    main_df = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-12", "2026-06-12"]),
+            "a": ["p", "q"],
+            "COUNT(*)": [100, 90],
+        }
+    )
+    previous = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-05"] * 4),
+            "a": ["p", "p", "q", "r"],
+            "b": ["u", "v", "u", "u"],
+            "COUNT(*)": [40, 30, 90, 80],
+        }
+    )
+    seen: list[dict[str, Any]] = []
+
+    def fake_query(query_dict: dict[str, Any]) -> QueryResult:
+        seen.append(query_dict)
+        frame = previous
+        for flt in query_dict.get("filter", []):
+            if flt.get("op") == FilterOperator.IN:
+                frame = frame[frame[flt["col"]].isin(flt["val"])]
+        if query_dict.get("orderby"):
+            frame = frame.sort_values("COUNT(*)", ascending=False)
+        if query_dict.get("row_limit"):
+            frame = frame.iloc[: query_dict["row_limit"]]
+        return QueryResult(
+            df=frame.reset_index(drop=True),
+            query="SELECT 1",
+            duration=timedelta(0),
+            sql_shifted_temporal_labels=set(),
+        )
+
+    with patch.object(table, "query", side_effect=fake_query):
+        result = table.processing_time_offsets(main_df.copy(), query_object)
+
+    # The offset grouping still contains the offset-only column, bounded
+    # only by the main page's ``a`` values and no row cap.
+    assert "b" in seen[0]["columns"]
+    assert seen[0]["row_limit"] is None
+    assert not seen[0].get("orderby")
+    in_filters = {
+        flt["col"]: flt["val"]
+        for flt in seen[0].get("filter", [])
+        if flt.get("op") == FilterOperator.IN
+    }
+    assert in_filters == {"a": ["p", "q"]}
+
+    df = result["df"].sort_values(["a", "b"]).reset_index(drop=True)
+    rows = zip(df["a"], df["b"], df[RELATIVE_COMPARISON_COLUMN], strict=False)
+    assert list(rows) == [
+        ("p", "u", 40),
+        ("p", "v", 30),
+        ("q", "u", 90),
+    ]
+
+
+def test_time_comparison_offset_query_keeps_having_on_grouped_column(
+    database: Database,
+) -> None:
+    """
+    The offset query groups by ``b``, which the main frame does not carry,
+    and the chart's ``extras["having"]`` filters on that same column. The
+    HAVING clause must travel with the grouping into the offset query, or
+    the offset series includes ``b`` groups the main query filtered out.
+    """
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.helpers import QueryResult
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="events",
+        columns=[
+            TableColumn(column_name="event_ts", is_dttm=True, type="TIMESTAMP"),
+            TableColumn(column_name="a", type="TEXT"),
+            TableColumn(column_name="b", type="TEXT"),
+        ],
+    )
+    metric: AdhocMetric = {
+        "expressionType": "SQL",
+        "sqlExpression": "COUNT(*)",
+        "label": "COUNT(*)",
+    }
+    query_object = QueryObject(
+        datasource=table,
+        columns=[_BASE_AXIS, "a", "b"],
+        metrics=[metric],
+        orderby=[(metric, False)],
+        row_limit=2,
+        time_offsets=["1 week ago"],
+        extras={"having": "b <> 'v'"},
+        filters=[
+            {
+                "col": "event_ts",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-06-12 : 2026-06-13",
+            }
+        ],
+    )
+    main_df = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-12", "2026-06-12"]),
+            "a": ["p", "q"],
+            "COUNT(*)": [100, 90],
+        }
+    )
+    seen: list[dict[str, Any]] = []
+
+    def fake_query(query_dict: dict[str, Any]) -> QueryResult:
+        seen.append(query_dict)
+        return QueryResult(
+            df=main_df.copy(),
+            query="SELECT 1",
+            duration=timedelta(0),
+            sql_shifted_temporal_labels=set(),
+        )
+
+    with patch.object(table, "query", side_effect=fake_query):
+        table.processing_time_offsets(main_df.copy(), query_object)
+
+    assert "b" in seen[0]["columns"]
+    assert seen[0]["extras"].get("having") == "b <> 'v'"
+
+    # And the clause must survive SQL generation for that offset query, not
+    # just sit in the dict: compile the query the offset path built.
+    sqla_query = table.get_sqla_query(
+        columns=seen[0]["columns"],
+        metrics=seen[0]["metrics"],
+        extras=seen[0]["extras"],
+        filter=seen[0]["filter"],
+        granularity="event_ts",
+        orderby=[],
+        row_limit=None,
+    )
+    sql = _compile(database, sqla_query)
+    assert "HAVING" in sql, sql
+    assert "b <> 'v'" in sql, sql
+
+
 def test_get_from_clause_aliases_unnamed_projections_for_trino(
     mocker: MockerFixture,
     database: Database,

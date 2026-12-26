@@ -3642,11 +3642,152 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         index = (get_base_axis_labels(query_object.columns) or [DTTM_ALIAS])[0]
         sql_buckets = df.attrs.get("_sql_time_columns", {}).get(index)
 
+        # The main query's row limit/offset select a page of groups under the
+        # main period's ordering. Re-applying that limit to an offset query
+        # ranks groups by the offset period instead, so a group on the main
+        # page can fall outside the offset page and join to a null comparison
+        # value even though the offset period has data for it. The offset
+        # query therefore runs without a limit or ordering, restricted to the
+        # groups already on the main page so it stays bounded -- but only
+        # when every non-time dimension on the main frame actually got its
+        # IN filter. When such a dimension cannot be filtered (an adhoc
+        # column, the series column under "group others", an inexact float
+        # group, or no dimension besides the time axis), dropping the limit
+        # would pull every group in the offset period, so those queries keep
+        # the previous ``row_limit + row_offset`` cap (and its ordering) as
+        # the bound. A dimension the offset query groups by but the main
+        # frame does not carry is different: it stays in the offset grouping
+        # (dropping it would group the offset period coarser than the query
+        # asks and the rows would not line up), it has no main-page values
+        # to filter on, and the cap is sized in main-frame groups, so it
+        # must not force the cap back on either -- the IN filters on the
+        # main-frame dimensions bound the query, the way the time axis
+        # needs no IN filter.
+        # A full-range comparison also keeps groups that only exist in the
+        # offset period, so it cannot be restricted that way either and
+        # likewise keeps the cap below.
+        group_filters: list[QueryObjectFilterClause] = []
+        offset_bounded_by_groups = False
+        if (
+            (query_object.row_limit or query_object.row_offset)
+            and not getattr(query_object, "time_compare_full_range", False)
+            and not df.empty
+        ):
+            series_columns = {
+                col
+                for col in (query_object.series_columns or [])
+                if isinstance(col, str)
+            }
+            # A metric that aggregates across groups (a ratio-to-total
+            # window or subquery, say) would get a different denominator if
+            # the offset query were restricted to the main page's groups in
+            # its WHERE clause, while the main page's denominator covers
+            # every group before its row limit applies. Such metrics keep
+            # the capped, unrestricted offset query instead of silently
+            # changing value; detection is conservative, so a false
+            # positive only falls back to the previous behaviour.
+            saved_metric_expressions = {
+                metric.metric_name: metric.expression
+                for metric in getattr(self, "metrics", []) or []
+            }
+            metric_expressions = [
+                metric.get("sqlExpression") or ""
+                if isinstance(metric, dict)
+                else saved_metric_expressions.get(metric) or ""
+                if isinstance(metric, str)
+                else ""
+                for metric in query_object.metrics or []
+            ]
+            aggregates_across_groups = any(
+                re.search(r"\bover\s*\(|\bselect\b", expression, re.IGNORECASE)
+                for expression in metric_expressions
+            )
+            dimensions = [
+                col
+                for col in query_object.columns or []
+                if not (
+                    col == index
+                    or col == query_object.granularity
+                    or (isinstance(col, dict) and col.get("columnType") == "BASE_AXIS")
+                )
+            ]
+            unfiltered_dimension = not dimensions
+            oversized_in_list = False
+            for col in dimensions:
+                if not isinstance(col, str):
+                    unfiltered_dimension = True
+                    continue
+                if col not in df.columns:
+                    # Grouped by the offset query but absent from the main
+                    # frame, so there are no main-page values to bound it
+                    # with. It stays in the clone's columns below; it does
+                    # not make the query unbounded as long as every
+                    # main-frame dimension got its filter (and at least one
+                    # filter exists, checked below).
+                    continue
+                # With "group others" the main frame holds a synthetic
+                # "Others" series that no stored value matches.
+                if (
+                    query_object.group_others_when_limit_reached
+                    and col in series_columns
+                ):
+                    unfiltered_dimension = True
+                    continue
+                # A time column grouped with no time grain is in the main
+                # frame as datetimes; its main-period values never match
+                # the offset period, so an IN filter on it would empty
+                # the comparison. Leave it unfiltered and keep the cap.
+                if pd.api.types.is_datetime64_any_dtype(df[col]):
+                    unfiltered_dimension = True
+                    continue
+                try:
+                    values = list(dict.fromkeys(df[col].tolist()))
+                except TypeError:
+                    unfiltered_dimension = True
+                    continue
+                # A nullable integer column arrives as float64, which cannot
+                # represent every integer at or above 2**53: the frame holds
+                # a rounded value that no stored integer equals, so an IN
+                # filter on it would exclude the very group it means to keep
+                # and its comparison value would join to null. Leave such a
+                # column unfiltered -- the offset rows still join on the same
+                # float keys -- and keep the row cap as the bound.
+                if any(
+                    isinstance(value, float)
+                    and (
+                        not math.isfinite(value)
+                        or (value.is_integer() and abs(value) >= 2**53)
+                    )
+                    for value in values
+                ):
+                    unfiltered_dimension = True
+                    continue
+                oversized_in_list = oversized_in_list or len(values) > 1000
+                group_filters.append(
+                    {
+                        "col": col,
+                        "op": FilterOperator.IN,
+                        "val": [None if pd.isna(value) else value for value in values],
+                    }
+                )
+            # Oracle rejects IN lists longer than 1,000 items, so a main
+            # page wider than that cannot be expressed as IN filters at all;
+            # drop them and keep the capped offset query rather than fail.
+            if aggregates_across_groups or oversized_in_list:
+                group_filters = []
+                unfiltered_dimension = True
+            offset_bounded_by_groups = bool(group_filters) and not unfiltered_dimension
+
         for offset in query_object.time_offsets:
             # Clone per offset so filter and time-bound mutations never leak
             # across offsets.
             query_object_clone = copy.copy(query_object)
             query_object_clone.filter = copy.deepcopy(query_object.filter)
+            # The offset query keeps the main query's grouping, so the
+            # clauses filtering those groups (extras where/having) travel
+            # with the clone too, deep-copied so offset processing cannot
+            # mutate the original query's extras.
+            query_object_clone.extras = copy.deepcopy(query_object.extras)
             temporal_col: str | None = None
             try:
                 original_offset = offset
@@ -3822,6 +3963,36 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 )
             ]
 
+            # Bound the offset query to the main page's groups (see
+            # ``group_filters`` above) instead of limiting its rows. The clone
+            # is reused across offsets, so drop any copy added for a previous
+            # offset before adding it again. These filters are part of the
+            # query, so they must be in place before the cache key is built.
+            query_object_clone.filter = [
+                flt for flt in query_object_clone.filter if flt not in group_filters
+            ]
+            query_object_clone.filter = copy.deepcopy(query_object_clone.filter)
+            query_object_clone.filter.extend(copy.deepcopy(group_filters))
+            if (
+                query_object.row_limit or query_object.row_offset
+            ) and not offset_bounded_by_groups:
+                # Not every dimension could be bounded to the main page (see
+                # ``group_filters`` above), so keep the previous bound: the
+                # main window's size as a cap under the chart's ordering.
+                # This can still drop a main-page group that ranks lower in
+                # the offset period, exactly as before, but it never pulls
+                # every group in the period.
+                query_object_clone.row_limit = (
+                    query_object.row_limit + (query_object.row_offset or 0)
+                    if query_object.row_limit
+                    else app.config["ROW_LIMIT"]
+                )
+                query_object_clone.row_offset = 0
+            else:
+                query_object_clone.row_limit = None
+                query_object_clone.row_offset = 0
+                query_object_clone.orderby = []
+
             # Continue with the rest of the method (caching, execution, etc.)
             cached_time_offset_key = (
                 offset if offset == original_offset else f"{offset}_{original_offset}"
@@ -3856,19 +4027,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 metric: TIME_COMPARISON.join([metric, original_offset])
                 for metric in metric_names
             }
-
-            # The subquery drops row_offset (the offset period's own row ordering
-            # differs from the main query's, so applying the same offset would skew
-            # the join). It must still fetch enough rows to cover the main query's
-            # window, hence row_limit + row_offset when a chart limit is set.
-            if query_object.row_limit or query_object.row_offset:
-                if query_object.row_limit:
-                    query_object_clone_dct["row_limit"] = (
-                        query_object.row_limit + query_object.row_offset
-                    )
-                else:
-                    query_object_clone_dct["row_limit"] = app.config["ROW_LIMIT"]
-                query_object_clone_dct["row_offset"] = 0
 
             # Call the unified query method on the datasource
             result = self.query(query_object_clone_dct)
