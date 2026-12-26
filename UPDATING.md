@@ -4460,11 +4460,11 @@ See `superset/mcp_service/PRODUCTION.md` for deployment guides.
 
   # After (Superset 6.x) - Option 1: Use theme system (recommended)
   THEME_DEFAULT = {
-    "token": {
-      "brandAppName": "My Custom App",  # Window titles
-      "brandLogoAlt": "My Custom App",  # Logo alt text
-      "brandLogoUrl": "/static/assets/images/custom_logo.png"
-    }
+      "token": {
+          "brandAppName": "My Custom App",  # Window titles
+          "brandLogoAlt": "My Custom App",  # Logo alt text
+          "brandLogoUrl": "/static/assets/images/custom_logo.png",
+      }
   }
 
   # After (Superset 6.x) - Option 2: Temporary fallback
@@ -4478,18 +4478,18 @@ See `superset/mcp_service/PRODUCTION.md` for deployment guides.
   - **Before:**
   ```python
   CUSTOM_FONT_URLS = [
-    "https://fonts.example.com/myfont.css",
+      "https://fonts.example.com/myfont.css",
   ]
   ```
   - **After:**
   ```python
   THEME_DEFAULT = {
-    "token": {
-      "fontUrls": [
-        "https://fonts.example.com/myfont.css",
-        ],
-        # ... other tokens
-    }
+      "token": {
+          "fontUrls": [
+              "https://fonts.example.com/myfont.css",
+          ],
+          # ... other tokens
+      }
   }
   ```
 

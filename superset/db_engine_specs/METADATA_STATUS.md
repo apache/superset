@@ -131,9 +131,8 @@ These specs have all required and recommended fields:
 Add a `metadata` attribute to your engine spec class:
 
 ```python
-from superset.db_engine_specs.base import (
-    BaseEngineSpec, DatabaseCategory
-)
+from superset.db_engine_specs.base import BaseEngineSpec, DatabaseCategory
+
 
 class MyEngineSpec(BaseEngineSpec):
     engine_name = "My Database"

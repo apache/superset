@@ -779,12 +779,12 @@ class SavedQuery(
     @property
     def pop_tab_link(self) -> Markup:
         return Markup(
-            f"""
-            <a href="/sqllab?savedQueryId={self.id}">
+            """
+            <a href="/sqllab?savedQueryId={}">
                 <i class="fa fa-link"></i>
             </a>
         """
-        )
+        ).format(self.id)
 
     @property
     def user_email(self) -> str:
