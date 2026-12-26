@@ -393,6 +393,15 @@ assists people when migrating to a new version.
   custom role onto Public (keeping dataset grants already on Public) instead
   of resetting it; permissions added to the built-in Public defaults in later
   releases need to be added to the custom role by hand.
+- [47224](https://github.com/apache/superset/pull/47224): The Share submenu in
+  Explore's "..." menu (copy permalink, share by email, embed code) is offered
+  only to users with the `can share chart on Superset` permission, as the
+  dashboard chart menu already does. Admin, Alpha and Gamma hold the permission
+  by default, as does a Public role copied from Gamma through
+  `PUBLIC_ROLE_LIKE = "Gamma"`, so they see no change. Custom roles, and a
+  Public role assembled by hand with `PUBLIC_ROLE_LIKE` unset, that lack the
+  permission no longer see Share in Explore. To keep it for such a role, grant
+  it `can share chart on Superset`.
 - Changing a chart's datasource with `PUT /api/v1/chart/<id>` without supplying
   `query_context` clears its saved query context. Send a context for the new
   datasource in the same request, or re-save the chart in Explore before using
