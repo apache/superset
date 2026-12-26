@@ -23,6 +23,7 @@ from marshmallow import ValidationError
 
 from superset.utils.schema import (
     is_query_context_metadata_complete,
+    validate_not_whitespace_only,
     validate_query_context_metadata,
 )
 
@@ -136,3 +137,19 @@ def test_is_query_context_metadata_complete_rejects_incomplete_values(
     value: object,
 ) -> None:
     assert not is_query_context_metadata_complete(value)
+
+
+@pytest.mark.parametrize("value", ["   ", "\t\n", "\u00a0", "\ufeff", " \ufeff\t"])
+def test_validate_not_whitespace_only_rejects_blank_names(
+    value: str, app_context: None
+) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        validate_not_whitespace_only(value)
+    assert exc_info.value.messages == ["Name cannot consist of whitespace only."]
+
+
+@pytest.mark.parametrize("value", [None, "", "Sales", "  Sales chart  ", "\ufeffSales"])
+def test_validate_not_whitespace_only_accepts_empty_and_real_names(
+    value: str | None,
+) -> None:
+    validate_not_whitespace_only(value)

@@ -310,21 +310,26 @@ def test_chart_post_schema_query_context_requires_datasource_and_queries(
     )
 
 
-def test_chart_schemas_reject_blank_names(app_context: None) -> None:
-    """POST and PUT reject whitespace-only and BOM-only names."""
-    for schema_class in (ChartPostSchema, ChartPutSchema):
-        for name in (" \ufeff\t", "   ", "\t\n", "\u00a0"):
-            data: dict[str, object] = {"slice_name": name}
-            if schema_class is ChartPostSchema:
-                data.update({"datasource_id": 1, "datasource_type": "table"})
+@pytest.mark.parametrize("name", [" \ufeff\t", "   ", "\t\n", "\u00a0"])
+def test_chart_post_schema_rejects_blank_names(name: str, app_context: None) -> None:
+    """POST rejects whitespace-only and BOM-only names."""
+    with pytest.raises(ValidationError) as exc_info:
+        ChartPostSchema().load(
+            {"slice_name": name, "datasource_id": 1, "datasource_type": "table"}
+        )
 
-            with pytest.raises(ValidationError) as exc_info:
-                schema_class().load(data)
+    assert exc_info.value.messages == {
+        "slice_name": ["Name cannot consist of whitespace only."]
+    }
 
-            assert (
-                "Name cannot consist of whitespace only."
-                in exc_info.value.messages["slice_name"]
-            )
+
+@pytest.mark.parametrize("name", [" \ufeff\t", "   ", "\t\n", "\u00a0"])
+def test_chart_put_schema_leaves_blank_names_to_the_command(
+    name: str, app_context: None
+) -> None:
+    """PUT loads a blank name: UpdateChartCommand checks it only when it
+    differs from the stored name, which the schema can't see."""
+    assert ChartPutSchema().load({"slice_name": name})["slice_name"] == name
 
 
 def test_chart_schema_preserves_whitespace_in_valid_name(app_context: None) -> None:
