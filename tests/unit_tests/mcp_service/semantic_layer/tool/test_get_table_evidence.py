@@ -28,11 +28,13 @@ from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, Mock, patch, PropertyMock
 
+import pyarrow as pa
 import pytest
 from fastmcp import Client
 from flask import current_app
+from superset_core.semantic_layers.types import Dimension, Metric
 
 from superset.mcp_service.app import mcp
 from superset.utils import json
@@ -296,3 +298,130 @@ async def test_response_carries_metric_definitions_and_effective_filters() -> No
     ]
     assert data["from_dttm"] == "2024-01-01T00:00:00"
     assert data["to_dttm"] == "2024-02-01T00:00:00"
+
+
+VIEW_METRIC_DEFINITION = "measure(orders.amount, agg: sum)"
+
+
+class _ProviderView:
+    """A provider view whose metric definition is not SQL."""
+
+    features: frozenset[Any] = frozenset()
+    selection_identity_version: str | None = None
+    preferred_temporal_dimension: str | None = None
+
+    def __init__(self) -> None:
+        """Expose a dimension and a provider-native metric expression."""
+        self.dimension = Dimension(
+            id="customers.region", name="region", type=pa.utf8(), definition="region"
+        )
+        self.metric = Metric(
+            id="orders.revenue",
+            name="revenue",
+            type=pa.float64(),
+            definition=VIEW_METRIC_DEFINITION,
+        )
+
+    def validate_selection_version(self, version: object) -> None:
+        """Accept the unversioned fixture selection."""
+        return None
+
+    def uid(self) -> str:
+        """Return the stable fixture identity."""
+        return "provider_view"
+
+    def get_dimensions(self) -> set[Dimension]:
+        """Return the selectable dimensions."""
+        return {self.dimension}
+
+    def get_metrics(self) -> set[Metric]:
+        """Return the selectable metrics."""
+        return {self.metric}
+
+    def get_compatible_dimensions(
+        self, metrics: set[Metric], dimensions: set[Any]
+    ) -> set[Dimension]:
+        """Allow the fixture dimension with its metric."""
+        return {self.dimension}
+
+    def get_compatibility_evidence(self) -> None:
+        """Leave compatibility evidence unspecified."""
+        return None
+
+
+@contextmanager
+def _view_engine() -> Iterator[list[int | None]]:
+    """Run get_table on an external view; the mapper turns the limit into a query."""
+    from superset.semantic_layers import mapper
+    from superset.semantic_layers.models import SemanticView
+
+    view = SemanticView(id=5, name="orders_view", configuration="{}")
+    provider_limits: list[int | None] = []
+
+    def execute(
+        datasource_id: int, datasource_type: str, query: dict[str, Any], **_: Any
+    ) -> dict[str, Any]:
+        """Map the tool query and return rows up to the provider limit."""
+        assert (datasource_id, datasource_type) == (5, "semantic_view")
+        query_object = mapper.ValidatedQueryObject(
+            datasource=view,
+            metrics=query["metrics"],
+            columns=query["columns"],
+            row_limit=query["row_limit"],
+        )
+        (semantic_query,) = mapper.map_query_object(query_object)
+        provider_limits.append(semantic_query.limit)
+        rows = [
+            {"region": f"r{n}", "revenue": n}
+            for n in range(min(semantic_query.limit or TABLE_ROWS, TABLE_ROWS))
+        ]
+        return chart_data_command_result(rows, columns=["region", "revenue"])
+
+    with (
+        patch.object(get_table_module, "is_semantic_layers_enabled", return_value=True),
+        patch.object(
+            SemanticView,
+            "implementation",
+            new_callable=PropertyMock,
+            return_value=_ProviderView(),
+        ),
+        patch.object(SemanticView, "raise_for_access", return_value=None),
+        patch(
+            "superset.daos.semantic_layer.SemanticViewDAO.find_by_id", return_value=view
+        ),
+        patch.object(get_table_module, "execute_tabular_query", side_effect=execute),
+    ):
+        yield provider_limits
+
+
+@pytest.mark.asyncio
+async def test_external_view_probes_through_the_mapper() -> None:
+    """A view query asks the provider for one probe row and reports its metric."""
+    with _view_engine() as provider_limits:
+        async with Client(mcp) as client:
+            result = await client.call_tool(
+                "get_table",
+                {
+                    "request": {
+                        "view_id": 5,
+                        "metrics": ["revenue"],
+                        "dimensions": ["region"],
+                        "row_limit": 4,
+                    }
+                },
+            )
+        data = json.loads(result.content[0].text)
+
+    assert provider_limits == [5]
+    assert data["source"] == "external"
+    assert data["row_count"] == 4
+    assert data["truncated"] is True
+    assert data["total_rows"] is None
+    assert data["metric_definitions"] == [
+        {
+            "name": "revenue",
+            "expression": VIEW_METRIC_DEFINITION,
+            "verbose_name": None,
+            "d3format": None,
+        }
+    ]
