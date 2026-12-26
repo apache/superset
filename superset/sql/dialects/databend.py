@@ -105,6 +105,12 @@ LEFT_UNPARSED = {
     # one with '' on generation, so the call gains an argument the caller never
     # wrote. Left unparsed, the arguments reach the server exactly as written.
     "REGEXP_REPLACE",
+    # Postgres' own spellings, which newer sqlglot parses into ArraySize and
+    # DateFromParts. Databend has neither name, and reading them would turn a
+    # call the server rejects into a different one, so they pass through as
+    # written.
+    "CARDINALITY",
+    "MAKE_DATE",
 }
 
 
@@ -299,6 +305,16 @@ class Databend(Postgres):
             "DIV": TokenType.DIV,
         }
 
+        # Postgres tokenizes a lone ``@`` as its absolute-value operator. In
+        # Databend ``@`` addresses a stage (``FROM @mystage``) or a variable, so
+        # ``@var`` became ``ABS(var)`` and a stage stopped parsing at all. The
+        # multi-character JSON operators (``@>``, ``<@``, ...) are keywords and
+        # are unaffected.
+        SINGLE_TOKENS = {
+            **Postgres.Tokenizer.SINGLE_TOKENS,
+            "@": TokenType.PARAMETER,
+        }
+
     class Parser(Postgres.Parser):
         # Databend's colon reads a field out of a VARIANT, as Snowflake's does.
         # Postgres reads it as the start of a named bind parameter, so ``j:a``
@@ -320,7 +336,7 @@ class Databend(Postgres):
         }
 
         def _parse_bracket_key_value(
-            self, is_map: bool = False
+            self, is_map: bool = False, is_subscript: bool = False
         ) -> exp.Expression | None:
             """
             Read an object literal's key with ``:`` meaning key-value.
@@ -336,7 +352,9 @@ class Databend(Postgres):
             were run against the server.
             """
             if not is_map:
-                return super()._parse_bracket_key_value(is_map=is_map)
+                return super()._parse_bracket_key_value(
+                    is_map=is_map, is_subscript=is_subscript
+                )
 
             self.COLON_IS_VARIANT_EXTRACT = False
             try:
@@ -504,6 +522,13 @@ class Databend(Postgres):
             # aggregate: over no matching rows COUNT_IF answers 0 and the SUM
             # answers NULL, so a chart that read zero starts reading blank.
             exp.CountIf: rename_func("COUNT_IF"),
+            # Postgres renders this as MAKE_DATE, which Databend does not have.
+            exp.DateFromParts: lambda self, e: self.func(
+                "DATE_FROM_PARTS",
+                e.args.get("year"),
+                e.args.get("month"),
+                e.args.get("day"),
+            ),
             exp.DayOfMonth: rename_func("DAYOFMONTH"),
             exp.DayOfWeek: rename_func("DAYOFWEEK"),
             exp.DayOfYear: rename_func("DAYOFYEAR"),
@@ -515,11 +540,16 @@ class Databend(Postgres):
             ),
             exp.JSONExtract: _json_extract,
             exp.JSONExtractScalar: _json_extract,
+            # Postgres clamps a negative length into a CASE expression when the
+            # parse carries a third argument, dropping that argument on the
+            # way. The call is written back as it was given.
+            exp.Left: lambda self, e: self.function_fallback_sql(e),
             exp.ParameterizedAgg: lambda self, e: (
                 f"{e.this}({self.expressions(e, key='params', flat=True)})"
                 f"({self.expressions(e, flat=True)})"
             ),
             exp.Rand: rename_func("RAND"),
+            exp.Right: lambda self, e: self.function_fallback_sql(e),
             exp.RegexpLike: rename_func("REGEXP_LIKE"),
             # Postgres spells these as the ~ and ~* operators, neither of
             # which Databend has; its REGEXP_LIKE takes the flags instead.
@@ -544,6 +574,16 @@ class Databend(Postgres):
             ),
             exp.WeekOfYear: rename_func("WEEKOFYEAR"),
         }
+
+        def arraysize_sql(self, expression: exp.ArraySize) -> str:
+            """
+            Keep ``ARRAY_LENGTH(a)``.
+
+            Postgres renders a one-argument array size as ``CARDINALITY(a)``,
+            which Databend does not have. The base generator, with
+            ``ARRAY_SIZE_DIM_REQUIRED`` off, writes the call Databend accepts.
+            """
+            return generator.Generator.arraysize_sql(self, expression)
 
         def parameter_sql(self, expression: exp.Parameter) -> str:
             """
