@@ -3845,3 +3845,45 @@ async def test_middleware_worker_error_text_without_flask_context(
         sanitization_warning.assert_called()
     else:
         sanitization_warning.assert_not_called()
+
+
+@pytest.mark.parametrize("max_bytes", range(910, 4000, 23))
+def test_info_truncation_metadata_fits_the_limit(max_bytes: int) -> None:
+    """``_truncation_notes`` and ``_truncated_lists`` count against the limit.
+
+    They are added after the payload is cut, so a cut that only just fits must
+    be cut again rather than shipped over the limit with its metadata.
+    """
+    middleware = ResponseSizeGuardMiddleware(max_bytes=max_bytes, max_list_items=40)
+    payload = {
+        "id": 7,
+        "table_name": "wide_table",
+        "columns": [
+            {"column_name": f"column_{index}", "type": "VARCHAR"}
+            for index in range(120)
+        ],
+        "metrics": [
+            {"metric_name": f"metric_{index}", "expression": "COUNT(*)"}
+            for index in range(60)
+        ],
+        "columns_truncated": False,
+        "metrics_truncated": False,
+    }
+    original = utils_json.loads(utils_json.dumps(payload))
+    with (
+        patch("superset.mcp_service.middleware.get_user_id", return_value=1),
+        patch("superset.mcp_service.middleware.event_logger"),
+    ):
+        result = middleware._try_truncate_info_response(
+            "get_dataset_info",
+            payload,
+            get_response_size_bytes(payload),
+            params={"request": {"identifier": 7}},
+        )
+
+    assert payload == original
+    assert result is not None
+    assert get_response_size_bytes(result) <= max_bytes
+    assert result["_response_truncated"] is True
+    for field, report in result["_truncated_lists"].items():
+        assert report["returned"] == len(result[field])

@@ -94,7 +94,11 @@ from superset.mcp_service.chart.schemas import (
     URLPreview,
     VegaLitePreview,
 )
-from superset.mcp_service.common.evidence_schemas import FilterStatus
+from superset.mcp_service.common.evidence_schemas import (
+    FILTER_APPLIED,
+    FILTER_UNRESOLVED,
+    FilterStatus,
+)
 from superset.mcp_service.common.result_evidence import (
     chart_filter_statuses,
     strict_filter_error,
@@ -331,6 +335,11 @@ class PreviewFormatStrategy:
         )
 
 
+URL_PREVIEW_FILTER_REASON = (
+    "a url preview runs no query and its link does not carry extra_form_data"
+)
+
+
 def _preview_form_data_key(chart: Any, request: GetChartPreviewRequest) -> str | None:
     """Retain cached state, including the legacy key-as-identifier input."""
     if request.form_data_key:
@@ -355,6 +364,23 @@ class URLPreviewStrategy(PreviewFormatStrategy):
     """Generate URL-based preview with explore link."""
 
     def generate(self) -> URLPreview | ChartError:
+        # No query runs and the link does not carry extra_form_data, so no
+        # requested filter is confirmed.
+        self.filter_status = [
+            status
+            if status.status == FILTER_APPLIED
+            else status.model_copy(
+                update={
+                    "status": FILTER_UNRESOLVED,
+                    "reason": URL_PREVIEW_FILTER_REASON,
+                }
+            )
+            for status in chart_filter_statuses(self.request.extra_form_data, [])
+        ]
+        if self.request.strict_filters and (
+            refusal := strict_filter_error(self.filter_status)
+        ):
+            return ChartError(error=refusal, error_type="FilterNotApplied")
         chart = self.chart
         explore_url = _preview_explore_url(chart, self.request)
         if not explore_url:

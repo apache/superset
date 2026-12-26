@@ -304,6 +304,46 @@ async def test_strict_filters_reaches_each_chart_query(mock_dao, mock_exec, mcp_
     assert data["charts"][0]["sample_data"] == []
 
 
+@patch(EXEC, new_callable=AsyncMock)
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_strict_filters_refuses_only_the_unconfirmed_chart(
+    mock_dao, mock_exec, mcp_server
+):
+    """strict_filters is per chart: the dashboard call succeeds, the chart
+    with an unconfirmed filter carries FilterNotApplied, the others keep rows."""
+    mock_dao.return_value = _dashboard(
+        6, "D", [_slice(56, "Gender"), _slice(99, "Total")]
+    )
+
+    async def run(request: Any, ctx: Any, **kwargs: Any) -> Any:
+        if request.identifier == 56:
+            return ChartError(
+                error_type="FilterNotApplied", message="strict_filters is set"
+            )
+        return _chart_data(99, "Total")
+
+    mock_exec.side_effect = run
+    gender_filter = {"filters": [{"col": "gender", "op": "IN", "val": ["Female"]}]}
+
+    async with Client(mcp_server) as client:
+        data = await _call(
+            client,
+            {
+                "identifier": 6,
+                "strict_filters": True,
+                "applied_filters": {"56": gender_filter},
+            },
+        )
+
+    assert "error_type" not in data or data["error_type"] is None
+    by_id = {chart["chart_id"]: chart for chart in data["charts"]}
+    assert by_id[56]["error_type"] == "FilterNotApplied"
+    assert by_id[56]["sample_data"] == []
+    assert by_id[99]["error_type"] is None
+    assert by_id[99]["sample_data"]
+
+
 @patch(
     "superset.mcp_service.chart.tool.get_chart_data._get_chart_data",
     new_callable=AsyncMock,

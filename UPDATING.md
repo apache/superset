@@ -36,9 +36,12 @@ assists people when migrating to a new version.
   longer reuse a result the UI cached for the same chart, and the reverse.
 - MCP `get_table`, `get_chart_data`, `get_chart_preview` and
   `get_dashboard_data` report `filter_status` per requested filter from the
-  engine payload and accept `strict_filters`. `get_dashboard_data`
-  `charts[].filtered` now means the engine applied at least one of the chart's
-  filters instead of echoing the request. `apply_dashboard_filters` reports
+  engine payload and accept `strict_filters`; `get_dashboard_data` applies
+  `strict_filters` per chart, marking a chart with an unconfirmed filter
+  `error_type: "FilterNotApplied"` and still returning the others, and the
+  `url` preview format reports its filters `unresolved` because it runs no
+  query. `get_dashboard_data` `charts[].filtered` now means the engine applied
+  at least one of the chart's filters instead of echoing the request. `apply_dashboard_filters` reports
   each filter's per-chart scope (`in_scope`, `out_of_scope`, `excluded`).
 - MCP `get_dataset_info` reports `total_column_count`, `total_metric_count`,
   `columns_truncated` and `metrics_truncated`; `get_dashboard_info` reports

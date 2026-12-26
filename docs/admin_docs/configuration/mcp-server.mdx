@@ -2247,14 +2247,19 @@ unless every error is `NoData` (the chart's query ran and matched no rows).
   Use `get_chart_data` to check whether a chart result is complete.
 - `execute_sql` probes past an explicit `limit` and
   reports `truncated` for the last statement and at the top level.
-- `get_table`, `get_chart_data`, `get_dashboard_data` and the `ascii`, `table`
-  and `vega_lite` formats of `get_chart_preview` report `filter_status`.
+- `get_table`, `get_chart_data`, `get_dashboard_data` and `get_chart_preview`
+  report `filter_status`.
   It lists each requested filter (for charts, each
   `extra_form_data` filter; an extra `time_range` is reported as
   `__time_range`) as `applied`, `rejected` or `unresolved` from the engine
   payload, never from the request. A chart is only as filtered as its worst
-  query reports. `strict_filters: true` returns `FilterNotApplied` instead of
-  rows when any filter is not `applied`.
+  query reports. The `url` format of `get_chart_preview` runs no query, so its
+  filters are `unresolved`. With `strict_filters: true`, `get_table`,
+  `get_chart_data` and `get_chart_preview` return a `FilterNotApplied` error
+  instead of rows when any filter is not `applied`. `get_dashboard_data` applies
+  it per chart: a chart with an unconfirmed filter is listed with
+  `error_type: "FilterNotApplied"` and no rows, and the other charts are still
+  returned.
 - `apply_dashboard_filters` lists each filter's `chart_scope`: `in_scope`,
   `out_of_scope` or `excluded`, from the filter's saved scope. An in-scope
   chart still filters only if its dataset has the column; `get_dashboard_data`

@@ -1646,6 +1646,56 @@ class TestGetChartPreview:
 
         _assert_template_filter_status(result, strict)
 
+    @pytest.mark.parametrize("strict", [False, True])
+    def test_url_preview_reports_filters_unresolved(
+        self, monkeypatch: pytest.MonkeyPatch, strict: bool
+    ) -> None:
+        """A url preview runs no query, so its extra filters are unresolved
+        and strict_filters refuses it, as in the formats that query."""
+        get_chart_preview_module = importlib.import_module(
+            "superset.mcp_service.chart.tool.get_chart_preview"
+        )
+        monkeypatch.setattr(
+            get_chart_preview_module,
+            "get_superset_base_url",
+            lambda: "https://bi.example.test",
+        )
+        chart = SimpleNamespace(id=42, datasource_id=1, datasource_type="table")
+        generator = get_chart_preview_module.PreviewFormatGenerator(
+            chart,
+            GetChartPreviewRequest(
+                identifier=42,
+                format="url",
+                extra_form_data={
+                    "filters": [{"col": "gender", "op": "==", "val": "girl"}],
+                    "time_range": "No filter",
+                },
+                strict_filters=strict,
+            ),
+        )
+
+        content = generator.generate()
+
+        assert [
+            (status.col, status.status, status.reason)
+            for status in generator.filter_status
+        ] == [
+            (
+                "gender",
+                "unresolved",
+                "a url preview runs no query and its link does not carry "
+                "extra_form_data",
+            ),
+            ("__time_range", "applied", None),
+        ]
+        if strict:
+            assert isinstance(content, ChartError)
+            assert content.error_type == "FilterNotApplied"
+            assert "gender" in content.error
+        else:
+            assert isinstance(content, URLPreview)
+            assert content.preview_url.endswith("/explore/?slice_id=42")
+
     @pytest.mark.asyncio
     async def test_preview_dimensions(self):
         """Test preview dimensions in response."""

@@ -1564,20 +1564,26 @@ async def test_layout_named_chart_component_pages_size_guard(
 async def test_layout_component_overflow_names_include_components(
     mcp_server: FastMCP, scope: dict[str, bool]
 ) -> None:
-    """An overflowing page is truncated and names how to read the cut lists."""
+    """An overflowing page is truncated and names how to read the cut lists.
+
+    The ``_truncated_lists`` report is added after the cut, so the test also
+    checks the reported page, metadata included, still fits the limit.
+    """
     from superset.mcp_service.middleware import ResponseSizeGuardMiddleware
 
+    max_bytes = 1500
     position = json.loads(_simple_layout())
-    position["ROW-1"]["children"].append("MARKDOWN-1")
-    position["MARKDOWN-1"] = {
-        "type": "MARKDOWN",
-        "children": [],
-        "meta": {"code": "x" * 200},
-    }
+    for index in range(20):
+        position["ROW-1"]["children"].append(f"MARKDOWN-{index}")
+        position[f"MARKDOWN-{index}"] = {
+            "type": "MARKDOWN",
+            "children": [],
+            "meta": {"code": "x" * 60},
+        }
     dashboard = _build_dashboard_mock(position_json=json.dumps(position))
     guarded = FastMCP("component-overflow-regression")
     guarded.mount(mcp_server)
-    guarded.add_middleware(ResponseSizeGuardMiddleware(max_bytes=600))
+    guarded.add_middleware(ResponseSizeGuardMiddleware(max_bytes=max_bytes))
     with patch(
         "superset.daos.dashboard.DashboardDAO.find_by_id", return_value=dashboard
     ):
@@ -1591,11 +1597,12 @@ async def test_layout_component_overflow_names_include_components(
                 {"request": {"identifier": 1, "include_components": True, **scope}},
             )
     data = json.loads(result.content[0].text)
+    assert len(result.content[0].text.encode("utf-8")) <= max_bytes
     assert result.structured_content == data
     assert data["_response_truncated"] is True
-    assert data["components_total"] == 2
+    assert data["components_total"] == 21
     components = data["_truncated_lists"]["components"]
-    assert components["total"] == 2
+    assert components["total"] == 21
     assert components["returned"] == len(data["components"])
     assert components["continuation"] == {
         "tool": "get_dashboard_layout",

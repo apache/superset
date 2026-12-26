@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import copy
 import logging
 import re
 import secrets
@@ -122,6 +123,10 @@ _MINIMAL_FIELD_CHARS = 200
 
 # Bound both list overhead and total string content in write confirmations.
 _MINIMAL_LIST_ITEMS = 20
+
+# Passes the info-tool truncation may make to fit its own metadata
+# (``_truncation_notes``, ``_truncated_lists``) inside the byte limit.
+_INFO_TRUNCATION_ATTEMPTS = 3
 
 # Identifying fields kept when a structured ``error`` has to be reduced to fit
 # (see ``_clip_error``). Everything else on ``MCPBaseError`` and its subclasses
@@ -1737,28 +1742,13 @@ class ResponseSizeGuardMiddleware(Middleware):
             )
             truncation_target = response
 
-        try:
-            truncated, was_truncated, notes = truncate_oversized_response(
-                truncation_target,
-                self.max_bytes,
-                max_list_items=self.max_list_items,
-                protected_keys=protected_keys,
-            )
-        except (MemoryError, RecursionError) as trunc_error:
-            logger.warning(
-                "Truncation failed for %s due to %s: %s",
-                tool_name,
-                type(trunc_error).__name__,
-                trunc_error,
-            )
+        cut = self._cut_info_payload(
+            tool_name, truncation_target, protected_keys, params
+        )
+        if cut is None:
             return None
-
-        if not was_truncated:
-            return None
-
+        truncated, notes = cut
         truncated_bytes = get_response_size_bytes(truncated)
-        if truncated_bytes > self.max_bytes:
-            return None
 
         logger.warning(
             "Response for %s truncated from %d to %d bytes (limit: %d). Fields: %s",
@@ -1791,19 +1781,73 @@ class ResponseSizeGuardMiddleware(Middleware):
                 "Failed to log truncation event: %s", type(log_error).__name__
             )
 
-        if isinstance(truncated, dict):
+        # Re-wrap into ToolResult if we unwrapped one
+        if extracted is not None and isinstance(truncated, dict):
+            return self._rewrap_as_tool_result(truncated, response)
+
+        return truncated
+
+    def _cut_info_payload(
+        self,
+        tool_name: str,
+        truncation_target: Any,
+        protected_keys: frozenset[str],
+        params: dict[str, Any] | None,
+    ) -> tuple[Any, list[str]] | None:
+        """Cut an info payload so it fits the limit with its truncation metadata.
+
+        The truncation markers and the ``_truncated_lists`` report are added
+        after the payload is cut, so they count against the same limit. When
+        they push a cut that only just fit over it, cut again with room left
+        for them. Each pass works on a copy: the string phases clip nested
+        values in place, and neither a later pass nor the caller's fallback
+        should see an earlier pass's clipping.
+
+        Returns the cut payload and its notes, or None when nothing was cut or
+        no cut fits.
+        """
+        budget = self.max_bytes
+        for _attempt in range(_INFO_TRUNCATION_ATTEMPTS):
+            try:
+                truncated, was_truncated, notes = truncate_oversized_response(
+                    copy.deepcopy(truncation_target)
+                    if isinstance(truncation_target, dict)
+                    else truncation_target,
+                    budget,
+                    max_list_items=self.max_list_items,
+                    protected_keys=protected_keys,
+                )
+            except (MemoryError, RecursionError) as trunc_error:
+                logger.warning(
+                    "Truncation failed for %s due to %s: %s",
+                    tool_name,
+                    type(trunc_error).__name__,
+                    trunc_error,
+                )
+                return None
+
+            if not was_truncated:
+                return None
+            if not isinstance(truncated, dict):
+                if get_response_size_bytes(truncated) > self.max_bytes:
+                    return None
+                return truncated, notes
+
+            body_bytes = get_response_size_bytes(truncated)
             truncated["_response_truncated"] = True
             truncated["_truncation_notes"] = notes
             if isinstance(truncation_target, dict):
                 self._report_truncated_lists(
                     tool_name, truncation_target, truncated, params
                 )
-
-        # Re-wrap into ToolResult if we unwrapped one
-        if extracted is not None and isinstance(truncated, dict):
-            return self._rewrap_as_tool_result(truncated, response)
-
-        return truncated
+            truncated_bytes = get_response_size_bytes(truncated)
+            if truncated_bytes <= self.max_bytes:
+                return truncated, notes
+            # Leave room for this pass's metadata in the next cut.
+            budget = min(budget - 1, self.max_bytes - (truncated_bytes - body_bytes))
+            if budget <= 0:
+                return None
+        return None
 
     @staticmethod
     def _report_truncated_lists(
