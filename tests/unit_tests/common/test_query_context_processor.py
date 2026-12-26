@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import copy
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
@@ -31,6 +32,7 @@ from superset.common.chart_data import ChartDataResultFormat, ChartDataResultTyp
 from superset.common.chart_data_timing import QueryDataResult, QueryTiming
 from superset.common.db_query_status import QueryStatus
 from superset.common.query_context_processor import (
+    _matches_dimensions,
     normalize_contribution_totals,
     QueryContextProcessor,
 )
@@ -3257,6 +3259,134 @@ def test_get_native_annotation_data_requires_annotation_read_access():
     find_by_ids_mock.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("dimensions", "filters", "expected"),
+    [
+        # Untagged annotations, and tags on other columns, pass every filter.
+        (None, [{"col": "country", "op": "IN", "val": ["USA"]}], True),
+        ({}, [{"col": "country", "op": "IN", "val": ["USA"]}], True),
+        ({"region": ["EMEA"]}, [{"col": "country", "op": "IN", "val": ["USA"]}], True),
+        ({"country": ["USA"]}, [], True),
+        # IN and == pass when one of the annotation's values is selected.
+        ({"country": ["USA"]}, [{"col": "country", "op": "IN", "val": ["USA"]}], True),
+        (
+            {"country": ["USA", "France"]},
+            [{"col": "country", "op": "in", "val": ["France", "Spain"]}],
+            True,
+        ),
+        ({"country": ["USA"]}, [{"col": "country", "op": "IN", "val": ["UK"]}], False),
+        ({"country": ["USA"]}, [{"col": "country", "op": "==", "val": "USA"}], True),
+        ({"country": ["USA"]}, [{"col": "country", "op": "==", "val": "UK"}], False),
+        # NOT IN and != pass when one of the annotation's values is left.
+        (
+            {"country": ["USA"]},
+            [{"col": "country", "op": "NOT IN", "val": ["USA"]}],
+            False,
+        ),
+        (
+            {"country": ["USA", "France"]},
+            [{"col": "country", "op": "NOT IN", "val": ["USA"]}],
+            True,
+        ),
+        ({"country": ["USA"]}, [{"col": "country", "op": "!=", "val": "USA"}], False),
+        ({"country": ["USA"]}, [{"col": "country", "op": "!=", "val": "UK"}], True),
+        # Values are compared as strings; column names are matched exactly.
+        ({"year": [2004]}, [{"col": "year", "op": "IN", "val": ["2004"]}], True),
+        # Numbers are compared by value, so a whole float matches an integer.
+        ({"year": [2004]}, [{"col": "year", "op": "IN", "val": [2004.0]}], True),
+        ({"year": [2004.0]}, [{"col": "year", "op": "==", "val": 2004}], True),
+        ({"rate": [1.5]}, [{"col": "rate", "op": "IN", "val": [1.5]}], True),
+        ({"rate": [1.5]}, [{"col": "rate", "op": "NOT IN", "val": [1.50]}], False),
+        ({"Country": ["USA"]}, [{"col": "country", "op": "IN", "val": ["UK"]}], True),
+        # Every filter has to pass.
+        (
+            {"country": ["USA"], "status": ["Shipped"]},
+            [
+                {"col": "country", "op": "IN", "val": ["USA"]},
+                {"col": "status", "op": "IN", "val": ["Disputed"]},
+            ],
+            False,
+        ),
+        # A stored value of the wrong shape is treated as untagged.
+        ("USA", [{"col": "country", "op": "IN", "val": ["UK"]}], True),
+        ({"country": "USA"}, [{"col": "country", "op": "IN", "val": ["UK"]}], True),
+    ],
+)
+def test_matches_dimensions(
+    dimensions: Any, filters: list[QueryObjectFilterClause], expected: bool
+) -> None:
+    """An annotation passes a filter when untagged on it or one value passes."""
+    assert _matches_dimensions(dimensions, filters) is expected
+
+
+def _native_layer_data(
+    layer: dict[str, Any], filters: list[QueryObjectFilterClause]
+) -> dict[str, Any]:
+    """Return the data of a Superset annotation layer holding three annotations."""
+    annotations: list[MagicMock] = [
+        MagicMock(short_descr="usa", dimensions={"country": ["USA"]}),
+        MagicMock(short_descr="france", dimensions={"country": ["France"]}),
+        MagicMock(short_descr="untagged", dimensions=None),
+    ]
+    query_obj: QueryObject = QueryObject(
+        columns=[],
+        metrics=[],
+        filters=filters,
+        annotation_layers=[
+            {
+                "annotationType": "EVENT",
+                "sourceType": "NATIVE",
+                "name": "Events",
+                "value": 1,
+                **layer,
+            }
+        ],
+    )
+    with (
+        patch(
+            "superset.common.query_context_processor.security_manager"
+        ) as security_manager_mock,
+        patch(
+            "superset.common.query_context_processor.AnnotationLayerDAO.find_by_ids",
+            return_value=[MagicMock(id=1, annotation=annotations)],
+        ),
+    ):
+        security_manager_mock.can_access = MagicMock(return_value=True)
+        return QueryContextProcessor.get_native_annotation_data(query_obj)["Events"]
+
+
+NATIVE_DASHBOARD_FILTERS: list[QueryObjectFilterClause] = [
+    {"col": "country", "op": "IN", "val": ["USA"], "isExtra": True},
+    {"col": "sales", "op": ">", "val": 100, "isExtra": True},
+    # The host chart's own filter is not a dashboard filter.
+    {"col": "country", "op": "IN", "val": ["France"]},
+]
+
+
+def test_get_native_annotation_data_filters_on_dimensions() -> None:
+    """An opted-in layer keeps the annotations the dashboard filters allow."""
+    result: dict[str, Any] = _native_layer_data(
+        {"overrides": {"filters": None}}, NATIVE_DASHBOARD_FILTERS
+    )
+    assert [record["short_descr"] for record in result["records"]] == [
+        "usa",
+        "untagged",
+    ]
+    # Filters with an operator annotations cannot be matched on are reported.
+    assert result["rejected_filter_columns"] == ["sales"]
+
+
+def test_get_native_annotation_data_ignores_filters_by_default() -> None:
+    """Without the opt-in every annotation of the layer is returned."""
+    result: dict[str, Any] = _native_layer_data({}, NATIVE_DASHBOARD_FILTERS)
+    assert [record["short_descr"] for record in result["records"]] == [
+        "usa",
+        "france",
+        "untagged",
+    ]
+    assert "rejected_filter_columns" not in result
+
+
 # =============================================================================
 # Forced-refresh idempotency nonce (GTF async double-execution guard)
 # =============================================================================
@@ -4114,6 +4244,149 @@ def test_get_viz_annotation_data_overrides_every_source_query(
         assert source.columns[0] == _axis_column("P1M")
 
 
+COUNTRY_FILTER: QueryObjectFilterClause = {
+    "col": "country",
+    "op": "IN",
+    "val": ["USA"],
+    "isExtra": True,
+}
+SOURCE_COLUMNS = ["order_date", "status", "country"]
+
+
+def _host_query_with_dashboard_filters() -> QueryObject:
+    """A host query as a dashboard sends it: saved, dashboard and SQL filters."""
+    return _host_query(
+        filters=[
+            {"col": "order_date", "op": "TEMPORAL_RANGE", "val": HOST_RANGE},
+            {"col": "status", "op": "==", "val": "Shipped"},
+            COUNTRY_FILTER,
+            {
+                "col": "order_date",
+                "op": "temporal_range",
+                "val": "Last year",
+                "isExtra": True,
+            },
+            {
+                "col": {"sqlExpression": "UPPER(country)", "label": "upper"},
+                "op": "==",
+                "val": "USA",
+                "isExtra": True,
+            },
+            {"col": "region", "op": "IN", "val": ["EMEA"], "isExtra": True},
+            {"col": "region", "op": "!=", "val": "APAC", "isExtra": True},
+            {"col": "count", "op": ">", "val": 5, "isExtra": True},
+        ]
+    )
+
+
+def test_get_viz_annotation_data_inherits_dashboard_filters(app_context: Any) -> None:
+    """A ``None`` filters override adds the host's dashboard filters to the source.
+
+    Only ``isExtra`` filters on columns of the source dataset are copied: the
+    host chart's own filters, the dashboard time range, SQL-expression columns
+    and columns the source lacks are left out.
+    """
+    saved: QueryObjectFilterClause = {"col": "status", "op": "==", "val": "Disputed"}
+    first: QueryObject = _source_query(filters=[saved])
+    second: QueryObject = _source_query(filters=[])
+    host: QueryObject = _host_query_with_dashboard_filters()
+    host_filters: list[QueryObjectFilterClause] = copy.deepcopy(host.filter)
+    _run_layer({"overrides": {"filters": None}}, [first, second], host, SOURCE_COLUMNS)
+    assert first.filter == [saved, COUNTRY_FILTER]
+    assert second.filter == [COUNTRY_FILTER]
+    # Each query gets its own copy, so rewriting one cannot leak into the host.
+    assert first.filter[1] is not second.filter[0]
+    assert all(flt is not first.filter[1] for flt in host.filter)
+    assert host.filter == host_filters
+
+
+@pytest.mark.parametrize(
+    "layer",
+    [
+        {},
+        {"overrides": None},
+        {"overrides": {"time_range": None}},
+        # Only the inherit form exists; the request schema rejects anything else.
+        {"overrides": {"filters": [{"col": "status", "op": "==", "val": "x"}]}},
+    ],
+)
+def test_get_viz_annotation_data_without_filters_override_keeps_source(
+    app_context: Any, layer: dict[str, Any]
+) -> None:
+    """Dashboard filters reach the source chart only when the layer opts in."""
+    source: QueryObject = _source_query(filters=[])
+    _run_layer(layer, [source], _host_query_with_dashboard_filters(), SOURCE_COLUMNS)
+    assert [flt for flt in source.filter if flt["op"] != "TEMPORAL_RANGE"] == []
+
+
+def test_get_viz_annotation_data_filters_override_without_host(
+    app_context: Any,
+) -> None:
+    """Without a host query there are no dashboard filters to inherit."""
+    source: QueryObject = _source_query(filters=[])
+    _run_layer({"overrides": {"filters": None}}, [source], None, SOURCE_COLUMNS)
+    assert source.filter == []
+
+
+def _layer_result(layer: dict[str, Any]) -> dict[str, Any]:
+    """Return the annotation data of ``layer`` with the source chart mocked out."""
+    query_context: MagicMock = MagicMock(queries=[_source_query(filters=[])])
+    query_context.datasource.column_names = SOURCE_COLUMNS
+    chart: MagicMock = MagicMock(id=42)
+    chart.get_query_context.return_value = query_context
+    command: MagicMock = MagicMock()
+    command.run.return_value = {"queries": [{"data": [{"x": 1}]}]}
+    with (
+        patch(
+            "superset.common.query_context_processor.ChartDAO.find_by_id",
+            return_value=chart,
+        ),
+        patch(
+            "superset.commands.chart.data.get_data_command.ChartDataCommand",
+            return_value=command,
+        ),
+    ):
+        return QueryContextProcessor.get_viz_annotation_data(
+            {"value": 42, "name": "Source", **layer},
+            force=False,
+            host_query=_host_query_with_dashboard_filters(),
+        )
+
+
+def test_get_viz_annotation_data_reports_rejected_filter_columns(
+    app_context: Any,
+) -> None:
+    """A layer that inherits filters lists, once each, the columns its source lacks.
+
+    ``count`` is rejected like any other missing column, so a filter cannot
+    resolve to a source metric of the same name.
+    """
+    assert _layer_result({"overrides": {"filters": None}}) == {
+        "records": [{"x": 1}],
+        "rejected_filter_columns": ["region", "count"],
+    }
+    assert _layer_result({}) == {"records": [{"x": 1}]}
+
+
+def test_filters_override_changes_the_host_cache_key(app_context: Any) -> None:
+    """Opting a layer in cannot reuse a result cached without the filters."""
+    layer: dict[str, Any] = {
+        "annotationType": "EVENT",
+        "sourceType": "table",
+        "name": "Source",
+        "value": 42,
+    }
+
+    def cache_key(overrides: dict[str, Any]) -> str | None:
+        return QueryObject(
+            columns=[],
+            metrics=[],
+            annotation_layers=[{**layer, "overrides": overrides}],
+        ).cache_key()
+
+    assert cache_key({"filters": None}) != cache_key({})
+
+
 def test_get_annotation_data_passes_host_query(app_context: Any) -> None:
     """The host query is handed to the source chart lookup."""
     processor: QueryContextProcessor = QueryContextProcessor(MagicMock(force=True))
@@ -4603,7 +4876,7 @@ def test_check_annotation_layers_raises_the_access_error_of_a_layer(
         patch.object(
             QueryContextProcessor,
             "_annotation_query_context",
-            return_value=layer_context,
+            return_value=(layer_context, None),
         ),
         pytest.raises(QueryObjectValidationError) as raised,
     ):
@@ -4630,7 +4903,7 @@ def test_check_annotation_layers_raises_the_limit_error_of_a_layer(
         patch.object(
             QueryContextProcessor,
             "_annotation_query_context",
-            return_value=layer_context,
+            return_value=(layer_context, None),
         ),
         pytest.raises(TimeRangeLimitError) as raised,
     ):
@@ -4690,7 +4963,7 @@ def test_annotation_query_context_applies_the_layer_overrides():
     chart = MagicMock(id=1)
     chart.get_query_context.return_value = query_context
 
-    built = QueryContextProcessor._annotation_query_context(
+    built, rejected = QueryContextProcessor._annotation_query_context(
         chart,
         {
             "name": "layer",
@@ -4703,6 +4976,7 @@ def test_annotation_query_context_applies_the_layer_overrides():
     )
 
     assert built is query_context
+    assert rejected is None
     assert built.force is True
     assert query_object.annotation_layers == []
     assert query_object.time_range == "2026-01-01 : 2026-02-01"

@@ -21,6 +21,7 @@ from typing import Any
 from flask_appbuilder import Model
 from sqlalchemy import Column, DateTime, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import relationship
+from sqlalchemy.types import JSON
 
 from superset.models.helpers import AuditMixinNullable, ImportExportMixin
 from superset.utils.core import MediumText
@@ -53,6 +54,10 @@ class Annotation(Model, AuditMixinNullable, ImportExportMixin):
     long_descr = Column(Text)
     layer = relationship(AnnotationLayer, backref="annotation")
     json_metadata = Column(MediumText())
+    # Dimension values the annotation applies to, keyed by column name, for
+    # example {"country": ["USA"]}. Layers that apply dashboard filters match
+    # them against the filters of the chart drawing the layer.
+    dimensions = Column(JSON, nullable=True)
 
     export_parent = "layer"
     export_fields = [
@@ -61,6 +66,7 @@ class Annotation(Model, AuditMixinNullable, ImportExportMixin):
         "short_descr",
         "long_descr",
         "json_metadata",
+        "dimensions",
         "uuid",
     ]
 
