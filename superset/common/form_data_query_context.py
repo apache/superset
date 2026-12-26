@@ -1755,6 +1755,36 @@ def _sankey_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
         query["orderby"] = orderby
 
 
+def _radar_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
+    """Mirror ``plugin-chart-echarts/src/Radar/buildQuery.ts``.
+
+    Orders by ``series_limit_metric``, else the first metric, always descending:
+    the frontend ignores ``order_desc`` (and ``timeseries_limit_metric``) here.
+    """
+    metric = next(iter(_as_list(form_data.get("series_limit_metric"))), None) or next(
+        iter(query.get("metrics") or []), None
+    )
+    if metric:
+        query["orderby"] = [[metric, False]]
+
+
+def _word_cloud_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
+    """Mirror ``plugin-chart-word-cloud/src/plugin/buildQuery.ts``.
+
+    The ``series`` control is the grouping column (shared ``series`` alias). With
+    a non-zero row limit, order by the metric descending when ``sort_by_metric``
+    is set, then by the series ascending unless ``sort_by_series`` is false.
+    """
+    metric, series = form_data.get("metric"), form_data.get("series")
+    orderby: list[list[Any]] = []
+    if form_data.get("sort_by_metric") and metric:
+        orderby.append([metric, False])
+    if form_data.get("sort_by_series") is not False and series:
+        orderby.append([series, True])
+    if query.get("row_limit") not in (None, 0) and orderby:
+        query["orderby"] = orderby
+
+
 def _treemap_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
     """Apply Treemap's bounded metric and hierarchy ordering contract."""
     hierarchy = _as_list(form_data.get("groupby"))
@@ -1877,13 +1907,17 @@ def build_query_objects_from_form_data(  # noqa: C901
         query["post_processing"] = _pie_contribution_post_processing(
             list(query.get("metrics") or [])
         )
-    elif effective_viz == "gauge_chart":
+    elif effective_viz in {"gauge_chart", "funnel"}:
         if form_data.get("sort_by_metric") and form_data.get("metric") is not None:
             query["orderby"] = [[form_data["metric"], False]]
     elif effective_viz == "treemap_v2":
         _treemap_query(form_data, query)
     elif effective_viz == "sankey_v2":
         _sankey_query(form_data, query)
+    elif effective_viz == "radar":
+        _radar_query(form_data, query)
+    elif effective_viz == "word_cloud":
+        _word_cloud_query(form_data, query)
     elif effective_viz == "sunburst_v2":
         _sunburst_temporal_grain(form_data, query)
         if not form_data.get("sort_by_metric"):
