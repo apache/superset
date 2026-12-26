@@ -739,7 +739,6 @@ def test_get_timestamp_expr_string_column_casts_every_grain_reference() -> None:
         ("%m/%d/%Y %H:%M", "MM/DD/YYYY HH24:MI"),
         ("%d.%m.%y %I:%M:%S %p", "DD.MM.YY HH12:MI:SS AM"),
         ("%d %b %Y", "DD Mon YYYY"),
-        ("%Y", "YYYY"),
         ("%d-%m-%YT%H:%M:%S.%f", 'DD-MM-YYYY"T"HH24:MI:SS.US'),
     ],
 )
@@ -888,6 +887,63 @@ def test_get_string_to_timestamp_template_unsupported_engines() -> None:
 
     for engine_spec in (BaseEngineSpec, CockroachDbEngineSpec, SnowflakeEngineSpec):
         assert engine_spec.get_string_to_timestamp_template("%d/%m/%Y") is None
+
+
+@pytest.mark.parametrize(
+    "col_type",
+    [types.BigInteger(), types.Float(), types.String()],
+)
+def test_get_timestamp_expr_year_pdf(col_type: Any) -> None:
+    """DB Eng Specs (postgres): a bare-year column (``python_date_format``
+    ``%Y``, e.g. the ``year`` column on the ``video_game_sales`` example
+    dataset) is converted to January 1st before the grain is applied.
+    ``DATE_TRUNC`` has no overload taking an integer, float or text year, so
+    passing the raw column through fails the query. The conversion goes
+    reads only the first four characters, so a float year stored as text
+    (``2024.0``), season-style text (``2014-15``) and an untyped calculated
+    column returning a date also work: Postgres rejects casting any of
+    those straight to INTEGER."""
+    col = column("year", type_=col_type)
+    expr = spec.get_timestamp_expr(col, "%Y", "P1Y")
+    assert _compile(expr) == (
+        "DATE_TRUNC('year', MAKE_TIMESTAMP("
+        "CAST(LEFT(CAST(year AS TEXT), 4) AS INTEGER), 1, 1, 0, 0, 0))"
+    )
+
+
+def test_get_timestamp_expr_year_pdf_compound_grain() -> None:
+    """DB Eng Specs (postgres): every reference in a compound grain converts
+    the bare year, not just the first."""
+    col = column("year", type_=types.BigInteger())
+    expr = spec.get_timestamp_expr(col, "%Y", "PT5M")
+    assert _compile(expr) == (
+        "DATE_TRUNC('hour', MAKE_TIMESTAMP("
+        "CAST(LEFT(CAST(year AS TEXT), 4) AS INTEGER), 1, 1, 0, 0, 0)) "
+        "+ INTERVAL '5 minutes' * "
+        "FLOOR(EXTRACT(MINUTE FROM "
+        "MAKE_TIMESTAMP(CAST(LEFT(CAST(year AS TEXT), 4) AS INTEGER), "
+        "1, 1, 0, 0, 0)) / 5)"
+    )
+
+
+@pytest.mark.parametrize(
+    "col_type,expected",
+    [
+        (types.Date(), "CAST(DATE_TRUNC('year', event_date) AS DATE)"),
+        (types.DateTime(), "DATE_TRUNC('year', event_date)"),
+        (types.TIMESTAMP(timezone=True), "DATE_TRUNC('year', event_date)"),
+    ],
+)
+def test_get_timestamp_expr_year_pdf_native_temporal_column(
+    col_type: Any, expected: str
+) -> None:
+    """DB Eng Specs (postgres): a native DATE/TIMESTAMP column that happens
+    to have ``python_date_format`` set to ``%Y`` is already temporal, so the
+    grain runs on the value itself; converting it as a bare year would emit
+    ``CAST(<date> AS INTEGER)``, which Postgres rejects."""
+    col = column("event_date", type_=col_type)
+    expr = spec.get_timestamp_expr(col, "%Y", "P1Y")
+    assert _compile(expr) == expected
 
 
 def test_get_timestamp_expr_date_column_without_grain_not_cast() -> None:

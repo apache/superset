@@ -116,6 +116,86 @@ def test_epoch_to_dttm(method: str, value: str, expected: datetime) -> None:
         assert conn.execute(text(f"SELECT {expression}")).scalar() == expected
 
 
+@pytest.mark.parametrize(
+    "col_type,value,expected",
+    [
+        ("BIGINT", "2013", datetime(2013, 1, 1)),
+        ("DOUBLE", "2013.0", datetime(2013, 1, 1)),
+        ("VARCHAR", "'2013'", datetime(2013, 1, 1)),
+        # A float year stored as text renders ``2013.0``; only the first
+        # four characters are read, so it reads the same as the float.
+        ("VARCHAR", "'2013.0'", datetime(2013, 1, 1)),
+        # Season-style text and an untyped calculated column that already
+        # returns a date hit the same first-four-characters read; neither
+        # casts straight to INTEGER.
+        ("VARCHAR", "'2013-14'", datetime(2013, 1, 1)),
+        ("DATE", "'2013-06-01'", datetime(2013, 1, 1)),
+        ("BIGINT", "NULL", None),
+    ],
+)
+def test_year_pdf_time_grain(
+    col_type: str, value: str, expected: Optional[datetime]
+) -> None:
+    """A bare four-digit year (e.g. the ``year`` column on the
+    ``video_game_sales`` example dataset) is converted to January 1st before
+    the grain is applied; ``DATE_TRUNC`` has no overload taking an integer,
+    float or text year, so passing the raw column through fails the query."""
+    from sqlalchemy import column, create_engine, text
+
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+
+    engine = create_engine("duckdb:///:memory:")
+    with engine.begin() as conn:
+        conn.execute(text(f"CREATE TABLE t (year {col_type})"))  # noqa: S608
+        conn.execute(text(f"INSERT INTO t VALUES ({value})"))  # noqa: S608
+
+    for grain in ("P1Y", "P1M", "PT5M"):
+        expression = DuckDBEngineSpec.get_timestamp_expr(
+            col=column("year"), pdf="%Y", time_grain=grain
+        )
+        with engine.connect() as conn:
+            result = conn.execute(
+                text(f"SELECT {expression} FROM t")  # noqa: S608
+            ).scalar()
+        assert result == expected
+
+
+@pytest.mark.parametrize(
+    "col_type,sql_type,value",
+    [
+        ("DATE", "DATE", "'2013-06-01'"),
+        ("TIMESTAMP", "TIMESTAMP", "'2013-06-01 12:34:56'"),
+    ],
+)
+def test_year_pdf_native_temporal_column(
+    col_type: str, sql_type: str, value: str
+) -> None:
+    """A native DATE/TIMESTAMP column that happens to have
+    ``python_date_format`` set to ``%Y`` is already temporal, so the grain
+    runs on the value itself; converting it as a bare year would emit
+    ``CAST(<date> AS INTEGER)``, which DuckDB rejects."""
+    from sqlalchemy import column, create_engine, text, types
+
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+
+    engine = create_engine("duckdb:///:memory:")
+    with engine.begin() as conn:
+        conn.execute(text(f"CREATE TABLE t (d {sql_type})"))  # noqa: S608
+        conn.execute(text(f"INSERT INTO t VALUES ({value})"))  # noqa: S608
+
+    expression = DuckDBEngineSpec.get_timestamp_expr(
+        col=column("d", type_=getattr(types, col_type)()),
+        pdf="%Y",
+        time_grain="P1Y",
+    )
+    assert "MAKE_TIMESTAMP" not in str(expression)
+    with engine.connect() as conn:
+        result = conn.execute(
+            text(f"SELECT {expression} FROM t")  # noqa: S608
+        ).scalar()
+    assert result == datetime(2013, 1, 1)
+
+
 @with_config({"VERSION_STRING": "1.0.0"})
 def test_get_extra_params(mocker: MockerFixture) -> None:
     """

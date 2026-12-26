@@ -14,6 +14,8 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from sqlalchemy import column, types
+
 from superset.db_engine_specs.greenplum import GreenplumEngineSpec
 from superset.db_engine_specs.postgres import PostgresEngineSpec
 
@@ -32,3 +34,22 @@ def test_greenplum_metadata() -> None:
     assert metadata["logo"] == "greenplum.png"
     assert "sqlalchemy-greenplum" in metadata["pypi_packages"]
     assert metadata["default_port"] == 5432
+
+
+def test_greenplum_year_pdf_uses_make_timestamp() -> None:
+    """Greenplum inherits the Postgres bare-year conversion; Greenplum 6 is
+    built on PostgreSQL 9.4, which already provides ``MAKE_TIMESTAMP``, so no
+    Greenplum-specific override is needed. A native DATE column with ``%Y``
+    set is already temporal and must not be converted as a bare year."""
+    expr = GreenplumEngineSpec.get_timestamp_expr(
+        column("year", type_=types.BigInteger()), "%Y", "P1Y"
+    )
+    assert str(expr) == (
+        "DATE_TRUNC('year', MAKE_TIMESTAMP("
+        "CAST(LEFT(CAST(year AS TEXT), 4) AS INTEGER), 1, 1, 0, 0, 0))"
+    )
+
+    expr = GreenplumEngineSpec.get_timestamp_expr(
+        column("event_date", type_=types.Date()), "%Y", "P1Y"
+    )
+    assert "MAKE_TIMESTAMP" not in str(expr)
