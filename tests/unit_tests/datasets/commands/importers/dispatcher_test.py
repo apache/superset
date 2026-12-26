@@ -39,7 +39,7 @@ def test_dataset_import_dispatcher_propagates_refusal_without_error_log(
     mocker: MockerFixture,
 ) -> None:
     """A refused import (e.g. forbidden data URI) must propagate without
-    being logged as an unexpected error."""
+    being logged as an unexpected error; it is logged as a warning."""
     from superset.commands.dataset.exceptions import DatasetForbiddenDataURI
     from superset.commands.dataset.importers import dispatcher
 
@@ -52,3 +52,6 @@ def test_dataset_import_dispatcher_propagates_refusal_without_error_log(
         dispatcher.ImportDatasetsCommand({}).run()
 
     mock_logger.exception.assert_not_called()
+    mock_logger.warning.assert_called_once_with(
+        "Import command failed: %s", DatasetForbiddenDataURI.message
+    )

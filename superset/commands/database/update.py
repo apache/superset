@@ -316,12 +316,12 @@ class UpdateDatabaseCommand(BaseCommand):
         model = self._model
         assert model is not None
 
-        connection_identity_changed = False
+        destination_changed = False
         submitted_password: str | None = None
 
         if "sqlalchemy_uri" in self._properties:
             submitted_uri = self._properties["sqlalchemy_uri"] or ""
-            connection_identity_changed = uri_identity_changed(
+            destination_changed = uri_identity_changed(
                 model.sqlalchemy_uri,
                 submitted_uri,
                 model.extra,
@@ -335,9 +335,9 @@ class UpdateDatabaseCommand(BaseCommand):
         if "extra" in self._properties and engine_params_changed(
             model.extra, self._properties["extra"]
         ):
-            connection_identity_changed = True
+            destination_changed = True
 
-        if connection_identity_changed:
+        if destination_changed:
             # The URI password is only one of the secrets that can silently
             # carry over onto a changed destination. `encrypted_extra` (e.g.
             # a service-account key or OAuth2 client secret) is reattached

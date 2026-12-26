@@ -89,6 +89,22 @@ assists people when migrating to a new version.
   selection can reach no temporal dimension, the refusal reports
   `error_code="UNRELATED_FIELDS"`. `time_range="No filter"` filters nothing and
   is not applied to any dimension.
+- [48510](https://github.com/apache/superset/pull/48510): **Breaking:** an
+  overwrite import refused because it changes a database's connection without
+  the database password, or its SSH tunnel endpoint without the tunnel
+  credentials, returns HTTP 400 instead of 500, as the Secure Extra refusal
+  already did. This applies to database import (`/api/v1/database/import/`),
+  assets import (`/api/v1/assets/import/`) and dashboard import with
+  `overwrite_all` (`/api/v1/dashboard/import/`). An OAuth2 endpoint change
+  without the client secret still returns 422 from these routes. An import
+  whose database file has a masked value in a plain `encrypted_extra` ("Must
+  provide value for masked_encrypted_extra field") also returns 400 instead of
+  500, with or without overwrite, from those three routes and from chart,
+  dataset and saved query import (`/api/v1/chart/import/`,
+  `/api/v1/dataset/import/`, `/api/v1/saved_query/import/`). Code that calls
+  the lower-level `import_database` helper directly gets `ImportRefusedError`,
+  a subclass of `ImportFailedError`, for all five refusals. What gets refused
+  is unchanged.
 - [48373](https://github.com/apache/superset/pull/48373): On a dataset with a
   timezone (`"timezone"` in its extra settings), relative time ranges such as
   `Current day`, `Last week` or `now` are now resolved on that timezone's clock
@@ -133,8 +149,9 @@ assists people when migrating to a new version.
 - [48287](https://github.com/apache/superset/pull/48287): An overwrite import
   that changes only a database's engine parameters (`engine_params` in `extra`,
   for example `pool_size` or a timeout) with no database password supplied is
-  now refused, as one that changes the SQLAlchemy URI already was. Supply the
-  password with the import, or update the connection first.
+  now refused, as one that changes the SQLAlchemy URI already was. A stored
+  `extra` that isn't a JSON object counts as changed. Supply the password with
+  the import, or update the connection first.
 - [48425](https://github.com/apache/superset/pull/48425): **Breaking:** when
   Superset builds a chart's query on the server from saved form data (the MCP
   chart tools, the dashboard Excel export, and the query context generated for
