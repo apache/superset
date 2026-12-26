@@ -1327,6 +1327,14 @@ assists people when migrating to a new version.
   February). Existing time-series charts on Ocient will regroup, and cached
   results may show the old buckets until they expire.
 
+- YugabyteDB columns whose date format is `epoch_ms` or `epoch_us` are now
+  converted to timestamps the same way as on PostgreSQL. Previously the value
+  was integer-divided by 1000, which dropped the milliseconds and moved every
+  pre-1970 value into the next second, so `-1` ms showed up as
+  `1970-01-01 00:00:00` instead of `1969-12-31 23:59:59.999`. Existing charts
+  on such columns may regroup at fine time grains and before 1970, and cached
+  results may show the old values until they expire.
+
 - [45929](https://github.com/apache/superset/pull/45929): Partition filter
   mapping (`PARTITION_FILTER_MAPPING`) only applies on engines whose spec sets
   `supports_partition_filter_mapping = True`: Hive and Impala, plus the specs
