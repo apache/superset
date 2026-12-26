@@ -19,7 +19,9 @@ from __future__ import annotations
 import calendar
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from time import struct_time
@@ -64,6 +66,32 @@ logger = logging.getLogger(__name__)
 
 class DateArithmeticOutOfRangeError(ValueError):
     """Date arithmetic left the range the datetime type can represent."""
+
+
+# The naive wall-clock time that "today" and "now" resolve against. Unset means
+# the server clock; a dataset with its own timezone sets it so a relative range
+# covers that zone's current day rather than the server's.
+_reference_now: ContextVar[datetime | None] = ContextVar("reference_now", default=None)
+
+
+@contextmanager
+def reference_now(now: datetime | None) -> Iterator[None]:
+    """
+    Resolve relative expressions against ``now`` instead of the server clock.
+
+    ``now=None`` restores the server clock for the block, even inside an outer
+    ``reference_now``, so a caller that does not pass the dataset's ``now`` gets
+    the server clock rather than whatever an outer caller set.
+    """
+    token = _reference_now.set(now)
+    try:
+        yield
+    finally:
+        _reference_now.reset(token)
+
+
+def _now() -> datetime:
+    return _reference_now.get() or datetime.now()
 
 
 # Source times used by ``is_constant_human_timedelta`` to tell a delta from an
@@ -300,11 +328,13 @@ def parse_human_datetime(human_readable: str) -> datetime:
     if re.search(x_periods, human_readable, re.IGNORECASE):
         raise TimeRangeAmbiguousError(human_readable)
     try:
-        default = datetime(year=datetime.now().year, month=1, day=1)
+        default = datetime(year=_now().year, month=1, day=1)
         dttm = parse(human_readable, default=default)
     except (ValueError, OverflowError) as ex:
         cal = parsedatetime.Calendar()
-        parsed_dttm, parsed_flags = cal.parseDT(human_readable)
+        parsed_dttm, parsed_flags = cal.parseDT(
+            human_readable, sourceTime=_reference_now.get()
+        )
         # 0 == not parsed at all
         if parsed_flags == 0:
             logger.debug(ex)
@@ -352,7 +382,7 @@ def get_past_or_future(
 ) -> datetime:
     cal = parsedatetime.Calendar()
     source_dttm = dttm_from_timetuple(
-        source_time.timetuple() if source_time else datetime.now().timetuple()
+        source_time.timetuple() if source_time else _now().timetuple()
     )
     human_readable = _rewrite_quarters_as_months(human_readable)
     out_of_range = DateArithmeticOutOfRangeError(
@@ -429,7 +459,7 @@ def parse_human_timedelta(
     True
     """
     source_dttm = dttm_from_timetuple(
-        source_time.timetuple() if source_time else datetime.now().timetuple()
+        source_time.timetuple() if source_time else _now().timetuple()
     )
     return get_past_or_future(human_readable, source_time) - source_dttm.replace(
         tzinfo=source_time.tzinfo if source_time else None
@@ -1378,7 +1408,10 @@ def datetime_eval(datetime_expression: str | None = None) -> datetime | None:
             # e.g. LASTDAY(..., week) at datetime.max: the result is not
             # representable, which is a bad expression, not a server error.
             raise DateArithmeticOutOfRangeError(
-                _("Date arithmetic out of range")
+                _(
+                    "Date arithmetic out of range: %(phrase)s",
+                    phrase=datetime_expression,
+                )
             ) from ex
         except RecursionError as ex:
             # The expression grammar recurses once per nesting level, so a

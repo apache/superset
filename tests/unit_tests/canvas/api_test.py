@@ -241,8 +241,8 @@ def test_definition_reports_no_edit_without_route_write_permission(
     # check a different permission on Canvas.
     mocker.patch(
         "superset.canvas.api.security_manager.can_access",
-        side_effect=lambda permission, view: not (
-            permission == "can_write" and view == "Canvas"
+        side_effect=lambda permission, view: (
+            not (permission == "can_write" and view == "Canvas")
         ),
     )
 
@@ -781,8 +781,8 @@ def test_placement_and_preview_query_error_contract(
     render.assert_not_called()
     assert not {"sample_rows", "query", "columns", "option", "image"} & preview.keys()
     if family == "missing-datasource":
-        assert response.json == {"message": "Not found"}
-        expected = "Datasource does not exist"
+        expected = "This widget's dataset or semantic view no longer exists."
+        assert response.json == {"message": expected}
     elif category == "DatasetNotAccessible":
         expected = str(GENERIC_ACCESS_MESSAGE)
     elif (guest and family != "safe-security") or family == "unexpected":

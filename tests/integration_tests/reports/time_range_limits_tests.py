@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Iterator
-from datetime import datetime
 from typing import Any
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -47,6 +46,7 @@ from superset.reports.models import (
     ReportScheduleType,
     ReportState,
 )
+from superset.tasks.utils import naive_utcnow
 from superset.time_range_limits.policy import FEATURE_FLAG
 from superset.utils import json
 from superset.utils.core import override_user
@@ -263,9 +263,7 @@ def execution_logs(report_schedule: ReportSchedule) -> list[tuple[str, str | Non
 
 
 def run_report(report_schedule: ReportSchedule) -> None:
-    AsyncExecuteReportScheduleCommand(
-        TEST_ID, report_schedule.id, datetime.utcnow()
-    ).run()
+    AsyncExecuteReportScheduleCommand(TEST_ID, report_schedule.id, naive_utcnow()).run()
 
 
 def assert_failed_and_editor_notified(

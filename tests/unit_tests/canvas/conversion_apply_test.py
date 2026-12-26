@@ -184,11 +184,13 @@ def test_converted_operations_build_a_valid_canvas(
     assert conversion.report == []
 
 
-def test_a_narrowed_cross_filter_scope_is_reported_and_the_rest_applies(
+def test_cross_filtering_is_reported_and_the_rest_applies(
     builtin_widgets: dict[str, Any],
 ) -> None:
+    # A narrowed scope once emitted a set_scope no widget could hold, which
+    # failed the whole conversion.
     metadata = {
-        **METADATA,
+        **{k: v for k, v in METADATA.items() if k != "cross_filters_enabled"},
         "chart_configuration": {
             "1": {
                 "id": 1,
@@ -212,5 +214,5 @@ def test_a_narrowed_cross_filter_scope_is_reported_and_the_rest_applies(
 
     assert "revenue" in definition["nodes"]
     assert [(i.code, i.source) for i in conversion.report] == [
-        ("unsupported_setting", "chart_configuration")
+        ("unsupported_setting", "cross_filters_enabled")
     ]
