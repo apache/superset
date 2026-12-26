@@ -22,6 +22,7 @@ the tests here cover TaskManager's thin GTF-facing layer: channel naming, publis
 task signals through the service, and delegating waits/abort-listens to it.
 """
 
+import threading
 import uuid
 from unittest.mock import MagicMock, patch
 
@@ -495,6 +496,81 @@ class TestTaskManagerListenForAbort:
         # The on_signal closure invokes the caller's callback.
         kwargs["on_signal"]()
         callback.assert_called_once()
+
+
+class TestAbortCheckSessionCleanup:
+    """Every poll must release the scoped session, success or failure."""
+
+    @patch("superset.db")
+    @patch("superset.tasks.manager.TaskManager._check_abort_status")
+    @patch("superset.coordination.base.CoordinationService.listen_for_signal")
+    def test_failed_poll_rolls_back_and_removes_session(
+        self, mock_listen, mock_check, mock_db
+    ):
+        mock_check.side_effect = RuntimeError("db blip")
+        TaskManager.listen_for_abort("u", MagicMock(), 1.0, app=None)
+
+        with pytest.raises(RuntimeError, match="db blip"):
+            mock_listen.call_args.kwargs["check"]()
+
+        mock_db.session.rollback.assert_called_once()
+        mock_db.session.remove.assert_called_once()
+
+    @patch("superset.db")
+    @patch("superset.tasks.manager.TaskManager._check_abort_status")
+    @patch("superset.coordination.base.CoordinationService.listen_for_signal")
+    def test_rollback_failure_still_removes_session(
+        self, mock_listen, mock_check, mock_db
+    ):
+        mock_check.side_effect = RuntimeError("db blip")
+        mock_db.session.rollback.side_effect = RuntimeError("connection dropped")
+        TaskManager.listen_for_abort("u", MagicMock(), 1.0, app=None)
+
+        with pytest.raises(RuntimeError, match="db blip"):
+            mock_listen.call_args.kwargs["check"]()
+
+        mock_db.session.rollback.assert_called_once()
+        mock_db.session.remove.assert_called_once()
+
+    @patch("superset.db")
+    @patch("superset.tasks.manager.TaskManager._check_abort_status")
+    @patch("superset.coordination.base.CoordinationService.listen_for_signal")
+    def test_successful_poll_releases_session(self, mock_listen, mock_check, mock_db):
+        mock_check.return_value = False
+        TaskManager.listen_for_abort("u", MagicMock(), 1.0, app=None)
+
+        assert mock_listen.call_args.kwargs["check"]() is False
+
+        mock_db.session.rollback.assert_called_once()
+        mock_db.session.remove.assert_called_once()
+
+    @patch("superset.db")
+    @patch("superset.tasks.manager.TaskManager._check_abort_status")
+    @patch("superset.coordination.base.CoordinationService.listen_for_signal")
+    def test_session_released_inside_app_context(
+        self, mock_listen, mock_check, mock_db
+    ):
+        """Without a long-lived context, the release runs in the per-poll context."""
+        from flask import current_app, has_app_context
+
+        mock_check.return_value = False
+        in_context: dict[str, bool] = {}
+        mock_db.session.rollback.side_effect = lambda: in_context.update(
+            rollback=has_app_context()
+        )
+        mock_db.session.remove.side_effect = lambda: in_context.update(
+            remove=has_app_context()
+        )
+        app = current_app._get_current_object()
+        TaskManager.listen_for_abort("u", MagicMock(), 1.0, app=app)
+        check = mock_listen.call_args.kwargs["check"]
+
+        # A fresh thread has no app context, like the listener thread.
+        thread = threading.Thread(target=check)
+        thread.start()
+        thread.join(timeout=2.0)
+
+        assert in_context == {"rollback": True, "remove": True}
 
 
 class TestTaskManagerWaitForCompletion:
