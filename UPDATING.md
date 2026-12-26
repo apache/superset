@@ -948,6 +948,17 @@ assists people when migrating to a new version.
   `asset_type` before reading model fields. Canvases are behind the `CANVAS`
   feature flag, so deployments with the flag off are unaffected.
 
+- **`AFTER_ASSET_CREATE` also fires for saved widgets.** The hook's
+  `asset_type` argument can be `"widget"`, for a widget created through the
+  widget API (`POST /api/v1/widget/`) or saved with a canvas, and a widget has
+  neither `slice_name` nor `dashboard_title`: its name is `name`. A canvas
+  publish that adds a chart or another saved widget, and a dashboard
+  conversion, pass each new widget to the hook inside the same transaction, so
+  a hook that assumes a chart, dashboard or canvas model raises and cancels the
+  publish. Branch on `asset_type` before reading model fields. Saved widgets
+  are behind the `CANVAS` feature flag, so deployments with the flag off are
+  unaffected.
+
 - Dashboard history records related chart archives using the new
   `version_chart_archive_scope` table. Run `superset db upgrade` before deploying
   new archive writes with versioning capture enabled. During a rollout, activity
