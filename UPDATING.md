@@ -24,6 +24,13 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The built-in Alpha and Gamma roles no longer receive
+  `can invalidate on CacheRestApi` when `superset init` next syncs role
+  definitions. `POST /api/v1/cachekey/invalidate` deletes cached query
+  results for arbitrary datasource uids with no per-datasource access
+  check, so it is now admin-only, like cache warm-up. Custom roles that
+  were explicitly granted the permission are unchanged, so external
+  automation should use an admin or a custom role with the grant.
 - With the `CANVAS` flag enabled (off by default), new or changed format-bearing widget props reject
   malformed literal d3 number formats and `formatDate` arguments without a
   percent directive or a supported named format (an empty format still means
