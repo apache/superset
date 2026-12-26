@@ -43,7 +43,10 @@ from starlette.applications import Starlette
 
 from superset.app import SupersetApp
 from superset.mcp_service.composite_token_verifier import CompositeTokenVerifier
-from superset.mcp_service.mcp_config import create_default_mcp_auth_factory
+from superset.mcp_service.mcp_config import (
+    _warn_required_scopes,
+    create_default_mcp_auth_factory,
+)
 from superset.utils import json
 
 JWT_SECRET = "a-strong-mcp-jwt-secret-for-scope-tests"  # noqa: S105
@@ -322,6 +325,26 @@ def test_required_scopes_without_jwt_auth_warns_they_are_not_enforced(
     scope_warnings = [w for w in warnings if "MCP_REQUIRED_SCOPES" in w]
     assert scope_warnings
     assert all("not enforced" in w for w in scope_warnings)
+
+
+def test_no_required_scopes_warning_when_only_jwt_auth_is_enabled(
+    app: SupersetApp, caplog: pytest.LogCaptureFixture
+) -> None:
+    """With neither API-key nor guest auth enabled there is nothing to warn about."""
+    _configure(app, REQUIRED)
+    app.config.update(MCP_API_KEY_ENABLED=False, MCP_EMBEDDED_GUEST_AUTH_ENABLED=False)
+    warnings = _startup_warnings(app, caplog)
+    assert not any("MCP_REQUIRED_SCOPES" in w for w in warnings)
+
+
+def test_warn_required_scopes_ignores_a_verifier_without_required_scopes(
+    app: SupersetApp, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A verifier exposing no ``required_scopes`` is treated as not enforcing."""
+    app.config["MCP_REQUIRED_SCOPES"] = list(REQUIRED)
+    with caplog.at_level(logging.WARNING, logger="superset.mcp_service.mcp_config"):
+        _warn_required_scopes(app, object(), api_key_enabled=True, guest_enabled=False)
+    assert any("not enforced" in r.getMessage() for r in caplog.records)
 
 
 @pytest.mark.asyncio
