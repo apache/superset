@@ -95,7 +95,6 @@ from superset.mcp_service.chart.schemas import (
     VegaLitePreview,
 )
 from superset.mcp_service.common.evidence_schemas import (
-    FILTER_APPLIED,
     FILTER_UNRESOLVED,
     FilterStatus,
 )
@@ -367,9 +366,7 @@ class URLPreviewStrategy(PreviewFormatStrategy):
         # No query runs and the link does not carry extra_form_data, so no
         # requested filter is confirmed.
         self.filter_status = [
-            status
-            if status.status == FILTER_APPLIED
-            else status.model_copy(
+            status.model_copy(
                 update={
                     "status": FILTER_UNRESOLVED,
                     "reason": URL_PREVIEW_FILTER_REASON,

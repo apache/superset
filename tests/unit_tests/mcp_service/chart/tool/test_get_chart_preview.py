@@ -1686,12 +1686,58 @@ class TestGetChartPreview:
                 "a url preview runs no query and its link does not carry "
                 "extra_form_data",
             ),
-            ("__time_range", "applied", None),
+            (
+                "__time_range",
+                "unresolved",
+                "a url preview runs no query and its link does not carry "
+                "extra_form_data",
+            ),
         ]
         if strict:
             assert isinstance(content, ChartError)
             assert content.error_type == "FilterNotApplied"
             assert "gender" in content.error
+        else:
+            assert isinstance(content, URLPreview)
+            assert content.preview_url.endswith("/explore/?slice_id=42")
+
+    @pytest.mark.parametrize("strict", [False, True])
+    def test_url_preview_reset_only_is_unresolved(
+        self, monkeypatch: pytest.MonkeyPatch, strict: bool
+    ) -> None:
+        """A slice-only link cannot remove the saved chart's restrictive range."""
+        module = importlib.import_module(
+            "superset.mcp_service.chart.tool.get_chart_preview"
+        )
+        monkeypatch.setattr(
+            module, "get_superset_base_url", lambda: "https://bi.example.test"
+        )
+        chart = SimpleNamespace(
+            id=42,
+            datasource_id=1,
+            datasource_type="table",
+            params='{"time_range": "Last week"}',
+        )
+        generator = module.PreviewFormatGenerator(
+            chart,
+            GetChartPreviewRequest(
+                identifier=42,
+                format="url",
+                extra_form_data={"time_range": "No filter"},
+                strict_filters=strict,
+            ),
+        )
+
+        content = generator.generate()
+
+        assert len(generator.filter_status) == 1
+        status = generator.filter_status[0]
+        assert status.col == "__time_range"
+        assert status.status == "unresolved"
+        assert status.reason == module.URL_PREVIEW_FILTER_REASON
+        if strict:
+            assert isinstance(content, ChartError)
+            assert content.error_type == "FilterNotApplied"
         else:
             assert isinstance(content, URLPreview)
             assert content.preview_url.endswith("/explore/?slice_id=42")

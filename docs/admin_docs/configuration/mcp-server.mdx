@@ -2254,7 +2254,9 @@ unless every error is `NoData` (the chart's query ran and matched no rows).
   `__time_range`) as `applied`, `rejected` or `unresolved` from the engine
   payload, never from the request. A chart is only as filtered as its worst
   query reports. The `url` format of `get_chart_preview` runs no query, so its
-  filters are `unresolved`. With `strict_filters: true`, `get_table`,
+  filters are `unresolved`, including a `time_range: "No filter"` reset: the
+  link retains saved chart state rather than carrying `extra_form_data`.
+  With `strict_filters: true`, `get_table`,
   `get_chart_data` and `get_chart_preview` return a `FilterNotApplied` error
   instead of rows when any filter is not `applied`. `get_dashboard_data` applies
   it per chart: a chart with an unconfirmed filter is listed with
