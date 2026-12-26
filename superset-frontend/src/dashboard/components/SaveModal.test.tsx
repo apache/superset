@@ -78,6 +78,64 @@ test('saving in overwrite mode calls onSave with the overwrite save type', async
   expect(data.dashboard_title).toBe(dashboardTitle);
 });
 
+const storedProperties = {
+  ...defaultProps.dashboardInfo,
+  slug: 'sales',
+  description: 'Quarterly sales figures',
+  tags: [
+    { id: 1, name: 'finance', type: 1 },
+    { id: 2, name: 'type:dashboard', type: 2 },
+    { id: 3, name: 'editor:1', type: 3 },
+    // tags added in the properties modal have no type until reloaded
+    { id: 4, name: 'quarterly' },
+  ],
+  theme: { id: 7 },
+};
+
+test('overwrite payload keeps the slug, description, custom tags and theme', async () => {
+  await openModal({ dashboardInfo: storedProperties });
+
+  await userEvent.click(screen.getByTestId('modal-save-dashboard-button'));
+
+  const [[data]] = defaultProps.onSave.mock.calls;
+  expect(data).toEqual(
+    expect.objectContaining({
+      slug: 'sales',
+      description: 'Quarterly sales figures',
+      tags: [
+        { id: 1, name: 'finance', type: 1 },
+        { id: 4, name: 'quarterly' },
+      ],
+      theme_id: 7,
+    }),
+  );
+});
+
+test('overwrite payload sends a null theme id when the theme was removed', async () => {
+  const unthemedProperties = { ...storedProperties, theme: null };
+  await openModal({ dashboardInfo: unthemedProperties });
+
+  await userEvent.click(screen.getByTestId('modal-save-dashboard-button'));
+
+  const [[data]] = defaultProps.onSave.mock.calls;
+  expect(data.theme_id).toBeNull();
+});
+
+test('save-as payload does not carry over properties of the source dashboard', async () => {
+  await openModal({
+    dashboardInfo: storedProperties,
+    saveType: SAVE_TYPE_NEWDASHBOARD,
+  });
+
+  await userEvent.click(screen.getByTestId('modal-save-dashboard-button'));
+
+  const [[data]] = defaultProps.onSave.mock.calls;
+  expect(data).not.toHaveProperty('slug');
+  expect(data).not.toHaveProperty('description');
+  expect(data).not.toHaveProperty('tags');
+  expect(data).not.toHaveProperty('theme_id');
+});
+
 test('defaults the new dashboard name to "<title> [copy]"', async () => {
   await openModal();
 
