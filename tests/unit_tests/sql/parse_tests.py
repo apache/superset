@@ -4130,6 +4130,163 @@ def test_is_mutating_select_into_ctas_dialects(engine: str, sql: str) -> None:
     assert SQLStatement(sql, engine).is_mutating() is True
 
 
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        # Dialects without native SELECT ... INTO regenerate it as
+        # CREATE TABLE ... AS SELECT before it's sent.
+        ("mysql", "SELECT a INTO scratch_u FROM scratch_t"),
+        ("mysql", "SELECT a INTO scratch_u FROM scratch_t UNION SELECT 1"),
+        ("duckdb", "SELECT a INTO scratch_u FROM scratch_t"),
+        ("duckdb", "SELECT a INTO TEMP scratch_u FROM scratch_t"),
+        ("sqlite", "SELECT a INTO scratch_u FROM scratch_t"),
+        ("snowflake", "SELECT a INTO scratch_u FROM scratch_t"),
+        ("bigquery", "SELECT a INTO scratch_u FROM scratch_t"),
+        ("trino", "SELECT a INTO scratch_u FROM scratch_t"),
+        ("clickhouse", "SELECT a INTO scratch_u FROM scratch_t"),
+        ("databricks", "SELECT a INTO scratch_u FROM scratch_t"),
+        ("sybase", "SELECT a INTO scratch_u FROM scratch_t"),
+        ("base", "SELECT a INTO scratch_u FROM scratch_t"),
+        ("mysql", "WITH c AS (SELECT 1 AS a) SELECT a INTO scratch_u FROM c"),
+        # A typed or anonymous query parameter names a table, not a variable.
+        ("clickhouse", "SELECT 1 INTO {dest:Identifier}"),
+        ("mysql", "SELECT 1 INTO ?"),
+        ("spark", "SELECT 1 INTO ${target}"),
+        # Athena has no variable INTO, and every INTO is regenerated as CTAS.
+        ("awsathena", "SELECT a INTO scratch_u FROM scratch_t"),
+        ("awsathena", "SELECT a INTO @scratch_u FROM scratch_t"),
+        ("awsathena", "SELECT a INTO :scratch_u FROM scratch_t"),
+        # Native SELECT ... INTO new_table.
+        ("vertica", "SELECT a INTO scratch_u FROM scratch_t"),
+        # The INTO can sit on one branch of a set operation, or inside
+        # parentheses, and still create the table.
+        ("postgresql", "SELECT a INTO scratch_u FROM scratch_t UNION SELECT 1"),
+        ("postgresql", "SELECT a INTO scratch_u FROM scratch_t EXCEPT SELECT 1"),
+        ("postgresql", "SELECT a INTO scratch_u FROM scratch_t INTERSECT SELECT 1"),
+        ("postgresql", "(SELECT a INTO scratch_u FROM scratch_t)"),
+        ("redshift", "SELECT a INTO scratch_u FROM scratch_t UNION SELECT 1"),
+        ("mssql", "SELECT a INTO scratch_u FROM scratch_t UNION SELECT 1"),
+        ("mssql", "(SELECT a INTO scratch_u FROM scratch_t)"),
+    ],
+)
+def test_is_mutating_select_into_table_any_dialect(engine: str, sql: str) -> None:
+    """
+    `SELECT ... INTO <table>` creates the table on every dialect except Oracle,
+    either natively or through the CTAS form it's regenerated as.
+    """
+    assert SQLScript(sql, engine).has_mutation() is True
+
+
+@pytest.mark.parametrize(
+    "engine, sql, expected",
+    [
+        ("mysql", "SELECT 1 INTO @v", "SELECT\n  1\nINTO @v"),
+        (
+            "mysql",
+            "SELECT a INTO @v FROM scratch_t",
+            "SELECT\n  a\nINTO @v\nFROM scratch_t",
+        ),
+        ("mysql", "SELECT 1, 2 INTO @v, @w", "SELECT\n  1,\n  2\nINTO @v, @w"),
+        ("mysql", "SELECT 1 INTO @my.var", "SELECT\n  1\nINTO @my.var"),
+        (
+            "spark",
+            "SELECT 1 INTO ${target}",
+            "CREATE TABLE ${target} AS SELECT\n  1",
+        ),
+        (
+            "clickhouse",
+            "SELECT 1 INTO {dest:Identifier}",
+            "CREATE TABLE {dest: Identifier} AS SELECT\n  1",
+        ),
+        (
+            "mysql",
+            "SELECT a INTO scratch_u FROM scratch_t",
+            "CREATE TABLE scratch_u AS SELECT\n  a\nFROM scratch_t",
+        ),
+        (
+            "awsathena",
+            "SELECT a INTO @scratch_u FROM scratch_t",
+            "CREATE TABLE @scratch_u AS SELECT\n  a\nFROM scratch_t",
+        ),
+    ],
+)
+def test_format_select_into_variable_kept(engine: str, sql: str, expected: str) -> None:
+    """
+    `SELECT ... INTO @v` assigns a variable, so it's sent as written rather
+    than regenerated as `CREATE TABLE @v AS SELECT ...`.
+    """
+    assert SQLStatement(sql, engine).format() == expected
+
+
+def test_is_mutating_select_into_unresolved_dialect(mocker: MockerFixture) -> None:
+    """
+    When the engine's dialect can't be loaded (a plugin dialect that isn't
+    installed), the `INTO` target can't be told apart from a variable, so the
+    statement counts as mutating.
+    """
+    ast = sqlglot.parse_one("SELECT a INTO @v FROM scratch_t", dialect="mysql")
+    statement = SQLStatement(ast=ast, engine="yql")
+    mocker.patch.object(Dialect, "get_or_raise", side_effect=ValueError("Unknown"))
+    assert statement.is_mutating() is True
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        ("postgresql", "SELECT 1; END"),
+        ("postgresql", "BEGIN; SELECT 1; END"),
+        ("redshift", "SELECT 1; END"),
+        ("sqlite", "END"),
+        ("sqlite", "END TRANSACTION"),
+        ("sqlite", "SELECT 1; END"),
+        ("sqlite", "SELECT 1; END TRANSACTION"),
+        ("sqlite", "RELEASE scratch_s"),
+        ("sqlite", "RELEASE SAVEPOINT scratch_s"),
+        ("duckdb", "SELECT 1; END"),
+        ("cockroachdb", "SELECT 1; END"),
+        ("risingwave", "SELECT 1; END"),
+        ("materialize", "SELECT 1; END"),
+        ("vertica", "END"),
+        ("vertica", "SELECT 1; END"),
+    ],
+)
+def test_has_mutation_end_statement(engine: str, sql: str) -> None:
+    """
+    `END` (and SQLite `RELEASE`) commits the open transaction, like `COMMIT`.
+    """
+    assert SQLScript(sql, engine).has_mutation() is True
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        ("sqlite", 'SELECT "END"'),
+        ("sqlite", 'SELECT 1 AS "END"'),
+        ("sqlite", "SELECT CASE WHEN a = 1 THEN 2 END FROM scratch_t"),
+        ("postgresql", "SELECT CASE WHEN a = 1 THEN 2 END FROM scratch_t"),
+        ("postgresql", "RELEASE SAVEPOINT scratch_s"),
+        ("postgresql", "SAVEPOINT scratch_s"),
+        ("sqlite", "SAVEPOINT scratch_s"),
+        ("mysql", "SELECT 1 INTO @v"),
+        ("mysql", "SELECT 1 INTO @my.var"),
+        ("mysql", "SELECT 1, 2 INTO @v, @w"),
+        ("bigquery", "SELECT 1 INTO @v"),
+        ("snowflake", "SELECT a INTO :v FROM scratch_t"),
+        ("oracle", "SELECT a INTO :v FROM scratch_t"),
+        ("db2", "SELECT COUNT(*) INTO app.row_count FROM scratch_t"),
+        ("hana", "SELECT COUNT(*) INTO v FROM scratch_t"),
+        # END closes a procedural block outside the PostgreSQL family.
+        ("oracle", "SELECT 1 FROM dual; END"),
+        ("mysql", "SELECT 1; END"),
+    ],
+)
+def test_has_mutation_end_and_into_reads(engine: str, sql: str) -> None:
+    """
+    Reads that mention `END` or assign into a variable stay reads.
+    """
+    assert SQLScript(sql, engine).has_mutation() is False
+
+
 _TSQL_SESSION_WRITES = [
     # Database context switch.
     "USE master",
