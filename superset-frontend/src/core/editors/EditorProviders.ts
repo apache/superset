@@ -19,7 +19,11 @@
 
 import type { editors } from '@apache-superset/core';
 import { Disposable } from '../models';
-import { createEventEmitter } from '../utils';
+import {
+  createEventEmitter,
+  onExtensionFailure,
+  setRegistration,
+} from '../utils';
 
 type EditorLanguage = editors.EditorLanguage;
 type EditorProvider = editors.EditorProvider;
@@ -104,13 +108,12 @@ class EditorProviders {
       component,
     };
 
-    // Register the provider
-    this.providers.set(id, provider);
-
-    // Map languages to this provider
+    // Restore any displaced language mappings before notifying subscribers.
+    onExtensionFailure(() => this.unregisterProvider(id));
     languages.forEach(language => {
-      this.languageToProvider.set(language, id);
+      setRegistration(this.languageToProvider, language, id);
     });
+    this.providers.set(id, provider);
 
     // Fire registration event
     this.registerEmitter.fire({ editor });

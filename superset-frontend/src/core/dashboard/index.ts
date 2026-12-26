@@ -19,6 +19,7 @@
 import { dashboard as dashboardApi } from '@apache-superset/core';
 import { store } from 'src/views/store';
 import { Disposable } from '../models';
+import { trackSubscription } from '../utils';
 
 /**
  * The host side of the `dashboard` namespace.
@@ -73,6 +74,7 @@ const onDidChangeUnsavedChanges: typeof dashboardApi.onDidChangeUnsavedChanges =
         boundListener(current);
       }
     });
+    trackSubscription(unsubscribe);
     return new Disposable(unsubscribe);
   };
 

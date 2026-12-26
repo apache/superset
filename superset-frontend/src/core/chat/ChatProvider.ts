@@ -25,7 +25,12 @@ import {
   setItem,
 } from 'src/utils/localStorageHelpers';
 import { Disposable } from '../models';
-import { createValueEventEmitter, createEventEmitter } from '../utils';
+import {
+  afterExtensionLoad,
+  createValueEventEmitter,
+  createEventEmitter,
+  onExtensionFailure,
+} from '../utils';
 
 type Chat = chatApi.Chat;
 type DisplayMode = chatApi.DisplayMode;
@@ -83,11 +88,15 @@ class ChatProvider {
     return () => this.stateSubscribers.delete(listener);
   };
 
-  private notifyState(): void {
+  private persistState = () => {
     setItem(LocalStorageKeys.ChatState, {
       open: this.opened,
       mode: this.modeEmitter.getCurrent(),
     });
+  };
+
+  private notifyState(): void {
+    afterExtensionLoad(this.persistState);
     this.stateSubscribers.forEach(fn => fn());
   }
 
@@ -101,6 +110,30 @@ class ChatProvider {
     trigger: ComponentType,
     panel: ComponentType,
   ): Disposable {
+    const {
+      chat: previous,
+      trigger: previousTrigger,
+      panel: previousPanel,
+      opened: wasOpen,
+    } = this;
+    const mode = this.getDisplayMode();
+    onExtensionFailure(() => {
+      if (this.chat) {
+        this.unregisterEmitter.fire(this.chat);
+        if (this.opened) this.closePanel();
+      }
+      this.chat = previous;
+      this.trigger = previousTrigger;
+      this.panel = previousPanel;
+      this.opened = wasOpen;
+      if (mode !== this.getDisplayMode()) this.modeEmitter.fire(mode);
+      if (previous) {
+        this.registerEmitter.fire(previous);
+        if (wasOpen) this.openEmitter.fire();
+      }
+      this.stateSubscribers.forEach(fn => fn());
+    });
+
     if (this.chat) {
       // eslint-disable-next-line no-console
       console.warn(

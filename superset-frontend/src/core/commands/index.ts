@@ -20,6 +20,7 @@ import { useSyncExternalStore } from 'react';
 import { logging } from '@apache-superset/core/utils';
 import { commands as commandsApi } from '@apache-superset/core';
 import { Disposable } from '../models';
+import { onExtensionFailure, setRegistration } from '../utils';
 
 type Command = commandsApi.Command;
 
@@ -51,9 +52,10 @@ export const registerCommand: typeof commandsApi.registerCommand = (
     );
   }
 
-  commandsMap.set(id, command);
   const boundCallback = thisArg ? callback.bind(thisArg) : callback;
-  commandRegistry.set(id, boundCallback);
+  onExtensionFailure(notifyChanged);
+  setRegistration(commandsMap, id, command);
+  setRegistration(commandRegistry, id, boundCallback);
   notifyChanged();
 
   return new Disposable(() => {

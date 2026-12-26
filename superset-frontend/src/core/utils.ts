@@ -19,6 +19,84 @@
 import type { common as core } from '@apache-superset/core';
 import { logging } from '@apache-superset/core/utils';
 
+type Callback = () => void;
+
+interface Activation {
+  subscriptions: Callback[];
+  undo: Callback[];
+  commit: Set<Callback>;
+}
+
+let activation: Activation | undefined;
+
+/**
+ * Capture registrations only for the synchronous call to the entry point.
+ * Extending this scope across an await would mix parallel container loads.
+ */
+export function runExtensionFactory(factory: () => unknown): void {
+  const parent = activation;
+  const scope: Activation = { subscriptions: [], undo: [], commit: new Set() };
+  activation = scope;
+  try {
+    factory();
+  } catch (error) {
+    activation = undefined;
+    // A failed extension must not react to its own unregistration events.
+    for (const restore of [...scope.subscriptions, ...scope.undo.reverse()]) {
+      try {
+        restore();
+      } catch (cleanupError) {
+        logging.error(
+          'Failed to roll back an extension registration',
+          cleanupError,
+        );
+      }
+    }
+    throw error;
+  } finally {
+    activation = parent;
+  }
+  scope.commit.forEach(commit => commit());
+}
+
+/** Record the inverse of a registration only while an extension loads. */
+export function onExtensionFailure(restore: Callback): void {
+  activation?.undo.push(restore);
+}
+
+/** Detach listeners before undoing the registrations they observe. */
+export function trackSubscription(unsubscribe: Callback): void {
+  activation?.subscriptions.push(unsubscribe);
+}
+
+/** Defer irreversible writes until the entry point returns successfully. */
+export function afterExtensionLoad(commit: Callback): void {
+  if (activation) {
+    activation.commit.add(commit);
+  } else {
+    commit();
+  }
+}
+
+/** Unlike disposal, rollback must put back a displaced registration. */
+export function setRegistration<K, V>(
+  registry: Map<K, V>,
+  key: K,
+  value: V,
+): void {
+  if (activation) {
+    const previous = registry.get(key);
+    activation.undo.push(() => {
+      if (previous === undefined) {
+        registry.delete(key);
+      } else {
+        registry.set(key, previous);
+      }
+    });
+  }
+  registry.set(key, value);
+}
+
 type Listener<T> = (e: T) => unknown;
 
 /** A stateless event emitter exposing a VS Code-style `event` subscriber. */
@@ -43,8 +121,12 @@ export function createEventEmitter<T>(): EventEmitter<T> {
   const listeners = new Set<Listener<T>>();
   const subscribe: core.Event<T> = (listener, thisArgs) => {
     const bound = thisArgs ? listener.bind(thisArgs) : listener;
+    const dispose = () => listeners.delete(bound);
+    if (!listeners.has(bound)) {
+      trackSubscription(dispose);
+    }
     listeners.add(bound);
-    return { dispose: () => listeners.delete(bound) };
+    return { dispose };
   };
   return {
     // Each listener is isolated. Listeners come from extensions as well as
