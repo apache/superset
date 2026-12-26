@@ -22,7 +22,11 @@ from marshmallow.exceptions import ValidationError
 
 from superset.commands.base import BaseCommand
 from superset.commands.dataset.importers import v1
-from superset.commands.exceptions import CommandInvalidError, ImportRefusedError
+from superset.commands.exceptions import (
+    CommandInvalidError,
+    ImportDatasetConflictError,
+    ImportRefusedError,
+)
 from superset.commands.importers.exceptions import IncorrectVersionError
 
 logger = logging.getLogger(__name__)
@@ -70,6 +74,11 @@ class ImportDatasetsCommand(BaseCommand):
                 raise
             except ImportRefusedError:
                 # the bundle itself was refused; the handler logs it as a warning
+                raise
+            except ImportDatasetConflictError as ex:
+                # expected, client-caused naming conflict; the API layer turns
+                # this into a 409, so don't log it as an unhandled exception
+                logger.warning("Import command failed: %s", ex)
                 raise
             except Exception:
                 # validation succeeded but something went wrong
