@@ -171,3 +171,38 @@ test('should render message when wrong value provided for custom_doc_urls', () =
   const button = screen.queryByText('Error message');
   expect(button).toBeInTheDocument();
 });
+
+test('should hint that the dataset may be out of sync on a missing column', async () => {
+  const missingColumnProps = {
+    ...mockedProps,
+    error: {
+      ...mockedProps.error,
+      error_type: ErrorTypeEnum.COLUMN_DOES_NOT_EXIST_ERROR,
+    },
+  };
+  render(<DatabaseErrorMessage {...missingColumnProps} />, { useRedux: true });
+  await userEvent.click(screen.getByText('See more'));
+  expect(screen.getByText(/may be out of sync/)).toBeInTheDocument();
+});
+
+test('should NOT hint at a sync for other database errors', async () => {
+  render(<DatabaseErrorMessage {...mockedProps} />, { useRedux: true });
+  await userEvent.click(screen.getByText('See more'));
+  expect(screen.queryByText(/may be out of sync/)).not.toBeInTheDocument();
+});
+
+test('should NOT hint that the dataset may be out of sync in SQL Lab', async () => {
+  const sqlLabMissingColumnProps = {
+    ...mockedProps,
+    source: 'sqllab' as ErrorSource,
+    error: {
+      ...mockedProps.error,
+      error_type: ErrorTypeEnum.COLUMN_DOES_NOT_EXIST_ERROR,
+    },
+  };
+  render(<DatabaseErrorMessage {...sqlLabMissingColumnProps} />, {
+    useRedux: true,
+  });
+  await userEvent.click(screen.getByText('See more'));
+  expect(screen.queryByText(/may be out of sync/)).not.toBeInTheDocument();
+});
