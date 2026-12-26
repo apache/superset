@@ -401,7 +401,8 @@ While a scope with active filters is present:
   supplies with them. Filters can be added but not removed, and time windows,
   time columns and relative anchors the dashboard sets (including time-series
   cross-filters) cannot be changed. Charts that are not on the scoped
-  dashboard, and unsaved chart state (`form_data_key`), are refused.
+  dashboard, and unsaved chart state (`form_data_key` or `permalink_key`), are
+  refused even when the request identifies a chart on the dashboard.
 - `query_dataset`, `get_table` (datasets) and `execute_sql` apply the
   filters from dashboard charts backed by the queried dataset, respecting
   native-filter chart scoping. Datasets outside the dashboard use the combined
@@ -2711,10 +2712,12 @@ A headline is only returned when it matches the rendered chart, so `value` is
   aggregations still include those rows.
 - The aggregation is `raw` ("Overall value") and the chart has no saved query
   context. That value comes from a second query that only a saved query context
-  carries, so unsaved and `form_data_key` requests return `null`.
+  carries, so queries using `form_data_key` or `permalink_key` return `null`.
 
-When `form_data_key` is supplied, the headline follows the unsaved visualization
-type, including when switching to or from a Big Number chart.
+For Explore state, pass the `form_data_key=` URL parameter as `form_data_key`
+or an Explore permalink (`/explore/p/<key>/` URL or key) as `permalink_key`,
+not both. The headline follows the visualization type in that state, including
+when switching to or from a Big Number chart.
 
 ## Dataset query dimensions and nested fields
 
