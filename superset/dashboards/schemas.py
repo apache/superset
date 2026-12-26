@@ -1255,7 +1255,7 @@ class GetFavStarIdsSchema(Schema):
 
 
 class ImportV1DashboardSchema(Schema):
-    dashboard_title = fields.String(required=True)
+    dashboard_title = fields.String(required=True, allow_none=True)
     description = fields.String(allow_none=True)
     # Unlike DashboardPutSchema, this is validated unconditionally, even for
     # a value that matches what's already stored under the same uuid. A ZIP
