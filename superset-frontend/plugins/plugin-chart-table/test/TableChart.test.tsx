@@ -566,6 +566,86 @@ test('renders time comparison grouping headers without configured header groups'
   expect(container.querySelector('.anticon-minus-circle')).toBeInTheDocument();
 });
 
+test.each([
+  { serverPagination: true, sortableComparisons: false },
+  { serverPagination: false, sortableComparisons: true },
+])(
+  'time comparison #, △ and % headers sortable: $sortableComparisons with server pagination: $serverPagination',
+  ({ serverPagination, sortableComparisons }) => {
+    const props = transformProps({
+      ...testData.comparison,
+      rawFormData: {
+        ...testData.comparison.rawFormData,
+        server_pagination: serverPagination,
+      },
+    });
+
+    const { container } = render(<TableChart {...props} sticky={false} />);
+    const headers = Array.from(
+      container.querySelectorAll<HTMLElement>('thead th[data-column-name]'),
+    );
+    const hasSortIcon = (th: HTMLElement) =>
+      th.querySelector('.anticon-column-height') !== null;
+    const comparisonHeaders = headers.filter(th =>
+      ['#', '△', '%'].includes(th.textContent ?? ''),
+    );
+    const mainHeaders = headers.filter(th =>
+      ['metric_1', 'metric_2'].includes(th.textContent ?? ''),
+    );
+
+    expect(comparisonHeaders).toHaveLength(6);
+    expect(mainHeaders).toHaveLength(2);
+    // "Main" is the metric itself, so it always sorts
+    mainHeaders.forEach(th => expect(hasSortIcon(th)).toBe(true));
+    comparisonHeaders.forEach(th =>
+      expect(hasSortIcon(th)).toBe(sortableComparisons),
+    );
+  },
+);
+
+test.each(['#', '%'])(
+  'a dimension labelled %s still sorts with time comparison and server pagination',
+  label => {
+    const [result] = testData.comparison.queriesData;
+    const props = transformProps({
+      ...testData.comparison,
+      rawFormData: {
+        ...testData.comparison.rawFormData,
+        groupby: [label],
+        server_pagination: true,
+      },
+      queriesData: [
+        {
+          ...result,
+          data: result.data.map(row => ({
+            ...row,
+            [label]: 'a',
+          })),
+          colnames: [...result.colnames, label],
+          coltypes: [...result.coltypes, GenericDataType.String],
+        },
+        ...testData.comparison.queriesData.slice(1),
+      ],
+    });
+
+    const { container } = render(<TableChart {...props} sticky={false} />);
+    const sameLabelHeaders = Array.from(
+      container.querySelectorAll<HTMLElement>('thead th[data-column-name]'),
+    ).filter(th => th.textContent === label);
+    // the dimension plus one comparison column per metric
+    expect(sameLabelHeaders).toHaveLength(3);
+    // dimensions render before the metrics
+    const [dimensionHeader, ...comparisonHeaders] = sameLabelHeaders;
+
+    comparisonHeaders.forEach(th =>
+      expect(th.querySelector('.anticon-column-height')).toBeNull(),
+    );
+    expect(
+      dimensionHeader?.querySelector('.anticon-column-height'),
+    ).toBeInTheDocument();
+  },
+);
+
 test('does not show a comparison hide toggle when a group spans mixed comparison keys', () => {
   const base = transformProps(testData.comparison);
   const mainColumn = base.columns.find(column => column.label === 'Main');

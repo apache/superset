@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { t } from '@apache-superset/core/translation';
 import {
   AdhocColumn,
   BuildQuery,
@@ -267,9 +268,22 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
 
     // getting sort by in case of server pagination from own state
     let sortByFromOwnState: QueryFormOrderBy[] | undefined;
-    if (Array.isArray(ownState?.sortBy) && ownState?.sortBy.length > 0) {
-      const [{ key, desc }] = ownState.sortBy;
+    // Saved state can hold a malformed first entry, so read it defensively.
+    const { key, desc } = ensureIsArray(ownState?.sortBy)[0] ?? {};
+    if (typeof key === 'string') {
       const metricLabels = ensureIsArray(metrics).map(getMetricLabel);
+      // A percent metric `%metric` sorts by `metric`: the same order while the
+      // metric's total is positive, which covers the usual case.
+      const findMetric = (metricKey: string) =>
+        metricLabels.find(metric => metric === metricKey) ??
+        metricLabels.find(metric => `%${metric}` === metricKey);
+      // With time comparison the table shows "Main <metric>" next to the
+      // "#", "△" and "%" comparison columns. "Main" is the metric itself, so it
+      // can sort on the server. The comparison columns are computed after the
+      // query runs, so the table doesn't offer sorting on them.
+      const mainPrefix = [`${t('Main')} `, 'Main '].find(prefix =>
+        key.startsWith(prefix),
+      );
       const label =
         [
           ...columns,
@@ -277,8 +291,13 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
         ]
           .map(getColumnLabel)
           .find(column => column === key) ??
-        metricLabels.find(metric => metric === key) ??
-        metricLabels.find(metric => `%${metric}` === key);
+        findMetric(key) ??
+        // `metrics` (not `baseQueryObject.metrics`) also holds the percent
+        // metrics, so a chart with only percent metrics counts as comparing.
+        (isTimeComparison(formData, { ...baseQueryObject, metrics }) &&
+        mainPrefix
+          ? findMetric(key.slice(mainPrefix.length))
+          : undefined);
       // the chart may no longer have the column
       if (label) {
         sortByFromOwnState = [[label, !desc]];

@@ -16,7 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ChartDataResponseResult, VizType } from '@superset-ui/core';
+import {
+  ChartDataResponseResult,
+  ComparisonType,
+  QueryMode,
+  VizType,
+} from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import {
   TableChartFormData,
@@ -113,4 +118,47 @@ export const basicData: Partial<ChartDataResponseResult> = {
       'Abc.com': 120,
     },
   ],
+};
+
+export const timeComparisonFormData: TableChartFormData = {
+  datasource: '1__table',
+  viz_type: VizType.Table,
+  query_mode: QueryMode.Aggregate,
+  groupby: ['name'],
+  metrics: ['sum__num'],
+  percent_metrics: null,
+  time_compare: ['1 year ago'],
+  comparison_type: ComparisonType.Values,
+  include_search: false,
+  page_length: 10,
+  show_cell_bars: true,
+  table_timestamp_format: 'smart_date',
+};
+
+const timeComparisonRecords = [
+  ['Michael', 2467063, 2316040],
+  ['Christopher', 1725265, 1802114],
+  ['David', 1570516, 1498270],
+  ['James', 1506025, 1554409],
+  ['John', 1426074, 1390032],
+];
+
+export const timeComparisonData: Partial<ChartDataResponseResult> = {
+  colnames: ['name', 'sum__num', 'sum__num__1 year ago'],
+  coltypes: [
+    GenericDataType.String,
+    GenericDataType.Numeric,
+    GenericDataType.Numeric,
+  ],
+  data: timeComparisonRecords.map(([name, current, previous]) => ({
+    name,
+    sum__num: current,
+    'sum__num__1 year ago': previous,
+  })),
+};
+
+export const timeComparisonRowCount: Partial<ChartDataResponseResult> = {
+  colnames: ['rowcount'],
+  coltypes: [GenericDataType.Numeric],
+  data: [{ rowcount: timeComparisonRecords.length }],
 };

@@ -22,7 +22,14 @@ import { DataRecord, SuperChart, VizType } from '@superset-ui/core';
 import TableChartPlugin, {
   TableChartProps,
 } from '@superset-ui/plugin-chart-table';
-import { basicFormData, basicData, birthNames } from './testData';
+import {
+  basicFormData,
+  basicData,
+  birthNames,
+  timeComparisonData,
+  timeComparisonFormData,
+  timeComparisonRowCount,
+} from './testData';
 import { withResizableChartDemo } from '@storybook-shared';
 
 export default {
@@ -204,5 +211,50 @@ BigTable.parameters = {
   initialSize: {
     width: 620,
     height: 440,
+  },
+};
+
+// With server pagination the "#", "△" and "%" comparison columns are computed
+// after the query runs, so they don't offer sorting; "Main" sorts as usual.
+export const TimeComparison = ({
+  serverPagination,
+  width,
+  height,
+}: {
+  serverPagination: boolean;
+  width: number;
+  height: number;
+}) => (
+  <SuperChart
+    chartType={VizType.Table}
+    datasource={{
+      columnFormats: {},
+    }}
+    width={width}
+    height={height}
+    queriesData={
+      serverPagination
+        ? [timeComparisonData, timeComparisonRowCount]
+        : [timeComparisonData]
+    }
+    formData={{
+      ...timeComparisonFormData,
+      server_pagination: serverPagination,
+    }}
+  />
+);
+TimeComparison.args = {
+  serverPagination: true,
+};
+TimeComparison.argTypes = {
+  serverPagination: {
+    control: 'boolean',
+    name: 'Server pagination',
+  },
+};
+TimeComparison.parameters = {
+  initialSize: {
+    width: 680,
+    height: 320,
   },
 };
