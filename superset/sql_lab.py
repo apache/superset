@@ -350,9 +350,9 @@ def apply_limit(
     sqllab_ctas_no_limit = app.config["SQLLAB_CTAS_NO_LIMIT"]
     sql_max_row = app.config["SQL_MAX_ROW"]
 
-    # Do not apply limit to the CTA queries when SQLLAB_CTAS_NO_LIMIT is set to true
+    # Do not apply limit to the CTAS/CVAS target when SQLLAB_CTAS_NO_LIMIT is True
     if parsed_statement.is_mutating() or (
-        query.select_as_cta_used and sqllab_ctas_no_limit
+        is_ctas_target and sqllab_ctas_no_limit
     ):
         return
 
@@ -693,26 +693,24 @@ def execute_sql_statements(  # noqa: C901
         ):
             raise SupersetInvalidCVASException()
 
-        query.select_as_cta_used = True
-
     # Apply limits before wrapping the last SELECT in CREATE TABLE/VIEW AS:
     # once wrapped as exp.Create, parsed_statement.is_mutating() returns True
     # and apply_limit() would skip it even when SQLLAB_CTAS_NO_LIMIT is False.
     # Only the final statement being wrapped as CTAS/CVAS uses the exact limit
     # without the +1 probe row.
     last_index = len(parsed_script.statements) - 1
-    for index, statement in enumerate(parsed_script.statements):
-        apply_limit(
-            query,
-            statement,
-            is_ctas_target=bool(query.select_as_cta and index == last_index),
-        )
+    for index, parsed_statement in enumerate(parsed_script.statements):
+        if query.select_as_cta and index == last_index:
+            apply_limit(query, parsed_statement, is_ctas_target=True)
+        else:
+            apply_limit(query, parsed_statement)
 
     if query.select_as_cta:
         parsed_script.statements[-1] = apply_ctas(  # type: ignore
             query,
             parsed_script.statements[-1],
         )
+        query.select_as_cta_used = True
 
     # Build the execution blocks, applying `SQL_QUERY_MUTATOR` per
     # `MUTATE_AFTER_SPLIT` (shared with the async path in `celery_task` so the

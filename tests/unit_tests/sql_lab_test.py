@@ -3655,6 +3655,7 @@ def test_execute_sql_statements_ctas_respects_sqllab_ctas_no_limit(
     executed_sqls: list[str] = []
 
     def _capture_execute(q: Query, _cursor: Any, _log_params: Any = None) -> Any:
+        assert q.executed_sql is not None
         executed_sqls.append(q.executed_sql)
         return MagicMock(size=0, columns=[])
 
@@ -3684,22 +3685,25 @@ def test_execute_sql_statements_ctas_respects_sqllab_ctas_no_limit(
     )
 
     assert len(executed_sqls) == 1
-    executed_upper = executed_sqls[0].upper()
+    executed_upper = executed_sqls[0].upper().rstrip()
     assert f"CREATE {ctas_method}" in executed_upper
     if expected_limit is not None:
-        assert expected_limit in executed_upper
+        assert executed_upper.endswith(expected_limit)
     else:
         assert "LIMIT" not in executed_upper
 
 
+@pytest.mark.parametrize("sqllab_ctas_no_limit", [False, True])
 def test_execute_sql_statements_multi_statement_ctas_probe_vs_exact_limit(
     mocker: MockerFixture,
     app: SupersetApp,
+    sqllab_ctas_no_limit: bool,
 ) -> None:
     """
     In a multi-statement CTAS script, earlier SELECT statements keep the +1
-    probe row (LIMIT 101) while only the final CTAS target uses the exact
-    effective limit (LIMIT 100).
+    probe row (LIMIT 101) regardless of SQLLAB_CTAS_NO_LIMIT, while only the
+    final CTAS target uses either the exact effective limit (LIMIT 100) or no
+    automatic limit when SQLLAB_CTAS_NO_LIMIT=True.
     """
     from contextlib import contextmanager
     from datetime import datetime, timezone
@@ -3754,6 +3758,7 @@ def test_execute_sql_statements_multi_statement_ctas_probe_vs_exact_limit(
     executed_sqls: list[str] = []
 
     def _capture_execute(q: Query, _cursor: Any, _log_params: Any = None) -> Any:
+        assert q.executed_sql is not None
         executed_sqls.append(q.executed_sql)
         return MagicMock(size=0, columns=[])
 
@@ -3765,7 +3770,7 @@ def test_execute_sql_statements_multi_statement_ctas_probe_vs_exact_limit(
     mocker.patch.dict(
         app.config,
         {
-            "SQLLAB_CTAS_NO_LIMIT": False,
+            "SQLLAB_CTAS_NO_LIMIT": sqllab_ctas_no_limit,
             "SQL_MAX_ROW": 1000,
             "MUTATE_AFTER_SPLIT": False,
             "SQL_QUERY_MUTATOR": None,
@@ -3783,19 +3788,24 @@ def test_execute_sql_statements_multi_statement_ctas_probe_vs_exact_limit(
     )
 
     assert len(executed_sqls) == 2
-    assert "LIMIT 101" in executed_sqls[0].upper()
-    assert "CREATE TABLE" in executed_sqls[1].upper()
-    assert "LIMIT 100" in executed_sqls[1].upper()
-    assert "LIMIT 101" not in executed_sqls[1].upper()
+    assert executed_sqls[0].upper().rstrip().endswith("LIMIT 101")
+    final_upper = executed_sqls[1].upper().rstrip()
+    assert "CREATE TABLE" in final_upper
+    if sqllab_ctas_no_limit:
+        assert "LIMIT" not in final_upper
+    else:
+        assert final_upper.endswith("LIMIT 100")
 
 
 @pytest.mark.parametrize(
-    ("mode", "sqllab_ctas_no_limit", "expected_rows"),
+    ("mode", "query_limit", "sql_max_row", "sqllab_ctas_no_limit", "expected_rows"),
     [
-        ("TABLE", False, 100),
-        ("VIEW", False, 100),
-        ("TABLE", True, 600),
-        ("SELECT", False, 100),
+        ("TABLE", 100, 1000, False, 100),
+        ("VIEW", 100, 1000, False, 100),
+        ("TABLE", None, 500, False, 500),
+        ("TABLE", 100, 1000, True, 600),
+        ("VIEW", 100, 1000, True, 600),
+        ("SELECT", 100, 1000, False, 100),
     ],
 )
 def test_execute_sql_statements_sqlite_actual_row_counts(
@@ -3803,13 +3813,16 @@ def test_execute_sql_statements_sqlite_actual_row_counts(
     app: SupersetApp,
     tmp_path: Any,
     mode: str,
+    query_limit: int | None,
+    sql_max_row: int,
     sqllab_ctas_no_limit: bool,
     expected_rows: int,
 ) -> None:
     """
     Execute production-generated SQL against 600 real SQLite rows and verify:
-    - CTAS TABLE and CVAS VIEW materialize/expose exactly 100 rows when limited.
-    - CTAS TABLE with SQLLAB_CTAS_NO_LIMIT=True materializes all 600 rows.
+    - CTAS TABLE and CVAS VIEW materialize/expose exact effective row counts.
+    - SQL_MAX_ROW=500 fallback caps CTAS TABLE at 500 rows when query.limit is None.
+    - CTAS TABLE and CVAS VIEW with SQLLAB_CTAS_NO_LIMIT=True return all 600 rows.
     - Regular SELECT fetches 101 probe rows (LIMIT 101) and trims results to 100.
     """
     import sqlite3
@@ -3848,7 +3861,7 @@ def test_execute_sql_statements_sqlite_actual_row_counts(
     target_name = f"target_{mode.lower()}"
     query = Query(
         sql="SELECT id, val FROM source_items ORDER BY id",
-        limit=100,
+        limit=query_limit,
         select_as_cta=is_cta,
         ctas_method=mode if is_cta else "TABLE",
         tmp_table_name=target_name if is_cta else None,
@@ -3867,7 +3880,7 @@ def test_execute_sql_statements_sqlite_actual_row_counts(
         app.config,
         {
             "SQLLAB_CTAS_NO_LIMIT": sqllab_ctas_no_limit,
-            "SQL_MAX_ROW": 1000,
+            "SQL_MAX_ROW": sql_max_row,
             "MUTATE_AFTER_SPLIT": False,
             "SQL_QUERY_MUTATOR": None,
         },
@@ -3883,19 +3896,23 @@ def test_execute_sql_statements_sqlite_actual_row_counts(
         log_params={},
     )
 
+    assert query.executed_sql is not None
+    executed_upper = query.executed_sql.upper().rstrip()
     if is_cta:
-        executed_upper = query.executed_sql.upper()
         if sqllab_ctas_no_limit:
             assert "LIMIT" not in executed_upper
         else:
-            assert "LIMIT 100" in executed_upper
+            assert executed_upper.endswith(f"LIMIT {expected_rows}")
+        count_queries = {
+            "TABLE": "SELECT COUNT(*) FROM target_table",
+            "VIEW": "SELECT COUNT(*) FROM target_view",
+        }
         verify_conn = sqlite3.connect(db_file)
-        actual_count = verify_conn.execute(
-            f"SELECT COUNT(*) FROM {target_name}"  # noqa: S608
-        ).fetchone()[0]
+        actual_count = verify_conn.execute(count_queries[mode]).fetchone()[0]
         verify_conn.close()
         assert actual_count == expected_rows
     else:
-        assert "LIMIT 101" in query.executed_sql.upper()
+        assert executed_upper.endswith("LIMIT 101")
+        assert payload is not None
         assert len(payload["data"]) == expected_rows
         assert query.rows == expected_rows
