@@ -28,6 +28,8 @@ Usage:
         run_canvas_widget,
     )
 
+    # The run functions also refuse without the export permission; checking
+    # first lets a route answer 403 before it starts work.
     if can_export_canvas(canvas_id) and can_export_data():
         result = run_canvas_widget(canvas_id, node_id, filters, cross_filters)
 """
@@ -49,8 +51,7 @@ def run_canvas_widget(
     """
     Run one data widget of a canvas as the current user, with filters applied.
 
-    Does not check the export permission; callers must call
-    ``can_export_canvas()`` and ``can_export_data()`` first. Unlike
+    Checks canvas read access and the data export permission itself. Unlike
     ``iter_canvas_widget_results``, failures raise and ``skipped_reason`` is
     always ``None`` on the returned result. A filter value that passes the shape
     check but is not a valid ``RuntimeFilter``, or more than 100 filters reaching
@@ -63,8 +64,10 @@ def run_canvas_widget(
     :returns: The widget's query results.
     :raises Exception: A not-found exception (HTTP 404 semantics) if the canvas
         is missing, unreadable or has the feature flag off, or has no such node;
-        a security exception (HTTP 403 semantics) if the user may not access the
-        dataset or semantic view; or a query-failure exception if the query fails.
+        a forbidden exception (HTTP 403 semantics) without the data export
+        permission; a security exception (HTTP 403 semantics) if the user may not
+        access the dataset or semantic view; or a query-failure exception if the
+        query fails.
     :raises ValueError: If the node is not a data widget.
     """
     raise NotImplementedError("Function will be replaced during initialization")
@@ -84,13 +87,15 @@ def iter_canvas_widget_results(
     passes the shape check but is not a valid ``RuntimeFilter``, or more than 100
     filters reaching the widget, which fail the widget rather than being dropped.
     A missing or unreadable canvas yields nothing. A Celery soft time limit
-    propagates. Callers must check ``can_export_canvas()`` and
-    ``can_export_data()`` first.
+    propagates.
 
     :param canvas_id: The canvas ID or UUID.
     :param filters: Filter values, keyed by the node that sets them.
     :param cross_filters: Cross-filter values, keyed by the node that sets them.
     :returns: An iterator of per-widget results.
+    :raises Exception: A forbidden exception (HTTP 403 semantics) without the
+        data export permission, raised by the call itself rather than when the
+        first result is requested.
     """
     raise NotImplementedError("Function will be replaced during initialization")
 
@@ -123,8 +128,7 @@ def can_export_canvas(canvas_id: int | UUID) -> bool:
     """
     Check whether the current user may export a canvas.
 
-    Does not check the data export permission; callers also need
-    ``can_export_data()``.
+    Does not check the data export permission; see ``can_export_data()``.
 
     :param canvas_id: The canvas ID or UUID.
     :returns: True if the user can read the canvas; False if it does not exist,

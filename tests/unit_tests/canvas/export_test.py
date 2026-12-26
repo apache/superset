@@ -178,6 +178,31 @@ def test_missing_can_read_canvas_means_not_found(
     can_read.assert_any_call("can_read", "Canvas")
 
 
+@pytest.mark.parametrize("granular", [False, True])
+def test_running_widgets_needs_the_data_export_permission(
+    canvas: Any,
+    can_read: MagicMock,
+    run_binding: MagicMock,
+    mocker: MockerFixture,
+    granular: bool,
+) -> None:
+    from superset.canvas.export import iter_canvas_widget_results, run_canvas_widget
+    from superset.commands.canvas.exceptions import CanvasExportForbiddenError
+
+    mocker.patch(
+        "superset.canvas.export.is_feature_enabled",
+        side_effect=lambda flag: flag == "CANVAS" or granular,
+    )
+    can_read.side_effect = lambda permission, view: permission == "can_read"
+
+    with pytest.raises(CanvasExportForbiddenError):
+        run_canvas_widget(100, "chart", {}, {})
+    # Refused at the call, before any result is requested.
+    with pytest.raises(CanvasExportForbiddenError):
+        iter_canvas_widget_results(100, {}, {})
+    run_binding.assert_not_called()
+
+
 def test_row_filter_applies(
     canvas: Any, can_read: MagicMock, run_binding: MagicMock, mocker: MockerFixture
 ) -> None:

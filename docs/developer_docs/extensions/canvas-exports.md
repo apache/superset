@@ -32,8 +32,8 @@ Import them from `superset_core.canvas.export`.
 
 | Signature | Purpose |
 | --- | --- |
-| `run_canvas_widget(canvas_id: int \| UUID, node_id: str, filters: Mapping[str, Any], cross_filters: Mapping[str, Any]) -> CanvasWidgetResult` | Runs one data widget as the current user. Failures raise. |
-| `iter_canvas_widget_results(canvas_id: int \| UUID, filters: Mapping[str, Any], cross_filters: Mapping[str, Any]) -> Iterator[CanvasWidgetResult]` | Yields one result per data widget, across all tabs, in reading order. A failing widget yields a skipped result. |
+| `run_canvas_widget(canvas_id: int \| UUID, node_id: str, filters: Mapping[str, Any], cross_filters: Mapping[str, Any]) -> CanvasWidgetResult` | Runs one data widget as the current user. Checks the data export permission. Failures raise. |
+| `iter_canvas_widget_results(canvas_id: int \| UUID, filters: Mapping[str, Any], cross_filters: Mapping[str, Any]) -> Iterator[CanvasWidgetResult]` | Yields one result per data widget, across all tabs, in reading order. Checks the data export permission. A failing widget yields a skipped result. |
 | `describe_canvas_export(canvas_id: int \| UUID, filters: Mapping[str, Any], cross_filters: Mapping[str, Any]) -> CanvasExportInfo` | Returns the title, URL and applied filters that accompany a canvas export. |
 | `can_export_canvas(canvas_id: int \| UUID) -> bool` | Checks that the current user can read the canvas. |
 | `can_export_data() -> bool` | Checks that the current user holds the data export permission. |
@@ -70,8 +70,8 @@ The host raises its own exception classes, which extensions cannot import. Catch
 
 | Function | Raises |
 | --- | --- |
-| `run_canvas_widget` | A not-found exception (HTTP 404 semantics) for a missing or unreadable canvas, the CANVAS feature flag being off, a node that does not exist, or a node whose widget type or entity does not resolve. A `ValueError` for a node that is not a data widget. A pydantic `ValidationError` for a filter value that passes the shape check but is invalid, or when more than 100 filters reach the widget; treat it as HTTP 400. A security exception (HTTP 403 semantics) when the user may not access the dataset or semantic view, and a query-failure exception when the query fails. |
-| `iter_canvas_widget_results` | Nothing for a failing widget, including one with an invalid filter value, which yields a result skipped with `SkipReason.GENERAL` instead. A missing or unreadable canvas yields no results; a Celery soft time limit propagates. |
+| `run_canvas_widget` | A not-found exception (HTTP 404 semantics) for a missing or unreadable canvas, the CANVAS feature flag being off, a node that does not exist, or a node whose widget type or entity does not resolve. A `ValueError` for a node that is not a data widget. A pydantic `ValidationError` for a filter value that passes the shape check but is invalid, or when more than 100 filters reach the widget; treat it as HTTP 400. A forbidden exception (HTTP 403 semantics) when the user lacks the data export permission. A security exception (HTTP 403 semantics) when the user may not access the dataset or semantic view, and a query-failure exception when the query fails. |
+| `iter_canvas_widget_results` | A forbidden exception (HTTP 403 semantics) when the user lacks the data export permission, raised by the call itself, before any result is requested. Nothing for a failing widget, including one with an invalid filter value, which yields a result skipped with `SkipReason.GENERAL` instead. A missing or unreadable canvas yields no results; a Celery soft time limit propagates. |
 | `describe_canvas_export` | A not-found exception (HTTP 404 semantics) for a missing or unreadable canvas. |
 | `can_export_canvas` | Never raises; returns `False` when the canvas is missing or unreadable. |
 | `as_user` | A `ValueError` on entry when no user has the given ID. |
@@ -80,11 +80,11 @@ The host raises its own exception classes, which extensions cannot import. Catch
 
 Every function checks that the user can read the canvas. A canvas that is missing, unreadable, or hidden by the `CANVAS` feature flag counts as not found. Data access, row-level security and caching apply to each widget as on screen.
 
-These functions do not check the export permission. Call both `can_export_canvas(canvas_id)` and `can_export_data()` before any export, and return a 403 when either is false.
+`run_canvas_widget` and `iter_canvas_widget_results` also check the data export permission, and refuse with a forbidden exception without it. `describe_canvas_export` does not, as it returns no data. Call `can_export_canvas(canvas_id)` and `can_export_data()` first anyway, so your route can return a 403 before it starts work, and so your frontend can hide the menu item.
 
 ## Background tasks
 
-The [task framework](./tasks.md) does not set a user in background tasks. Wrap the work in `as_user` so queries run with the permissions of the user who started the export. Take `user_id` from the request's authenticated user and store it with the task; never accept it from the client. Check `can_export_canvas` and `can_export_data` before queuing the task, and again inside `as_user` if the task may run long after the request.
+The [task framework](./tasks.md) does not set a user in background tasks. Wrap the work in `as_user` so queries run with the permissions of the user who started the export. Take `user_id` from the request's authenticated user and store it with the task; never accept it from the client. Check `can_export_canvas` and `can_export_data` before queuing the task. Inside `as_user`, the run functions check the data export permission again, so a permission removed after the task was queued still stops the export.
 
 ```python
 from superset_core.canvas.export import (

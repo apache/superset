@@ -56,6 +56,7 @@ from superset.canvas.definition.schemas import ROOT_ID
 from superset.canvas.definition.scopes import reading_order, resolve_scopes
 from superset.canvas.export_filters import reaching_values
 from superset.commands.canvas.exceptions import (
+    CanvasExportForbiddenError,
     CanvasNotFoundError,
     CanvasPlacementNotFoundError,
 )
@@ -98,6 +99,11 @@ def can_export_data() -> bool:
     if is_feature_enabled("GRANULAR_EXPORT_CONTROLS"):
         return security_manager.can_access("can_export_data", "Superset")
     return security_manager.can_access("can_csv", "Superset")
+
+
+def _check_export_data() -> None:
+    if not can_export_data():
+        raise CanvasExportForbiddenError()
 
 
 @dataclass(frozen=True)
@@ -203,11 +209,13 @@ def run_canvas_widget(
 ) -> CanvasWidgetResult:
     """Run one data widget with the filter values that reach it.
 
-    Raises CanvasNotFoundError without read access, CanvasPlacementNotFoundError
-    for a missing node or one whose widget doesn't resolve, ValueError for a
-    node that is not a data widget, and whatever the query raises.
+    Raises CanvasNotFoundError without read access, CanvasExportForbiddenError
+    without the data export permission, CanvasPlacementNotFoundError for a
+    missing node or one whose widget doesn't resolve, ValueError for a node
+    that is not a data widget, and whatever the query raises.
     """
     read = _read(canvas_id)
+    _check_export_data()
     if node_id not in read.types:
         raise CanvasPlacementNotFoundError()
     if (widget := _data_widget(read, node_id)) is None:
@@ -222,13 +230,24 @@ def iter_canvas_widget_results(
 ) -> Iterator[CanvasWidgetResult]:
     """Yield each data widget's result in reading order; nothing without access.
 
-    A failing widget yields a `SkipReason.GENERAL` result instead of raising;
-    a Celery soft time limit stops the whole export.
+    Raises CanvasExportForbiddenError without the data export permission, at
+    the call rather than on the first result. A failing widget yields a
+    `SkipReason.GENERAL` result instead of raising; a Celery soft time limit
+    stops the whole export.
     """
     try:
         read = _read(canvas_id)
     except CanvasNotFoundError:
-        return
+        return iter(())
+    _check_export_data()
+    return _iter_results(read, filters, cross_filters)
+
+
+def _iter_results(
+    read: _ReadCanvas,
+    filters: Mapping[str, Any],
+    cross_filters: Mapping[str, Any],
+) -> Iterator[CanvasWidgetResult]:
     widgets = _data_widgets(read)
     for node_id, widget in widgets.items():
         try:
