@@ -1,0 +1,79 @@
+{
+  "viz_type": "histogram_v2",
+  "cases": [
+    {
+      "name": "basic",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "histogram_v2",
+        "column": "num",
+        "groupby": [
+          "country"
+        ],
+        "bins": 10,
+        "normalize": false,
+        "cumulative": false,
+        "adhoc_filters": [
+          {
+            "expressionType": "SIMPLE",
+            "clause": "WHERE",
+            "subject": "country",
+            "operator": "IN",
+            "comparator": [
+              "US",
+              "CA"
+            ]
+          }
+        ],
+        "row_limit": 10000,
+        "time_range": "No filter"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [
+            {
+              "col": "country",
+              "op": "IN",
+              "val": [
+                "US",
+                "CA"
+              ]
+            }
+          ],
+          "extras": {
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            "country",
+            "num"
+          ],
+          "annotation_layers": [],
+          "row_limit": 10000,
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {},
+          "post_processing": [
+            {
+              "operation": "histogram",
+              "options": {
+                "column": "num",
+                "groupby": [
+                  "country"
+                ],
+                "bins": 10,
+                "cumulative": false,
+                "normalize": false
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

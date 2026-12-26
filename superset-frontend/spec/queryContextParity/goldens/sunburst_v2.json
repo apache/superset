@@ -1,0 +1,94 @@
+{
+  "viz_type": "sunburst_v2",
+  "cases": [
+    {
+      "name": "sorted",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "sunburst_v2",
+        "columns": [
+          "country",
+          "region"
+        ],
+        "metric": {
+          "expressionType": "SIMPLE",
+          "column": {
+            "column_name": "num"
+          },
+          "aggregate": "SUM",
+          "label": "SUM(num)"
+        },
+        "sort_by_metric": true,
+        "adhoc_filters": [
+          {
+            "expressionType": "SIMPLE",
+            "clause": "WHERE",
+            "subject": "country",
+            "operator": "IN",
+            "comparator": [
+              "US",
+              "CA"
+            ]
+          }
+        ],
+        "row_limit": 1000,
+        "time_range": "No filter"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [
+            {
+              "col": "country",
+              "op": "IN",
+              "val": [
+                "US",
+                "CA"
+              ]
+            }
+          ],
+          "extras": {
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            "country",
+            "region"
+          ],
+          "metrics": [
+            {
+              "expressionType": "SIMPLE",
+              "column": {
+                "column_name": "num"
+              },
+              "aggregate": "SUM",
+              "label": "SUM(num)"
+            }
+          ],
+          "orderby": [
+            [
+              {
+                "expressionType": "SIMPLE",
+                "column": {
+                  "column_name": "num"
+                },
+                "aggregate": "SUM",
+                "label": "SUM(num)"
+              },
+              false
+            ]
+          ],
+          "annotation_layers": [],
+          "row_limit": 1000,
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {}
+        }
+      ]
+    }
+  ]
+}

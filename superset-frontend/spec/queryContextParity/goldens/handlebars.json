@@ -1,0 +1,79 @@
+{
+  "viz_type": "handlebars",
+  "cases": [
+    {
+      "name": "aggregate",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "handlebars",
+        "query_mode": "aggregate",
+        "groupby": [
+          "country"
+        ],
+        "metrics": [
+          "count"
+        ],
+        "orderby": [
+          [
+            "count",
+            false
+          ]
+        ],
+        "adhoc_filters": [
+          {
+            "expressionType": "SIMPLE",
+            "clause": "WHERE",
+            "subject": "country",
+            "operator": "IN",
+            "comparator": [
+              "US",
+              "CA"
+            ]
+          }
+        ],
+        "row_limit": 100,
+        "time_range": "No filter"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [
+            {
+              "col": "country",
+              "op": "IN",
+              "val": [
+                "US",
+                "CA"
+              ]
+            }
+          ],
+          "extras": {
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            "country"
+          ],
+          "metrics": [
+            "count"
+          ],
+          "orderby": [
+            [
+              "count",
+              false
+            ]
+          ],
+          "annotation_layers": [],
+          "row_limit": 100,
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {}
+        }
+      ]
+    }
+  ]
+}

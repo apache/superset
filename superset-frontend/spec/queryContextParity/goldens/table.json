@@ -1,0 +1,250 @@
+{
+  "viz_type": "table",
+  "cases": [
+    {
+      "name": "aggregate",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "table",
+        "query_mode": "aggregate",
+        "groupby": [
+          "country",
+          "region"
+        ],
+        "metrics": [
+          "count",
+          {
+            "expressionType": "SIMPLE",
+            "column": {
+              "column_name": "num"
+            },
+            "aggregate": "SUM",
+            "label": "SUM(num)"
+          }
+        ],
+        "adhoc_filters": [
+          {
+            "expressionType": "SIMPLE",
+            "clause": "WHERE",
+            "subject": "country",
+            "operator": "IN",
+            "comparator": [
+              "US",
+              "CA"
+            ]
+          }
+        ],
+        "row_limit": 1000,
+        "order_desc": true,
+        "time_range": "Last week"
+      },
+      "queries": [
+        {
+          "time_range": "Last week",
+          "filters": [
+            {
+              "col": "country",
+              "op": "IN",
+              "val": [
+                "US",
+                "CA"
+              ]
+            }
+          ],
+          "extras": {
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            "country",
+            "region"
+          ],
+          "metrics": [
+            "count",
+            {
+              "expressionType": "SIMPLE",
+              "column": {
+                "column_name": "num"
+              },
+              "aggregate": "SUM",
+              "label": "SUM(num)"
+            }
+          ],
+          "orderby": [
+            [
+              "count",
+              false
+            ]
+          ],
+          "annotation_layers": [],
+          "row_limit": 1000,
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {},
+          "post_processing": [],
+          "time_offsets": []
+        }
+      ]
+    },
+    {
+      "name": "aggregate_with_timeseries_limit_metric",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "table",
+        "query_mode": "aggregate",
+        "groupby": [
+          "country"
+        ],
+        "metrics": [
+          "count"
+        ],
+        "timeseries_limit_metric": {
+          "expressionType": "SIMPLE",
+          "column": {
+            "column_name": "num"
+          },
+          "aggregate": "SUM",
+          "label": "SUM(num)"
+        },
+        "order_desc": false,
+        "adhoc_filters": [
+          {
+            "expressionType": "SQL",
+            "clause": "WHERE",
+            "sqlExpression": "region <> 'Antarctica'"
+          },
+          {
+            "expressionType": "SQL",
+            "clause": "HAVING",
+            "sqlExpression": "SUM(num) > 10"
+          }
+        ],
+        "row_limit": 100,
+        "time_range": "No filter"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [],
+          "extras": {
+            "having": "(SUM(num) > 10)",
+            "where": "(region <> 'Antarctica')"
+          },
+          "applied_time_extras": {},
+          "columns": [
+            "country"
+          ],
+          "metrics": [
+            "count"
+          ],
+          "orderby": [
+            [
+              {
+                "expressionType": "SIMPLE",
+                "column": {
+                  "column_name": "num"
+                },
+                "aggregate": "SUM",
+                "label": "SUM(num)"
+              },
+              true
+            ]
+          ],
+          "annotation_layers": [],
+          "row_limit": 100,
+          "series_limit": 0,
+          "series_limit_metric": {
+            "expressionType": "SIMPLE",
+            "column": {
+              "column_name": "num"
+            },
+            "aggregate": "SUM",
+            "label": "SUM(num)"
+          },
+          "group_others_when_limit_reached": false,
+          "order_desc": false,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {},
+          "post_processing": [],
+          "time_offsets": []
+        }
+      ]
+    },
+    {
+      "name": "raw",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "table",
+        "query_mode": "raw",
+        "all_columns": [
+          "name",
+          "country",
+          "num"
+        ],
+        "order_by_cols": [
+          "[\"num\", false]"
+        ],
+        "adhoc_filters": [
+          {
+            "expressionType": "SIMPLE",
+            "clause": "WHERE",
+            "subject": "country",
+            "operator": "IN",
+            "comparator": [
+              "US",
+              "CA"
+            ]
+          }
+        ],
+        "row_limit": 500,
+        "time_range": "No filter"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [
+            {
+              "col": "country",
+              "op": "IN",
+              "val": [
+                "US",
+                "CA"
+              ]
+            }
+          ],
+          "extras": {
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            "name",
+            "country",
+            "num"
+          ],
+          "orderby": [
+            [
+              "num",
+              false
+            ]
+          ],
+          "annotation_layers": [],
+          "row_limit": 500,
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {},
+          "post_processing": [],
+          "time_offsets": []
+        }
+      ]
+    }
+  ]
+}

@@ -93,6 +93,9 @@ PATTERNS = {
         r"^requirements/.+\.txt",
         r"^pyproject\.toml",
         r"^.pylintrc",
+        # Goldens the backend query-context parity test replays: a frontend
+        # buildQuery change that regenerates them must run the Python tests.
+        r"^superset-frontend/spec/queryContextParity/goldens/",
         # Cases shared by a Python and a frontend test suite, kept in the
         # frontend tree; a change to one must run the Python side too.
         r"^superset-frontend/src/features/canvas/gridCases\.json$",
