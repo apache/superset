@@ -104,6 +104,7 @@ from werkzeug.local import LocalProxy
 
 from superset.charts.query_mode import is_tree_query_mode
 from superset.common.chart_data import ChartDataResultType
+from superset.common.form_data_query_context import _BOX_PLOT_STAT_CONTROLS
 from superset.constants import EMPTY_FILTER_SQL_EXPRESSION, RouteMethod
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
@@ -1750,6 +1751,17 @@ def _is_tree_mode_chart(stored_chart: "Slice") -> bool:
     )
 
 
+def _is_precomputed_box_plot(stored_chart: "Slice") -> bool:
+    """
+    Read the Box Plot mode from the stored chart, never the request. A chart
+    switched back to Calculated still stores its statistic mappings.
+    """
+    return (
+        stored_chart.viz_type == "box_plot"
+        and stored_chart.params_dict.get("stats_input") == "precomputed"
+    )
+
+
 def _collect_stored_orderby_entries(
     stored_chart: "Slice",
     stored_query_context: Optional[dict[str, Any]],
@@ -2598,6 +2610,8 @@ def _columns_metrics_modified(
         is_metric = key == "metrics"
         if is_tree_mode:
             stored_params_keys += ("tree_metrics" if is_metric else "tree_columns",)
+        if not is_metric and _is_precomputed_box_plot(stored_chart):
+            stored_params_keys += _BOX_PLOT_STAT_CONTROLS
 
         # Requested column values additionally collapse a frontend-synthesized
         # ``BASE_AXIS`` x-axis to the column it references (see
@@ -4095,6 +4109,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             name
             for key in _STORED_COLUMN_PARAMS
             + (("tree_columns",) if is_tree_mode else ())
+            + (_BOX_PLOT_STAT_CONTROLS if _is_precomputed_box_plot(chart) else ())
             for item in _ensure_list(params.get(key))
             if (name := _column_member_name(item, collapse_base_axis=False))
         }

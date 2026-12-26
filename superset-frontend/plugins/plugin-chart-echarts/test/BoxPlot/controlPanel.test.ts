@@ -263,3 +263,194 @@ test('curve smoothness defaults to 1 and there is no curve detail setting', () =
   expect(getControl('density_bandwidth').config.default).toBe(1);
   expect(allControlNames()).not.toContain('density_points');
 });
+
+const props = (mode?: string) =>
+  ({
+    controls: { stats_input: { value: mode } },
+  }) as unknown as ControlPanelsContainerProps;
+const statControls = [
+  'lower_whisker_column',
+  'q1_column',
+  'median_column',
+  'q3_column',
+  'upper_whisker_column',
+  'mean_column',
+  'count_column',
+  'outliers_column',
+];
+const requiredStatControls = statControls.slice(0, 5);
+const calculatedOnly = [
+  'columns',
+  'time_grain_sqla',
+  'metrics',
+  'series_limit',
+  'series_limit_metric',
+  'distribution_style',
+  'whiskerOptions',
+];
+const configOf = (name: string): SortConfig => {
+  const item = allControls().find(control => controlName(control) === name);
+  return (
+    expandControlConfig(
+      item as ControlSetItem,
+      controlPanel.controlOverrides,
+    ) as { config: SortConfig }
+  ).config;
+};
+const errors = (name: string, mode: string, value: unknown) =>
+  (configOf(name).validators as ((...args: unknown[]) => unknown)[])
+    .map(validator =>
+      validator(value, {
+        isPrecomputed: mode === 'precomputed',
+      }),
+    )
+    .find(Boolean) ?? false;
+
+test('statistics source defaults to the calculated mode', () => {
+  expect(getControl('stats_input').config.default).toBe('calculated');
+  expect(getControl('stats_input').config.options?.[0]).toEqual([
+    'calculated',
+    'Calculated',
+  ]);
+  expect(queryRowNames()[0]).toBe('stats_input');
+});
+
+test('statistics source shows the statistic columns only when precomputed', () => {
+  statControls.forEach(name => {
+    expect(configOf(name).visibility(props('precomputed'))).toBe(true);
+    expect(configOf(name).visibility(props())).toBe(false);
+  });
+});
+
+test('statistics source hides the calculation controls when precomputed', () => {
+  calculatedOnly.forEach(name => {
+    const config = configOf(name);
+    expect(config.visibility(props('precomputed'))).toBe(false);
+  });
+  ['columns', 'metrics', 'series_limit', 'whiskerOptions'].forEach(name => {
+    expect(configOf(name).visibility(props())).toBe(true);
+  });
+});
+
+test('statistics source hides the row limit when precomputed and resets it to its default', () => {
+  const config = configOf('row_limit');
+  expect(config.visibility(props('precomputed'))).toBe(false);
+  expect(config.visibility(props())).toBe(true);
+  expect(config.resetOnHide).not.toBe(false);
+});
+
+test('statistics source requires the metrics and columns only when calculating', () => {
+  ['columns', 'metrics'].forEach(name => {
+    expect(errors(name, 'calculated', [])).toBeTruthy();
+    expect(errors(name, 'precomputed', [])).toBe(false);
+  });
+});
+
+test('statistics source requires the dimensions only when precomputed', () => {
+  expect(errors('groupby', 'precomputed', [])).toBeTruthy();
+  expect(errors('groupby', 'precomputed', ['team'])).toBe(false);
+  expect(errors('groupby', 'calculated', [])).toBe(false);
+});
+
+test('statistics source requires the five core statistics only when precomputed', () => {
+  requiredStatControls.forEach(name => {
+    expect(errors(name, 'precomputed', null)).toBeTruthy();
+    expect(errors(name, 'precomputed', 'col')).toBe(false);
+    expect(errors(name, 'calculated', null)).toBe(false);
+  });
+});
+
+test('statistics source keeps the values of controls hidden by the other mode', () => {
+  [
+    ...calculatedOnly.filter(name => name !== 'distribution_style'),
+    ...statControls,
+  ].forEach(name => {
+    expect(configOf(name).resetOnHide).toBe(false);
+  });
+});
+
+const datasource = {
+  columns: [{ column_name: 'Q1' }, { column_name: 'Median' }],
+} as unknown as Dataset;
+const stateOf = (
+  statsInput: string | undefined,
+  extra: Record<string, unknown> = {},
+) =>
+  ({
+    datasource,
+    form_data: { stats_input: statsInput },
+    ...extra,
+  }) as unknown as ControlPanelState;
+const mapped = (
+  name: string,
+  state: ControlPanelState,
+  value: unknown = undefined,
+) => configOf(name).mapStateToProps(state, { value } as ControlState);
+
+test('default column mapping maps a new precomputed chart from same-named columns, ignoring case', () => {
+  expect(mapped('q1_column', stateOf('precomputed')).value).toBe('Q1');
+  expect(mapped('median_column', stateOf('precomputed')).value).toBe('Median');
+});
+
+test('default column mapping maps when the mode changes to precomputed, not before', () => {
+  statControls.forEach(name => {
+    const { shouldMapStateToProps, validationDependencies } = configOf(name);
+    expect(validationDependencies).toContain('stats_input');
+    expect(
+      shouldMapStateToProps(stateOf('calculated'), stateOf('precomputed')),
+    ).toBe(true);
+    expect(
+      shouldMapStateToProps(stateOf('precomputed'), stateOf('precomputed')),
+    ).toBe(false);
+  });
+  expect(mapped('q1_column', stateOf('calculated')).value).toBeUndefined();
+  expect(mapped('q1_column', stateOf('precomputed')).value).toBe('Q1');
+});
+
+test('default column mapping leaves a saved chart, a set value and an unmatched column alone', () => {
+  expect(
+    mapped('q1_column', stateOf('precomputed', { slice: { slice_id: 3 } }))
+      .value,
+  ).toBeUndefined();
+  expect(
+    mapped(
+      'q1_column',
+      stateOf('precomputed', {
+        form_data: { stats_input: 'precomputed', slice_id: 3 },
+      }),
+    ).value,
+  ).toBeUndefined();
+  expect(
+    mapped('q1_column', stateOf('precomputed'), 'mine').value,
+  ).toBeUndefined();
+  expect(
+    mapped('q1_column', stateOf('precomputed'), null).value,
+  ).toBeUndefined();
+  expect(mapped('q3_column', stateOf('precomputed')).value).toBeUndefined();
+});
+
+test('default column mapping does not refill a control that held a value before the update', () => {
+  const cleared = stateOf('precomputed', {
+    controls: { q1_column: { value: 'Q1' } },
+  });
+  expect(mapped('q1_column', cleared).value).toBeUndefined();
+  // a mode switch or a first open has no previous value, so it maps
+  const switched = stateOf('precomputed', {
+    controls: { q1_column: { value: undefined } },
+  });
+  expect(mapped('q1_column', switched).value).toBe('Q1');
+  expect(mapped('q1_column', stateOf('precomputed')).value).toBe('Q1');
+});
+
+test('default column mapping puts no statistic column into a calculated chart', () => {
+  statControls.forEach(name => {
+    expect(mapped(name, stateOf(undefined))).not.toHaveProperty('value');
+    expect(mapped(name, stateOf('calculated'))).not.toHaveProperty('value');
+  });
+});
+
+test('statistics source keeps the optional statistics optional', () => {
+  ['mean_column', 'count_column', 'outliers_column'].forEach(name => {
+    expect(configOf(name).validators).toBeUndefined();
+  });
+});

@@ -18,11 +18,15 @@
  */
 import {
   CategoricalColorNamespace,
+  DataRecord,
   getColumnLabel,
+  QueryFormColumn,
   getMetricLabel,
   getNumberFormatter,
   getTimeFormatter,
 } from '@superset-ui/core';
+import { parseNumericValue } from '@superset-ui/chart-controls';
+import { t } from '@apache-superset/core/translation';
 import type { EChartsCoreOption } from 'echarts/core';
 import type { BoxplotSeriesOption } from 'echarts/charts';
 import type { CallbackDataParams } from 'echarts/types/src/util/types';
@@ -147,13 +151,90 @@ export default function transformProps(
     yAxisSlider,
     distributionStyle,
     showInnerBox = DEFAULT_FORM_DATA.showInnerBox,
+    statsInput,
+    lowerWhiskerColumn,
+    q1Column,
+    medianColumn,
+    q3Column,
+    upperWhiskerColumn,
+    meanColumn,
+    countColumn,
+    outliersColumn,
   } = formData as BoxPlotQueryFormData;
+  const isPrecomputed = statsInput === 'precomputed';
   const refs: Refs = {};
   const colorFn = CategoricalColorNamespace.getScale(colorScheme as string);
   const numberFormatter = getNumberFormatter(numberFormat);
-  const metricLabels = metrics.map(getMetricLabel);
+  // a precomputed row is one box, so it behaves like a single metric
+  const metricLabels = isPrecomputed ? [''] : metrics.map(getMetricLabel);
   const groupbyLabels = groupby.map(getColumnLabel);
-  const isViolin = distributionStyle === 'violin';
+  const isViolin = !isPrecomputed && distributionStyle === 'violin';
+  const precomputedColumns: Record<
+    string,
+    { column?: QueryFormColumn; label?: string }
+  > = {
+    min: { column: lowerWhiskerColumn, label: t('Lower whisker') },
+    q1: { column: q1Column, label: t('1st quartile') },
+    median: { column: medianColumn, label: t('Median') },
+    q3: { column: q3Column, label: t('3rd quartile') },
+    max: { column: upperWhiskerColumn, label: t('Upper whisker') },
+    mean: { column: meanColumn, label: t('Mean') },
+    count: { column: countColumn, label: t('Observation count') },
+    outliers: { column: outliersColumn, label: t('Outliers') },
+  };
+  // outliers arrive as an array, or as its JSON text from some databases
+  const parseOutliers = (value: unknown): unknown[] => {
+    if (typeof value === 'string') {
+      try {
+        return parseOutliers(JSON.parse(value));
+      } catch {
+        return [];
+      }
+    }
+    return Array.isArray(value) ? value : [];
+  };
+  let dataError: string | undefined;
+  if (isPrecomputed) {
+    for (const [stat, { column, label }] of Object.entries(
+      precomputedColumns,
+    )) {
+      if (!column || !label) continue;
+
+      const columnName = getColumnLabel(column);
+      const hasInvalidValue = data.some(row => {
+        const value = row[columnName];
+        if (stat === 'outliers') {
+          return parseOutliers(value).some(
+            item => item != null && parseNumericValue(item) === undefined,
+          );
+        }
+        return value != null && parseNumericValue(value) === undefined;
+      });
+      if (hasInvalidValue) {
+        dataError = t(
+          '%(statistic)s requires numeric values. Check column "%(column)s".',
+          { statistic: label, column: columnName },
+        );
+        break;
+      }
+    }
+  }
+  const readStat = (
+    datum: DataRecord,
+    metric: string,
+    stat: string,
+  ): number => {
+    if (!isPrecomputed) {
+      return datum[`${metric}__${stat}`] as number;
+    }
+    const { column } = precomputedColumns[stat];
+    const value = column ? datum[getColumnLabel(column)] : undefined;
+    return (parseNumericValue(value) ?? value) as number;
+  };
+  const toOutliers = (value: unknown): number[] =>
+    parseOutliers(value)
+      .map(parseNumericValue)
+      .filter((item): item is number => item !== undefined);
 
   const statFormatter = (name: string, stats: Stats): string => {
     const headline = name
@@ -162,11 +243,11 @@ export default function transformProps(
     const statsArray = [
       `Max: ${numberFormatter(stats.max)}`,
       `3rd Quartile: ${numberFormatter(stats.q3)}`,
-      `Mean: ${numberFormatter(stats.mean)}`,
+      ...(stats.mean == null ? [] : [`Mean: ${numberFormatter(stats.mean)}`]),
       `Median: ${numberFormatter(stats.median)}`,
       `1st Quartile: ${numberFormatter(stats.q1)}`,
       `Min: ${numberFormatter(stats.min)}`,
-      `# Observations: ${stats.count}`,
+      ...(stats.count == null ? [] : [`# Observations: ${stats.count}`]),
     ];
     if (stats.outliers && stats.outliers.length > 0) {
       statsArray.push(`# Outliers: ${stats.outliers.length}`);
@@ -198,14 +279,14 @@ export default function transformProps(
           isFiltered,
           density,
           stats: {
-            min: datum[`${metric}__min`],
-            q1: datum[`${metric}__q1`],
-            median: datum[`${metric}__median`],
-            q3: datum[`${metric}__q3`],
-            max: datum[`${metric}__max`],
-            mean: datum[`${metric}__mean`],
-            count: datum[`${metric}__count`],
-            outliers: (datum[`${metric}__outliers`] || []) as number[],
+            min: readStat(datum, metric, 'min'),
+            q1: readStat(datum, metric, 'q1'),
+            median: readStat(datum, metric, 'median'),
+            q3: readStat(datum, metric, 'q3'),
+            max: readStat(datum, metric, 'max'),
+            mean: readStat(datum, metric, 'mean'),
+            count: readStat(datum, metric, 'count'),
+            outliers: toOutliers(readStat(datum, metric, 'outliers')),
           },
         };
       });
@@ -234,16 +315,16 @@ export default function transformProps(
       borderColor: i.color,
     },
   }));
-  const outlierData = items.map(i => ({
+  const outlierData = items.map((i, index) => ({
     name: 'outlier',
     type: 'scatter',
-    data: i.stats.outliers.map(val => [i.name, val]),
+    data: i.stats.outliers.map(val => [index, val]),
     tooltip: {
       ...getDefaultTooltip(refs),
-      formatter: (param: { data: [string, number] }) => {
-        const [outlierName, stats] = param.data;
+      formatter: (param: { data: [number, number] }) => {
+        const [, stats] = param.data;
         const headline = groupbyLabels.length
-          ? `<p><strong>${sanitizeHtml(outlierName)}</strong></p>`
+          ? `<p><strong>${sanitizeHtml(i.name)}</strong></p>`
           : '';
         return `${headline}${numberFormatter(stats)}`;
       },
@@ -317,7 +398,8 @@ export default function transformProps(
   const boxSeries: BoxplotSeriesOption = {
     name: 'boxplot',
     type: 'boxplot',
-    data: transformedData,
+    // past the five box values, mean, count and outliers ride along for the tooltip
+    data: transformedData as BoxplotSeriesOption['data'],
     tooltip: {
       ...getDefaultTooltip(refs),
       formatter: (param: CallbackDataParams) => {
@@ -449,6 +531,7 @@ export default function transformProps(
     width,
     height,
     echartOptions,
+    dataError,
     setDataMask,
     emitCrossFilters,
     labelMap,

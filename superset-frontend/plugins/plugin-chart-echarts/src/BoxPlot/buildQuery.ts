@@ -20,12 +20,50 @@ import {
   AdhocColumn,
   buildQueryContext,
   ensureIsArray,
+  getColumnLabel,
   isPhysicalColumn,
 } from '@superset-ui/core';
 import { boxplotOperator } from '@superset-ui/chart-controls';
 import { BoxPlotQueryFormData } from './types';
 
+const PRECOMPUTED_STAT_CONTROLS = [
+  'lower_whisker_column',
+  'q1_column',
+  'median_column',
+  'q3_column',
+  'upper_whisker_column',
+  'mean_column',
+  'count_column',
+  'outliers_column',
+];
+
 export default function buildQuery(formData: BoxPlotQueryFormData) {
+  if (formData.stats_input === 'precomputed') {
+    // one raw row per box: no aggregation and no box plot post-processing
+    return buildQueryContext(formData, baseQueryObject => [
+      {
+        ...baseQueryObject,
+        // one column can feed several statistics, but may be selected only once
+        columns: Array.from(
+          new Set([
+            ...ensureIsArray(formData.groupby),
+            ...PRECOMPUTED_STAT_CONTROLS.map(name => formData[name]).filter(
+              Boolean,
+            ),
+          ]),
+        ),
+        // by label: an adhoc column object in `orderby` is read as a metric
+        orderby: ensureIsArray(formData.groupby).map(column => [
+          getColumnLabel(column),
+          true,
+        ]),
+        metrics: undefined,
+        series_columns: undefined,
+        series_limit: 0,
+        post_processing: [],
+      },
+    ]);
+  }
   return buildQueryContext(formData, baseQueryObject => [
     {
       ...baseQueryObject,

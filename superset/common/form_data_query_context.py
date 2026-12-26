@@ -780,7 +780,36 @@ def _histogram_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
         query.pop("metrics", None)
 
 
+# Mirrors PRECOMPUTED_STAT_CONTROLS in plugin-chart-echarts BoxPlot/buildQuery.ts.
+_BOX_PLOT_STAT_CONTROLS = (
+    "lower_whisker_column",
+    "q1_column",
+    "median_column",
+    "q3_column",
+    "upper_whisker_column",
+    "mean_column",
+    "count_column",
+    "outliers_column",
+)
+
+
 def _box_plot_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
+    if form_data.get("stats_input") == "precomputed":
+        query["columns"] = _deduplicate_fields(
+            [
+                *_as_list(form_data.get("groupby")),
+                *(form_data.get(name) for name in _BOX_PLOT_STAT_CONTROLS),
+            ]
+        )
+        # by label: an adhoc column object in ``orderby`` is read as a metric
+        query["orderby"] = [
+            [_label(column), True] for column in _as_list(form_data.get("groupby"))
+        ]
+        query.pop("metrics", None)
+        query.pop("series_columns", None)
+        query["series_limit"] = 0
+        query["post_processing"] = []
+        return
     distributed = _as_list(form_data.get("columns"))
     if not distributed and form_data.get("granularity_sqla"):
         distributed = [form_data["granularity_sqla"]]

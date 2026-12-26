@@ -51,6 +51,7 @@ from sqlalchemy.orm import Session
 from werkzeug.exceptions import NotFound
 
 from superset.common.chart_data import ChartDataResultType
+from superset.common.form_data_query_context import _BOX_PLOT_STAT_CONTROLS
 from superset.common.query_context import QueryContext
 from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import Database, SqlaTable
@@ -2643,6 +2644,60 @@ def test_query_context_modified_pivot_dataset_time_grain_still_rejected(
     ]
     query_context.result_type = None
     assert query_context_modified(query_context)
+
+
+@pytest.mark.parametrize(
+    ("saved", "extra_columns", "expected"),
+    [
+        ({}, [], False),
+        ({}, ["secret"], True),
+        ({}, [{"label": "my_q1_column", "sqlExpression": "secret"}], True),
+        # The controls keep their mappings when the chart stops using them.
+        ({"stats_input": "calculated"}, [], True),
+        ({"viz_type": "table"}, [], True),
+    ],
+)
+def test_query_context_modified_box_plot_statistics_without_stored_query(
+    mocker: MockerFixture,
+    saved: dict[str, str],
+    extra_columns: list[AdhocColumn | str],
+    expected: bool,
+) -> None:
+    """
+    A precomputed Box Plot stores each statistic column under its own control.
+    With no saved query context, a guest may request those columns, but not a
+    column the chart does not store, even one that reuses a saved name. The
+    saved chart decides the mode, whatever the request says.
+    """
+    stat_columns: dict[str, Any] = {
+        name: f"my_{name}" for name in _BOX_PLOT_STAT_CONTROLS
+    }
+    stat_columns["mean_column"] = {"label": "mean", "sqlExpression": "a / b"}
+    params = {
+        "viz_type": "box_plot",
+        "stats_input": "precomputed",
+        "groupby": ["team"],
+        **stat_columns,
+    }
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.viz_type = saved.get("viz_type", "box_plot")
+    query_context.slice_.query_context = None
+    query_context.slice_.params_dict = {**params, **saved}
+    query_context.form_data = {"slice_id": 42, **params}
+    query_context.queries = [
+        QueryObject(
+            columns=["team", *stat_columns.values(), *extra_columns],
+            orderby=[("team", True)],
+        )
+    ]
+    query_context.result_type = None
+    assert query_context_modified(query_context) is expected
+
+    names, _ = SupersetSecurityManager.guest_queryable_chart_members(
+        query_context.slice_
+    )
+    assert ("my_q1_column" in names) is not bool(saved)
 
 
 def test_query_context_modified_novel_values_still_tampered(
