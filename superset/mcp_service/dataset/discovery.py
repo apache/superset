@@ -21,7 +21,8 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, func, literal, or_
+from sqlalchemy.sql.elements import ColumnElement
 
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.daos.dataset import DatasetDAO
@@ -38,6 +39,16 @@ from superset.mcp_service.dataset.schemas import (
     GetDatasetInfoRequest,
 )
 from superset.mcp_service.dataset_scope import get_dataset_scope
+
+
+def _calculated_flag() -> ColumnElement:
+    """Mirror _is_calculated_column without selecting the SQL expression."""
+    # Expanded nested source fields can have a quoted path such as "meta"."id".
+    quoted_path = literal('"') + func.replace(TableColumn.column_name, ".", '"."') + '"'
+    expression = func.coalesce(TableColumn.expression, "")
+    for char in ("\t", "\n", "\r"):
+        expression = func.replace(expression, char, "")
+    return and_(func.trim(expression) != "", TableColumn.expression != quoted_path)
 
 
 def discover_dataset(
@@ -102,6 +113,7 @@ def discover_dataset(
             func.coalesce(model.filterable, False).label("filterable"),
             func.coalesce(model.groupby, False).label("groupby"),
             func.coalesce(model.is_dttm, False).label("is_dttm"),
+            _calculated_flag().label("is_calculated"),
         )
     else:
         model = SqlMetric

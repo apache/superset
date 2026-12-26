@@ -93,9 +93,9 @@ async def get_dataset_info(
     - To find a dataset ID, use the list_datasets tool first
 
     IMPORTANT - Saved Metrics vs Columns:
-    The response includes both 'columns' (raw database columns) and 'metrics'
-    (pre-defined saved metrics). When building chart configs, use saved_metric=true
-    for metrics — do not treat them as columns. See instructions for details.
+    Columns can be physical or calculated. Use calculated columns
+    (is_calculated=true) by name in query_dataset, not as physical SQL columns.
+    For saved metrics, use saved_metric=true in chart configs.
 
     The select_columns parameter controls which top-level fields are returned.
     Default fields: 'id', 'table_name', 'schema', 'database_name', 'database_id',

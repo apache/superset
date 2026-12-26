@@ -338,7 +338,7 @@ Available Prompts:
 
 IMPORTANT - Using Saved Metrics vs Columns:
 When get_dataset_info returns a dataset, it includes both 'columns' and 'metrics'.
-- 'columns' are raw database columns (e.g., order_date, product_name, revenue)
+- 'columns' may include calculated fields. Use those with query_dataset, not as physical SQL columns.
 - 'metrics' are pre-defined saved metrics with SQL expressions
   (e.g., count, total_revenue)
 

@@ -163,6 +163,7 @@ class DatasetFilter(ColumnOperator):
 
 class TableColumnInfo(BaseModel):
     column_name: str = Field(..., description="Column name")
+    is_calculated: bool = False
     verbose_name: str | None = Field(None, description="Verbose name")
     type: str | None = Field(None, description="Column type")
     is_dttm: bool | None = Field(None, description="Is datetime column")
@@ -436,6 +437,7 @@ DEFAULT_GET_DATASET_INFO_COLUMN_FIELDS: List[str] = [
     "column_name",
     "type",
     "is_dttm",
+    "is_calculated",
 ]
 
 
@@ -486,6 +488,7 @@ class DatasetDiscoveryColumn(BaseModel):
     filterable: bool
     groupby: bool
     is_dttm: bool
+    is_calculated: bool = False
 
 
 class DatasetDiscoveryMetric(BaseModel):
@@ -564,10 +567,9 @@ class GetDatasetInfoRequest(MetadataCacheControl):
             default_factory=lambda: list(DEFAULT_GET_DATASET_INFO_COLUMN_FIELDS),
             description=(
                 "Per-column fields to include for entries in 'columns'. Defaults "
-                "to ['column_name','type','is_dttm']. Pass a wider list to "
-                "include 'verbose_name','groupby','filterable','description' "
-                "when needed, or 'expression' to see which columns are "
-                "calculated and their SQL."
+                "to ['column_name','type','is_dttm','is_calculated']. "
+                "Request 'verbose_name','groupby','filterable','description' "
+                "or 'expression' (SQL) explicitly when needed."
             ),
         ),
     ]
@@ -1861,6 +1863,8 @@ def serialize_dataset_object(dataset: Any) -> DatasetInfo | None:
             params = json.loads(params)
         except (json.JSONDecodeError, TypeError):
             params = None
+    from superset.connectors.sqla.models import _is_calculated_column
+
     columns = [
         TableColumnInfo(
             column_name=getattr(col, "column_name", None) or "",
@@ -1870,7 +1874,8 @@ def serialize_dataset_object(dataset: Any) -> DatasetInfo | None:
             groupby=getattr(col, "groupby", None),
             filterable=getattr(col, "filterable", None),
             description=getattr(col, "description", None),
-            expression=_calculated_expression(col),
+            expression=(expression := _calculated_expression(col)),
+            is_calculated=expression is not None and _is_calculated_column(col),
         )
         for col in getattr(dataset, "columns", [])
     ]
