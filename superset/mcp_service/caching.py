@@ -21,7 +21,7 @@ MCP response caching using FastMCP's native ResponseCachingMiddleware.
 
 import logging
 from collections.abc import Callable
-from typing import Any, Dict
+from typing import Any
 
 from superset.mcp_service.storage import get_mcp_store
 
@@ -235,7 +235,7 @@ def _bypass_dashboard_scoped_calls(
     return middleware
 
 
-def _build_caching_settings(cache_config: Dict[str, Any]) -> Dict[str, Any]:
+def _build_caching_settings(cache_config: dict[str, Any]) -> dict[str, Any]:
     """
     Build FastMCP caching settings from MCP_CACHE_CONFIG.
 
@@ -257,7 +257,7 @@ def _build_caching_settings(cache_config: Dict[str, Any]) -> Dict[str, Any]:
     Returns:
         Dict of kwargs for ResponseCachingMiddleware
     """
-    settings: Dict[str, Any] = {}
+    settings: dict[str, Any] = {}
     if cache_config.get("max_item_size") is not None:
         settings["max_item_size"] = cache_config["max_item_size"]
 
@@ -269,7 +269,7 @@ def _build_caching_settings(cache_config: Dict[str, Any]) -> Dict[str, Any]:
         "get_prompt",
         "call_tool",
     ):
-        operation_settings: Dict[str, Any] = {}
+        operation_settings: dict[str, Any] = {}
         ttl_key = f"{operation}_ttl"
         enabled_key = f"{operation}_enabled"
         if cache_config.get(ttl_key) is not None:

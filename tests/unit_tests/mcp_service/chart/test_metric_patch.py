@@ -17,8 +17,9 @@
 
 """Exact, simultaneous native metric replacement contracts."""
 
+from collections.abc import Callable
 from copy import deepcopy
-from typing import Any, Callable, TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest

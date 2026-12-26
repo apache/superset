@@ -77,14 +77,35 @@ type DayjsWithPlugins = {
 export const extendedDayjs = dayjs as unknown as DayjsWithPlugins;
 export type { Dayjs, ConfigType };
 
+const MS_PER_HOUR = 60 * 60 * 1000;
+
 export const fDuration = function (
   t1: number,
   t2: number,
   format = 'HH:mm:ss.SSS',
 ): string {
-  const diffSec = t2 - t1;
-  const duration = dayjs(new Date(diffSec));
-  return duration.utc().format(format);
+  const diffMs = t2 - t1;
+  if (!Number.isFinite(diffMs)) {
+    return dayjs(new Date(diffMs)).utc().format(format);
+  }
+  const absMs = Math.abs(diffMs);
+  const duration = dayjs(new Date(absMs));
+  const totalHours = Math.floor(absMs / MS_PER_HOUR);
+  const resolvedFormat = format.replace(
+    /(\[[^\]]*\])|HH|H/g,
+    (match, escaped) => {
+      if (escaped) {
+        return escaped;
+      }
+      const formattedHours =
+        match === 'HH'
+          ? String(totalHours).padStart(2, '0')
+          : String(totalHours);
+      return `[${formattedHours}]`;
+    },
+  );
+  const sign = diffMs < 0 ? '-' : '';
+  return `${sign}${duration.utc().format(resolvedFormat)}`;
 };
 
 export const now = function (): number {

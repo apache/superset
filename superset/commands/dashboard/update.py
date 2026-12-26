@@ -94,7 +94,7 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
 
     @transaction(on_error=partial(on_error, reraise=DashboardUpdateFailedError))
     def run(self) -> Model:
-        self.validate()
+        self._model, self._properties = self._pair_from_validate()
         assert self._model is not None
         # Suppress autoflush during the update body so that Continuum's
         # before_flush baseline listener does not fire mid-operation while
@@ -170,36 +170,55 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
                 DashboardDAO.set_dash_metadata(dashboard, data=metadata)
         return dashboard
 
-    def validate(self) -> None:
-        exceptions: list[ValidationError] = []
-        slug: Optional[str] = self._properties.get("slug")
-        tag_ids: Optional[list[int]] = self._properties.get("tags")
+    def validate(  # type: ignore[override]
+        self,
+    ) -> tuple[Dashboard, dict[str, Any]]:
+        return self._validated_model_and_properties()
 
-        # Validate/populate model exists
-        self._model = DashboardDAO.find_by_id(self._model_id)
-        if not self._model:
+    def _pair_from_validate(self) -> tuple[Dashboard, dict[str, Any]]:
+        """Run ``validate()`` and return the dashboard and payload it checked.
+
+        ``validate()`` stays the extension point, so a subclass that only
+        overrides it still has those checks run. A built-in ``validate()``
+        returns the checked pair, and ``run()`` uses that pair.
+        """
+        validated = self.validate()
+        if validated is None:
+            return self._validated_model_and_properties()
+        return validated
+
+    def _validated_model_and_properties(self) -> tuple[Dashboard, dict[str, Any]]:
+        """Load the dashboard and check the update without storing either.
+
+        ``compute_subjects`` fills editors and viewers on a copy of the
+        submitted payload. ``self._properties`` stays the payload the command
+        was constructed with.
+        """
+        properties = dict(self._properties)
+        exceptions: list[ValidationError] = []
+        slug: Optional[str] = properties.get("slug")
+        tag_ids: Optional[list[int]] = properties.get("tags")
+
+        model = DashboardDAO.find_by_id(self._model_id)
+        if not model:
             raise DashboardNotFoundError()
-        # Check editorship
         try:
-            security_manager.raise_for_editorship(self._model)
+            security_manager.raise_for_editorship(model)
         except SupersetSecurityException as ex:
             raise DashboardForbiddenError() from ex
 
         if self._refuses_externally_managed and not (
-            self._properties
-            and set(self._properties) <= self._MANAGED_LOCAL_ONLY_FIELDS
+            properties and set(properties) <= self._MANAGED_LOCAL_ONLY_FIELDS
         ):
-            raise_if_managed_externally(self._model, DashboardForbiddenError)
+            raise_if_managed_externally(model, DashboardForbiddenError)
 
-        # Validate slug uniqueness
         if not DashboardDAO.validate_update_slug_uniqueness(self._model_id, slug):
             exceptions.append(DashboardSlugExistsValidationError())
 
-        compute_subjects(self._model, self._properties, exceptions)
+        compute_subjects(model, properties, exceptions)
 
-        # validate tags
         try:
-            validate_tags(ObjectType.dashboard, self._model.tags, tag_ids)
+            validate_tags(ObjectType.dashboard, model.tags, tag_ids)
         except ValidationError as ex:
             exceptions.append(ex)
 
@@ -208,9 +227,9 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
         # whose existing css predates this check (or was imported without
         # going through it) becomes uneditable for unrelated changes like a
         # rename or a chart move.
-        if "css" in self._properties:
-            new_css = self._properties["css"]
-            if new_css != self._model.css:
+        if "css" in properties:
+            new_css = properties["css"]
+            if new_css != model.css:
                 try:
                     validate_css(new_css)
                 except ValidationError as ex:
@@ -221,21 +240,26 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
                     # of what's set here.
                     exceptions.append(ValidationError(ex.messages, field_name="css"))
 
-        self._validate_title(exceptions)
-        self._validate_limits(exceptions)
+        self._validate_title(model, properties, exceptions)
+        self._validate_limits(model, properties, exceptions)
         if exceptions:
             raise DashboardInvalidError(exceptions=exceptions)
 
-        self._validate_layout_chart_nodes()
+        self._validate_layout_chart_nodes(model, properties)
+        return model, properties
 
-    def _validate_title(self, exceptions: list[ValidationError]) -> None:
+    def _validate_title(
+        self,
+        model: Dashboard,
+        properties: dict[str, Any],
+        exceptions: list[ValidationError],
+    ) -> None:
         # Checked only when changing, like css: the dashboard header resends the
         # stored title on every save, and that title can already be blank.
-        if "dashboard_title" not in self._properties:
+        if "dashboard_title" not in properties:
             return
-        assert self._model is not None
-        new_title = self._properties["dashboard_title"]
-        if new_title == self._model.dashboard_title:
+        new_title = properties["dashboard_title"]
+        if new_title == model.dashboard_title:
             return
         try:
             validate_dashboard_title(new_title)
@@ -244,16 +268,20 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
                 ValidationError(ex.messages, field_name="dashboard_title")
             )
 
-    def _validate_limits(self, exceptions: list[ValidationError]) -> None:
+    def _validate_limits(
+        self,
+        model: Dashboard,
+        properties: dict[str, Any],
+        exceptions: list[ValidationError],
+    ) -> None:
         # Partial writers (filters, customizations, colours) send no json_metadata.
         # An omitted or null key has no policy to check: the update merges
         # json_metadata, so omitted keeps the stored value and null removes it.
-        if not (json_metadata := self._properties.get("json_metadata")):
+        if not (json_metadata := properties.get("json_metadata")):
             return
-        assert self._model is not None
         shape, errors = json_text_limits_problems(
             json_metadata,
-            stored_limits(self._model.json_metadata),
+            stored_limits(model.json_metadata),
             "dashboard",
             "json_metadata.time_range_limits",
         )
@@ -264,14 +292,15 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
         if errors:
             exceptions.append(ValidationError(errors))
 
-    def _validate_layout_chart_nodes(self) -> None:
+    def _validate_layout_chart_nodes(
+        self, model: Dashboard, properties: dict[str, Any]
+    ) -> None:
         """Refuse a malformed layout chart node or a new native-filter target
         the caller cannot read before ``run`` deactivates reports and emails
         their owners."""
-        assert self._model is not None
         json_metadata: str | None
         positions: object
-        if json_metadata := self._properties.get("json_metadata"):
+        if json_metadata := properties.get("json_metadata"):
             metadata: object = json.loads(json_metadata)
             if isinstance(metadata, dict) and isinstance(
                 positions := metadata.get("positions"), dict
@@ -279,7 +308,7 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
                 DashboardDAO.validate_layout_chart_nodes(positions)
             if isinstance(metadata, dict) and "native_filter_configuration" in metadata:
                 DashboardDAO.validate_native_filter_targets(
-                    self._model, metadata["native_filter_configuration"]
+                    model, metadata["native_filter_configuration"]
                 )
 
     @staticmethod
@@ -514,7 +543,7 @@ class UpdateDashboardNativeFiltersCommand(UpdateDashboardCommand):
         on_error=partial(on_error, reraise=DashboardNativeFiltersUpdateFailedError)
     )
     def run(self) -> Model:
-        self.validate()
+        self._model, self._properties = self._pair_from_validate()
         assert self._model
 
         # Diff the stored ids against the result rather than trusting the
@@ -555,23 +584,21 @@ class UpdateDashboardNativeFiltersCommand(UpdateDashboardCommand):
         self._deactivate_reports_on_deleted_filters(sorted(ids_before - ids_after))
         return configuration
 
-    def validate(self) -> None:
-        super().validate()
-        assert self._model
+    def _validated_model_and_properties(self) -> tuple[Dashboard, dict[str, Any]]:
+        """Apply the update checks, then the native-filter time-range limits."""
+        model, properties = super()._validated_model_and_properties()
         if not feature_flag_manager.is_feature_enabled(TIME_RANGE_LIMITS_FLAG):
-            return
+            return model, properties
         stored = {
             native_filter.get("id"): native_filter
-            for native_filter in self._model.params_dict.get(
-                "native_filter_configuration"
-            )
+            for native_filter in model.params_dict.get("native_filter_configuration")
             or []
             if isinstance(native_filter, dict)
         }
-        deleted = set(self._properties.get("deleted") or [])
+        deleted = set(properties.get("deleted") or [])
         edited = [
             native_filter
-            for native_filter in self._properties.get("modified") or []
+            for native_filter in properties.get("modified") or []
             if not _only_drops_deleted_parents(
                 native_filter,
                 stored.get(native_filter.get("id"))
@@ -580,10 +607,11 @@ class UpdateDashboardNativeFiltersCommand(UpdateDashboardCommand):
                 deleted,
             )
         ]
-        if errors := filter_default_errors(self._model, edited, datetime.now()):
+        if errors := filter_default_errors(model, edited, datetime.now()):
             raise DashboardInvalidError(
                 exceptions=[ValidationError(limits_errors("modified", errors))]
             )
+        return model, properties
 
 
 def _only_drops_deleted_parents(
@@ -621,14 +649,8 @@ class UpdateDashboardChartCustomizationsCommand(UpdateDashboardCommand):
         )
     )
     def run(self) -> Model:
-        super().validate()
-        assert self._model
-
-        configuration = DashboardDAO.update_chart_customizations_config(
-            self._model, self._properties
-        )
-
-        return configuration
+        model, properties = self._pair_from_validate()
+        return DashboardDAO.update_chart_customizations_config(model, properties)
 
 
 class UpdateDashboardColorsConfigCommand(UpdateDashboardCommand):
@@ -652,15 +674,25 @@ class UpdateDashboardColorsConfigCommand(UpdateDashboardCommand):
         super().__init__(model_id, data)
         self._mark_updated = mark_updated
 
-    def validate(self) -> None:
-        super().validate()
-        assert self._model
-        # Compare authoritative colors against the same locked state we merge.
-        DashboardDAO.lock_metadata(self._model)
-        if self._model.is_managed_externally and self._changes_authoritative_colors():
-            raise DashboardForbiddenError()
+    def validate(  # type: ignore[override]
+        self,
+    ) -> tuple[Dashboard, dict[str, Any]]:
+        return self._validated_model_and_properties()
 
-    def _changes_authoritative_colors(self) -> bool:
+    def _validated_model_and_properties(self) -> tuple[Dashboard, dict[str, Any]]:
+        """Load the dashboard and refuse authoritative color edits when managed."""
+        model, properties = super()._validated_model_and_properties()
+        # Compare authoritative colors against the same locked state we merge.
+        DashboardDAO.lock_metadata(model)
+        if model.is_managed_externally and self._changes_authoritative_colors(
+            model, properties
+        ):
+            raise DashboardForbiddenError()
+        return model, properties
+
+    def _changes_authoritative_colors(
+        self, model: Dashboard, properties: dict[str, Any]
+    ) -> bool:
         """Whether the payload changes the EFFECTIVE authoritative colors.
 
         Compared by effective state, not raw metadata bytes: an absent
@@ -673,15 +705,14 @@ class UpdateDashboardColorsConfigCommand(UpdateDashboardCommand):
         key into stored metadata — that changes export bytes, not color
         state, and the next external sync owns the bytes anyway.
         """
-        assert self._model
-        metadata = json.loads(self._model.json_metadata or "{}")
+        metadata = json.loads(model.json_metadata or "{}")
 
         def effective(value: Any) -> Any:
             return None if value in (None, "", {}) else value
 
         return any(
-            key in self._properties
-            and effective(self._properties[key]) != effective(metadata.get(key))
+            key in properties
+            and effective(properties[key]) != effective(metadata.get(key))
             for key in self._AUTHORITATIVE_COLOR_KEYS
         )
 
@@ -689,7 +720,7 @@ class UpdateDashboardColorsConfigCommand(UpdateDashboardCommand):
         on_error=partial(on_error, reraise=DashboardColorsConfigUpdateFailedError)
     )
     def run(self) -> Model:
-        self.validate()
+        self._model, self._properties = self._pair_from_validate()
         assert self._model
 
         DashboardDAO.merge_colors_config(self._model, self._properties)

@@ -25,6 +25,11 @@ import {
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import type { FieldMetadata } from './echarts/chartData';
 
+export interface DisplayFormat {
+  numberFormat?: string | null;
+  currencyFormat?: FieldMetadata['currency'] | null;
+}
+
 export type ValueFormatter = (value: number) => string;
 
 /** Only server-proven saved metrics supply inherited number/currency hints. */
@@ -72,10 +77,12 @@ export function valueFormatter(
   fallback: string,
   numberFormat?: string,
   suppressInherited = false,
+  currencyFormat?: FieldMetadata['currency'] | null,
 ): ValueFormatter {
   const inherited = suppressInherited ? undefined : metricFormat(field);
   const spec = numberFormat ?? inherited?.d3format ?? fallback;
-  const savedCurrency = inherited?.currency;
+  const savedCurrency =
+    currencyFormat === undefined ? inherited?.currency : currencyFormat;
   const currency: Currency | undefined = savedCurrency
     ? { ...savedCurrency, symbolPosition: savedCurrency.symbolPosition ?? '' }
     : undefined;

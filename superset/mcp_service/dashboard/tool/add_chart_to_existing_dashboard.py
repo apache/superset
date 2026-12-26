@@ -22,7 +22,7 @@ This tool adds a chart to an existing dashboard with automatic layout positionin
 """
 
 import logging
-from typing import Any, Dict
+from typing import Any
 
 from fastmcp import Context
 from sqlalchemy.exc import SQLAlchemyError
@@ -60,7 +60,7 @@ logger = logging.getLogger(__name__)
 
 
 def _add_chart_to_layout(
-    layout: Dict[str, Any],
+    layout: dict[str, Any],
     chart: Any,
     chart_id: int,
     row_key: str,
@@ -130,7 +130,7 @@ def _add_chart_to_layout(
 
 
 def _resolve_parent_container(
-    layout: Dict[str, Any],
+    layout: dict[str, Any],
     dashboard_id: int,
     target_tab: str | None,
 ) -> tuple[str, None] | tuple[None, AddChartToDashboardResponse]:
