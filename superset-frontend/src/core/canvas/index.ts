@@ -28,7 +28,11 @@ import { cloneDeep, isEqual } from 'lodash-es';
 import type { canvas as canvasApi } from '@apache-superset/core';
 import { logging } from '@apache-superset/core/utils';
 import { Disposable } from '../models';
-import { createValueEventEmitter } from '../utils';
+import {
+  createValueEventEmitter,
+  onExtensionFailure,
+  setRegistration,
+} from '../utils';
 import type { CanvasRendererProps } from './types';
 
 type WidgetRenderer = ComponentType<CanvasRendererProps>;
@@ -56,7 +60,8 @@ export const registerWidgetRenderer = (
       `Widget renderer "${widgetType}" is already registered. Overwriting the existing renderer.`,
     );
   }
-  renderers.set(widgetType, component);
+  onExtensionFailure(notify);
+  setRegistration(renderers, widgetType, component);
   notify();
   return new Disposable(() => {
     if (renderers.get(widgetType) === component) {

@@ -27,7 +27,7 @@
 import { useSyncExternalStore } from 'react';
 import type { menus as menusApi } from '@apache-superset/core';
 import { Disposable } from '../models';
-import { createEventEmitter } from '../utils';
+import { createEventEmitter, onExtensionFailure } from '../utils';
 
 type MenuItem = menusApi.MenuItem;
 type PageMenuItem = menusApi.PageMenuItem;
@@ -113,6 +113,18 @@ const registerMenuItemImpl = (
 
   const stored: StoredMenuItem = { item, location, group };
   menuItems.push(stored);
+  const registration = new Disposable(() => {
+    const index = menuItems.indexOf(stored);
+    if (index < 0) return;
+    menuItems.splice(index, 1);
+    if (page) {
+      notifyChanged();
+    } else {
+      notifyUnregister({ item: item as MenuItem, location, group });
+    }
+  });
+  onExtensionFailure(registration.dispose);
+
   // The register and unregister events carry command items only, so a
   // listener written against `MenuItem` never receives one without a `view`
   // or a `command`. Page items are read back through `getMenu`, which the
@@ -122,17 +134,7 @@ const registerMenuItemImpl = (
   } else {
     notifyRegister({ item: item as MenuItem, location, group });
   }
-  return new Disposable(() => {
-    const index = menuItems.indexOf(stored);
-    if (index >= 0) {
-      menuItems.splice(index, 1);
-    }
-    if (page) {
-      notifyChanged();
-    } else {
-      notifyUnregister({ item: item as MenuItem, location, group });
-    }
-  });
+  return registration;
 };
 
 // Cast because the declared signature is overloaded: the implementation takes

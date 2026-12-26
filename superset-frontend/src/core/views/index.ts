@@ -30,7 +30,11 @@ import type { views as viewsApi } from '@apache-superset/core';
 import { ErrorBoundary } from 'src/components/ErrorBoundary';
 import ExtensionPlaceholder from 'src/extensions/ExtensionPlaceholder';
 import { Disposable } from '../models';
-import { createEventEmitter } from '../utils';
+import {
+  createEventEmitter,
+  onExtensionFailure,
+  setRegistration,
+} from '../utils';
 
 type View = viewsApi.View;
 type ViewRegisteredEvent = viewsApi.ViewRegisteredEvent;
@@ -178,19 +182,27 @@ export const registerView: typeof viewsApi.registerView = <Props>(
   // replacement, which sits at another location and is therefore not gated
   // by the page's permission.
   const previous = viewRegistry.get(id);
+  onExtensionFailure(() => {
+    notifyUnregister({ view, location });
+    if (previous) {
+      notifyRegister({ view: previous.view, location: previous.location });
+    }
+  });
   if (previous) {
     logging.warn(
       `View "${id}" is already registered. Overwriting the existing view.`,
     );
-    locationIndex.get(previous.location)?.delete(id);
+    const remaining = new Set(locationIndex.get(previous.location));
+    remaining.delete(id);
+    setRegistration(locationIndex, previous.location, remaining);
   }
 
   const entry = { view, location, component, options };
-  viewRegistry.set(id, entry);
+  setRegistration(viewRegistry, id, entry);
 
-  const ids = locationIndex.get(location) ?? new Set();
+  const ids = new Set(locationIndex.get(location));
   ids.add(id);
-  locationIndex.set(location, ids);
+  setRegistration(locationIndex, location, ids);
   notifyRegister({ view, location });
 
   return new Disposable(() => {

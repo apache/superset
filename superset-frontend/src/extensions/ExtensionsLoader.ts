@@ -19,6 +19,7 @@
 import { SupersetClient } from '@superset-ui/core';
 import { logging } from '@apache-superset/core/utils';
 import type { common as core } from '@apache-superset/core';
+import { runExtensionFactory } from 'src/core/utils';
 import { makeUrl } from 'src/utils/navigationUtils';
 import 'src/extensions/Namespaces';
 import { createExtensionContext } from './ExtensionContext';
@@ -57,8 +58,8 @@ function isWebpackFederationContainer(
  * Loads extension modules via webpack module federation.
  *
  * Extensions register their contributions (commands, views, menus, editors)
- * as module-level side effects when their module is imported. The loader
- * only handles fetching and importing the remote modules.
+ * as module-level side effects. If evaluation throws, the loader rolls back
+ * the registrations from that module.
  */
 class ExtensionsLoader {
   private static instance: ExtensionsLoader;
@@ -310,7 +311,7 @@ class ExtensionsLoader {
     await container.init(customScope);
 
     const factory = await container.get('./index');
-    factory();
+    runExtensionFactory(factory);
   }
 
   /**
