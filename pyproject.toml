@@ -231,7 +231,7 @@ fastmcp = [
     "joserfc>=1.8.0",
     # Security: CVE-2026-53537, CVE-2026-53538, CVE-2026-53539, CVE-2026-53540
     # - python-multipart (pulled in transitively via fastmcp-slim and mcp).
-    "python-multipart>=0.0.33",
+    "python-multipart>=0.0.37",
     # The PNG chart preview kills a timed-out capture's browser process tree.
     "psutil>=5.9.0,<8.0",
 ]
