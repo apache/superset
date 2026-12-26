@@ -314,6 +314,11 @@ def test_create_fires_the_post_create_asset_hook(
 def test_create_hands_the_hook_a_flushed_widget(
     tables: Session, make_user: MakeUser, mocker: MockerFixture
 ) -> None:
+    # A metric tile, not markdown: #47823 refuses a structural type as a saved
+    # widget. Its dataset reads as readable wherever entity_props checks it.
+    from superset.canvas.definition.ops import entity_props
+
+    mocker.patch(f"{entity_props.__module__}.unreadable_datasets", return_value=set())
     alice_user, _ = make_user("alice", "Gamma")
     tables.commit()
     seen: list[tuple[Any, Any]] = []
@@ -324,7 +329,11 @@ def test_create_hands_the_hook_a_flushed_widget(
 
     with override_user(alice_user):
         widget = CreateWidgetCommand(
-            {"widget_type": "markdown", "name": "Notes", "props": {"content": "Hi"}}
+            {
+                "widget_type": "metric-tile",
+                "name": "Revenue",
+                "props": {"dataBinding": {"datasetId": 1, "metrics": ["count"]}},
+            }
         ).run()
 
     assert seen == [(widget.id, widget.uuid)]
