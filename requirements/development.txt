@@ -907,7 +907,7 @@ pyopenssl==26.5.1
     #   google-auth
     #   shillelagh
     #   snowflake-connector-python
-pyparsing==3.3.3
+pyparsing==3.3.4
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
