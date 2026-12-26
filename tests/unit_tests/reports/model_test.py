@@ -1011,6 +1011,22 @@ def test_missing_dashboard_references_flags_a_deleted_anchor_tab() -> None:
     assert "TAB-deleted" in missing[0]
 
 
+def test_missing_dashboard_references_can_leave_tabs_out() -> None:
+    """Delivery asks with ``include_tabs=False``: filters, not tab anchors."""
+    report_schedule = _reference_report(
+        dashboard_metadata={"native_filter_configuration": []},
+        position_json='{"TAB-live": {}}',
+        native_filter_ids=["NATIVE_FILTER-gone"],
+        anchor="TAB-deleted",
+    )
+
+    missing = report_schedule.missing_dashboard_references(include_tabs=False)
+
+    assert len(missing) == 1
+    assert "NATIVE_FILTER-gone" in missing[0]
+    assert len(report_schedule.missing_dashboard_references()) == 2
+
+
 def test_missing_dashboard_references_flags_a_deleted_tab_in_a_list_anchor() -> None:
     from superset.utils import json
 

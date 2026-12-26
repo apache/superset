@@ -960,6 +960,22 @@ def test_reenable_with_null_metadata_reports_the_missing_filter(
     assert "NATIVE_FILTER-deleted" in _get_validation_messages(exc_info)["extra"]
 
 
+def test_reenable_with_null_filter_configuration_reports_the_missing_filter(
+    mocker: MockerFixture,
+) -> None:
+    """``native_filter_configuration: null`` reads as no filters, not a shape
+    error, so the stored filter is refused by name."""
+    model = _stale_extra_model(mocker, active=False)
+    model.dashboard.json_metadata = '{"native_filter_configuration": null}'
+    _setup_mocks(mocker, model)
+
+    cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
+
+    with pytest.raises(ReportScheduleInvalidError) as exc_info:
+        cmd.validate()
+    assert "NATIVE_FILTER-deleted" in _get_validation_messages(exc_info)["extra"]
+
+
 @patch.dict(
     "superset.extensions.feature_flag_manager._feature_flags",
     {"ALERT_REPORT_TABS": True},

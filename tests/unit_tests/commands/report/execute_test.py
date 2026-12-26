@@ -7887,6 +7887,24 @@ def test_send_ignores_stored_dashboard_filters_when_a_chart_is_delivered(
     send.assert_called_once()
 
 
+def test_attachment_free_alert_is_not_refused_for_stale_references(
+    mocker: MockerFixture,
+) -> None:
+    """An attachment-free alert links to the plain dashboard and never applies
+    its stored filter ids, so they must not block delivery."""
+    state = _reference_report_state(mocker, ["native filter NATIVE_FILTER-deleted"])
+    state._report_schedule.type = ReportScheduleType.ALERT
+    state._report_schedule.report_format = ReportDataFormat.NONE
+    mocker.patch.object(BaseReportState, "_validate_recipients_policy")
+    mocker.patch.object(BaseReportState, "_get_notification_content")
+    send = mocker.patch.object(BaseReportState, "_send")
+
+    state.send()
+
+    send.assert_called_once()
+    state._report_schedule.missing_dashboard_references.assert_not_called()  # type: ignore[attr-defined]
+
+
 @with_feature_flags(ALERT_REPORT_TABS=True)
 def test_send_does_not_refuse_over_a_deleted_tab(
     mocker: MockerFixture,
