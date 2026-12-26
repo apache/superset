@@ -22,6 +22,7 @@ to Superset's adhoc_filters format.
 from __future__ import annotations
 
 import logging
+import math
 import re
 from typing import Any, Optional, Union
 
@@ -47,16 +48,30 @@ def _quote_sql_literal(value: Any) -> Optional[str]:
     """Quote a scalar value safely for SQL string interpolation.
 
     - Strings: single-quoted with `'` escaped as `''` (SQL standard).
-    - Numeric / bool: rendered bare.
-    - Anything else (None, dict, list, etc.): rejected.
+    - Finite numeric / bool: rendered bare.
+    - Anything else (None, non-finite float, dict, list, etc.): rejected.
     """
     if isinstance(value, bool):
         return "TRUE" if value else "FALSE"
-    if isinstance(value, (int, float)):
+    if isinstance(value, int):
         return str(value)
+    if isinstance(value, float):
+        return str(value) if math.isfinite(value) else None
     if isinstance(value, str):
         return "'" + value.replace("'", "''") + "'"
     return None
+
+
+def _quote_sql_list(values: list[Any]) -> Optional[str]:
+    """Quote a non-empty list of scalar values for SQL ``IN`` / ``NOT IN``."""
+    if not values:
+        return None
+    quoted: list[str] = []
+    for item in values:
+        if (literal := _quote_sql_literal(item)) is None:
+            return None
+        quoted.append(literal)
+    return ", ".join(quoted)
 
 
 class RisonFilterParser:
@@ -174,12 +189,10 @@ class RisonFilterParser:
         for op_key, op_value in op_dict.items():
             if op_key in self.OPERATORS:
                 operator = self.OPERATORS[op_key]
-                if (
-                    operator == "BETWEEN"
-                    and isinstance(op_value, list)
-                    and len(op_value) == 2
-                ):
-                    return operator, op_value
+                if operator == "BETWEEN":
+                    if isinstance(op_value, list) and len(op_value) == 2:
+                        return operator, op_value
+                    return None
                 return operator, op_value
             if op_key == "in":
                 return "IN", op_value if isinstance(op_value, list) else [op_value]
@@ -213,6 +226,35 @@ class RisonFilterParser:
 
         return []
 
+    def _build_operator_sql_condition(
+        self, safe_column: str, op_dict: dict[str, Any]
+    ) -> Optional[str]:
+        if (operator_info := self._parse_operator_dict(op_dict)) is None:
+            return None
+        op, comp = operator_info
+        if op == "BETWEEN" and isinstance(comp, list) and len(comp) == 2:
+            lo = _quote_sql_literal(comp[0])
+            hi = _quote_sql_literal(comp[1])
+            return (
+                f"{safe_column} BETWEEN {lo} AND {hi}"
+                if lo is not None and hi is not None
+                else None
+            )
+        if op in ("IN", "NOT IN"):
+            quoted_list = _quote_sql_list(comp) if isinstance(comp, list) else None
+            return (
+                f"{safe_column} {op} ({quoted_list})"
+                if quoted_list is not None
+                else None
+            )
+        if comp is None:
+            if op in ("==", "!="):
+                return f"{safe_column} IS {'NOT ' if op == '!=' else ''}NULL"
+            return None
+        sql_op = "=" if op == "==" else op
+        comp_str = _quote_sql_literal(comp)
+        return f"{safe_column} {sql_op} {comp_str}" if comp_str is not None else None
+
     def _build_sql_condition(self, column: str, value: Any) -> Optional[str]:
         # URL-supplied columns flow directly into a raw SQL expression in the
         # OR path, so the identifier must match a strict whitelist or we drop
@@ -224,29 +266,17 @@ class RisonFilterParser:
             return None
 
         if isinstance(value, list):
-            quoted = [_quote_sql_literal(v) for v in value]
-            if any(q is None for q in quoted):
+            if (quoted_list := _quote_sql_list(value)) is None:
                 return None
-            return f"{safe_column} IN ({', '.join(quoted)})"  # type: ignore[arg-type]
+            return f"{safe_column} IN ({quoted_list})"
 
         if isinstance(value, dict):
-            operator_info = self._parse_operator_dict(value)
-            if operator_info:
-                op, comp = operator_info
-                if op == "BETWEEN" and isinstance(comp, list) and len(comp) == 2:
-                    lo = _quote_sql_literal(comp[0])
-                    hi = _quote_sql_literal(comp[1])
-                    if lo is None or hi is None:
-                        return None
-                    return f"{safe_column} BETWEEN {lo} AND {hi}"
-                comp_str = _quote_sql_literal(comp)
-                if comp_str is None:
-                    return None
-                return f"{safe_column} {op} {comp_str}"
-            return None
+            return self._build_operator_sql_condition(safe_column, value)
 
-        val_str = _quote_sql_literal(value)
-        if val_str is None:
+        if value is None:
+            return f"{safe_column} IS NULL"
+
+        if (val_str := _quote_sql_literal(value)) is None:
             return None
         return f"{safe_column} = {val_str}"
 

@@ -206,3 +206,98 @@ def test_or_branch_between_quotes_both_bounds():
     result = parser.parse("(OR:!((date:(between:!('2024-01-01','2024-12-31')))))")
     sql = result[0]["sqlExpression"]
     assert "date BETWEEN '2024-01-01' AND '2024-12-31'" in sql
+
+
+def test_or_branch_eq_uses_single_equals():
+    parser = RisonFilterParser()
+    result = parser.parse("(OR:!((country:(eq:USA)),(country:(eq:Canada))))")
+
+    assert len(result) == 1
+    assert result[0]["sqlExpression"] == "(country = 'USA' OR country = 'Canada')"
+
+
+def test_or_branch_null_equality_and_inequality():
+    parser = RisonFilterParser()
+
+    result = parser.parse("(OR:!((country:!n),(status:x)))")
+    assert len(result) == 1
+    assert result[0]["sqlExpression"] == "(country IS NULL OR status = 'x')"
+
+    result = parser.parse("(OR:!((country:(eq:!n)),(country:(ne:!n))))")
+    assert len(result) == 1
+    assert result[0]["sqlExpression"] == "(country IS NULL OR country IS NOT NULL)"
+
+
+@pytest.mark.parametrize(
+    "rison_str",
+    [
+        "(OR:!((sales:(gt:!n))))",
+        "(OR:!((sales:(gte:!n))))",
+        "(OR:!((sales:(lt:!n))))",
+        "(OR:!((sales:(lte:!n))))",
+        "(OR:!((name:(like:!n))))",
+        "(OR:!((name:(ilike:!n))))",
+    ],
+)
+def test_or_branch_drops_null_for_non_equality_operators(rison_str: str):
+    parser = RisonFilterParser()
+    assert parser.parse(rison_str) == []
+
+
+def test_or_branch_in_and_nin_operators():
+    parser = RisonFilterParser()
+    result = parser.parse(
+        "(OR:!((country:(in:!(USA,Canada))),(status:(nin:!(deleted,archived)))))"
+    )
+
+    assert len(result) == 1
+    assert (
+        result[0]["sqlExpression"]
+        == "(country IN ('USA', 'Canada') OR status NOT IN ('deleted', 'archived'))"
+    )
+
+
+def test_or_branch_in_escapes_string_literals():
+    parser = RisonFilterParser()
+    result = parser._handle_or_operator(
+        [{"name": {"in": ["O'Brien", "D'Angelo"]}}],
+    )
+
+    assert len(result) == 1
+    assert result[0]["sqlExpression"] == "(name IN ('O''Brien', 'D''Angelo'))"
+
+
+def test_or_branch_rejects_empty_in_lists():
+    parser = RisonFilterParser()
+    assert parser.parse("(OR:!((country:!())))") == []
+    assert parser.parse("(OR:!((country:(in:!())),(status:(nin:!()))))") == []
+
+
+@pytest.mark.parametrize(
+    "rison_str",
+    [
+        "(date:(between:!('2024-01-01')))",
+        "(date:(between:!('2024-01-01','2024-06-01','2024-12-31')))",
+        "(date:(between:'2024-01-01'))",
+        "(OR:!((date:(between:'2024-01-01'))))",
+        "(OR:!((date:(between:!('2024-01-01')))))",
+    ],
+)
+def test_between_rejects_invalid_bounds(rison_str: str):
+    parser = RisonFilterParser()
+    assert parser.parse(rison_str) == []
+
+
+@pytest.mark.parametrize("bad_float", [float("nan"), float("inf"), float("-inf")])
+def test_or_branch_rejects_non_finite_floats(bad_float: float):
+    parser = RisonFilterParser()
+    assert parser._handle_or_operator([{"sales": {"gt": bad_float}}]) == []
+    assert parser._handle_or_operator([{"sales": bad_float}]) == []
+
+
+def test_or_branch_accepts_finite_floats():
+    parser = RisonFilterParser()
+    result = parser.parse("(OR:!((sales:(gt:12.5)),(score:3.5)))")
+
+    assert len(result) == 1
+    assert result[0]["sqlExpression"] == "(sales > 12.5 OR score = 3.5)"
