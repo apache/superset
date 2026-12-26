@@ -356,13 +356,15 @@ Example: If get_dataset_info returns metrics=[{{"metric_name": "count", ...}}], 
   {{"name": "count", "aggregate": "COUNT"}}  ← WRONG (count is not a column)
 
 IMPORTANT - Request Wrapper:
-For tools whose schema includes a top-level 'request' parameter, wrap all fields under request:
-  list_charts(request={{"filters": [...], "page": 1}})
-  get_chart_info(request={{"identifier": 123}})
-  get_dataset_info(request={{"identifier": 456}})
-  execute_sql(request={{"database_id": 1, "sql": "SELECT 1"}})
-Some tools do not use a request wrapper, so follow each tool's schema
-(for example: get_chart_type_schema(chart_type="xy")).
+Use the tool's inputSchema. Examples of complete JSON arguments:
+  list_charts {{"request": {{"page": 1}}}}
+  get_chart_info {{"request": {{"identifier": 123}}}}
+  get_database_info {{"request": {{"identifier": 1}}}}
+  get_dataset_info {{"request": {{"identifier": 456}}}}
+  query_dataset {{"request": {{"dataset_id": 456, "columns": ["amount"]}}}}
+  execute_sql {{"request": {{"database_id": 1, "sql": "SELECT 1"}}}}
+Only wrap fields if the tool declares request. For example, this tool is flat:
+  get_chart_type_schema {{"chart_type": "table"}}
 
 Recommended Workflows:
 
@@ -384,7 +386,7 @@ To add a chart to an existing dashboard:
 
 To create a chart:
 1. list_datasets(request={{}}) -> find a dataset
-2. get_dataset_info(request={{"identifier": <id>}})
+2. get_dataset_info {{"request": {{"identifier": 456}}}}
    -> examine columns AND metrics
 3. generate_explore_link(request={{
      "dataset_id": <id>,
@@ -452,18 +454,18 @@ To progressively refine a query (compatible dimensions/metrics):
 
 To query a dataset's semantic layer (metrics, dimensions):
 1. list_datasets(request={{}}) -> find a dataset
-2. get_dataset_info(request={{"identifier": <id>}}) -> examine columns AND metrics
-3. query_dataset(request={{
-     "dataset_id": <id>,
+2. get_dataset_info {{"request": {{"identifier": 456}}}} -> examine columns AND metrics
+3. query_dataset {{"request": {{
+     "dataset_id": 456,
      "metrics": ["count", "avg_revenue"],
      "columns": ["category"],
      "time_range": "Last 7 days",
      "row_limit": 100
-   }}) -> returns tabular data using saved metrics and dimensions
+   }}}} -> returns tabular data using saved metrics and dimensions
 
 To explore data with SQL:
 1. list_datasets(request={{}}) -> find a dataset and note its database_id
-2. execute_sql(request={{"database_id": <id>, "sql": "SELECT ..."}})
+2. execute_sql {{"request": {{"database_id": 1, "sql": "SELECT 1"}}}}
 3. save_sql_query(request={{
      "database_id": <id>, "label": "name", "sql": "..."
    }})
@@ -472,7 +474,7 @@ To explore data with SQL:
    }})
 
 To chart from a SQL query (JOIN, CTE, aggregation):
-1. execute_sql(request={{"database_id": <id>, "sql": "..."}})
+1. execute_sql {{"request": {{"database_id": 1, "sql": "SELECT 1"}}}}
    -> verify the query returns expected data
 2. Ask the user if they want to save it as a dataset
 3. create_virtual_dataset(request={{

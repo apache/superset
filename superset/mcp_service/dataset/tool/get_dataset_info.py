@@ -108,24 +108,17 @@ async def get_dataset_info(
 
     Example usage:
     ```json
-    {
-        "identifier": 123
-    }
+    {"request": {"identifier": 123}}
     ```
 
     Or with UUID:
     ```json
-    {
-        "identifier": "a1b2c3d4-5678-90ab-cdef-1234567890ab"
-    }
+    {"request": {"identifier": "a1b2c3d4-5678-90ab-cdef-1234567890ab"}}
     ```
 
     Or to fetch only columns metadata:
     ```json
-    {
-        "identifier": 123,
-        "select_columns": ["columns"]
-    }
+    {"request": {"identifier": 123, "select_columns": ["columns"]}}
     ```
     """
     await ctx.info(
