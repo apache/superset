@@ -3467,9 +3467,19 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         ``@protect()`` calls this before any of Superset's API error handling,
         so a metadata database connection failure is raised as a typed error
         the app-level handler can answer, rather than returned as ``False``.
+
+        ``get_public_role`` underneath can also hit SQLAlchemy's
+        ``RuntimeError: deque mutated during iteration`` -- a transient race
+        in its class-level event-listener deques, the same class of error
+        retried elsewhere (e.g. ``_has_view_access``). Retry once.
         """
         try:
-            return super().is_item_public(permission_name, view_name)
+            try:
+                return super().is_item_public(permission_name, view_name)
+            except RuntimeError as ex:
+                if "deque mutated during iteration" not in str(ex):
+                    raise
+                return super().is_item_public(permission_name, view_name)
         except OperationalError as ex:
             logger.error(
                 "is_item_public: public-role lookup for %s/%s failed with a "
