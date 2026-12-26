@@ -225,6 +225,27 @@ test.each([
   },
 );
 
+test.each([
+  // squeezed into the last day of February
+  ['AS', Date.UTC(2024, 1, 28), Date.UTC(2025, 2, 1)],
+  // end-anchored: squeezed into the day before the last
+  ['M', Date.UTC(2025, 0, 28), Date.UTC(2025, 1, 5)],
+])(
+  'frequency %s keeps both points of timestamps one millisecond apart',
+  (freq, start, latest) => {
+    const records = [
+      { __timestamp: start, m: 1 },
+      { __timestamp: start + 1, m: 2 },
+      { __timestamp: latest, m: 3 },
+    ];
+    const { values } = transformData(records, 'm', freq).find(
+      s => s.key === '-1',
+    )!;
+    expect(values.map(({ y }) => y)).toEqual([1, 2]);
+    expect(isStrictlyIncreasing(values.map(({ x }) => x))).toBe(true);
+  },
+);
+
 test('quarterly frequency shifts by three calendar months', () => {
   const records = [
     { __timestamp: Date.UTC(2023, 0, 15), m: 1 },

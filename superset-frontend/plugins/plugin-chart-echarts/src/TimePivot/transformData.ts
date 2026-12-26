@@ -157,7 +157,8 @@ export const shiftByMonths = (
     return targetStart + offset;
   }
   const scale = (targetEnd - fixedEnd) / (sourceEnd - fixedEnd);
-  return targetStart + fixedEnd + Math.round((offset - fixedEnd) * scale);
+  // not rounded: neighboring milliseconds would land on the same x
+  return targetStart + fixedEnd + (offset - fixedEnd) * scale;
 };
 
 /**
