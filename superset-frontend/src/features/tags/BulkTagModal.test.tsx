@@ -99,6 +99,8 @@ test.each([
   ['dashboard', 1, '1 dashboard'],
   ['query', 1, '1 saved query'],
   ['query', 2, '2 saved queries'],
+  // any other type falls back to "items"
+  ['dataset', 2, '2 items'],
 ])(
   'words the type %s with a count of %i',
   async (resourceName, count, label) => {
