@@ -10,8 +10,8 @@
  *   http://www.apache.org/licenses/LICENSE-2.0
  *
  * Unless required by applicable law or agreed to in writing,
- * software distributed under the License is distributed on an
- * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
  * KIND, either express or implied.  See the License for the
  * specific language governing permissions and limitations
  * under the License.
@@ -54,6 +54,12 @@ test('createSmartNumberFormatter(options) using default options for positive num
   expect(formatter(274.2856)).toBe('274.29');
   expect(formatter(999)).toBe('999');
 });
+
+test('createSmartNumberFormatter(options) uses SI format when positive rounding reaches 1,000', () => {
+  expect(formatter(999.994)).toBe('999.99');
+  expect(formatter(999.999)).toBe('1k');
+});
+
 test('createSmartNumberFormatter(options) using default options for positive numbers formats numbers that are < 1 & >= 0.001 as float with at most 4 decimal points', () => {
   expect(formatter(0.1)).toBe('0.1');
   expect(formatter(0.23)).toBe('0.23');
@@ -99,6 +105,12 @@ test('createSmartNumberFormatter(options) using default options for negative num
   expect(formatter(-274.2856)).toBe('-274.29');
   expect(formatter(-999)).toBe('-999');
 });
+
+test('createSmartNumberFormatter(options) uses SI format when negative rounding reaches -1,000', () => {
+  expect(formatter(-999.994)).toBe('-999.99');
+  expect(formatter(-999.999)).toBe('-1k');
+});
+
 test('createSmartNumberFormatter(options) using default options for negative numbers formats numbers that are < 1 & >= 0.001 as float with at most 4 decimal points', () => {
   expect(formatter(-0.1)).toBe('-0.1');
   expect(formatter(-0.23)).toBe('-0.23');
