@@ -942,6 +942,35 @@ def _shift_to_past(bound: datetime, time_shift: str) -> datetime:
     return bound - parse_past_timedelta(time_shift, bound)
 
 
+def _keep_length(
+    given: tuple[datetime | None, datetime | None],
+    moved: tuple[datetime | None, datetime | None],
+) -> tuple[datetime | None, datetime | None]:
+    """
+    ``moved``, the bounds of ``given`` on another day, with its length if needed.
+
+    A range shorter than a day that ends in the second pass of a repeated hour has
+    no equivalent on the clock of another day: 01:40 to the second 01:10 would end
+    before it starts. Such a range keeps its elapsed length. Any other range keeps
+    its clock times, so that midnight to 15:00 is compared with midnight to 15:00
+    even when clocks change in between.
+    """
+    zone, (since, until) = _ANCHOR_ZONE.get(), given
+    if (
+        zone is None
+        or since is None
+        or until is None
+        or moved[0] is None
+        or until.utcoffset() is not None
+        or not resolve_wall_time(until, zone).fold
+    ):
+        return moved
+    length = to_instant(until, zone) - to_instant(since, zone)
+    if not timedelta(0) <= length < timedelta(days=1):
+        return moved
+    return moved[0], move_elapsed(moved[0], length, zone)
+
+
 def _previous_period(since: datetime, until: datetime) -> tuple[datetime, datetime]:
     """
     The period of the same length that ends at ``since``.
@@ -1293,10 +1322,14 @@ def _get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-
             # Skip absent bounds: shifting a missing bound would evaluate
             # the phrase against the current time, which can raise (or
             # silently succeed) for a bound that is not even in the range.
+            given = _since, _until
             if _since is not None:
                 _since = _shift_to_past(_since, time_shift)
             if _until is not None:
                 _until = _shift_to_past(_until, time_shift)
+            # "yesterday" names a time, so it does not move the bounds alike.
+            if _ANCHOR_ZONE.get() and is_constant_human_timedelta(time_shift):
+                _since, _until = _keep_length(given, (_since, _until))
 
     if instant_time_comparison_range:
         # This is only set using the new time comparison controls
@@ -1346,7 +1379,9 @@ def _get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-
                     f"DATEADD(DATETIME('{iso_until}'), -1, {time_unit})",
                 ]
 
+                given = _since, _until
                 _since, _until = map(datetime_eval, since_and_until)
+                _since, _until = _keep_length(given, (_since, _until))
 
     if _since and _until:
         if _is_reversed(_since, _until):
