@@ -122,12 +122,13 @@ const TimerLabel = styled(Label)`
 // (see #45312).
 function QueryStatusCell({
   row: {
-    original: { status },
+    original: { status, error_message: errorMessage },
   },
 }: {
   row: {
     original: {
       status: QueryState;
+      error_message?: string | null;
     };
   };
 }) {
@@ -150,16 +151,16 @@ function QueryStatusCell({
       />
     );
     statusConfig.label = t('Success');
-  } else if (status === QueryState.Failed || status === QueryState.Stopped) {
+  } else if (status === QueryState.Failed) {
     statusConfig.name = (
-      <Icons.CloseOutlined
-        iconSize="m"
-        iconColor={
-          status === QueryState.Failed ? theme.colorError : theme.colorIcon
-        }
-      />
+      <Icons.CloseOutlined iconSize="m" iconColor={theme.colorError} />
     );
     statusConfig.label = t('Failed');
+  } else if (status === QueryState.Stopped) {
+    statusConfig.name = (
+      <Icons.CloseOutlined iconSize="m" iconColor={theme.colorIcon} />
+    );
+    statusConfig.label = t('Stopped');
   } else if (status === QueryState.Running) {
     statusConfig.name = (
       <Icons.LoadingOutlined iconSize="m" iconColor={theme.colorPrimary} />
@@ -169,13 +170,21 @@ function QueryStatusCell({
     statusConfig.name = (
       <Icons.CircleSolid iconSize="m" iconColor={theme.colorIcon} />
     );
-    statusConfig.label = t('Offline');
+    statusConfig.label = t('Timed out');
   } else if (status === QueryState.Scheduled || status === QueryState.Pending) {
     statusConfig.name = <Icons.Queued iconSize="m" />;
     statusConfig.label = t('Scheduled');
   }
+  const tooltipTitle = errorMessage ? (
+    <>
+      <div>{statusConfig.label}</div>
+      <div>{errorMessage}</div>
+    </>
+  ) : (
+    statusConfig.label
+  );
   return (
-    <Tooltip title={statusConfig.label} placement="bottom">
+    <Tooltip title={tooltipTitle} placement="bottom">
       <span>{statusConfig.name}</span>
     </Tooltip>
   );

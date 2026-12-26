@@ -185,3 +185,36 @@ test('modal closes when exiting', async () => {
     expect(screen.queryByText('Data preview')).not.toBeInTheDocument();
   });
 });
+
+test.each([
+  ['stopped', 'Stopped', 'Failed'],
+  ['timed_out', 'Timed out', 'Offline'],
+  ['failed', 'Failed', 'Stopped'],
+])(
+  'labels the %s state as "%s" with its error message',
+  async (state, label, notExpected) => {
+    const mockStore = createMockStore([thunk]);
+    render(
+      <QueryTable
+        {...mockedProps}
+        columns={['state']}
+        queries={[
+          {
+            ...successfulQuery,
+            id: `${state}-query`,
+            state,
+            errorMessage: 'Query exceeded the deadline',
+          } as typeof successfulQuery,
+        ]}
+      />,
+      { store: mockStore({ user }) },
+    );
+
+    const [icon] = screen.getAllByRole('img');
+    await userEvent.hover(icon.closest('span') ?? icon);
+    const tooltip = await screen.findByRole('tooltip');
+    expect(tooltip).toHaveTextContent(label);
+    expect(tooltip).not.toHaveTextContent(notExpected);
+    expect(tooltip).toHaveTextContent('Query exceeded the deadline');
+  },
+);

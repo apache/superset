@@ -12692,9 +12692,6 @@ msgstr ""
 msgid "Off"
 msgstr ""
 
-msgid "Offline"
-msgstr ""
-
 msgid "Older history exists but is beyond what can be shown here."
 msgstr ""
 
@@ -17197,6 +17194,9 @@ msgstr ""
 msgid "Stop running (Ctrl + x)"
 msgstr ""
 
+msgid "Stopped"
+msgstr ""
+
 msgid "Stopped an unsafe database connection"
 msgstr ""
 
@@ -20799,6 +20799,9 @@ msgid ""
 msgstr ""
 
 msgid "Timed Out"
+msgstr ""
+
+msgid "Timed out"
 msgstr ""
 
 msgid "Timeline"

@@ -12905,9 +12905,6 @@ msgstr "10월"
 msgid "Off"
 msgstr "끔"
 
-msgid "Offline"
-msgstr "오프라인"
-
 msgid "Older history exists but is beyond what can be shown here."
 msgstr "더 오래된 기록이 있지만 여기에는 표시할 수 없습니다."
 
@@ -17477,6 +17474,9 @@ msgstr "실행 중지 (Ctrl + e)"
 msgid "Stop running (Ctrl + x)"
 msgstr "실행 중지 (Ctrl + x)"
 
+msgid "Stopped"
+msgstr ""
+
 msgid "Stopped an unsafe database connection"
 msgstr "안전하지 않은 데이터베이스 연결이 중지되었습니다"
 
@@ -21237,6 +21237,9 @@ msgstr ""
 
 msgid "Timed Out"
 msgstr "시간 초과"
+
+msgid "Timed out"
+msgstr ""
 
 msgid "Timeline"
 msgstr "타임라인"

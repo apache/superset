@@ -13891,9 +13891,6 @@ msgstr "Oktober"
 msgid "Off"
 msgstr "Aus"
 
-msgid "Offline"
-msgstr "Offline"
-
 msgid "Older history exists but is beyond what can be shown here."
 msgstr ""
 "Älterer Verlauf ist vorhanden, geht aber über das hier Darstellbare "
@@ -18855,6 +18852,9 @@ msgstr "Beenden der Ausführung (Strg + e)"
 msgid "Stop running (Ctrl + x)"
 msgstr "Ausführung abbrechen (Strg + x)"
 
+msgid "Stopped"
+msgstr ""
+
 msgid "Stopped an unsafe database connection"
 msgstr "Eine unsichere Datenbankverbindung wurde beendet"
 
@@ -23126,6 +23126,9 @@ msgstr ""
 
 msgid "Timed Out"
 msgstr "Zeitüberschreitung"
+
+msgid "Timed out"
+msgstr ""
 
 msgid "Timeline"
 msgstr "Zeitleiste"

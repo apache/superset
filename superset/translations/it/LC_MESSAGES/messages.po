@@ -16533,9 +16533,6 @@ msgstr "Ottobre"
 msgid "Off"
 msgstr "Disattivo"
 
-msgid "Offline"
-msgstr "Offline"
-
 msgid "Older history exists but is beyond what can be shown here."
 msgstr ""
 "Esiste una cronologia precedente che supera quanto visualizzabile in "
@@ -22471,6 +22468,9 @@ msgstr "Interrompi esecuzione (Ctrl + e)"
 msgid "Stop running (Ctrl + x)"
 msgstr "Interrompi esecuzione (Ctrl + x)"
 
+msgid "Stopped"
+msgstr ""
+
 msgid "Stopped an unsafe database connection"
 msgstr "È stata interrotta una connessione database non sicura"
 
@@ -27342,6 +27342,9 @@ msgstr ""
 
 msgid "Timed Out"
 msgstr "Scaduto"
+
+msgid "Timed out"
+msgstr ""
 
 msgid "Timeline"
 msgstr "Linea temporale"

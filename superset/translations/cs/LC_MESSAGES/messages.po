@@ -15084,9 +15084,6 @@ msgstr "Říjen"
 msgid "Off"
 msgstr "Vypnuto"
 
-msgid "Offline"
-msgstr "Offline"
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Older history exists but is beyond what can be shown here."
@@ -20538,6 +20535,9 @@ msgstr "Zastavit běh (Ctrl + e)"
 msgid "Stop running (Ctrl + x)"
 msgstr "Zastavit běh (Ctrl + x)"
 
+msgid "Stopped"
+msgstr ""
+
 msgid "Stopped an unsafe database connection"
 msgstr "Zastaveno nebezpečné databázové připojení"
 
@@ -24993,6 +24993,9 @@ msgstr ""
 #, fuzzy
 msgid "Timed Out"
 msgstr "Formát času"
+
+msgid "Timed out"
+msgstr ""
 
 #, fuzzy
 msgid "Timeline"

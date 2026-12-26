@@ -13555,9 +13555,6 @@ msgstr "十月"
 msgid "Off"
 msgstr "关闭"
 
-msgid "Offline"
-msgstr "离线"
-
 msgid "Older history exists but is beyond what can be shown here."
 msgstr "还有更早的历史记录，但已超出此处可显示的范围。"
 
@@ -18426,6 +18423,9 @@ msgstr "停止运行 (Ctrl + e)"
 msgid "Stop running (Ctrl + x)"
 msgstr "停止运行 (Ctrl + x)"
 
+msgid "Stopped"
+msgstr ""
+
 msgid "Stopped an unsafe database connection"
 msgstr "已停止不安全的数据库连接"
 
@@ -22361,6 +22361,9 @@ msgstr ""
 
 msgid "Timed Out"
 msgstr "已超时"
+
+msgid "Timed out"
+msgstr ""
 
 msgid "Timeline"
 msgstr "时间线"

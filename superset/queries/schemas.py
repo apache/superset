@@ -54,6 +54,7 @@ class QuerySchema(Schema):
     changed_on = fields.DateTime()
     database = fields.Nested(DatabaseSchema)
     end_time = fields.Float(attribute="end_time")
+    error_message = fields.String(allow_none=True)
     executed_sql = fields.String()
     id = fields.Int()
     rows = fields.Int()

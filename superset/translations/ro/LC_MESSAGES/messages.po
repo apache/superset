@@ -15618,9 +15618,6 @@ msgstr "Octombrie"
 msgid "Off"
 msgstr "Dezactivat"
 
-msgid "Offline"
-msgstr "Offline"
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Older history exists but is beyond what can be shown here."
@@ -21243,6 +21240,9 @@ msgstr "Oprește rularea (Ctrl + e)"
 msgid "Stop running (Ctrl + x)"
 msgstr "Oprește rularea (Ctrl + x)"
 
+msgid "Stopped"
+msgstr ""
+
 msgid "Stopped an unsafe database connection"
 msgstr "Oprește o conexiune la bază de date nesigură"
 
@@ -25879,6 +25879,9 @@ msgstr ""
 #, fuzzy
 msgid "Timed Out"
 msgstr "Timp expirat"
+
+msgid "Timed out"
+msgstr ""
 
 msgid "Timeline"
 msgstr "Cronologie"

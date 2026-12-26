@@ -14935,9 +14935,6 @@ msgstr "அக்டோபர்"
 msgid "Off"
 msgstr "முடக்கு"
 
-msgid "Offline"
-msgstr "ஆஃப்லைன் (Offline)"
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Older history exists but is beyond what can be shown here."
@@ -20241,6 +20238,9 @@ msgstr "இயங்குவதை நிறுத்து (Ctrl + e)"
 msgid "Stop running (Ctrl + x)"
 msgstr "இயங்குவதை நிறுத்து (Ctrl + x)"
 
+msgid "Stopped"
+msgstr ""
+
 msgid "Stopped an unsafe database connection"
 msgstr "பாதுகாப்பற்ற தரவுத்தள இணைப்பு நிறுத்தப்பட்டது"
 
@@ -24607,6 +24607,9 @@ msgstr ""
 #, fuzzy
 msgid "Timed Out"
 msgstr "நேர விகிதம்"
+
+msgid "Timed out"
+msgstr ""
 
 msgid "Timeline"
 msgstr "காலவரிசை"

@@ -179,7 +179,7 @@ const QueryTable = ({
           icon: (
             <Icons.CloseOutlined iconColor={theme.colorError} iconSize="m" />
           ),
-          label: t('Failed'),
+          label: t('Stopped'),
         },
       },
       running: {
@@ -212,7 +212,7 @@ const QueryTable = ({
               iconSize="m"
             />
           ),
-          label: t('Offline'),
+          label: t('Timed out'),
         },
       },
       scheduled: {
@@ -340,7 +340,20 @@ const QueryTable = ({
             <ProgressBar percent={parseInt(progress.toFixed(0), 10)} striped />
           );
         q.state = (
-          <Tooltip title={status.config.label}>{status.config.icon}</Tooltip>
+          <Tooltip
+            title={
+              q.errorMessage ? (
+                <>
+                  <div>{status.config.label}</div>
+                  <div>{q.errorMessage}</div>
+                </>
+              ) : (
+                status.config.label
+              )
+            }
+          >
+            {status.config.icon}
+          </Tooltip>
         );
         q.actions = (
           <div>

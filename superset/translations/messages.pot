@@ -11801,9 +11801,6 @@ msgstr ""
 msgid "Off"
 msgstr ""
 
-msgid "Offline"
-msgstr ""
-
 msgid "Older history exists but is beyond what can be shown here."
 msgstr ""
 
@@ -15950,6 +15947,9 @@ msgstr ""
 msgid "Stop running (Ctrl + x)"
 msgstr ""
 
+msgid "Stopped"
+msgstr ""
+
 msgid "Stopped an unsafe database connection"
 msgstr ""
 
@@ -18824,6 +18824,9 @@ msgid "Time-series Table is not yet supported on semantic views. Use a Table cha
 msgstr ""
 
 msgid "Timed Out"
+msgstr ""
+
+msgid "Timed out"
 msgstr ""
 
 msgid "Timeline"
