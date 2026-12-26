@@ -2895,9 +2895,11 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             and words[2] in {"ON", "OFF"}
         ):
             return True
-        if words[:3] == ["SET", "STATISTICS", "IO"] and words[3:] in (
-            ["ON"],
-            ["OFF"],
+        if (
+            len(words) == 4
+            and words[:2] == ["SET", "STATISTICS"]
+            and words[2] in {"IO", "TIME"}
+            and words[3] in {"ON", "OFF"}
         ):
             return True
         if words[0] == "DECLARE" and (

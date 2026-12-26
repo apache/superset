@@ -66,7 +66,8 @@ read-only classification allows cursor result-set management (`DECLARE CURSOR`, 
 `CLOSE`, and `DEALLOCATE`). These operations do not modify user tables or schema;
 an updatable cursor declaration does not itself execute an update. Supported reads
 also include `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH` with read-only
-bodies, `SET STATISTICS IO ON`, and `SET ROWCOUNT 10 SELECT ...`. A cursor fetch
+bodies, `SET STATISTICS IO ON`, `SET STATISTICS TIME ON`, and
+`SET ROWCOUNT 10 SELECT ...`. A cursor fetch
 can omit `FROM` when assigning variables (`FETCH c INTO @x`). A read-only
 `SELECT` can follow session options such as `SET ANSI_NULLS ON`,
 `SET QUOTED_IDENTIFIER ON`, or `SET DATEFIRST 1` without a semicolon. Scalar

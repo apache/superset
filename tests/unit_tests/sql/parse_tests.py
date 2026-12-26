@@ -3642,7 +3642,13 @@ def test_has_mutation_tsql_set_list_ends_after_comma() -> None:
 @pytest.mark.parametrize("engine", ["mssql", "sybase"])
 @pytest.mark.parametrize("prefix_count", [1, 30, 300])
 @pytest.mark.parametrize(
-    "prefix", ["SET NOCOUNT ON", "SET ANSI_NULLS OFF", "SET STATISTICS IO ON"]
+    "prefix",
+    [
+        "SET NOCOUNT ON",
+        "SET ANSI_NULLS OFF",
+        "SET STATISTICS IO ON",
+        "SET STATISTICS TIME ON",
+    ],
 )
 @pytest.mark.parametrize("has_tail", [False, True])
 @pytest.mark.parametrize(
@@ -13745,6 +13751,7 @@ def test_tsql_unterminated_command_batches(
         "SET ARITHABORT ON",
         "SET ANSI_WARNINGS OFF",
         "SET DATEFIRST 1",
+        "SET STATISTICS TIME ON",
         "SET DATEFORMAT ymd",
         "DECLARE @x VARCHAR(10)",
         "DECLARE @x DATETIME",
