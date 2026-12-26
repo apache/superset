@@ -241,8 +241,8 @@ def test_definition_reports_no_edit_without_route_write_permission(
     # check a different permission on Canvas.
     mocker.patch(
         "superset.canvas.api.security_manager.can_access",
-        side_effect=lambda permission, view: not (
-            permission == "can_write" and view == "Canvas"
+        side_effect=lambda permission, view: (
+            not (permission == "can_write" and view == "Canvas")
         ),
     )
 
@@ -756,7 +756,7 @@ def test_placement_and_preview_query_error_contract(
         return_value=True,
     )
     mocker.patch(
-        "superset.commands.canvas.placement_data.GetPlacementDataCommand.validate"
+        "superset.commands.canvas.placement_data.GetPlacementDataCommand._validated_binding"
     )
     mocker.patch(
         "superset.commands.canvas.placement_data.run_binding", side_effect=error
@@ -781,8 +781,8 @@ def test_placement_and_preview_query_error_contract(
     render.assert_not_called()
     assert not {"sample_rows", "query", "columns", "option", "image"} & preview.keys()
     if family == "missing-datasource":
-        assert response.json == {"message": "Not found"}
-        expected = "Datasource does not exist"
+        expected = "This widget's dataset or semantic view no longer exists."
+        assert response.json == {"message": expected}
     elif category == "DatasetNotAccessible":
         expected = str(GENERIC_ACCESS_MESSAGE)
     elif (guest and family != "safe-security") or family == "unexpected":
@@ -857,7 +857,7 @@ def test_placement_preserves_object_errors(
         "unbound": CanvasPlacementUnboundError(),
     }
     mocker.patch(
-        "superset.commands.canvas.placement_data.GetPlacementDataCommand.validate",
+        "superset.commands.canvas.placement_data.GetPlacementDataCommand._validated_binding",
         side_effect=errors[family],
     )
     response = client.post(f"{BASE}/100/placement/chart/data", json={})
@@ -937,7 +937,7 @@ def test_structured_query_errors_preserve_diagnostics_and_oauth_contract(
         return_value=True,
     )
     mocker.patch(
-        "superset.commands.canvas.placement_data.GetPlacementDataCommand.validate"
+        "superset.commands.canvas.placement_data.GetPlacementDataCommand._validated_binding"
     )
     mocker.patch(
         "superset.commands.canvas.placement_data.run_binding", side_effect=error
@@ -1042,7 +1042,7 @@ def test_placement_forwards_all_canvas_error_payloads(
         "delete": CanvasDeleteFailedError(),
     }[family]
     mocker.patch(
-        "superset.commands.canvas.placement_data.GetPlacementDataCommand.validate",
+        "superset.commands.canvas.placement_data.GetPlacementDataCommand._validated_binding",
         side_effect=error,
     )
     response = client.post(f"{BASE}/100/placement/chart/data", json={})
@@ -1066,7 +1066,7 @@ def test_unexpected_query_failures_keep_traceback_only_in_server_logs(
     caplog: Any,
 ) -> None:
     mocker.patch(
-        "superset.commands.canvas.placement_data.GetPlacementDataCommand.validate"
+        "superset.commands.canvas.placement_data.GetPlacementDataCommand._validated_binding"
     )
     mocker.patch(
         "superset.commands.canvas.placement_data.run_binding",

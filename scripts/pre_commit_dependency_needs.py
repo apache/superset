@@ -40,36 +40,35 @@ behavior, so it isn't exposed to that failure mode at all.
 import os
 import re
 import sys
-from typing import List
 
 # Mirrors the union of oxfmt-frontend/oxlint-frontend/custom-rules-frontend/
 # stylelint-frontend/type-checking-frontend's own `files:` patterns (oxfmt
 # additionally covers css/scss/sass/json; the rest are js/jsx/ts/tsx only).
-FRONTEND_PATTERNS: List[str] = [
+FRONTEND_PATTERNS: list[str] = [
     r"^superset-frontend/.*\.(js|jsx|ts|tsx|css|scss|sass|json)$"
 ]
 # Mirrors oxlint-docs's own `files:` pattern exactly. Most docs contributions
 # are prose (.md/.mdx), which this correctly treats as not needing the install.
-DOCS_PATTERNS: List[str] = [r"^docs/.*\.(js|jsx|ts|tsx)$"]
+DOCS_PATTERNS: list[str] = [r"^docs/.*\.(js|jsx|ts|tsx)$"]
 # Mirrors oxfmt-websocket's own `files:` pattern exactly. It needs Node (npx)
 # but neither of the two dependency installs.
-WEBSOCKET_PATTERNS: List[str] = [r"^superset-websocket/.*\.(js|ts)$"]
+WEBSOCKET_PATTERNS: list[str] = [r"^superset-websocket/.*\.(js|ts)$"]
 
 
-def _matches_any(files: List[str], patterns: List[str]) -> bool:
+def _matches_any(files: list[str], patterns: list[str]) -> bool:
     compiled = [re.compile(pattern) for pattern in patterns]
     return any(pattern.match(file) for file in files for pattern in compiled)
 
 
-def needs_frontend(files: List[str]) -> bool:
+def needs_frontend(files: list[str]) -> bool:
     return _matches_any(files, FRONTEND_PATTERNS)
 
 
-def needs_docs(files: List[str]) -> bool:
+def needs_docs(files: list[str]) -> bool:
     return _matches_any(files, DOCS_PATTERNS)
 
 
-def needs_node(files: List[str]) -> bool:
+def needs_node(files: list[str]) -> bool:
     """True when any hook that shells out to Node (npx/npm/yarn) will run."""
     return (
         needs_frontend(files)

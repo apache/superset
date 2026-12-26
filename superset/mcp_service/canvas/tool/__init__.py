@@ -17,6 +17,7 @@
 
 from .apply_canvas_draft_ops import apply_canvas_draft_ops
 from .commit_canvas_draft import commit_canvas_draft
+from .convert_dashboard_to_canvas import convert_dashboard_to_canvas
 from .create_canvas import create_canvas
 from .create_canvas_draft import create_canvas_draft
 from .delete_canvas_draft import delete_canvas_draft
@@ -30,6 +31,7 @@ from .update_canvas import update_canvas
 __all__ = [
     "apply_canvas_draft_ops",
     "commit_canvas_draft",
+    "convert_dashboard_to_canvas",
     "create_canvas",
     "create_canvas_draft",
     "delete_canvas_draft",

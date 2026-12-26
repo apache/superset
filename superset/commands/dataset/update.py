@@ -49,6 +49,7 @@ from superset.commands.dataset.exceptions import (
     TEMPLATE_RENDER_ERRORS,
     TemplateParamsInvalidValidationError,
 )
+from superset.commands.dataset.sql_location import derive_catalog_schema_from_sql
 from superset.commands.utils import compute_subjects, raise_if_managed_externally
 from superset.connectors.sqla.models import (
     MAIN_DTTM_COL_CLEARED_KEY,
@@ -98,6 +99,17 @@ DEFAULT_COLUMNS_FOLDER_UUID = "83a7ae8f-2e8a-4f2b-a8cb-ebaebef95b9b"
 DEFAULT_FOLDER_UUIDS = frozenset(
     {DEFAULT_METRICS_FOLDER_UUID, DEFAULT_COLUMNS_FOLDER_UUID}
 )
+
+
+def _keep_case_only_match(derived: str | None, *candidates: str | None) -> str | None:
+    """
+    The first of ``candidates`` that ``derived`` names in a different case,
+    else ``derived``.
+    """
+    for current in candidates:
+        if derived and current and derived.casefold() == current.casefold():
+            return current
+    return derived
 
 
 def _template_params_differ(requested: str | None, stored: str | None) -> bool:
@@ -328,6 +340,14 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         new_db_connection = self._get_new_database_connection(database_id, exceptions)
         db = new_db_connection or self._model.database
         database_changed = new_db_connection is not None
+        # Fold before deriving from the SQL: derivation keeps a case-only match
+        # of the submitted catalog, so an unfolded spelling would be kept and
+        # then refused as non-default, skipping the derived schema.
+        if self._properties.get("catalog"):
+            self._properties["catalog"] = db.normalize_catalog(
+                self._properties["catalog"]
+            )
+        self._derive_location_from_sql(db, database_changed)
 
         # Detect a caller-supplied change to the source binding, inspected
         # before the catalog normalization below injects derived values. The
@@ -382,6 +402,93 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
 
         self._validate_sql_access(db, catalog, schema, location_changed, exceptions)
 
+    def _derive_location_from_sql(self, db: Database, database_changed: bool) -> None:
+        """
+        Reconcile a virtual dataset's catalog and schema with its SQL.
+
+        Same derivation as ``CreateDatasetCommand``: when every table the SQL
+        reads is qualified with one ``(catalog, schema)``, that location wins
+        over the submitted (or stored) one, so the dataset is bound where its
+        SQL actually reads. Only asked when the request changes the SQL, its
+        template params, the database, the catalog or the schema; anything the
+        derivation can't settle keeps the values as sent.
+        Runs before the move detection, so a derived schema that differs from
+        the stored one counts as a move.
+        """
+        model = cast(SqlaTable, self._model)
+        sql = self._properties.get("sql", model.sql)
+        if not sql:
+            return  # physical dataset
+
+        sql_changed = "sql" in self._properties and self._properties["sql"] != model.sql
+        schema_changed = "schema" in self._properties and (
+            (self._properties["schema"] or None) != (model.schema or None)
+        )
+        # A repoint can carry a stored schema the SQL doesn't read from.
+        catalog_changed = "catalog" in self._properties and (
+            (self._properties["catalog"] or None) != (model.catalog or None)
+        )
+        # A params-only edit can repoint a templated table reference.
+        params_changed = "template_params" in self._properties and (
+            _template_params_differ(
+                self._properties["template_params"], model.template_params
+            )
+        )
+        if not (
+            sql_changed
+            or schema_changed
+            or params_changed
+            or catalog_changed
+            or database_changed
+        ):
+            return
+
+        try:
+            template_params = parse_template_params(
+                self._properties.get("template_params", model.template_params)
+            )
+        except ValueError:
+            return  # reported by the access check, which fails closed on it
+
+        if not (location := derive_catalog_schema_from_sql(sql, db, template_params)):
+            return
+        derived_catalog, derived_schema = location
+        # Until identifiers are folded per dialect, a derived value that only
+        # differs in case from the submitted one, the connection's default
+        # catalog or the stored one (tried in that order) keeps that spelling,
+        # so an edit doesn't rebind the dataset and its permissions.
+        derived_catalog = _keep_case_only_match(
+            derived_catalog,
+            self._properties.get("catalog"),
+            db.get_default_catalog(),
+            model.catalog,
+        )
+        derived_schema = _keep_case_only_match(
+            derived_schema, self._properties.get("schema"), model.schema
+        )
+        if (
+            derived_catalog is not None
+            and not db.allow_multi_catalog
+            and db.normalize_catalog(derived_catalog) != db.get_default_catalog()
+        ):
+            # The dataset can't be bound to another catalog on this connection,
+            # and the derived schema belongs to that catalog.
+            logger.debug(
+                "Keeping submitted dataset schema because the SQL reads a "
+                "non-default catalog on a single-catalog connection"
+            )
+            return
+        self._properties["schema"] = derived_schema
+        if derived_catalog is not None and not (
+            # A legacy row stored without a catalog already lives in the
+            # connection's default one; writing it in would read as a move.
+            not model.catalog
+            and not self._properties.get("catalog")
+            and db.id == model.database.id
+            and derived_catalog == db.get_default_catalog()
+        ):
+            self._properties["catalog"] = derived_catalog
+
     def _moves_location(self, database_changed: bool) -> bool:
         """Whether the request moves the dataset to another database or location."""
         model = cast(SqlaTable, self._model)
@@ -414,7 +521,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         # the default one, fail
         if (
             "catalog" in self._properties
-            and catalog != default_catalog
+            and db.normalize_catalog(catalog) != default_catalog
             and not db.allow_multi_catalog
         ):
             exceptions.append(MultiCatalogDisabledValidationError())
@@ -422,7 +529,8 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         # If the DB connection does not support multi-catalog,
         # use the default catalog
         elif not db.allow_multi_catalog:
-            catalog = self._properties["catalog"] = default_catalog
+            # A submitted spelling of the default was folded above.
+            catalog = self._properties["catalog"] = catalog or default_catalog
 
         # Fallback to using the previous value if not provided
         elif "catalog" not in self._properties:

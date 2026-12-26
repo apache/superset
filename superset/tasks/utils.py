@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 import traceback
-from datetime import datetime
+from datetime import datetime, timedelta
 from http.client import HTTPResponse
 from typing import Any, cast, Final, TYPE_CHECKING
 from urllib import request
@@ -236,6 +236,11 @@ def db_utcnow(connection: Connection | None = None) -> datetime:
     return db.session.scalar(query)
 
 
+# How far the ``status_changes`` cursor sits behind the database clock (see
+# ``floored_status_cursor``).
+STATUS_CURSOR_LAG = timedelta(seconds=1)
+
+
 def changed_on_now(connection: Connection | None = None) -> datetime:
     """Return the value that stamps a task's ``changed_on``: the database clock.
 
@@ -251,7 +256,7 @@ def changed_on_now(connection: Connection | None = None) -> datetime:
 
 
 def floored_status_cursor() -> datetime:
-    """Return the database's current time, as naive UTC, floored to seconds.
+    """Return the database's time, naive UTC, floored to seconds, less a lag.
 
     Used as the ``status_changes`` poll cursor. It is stamped from the database
     clock (see ``changed_on_now``), the same clock a task's ``changed_on`` gets
@@ -268,14 +273,23 @@ def floored_status_cursor() -> datetime:
     ``changed_on`` is stored at the metastore column's precision, and MySQL
     ``DATETIME`` truncates to whole seconds, so a sub-second cursor could sit
     *after* a same-second change and miss it under the ``changed_on >= cursor``
-    bound. Flooring keeps ``>=`` inclusive on every backend; re-delivering an
-    earlier same-second change is idempotent for the client. All producers of a
-    status cursor (the 202 handshake and each poll response) share this helper so
-    the clock and precision contract lives in one place.
+    bound. Flooring keeps ``>=`` inclusive on every backend.
 
-    :returns: Current database time in naive UTC, sub-second precision dropped
+    A writer stamps ``changed_on`` shortly before it commits, so a poll can read
+    its cursor after the stamp and still not see the change. Lagging by
+    ``STATUS_CURSOR_LAG`` keeps a change that commits within that time of its
+    stamp at or above that cursor, so the next poll delivers it. A commit slower
+    than that can still be missed.
+
+    The cost is that a poll can re-deliver changes from the last second or two,
+    which is idempotent for the client. All producers of a status cursor (the 202
+    handshake and each poll response) share this helper so the clock, precision
+    and lag contract lives in one place.
+
+    :returns: Database time in naive UTC, sub-second precision dropped, minus
+        ``STATUS_CURSOR_LAG``
     """
-    return changed_on_now().replace(microsecond=0)
+    return changed_on_now().replace(microsecond=0) - STATUS_CURSOR_LAG
 
 
 def generate_random_task_key() -> str:

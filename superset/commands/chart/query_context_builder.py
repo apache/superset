@@ -38,15 +38,19 @@ filter/ordering/role/post-processing and no viz-specific semantics (time axis,
 pivot axes, server pagination, contribution, aggregation) silently lost.
 
 That builder is a **generic** mapper, not the chart's per-viz ``buildQuery``, so
-two things are guarded here so synthesis never persists a context that returns
+three things are guarded here so synthesis never persists a context that returns
 *more* rows than the chart shows (#33615 review):
 
 * **Allowlist (honest-fail).** Only viz types the builder maps explicitly are
-  synthesized; any other viz type (e.g. ``sankey_v2``, ``graph_chart``) falls
-  through the builder's generic top-N branch, which has no alias for its
-  controls and would emit a single aggregate query that *looks* valid. Those are
+  synthesized; any other viz type (e.g. ``graph_chart``) falls through the
+  builder's generic top-N branch, which has no alias for its controls and would
+  emit a single aggregate query that *looks* valid. Those are
   classified non-derivable and left ``NULL`` so the chart keeps prompting a
   re-save rather than silently returning wrong data.
+* **Incomplete Sankey (honest-fail).** A ``sankey_v2`` chart needs both its
+  ``source`` and ``target`` controls. With either one missing, the builder would
+  group by the remaining column, or by nothing, and emit an aggregate instead of
+  source-to-target edges, so the chart is left ``NULL``.
 * **Adhoc time range.** The canonical builder injects ``time_range="No filter"``
   only on a query with neither a top-level ``time_range`` nor a
   ``TEMPORAL_RANGE`` filter. ``QueryContextFactory._apply_filters`` would copy
@@ -73,6 +77,7 @@ from typing import Any
 from superset.common.form_data_query_context import (
     build_query_context_from_form_data,
 )
+from superset.utils import json
 from superset.utils.date_parser import is_no_time_range
 
 # Datasource-less viz types render static/markdown content rather than a
@@ -107,6 +112,7 @@ _BUILDER_MAPPED_VIZ: frozenset[str] = frozenset(
         "pie",
         "gauge_chart",
         "treemap_v2",
+        "sankey_v2",
         "sunburst_v2",
         "bubble",
         "bubble_v2",
@@ -203,7 +209,8 @@ def build_query_context_config(
     :returns: a ``query_context`` payload dict (the shape
         ``ChartDataQueryContextSchema`` loads), or ``None`` when the chart is
         non-derivable: no datasource, a datasource-less viz type, a viz
-        type the canonical builder has no explicit adapter for, a chart carrying
+        type the canonical builder has no explicit adapter for, a ``sankey_v2``
+        chart without both ``source`` and ``target``, a chart carrying
         dashboard-context filters, or a form-data shape the canonical builder
         produces no query for. Never returns a fabricated/invalid context.
     """
@@ -215,9 +222,14 @@ def build_query_context_config(
 
     # Honest-fail for viz types the canonical builder has no explicit adapter
     # for: its generic top-N branch would emit a plausible-looking but wrong
-    # context (e.g. ``sankey_v2``/``graph_chart`` -> one aggregate row instead of
-    # edges). Leave those NULL so the chart keeps prompting a re-save (#33615).
+    # context (e.g. ``graph_chart`` -> one aggregate row instead of edges).
+    # Leave those NULL so the chart keeps prompting a re-save (#33615).
     if not _is_builder_mapped(viz_type):
+        return None
+
+    # A Sankey without both node columns has no edges to query. Legacy ``sankey``
+    # charts with a single ``groupby`` column migrate to this shape.
+    if viz_type == "sankey_v2" and not (params.get("source") and params.get("target")):
         return None
 
     # Dashboard-context filters are applied by the live chart in ways the generic
@@ -275,3 +287,23 @@ def bind_slice_id(context: dict[str, Any], slice_id: int) -> dict[str, Any]:
     if isinstance(form_data, dict):
         form_data["slice_id"] = slice_id
     return context
+
+
+def bind_slice_id_to_stored_context(raw: str | None, slice_id: int) -> str | None:
+    """
+    Bind a chart's stored ``query_context`` JSON string to ``slice_id``.
+
+    Parses ``raw``, applies ``bind_slice_id`` and returns the re-serialized
+    string. Returns ``raw`` unchanged when it is empty, is not valid JSON, or
+    does not decode to an object, so one chart's malformed payload never fails
+    the surrounding create, import or copy.
+    """
+    if not raw:
+        return raw
+    try:
+        context = json.loads(raw)
+    except (ValueError, TypeError):
+        return raw
+    if not isinstance(context, dict):
+        return raw
+    return json.dumps(bind_slice_id(context, slice_id))

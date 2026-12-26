@@ -3442,10 +3442,13 @@ const setupAnchorMocks = (
     all_tabs: Record<string, string>;
     tab_tree: { title: string; value: string }[];
   },
+  activeTabs?: string[],
 ) => {
   const payloadWithAnchor = {
     ...generateMockPayload(true),
-    extra: { dashboard: { anchor } },
+    extra: {
+      dashboard: activeTabs ? { anchor, activeTabs } : { anchor },
+    },
   };
 
   const defaultTabs = {
@@ -3676,6 +3679,40 @@ test('stale JSON array anchor is cleared without crash or toast', async () => {
     expect(body.extra.dashboard.anchor).toBeUndefined();
   } finally {
     fetchMock.removeRoute('put-report-1');
+    restoreAnchorMocks();
+  }
+});
+
+test('deleted anchor tab is explained instead of silently cleared', async () => {
+  const staleAnchor = JSON.stringify(['TAB-abc', 'TAB-missing']);
+  setupAnchorMocks({}, staleAnchor, {
+    all_tabs: { 'TAB-abc': 'Tab ABC' },
+    tab_tree: [{ title: 'Tab ABC', value: 'TAB-abc' }],
+  });
+
+  const store = createStore({}, reducerIndex);
+
+  try {
+    render(<AlertReportModal {...generateMockedProps(true, true)} />, {
+      store,
+    });
+
+    await userEvent.click(screen.getByTestId('contents-panel'));
+    await screen.findByText(/test dashboard/i);
+
+    await waitFor(
+      () => {
+        const toasts = (store.getState() as Record<string, unknown>)
+          .messageToasts as { text: string }[];
+        expect(
+          toasts.some((toast: { text: string }) =>
+            toast.text.includes('no longer exists'),
+          ),
+        ).toBe(true);
+      },
+      { timeout: 10000 },
+    );
+  } finally {
     restoreAnchorMocks();
   }
 });
@@ -4037,6 +4074,112 @@ test('tabs metadata overwrites seeded filter options', async () => {
   expect(
     within(selectContainer).queryByTitle('Country'),
   ).not.toBeInTheDocument();
+});
+
+// A filter the report still stores after it was deleted from the dashboard.
+// It was the dashboard's only one, so the endpoint sends no filters at all --
+// not an empty ``all``.
+const deletedFilterTabs = {
+  result: {
+    all_tabs: { TAB_1: 'Tab 1' },
+    tab_tree: [{ title: 'Tab 1', value: 'TAB_1' }],
+    native_filters: {},
+  },
+};
+
+test('a filter deleted from the dashboard keeps its saved name in the row', async () => {
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(tabsEndpoint, deletedFilterTabs, { name: tabsEndpoint });
+
+  const props = generateMockedProps(true, true);
+  render(<AlertReportModal {...props} alert={{ ...validAlert, id: 3 }} />, {
+    useRedux: true,
+  });
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+
+  await waitFor(() => {
+    expect(
+      document.querySelector(selectedValueSelector('Country (deleted)')),
+    ).toBeInTheDocument();
+  });
+  // The raw id is what the row showed before, with nothing to explain it.
+  expect(
+    document.querySelector(selectedValueSelector('NATIVE_FILTER-abc123')),
+  ).not.toBeInTheDocument();
+});
+
+test('a filter deleted from the dashboard is explained, naming the filter', async () => {
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(tabsEndpoint, deletedFilterTabs, { name: tabsEndpoint });
+
+  const store = createStore({}, reducerIndex);
+  const props = generateMockedProps(true, true);
+  render(<AlertReportModal {...props} alert={{ ...validAlert, id: 3 }} />, {
+    store,
+  });
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+
+  await waitFor(() => {
+    const toasts = (store.getState() as Record<string, unknown>)
+      .messageToasts as { text: string }[];
+    expect(
+      toasts.some(
+        toast =>
+          toast.text.includes('Country') &&
+          toast.text.includes('no longer exists'),
+      ),
+    ).toBe(true);
+  });
+});
+
+test('a filter the dashboard still has is not called deleted', async () => {
+  // The options a row is offered are scoped to the selected tab, so a filter
+  // missing from them is not necessarily gone from the dashboard.
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    {
+      result: {
+        all_tabs: { TAB_1: 'Tab 1' },
+        tab_tree: [{ title: 'Tab 1', value: 'TAB_1' }],
+        native_filters: {
+          all: [
+            {
+              id: 'NATIVE_FILTER-abc123',
+              name: 'Country',
+              filterType: 'filter_select',
+              targets: [{ column: { name: 'country' }, datasetId: 1 }],
+              adhoc_filters: [],
+            },
+          ],
+          TAB_1: [],
+        },
+      },
+    },
+    { name: tabsEndpoint },
+  );
+
+  const store = createStore({}, reducerIndex);
+  const props = generateMockedProps(true, true);
+  render(<AlertReportModal {...props} alert={{ ...validAlert, id: 3 }} />, {
+    store,
+  });
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  await screen.findByText(/test dashboard/i);
+
+  await waitFor(() => {
+    expect(
+      document.querySelector(selectedValueSelector('Country')),
+    ).toBeInTheDocument();
+  });
+  const toasts = (store.getState() as Record<string, unknown>)
+    .messageToasts as { text: string }[];
+  expect(toasts.some(toast => toast.text.includes('no longer exists'))).toBe(
+    false,
+  );
 });
 
 const semanticViewFilter = {
@@ -6419,6 +6562,66 @@ test('identifies missing editors on the editors select', async () => {
   const editors = screen.getByRole('combobox', { name: 'Editors' });
   expect(editors).toHaveAttribute('aria-invalid', 'true');
   expect(editors).toHaveAttribute('aria-describedby', error.id);
+});
+
+test('clearing a deleted anchor also drops it from activeTabs on save', async () => {
+  // The backend refuses the whole edit with "Invalid tab ids" when a deleted
+  // id is saved back in activeTabs, and the modal has no control for it.
+  const staleAnchor = JSON.stringify(['TAB-abc', 'TAB-missing']);
+  setupAnchorMocks(
+    {},
+    staleAnchor,
+    {
+      all_tabs: { 'TAB-abc': 'Tab ABC' },
+      tab_tree: [{ title: 'Tab ABC', value: 'TAB-abc' }],
+    },
+    ['TAB-abc', 'TAB-missing'],
+  );
+  fetchMock.put(
+    'glob:*/api/v1/report/1',
+    { id: 1, result: {} },
+    { name: 'put-active-tabs' },
+  );
+
+  try {
+    render(<AlertReportModal {...generateMockedProps(true, true)} />, {
+      useRedux: true,
+    });
+
+    await userEvent.click(screen.getByTestId('contents-panel'));
+    await screen.findByText(/test dashboard/i);
+
+    await waitFor(
+      () => {
+        expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
+      },
+      { timeout: 10000 },
+    );
+    await userEvent.click(screen.getByRole('button', { name: /save/i }));
+
+    // Match the PUT by URL, not by route name: an earlier test leaves another
+    // route registered on the same glob, which would answer this call instead.
+    const reportPuts = () =>
+      fetchMock.callHistory
+        .calls()
+        .filter(
+          call =>
+            String(call.options?.method).toUpperCase() === 'PUT' &&
+            call.url.includes('/api/v1/report/1'),
+        );
+
+    await waitFor(() => {
+      expect(reportPuts().length).toBeGreaterThan(0);
+    });
+
+    const calls = reportPuts();
+    const body = JSON.parse(calls[calls.length - 1].options.body as string);
+
+    expect(body.extra.dashboard.activeTabs).not.toContain('TAB-missing');
+  } finally {
+    fetchMock.removeRoute('put-active-tabs');
+    restoreAnchorMocks();
+  }
 });
 
 // --------------- "All Tabs" must cover nested sub-tabs ------------------

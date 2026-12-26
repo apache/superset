@@ -37,10 +37,7 @@ from sqlalchemy.orm.session import Session
 
 from superset import db, security_manager
 from superset.commands.database.export import ExportDatabasesCommand
-from superset.commands.dataset.exceptions import (
-    DatasetImportError,
-    DatasetRLSWriteRequiredError,
-)
+from superset.commands.dataset.exceptions import DatasetRLSWriteRequiredError
 from superset.commands.dataset.export import ExportDatasetsCommand
 from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
 from superset.commands.dataset.importers.v1.utils import import_dataset
@@ -49,6 +46,7 @@ from superset.commands.exceptions import (
     ForbiddenError,
     ImportRefusedError,
 )
+from superset.commands.importers.v1.errors import ImportAssetError
 from superset.commands.importers.v1.examples import ImportExamplesCommand
 from superset.commands.security.exceptions import RLSDatasourceForbiddenError
 from superset.connectors.sqla.models import RowLevelSecurityFilter, SqlaTable
@@ -843,7 +841,7 @@ def test_bundle_drops_loaded_tables_when_a_later_load_fails(
         fail_on="third.csv",
     )
 
-    with pytest.raises(DatasetImportError):
+    with pytest.raises(ImportAssetError, match="Could not import dataset bundle"):
         ImportDatasetsCommand(contents).run()
 
     # The table the import created is dropped; one that was already there
