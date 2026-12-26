@@ -90,7 +90,10 @@ from superset.semantic_layers.access import (
     SemanticLayersDisabledError,
 )
 from superset.semantic_layers.chart_types import pin_saved_chart_type
-from superset.semantic_layers.exceptions import SemanticLayerQueryRejectedError
+from superset.semantic_layers.exceptions import (
+    SemanticLayerDiscoveryUnavailableError,
+    SemanticLayerQueryRejectedError,
+)
 from superset.tasks.async_queries import submit_chart_data_query_tasks
 from superset.tasks.guest import get_current_guest_subscriber_key
 from superset.tasks.query_cancel import cancel_chart_query_for_user
@@ -729,6 +732,10 @@ class ChartDataRestApi(ChartRestApi):
                 QueryObjectValidationError,
             ) as exc:
                 return self.response_400(message=sanitize_error_message(exc.message))
+            except SemanticLayerDiscoveryUnavailableError as exc:
+                return self.response(
+                    exc.status, message=sanitize_error_message(exc.error.message)
+                )
         # Otherwise, kick off background GTF tasks (one per QueryObject) to run the
         # chart query. The client polls /api/v1/task/status_changes, aggregates the
         # tasks' statuses, and on success re-issues this same request — now served
@@ -1029,6 +1036,10 @@ class ChartDataRestApi(ChartRestApi):
             QueryObjectValidationError,
         ) as exc:
             return self.response_400(message=sanitize_error_message(exc.message))
+        except SemanticLayerDiscoveryUnavailableError as exc:
+            return self.response(
+                exc.status, message=sanitize_error_message(exc.error.message)
+            )
         except DBAPIError as ex:
             if not is_database_engine_error(ex):
                 # e.g. a Superset metadata-DB failure: keep it a 5xx

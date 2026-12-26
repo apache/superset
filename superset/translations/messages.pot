@@ -17319,6 +17319,9 @@ msgstr ""
 msgid "The semantic layer returned only part of this query result. Narrow the time range or selected dimensions, or request a smaller explicit row limit, then retry. Result pagination is not supported yet."
 msgstr ""
 
+msgid "The semantic provider's backend is temporarily unavailable. Try again in a moment."
+msgstr ""
+
 msgid "The semantic query is invalid. Check its fields and options, then try again."
 msgstr ""
 

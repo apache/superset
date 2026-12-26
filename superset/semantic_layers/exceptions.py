@@ -174,6 +174,33 @@ class SemanticLayerExecutionError(SupersetErrorException):
         )
 
 
+class SemanticLayerDiscoveryUnavailableError(SupersetErrorException):
+    """Metadata discovery failed with a fault the provider itself classified.
+
+    ``SemanticBackendError`` is the provider SDK's deliberate, finite signal
+    for a backend-side execution fault (for example an upstream warehouse
+    query that was cancelled or timed out) -- the opposite of an unexpected
+    provider bug, which surfaces as some other exception type and stays a
+    ``SemanticLayerExecutionError`` 500. Report this one as a transient 503
+    with a WARNING log instead of paging on-call for an unhandled 500.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            SupersetError(
+                message=str(
+                    _(
+                        "The semantic provider's backend is temporarily "
+                        "unavailable. Try again in a moment."
+                    )
+                ),
+                error_type=SupersetErrorType.GENERIC_BACKEND_ERROR,
+                level=ErrorLevel.WARNING,
+            ),
+            status=503,
+        )
+
+
 def provider_request_message(error: ProviderRequestError) -> str:
     """Rebuild transport text without trusting mutable fields or subclass formatters."""
     fields: dict[str, Any] = vars(error)
@@ -361,6 +388,13 @@ def _discover(
                 return read(view)
     except _HOST_SIGNALS:
         raise
+    except SemanticBackendError as ex:
+        # The provider's own finite signal for a backend-side execution fault
+        # (e.g. an upstream warehouse query cancelled or timed out), not an
+        # unexpected provider bug: log it as a warning and report it as a
+        # transient 503 instead of paging on-call for an unhandled 500.
+        _log_discovery_fault(ex, operation, target, level=logging.WARNING)
+        raise SemanticLayerDiscoveryUnavailableError() from None
     except Exception as ex:  # pylint: disable=broad-except
         _log_discovery_fault(ex, operation, target)
         # No chained cause: error handlers log with exc_info, which would print it.
@@ -368,7 +402,10 @@ def _discover(
 
 
 def _log_discovery_fault(
-    ex: Exception, operation: str, target: DiscoveryTarget
+    ex: Exception,
+    operation: str,
+    target: DiscoveryTarget,
+    level: int = logging.ERROR,
 ) -> None:
     """Log enough to locate a discovery fault without logging provider text."""
     fields: str = (
@@ -380,7 +417,8 @@ def _log_discovery_fault(
     if is_provider_fault(ex):
         # The message may carry credentials or provider URLs, and source lines
         # may carry literals, so only each frame's location is logged.
-        logger.error(
+        logger.log(
+            level,
             "Semantic provider metadata discovery failed: %s\n"
             "Called from:\n%s"
             "Traceback (exception text and source omitted):\n%s",
