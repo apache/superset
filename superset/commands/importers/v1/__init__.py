@@ -80,7 +80,6 @@ class ImportModelsCommand(BaseCommand):
             kwargs.get("encrypted_extra_secrets") or {}
         )
         self.overwrite: bool = kwargs.get("overwrite", False)
-        self._configs: dict[str, Any] = {}
         self.ignore_unknown_fields: bool = kwargs.get("ignore_unknown_fields", False)
         self.warnings: list[str] = []
         self.schemas = dict(self.schemas)
@@ -114,7 +113,9 @@ class ImportModelsCommand(BaseCommand):
 
     @transaction()
     def run(self) -> None:
-        self.validate()
+        configs, warnings = self._validated_configs()
+        # Callers read ``command.warnings`` after ``run()``.
+        self.warnings = warnings
 
         # Declare the high-level avenue before any session writes. The
         # change-record listener reads this on its first after_flush
@@ -137,15 +138,19 @@ class ImportModelsCommand(BaseCommand):
         # re-raises it (a bare ``ForbiddenError`` is reported as a refusal).
         with import_error_context(self._bundle_label()), deferred_data_loads():
             try:
-                self._import(self._configs, self.overwrite, self.contents)
+                self._import(configs, self.overwrite, self.contents)
             except CommandException:
                 raise
             except Exception as ex:
                 raise self.import_error() from ex
 
     def validate(self) -> None:  # noqa: F811
+        self._validated_configs()
+
+    def _validated_configs(self) -> tuple[dict[str, Any], list[str]]:
+        """Parse and check the bundle without storing configs or warnings."""
         exceptions: list[ValidationError] = []
-        self.warnings.clear()
+        warnings: list[str] = []
 
         # verify that the metadata file is present and valid
         try:
@@ -157,7 +162,7 @@ class ImportModelsCommand(BaseCommand):
             validate_metadata_type(metadata, self.dao.model_cls.__name__, exceptions)
 
         # load the configs and make sure we have confirmation to overwrite existing models  # noqa: E501
-        self._configs = load_configs(
+        configs = load_configs(
             self.contents,
             self.schemas,
             self.passwords,
@@ -167,14 +172,15 @@ class ImportModelsCommand(BaseCommand):
             self.ssh_tunnel_priv_key_passwords,
             self.encrypted_extra_secrets,
             ignore_unknown_fields=self.ignore_unknown_fields,
-            warnings=self.warnings,
+            warnings=warnings,
         )
-        self._prevent_overwrite_existing_model(exceptions)
+        self._prevent_overwrite_existing_model(exceptions, configs)
 
         if exceptions:
             raise import_validation_error(self.model_name, exceptions)
+        return configs, warnings
 
-    def _reused_dependency_uuids(self) -> set[str]:
+    def _reused_dependency_uuids(self, configs: dict[str, Any]) -> set[str]:
         """
         UUIDs of bundled ``prefix`` files that are only dependencies of other
         files. Existing ones are reused unchanged, so they skip the overwrite
@@ -183,12 +189,12 @@ class ImportModelsCommand(BaseCommand):
         return set()
 
     def _prevent_overwrite_existing_model(  # pylint: disable=invalid-name
-        self, exceptions: list[ValidationError]
+        self, exceptions: list[ValidationError], configs: dict[str, Any]
     ) -> None:
         """check if the object exists and shouldn't be overwritten"""
         if not self.overwrite:
-            existing_uuids = self._get_uuids() - self._reused_dependency_uuids()
-            for file_name, config in self._configs.items():
+            existing_uuids = self._get_uuids() - self._reused_dependency_uuids(configs)
+            for file_name, config in configs.items():
                 if (
                     file_name.startswith(self.prefix)
                     and config["uuid"] in existing_uuids

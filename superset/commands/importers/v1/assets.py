@@ -163,7 +163,6 @@ class ImportAssetsCommand(BaseCommand):
         self.encrypted_extra_secrets: dict[str, dict[str, str]] = (
             kwargs.get("encrypted_extra_secrets") or {}
         )
-        self._configs: dict[str, Any] = {}
         self.sparse = kwargs.get("sparse", False)
         self.ignore_unknown_fields: bool = kwargs.get("ignore_unknown_fields", False)
         self.warnings: list[str] = []
@@ -365,10 +364,12 @@ class ImportAssetsCommand(BaseCommand):
 
     @transaction(on_error=_on_import_error)
     def run(self) -> None:
-        self.validate()
+        configs, warnings = self._validated_configs()
+        # Callers read ``command.warnings`` after ``run()``.
+        self.warnings = warnings
         with deferred_data_loads():
             self._import(
-                self._configs,
+                configs,
                 self.sparse,
                 self.contents,
                 self.overwrite,
@@ -386,12 +387,14 @@ class ImportAssetsCommand(BaseCommand):
         "queries/": SavedQuery,
     }
 
-    def _bundle_entries_by_prefix(self) -> dict[str, list[tuple[str, str]]]:
+    def _bundle_entries_by_prefix(
+        self, configs: dict[str, Any]
+    ) -> dict[str, list[tuple[str, str]]]:
         """Group ``(file_name, uuid)`` pairs from the bundle by asset prefix."""
         bundle_by_prefix: dict[str, list[tuple[str, str]]] = {
             prefix: [] for prefix in self._MODEL_BY_PREFIX
         }
-        for file_name, config in self._configs.items():
+        for file_name, config in configs.items():
             uuid = config.get("uuid")
             if not uuid:
                 continue
@@ -402,7 +405,7 @@ class ImportAssetsCommand(BaseCommand):
         return bundle_by_prefix
 
     def _prevent_overwrite_existing_assets(
-        self, exceptions: list[ValidationError]
+        self, exceptions: list[ValidationError], configs: dict[str, Any]
     ) -> None:
         """
         When ``overwrite`` is ``False``, raise a clear validation error for any
@@ -415,7 +418,7 @@ class ImportAssetsCommand(BaseCommand):
         if self.overwrite:
             return
 
-        for prefix, entries in self._bundle_entries_by_prefix().items():
+        for prefix, entries in self._bundle_entries_by_prefix(configs).items():
             if not entries:
                 continue
             model_cls = self._MODEL_BY_PREFIX[prefix]
@@ -455,7 +458,9 @@ class ImportAssetsCommand(BaseCommand):
         ("queries/", "database_uuid", "databases/", Database, "Database"),
     ]
 
-    def _validate_bundle_references(self, exceptions: list[ValidationError]) -> None:
+    def _validate_bundle_references(
+        self, exceptions: list[ValidationError], configs: dict[str, Any]
+    ) -> None:
         """
         Collect a validation error for every bundle cross-reference that
         ``_import`` cannot resolve (see ``_REFERENCES``), naming the file
@@ -468,11 +473,11 @@ class ImportAssetsCommand(BaseCommand):
         """
         bundle_uuids = {
             prefix: {uuid for _, uuid in entries}
-            for prefix, entries in self._bundle_entries_by_prefix().items()
+            for prefix, entries in self._bundle_entries_by_prefix(configs).items()
         }
         for prefix, field, target_prefix, model, target_name in self._REFERENCES:
             unresolved: dict[str, list[str]] = {}
-            for file_name, config in self._configs.items():
+            for file_name, config in configs.items():
                 if not file_name.startswith(prefix):
                     continue
                 target = config.get(field)
@@ -524,8 +529,12 @@ class ImportAssetsCommand(BaseCommand):
                 exceptions.append(ValidationError({file_name: message}))
 
     def validate(self) -> None:
+        self._validated_configs()
+
+    def _validated_configs(self) -> tuple[dict[str, Any], list[str]]:
+        """Parse and check the assets bundle without storing command state."""
         exceptions: list[ValidationError] = []
-        self.warnings.clear()
+        warnings: list[str] = []
 
         # verify that the metadata file is present and valid
         try:
@@ -535,7 +544,7 @@ class ImportAssetsCommand(BaseCommand):
             metadata = None
         validate_metadata_type(metadata, "assets", exceptions)
 
-        self._configs = load_configs(
+        configs = load_configs(
             self.contents,
             self.schemas,
             self.passwords,
@@ -545,12 +554,13 @@ class ImportAssetsCommand(BaseCommand):
             self.ssh_tunnel_priv_key_passwords,
             self.encrypted_extra_secrets,
             ignore_unknown_fields=self.ignore_unknown_fields,
-            warnings=self.warnings,
+            warnings=warnings,
         )
-        self._prevent_overwrite_existing_assets(exceptions)
-        self._validate_bundle_references(exceptions)
+        self._prevent_overwrite_existing_assets(exceptions, configs)
+        self._validate_bundle_references(exceptions, configs)
 
         if exceptions:
             raise CommandInvalidError(
                 summarize_validation_errors("assets", exceptions), exceptions
             )
+        return configs, warnings

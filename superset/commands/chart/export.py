@@ -234,7 +234,8 @@ class ExportChartsCommand(ExportModelsCommand):
         self, seen: set[str] | None = None
     ) -> Iterator[tuple[str, Callable[[], str]]]:
         is_root = seen is None
-        yield from super().run(seen=seen)
+        models = self._validated_models()
+        yield from self._export_models(models, seen=seen)
         if not self.export_related:
             return
 
@@ -249,12 +250,12 @@ class ExportChartsCommand(ExportModelsCommand):
         if not is_root and not export_tags:
             return
 
-        chart_ids = ExportChartsCommand.chart_ids_with_annotation_sources(self._models)
+        chart_ids = ExportChartsCommand.chart_ids_with_annotation_sources(models)
 
         # When annotation sources were pulled in, record which charts were
         # picked so the importer only reuses the others.
-        if is_root and len(chart_ids) > len(self._models):
-            selected_chart_uuids = [str(model.uuid) for model in self._models]
+        if is_root and len(chart_ids) > len(models):
+            selected_chart_uuids = [str(model.uuid) for model in models]
             yield (
                 SELECTED_CHARTS_FILE_NAME,
                 lambda: yaml.safe_dump(

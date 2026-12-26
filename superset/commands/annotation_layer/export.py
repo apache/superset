@@ -20,6 +20,7 @@ from collections.abc import Iterator
 from typing import Callable
 
 import yaml
+from flask_appbuilder import Model
 
 from superset import security_manager
 from superset.commands.annotation_layer.exceptions import AnnotationLayerNotFoundError
@@ -39,12 +40,15 @@ class ExportAnnotationLayersCommand(ExportModelsCommand):
     dao = AnnotationLayerDAO
     not_found = AnnotationLayerNotFoundError
 
-    def validate(self) -> None:
-        # Layers carry their annotations, which the chart-data path only
-        # serves with can_read on Annotation; the export follows the same rule.
+    def _validated_models(self) -> list[Model]:
+        """Load requested layers after checking Annotation read access.
+
+        Layers carry their annotations, which the chart-data path only
+        serves with can_read on Annotation; the export follows the same rule.
+        """
         if not security_manager.can_access("can_read", "Annotation"):
             raise self.not_found()
-        super().validate()
+        return super()._validated_models()
 
     @staticmethod
     def _file_name(model: AnnotationLayer) -> str:

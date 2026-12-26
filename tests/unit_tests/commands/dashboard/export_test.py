@@ -1342,3 +1342,39 @@ def test_export_multiple_dashboards_includes_every_dashboards_tags() -> None:
 
     tag_names = {tag["tag_name"] for tag in yaml.safe_load(tags_content)["tags"]}
     assert tag_names == {"finance", "marketing"}
+
+
+def test_export_dashboards_run_loads_requested_dashboards_once() -> None:
+    """Reuse the dashboards loaded for the files when exporting tags."""
+    from superset.commands.dashboard.export import ExportDashboardsCommand
+
+    dashboards = []
+    for dashboard_id in (1, 2):
+        dashboard = _make_mock_dashboard({"native_filter_configuration": []})
+        dashboard.id = dashboard_id
+        dashboard.dashboard_title = f"Dashboard {dashboard_id}"
+        dashboards.append(dashboard)
+
+    with (
+        patch(
+            "superset.commands.dashboard.export.DashboardDAO.find_by_ids",
+            return_value=dashboards,
+        ) as find_by_ids,
+        patch(
+            "superset.commands.dashboard.export.ExportDashboardsCommand._export",
+            return_value=iter(()),
+        ),
+        patch(
+            "superset.commands.dashboard.export.ExportChartsCommand"
+        ) as mock_charts_cls,
+        patch(
+            "superset.commands.dashboard.export.feature_flag_manager.is_feature_enabled",
+            return_value=True,
+        ),
+        patch("superset.commands.dashboard.export.ExportTagsCommand") as mock_tags_cls,
+    ):
+        mock_charts_cls.chart_ids_with_annotation_sources.return_value = []
+        mock_tags_cls.return_value.run.return_value = iter(())
+        list(ExportDashboardsCommand([1, 2]).run())
+
+    find_by_ids.assert_called_once_with([1, 2])
