@@ -385,11 +385,16 @@ If a guest attribute is an array and you plan to pipe it through the `|where_in`
 own dialect-safe quoting, so escaping the values twice can corrupt them (a value such as
 `O'Brien` would come back doubly escaped and match nothing).
 
-Only individual string values are escaped as SQL literals. Interpolating an entire array
-or object directly (rather than through `|where_in`, or by accessing a specific element)
-renders Python's string form of that structure, which is not valid SQL, and object keys
-are not escaped at all. Use `|where_in` for arrays, `|tojson` where you need a
-JSON-stringified value, or read individual keys/elements out of the structure yourself.
+String values are escaped as SQL literals, and so are object keys. Interpolating an entire
+array or object directly (rather than through `|where_in`, or by accessing a specific
+element) renders its escaped contents joined with `, `, with no quotes or brackets added:
+an array renders as `a, b` and an object as `key: value, other_key: other_value`, with
+nested arrays and objects rendered the same way. That text is rarely a complete SQL
+expression on its own. With `escape_result=False`, or when no database dialect is
+available to the template, the value is a plain list or dict instead: it renders as
+Python's string form of that structure, and neither keys nor values are escaped. Use
+`|where_in` for arrays, `|tojson` where you need a JSON-stringified value, or read
+individual keys/elements out of the structure yourself.
 
 The same double-escaping problem described above for `|where_in` applies to `|tojson`:
 pass `escape_result=False` before piping to `|tojson` (for example

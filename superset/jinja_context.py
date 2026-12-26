@@ -127,13 +127,15 @@ ALLOWED_TYPES = (
     "tuple",
     "set",
     "TimeFilter",
-    # SQLSafeList is a list subclass returned by the value macros when a
-    # dialect is configured. It is intentionally kept out of COLLECTION_TYPES
-    # below so it bypasses the json round-trip, which would otherwise rebuild
-    # it as a plain list and discard its whole-container rendering.
+    # SQLSafeList/SQLSafeDict are list/dict subclasses returned by the value
+    # macros when a dialect is configured. Like the other collections they
+    # go through the json round-trip, which rebuilds every container as a
+    # plain list/dict; _restore_sql_safe_containers then puts the wrappers
+    # back (top-level and nested) so their whole-container rendering is kept.
     "SQLSafeList",
+    "SQLSafeDict",
 )
-COLLECTION_TYPES = ("list", "dict", "tuple", "set")
+COLLECTION_TYPES = ("list", "dict", "tuple", "set", "SQLSafeList", "SQLSafeDict")
 
 # Type alias for JSON-native types
 JsonValue = Union[
@@ -939,6 +941,53 @@ class ExtraCache:
             raise SupersetTemplateException(str(ex)) from ex
 
 
+def _json_key(key: Any) -> str:
+    """Return the string a dict key becomes after a JSON round-trip."""
+    if isinstance(key, str):
+        return key
+    return next(iter(json.loads(json.dumps({key: None}))))
+
+
+def _restore_sql_safe_containers(original: Any, sanitized: Any) -> Any:
+    """
+    Re-wrap ``SQLSafeList``/``SQLSafeDict`` nodes after a JSON round-trip.
+
+    The round-trip in ``safe_proxy``/``validate_context_types`` validates
+    that a collection holds only JSON-native values, but it also rebuilds
+    every nested container as a plain ``list``/``dict``. That discards the
+    whole-container rendering of an escaped value nested inside a larger
+    structure -- e.g. ``get_filters`` returns ``list[dict]`` with a
+    ``SQLSafeList`` at ``escaped_val``, and a plain list renders as a
+    Python list repr instead of the joined escaped values. Walk the
+    original and round-tripped values in parallel and restore the wrapper
+    wherever the original had one; every leaf still comes from the
+    round-tripped (validated) value.
+    """
+    if isinstance(original, SQLSafeList) and isinstance(sanitized, list):
+        return SQLSafeList(
+            _restore_sql_safe_containers(item, sanitized_item)
+            for item, sanitized_item in zip(original, sanitized, strict=True)
+        )
+    if isinstance(original, (list, tuple, set)) and isinstance(sanitized, list):
+        return [
+            _restore_sql_safe_containers(item, sanitized_item)
+            for item, sanitized_item in zip(original, sanitized, strict=True)
+        ]
+    if isinstance(original, dict) and isinstance(sanitized, dict):
+        # JSON turns every key into a string and can fold two keys into one
+        # (``1`` and ``"1"``), keeping the last value. Pair entries by their
+        # JSON key the same way instead of by position.
+        originals = {_json_key(key): value for key, value in original.items()}
+        restored = {
+            key: _restore_sql_safe_containers(originals[key], sanitized_value)
+            for key, sanitized_value in sanitized.items()
+        }
+        if isinstance(original, SQLSafeDict):
+            return SQLSafeDict(restored)
+        return restored
+    return sanitized
+
+
 def safe_proxy(func: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
     return_value = func(*args, **kwargs)
     value_type = type(return_value).__name__
@@ -952,7 +1001,9 @@ def safe_proxy(func: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         )
     if value_type in COLLECTION_TYPES:
         try:
-            return_value = json.loads(json.dumps(return_value))
+            return_value = _restore_sql_safe_containers(
+                return_value, json.loads(json.dumps(return_value))
+            )
         except TypeError as ex:
             raise SupersetTemplateException(
                 _(
@@ -979,7 +1030,9 @@ def validate_context_types(context: dict[str, Any]) -> dict[str, Any]:
             )
         if arg_type in COLLECTION_TYPES:
             try:
-                context[key] = json.loads(json.dumps(context[key]))
+                context[key] = _restore_sql_safe_containers(
+                    context[key], json.loads(json.dumps(context[key]))
+                )
             except TypeError as ex:
                 raise SupersetTemplateException(
                     _("Unsupported template value for key %(key)s", key=key)
