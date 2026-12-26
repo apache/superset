@@ -33,7 +33,6 @@ from superset.commands.importers.v1.utils import (
     apply_extra_import_fields,
     find_existing_for_import,
 )
-from superset.extensions import feature_flag_manager
 from superset.migrations.shared.migrate_viz import processors
 from superset.migrations.shared.migrate_viz.base import MigrateViz
 from superset.models.annotations import AnnotationLayer
@@ -408,12 +407,10 @@ def migrate_chart(config: dict[str, Any]) -> dict[str, Any]:
         return output
 
     migrator_class = migrators[config["viz_type"]]
-    required_flag = migrator_class.requires_feature_flag
-    # Importing a chart isn't itself an opt-in to a target viz type that's
-    # still gated off by default (see MigrateViz.requires_feature_flag) --
-    # leave the chart as its original viz_type rather than silently handing
-    # back one the frontend may not have registered.
-    if required_flag and not feature_flag_manager.is_feature_enabled(required_flag):
+    # Some source viz types are still supported next to their replacement
+    # (see MigrateViz.migrate_on_import). Importing such a chart leaves its
+    # viz_type as it is.
+    if not migrator_class.migrate_on_import:
         return output
 
     migrator = migrator_class(output["params"])

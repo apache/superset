@@ -145,3 +145,11 @@ def test_callback_gtf_stays_off_when_gaq_off() -> None:
         )
     )
     assert manager.is_feature_enabled("GLOBAL_TASK_FRAMEWORK") is False
+
+
+def test_ag_grid_table_enabled_by_default() -> None:
+    """Table V2 (AG Grid) is registered out of the box. The legacy table stays
+    registered alongside it, and setting the flag to False opts out."""
+    from superset.config import DEFAULT_FEATURE_FLAGS
+
+    assert DEFAULT_FEATURE_FLAGS["AG_GRID_TABLE_ENABLED"] is True
