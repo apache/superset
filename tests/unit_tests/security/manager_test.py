@@ -1342,6 +1342,73 @@ def test_raise_for_access_jinja_sql(mocker: MockerFixture, app_context: None) ->
     get_table_access_error_object.assert_called_with({Table("ab_user", "public", None)})
 
 
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        pytest.param(
+            "SELECT * FROM t0, LATERAL (VALUES ((SELECT a FROM t1))) v(x)",
+            {Table("t0", "public", None), Table("t1", "public", None)},
+            id="lateral",
+        ),
+        pytest.param(
+            "INSERT INTO t0 VALUES ((SELECT a FROM t1))",
+            {Table("t1", "public", None)},
+            id="insert",
+        ),
+        pytest.param(
+            "CREATE TABLE x AS VALUES ((SELECT a FROM t1))",
+            {Table("t1", "public", None)},
+            id="ctas",
+        ),
+        pytest.param(
+            "VALUES ((SELECT a FROM t1))",
+            {Table("t1", "public", None)},
+            id="values",
+        ),
+    ],
+)
+def test_raise_for_access_query_values_subquery(
+    mocker: MockerFixture,
+    app_context: None,
+    sql: str,
+    expected: set[Table],
+) -> None:
+    """
+    Test that the tables read by a sub-query in a row of a ``VALUES`` list are
+    among the tables a query is checked for.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "get_schema_perm", return_value="[PostgreSQL].[public]")
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    get_table_access_error_object = mocker.patch.object(
+        sm, "get_table_access_error_object"
+    )
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = []
+
+    database = mocker.MagicMock()
+    database.db_engine_spec.engine = "postgresql"
+    database.get_default_catalog.return_value = None
+    database.get_default_schema_for_query.return_value = "public"
+    query = mocker.MagicMock()
+    query.catalog = None
+    query.database = database
+    query.sql = sql
+
+    with pytest.raises(SupersetSecurityException):
+        sm.raise_for_access(
+            database=None,
+            datasource=None,
+            query=query,
+            query_context=None,
+            table=None,
+        )
+
+    get_table_access_error_object.assert_called_with(expected)
+
+
 @with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
 def test_raise_for_access_checks_executed_sql_as_is(
     mocker: MockerFixture, app_context: None
