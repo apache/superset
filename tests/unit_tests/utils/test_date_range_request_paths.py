@@ -296,6 +296,7 @@ def test_limit_task_key_reuses_the_dashboard_the_check_loaded(
 def fake_query_context() -> Any:
     context = mock.MagicMock()
     context.queries = [mock.MagicMock(name="q0")]
+    context.queries[0].annotation_layers = []
     context.cache_values = {"queries": [{"i": 0}]}
     context.query_cache_key.return_value = "same-query"
     context.prepare_contribution_totals.return_value = ([], None)
