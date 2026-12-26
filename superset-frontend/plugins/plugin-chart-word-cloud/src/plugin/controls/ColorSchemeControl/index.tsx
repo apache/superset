@@ -148,6 +148,7 @@ const ColorSchemeControl = ({
   isLinear,
   ...rest
 }: ColorSchemeControlProps) => {
+  const dashboardSchemeLabel = t('Dashboard scheme');
   const countSharedLabelsColor = sharedLabelsColors.length;
   const colorMapInstance = getLabelsColorMap();
   const chartLabels = chartId
@@ -173,6 +174,16 @@ const ColorSchemeControl = ({
     return result;
   }, [defaultScheme, schemes, showDashboardLockedOption, value]);
 
+  // The option labels are rich nodes, so the selected scheme is named in
+  // plain text for the accessible name.
+  const currentSchemeLabel = useMemo(() => {
+    if (currentScheme === 'dashboard') {
+      return dashboardSchemeLabel;
+    }
+    const schemesObject = typeof schemes === 'function' ? schemes() : schemes;
+    return currentScheme ? schemesObject?.[currentScheme]?.label : undefined;
+  }, [currentScheme, dashboardSchemeLabel, schemes]);
+
   const options = useMemo(() => {
     if (showDashboardLockedOption) {
       return [
@@ -180,7 +191,7 @@ const ColorSchemeControl = ({
           value: 'dashboard',
           label: (
             <Tooltip title={DASHBOARD_CONTEXT_TOOLTIP}>
-              {t('Dashboard scheme')}
+              {dashboardSchemeLabel}
             </Tooltip>
           ),
         },
@@ -267,7 +278,14 @@ const ColorSchemeControl = ({
         searchText: opt.searchText,
       })),
     }));
-  }, [choices, hasDashboardScheme, hasSharedLabelsColor, isLinear, schemes]);
+  }, [
+    choices,
+    dashboardSchemeLabel,
+    hasDashboardScheme,
+    hasSharedLabelsColor,
+    isLinear,
+    schemes,
+  ]);
 
   // We can't pass on change directly because it receives a second
   // parameter and it would be interpreted as the error parameter
@@ -326,7 +344,11 @@ const ColorSchemeControl = ({
                 `,
               },
             }}
-            aria-label={t('Select color scheme')}
+            aria-label={
+              currentSchemeLabel
+                ? `${t('Select color scheme')}: ${currentSchemeLabel}`
+                : t('Select color scheme')
+            }
             allowClear={clearable}
             disabled={hasDashboardScheme || hasSharedLabelsColor}
             onChange={handleOnChange}

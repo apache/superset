@@ -244,7 +244,7 @@ test('the simple tab shows an adhoc column by its label', () => {
     }),
   });
 
-  const picker = screen.getByRole('combobox', { name: 'Select subject' });
+  const picker = screen.getByRole('combobox', { name: /^Select subject/ });
   expect(picker.closest('.ant-select')).toHaveTextContent('bucket_date');
   expect(screen.getByDisplayValue('2021-01-01T00:00:00')).toBeInTheDocument();
 });
@@ -983,7 +983,7 @@ test('advanced data type operator list should update after API response', async 
   ).toBe(true);
 
   const operatorValueField = screen.getByRole('combobox', {
-    name: 'Select operator',
+    name: /^Select operator/,
   });
 
   await userEvent.click(operatorValueField);
@@ -1081,7 +1081,7 @@ test('dropdown should remain open when clicked after filter is configured', asyn
   );
 
   const operatorDropdown = screen.getByRole('combobox', {
-    name: 'Select operator',
+    name: /^Select operator/,
   });
 
   await act(async () => {
@@ -1113,7 +1113,7 @@ test('filters the subject select by column verbose_name as well as column_name',
     ],
   });
 
-  const combobox = screen.getByRole('combobox', { name: 'Select subject' });
+  const combobox = screen.getByRole('combobox', { name: /^Select subject/ });
   await userEvent.click(combobox);
 
   await userEvent.type(combobox, 'total');
@@ -1490,7 +1490,7 @@ test('Filter subject lists and commits an expression-less Cube dimension', async
   });
 
   const subjectSelect = screen.getByRole('combobox', {
-    name: 'Select subject',
+    name: /^Select subject/,
   });
   await userEvent.click(subjectSelect);
 

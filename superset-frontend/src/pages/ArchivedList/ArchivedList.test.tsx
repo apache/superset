@@ -704,7 +704,7 @@ test('the type selector offers only the types the viewer can read', async () => 
   renderArchivedList(storeWithReadAccess('Dashboard', 'Dataset'));
   await screen.findByTestId('archived-list-view');
 
-  await userEvent.click(screen.getByRole('combobox', { name: 'Type' }));
+  await userEvent.click(screen.getByRole('combobox', { name: /^Type(: |$)/ }));
 
   expect(
     await screen.findByRole('option', { name: 'Dashboard' }),
@@ -809,7 +809,7 @@ test('labels the dataset type "Datasource" when semantic layers is enabled', asy
   renderArchivedList();
   await screen.findByText('Deleted Chart One');
 
-  await userEvent.click(screen.getByRole('combobox', { name: 'Type' }));
+  await userEvent.click(screen.getByRole('combobox', { name: /^Type(: |$)/ }));
   expect(
     await screen.findByRole('option', { name: 'Datasource' }),
   ).toBeInTheDocument();
@@ -836,7 +836,7 @@ test('labels the dataset type "Dataset" when semantic layers is disabled', async
   renderArchivedList();
   await screen.findByText('Deleted Chart One');
 
-  await userEvent.click(screen.getByRole('combobox', { name: 'Type' }));
+  await userEvent.click(screen.getByRole('combobox', { name: /^Type(: |$)/ }));
   expect(
     await screen.findByRole('option', { name: 'Dataset' }),
   ).toBeInTheDocument();
@@ -903,7 +903,7 @@ test('does not offer semantic views when semantic layers is disabled', async () 
   renderArchivedList();
   await screen.findByText('Deleted Chart One');
 
-  await userEvent.click(screen.getByRole('combobox', { name: 'Type' }));
+  await userEvent.click(screen.getByRole('combobox', { name: /^Type(: |$)/ }));
   await screen.findByRole('option', { name: 'Dataset' });
   expect(
     screen.queryByRole('option', { name: 'Semantic view' }),

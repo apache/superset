@@ -166,7 +166,7 @@ const editTargetValue = async (formatterLabel: string, value: string) => {
 // trigger's parent or to the first list in the document.
 const pickColumn = async (optionLabel: string) => {
   const trigger = await screen.findByRole('combobox', {
-    name: 'Select column',
+    name: /^Select column/,
   });
   await userEvent.click(trigger);
   const dropdown = await waitFor(() => {

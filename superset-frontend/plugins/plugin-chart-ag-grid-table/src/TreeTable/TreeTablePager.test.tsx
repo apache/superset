@@ -57,10 +57,10 @@ const focusName = () => {
   ).trim();
 };
 
-test('the select is named "Page Size:" and the total is formatted ("1 to 50 of 1,284")', () => {
+test('the select is named "Page Size:" with its value and the total is formatted ("1 to 50 of 1,284")', () => {
   renderPager();
   expect(
-    screen.getByRole('combobox', { name: 'Page Size:' }),
+    screen.getByRole('combobox', { name: 'Page Size: 50' }),
   ).toBeInTheDocument();
   expect(screen.getByText('Page Size:')).toBeInTheDocument();
   expect(screen.getByText('1 to 50 of 1,284').tagName).toBe('LI');
@@ -118,7 +118,7 @@ test('Tab order: select, then page numbers, the jump and Next; disabled Previous
     order.push(focusName());
   }
   expect(order).toEqual([
-    'Page Size:',
+    'Page Size: 50',
     'Page 1',
     'Page 2',
     'Page 3',
@@ -171,7 +171,9 @@ test.each([20, 50])(
   'page size: ascending options with %i selected and a pick calls the size handler',
   async pageSize => {
     const { container, onPageSizeChange } = renderPager({ pageSize });
-    await userEvent.click(screen.getByRole('combobox', { name: 'Page Size:' }));
+    await userEvent.click(
+      screen.getByRole('combobox', { name: `Page Size: ${pageSize}` }),
+    );
     const options = await screen.findAllByRole('option');
     expect(options.map(option => Number(option.textContent))).toEqual([
       10, 20, 50, 100, 200,

@@ -2320,6 +2320,249 @@ test('Select border uses colorTextTertiary for non-text contrast', () => {
   );
 });
 
+// A single-mode Select must expose its selected label next to its name, so
+// that assistive technology reads "Name: Label" whichever way the value is
+// supplied (WCAG 4.1.2 Name, Role, Value).
+test('announces the selected label when the value is a primitive', () => {
+  render(
+    <Select
+      {...defaultProps}
+      labelInValue={false}
+      options={OPTIONS}
+      value={OPTIONS[0].value}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', {
+      name: `${ARIA_LABEL}: ${OPTIONS[0].label}`,
+    }),
+  ).toBeInTheDocument();
+});
+
+test('announces the selected label when the value is a primitive in grouped options', () => {
+  render(
+    <Select
+      {...defaultProps}
+      labelInValue={false}
+      options={GROUPED_STABLE_OPTIONS}
+      value={4}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', { name: `${ARIA_LABEL}: Blueberry` }),
+  ).toBeInTheDocument();
+});
+
+test('announces the selected label when the value is a labeled value in grouped options', () => {
+  render(
+    <Select
+      {...defaultProps}
+      options={GROUPED_STABLE_OPTIONS}
+      value={{ value: 4, label: 'Blueberry' }}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', { name: `${ARIA_LABEL}: Blueberry` }),
+  ).toBeInTheDocument();
+});
+
+test('announces the displayed text when a primitive value is not in the options', () => {
+  render(
+    <Select {...defaultProps} labelInValue={false} options={[]} value={99} />,
+  );
+  expect(
+    screen.getByRole('combobox', { name: `${ARIA_LABEL}: 99` }),
+  ).toBeInTheDocument();
+});
+
+test.each([
+  [1, 'Numeric'],
+  ['1', 'String'],
+])(
+  'announces the option whose value has the same type as the value %p',
+  (value, label) => {
+    render(
+      <Select
+        ariaLabel="Choice"
+        labelInValue={false}
+        options={[
+          { value: 1, label: 'Numeric' },
+          { value: '1', label: 'String' },
+        ]}
+        value={value}
+      />,
+    );
+    expect(
+      screen.getByRole('combobox', { name: `Choice: ${label}` }),
+    ).toBeInTheDocument();
+  },
+);
+
+test('announces the label of the matching option for a labeled value without a label', () => {
+  render(
+    <Select
+      {...defaultProps}
+      options={[{ value: 2, label: 'Two' }]}
+      value={{ value: 2, label: undefined }}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', { name: `${ARIA_LABEL}: Two` }),
+  ).toBeInTheDocument();
+});
+
+test('announces the value of a labeled value whose label is null', () => {
+  render(
+    <Select
+      {...defaultProps}
+      options={[{ value: 3, label: 'Three' }]}
+      value={{ value: 3, label: null }}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', { name: `${ARIA_LABEL}: 3` }),
+  ).toBeInTheDocument();
+});
+
+test('announces the value shown for an option without a label', () => {
+  render(
+    <Select
+      {...defaultProps}
+      labelInValue={false}
+      options={[{ value: 7 }]}
+      value={7}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', { name: `${ARIA_LABEL}: 7` }),
+  ).toBeInTheDocument();
+});
+
+test('announces the label of an option whose value is null', () => {
+  render(
+    <Select
+      {...defaultProps}
+      labelInValue={false}
+      options={[NULL_OPTION, ...OPTIONS]}
+      value={null as unknown as number}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', {
+      name: `${ARIA_LABEL}: ${NULL_OPTION.label}`,
+    }),
+  ).toBeInTheDocument();
+});
+
+test('uses the name alone for a null value without a null option', () => {
+  render(
+    <Select
+      {...defaultProps}
+      labelInValue={false}
+      options={OPTIONS}
+      value={null as unknown as number}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', { name: ARIA_LABEL }),
+  ).toBeInTheDocument();
+});
+
+test('leaves a select without a name unnamed instead of naming it after its value', () => {
+  render(
+    <Select labelInValue={false} options={OPTIONS} value={OPTIONS[0].value} />,
+  );
+  expect(screen.getByRole('combobox')).not.toHaveAttribute('aria-label');
+});
+
+test('keeps the form label as the name of a select without a name', () => {
+  const idProps = { id: 'form-field' };
+  render(
+    <>
+      <label htmlFor="form-field">Form field</label>
+      <Select
+        {...idProps}
+        labelInValue={false}
+        options={OPTIONS}
+        value={OPTIONS[0].value}
+      />
+    </>,
+  );
+  expect(
+    screen.getByRole('combobox', { name: 'Form field' }),
+  ).toBeInTheDocument();
+});
+
+test('uses the name alone as the accessible name when nothing is selected', () => {
+  render(<Select {...defaultProps} labelInValue={false} value={undefined} />);
+  expect(
+    screen.getByRole('combobox', { name: ARIA_LABEL }),
+  ).toBeInTheDocument();
+});
+
+test('does not announce the selected label for a non-string option label', () => {
+  const options = [{ label: <strong>Bold</strong>, value: 1 }];
+  render(
+    <Select
+      {...defaultProps}
+      labelInValue={false}
+      options={options as unknown as typeof OPTIONS}
+      value={1}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', { name: ARIA_LABEL }),
+  ).toBeInTheDocument();
+});
+
+test('does not announce selected labels in multiple mode', () => {
+  render(
+    <Select
+      {...defaultProps}
+      labelInValue={false}
+      mode="multiple"
+      options={OPTIONS}
+      value={[OPTIONS[0].value, OPTIONS[1].value]}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', { name: ARIA_LABEL }),
+  ).toBeInTheDocument();
+});
+
+test('keeps announcing the selected label for a consumer-supplied aria-label', () => {
+  render(
+    <Select
+      {...defaultProps}
+      ariaLabel={undefined}
+      aria-label="Pick a person"
+      labelInValue={false}
+      options={OPTIONS}
+      value={OPTIONS[0].value}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', {
+      name: `Pick a person: ${OPTIONS[0].label}`,
+    }),
+  ).toBeInTheDocument();
+});
+
+test('does not double a trailing colon in the accessible name', () => {
+  render(
+    <Select
+      {...defaultProps}
+      ariaLabel="Page Size:"
+      labelInValue={false}
+      options={OPTIONS}
+      value={OPTIONS[0].value}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', { name: `Page Size: ${OPTIONS[0].label}` }),
+  ).toBeInTheDocument();
+});
+
 test('counts the hidden tags in the overflow tag with responsive maxTagCount', () => {
   // jsdom can't measure widths, so rc-overflow never lays the tags out; its
   // hidden measuring rest node is handed every value after the first as omitted.

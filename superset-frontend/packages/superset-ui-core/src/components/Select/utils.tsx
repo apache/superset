@@ -28,7 +28,13 @@ import {
   StyledSpin,
 } from './styles';
 import { Button } from '../Button';
-import { CustomLabeledValue, RawValue, SelectOptionsType, V } from './types';
+import {
+  CustomLabeledValue,
+  RawValue,
+  SelectOptionsType,
+  SelectValue,
+  V,
+} from './types';
 
 export function isObject(value: unknown): value is Record<string, unknown> {
   return (
@@ -143,6 +149,77 @@ export function hasOption(
   checkLabel = false,
 ): boolean {
   return getOption(value, options, checkLabel) !== undefined;
+}
+
+/**
+ * Finds the leaf option whose value is strictly equal to the given value,
+ * descending into grouped options. Unlike `getOption`, a number never matches
+ * its string form, as in the selection the Select renders.
+ */
+const findOptionByStrictValue = (
+  value: RawValue | null,
+  options: unknown,
+): CustomLabeledValue | undefined => {
+  for (const option of ensureIsArray(options)) {
+    if (isObject(option)) {
+      if (Array.isArray(option.options)) {
+        const nested = findOptionByStrictValue(value, option.options);
+        if (nested) {
+          return nested;
+        }
+      } else if (option.value === value) {
+        return option as CustomLabeledValue;
+      }
+    }
+  }
+  return undefined;
+};
+
+/**
+ * Plain-text label of the selected value of a single-mode Select, used to
+ * announce the selection in its accessible name. It follows the text the
+ * Select renders: the label of the value when it is a labeled value, else the
+ * label of the option with the same value (nested options of grouped lists
+ * included), else the value itself. A null value is shown only when an option
+ * with a null value has a label. Labels that are not plain strings, such as
+ * React nodes, are not announced.
+ */
+export function getSelectedLabel(
+  value: SelectValue,
+  options?: V | CustomLabeledValue | (V | CustomLabeledValue)[],
+): string | undefined {
+  if (value === undefined || Array.isArray(value)) {
+    return undefined;
+  }
+  const rawValue = isLabeledValue(value) ? value.value : value;
+  if (rawValue === undefined) {
+    return undefined;
+  }
+  let label: unknown = isLabeledValue(value) ? value.label : undefined;
+  if (label === undefined) {
+    label = findOptionByStrictValue(rawValue, options)?.label;
+  }
+  if (label === undefined || label === null) {
+    label = rawValue === null ? undefined : String(rawValue);
+  }
+  return typeof label === 'string' && label !== '' ? label : undefined;
+}
+
+/**
+ * Accessible name of a Select: the name followed by the selected label, e.g.
+ * "Color scheme: Superset Colors". A trailing colon on the name is not
+ * doubled. A Select without a name is left unnamed here, so that a form
+ * `<label>` or `aria-labelledby` keeps naming it instead of an `aria-label`
+ * that would hide the field name behind the selected label.
+ */
+export function getAccessibleName(
+  name?: string,
+  selectedLabel?: string,
+): string | undefined {
+  if (!selectedLabel || !name) {
+    return name;
+  }
+  return `${name.replace(/:\s*$/, '')}: ${selectedLabel}`;
 }
 
 /**

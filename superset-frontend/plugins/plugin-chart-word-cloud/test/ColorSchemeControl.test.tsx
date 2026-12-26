@@ -55,8 +55,35 @@ test('renders select with value', () => {
 
   setup({ value: firstScheme });
   // Use role to find the input specifically
-  const select = screen.getByRole('combobox', { name: 'Select color scheme' });
+  const select = screen.getByRole('combobox', {
+    name: /^Select color scheme/,
+  });
   expect(select).toBeInTheDocument();
+});
+
+test('announces the selected color scheme in the accessible name', () => {
+  const registry = getCategoricalSchemeRegistry();
+  CategoricalD3.forEach(scheme => registry.registerValue(scheme.id, scheme));
+  setup({
+    choices: registry.keys().map(s => [s, s]),
+    schemes: registry.getMap(),
+    value: CategoricalD3[0].id,
+  });
+  expect(
+    screen.getByRole('combobox', {
+      name: `Select color scheme: ${CategoricalD3[0].label}`,
+    }),
+  ).toBeInTheDocument();
+  registry.clear();
+});
+
+test('announces the dashboard scheme when the dashboard locks the control', () => {
+  setup({ dashboardId: 1, hasDashboardColorScheme: true });
+  expect(
+    screen.getByRole('combobox', {
+      name: 'Select color scheme: Dashboard scheme',
+    }),
+  ).toBeInTheDocument();
 });
 
 test('calls onChange when value changes', async () => {
@@ -76,7 +103,7 @@ test('calls onChange when value changes', async () => {
 
   // Find the select input using role
   const selectInput = screen.getByRole('combobox', {
-    name: 'Select color scheme',
+    name: /^Select color scheme/,
   });
 
   await userEvent.click(selectInput);

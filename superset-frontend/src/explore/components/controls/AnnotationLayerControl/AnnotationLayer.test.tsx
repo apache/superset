@@ -234,12 +234,12 @@ test('fetches Superset annotation layer options', async () => {
     annotationType: ANNOTATION_TYPES_METADATA.EVENT.value,
   });
   await userEvent.click(
-    screen.getByRole('combobox', { name: 'Annotation source type' }),
+    screen.getByRole('combobox', { name: /^Annotation source type/ }),
   );
   await userEvent.click(screen.getByText('Superset annotation'));
   expect(await screen.findByText('Annotation layer')).toBeInTheDocument();
   await userEvent.click(
-    screen.getByRole('combobox', { name: 'Annotation layer value' }),
+    screen.getByRole('combobox', { name: /^Annotation layer value/ }),
   );
   expect(await screen.findByText('Chart A')).toBeInTheDocument();
   expect(fetchMock.callHistory.calls(nativeLayerApiRoute).length).toBe(1);
@@ -250,12 +250,12 @@ test('fetches chart options', async () => {
     annotationType: ANNOTATION_TYPES_METADATA.EVENT.value,
   });
   await userEvent.click(
-    screen.getByRole('combobox', { name: 'Annotation source type' }),
+    screen.getByRole('combobox', { name: /^Annotation source type/ }),
   );
   await userEvent.click(screen.getByText('Table'));
   expect(await screen.findByText('Chart')).toBeInTheDocument();
   await userEvent.click(
-    screen.getByRole('combobox', { name: 'Annotation layer value' }),
+    screen.getByRole('combobox', { name: /^Annotation layer value/ }),
   );
   expect(await screen.findByText('Chart A')).toBeInTheDocument();
   expect(fetchMock.callHistory.calls(chartApiRoute).length).toBe(1);
@@ -277,7 +277,7 @@ test('hides the Superset annotation source without annotation read access', asyn
     canReadAnnotation: false,
   });
   await userEvent.click(
-    screen.getByRole('combobox', { name: 'Annotation source type' }),
+    screen.getByRole('combobox', { name: /^Annotation source type/ }),
   );
   expect(await screen.findByText('Table')).toBeInTheDocument();
   expect(screen.queryByText('Superset annotation')).not.toBeInTheDocument();
@@ -303,7 +303,7 @@ test('keeps a saved native layer intact without annotation read access', async (
   // explanation instead of surfacing a Forbidden error.
   expect(await screen.findByText('Superset annotation')).toBeInTheDocument();
   expect(
-    screen.getByRole('combobox', { name: 'Annotation layer value' }),
+    screen.getByRole('combobox', { name: /^Annotation layer value/ }),
   ).toBeDisabled();
   expect(
     screen.getByText("You don't have permission to view annotation layers."),
@@ -355,20 +355,20 @@ test('lets a saved native layer switch to a permitted source', async () => {
   });
 
   await userEvent.click(
-    screen.getByRole('combobox', { name: 'Annotation source type' }),
+    screen.getByRole('combobox', { name: /^Annotation source type/ }),
   );
   await userEvent.click(await screen.findByText('Table'));
 
   // The chart selector takes over, enabled.
   expect(await screen.findByText('Chart')).toBeInTheDocument();
   expect(
-    screen.getByRole('combobox', { name: 'Annotation layer value' }),
+    screen.getByRole('combobox', { name: /^Annotation layer value/ }),
   ).toBeEnabled();
 
   // Reopen the source dropdown: it re-renders from the new options, and the
   // native option is gone for good.
   await userEvent.click(
-    screen.getByRole('combobox', { name: 'Annotation source type' }),
+    screen.getByRole('combobox', { name: /^Annotation source type/ }),
   );
   await waitFor(() =>
     expect(screen.queryByText('Superset annotation')).not.toBeInTheDocument(),

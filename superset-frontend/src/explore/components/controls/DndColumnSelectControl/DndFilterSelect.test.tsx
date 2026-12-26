@@ -536,7 +536,7 @@ test('Filter control commits a compatible Cube dimension as a filter subject', a
   fireEvent.click(within(dropdown).getByText('Product Category'));
 
   const operatorSelect = await screen.findByRole('combobox', {
-    name: 'Select operator',
+    name: /^Select operator/,
   });
   fireEvent.mouseDown(operatorSelect);
   const operatorOption = await screen.findByText('Is not null');
