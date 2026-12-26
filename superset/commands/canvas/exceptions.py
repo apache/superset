@@ -41,6 +41,10 @@ class CanvasForbiddenError(ForbiddenError):
     message = _("Changing this canvas is forbidden")
 
 
+class CanvasExportForbiddenError(ForbiddenError):
+    message = _("Exporting data is forbidden")
+
+
 class CanvasInvalidError(CommandInvalidError):
     message = _("Canvas parameters are invalid.")
 

@@ -60,6 +60,7 @@ module.exports = {
         'extensions/security',
         'extensions/tasks',
         'extensions/window',
+        'extensions/canvas-exports',
         'extensions/registry',
       ],
     },

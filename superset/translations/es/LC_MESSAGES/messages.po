@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-26 14:19-0500\n"
 "PO-Revision-Date: 2026-11-14 13:23+0100\n"
 "Last-Translator: David Muñoz "
 "<39565245+dmunozv04@users.noreply.github.com>\n"
@@ -1674,6 +1674,11 @@ msgid ""
 msgstr ""
 "Un multiplicador aplicado al radio del punto. Úsalo para escalar todos "
 "los puntos por igual."
+
+msgid ""
+"A new canvas is created with the same charts, filters and layout. This "
+"dashboard is not changed."
+msgstr ""
 
 msgid "A new chart and dashboard will be created."
 msgstr "Se crearán un nuevo gráfico y un nuevo panel de control."
@@ -3930,6 +3935,12 @@ msgstr ""
 msgid "Bar orientation"
 msgstr "Orientación de la barra"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "Base"
 
@@ -4533,6 +4544,13 @@ msgstr ""
 msgid "Cannot find the table (%s) metadata."
 msgstr "No se pueden encontrar los metadatos de la tabla (%s)."
 
+#, python-format
+msgid ""
+"Cannot flatten the result: the column(s) %(names)s are present both as an"
+" index level and as a column. Rename or remove the duplicate column or "
+"dimension."
+msgstr ""
+
 msgid "Cannot have multiple credentials for the SSH Tunnel"
 msgstr "No puede haber varias credenciales para el túnel SSH"
 
@@ -4570,6 +4588,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -6140,6 +6161,9 @@ msgstr "Continuar"
 msgid "Continuous"
 msgstr "Continuo"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "Contornos"
 
@@ -6522,6 +6546,12 @@ msgstr ""
 #, -ERR:PROP-NOT-FOUND-
 msgid "Create and explore dataset"
 msgstr "Crear y explorar conjunto de datos"
+
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
 
 msgid "Create chart"
 msgstr "Crear gráfico"
@@ -7405,9 +7435,6 @@ msgstr "Fuentes de datos"
 
 msgid "Date Time Format"
 msgstr "Formato de fecha y hora"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -8439,6 +8466,9 @@ msgstr ""
 "información emergente. El orden importa: los elementos aparecerán en el "
 "mismo orden en las sugerencias. Haz clic en el botón para seleccionar "
 "manualmente columnas y métricas."
+
+msgid "Drag to move"
+msgstr ""
 
 msgid "Drag to reorder"
 msgstr "Arrastrar para reordenar"
@@ -9739,6 +9769,9 @@ msgstr "Exportar a .CSV original"
 msgid "Export to pivoted .CSV"
 msgstr "Exportar a .CSV dinámico"
 
+msgid "Exporting data is forbidden"
+msgstr ""
+
 msgid ""
 "Exporting images to Excel requires background exports. Ask an "
 "administrator to enable them, or export the dashboard's data instead."
@@ -9791,6 +9824,12 @@ msgid ""
 msgstr ""
 "La extensión '%(extension_id)s' ha superado su cuota de almacenamiento "
 "persistente de %(quota)d bytes."
+
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
 
 msgid "Extensions"
 msgstr "Extensiones"
@@ -10493,8 +10532,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Tamaño de fuente para el valor más pequeño de la lista"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -12876,6 +12915,9 @@ msgstr ""
 "Marca los gráficos creados mediante el contrato geográfico de MCP para "
 "que Explore conserve sus controles de validación."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -13703,6 +13745,9 @@ msgstr "Rendimiento de red en bytes/s como bits (1000000 => 8 Mbps)"
 
 msgid "New"
 msgstr "Nuevo"
+
+msgid "New canvas"
+msgstr ""
 
 msgid "New chart"
 msgstr "Nuevo gráfico"
@@ -14687,6 +14732,9 @@ msgstr "Abrir como nuevo gráfico"
 msgid "Open as new dashboard"
 msgstr "Abrir como nuevo panel"
 
+msgid "Open canvas"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid "Open chart in new tab"
@@ -14850,9 +14898,6 @@ msgid "Options"
 msgstr "Opciones"
 
 msgid "Options outside the time range limit are disabled."
-msgstr ""
-
-msgid "Options unavailable: the semantic view has changed"
 msgstr ""
 
 msgid "Or choose from all databases"
@@ -15149,6 +15194,9 @@ msgid ""
 msgstr ""
 "Las particiones cuya altura hasta las proporciones de altura primaria "
 "están por debajo de este valor se depuran"
+
+msgid "Parts scanned"
+msgstr ""
 
 msgid "Password"
 msgstr "Contraseña"
@@ -17080,6 +17128,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "Filas por página: 0 significa sin paginación"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -20496,10 +20547,31 @@ msgstr ""
 msgid "The canvas changed too much since your revision; reload it."
 msgstr ""
 
+msgid "The canvas could not be created."
+msgstr ""
+
+#, python-format
+msgid "The canvas could not be renamed: %s"
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid ""
+"The canvas is ready. These parts of the dashboard have no canvas "
+"equivalent and were left out:"
+msgstr ""
+
 msgid ""
 "The canvas was replaced since this draft started, so all your changes "
 "were reapplied to it without checking what they overwrite. Review them, "
 "then save."
+msgstr ""
+
+msgid ""
+"The canvas was saved after its history loaded, so the restore was "
+"cancelled to keep that save. Reload the history and choose the version to"
+" restore again."
 msgstr ""
 
 #, python-format
@@ -22143,6 +22215,9 @@ msgstr ""
 msgid "The values overlap other breakpoint values"
 msgstr "Los valores se superponen con los de otros puntos de ruptura"
 
+msgid "The version list could not be reloaded, so Restore is unavailable."
+msgstr ""
+
 msgid "The version of the service"
 msgstr "La versión del servicio"
 
@@ -23208,6 +23283,9 @@ msgid "This filter needs a value before the changes can be applied: %s"
 msgid_plural "These filters need a value before the changes can be applied: %s"
 msgstr[0] ""
 msgstr[1] ""
+
+msgid "This filter's semantic view changed; an editor has to update the filter."
+msgstr ""
 
 msgid "This folder is currently empty"
 msgstr "Esta carpeta está actualmente vacía"
@@ -26867,6 +26945,12 @@ msgstr ""
 "Has cambiado los conjuntos de datos. Se han conservado todos los "
 "controles con datos (columnas, métricas) que coinciden con este nuevo "
 "conjunto de datos."
+
+msgid ""
+"Your Snowflake trial has expired and your warehouses are suspended. The "
+"Snowflake account owner needs to add billing information in the Snowflake"
+" web UI to re-enable access."
+msgstr ""
 
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr ""
