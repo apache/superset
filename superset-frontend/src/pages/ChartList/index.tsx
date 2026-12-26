@@ -289,6 +289,231 @@ const Actions = styled.div`
   color: ${({ theme }) => theme.colorIcon};
 `;
 
+// Defined at module scope so the cells keep a stable component type across
+// renders; nested definitions would remount the cells on every render
+// (see #45312).
+function ChartNameCell({
+  row: {
+    original: {
+      id,
+      url,
+      slice_name: sliceName,
+      localized_name: localizedName,
+      certified_by: certifiedBy,
+      certification_details: certificationDetails,
+      description,
+    },
+  },
+}: any) {
+  return (
+    <ListViewTitleCell
+      trailing={
+        <>
+          {description && <InfoTooltip tooltip={description} />}
+          <ViewListExtension
+            viewId={ViewLocations.listView.chart.nameCell}
+            viewProps={{ assetId: id }}
+          />
+        </>
+      }
+    >
+      <Link
+        to={url}
+        title={sliceName}
+        data-test={`${sliceName}-list-chart-title`}
+      >
+        {certifiedBy && (
+          <>
+            <CertifiedBadge
+              certifiedBy={certifiedBy}
+              details={certificationDetails}
+            />{' '}
+          </>
+        )}
+        {localizedName ?? sliceName}
+      </Link>
+    </ListViewTitleCell>
+  );
+}
+
+function ChartVizTypeCell({
+  row: {
+    original: { viz_type: vizType, form_data: formData },
+  },
+}: any) {
+  const vizName = registry.get(vizType)?.name || vizType;
+  if (!formData || !isMatrixifyEnabled(formData)) return vizName;
+  return (
+    <VizTypeCell>
+      <span className="viz-type-name">{vizName}</span>
+      <span className="viz-type-tag">
+        <Tag name="Matrixified" color="purple" />
+      </span>
+    </VizTypeCell>
+  );
+}
+
+function ChartDatasetCell({
+  row: {
+    original: { datasource_name_text: dsNameTxt, datasource_url: dsUrl },
+  },
+}: any) {
+  // Extract dataset name from datasource_name_text
+  // Format can be "schema.name" or just "name"
+  const displayName = dsNameTxt
+    ? dsNameTxt.includes('.')
+      ? dsNameTxt.split('.').slice(1).join('.') // Handle names with dots
+      : dsNameTxt // No schema, use the full name
+    : '';
+
+  return (
+    <Tooltip title={dsNameTxt} placement="top">
+      <GenericLink to={dsUrl}>{displayName}</GenericLink>
+    </Tooltip>
+  );
+}
+
+function ChartDashboardsCell({
+  row: {
+    original: { dashboards },
+  },
+}: any) {
+  return <DashboardCrossLinks dashboards={dashboards} />;
+}
+
+function ChartTagsCell({
+  row: {
+    original: { tags = [] },
+  },
+}: any) {
+  // Only show custom type tags
+  return (
+    <TagsList
+      tags={tags.filter((tag: TagType) =>
+        tag.type
+          ? tag.type === TagTypeEnum.Custom || tag.type === 'TagTypes.custom'
+          : true,
+      )}
+      maxTags={3}
+    />
+  );
+}
+
+function ChartEditorsCell({
+  row: {
+    original: { editors = [] },
+  },
+}: any) {
+  return <SubjectPile subjects={editors} />;
+}
+
+function ChartViewersCell({
+  row: {
+    original: { viewers = [] },
+  },
+}: any) {
+  return <ViewersCell viewers={viewers} />;
+}
+
+function ChartLastModifiedCell({
+  row: {
+    original: { changed_on_delta_humanized: changedOn, changed_by: changedBy },
+  },
+}: any) {
+  return <ModifiedInfo date={changedOn} user={changedBy} />;
+}
+
+interface ChartActionsCellProps extends CellProps<Chart> {
+  user?: UserWithPermissionsAndRoles;
+  canEdit: boolean;
+  canDelete: boolean;
+  canExport: boolean;
+  softDelete: boolean;
+  openChartEditModal: (chart: Chart) => void;
+  handleBulkChartExport: (charts: Chart[]) => void;
+  openChartDeleteModal: (chart: Chart) => void;
+}
+
+function ChartActionsCell({
+  row: { original },
+  user,
+  canEdit,
+  canDelete,
+  canExport,
+  softDelete,
+  openChartEditModal,
+  handleBulkChartExport,
+  openChartDeleteModal,
+}: ChartActionsCellProps) {
+  const allowEdit = isUserEditorOrAdmin(
+    user,
+    original.editors,
+    original.extra_editors,
+  );
+  const openEditModal = () => openChartEditModal(original);
+  const handleExport = () => handleBulkChartExport([original]);
+  if (!canEdit && !canDelete && !canExport) {
+    return null;
+  }
+
+  return (
+    <Actions className="actions">
+      {canEdit && (
+        <ActionButton
+          label={t('Edit')}
+          tooltip={
+            allowEdit
+              ? t('Edit')
+              : t(
+                  'You must be a chart editor in order to edit. Please reach out to a chart editor to request modifications or edit access.',
+                )
+          }
+          placement="bottom"
+          icon={<Icons.EditOutlined data-test="edit-alt" iconSize="l" />}
+          dataTest="chart-row-edit"
+          disabled={!allowEdit}
+          onClick={openEditModal}
+        />
+      )}
+      {canExport && (
+        <ActionButton
+          label={t('Export')}
+          tooltip={t('Export')}
+          placement="bottom"
+          icon={<Icons.DownloadOutlined iconSize="l" />}
+          dataTest="chart-row-export"
+          onClick={handleExport}
+        />
+      )}
+      {canDelete && (
+        <ActionButton
+          label={deleteActionLabel()}
+          tooltip={
+            allowEdit
+              ? deleteActionLabel()
+              : softDelete
+                ? t(
+                    'You must be a chart editor in order to archive. Please reach out to a chart editor to request modifications or edit access.',
+                  )
+                : t(
+                    'You must be a chart editor in order to delete. Please reach out to a chart editor to request modifications or edit access.',
+                  )
+          }
+          placement="bottom"
+          icon={<Icons.DeleteOutlined iconSize="l" />}
+          dataTest="chart-row-delete"
+          disabled={!allowEdit}
+          onClick={() => openChartDeleteModal(original)}
+        />
+      )}
+      <ViewListExtension
+        viewId={ViewLocations.listView.chart.actions}
+        viewProps={{ assetId: original.id }}
+      />
+    </Actions>
+  );
+}
+
 function ChartList(props: ChartListProps) {
   const { addDangerToast, addSuccessToast, user } = props;
   const userId = user?.userId;
@@ -542,21 +767,52 @@ function ChartList(props: ChartListProps) {
     [addDangerToast],
   );
 
+  const renderFaveStarCell = useCallback(
+    ({
+      row: {
+        original: { id },
+      },
+    }: any) =>
+      userId && (
+        <FaveStar
+          itemId={id}
+          saveFaveStar={saveFavoriteStatus}
+          isStarred={favoriteStatus[id]}
+        />
+      ),
+    [userId, saveFavoriteStatus, favoriteStatus],
+  );
+
+  const renderActionsCell = useCallback(
+    (cellProps: CellProps<Chart>) => (
+      <ChartActionsCell
+        {...cellProps}
+        user={user}
+        canEdit={canEdit}
+        canDelete={canDelete}
+        canExport={canExport}
+        softDelete={softDelete}
+        openChartEditModal={openChartEditModal}
+        handleBulkChartExport={handleBulkChartExport}
+        openChartDeleteModal={openChartDeleteModal}
+      />
+    ),
+    [
+      user,
+      canEdit,
+      canDelete,
+      canExport,
+      softDelete,
+      openChartEditModal,
+      handleBulkChartExport,
+      openChartDeleteModal,
+    ],
+  );
+
   const columns = useMemo<ListViewColumn<Chart>[]>(
     () => [
       {
-        Cell: ({
-          row: {
-            original: { id },
-          },
-        }: any) =>
-          userId && (
-            <FaveStar
-              itemId={id}
-              saveFaveStar={saveFavoriteStatus}
-              isStarred={favoriteStatus[id]}
-            />
-          ),
+        Cell: renderFaveStarCell,
         Header: '',
         id: 'id',
         disableSortBy: true,
@@ -564,97 +820,21 @@ function ChartList(props: ChartListProps) {
         hidden: !userId,
       },
       {
-        Cell: ({
-          row: {
-            original: {
-              id,
-              url,
-              slice_name: sliceName,
-              localized_name: localizedName,
-              certified_by: certifiedBy,
-              certification_details: certificationDetails,
-              description,
-            },
-          },
-        }: any) => (
-          <ListViewTitleCell
-            trailing={
-              <>
-                {description && <InfoTooltip tooltip={description} />}
-                <ViewListExtension
-                  viewId={ViewLocations.listView.chart.nameCell}
-                  viewProps={{ assetId: id }}
-                />
-              </>
-            }
-          >
-            <Link
-              to={url}
-              title={sliceName}
-              data-test={`${sliceName}-list-chart-title`}
-            >
-              {certifiedBy && (
-                <>
-                  <CertifiedBadge
-                    certifiedBy={certifiedBy}
-                    details={certificationDetails}
-                  />{' '}
-                </>
-              )}
-              {localizedName ?? sliceName}
-            </Link>
-          </ListViewTitleCell>
-        ),
+        Cell: ChartNameCell,
         Header: t('Name'),
         accessor: 'slice_name',
         layout: 'title',
         id: 'slice_name',
       },
       {
-        Cell: ({
-          row: {
-            original: { viz_type: vizType, form_data: formData },
-          },
-        }: any) => {
-          const vizName = registry.get(vizType)?.name || vizType;
-          if (!formData || !isMatrixifyEnabled(formData)) return vizName;
-          return (
-            <VizTypeCell>
-              <span className="viz-type-name">{vizName}</span>
-              <span className="viz-type-tag">
-                <Tag name="Matrixified" color="purple" />
-              </span>
-            </VizTypeCell>
-          );
-        },
+        Cell: ChartVizTypeCell,
         Header: t('Type'),
         accessor: 'viz_type',
         layout: 'text',
         id: 'viz_type',
       },
       {
-        Cell: ({
-          row: {
-            original: {
-              datasource_name_text: dsNameTxt,
-              datasource_url: dsUrl,
-            },
-          },
-        }: any) => {
-          // Extract dataset name from datasource_name_text
-          // Format can be "schema.name" or just "name"
-          const displayName = dsNameTxt
-            ? dsNameTxt.includes('.')
-              ? dsNameTxt.split('.').slice(1).join('.') // Handle names with dots
-              : dsNameTxt // No schema, use the full name
-            : '';
-
-          return (
-            <Tooltip title={dsNameTxt} placement="top">
-              <GenericLink to={dsUrl}>{displayName}</GenericLink>
-            </Tooltip>
-          );
-        },
+        Cell: ChartDatasetCell,
         Header: datasetLabel(),
         accessor: 'datasource_id',
         disableSortBy: true,
@@ -662,11 +842,7 @@ function ChartList(props: ChartListProps) {
         id: 'datasource_id',
       },
       {
-        Cell: ({
-          row: {
-            original: { dashboards },
-          },
-        }: any) => <DashboardCrossLinks dashboards={dashboards} />,
+        Cell: ChartDashboardsCell,
         Header: t('On dashboards'),
         accessor: 'dashboards',
         disableSortBy: true,
@@ -674,22 +850,7 @@ function ChartList(props: ChartListProps) {
         id: 'dashboards',
       },
       {
-        Cell: ({
-          row: {
-            original: { tags = [] },
-          },
-        }: any) => (
-          // Only show custom type tags
-          <TagsList
-            tags={tags.filter((tag: TagType) =>
-              tag.type
-                ? tag.type === TagTypeEnum.Custom ||
-                  tag.type === 'TagTypes.custom'
-                : true,
-            )}
-            maxTags={3}
-          />
-        ),
+        Cell: ChartTagsCell,
         Header: t('Tags'),
         accessor: 'tags',
         disableSortBy: true,
@@ -698,11 +859,7 @@ function ChartList(props: ChartListProps) {
         id: 'tags',
       },
       {
-        Cell: ({
-          row: {
-            original: { editors = [] },
-          },
-        }: any) => <SubjectPile subjects={editors} />,
+        Cell: ChartEditorsCell,
         Header: t('Editors'),
         accessor: 'editors',
         disableSortBy: true,
@@ -712,11 +869,7 @@ function ChartList(props: ChartListProps) {
       ...(isFeatureEnabled(FeatureFlag.EnableViewers)
         ? [
             {
-              Cell: ({
-                row: {
-                  original: { viewers = [] },
-                },
-              }: any) => <ViewersCell viewers={viewers} />,
+              Cell: ChartViewersCell,
               Header: t('Viewers'),
               accessor: 'viewers',
               disableSortBy: true,
@@ -726,91 +879,14 @@ function ChartList(props: ChartListProps) {
           ]
         : []),
       {
-        Cell: ({
-          row: {
-            original: {
-              changed_on_delta_humanized: changedOn,
-              changed_by: changedBy,
-            },
-          },
-        }: any) => <ModifiedInfo date={changedOn} user={changedBy} />,
+        Cell: ChartLastModifiedCell,
         Header: t('Last modified'),
         accessor: 'changed_on_delta_humanized',
         layout: 'dateRelative',
         id: 'changed_on_delta_humanized',
       },
       {
-        Cell: ({ row: { original } }: CellProps<Chart>) => {
-          const allowEdit = isUserEditorOrAdmin(
-            user,
-            original.editors,
-            original.extra_editors,
-          );
-          const openEditModal = () => openChartEditModal(original);
-          const handleExport = () => handleBulkChartExport([original]);
-          if (!canEdit && !canDelete && !canExport) {
-            return null;
-          }
-
-          return (
-            <Actions className="actions">
-              {canEdit && (
-                <ActionButton
-                  label={t('Edit')}
-                  tooltip={
-                    allowEdit
-                      ? t('Edit')
-                      : t(
-                          'You must be a chart editor in order to edit. Please reach out to a chart editor to request modifications or edit access.',
-                        )
-                  }
-                  placement="bottom"
-                  icon={
-                    <Icons.EditOutlined data-test="edit-alt" iconSize="l" />
-                  }
-                  dataTest="chart-row-edit"
-                  disabled={!allowEdit}
-                  onClick={openEditModal}
-                />
-              )}
-              {canExport && (
-                <ActionButton
-                  label={t('Export')}
-                  tooltip={t('Export')}
-                  placement="bottom"
-                  icon={<Icons.DownloadOutlined iconSize="l" />}
-                  dataTest="chart-row-export"
-                  onClick={handleExport}
-                />
-              )}
-              {canDelete && (
-                <ActionButton
-                  label={deleteActionLabel()}
-                  tooltip={
-                    allowEdit
-                      ? deleteActionLabel()
-                      : softDelete
-                        ? t(
-                            'You must be a chart editor in order to archive. Please reach out to a chart editor to request modifications or edit access.',
-                          )
-                        : t(
-                            'You must be a chart editor in order to delete. Please reach out to a chart editor to request modifications or edit access.',
-                          )
-                  }
-                  placement="bottom"
-                  icon={<Icons.DeleteOutlined iconSize="l" />}
-                  dataTest="chart-row-delete"
-                  disabled={!allowEdit}
-                  onClick={() => openChartDeleteModal(original)}
-                />
-              )}
-              <ViewListExtension
-                viewId={ViewLocations.listView.chart.actions}
-                viewProps={{ assetId: original.id }}
-              />
-            </Actions>
-          );
-        },
+        Cell: renderActionsCell,
         Header: t('Actions'),
         id: 'actions',
         layout: 'actions',
@@ -823,18 +899,7 @@ function ChartList(props: ChartListProps) {
         id: QueryObjectColumns.ChangedBy,
       },
     ],
-    [
-      user,
-      userId,
-      canEdit,
-      canDelete,
-      canExport,
-      saveFavoriteStatus,
-      favoriteStatus,
-      handleBulkChartExport,
-      openChartEditModal,
-      openChartDeleteModal,
-    ],
+    [userId, canEdit, canDelete, renderFaveStarCell, renderActionsCell],
   );
 
   const favoritesFilter: ListViewFilter = useMemo(
