@@ -121,17 +121,19 @@ class ChartWarmUpCacheCommand(BaseCommand):
         if self._dashboard_id:
             query_context.limit_dashboard_id = self._dashboard_id
         command = ChartDataCommand(query_context)
-        # The warm-up request carries no ``queries`` body, so Jinja macros that
-        # read only the request's form data, ``get_time_filter()`` and
-        # ``url_param()``, would render without the time range and URL params
-        # of the queries built above. (``filter_values()`` and ``get_filters()``
-        # also read the query's own filters, so they see the filter clauses
-        # either way.) The cache key comes from the query object plus the
-        # values ``url_param()`` records, not the rendered SQL, so SQL rendered
-        # without the time range would store wrong rows under the key the
-        # dashboard reads, and a URL param that is not seen would warm a key
-        # the dashboard never reads. Expose the built queries the way the async
-        # query path does, only while this chart runs.
+        # The warm-up request carries no ``queries`` body, so
+        # ``get_time_filter()``, which reads only the form data, and
+        # ``url_param()``, which checks the request's query string and then the
+        # form data, would render without the time range and URL params of the
+        # queries built above. (``filter_values()`` and ``get_filters()`` also
+        # read the query's own filters, so they see the filter clauses either
+        # way.) The cache key comes from the query object, not the rendered
+        # SQL, so SQL rendered without the time range would store wrong rows
+        # under the key the dashboard reads. For SQL datasets the key also
+        # takes the values ``url_param()`` records, so there a URL param that
+        # is not seen would warm a key the dashboard never reads. Expose the
+        # built queries the way the async query path does, only while this
+        # chart runs.
         with scoped_query_context_form_data(
             query_context,
             query_context.datasource.id,
