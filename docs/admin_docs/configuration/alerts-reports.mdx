@@ -686,6 +686,13 @@ The same action is available through the API as
 run. It responds with `403` for users who aren't editors of the schedule and
 `503` when the Celery broker can't be reached.
 
+## Alert History Chart
+
+An alert's execution log has an **Alert History Chart** link, next to **Back to all**. It plots
+the value the alert's query returned on each past run that ended in **Success** or **Not
+triggered**, over time. **Number of runs** picks how many of the latest runs to read: 100, 300 or 500 (the default). Runs that
+returned no numeric value are left out. Reports have no such chart.
+
 ## External Link Redirection
 
 For security, Superset rewrites external links in alert/report email HTML so
