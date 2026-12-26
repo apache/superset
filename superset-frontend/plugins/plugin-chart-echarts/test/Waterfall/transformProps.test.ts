@@ -342,7 +342,7 @@ test('dims bars outside the selection when cross-filtering is off', () => {
 });
 
 const transformWaterfall = (
-  rows: Record<string, string | number>[],
+  rows: Record<string, string | number | boolean | null>[],
   extraFormData: Record<string, unknown>,
 ) =>
   transformProps(
@@ -478,4 +478,23 @@ test('keeps a breakdown value named Total distinct from synthetic period totals'
   expect(transformedProps.categories[0]?.breakdownValue).toBe('Total');
   expect(transformedProps.categories[2]?.xOnly).toBe(true);
   expect(transformedProps.categories[2]?.breakdownValue).toBeUndefined();
+});
+
+test('labels null, zero, false and empty string categories', () => {
+  const rows = [
+    { year: 2020, category: null, sum: 4 },
+    { year: 2020, category: 0, sum: 3 },
+    { year: 2020, category: false, sum: 2 },
+    { year: 2020, category: '', sum: 1 },
+  ];
+  const xAxisLabels = (extraFormData: Record<string, unknown>) =>
+    (transformWaterfall(rows, extraFormData).echartOptions.xAxis as any).data;
+
+  const expected = ['<NULL>', 0, 'false', '<empty string>'];
+  expect(xAxisLabels({ x_axis: 'category', showTotal: false })).toEqual(
+    expected,
+  );
+  expect(
+    xAxisLabels({ x_axis: 'year', groupby: 'category', showTotal: false }),
+  ).toEqual(expected);
 });

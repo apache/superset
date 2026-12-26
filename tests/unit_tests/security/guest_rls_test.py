@@ -26,9 +26,8 @@ query constrains.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from typing import Callable
 from unittest.mock import MagicMock, patch
 
 import pytest

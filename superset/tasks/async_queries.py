@@ -18,9 +18,10 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import timedelta
-from typing import Any, cast, Iterator, TYPE_CHECKING
+from typing import Any, cast, TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from flask import current_app

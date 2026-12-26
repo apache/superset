@@ -32,68 +32,6 @@ export default {
 
 const DEFAULT_WIDTH = 200;
 
-const ARG_TYPES = {
-  ariaLabel: {
-    description: `It adds the aria-label tag for accessibility standards.
-      Must be plain English and localized.
-    `,
-  },
-  labelInValue: {
-    defaultValue: true,
-    table: {
-      disable: true,
-    },
-  },
-  name: {
-    table: {
-      disable: true,
-    },
-  },
-  notFoundContent: {
-    table: {
-      disable: true,
-    },
-  },
-  mode: {
-    description: `It defines whether the Select should allow for
-      the selection of multiple options or single. Single by default.
-    `,
-    defaultValue: 'single',
-    control: {
-      type: 'inline-radio',
-      options: ['single', 'multiple'],
-    },
-  },
-  allowNewOptions: {
-    description: `It enables the user to create new options.
-      Can be used with standard or async select types.
-      Can be used with any mode, single or multiple. False by default.
-    `,
-  },
-  invertSelection: {
-    description: `It shows a stop-outlined icon at the far right of a selected
-      option instead of the default checkmark.
-      Useful to better indicate to the user that by clicking on a selected
-      option it will be de-selected. False by default.
-    `,
-  },
-  optionFilterProps: {
-    description: `It allows to define which properties of the option object
-      should be looked for when searching.
-      By default label and value.
-    `,
-  },
-  oneLine: {
-    defaultValue: false,
-    description: `Sets maxTagCount to 1. The overflow tag is always displayed in
-       the same line, line wrapping is disabled.
-       When the dropdown is open, sets maxTagCount to 0,
-       displays only the overflow tag.
-       Requires '"mode=multiple"'.
-     `,
-  },
-};
-
 const USERS = [
   'John',
   'Liam',
@@ -287,7 +225,55 @@ AsynchronousSelect.args = {
 };
 
 AsynchronousSelect.argTypes = {
-  ...ARG_TYPES,
+  ariaLabel: {
+    description: `It adds the aria-label tag for accessibility standards.
+      Must be plain English and localized.
+    `,
+  },
+  labelInValue: {
+    table: {
+      disable: true,
+    },
+  },
+  name: {
+    table: {
+      disable: true,
+    },
+  },
+  notFoundContent: {
+    table: {
+      disable: true,
+    },
+  },
+  mode: {
+    description: `It defines whether the Select should allow for
+      the selection of multiple options or single. Single by default.
+    `,
+    control: {
+      type: 'inline-radio',
+      options: ['single', 'multiple'],
+    },
+  },
+  allowNewOptions: {
+    description: `It enables the user to create new options.
+      Can be used with standard or async select types.
+      Can be used with any mode, single or multiple. False by default.
+    `,
+  },
+  optionFilterProps: {
+    description: `It allows to define which properties of the option object
+      should be looked for when searching.
+      By default label and value.
+    `,
+  },
+  oneLine: {
+    description: `Sets maxTagCount to 1. The overflow tag is always displayed in
+       the same line, line wrapping is disabled.
+       When the dropdown is open, sets maxTagCount to 0,
+       displays only the overflow tag.
+       Requires '"mode=multiple"'.
+     `,
+  },
   header: {
     table: {
       disable: true,
@@ -297,9 +283,13 @@ AsynchronousSelect.argTypes = {
     table: {
       disable: true,
     },
+    description: `It shows a stop-outlined icon at the far right of a selected
+      option instead of the default checkmark.
+      Useful to better indicate to the user that by clicking on a selected
+      option it will be de-selected. False by default.
+    `,
   },
   pageSize: {
-    defaultValue: 10,
     control: {
       type: 'range',
       min: 10,
@@ -308,7 +298,6 @@ AsynchronousSelect.argTypes = {
     },
   },
   responseTime: {
-    defaultValue: 0.5,
     name: 'responseTime (seconds)',
     control: {
       type: 'range',

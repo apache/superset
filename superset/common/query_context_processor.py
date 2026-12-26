@@ -20,10 +20,11 @@ import copy
 import logging
 import re
 import time
+from collections.abc import Callable, Sequence
 from contextlib import nullcontext
 from datetime import timedelta
 from functools import partial
-from typing import Any, Callable, cast, ClassVar, Sequence, TYPE_CHECKING
+from typing import Any, cast, ClassVar, TYPE_CHECKING
 
 import pandas as pd
 import pyarrow as pa
