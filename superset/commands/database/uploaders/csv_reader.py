@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import codecs
 import logging
 from importlib import util
 from typing import Any, Optional
@@ -40,7 +41,19 @@ MAX_DISPLAYED_ERRORS = 5
 
 ROWS_TO_READ_METADATA = 100
 DEFAULT_ENCODING = "utf-8"
-ENCODING_FALLBACKS = ["utf-8", "latin-1", "cp1252", "iso-8859-1"]
+# cp1252 before latin-1: latin-1 decodes every byte, so it would read the quotes, dashes
+# and euro sign of a Windows file (0x80-0x9F) as control characters. It stays last for
+# the five bytes cp1252 leaves undefined.
+ENCODING_FALLBACKS = ["utf-8", "cp1252", "latin-1"]
+
+
+def _check_whole_file(file: FileStorage, encoding: str, chunk_size: int) -> None:
+    """Raise UnicodeDecodeError if any chunk fails to decode."""
+    decoder = codecs.getincrementaldecoder(encoding)()
+    file.seek(0)
+    while chunk := file.read(chunk_size):
+        decoder.decode(chunk)
+    decoder.decode(b"", final=True)
 
 
 class CSVReaderOptions(ReaderOptions, total=False):
@@ -80,15 +93,31 @@ class CSVReader(BaseDataReader):
             sample = file.read(sample_size)
             if not sample:  # Empty file or reached end
                 break
+            whole_file = len(sample) < sample_size
 
             for encoding in ENCODING_FALLBACKS:
                 try:
                     sample.decode(encoding)
-                    file.seek(0)
-                    return encoding
+                    if not whole_file and encoding != "utf-8":
+                        _check_whole_file(file, encoding, sample_sizes[-1])
                 except UnicodeDecodeError:
                     continue
+                # A plain ASCII start says nothing about the rest of the file, so it
+                # only counts once the sample is the file; real multi-byte UTF-8 does
+                if whole_file or encoding != "utf-8" or not sample.isascii():
+                    file.seek(0)
+                    return encoding
+                break
 
+        # Larger than every sample, and each one read as UTF-8: decide on the whole
+        # file, decoded chunk by chunk so that no more than one chunk is in memory
+        for encoding in ENCODING_FALLBACKS:
+            try:
+                _check_whole_file(file, encoding, sample_sizes[-1])
+            except UnicodeDecodeError:
+                continue
+            file.seek(0)
+            return encoding
         file.seek(0)
         return DEFAULT_ENCODING
 
