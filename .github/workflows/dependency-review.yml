@@ -10,6 +10,10 @@ on:
     # Not on ready_for_review: no job here skips drafts, and results stay
     # on the commit, so marking a draft ready has nothing to re-check.
     types: [synchronize, opened, reopened]
+  # Merge queue builds. No effect until a merge queue is enabled for the
+  # branch: GitHub only sends this event for queue entries.
+  merge_group:
+    types: [checks_requested]
 
 # cancel previous workflow jobs for PRs
 concurrency:
@@ -24,12 +28,22 @@ jobs:
   dependency-review:
     runs-on: ubuntu-slim
     steps:
+      # These steps review what a pull request adds against its base, and the
+      # pull request passed them before it could be queued. The job still runs
+      # so the required `dependency-review` context reports on the queue
+      # commit.
+      - name: Report for a merge queue build
+        if: github.event_name == 'merge_group'
+        run: echo "The pull request's dependencies and licenses were reviewed before it entered the merge queue."
+
       - name: "Checkout Repository"
+        if: github.event_name != 'merge_group'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: "Dependency Review"
+        if: github.event_name != 'merge_group'
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: critical
@@ -41,11 +55,13 @@ jobs:
           allow-dependencies-licenses: pkg:npm/rgbcolor, pkg:npm/jszip@3.10.1
 
       - name: Setup Python
+        if: github.event_name != 'merge_group'
         uses: $/.github/actions/setup-backend/
         with:
           requirements-type: base
 
       - name: Check license of Python dependencies
+        if: github.event_name != 'merge_group'
         run: |
           # liccheck (as of 0.9.2) still does a bare `import pkg_resources`
           # without declaring setuptools as a dependency, relying on it
@@ -75,12 +91,14 @@ jobs:
           cat output.txt
 
       - name: Setup Java
+        if: github.event_name != 'merge_group'
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: "temurin"
           java-version: "8"
 
       - name: Check Apache license header's presence
+        if: github.event_name != 'merge_group'
         run: |
           # Drop files the Python steps wrote (liccheck report, egg-info) so RAT scans only the checkout
           git clean -fdx --quiet

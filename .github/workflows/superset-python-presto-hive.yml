@@ -8,6 +8,10 @@ on:
       - "[0-9].[0-9]*"
   pull_request:
     types: [synchronize, opened, reopened, ready_for_review]
+  # Merge queue builds. No effect until a merge queue is enabled for the
+  # branch: GitHub only sends this event for queue entries.
+  merge_group:
+    types: [checks_requested]
 
 # A newer push to a PR cancels that PR's run. Pushes to master and release
 # branches share one group per branch without cancelling: the running suite
@@ -50,9 +54,10 @@ jobs:
           # Covers pushes whose queued runs were replaced (see concurrency).
           since-last-run: true
 
-  # On pull requests both legs run only for changes to what they exercise (the
-  # "db-engines" group in scripts/change_detector.py); a skipped job still
-  # reports success to the required check. Pushes run them on any Python
+  # On pull requests and in merge queue builds both legs run only for changes
+  # to what they exercise (the "db-engines" group in
+  # scripts/change_detector.py); a skipped job still reports success to the
+  # required check. Pushes run them on any Python
   # change, so a regression from outside the group still shows up on master.
   # When a PR skips these legs, or they fail on a break the PR didn't make,
   # check the latest master run of this workflow.
@@ -60,7 +65,8 @@ jobs:
     needs: changes
     if: >-
       needs.changes.outputs.python == 'true' &&
-      (github.event_name != 'pull_request' || needs.changes.outputs.db-engines == 'true')
+      ((github.event_name != 'pull_request' && github.event_name != 'merge_group') ||
+       needs.changes.outputs.db-engines == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
@@ -129,6 +135,9 @@ jobs:
         run: |
           ./scripts/python_tests.sh -m 'chart_data_flow or sql_json_flow'
       - name: Upload code coverage
+        # Not from merge queue builds: the push to the branch that follows
+        # uploads the same tree.
+        if: github.event_name != 'merge_group'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           flags: python,presto
@@ -141,7 +150,8 @@ jobs:
     # See test-postgres-presto.
     if: >-
       needs.changes.outputs.python == 'true' &&
-      (github.event_name != 'pull_request' || needs.changes.outputs.db-engines == 'true')
+      ((github.event_name != 'pull_request' && github.event_name != 'merge_group') ||
+       needs.changes.outputs.db-engines == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
@@ -259,6 +269,9 @@ jobs:
           uv pip install --system -e .[hive]
           ./scripts/python_tests.sh -m 'chart_data_flow or sql_json_flow or hive_engine_spec'
       - name: Upload code coverage
+        # Not from merge queue builds: the push to the branch that follows
+        # uploads the same tree.
+        if: github.event_name != 'merge_group'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           flags: python,hive

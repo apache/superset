@@ -1830,6 +1830,167 @@ def test_app_suite_job_runs_on_python_app(workflow_file: str, job: str) -> None:
     assert "needs.changes.outputs.python-app == 'true'" in condition
 
 
+def _merge_group_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, merge_group: dict[str, str]
+) -> Path:
+    """Writes a `merge_group` webhook payload and returns the output file."""
+    event_file = tmp_path / "github-event.json"
+    event_file.write_text(
+        json.dumps({"action": "checks_requested", "merge_group": merge_group})
+    )
+    output_file = tmp_path / "github-output"
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_file))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_file))
+    return output_file
+
+
+def test_main_merge_group_uses_git_and_skips_the_api(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A queue entry is diffed `base_sha..head_sha` with local git, and the
+    since-last-run lookup (a push-only setting) never calls the runs API."""
+    output_file = _merge_group_event(
+        tmp_path,
+        monkeypatch,
+        {
+            "base_sha": "base-sha",
+            "head_sha": "head-sha",
+            "base_ref": "refs/heads/master",
+            "head_ref": "refs/heads/gh-readonly-queue/master/pr-123-base-sha",
+        },
+    )
+    monkeypatch.setenv("CHANGE_DETECTOR_SINCE_LAST_RUN", "true")
+    git_mock = mock.MagicMock(return_value=["superset-frontend/src/foo.tsx"])
+    monkeypatch.setattr(change_detector, "fetch_changed_files_git", git_mock)
+
+    with mock.patch.object(change_detector, "fetch_files_github_api") as api_mock:
+        change_detector.main("merge_group", "head-sha", "apache/superset")
+
+    git_mock.assert_called_once_with(
+        "base-sha", "head-sha", fetch=("base-sha", "head-sha")
+    )
+    api_mock.assert_not_called()
+    output = output_file.read_text()
+    assert "frontend=true" in output
+    assert "python=true" not in output
+    assert 'languages=["javascript"]' in output
+
+
+def test_main_merge_group_diffs_only_its_own_entry(
+    git_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With an entry ahead in the queue, `base_sha` is that entry's commit, so
+    a depth-1 checkout of this entry's head detects only its own files."""
+    _commit(git_repo, {"docs/a.md": "a"}, "master")
+    ahead = _commit(git_repo, {"superset/b.py": "b"}, "entry ahead (python)")
+    head = _commit(git_repo, {"superset-frontend/c.ts": "c"}, "this entry")
+    _shallow_clone(tmp_path, git_repo, monkeypatch)
+    assert not change_detector._has_commit(ahead)
+    output_file = _merge_group_event(
+        tmp_path, monkeypatch, {"base_sha": ahead, "head_sha": head}
+    )
+    monkeypatch.setattr(
+        change_detector, "fetch_changed_files_git", _fetch_changed_files_git
+    )
+
+    with mock.patch.object(change_detector, "fetch_files_github_api") as api_mock:
+        change_detector.main("merge_group", head, "apache/superset")
+
+    api_mock.assert_not_called()
+    output = output_file.read_text()
+    assert "frontend=true" in output
+    assert "python=true" not in output
+
+
+def test_main_merge_group_falls_back_to_the_compare_api(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When git cannot answer, the same range is read from the compare API."""
+    output_file = _merge_group_event(
+        tmp_path, monkeypatch, {"base_sha": "base-sha", "head_sha": "head-sha"}
+    )
+    responses = {
+        "https://api.github.com/repos/apache/superset/compare/base-sha...head-sha": {
+            "files": [{"filename": "superset/foo.py"}]
+        },
+    }
+
+    with mock.patch.object(
+        change_detector,
+        "fetch_files_github_api",
+        side_effect=lambda url: responses[url],
+    ):
+        change_detector.main("merge_group", "head-sha", "apache/superset")
+
+    output = output_file.read_text()
+    assert "python=true" in output
+    assert "frontend=true" not in output
+
+
+@pytest.mark.parametrize(
+    "merge_group",
+    [
+        pytest.param({}, id="no-base"),
+        pytest.param({"base_sha": change_detector.ZERO_SHA}, id="zero-base"),
+    ],
+)
+def test_main_merge_group_assumes_all_changed_without_a_base(
+    merge_group: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No base commit means no diff, so every group runs rather than none."""
+    output_file = _merge_group_event(tmp_path, monkeypatch, merge_group)
+
+    with mock.patch.object(change_detector, "fetch_files_github_api") as api_mock:
+        change_detector.main("merge_group", "head-sha", "apache/superset")
+
+    api_mock.assert_not_called()
+    output = output_file.read_text().splitlines()
+    for group in change_detector.PATTERNS:
+        assert f"{group}=true" in output
+
+
+def test_main_rejects_an_unsupported_event() -> None:
+    with pytest.raises(ValueError, match="Unsupported event type"):
+        change_detector.main("issue_comment", "sha", "apache/superset")
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("superset/db_engine_specs/hive.py", True),
+        ("superset/views/core.py", False),
+    ],
+)
+def test_main_merge_group_scopes_presto_hive_like_a_pull_request(
+    path: str, expected: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A queue build writes `db-engines` only for the paths the Presto/Hive
+    legs exercise, and the workflow gates both legs on it for `merge_group`."""
+    output_file = _merge_group_event(
+        tmp_path, monkeypatch, {"base_sha": "base-sha", "head_sha": "head-sha"}
+    )
+    monkeypatch.setattr(
+        change_detector, "fetch_changed_files_git", lambda *a, **k: [path]
+    )
+
+    change_detector.main("merge_group", "head-sha", "apache/superset")
+
+    output = output_file.read_text().splitlines()
+    assert "python=true" in output
+    assert ("db-engines=true" in output) is expected
+
+    repo_root = Path(change_detector.__file__).resolve().parent.parent
+    workflow = (
+        repo_root / ".github/workflows/superset-python-presto-hive.yml"
+    ).read_text(encoding="utf-8")
+    gate = (
+        "((github.event_name != 'pull_request' && "
+        "github.event_name != 'merge_group') ||\n"
+        "       needs.changes.outputs.db-engines == 'true')"
+    )
+    assert workflow.count(gate) == 2
+
+
 @pytest.mark.parametrize(
     "path",
     [

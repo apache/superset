@@ -13,6 +13,10 @@ on:
       - "[0-9].[0-9]*"
   pull_request:
     types: [synchronize, opened, reopened, ready_for_review]
+  # Merge queue builds. No effect until a merge queue is enabled for the
+  # branch: GitHub only sends this event for queue entries.
+  merge_group:
+    types: [checks_requested]
 
 # A newer push to a PR cancels that PR's run. Pushes to master and release
 # branches share one group per branch without cancelling: the running suite
@@ -180,6 +184,9 @@ jobs:
         run: |
           ./scripts/python_tests.sh
       - name: Upload code coverage
+        # Not from merge queue builds: the push to the branch that follows
+        # uploads the same tree.
+        if: github.event_name != 'merge_group'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           flags: python,mysql
@@ -290,6 +297,9 @@ jobs:
         run: |
           ./scripts/python_tests.sh
       - name: Upload code coverage
+        # Not from merge queue builds: the push to the branch that follows
+        # uploads the same tree.
+        if: github.event_name != 'merge_group'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           flags: python,postgres
@@ -359,6 +369,9 @@ jobs:
         run: |
           ./scripts/python_tests.sh
       - name: Upload code coverage
+        # Not from merge queue builds: the push to the branch that follows
+        # uploads the same tree.
+        if: github.event_name != 'merge_group'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           flags: python,sqlite
