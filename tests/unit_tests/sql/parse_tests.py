@@ -6719,12 +6719,12 @@ def test_rls_predicate_unplaceable_table(sql: str, engine: str, message: str) ->
     [
         (
             "SELECT t.foo FROM some_table AS t",
-            {Table("some_table", "schema1", "catalog1"): "t.id = 42"},
+            {Table("some_table", "schema1", "catalog1"): "some_table.id = 42"},
             "SELECT t.foo FROM some_table AS t WHERE t.id = 42",
         ),
         (
             "SELECT t.foo FROM some_table AS t WHERE bar = 'baz' OR foo = 'qux'",
-            {Table("some_table", "schema1", "catalog1"): "t.id = 42"},
+            {Table("some_table", "schema1", "catalog1"): "some_table.id = 42"},
             "SELECT t.foo FROM some_table AS t WHERE t.id = 42 "
             "AND (bar = 'baz' OR foo = 'qux')",
         ),
@@ -6800,7 +6800,7 @@ def test_rls_predicate_splice_semantics_match_predicate(
         # JOIN — predicate scoped to one of the tables.
         (
             "SELECT o.id FROM some_table o JOIN locations l ON o.loc_id = l.id",
-            {Table("some_table", "schema1", "catalog1"): "o.tenant_id = 42"},
+            {Table("some_table", "schema1", "catalog1"): "some_table.tenant_id = 42"},
             "SELECT o.id FROM some_table o JOIN locations l "
             "ON o.loc_id = l.id WHERE o.tenant_id = 42",
         ),
@@ -6871,6 +6871,86 @@ def test_rls_predicate_splice(
         "catalog1",
         "schema1",
         {k: [v] for k, v in rules.items()},
+        RLSMethod.AS_PREDICATE_SPLICE,
+    )
+    assert statement.format() == expected
+
+
+@pytest.mark.parametrize(
+    "sql, predicate",
+    [
+        # a dotted field: the prefix is part of the column's path
+        ("SELECT x FROM t", "geoip.country = 'EU'"),
+        ("SELECT x FROM t", "tenant = 1 AND geoip.country = 'EU'"),
+        # a deeper path
+        ("SELECT x FROM t", "a.b.country = 'EU'"),
+        ("SELECT x FROM t", "t.geoip.country = 'EU'"),
+        # the query's alias is not the table's name, even when it matches the
+        # field's prefix
+        ("SELECT x FROM t AS geoip", "geoip.country = 'EU'"),
+        ("SELECT o.x FROM t AS o", "o.tenant = 1"),
+        # a prefix with a schema can't be told apart from a nested path
+        ("SELECT x FROM public.t", "public.t.tenant = 1"),
+        # names are compared as written
+        ("SELECT x FROM t", "T.tenant = 1"),
+    ],
+)
+def test_rls_predicate_splice_prefix_not_table_name_uses_subquery(
+    sql: str,
+    predicate: str,
+) -> None:
+    """
+    A predicate column with a prefix other than the table's own name is kept as
+    written: the statement is filtered with the sub-query method.
+    """
+    table = Table("t", "public", "catalog1")
+    spliced = SQLStatement(sql, "postgresql")
+    assert spliced.apply_rls(
+        "catalog1", "public", {table: [predicate]}, RLSMethod.AS_PREDICATE_SPLICE
+    )
+    subquery = SQLStatement(sql, "postgresql")
+    assert subquery.apply_rls(
+        "catalog1", "public", {table: [predicate]}, RLSMethod.AS_SUBQUERY
+    )
+    assert spliced.format() == subquery.format()
+    assert "FROM (" in spliced.format()
+
+
+@pytest.mark.parametrize(
+    "sql, predicate, expected",
+    [
+        ("SELECT x FROM t", "tenant = 1", "SELECT x FROM t WHERE t.tenant = 1"),
+        ("SELECT x FROM t", "t.tenant = 1", "SELECT x FROM t WHERE t.tenant = 1"),
+        # the table's name becomes the query's alias
+        (
+            "SELECT x FROM t AS o",
+            "tenant = 1",
+            "SELECT x FROM t AS o WHERE o.tenant = 1",
+        ),
+        (
+            "SELECT x FROM t AS o",
+            "t.tenant = 1",
+            "SELECT x FROM t AS o WHERE o.tenant = 1",
+        ),
+        # quoting doesn't matter: the prefix is replaced with the read's own name
+        ("SELECT x FROM t", '"t".tenant = 1', "SELECT x FROM t WHERE t.tenant = 1"),
+        ('SELECT x FROM "t"', "t.tenant = 1", 'SELECT x FROM "t" WHERE "t".tenant = 1'),
+    ],
+)
+def test_rls_predicate_splice_table_name_prefix(
+    sql: str,
+    predicate: str,
+    expected: str,
+) -> None:
+    """
+    A predicate column with no prefix, or with the table's own name, is
+    qualified with the read's alias (or name) and spliced in.
+    """
+    statement = SQLStatement(sql, "postgresql")
+    assert statement.apply_rls(
+        "catalog1",
+        "public",
+        {Table("t", "public", "catalog1"): [predicate]},
         RLSMethod.AS_PREDICATE_SPLICE,
     )
     assert statement.format() == expected

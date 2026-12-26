@@ -42,8 +42,9 @@ After splicing, the result is parsed again and checked: every read that has
 predicates must have them ``AND``-ed into the condition that filters it (its
 ``SELECT``'s ``WHERE``, or its join's ``ON``). A statement whose reads can't be
 filtered that way (a parenthesised table read, ``FROM (t)``, a table alias
-that renames its columns, ``t AS x(a, b)``, or a predicate holding a
-sub-query, for example) raises ``RLSSpliceError``, and
+that renames its columns, ``t AS x(a, b)``, a predicate holding a
+sub-query, or a predicate column whose prefix isn't the table's name, such as
+the nested field ``geoip.country``, for example) raises ``RLSSpliceError``, and
 ``SQLStatement.apply_rls`` then filters it with the AST-based sub-query method
 instead.
 
@@ -358,7 +359,19 @@ def _qualify_predicate(
 ) -> exp.Expression:
     """
     ``AND`` the predicates together and qualify their columns with the table's
-    alias (or name), mirroring ``RLSAsPredicateTransformer``.
+    alias (or name).
+
+    A column written with no prefix, or with the table's own name, takes the
+    read's alias (or name). Any other prefix may be part of the column's own
+    path (a nested field such as ``geoip.country``), so it can't be replaced:
+    the predicate is left to the sub-query method, which keeps it as written.
+    That holds for a prefix with more than one part too (``public.t.tenant``,
+    ``a.b.country``), as a schema can't be told apart from a nested path, and
+    for the query's own alias, which a stored predicate can't know. Names are
+    compared as written, case included; quoting is ignored, as the prefix is
+    replaced with the read's own identifier.
+
+    :raises RLSSpliceError: When a column's prefix isn't the table's name.
     """
     predicate = sqlglot.and_(*predicates)
     if predicate.find(exp.Query):
@@ -370,6 +383,11 @@ def _qualify_predicate(
     table_alias = table_node.args.get("alias")
     qualifier = (table_alias and table_alias.this) or table_node.this
     for column in predicate.find_all(exp.Column):
+        if column.db or (column.table and column.table != table_node.name):
+            raise RLSSpliceError(
+                f"A predicate column for table {table_node.name} has a prefix "
+                "that isn't the table's name"
+            )
         column.set("table", qualifier.copy())
     return predicate
 
