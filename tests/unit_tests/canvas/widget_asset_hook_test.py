@@ -97,3 +97,24 @@ def test_a_widget_saved_with_a_canvas_fires_the_post_create_asset_hook(
     after_create.reset_mock()
     apply_ops(2, {"op": "set_props", "id": "sales", "props": {"metric": "avg"}})
     after_create.assert_not_called()
+
+
+def test_a_failing_hook_fails_the_write_instead_of_reading_as_a_conflict(
+    client: Any, full_api_access: None, canvas: Any, mocker: MockerFixture
+) -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    from superset.commands.canvas.exceptions import CanvasUpdateFailedError
+
+    def after_create(model: Any, asset_type: str) -> None:
+        # The deployment's own insert, such as a duplicate folder row.
+        raise IntegrityError("INSERT INTO folders", {}, Exception("UNIQUE"))
+
+    mocker.patch.dict(current_app.config, {"AFTER_ASSET_CREATE": after_create})
+
+    with pytest.raises(CanvasUpdateFailedError) as exc_info:
+        apply_ops(1, {"op": "add", "id": "sales", "widgetType": "chart"})
+
+    assert isinstance(exc_info.value.__cause__, IntegrityError)
+    assert canvas.revision == 1
+    assert "sales" not in json.loads(canvas.definition)["nodes"]

@@ -503,7 +503,15 @@ def save_widgets(
         ) from ex
     if after_create := current_app.config.get("AFTER_ASSET_CREATE"):
         for new_widget in created:
-            after_create(new_widget, "widget")
+            try:
+                after_create(new_widget, "widget")
+            except Exception as ex:  # pylint: disable=broad-except
+                # The deployment's hook failed, not this write: its own
+                # IntegrityError must not read as a stale revision.
+                logger.exception(
+                    "AFTER_ASSET_CREATE failed for widget %s", new_widget.uuid
+                )
+                raise CanvasUpdateFailedError() from ex
     return changes
 
 
