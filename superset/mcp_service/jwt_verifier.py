@@ -341,6 +341,55 @@ class BrowserHelloMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+class TrailingSlashMiddleware:
+    """Serve slash variants at the configured MCP endpoints without redirecting.
+
+    Starlette's router answers slash variants with a 307 whose ``Location``
+    is built from the request's ``Host`` header. Behind an ingress or gateway
+    that header names the upstream (in-cluster) service, so the redirect both
+    discloses the internal host and sends MCP clients configured with a
+    trailing slash to an address they cannot reach. Uvicorn's proxy-header
+    support rewrites only the scheme and client address, never the host, so
+    this cannot be fixed by server flags.
+
+    This middleware rewrites either slash variant of each transport endpoint
+    to its canonical path before routing, so both forms are served
+    directly, and turns off the router's slash redirects so other routes
+    (``/health/`` and the like) return 404 instead of a redirect.
+    """
+
+    def __init__(
+        self, app: Any, mcp_path: str | None = None, *, sse: bool = False
+    ) -> None:
+        self.app = app
+        settings = fastmcp.settings
+        paths: tuple[str, ...]
+        if sse:
+            # Starlette Mount requires a slash at the message root even when
+            # the configured mount path omits it. The SSE Route is exact.
+            paths = (settings.sse_path, settings.message_path.rstrip("/") + "/")
+        else:
+            paths = (mcp_path or settings.streamable_http_path,)
+        self._paths = {_normalize_path(path): path for path in paths}
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "http":
+            router = getattr(scope.get("app"), "router", None)
+            if router is not None and getattr(router, "redirect_slashes", False):
+                router.redirect_slashes = False
+
+            route_path = get_route_path(scope)
+            canonical = self._paths.get(_normalize_path(route_path))
+            if canonical is not None and route_path != canonical:
+                suffix = canonical.removeprefix(canonical.rstrip("/"))
+                scope = dict(scope)
+                scope["path"] = scope["path"].rstrip("/") + suffix
+                raw_path = scope.get("raw_path")
+                if isinstance(raw_path, bytes):
+                    scope["raw_path"] = raw_path.rstrip(b"/") + suffix.encode()
+        await self.app(scope, receive, send)
+
+
 def _normalize_path(path: str) -> str:
     """Compare paths regardless of a trailing slash (``/mcp`` == ``/mcp/``)."""
     return path.rstrip("/") or "/"

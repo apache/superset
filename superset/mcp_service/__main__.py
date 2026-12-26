@@ -179,7 +179,10 @@ def main() -> None:
         # auth is configured but a verifier could not be built, so letting
         # that propagate here refuses to start rather than silently running
         # this transport unauthenticated.
+        from starlette.middleware import Middleware as StarletteMiddleware
+
         from superset.mcp_service.flask_singleton import get_flask_app
+        from superset.mcp_service.jwt_verifier import TrailingSlashMiddleware
         from superset.mcp_service.server import _create_auth_provider
 
         flask_app = get_flask_app()
@@ -191,7 +194,9 @@ def main() -> None:
             )
         )
 
-        # Run with specified transport
+        middleware = [
+            StarletteMiddleware(TrailingSlashMiddleware, sse=transport == "sse")
+        ]
         if transport == "streamable-http":
             host = os.environ.get("FASTMCP_HOST", "127.0.0.1")
             port = int(os.environ.get("FASTMCP_PORT", "5008"))
@@ -210,9 +215,10 @@ def main() -> None:
                 host=host,
                 port=port,
                 stateless_http=stateless_http,
+                middleware=middleware,
             )
         else:
-            mcp.run(transport=transport)
+            mcp.run(transport=transport, middleware=middleware)
 
 
 if __name__ == "__main__":

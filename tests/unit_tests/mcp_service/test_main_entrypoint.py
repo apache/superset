@@ -23,15 +23,20 @@ provider as the supported CLI path (``superset mcp run`` -> server.run_server()
 
 from unittest.mock import MagicMock, patch
 
+import fastmcp
 import pytest
+from fastmcp import FastMCP
+from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
+from starlette.middleware import Middleware
+from starlette.testclient import TestClient
 
 
-def test_main_installs_auth_provider_for_network_transport(
+def _network_middleware(
+    transport: str,
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The non-stdio branch must call _create_auth_provider and pass its
-    result into init_fastmcp_server, mirroring run_server()."""
-    monkeypatch.setenv("FASTMCP_TRANSPORT", "sse")
+) -> list[Middleware]:
+    """Capture the middleware passed to FastMCP without starting a listener."""
+    monkeypatch.setenv("FASTMCP_TRANSPORT", transport)
 
     from superset.mcp_service import __main__ as main_module
 
@@ -58,7 +63,41 @@ def test_main_installs_auth_provider_for_network_transport(
 
     mock_create_auth_provider.assert_called_once_with(flask_app)
     mock_init.assert_called_once_with(auth=auth_provider)
-    mock_run.assert_called_once_with(transport="sse")
+    mock_run.assert_called_once()
+    kwargs = mock_run.call_args.kwargs
+    assert kwargs["transport"] == transport
+    return kwargs["middleware"]
+
+
+@pytest.mark.parametrize("transport", ["streamable-http", "http", "sse"])
+def test_main_installs_auth_and_trailing_slash_middleware(
+    transport: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every network transport must install auth and normalize paths before routing."""
+    from superset.mcp_service.jwt_verifier import TrailingSlashMiddleware
+
+    assert _network_middleware(transport, monkeypatch)[0].cls is TrailingSlashMiddleware
+
+
+@pytest.mark.parametrize(
+    ("sse_path", "message_path"), [("/sse", "/messages/"), ("/api/sse/", "/api/post")]
+)
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_sse_slash_variants_reach_auth(
+    monkeypatch: pytest.MonkeyPatch, sse_path: str, message_path: str, method: str
+) -> None:
+    """Both forms must reach the protected route without opening a long-lived stream."""
+    monkeypatch.setattr(fastmcp.settings, "sse_path", sse_path)
+    monkeypatch.setattr(fastmcp.settings, "message_path", message_path)
+    middleware = _network_middleware("sse", monkeypatch)
+    server = FastMCP("test", auth=StaticTokenVerifier(tokens={}))
+    app = server.http_app(transport="sse", middleware=middleware)
+    path = (sse_path if method == "GET" else message_path).rstrip("/")
+    with TestClient(app) as client:
+        for variant in (path, path + "/"):
+            response = client.request(method, variant, follow_redirects=False)
+            assert response.status_code == 401
+            assert "location" not in response.headers
 
 
 def test_main_propagates_auth_config_error_for_network_transport(
