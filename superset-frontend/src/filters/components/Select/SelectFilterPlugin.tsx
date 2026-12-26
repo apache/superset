@@ -1149,8 +1149,27 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     </StyledSpace>
   );
 
+  // Lets dashboard CSS hide a filter that has nothing to pick, e.g. a column
+  // this viewer's rows never fill:
+  // form:has([data-filter-empty='true']) { display: none !important; }
+  const isEmptyFilter =
+    appSection !== AppSection.FilterConfigModal &&
+    !isRefreshing &&
+    !enableEmptyFilter &&
+    !isLikeOperator &&
+    !(
+      searchAllOptions &&
+      (hasSearchedRef.current || appliedOwnState?.search)
+    ) &&
+    !ensureIsArray(filterState.value).length &&
+    data.every(row => !String(row[col] ?? '').trim());
+
   return (
-    <FilterPluginStyle height={height} width={width}>
+    <FilterPluginStyle
+      height={height}
+      width={width}
+      data-filter-empty={isEmptyFilter || undefined}
+    >
       <FormItem
         validateStatus={filterState.validateStatus}
         extra={horizontalAutoHint ? undefined : formItemExtra}
