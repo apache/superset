@@ -288,7 +288,7 @@
     "jest-environment-jsdom": "^30.5.2",
     "jest-html-reporter": "^4.4.2",
     "js-yaml-loader": "^1.2.2",
-    "jsdom": "^31.0.1",
+    "jsdom": "^31.3.0",
     "lerna": "^10.1.3",
     "lightningcss": "^1.33.0",
     "mini-css-extract-plugin": "^2.10.2",
