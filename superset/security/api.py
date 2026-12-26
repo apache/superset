@@ -16,7 +16,8 @@
 # under the License.
 import logging
 import threading
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from flask import after_this_request, current_app, request, Response
 from flask_appbuilder import expose

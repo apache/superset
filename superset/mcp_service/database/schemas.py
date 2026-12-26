@@ -22,7 +22,7 @@ Pydantic schemas for database-related responses
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any, Dict, List, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -68,7 +68,7 @@ class DatabaseFilter(ColumnOperator):
         description="Operator to use. Use get_schema(model_type='database') for "
         "available operators.",
     )
-    value: str | int | float | bool | List[str | int | float | bool] = Field(
+    value: str | int | float | bool | list[str | int | float | bool] = Field(
         ..., description="Value to filter by (type depends on col and opr)"
     )
 
@@ -114,7 +114,7 @@ class DatabaseInfo(BaseModel):
     external_url: str | None = Field(
         None, description="URL of the external management system"
     )
-    extra: Dict[str, Any | None] | None = Field(None, description="Extra configuration")
+    extra: dict[str, Any | None] | None = Field(None, description="Extra configuration")
     changed_on: str | datetime | None = Field(
         None, description="Last modification timestamp"
     )
@@ -132,7 +132,7 @@ class DatabaseInfo(BaseModel):
     )
 
     @model_serializer(mode="wrap")
-    def _filter_fields_by_context(self, serializer: Any, info: Any) -> Dict[str, Any]:
+    def _filter_fields_by_context(self, serializer: Any, info: Any) -> dict[str, Any]:
         """Filter fields based on serialization context.
 
         If context contains 'select_columns', only include those fields.
@@ -150,7 +150,7 @@ class DatabaseInfo(BaseModel):
 
 
 class DatabaseList(PaginatedResponse[DatabaseFilter]):
-    databases: List[DatabaseInfo]
+    databases: list[DatabaseInfo]
 
 
 class ListDatabasesRequest(
@@ -189,7 +189,7 @@ class GetDatabaseInfoRequest(MetadataCacheControl):
     ]
 
 
-def _parse_json_field(obj: Any, field_name: str) -> Dict[str, Any] | None:
+def _parse_json_field(obj: Any, field_name: str) -> dict[str, Any] | None:
     """Parse a field that may be stored as a JSON string into a dict."""
     value = getattr(obj, field_name, None)
     if isinstance(value, str):

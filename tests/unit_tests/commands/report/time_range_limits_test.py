@@ -33,6 +33,7 @@ from freezegun import freeze_time
 from pytest_mock import MockerFixture
 
 from superset.extensions import feature_flag_manager
+from superset.tasks.utils import naive_utcnow
 from superset.time_range_limits.policy import FEATURE_FLAG
 from superset.utils import json
 from tests.fixtures.time_range_policy import days_policy as policy
@@ -280,7 +281,7 @@ def run(
         else execute.ReportNotTriggeredErrorState
     )
     try:
-        state_class(schedule, datetime.utcnow(), uuid4()).next()
+        state_class(schedule, naive_utcnow(), uuid4()).next()
     except Exception as ex:  # pylint: disable=broad-except
         result.error = ex
     return result
@@ -2083,7 +2084,7 @@ def test_error_grace_holds_back_second_email(
         result = run(
             mocker,
             report(chart(11), last_state=ReportState.ERROR),
-            error_notice_at=datetime.utcnow() - timedelta(hours=1),
+            error_notice_at=naive_utcnow() - timedelta(hours=1),
         )
 
     assert result.logs == [("Working", None), ("Error", GUARD)]

@@ -21,7 +21,7 @@ Pydantic schemas for saved widget MCP tools
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any, Dict, List, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
@@ -51,7 +51,7 @@ class WidgetListFilter(ColumnOperator):
         description="Operator to use. Common operators: 'eq' (equals), "
         "'ct' (contains), 'sw' (starts with), 'ew' (ends with).",
     )
-    value: str | int | float | bool | List[str | int | float | bool] = Field(
+    value: str | int | float | bool | list[str | int | float | bool] = Field(
         ..., description="Value to filter by (type depends on col and opr)"
     )
 
@@ -72,7 +72,7 @@ class WidgetInfo(BaseModel):
         None,
         description="What the widget shows, its business meaning and any caveats",
     )
-    props: Dict[str, Any] | None = Field(
+    props: dict[str, Any] | None = Field(
         None, description="The widget's type-specific values"
     )
     revision: int | None = Field(
@@ -95,9 +95,9 @@ class WidgetInfo(BaseModel):
     )
 
     @model_serializer(mode="wrap")
-    def _filter_fields_by_context(self, serializer: Any, info: Any) -> Dict[str, Any]:
+    def _filter_fields_by_context(self, serializer: Any, info: Any) -> dict[str, Any]:
         """Filter serialized fields to those requested via select_columns context."""
-        data: Dict[str, Any] = serializer(self)
+        data: dict[str, Any] = serializer(self)
         if info.context and isinstance(info.context, dict):
             select_columns = info.context.get("select_columns")
             if select_columns:
@@ -107,7 +107,7 @@ class WidgetInfo(BaseModel):
 
 
 class WidgetList(PaginatedResponse[WidgetListFilter]):
-    widgets: List[WidgetInfo]
+    widgets: list[WidgetInfo]
 
 
 class ListWidgetsRequest(PaginatedListRequest[WidgetListFilter]):

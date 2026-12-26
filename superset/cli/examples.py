@@ -16,7 +16,8 @@
 # under the License.
 import logging
 import time
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 import click
 from flask.cli import with_appcontext

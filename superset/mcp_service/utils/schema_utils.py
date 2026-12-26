@@ -25,9 +25,9 @@ for input parameters, making MCP tools more flexible for different clients.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from typing import Any, Callable, List, Type, TypeVar
+from typing import Any, TypeVar
 
 from pydantic import BaseModel, GetJsonSchemaHandler, ValidationError
 from pydantic_core import PydanticCustomError
@@ -165,7 +165,7 @@ def parse_json_or_passthrough(
 
 def parse_json_or_list(
     value: Any, param_name: str = "parameter", item_separator: str = ","
-) -> List[Any]:
+) -> list[Any]:
     """
     Parse a value into a list, accepting JSON string, list, or comma-separated string.
 
@@ -236,7 +236,7 @@ def parse_json_or_list(
 
 
 def parse_json_or_model(
-    value: Any, model_class: Type[BaseModel], param_name: str = "parameter"
+    value: Any, model_class: type[BaseModel], param_name: str = "parameter"
 ) -> BaseModel:
     """
     Parse a value into a Pydantic model, accepting JSON string or dict.
@@ -279,9 +279,9 @@ def parse_json_or_model(
 
 def parse_json_or_model_list(
     value: Any,
-    model_class: Type[BaseModel],
+    model_class: type[BaseModel],
     param_name: str = "parameter",
-) -> List[BaseModel]:
+) -> list[BaseModel]:
     """
     Parse a value into a list of Pydantic models, accepting JSON string or list.
 
@@ -337,7 +337,7 @@ def parse_json_or_model_list(
 # Pydantic validator decorators for common use cases
 def json_or_passthrough_validator(
     param_name: str | None = None, strict: bool = False
-) -> Callable[[Type[BaseModel], Any, Any], Any]:
+) -> Callable[[type[BaseModel], Any, Any], Any]:
     """
     Decorator factory for Pydantic field validators that accept JSON or objects.
 
@@ -361,7 +361,7 @@ def json_or_passthrough_validator(
         ...         return parse_json_or_passthrough(v, 'config')
     """
 
-    def validator(cls: Type[BaseModel], v: Any, info: Any = None) -> Any:
+    def validator(cls: type[BaseModel], v: Any, info: Any = None) -> Any:
         # Use field name from validation info if param_name not provided
         field_name = param_name or (info.field_name if info else "field")
         return parse_json_or_passthrough(v, field_name, strict)
@@ -371,7 +371,7 @@ def json_or_passthrough_validator(
 
 def json_or_list_validator(
     param_name: str | None = None, item_separator: str = ","
-) -> Callable[[Type[BaseModel], Any, Any], List[Any]]:
+) -> Callable[[type[BaseModel], Any, Any], list[Any]]:
     """
     Decorator factory for Pydantic validators that parse values into lists.
 
@@ -392,7 +392,7 @@ def json_or_list_validator(
         ...         return parse_json_or_list(v, 'items')
     """
 
-    def validator(cls: Type[BaseModel], v: Any, info: Any = None) -> List[Any]:
+    def validator(cls: type[BaseModel], v: Any, info: Any = None) -> list[Any]:
         field_name = param_name or (info.field_name if info else "field")
         return parse_json_or_list(v, field_name, item_separator)
 
@@ -400,8 +400,8 @@ def json_or_list_validator(
 
 
 def json_or_model_list_validator(
-    model_class: Type[BaseModel], param_name: str | None = None
-) -> Callable[[Type[BaseModel], Any, Any], List[BaseModel]]:
+    model_class: type[BaseModel], param_name: str | None = None
+) -> Callable[[type[BaseModel], Any, Any], list[BaseModel]]:
     """
     Decorator factory for Pydantic validators that parse lists of models.
 
@@ -426,7 +426,7 @@ def json_or_model_list_validator(
         ...         return parse_json_or_model_list(v, FilterModel, 'filters')
     """
 
-    def validator(cls: Type[BaseModel], v: Any, info: Any = None) -> List[BaseModel]:
+    def validator(cls: type[BaseModel], v: Any, info: Any = None) -> list[BaseModel]:
         field_name = param_name or (info.field_name if info else "field")
         return parse_json_or_model_list(v, model_class, field_name)
 
