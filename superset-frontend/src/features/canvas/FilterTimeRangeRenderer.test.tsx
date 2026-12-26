@@ -28,15 +28,25 @@ jest.mock(
     ({
       value,
       onChange,
+      customTimePresets,
+      plainRange,
     }: {
       value: string;
       onChange: (value: string) => void;
+      customTimePresets?: string[];
+      plainRange?: boolean;
     }) => (
-      <input
-        aria-label="time range"
-        value={value}
-        onChange={event => onChange(event.target.value)}
-      />
+      <>
+        <input
+          aria-label="time range"
+          value={value}
+          onChange={event => onChange(event.target.value)}
+        />
+        <output aria-label="presets">
+          {(customTimePresets ?? []).join('|')}
+        </output>
+        {plainRange && <output aria-label="plain range" />}
+      </>
     ),
 );
 
@@ -149,4 +159,26 @@ test('publishes a global range without a dataset and column', () => {
   expect(widget.setFilterValue).toHaveBeenLastCalledWith({
     timeRange: 'Last year',
   });
+});
+
+test('offers Last 7/30/90 days and 12 months, reads ranges in plain dates', () => {
+  render(<FilterTimeRangeRenderer {...widget} />);
+
+  expect(screen.getByLabelText('presets')).toHaveTextContent(
+    'Last 7 days|Last 30 days|Last 90 days|Last 12 months',
+  );
+  expect(screen.getByLabelText('plain range')).toBeInTheDocument();
+});
+
+test('a named range outside the quick ranges is shown by its name', () => {
+  render(
+    <FilterTimeRangeRenderer
+      {...widget}
+      props={{ ...widget.props, defaultTimeRange: 'Last 6 months' }}
+    />,
+  );
+
+  expect(screen.getByLabelText('presets')).toHaveTextContent(
+    'Last 12 months|Last 6 months',
+  );
 });

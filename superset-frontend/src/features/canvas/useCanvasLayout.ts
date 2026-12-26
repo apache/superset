@@ -48,6 +48,19 @@ export type LayoutGesture = 'drag' | 'resize' | 'keyboard' | 'menu';
 const UNDONE = () =>
   t('This canvas changed while you were editing, so your change was undone.');
 
+/** The same widget was changed elsewhere, such as in another tab, meanwhile. */
+const REPLACED = (names: string) =>
+  t(
+    '%s also changed elsewhere while you were editing; your change replaced it.',
+    names,
+  );
+
+const samePlacement = (a: GridPlacement, b: GridPlacement) =>
+  a.col === b.col &&
+  a.row === b.row &&
+  a.colSpan === b.colSpan &&
+  a.rowSpan === b.rowSpan;
+
 /** The root grid's key in `childOrder`; see `CanvasGrid`. */
 const ROOT_NODE_ID = 'root';
 
@@ -410,6 +423,9 @@ export interface CanvasLayout {
   /** The placement the last write's error points at, when it names one. */
   errorAt?: string;
   dismissError: () => void;
+  /** A change that went through but overrode one made elsewhere. */
+  notice?: string;
+  dismissNotice: () => void;
   /**
    * Take `revision` as acknowledged, for a change made outside the layout
    * writes (an undo or redo step), so the next write is based on it.
@@ -444,6 +460,7 @@ export function useCanvasLayout(
   const log = useCanvasLogger(canvasId, { isDraft: Boolean(draftToken) });
   const [applied, setApplied] = useState<AppliedLayout>();
   const [error, setError] = useState<string>();
+  const [notice, setNotice] = useState<string>();
   const [errorAt, setErrorAt] = useState<string>();
   // Mirrors `writing`/`queued` as state, since callers render against it.
   const [saving, setSaving] = useState(false);
@@ -494,6 +511,8 @@ export function useCanvasLayout(
     entries: [string, LayoutWrite][];
     after: number;
     settled: boolean;
+    /** Where this client last knew each retried node to be. */
+    before: Record<string, GridPlacement>;
   }>();
   const retrying = useRef(false);
   // Bumped when a refetch ends, for the retry below to run again.
@@ -714,10 +733,17 @@ export function useCanvasLayout(
             if (isRetry) {
               setError(UNDONE());
             } else {
+              const known =
+                acknowledged.current?.placements ?? fetchedPlacements.current;
               retry.current = {
                 entries: reverted,
                 after: base,
                 settled: false,
+                before: Object.fromEntries(
+                  reverted
+                    .filter(([id]) => known[id])
+                    .map(([id]) => [id, known[id]]),
+                ),
               };
             }
             const refetch = reload();
@@ -973,6 +999,7 @@ export function useCanvasLayout(
     setError(undefined);
     setErrorAt(undefined);
   }, []);
+  const dismissNotice = useCallback(() => setNotice(undefined), []);
 
   const adopt = useCallback((stepped: number) => {
     adopted.current = Math.max(adopted.current ?? 0, stepped);
@@ -994,6 +1021,19 @@ export function useCanvasLayout(
           present(entry.parent)),
     );
     if (!fits) setError(UNDONE());
+    else {
+      // The same widget moved elsewhere meanwhile: the retry wins, but not
+      // silently.
+      const replaced = pending.entries
+        .filter(([id, entry]) => {
+          if (entry.kind === 'remove' || entry.kind === 'tidy') return false;
+          const was = pending.before[id];
+          const now = result.placements[id];
+          return Boolean(was && now && !samePlacement(was, now));
+        })
+        .map(([id]) => result.titles?.[id] || t('A widget'));
+      if (replaced.length > 0) setNotice(REPLACED(replaced.join(', ')));
+    }
     // Gestures made while the refetch was in flight go after the retry, so
     // each node ends up where it was dropped last.
     const entries = new Map(
@@ -1015,7 +1055,7 @@ export function useCanvasLayout(
     }
     retrying.current = fits;
     write([...entries], undefined, true);
-  }, [revision, result.placements, write, refetched]);
+  }, [revision, result.placements, result.titles, write, refetched]);
 
   // The definition wins once a fetch catches up to what was applied locally.
   const newer = applied && applied.revision > revision ? applied : undefined;
@@ -1045,6 +1085,8 @@ export function useCanvasLayout(
     error,
     errorAt,
     dismissError,
+    notice,
+    dismissNotice,
     adopt,
   };
 }

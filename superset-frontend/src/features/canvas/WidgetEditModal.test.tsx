@@ -1,0 +1,87 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import { render, screen, userEvent } from 'spec/helpers/testing-library';
+import WidgetEditModal from './WidgetEditModal';
+
+const renderModal = (
+  props: Partial<Parameters<typeof WidgetEditModal>[0]> = {},
+) => {
+  const onSave = jest.fn();
+  render(
+    <WidgetEditModal
+      title="Revenue"
+      widgetType="metric-tile"
+      props={{ dataBinding: { datasetId: 1 }, numberFormat: '.2s' }}
+      saving={false}
+      onHide={jest.fn()}
+      onSave={onSave}
+      {...props}
+    />,
+  );
+  return onSave;
+};
+
+test('a renamed widget saves only its new name', async () => {
+  const onSave = renderModal();
+
+  const title = screen.getByRole('textbox', { name: 'Title' });
+  await userEvent.clear(title);
+  await userEvent.type(title, 'Net revenue');
+  await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+
+  expect(onSave).toHaveBeenCalledWith({ name: 'Net revenue' });
+});
+
+test('a cleared number format is dropped from the props, which keep the rest', async () => {
+  const onSave = renderModal();
+
+  await userEvent.click(
+    screen
+      .getByTestId('canvas-widget-edit-number-format')
+      .querySelector('.ant-select-clear') as Element,
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+
+  expect(onSave).toHaveBeenCalledWith({
+    props: { dataBinding: { datasetId: 1 } },
+  });
+});
+
+test('nothing changed saves nothing', async () => {
+  const onSave = renderModal();
+
+  await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+
+  expect(onSave).toHaveBeenCalledWith({});
+});
+
+test('a widget type without number formats offers only its title', () => {
+  renderModal({ widgetType: 'echarts', props: {} });
+
+  expect(screen.getByRole('textbox', { name: 'Title' })).toBeInTheDocument();
+  expect(screen.queryByTestId('canvas-widget-edit-number-format')).toBeNull();
+});
+
+test('an empty title cannot be applied', async () => {
+  renderModal();
+
+  await userEvent.clear(screen.getByRole('textbox', { name: 'Title' }));
+
+  expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+});

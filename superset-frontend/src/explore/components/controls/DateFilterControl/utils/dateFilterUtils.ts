@@ -26,6 +26,8 @@ import {
   getDatasetDefaultTimeFilter,
 } from '@superset-ui/chart-controls';
 import { useSelector } from 'react-redux';
+import { t } from '@apache-superset/core/translation';
+import { extendedDayjs } from '@superset-ui/core/utils/dates';
 import {
   COMMON_RANGE_VALUES_SET,
   CALENDAR_RANGE_VALUES_SET,
@@ -66,3 +68,28 @@ export function useDefaultTimeFilter(dataset?: Pick<Dataset, 'extra'>) {
     getDatasetDefaultTimeFilter(dataset) || instanceDefault || NO_TIME_RANGE
   );
 }
+
+const plainEndpoint = (endpoint: string): string | null => {
+  if (endpoint === '-∞' || endpoint === '∞') return null;
+  const parsed = extendedDayjs.utc(endpoint);
+  if (!parsed.isValid()) return endpoint;
+  const midnight =
+    parsed.hour() === 0 && parsed.minute() === 0 && parsed.second() === 0;
+  return parsed.format(midnight ? 'MMM D, YYYY' : 'MMM D, YYYY HH:mm');
+};
+
+/**
+ * An evaluated range (`2005-01-01 ≤ col < 2005-03-31`) in plain words:
+ * `Jan 1, 2005 – Mar 31, 2005`, or `From …` / `Before …` when one end is open.
+ * Anything else, such as a range formatted with a display format, is returned
+ * unchanged.
+ */
+export const plainTimeRange = (range: string): string => {
+  const parts = range.split(' ≤ col < ');
+  if (parts.length !== 2) return range;
+  const [since, until] = parts.map(plainEndpoint);
+  if (since && until) return `${since} – ${until}`;
+  if (since) return t('From %s', since);
+  if (until) return t('Before %s', until);
+  return t('No filter');
+};

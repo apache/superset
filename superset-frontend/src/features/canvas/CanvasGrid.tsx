@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ReactNode, useContext, useEffect, useMemo } from 'react';
+import { ReactNode, useContext, useEffect, useMemo, useState } from 'react';
 import type { canvas as canvasApi } from '@apache-superset/core';
 import type {
   CanvasChild,
@@ -46,6 +46,8 @@ import {
 } from './WidgetMenu';
 import { CanvasBareCardsContext, CARD_PADDING_UNITS } from './widgetChrome';
 import WidgetTitleRow from './WidgetTitleRow';
+import WidgetEditModal, { NUMBER_FORMAT_TYPES } from './WidgetEditModal';
+import { useWidgetEdit } from './useWidgetEdit';
 
 /** Current values set by nodes, per scope kind, by node id. */
 export type ScopeValues = Record<ScopeKind, Record<string, unknown>>;
@@ -256,6 +258,8 @@ export interface CanvasGridProps {
   draftToken?: string;
   /** The version being previewed; widgets read their data from it. */
   versionUuid?: string;
+  /** Refetches the definition, after a widget is edited by hand. */
+  reload?: () => void;
 }
 
 /**
@@ -275,6 +279,7 @@ export default function CanvasGrid({
   editable,
   draftToken,
   versionUuid,
+  reload,
 }: CanvasGridProps) {
   const getRenderer = useWidgetRenderers();
   const log = useCanvasLogger(canvasId, {
@@ -378,6 +383,19 @@ export default function CanvasGrid({
     const node = definition.nodes[nodeId];
     return node.widgetId ? widgets[node.widgetId] : node;
   };
+  const [editing, setEditing] = useState<string>();
+  const widgetEdit = useWidgetEdit(
+    draftToken,
+    layout.revision,
+    layout.adopt,
+    reload,
+  );
+  /** Whether a widget offers its title or number format for editing. */
+  const editableByHand = (nodeId: string) =>
+    editable &&
+    draftToken !== undefined &&
+    (titles[nodeId] !== undefined ||
+      NUMBER_FORMAT_TYPES.has(widgetTypes[nodeId] ?? ''));
   const { gap, rowUnit, columns } = definition.root.layout;
   const { colors, display, crossFilters } = definition.settings;
   const sharedColors = useMemo<CanvasColors>(
@@ -599,6 +617,7 @@ export default function CanvasGrid({
           widgetType={widgetType}
           container={Array.isArray(node.children)}
           contextKeys={menuContexts.keysOf(nodeId, widgetType)}
+          onEdit={editableByHand(nodeId) ? () => setEditing(nodeId) : undefined}
         >
           <MenuContextScope
             setMenuContext={menuContexts.setterOf(nodeId, widgetType)}
@@ -694,6 +713,20 @@ export default function CanvasGrid({
           <GridRoot data-test="canvas-grid">
             {renderGrid(ROOT_NODE_ID, rootChildren, columns, renderNode, 0)}
           </GridRoot>
+          {editing !== undefined && definition.nodes[editing] && (
+            <WidgetEditModal
+              title={titles[editing]}
+              widgetType={widgetTypes[editing] ?? ''}
+              props={contentOf(editing)?.props ?? {}}
+              saving={widgetEdit.saving}
+              onHide={() => setEditing(undefined)}
+              onSave={async edit => {
+                if (await widgetEdit.apply(editing, edit)) {
+                  setEditing(undefined);
+                }
+              }}
+            />
+          )}
         </CanvasVersionContext.Provider>
       </CanvasDragProvider>
     </CanvasDraftContext.Provider>

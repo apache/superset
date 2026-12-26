@@ -280,3 +280,19 @@ test('clearing a placement keeps the keys of the type that took it over', () => 
     'acme.chart.hasValue',
   ]);
 });
+
+test('a draft offers editing the title and format, which opens the editor', async () => {
+  const onEdit = jest.fn();
+  renderMenu({ onEdit });
+
+  openMenu();
+  await userEvent.click(await screen.findByText('Edit title and format'));
+
+  expect(onEdit).toHaveBeenCalledTimes(1);
+});
+
+test('outside a draft there is nothing to edit', () => {
+  renderMenu();
+
+  expect(screen.queryByRole('button', { name: 'More Options' })).toBeNull();
+});

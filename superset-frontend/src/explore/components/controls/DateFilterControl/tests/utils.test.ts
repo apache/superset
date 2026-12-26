@@ -20,6 +20,7 @@
 import {
   customTimeRangeEncode,
   guessFrame,
+  plainTimeRange,
 } from 'src/explore/components/controls/DateFilterControl/utils';
 
 test('1) specific : specific', () => {
@@ -200,3 +201,16 @@ test.each(['week to date', 'month to date', 'quarter to date', 'year to date'])(
     expect(guessFrame(timeRange)).toEqual('Current');
   },
 );
+
+test('plainTimeRange reads an evaluated range as plain dates', () => {
+  expect(plainTimeRange('2005-01-01 ≤ col < 2005-03-31')).toBe(
+    'Jan 1, 2005 – Mar 31, 2005',
+  );
+  expect(plainTimeRange('2005-01-01T09:30:00 ≤ col < 2005-01-02')).toBe(
+    'Jan 1, 2005 09:30 – Jan 2, 2005',
+  );
+  expect(plainTimeRange('2005-01-01 ≤ col < ∞')).toBe('From Jan 1, 2005');
+  expect(plainTimeRange('-∞ ≤ col < 2005-03-31')).toBe('Before Mar 31, 2005');
+  expect(plainTimeRange('-∞ ≤ col < ∞')).toBe('No filter');
+  expect(plainTimeRange('Last week')).toBe('Last week');
+});

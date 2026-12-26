@@ -68,6 +68,7 @@ export const WidgetQueryContext = createContext<
 
 const LANGUAGES: SupportedLanguage[] = ['sql', 'htmlbars', 'markdown', 'json'];
 const VIEW_QUERY = 'view_query';
+const EDIT_WIDGET = 'edit_widget';
 const GROUPS = ['primary', 'secondary', 'context'] as const;
 const NO_KEYS: readonly string[] = Object.freeze([]);
 
@@ -210,6 +211,8 @@ export interface WidgetMenuProps {
   groups?: ExtensionItem[][];
   /** Runs an extension item's command. */
   onCommand?: (command: string) => void;
+  /** Opens the widget's title and format editor; absent outside a draft. */
+  onEdit?: () => void;
 }
 
 /**
@@ -218,13 +221,28 @@ export interface WidgetMenuProps {
  * where there is one, so it sits beside the content rather than inside it --
  * out of its scrolling, clipping and stacking -- and in place otherwise.
  */
-export function WidgetMenu({ query, groups = [], onCommand }: WidgetMenuProps) {
+export function WidgetMenu({
+  query,
+  groups = [],
+  onCommand,
+  onEdit,
+}: WidgetMenuProps) {
   const theme = useTheme();
   const chrome = useContext(CanvasWidgetChromeContext);
   const [open, setOpen] = useState(false);
   const queryModal = useRef<ModalTriggerRef['current']>(null);
 
   const items: MenuItem[] = [];
+  if (onEdit) {
+    items.push({
+      key: EDIT_WIDGET,
+      label: (
+        <span data-test="edit-widget-menu-item">
+          {t('Edit title and format')}
+        </span>
+      ),
+    });
+  }
   if (query) {
     items.push({
       key: VIEW_QUERY,
@@ -281,6 +299,7 @@ export function WidgetMenu({ query, groups = [], onCommand }: WidgetMenuProps) {
           selectable={false}
           items={items}
           onClick={({ key, domEvent }) => {
+            if (key === EDIT_WIDGET) onEdit?.();
             if (key === VIEW_QUERY && !queryModal.current?.showModal) {
               queryModal.current?.open(domEvent);
             }
@@ -326,6 +345,8 @@ export interface HostedWidgetMenuProps {
   container: boolean;
   /** The context keys the widget's renderer set, which items' `when` name. */
   contextKeys?: readonly string[];
+  /** Opens the widget's title and format editor; absent outside a draft. */
+  onEdit?: () => void;
   children: ReactNode;
 }
 
@@ -340,6 +361,7 @@ export function HostedWidgetMenu({
   widgetType,
   container,
   contextKeys,
+  onEdit,
   children,
 }: HostedWidgetMenuProps) {
   const [query, setQuery] = useState<WidgetQuery>();
@@ -355,7 +377,12 @@ export function HostedWidgetMenu({
   return (
     <WidgetQueryContext.Provider value={setQuery}>
       {children}
-      <WidgetMenu query={query} groups={groups} onCommand={run} />
+      <WidgetMenu
+        query={query}
+        groups={groups}
+        onCommand={run}
+        onEdit={onEdit}
+      />
     </WidgetQueryContext.Provider>
   );
 }

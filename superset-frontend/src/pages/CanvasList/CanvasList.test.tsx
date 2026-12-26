@@ -83,6 +83,23 @@ test('lists canvases linking to their pages', async () => {
   expect(screen.getByText('canvas 0')).toBeInTheDocument();
 });
 
+test('marks a canvas with unsaved changes', async () => {
+  fetchMock.removeRoutes();
+  fetchMock.get('glob:*/api/v1/canvas/_info*', {
+    permissions: ['can_write'],
+  });
+  fetchMock.get('glob:*/api/v1/canvas/related/*', { count: 0, result: [] });
+  fetchMock.get('glob:*/api/v1/canvas/?*', {
+    result: [{ ...canvases[0], openDraft: true }, canvases[1]],
+    count: 2,
+  });
+  renderList();
+
+  await screen.findByRole('link', { name: 'canvas 1' });
+  expect(screen.getAllByTestId('canvas-list-unsaved')).toHaveLength(1);
+  expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+});
+
 test('names a new canvas, then opens it', async () => {
   fetchMock.post('glob:*/api/v1/canvas/', { id: 42, result: {} });
   renderList();

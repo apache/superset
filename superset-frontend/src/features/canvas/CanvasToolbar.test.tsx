@@ -125,6 +125,22 @@ test('someone who may not edit is not offered the way in', () => {
   expect(editButton()).not.toBeInTheDocument();
 });
 
+test('someone who may not edit is told why nothing moves', async () => {
+  renderToolbar({ canEdit: false, draftToken: undefined });
+
+  fireEvent.mouseEnter(screen.getByText('View only'));
+
+  expect(
+    await screen.findByText('You can view this canvas but not edit it.'),
+  ).toBeInTheDocument();
+});
+
+test('an editor sees no view-only mark', () => {
+  renderToolbar({ draftToken: undefined });
+
+  expect(screen.queryByText('View only')).not.toBeInTheDocument();
+});
+
 test('the assistant is there for someone who may not edit', () => {
   // A canvas is read through the assistant as much as it is built with it.
   chat.registerChat(

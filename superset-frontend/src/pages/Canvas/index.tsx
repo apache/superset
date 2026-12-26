@@ -18,6 +18,7 @@
  */
 import {
   ComponentProps,
+  SyntheticEvent,
   useCallback,
   useEffect,
   useRef,
@@ -25,7 +26,7 @@ import {
 } from 'react';
 import { useParams } from 'react-router-dom';
 import { t } from '@apache-superset/core/translation';
-import { css, styled } from '@apache-superset/core/theme';
+import { css, styled, useTheme } from '@apache-superset/core/theme';
 import type { ScopeKind } from 'src/core/canvas/types';
 import {
   FeatureFlag,
@@ -65,6 +66,8 @@ import {
   LOG_ACTIONS_CANVAS_MOUNT,
 } from 'src/logger/LogUtils';
 import { useCanvasRefresh } from 'src/features/canvas/useCanvasRefresh';
+import { useStartDraft } from 'src/features/canvas/useStartDraft';
+import { sanitizeDocumentTitle } from 'src/utils/sanitizeDocumentTitle';
 import CanvasBody from 'src/features/canvas/CanvasBody';
 import CanvasVersionHistory from 'src/features/canvas/versionHistory/CanvasVersionHistory';
 import VersionPreviewBanner from 'src/features/canvas/versionHistory/VersionPreviewBanner';
@@ -233,6 +236,21 @@ function CanvasContent({ id }: { id: number }) {
   const savedTitle =
     renamed?.id === id ? renamed.title : metadata.result?.title;
   const title = pendingTitle?.id === id ? pendingTitle.title : savedTitle;
+  const theme = useTheme();
+  useEffect(() => {
+    if (title) document.title = sanitizeDocumentTitle(title);
+  }, [title]);
+  // The app's name, not the title at mount: a direct load already shows the
+  // server-rendered one.
+  useEffect(
+    () => () => {
+      document.title = theme?.brandAppName || theme?.brandLogoAlt || 'Superset';
+    },
+    [theme?.brandAppName, theme?.brandLogoAlt],
+  );
+  // Clicking the title of a canvas you may edit starts (or resumes) a draft,
+  // as Edit does, so the title can be changed without finding Edit first.
+  const titleDraft = useStartDraft(id, draft.open);
   // The title input keeps what was typed; remounting it shows the saved title
   // again when a rename is refused or fails.
   const [titleInput, setTitleInput] = useState(0);
@@ -373,6 +391,18 @@ function CanvasContent({ id }: { id: number }) {
   const editing =
     Boolean(draft.token) &&
     !(state.draftToken === draft.token && state.refreshFailed === 'gone');
+  const startTitleEdit = (event: SyntheticEvent) => {
+    // Moving through the page by keyboard isn't editing.
+    if (
+      event.nativeEvent instanceof KeyboardEvent &&
+      ['Tab', 'Escape', 'Shift', 'Control', 'Alt', 'Meta'].includes(
+        event.nativeEvent.key,
+      )
+    ) {
+      return;
+    }
+    if (!titleDraft.starting) titleDraft.start();
+  };
   const menuItems: MenuItem[] = [
     ...(history.versions
       ? [
@@ -417,16 +447,21 @@ function CanvasContent({ id }: { id: number }) {
                     />{' '}
                   </>
                 )}
-                {editing ? (
-                  <DynamicEditableTitle
-                    key={titleInput}
-                    title={title ?? ''}
-                    maxLength={500}
-                    placeholder={t('Untitled canvas')}
-                    label={t('Canvas title')}
-                    canEdit
-                    onSave={rename}
-                  />
+                {editing || (shown.canEdit && !preview) ? (
+                  <span
+                    onClickCapture={editing ? undefined : startTitleEdit}
+                    onKeyDownCapture={editing ? undefined : startTitleEdit}
+                  >
+                    <DynamicEditableTitle
+                      key={titleInput}
+                      title={title ?? ''}
+                      maxLength={500}
+                      placeholder={t('Untitled canvas')}
+                      label={t('Canvas title')}
+                      canEdit
+                      onSave={rename}
+                    />
+                  </span>
                 ) : (
                   title
                 )}

@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-25 22:23+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -121,30 +121,6 @@ msgid " to see details."
 msgstr ""
 
 msgid "!= (Is not equal)"
-msgstr ""
-
-msgid "A new canvas is created with the same charts, filters and layout. This dashboard is not changed."
-msgstr ""
-
-msgid "Canvas title"
-msgstr ""
-
-msgid "Create canvas"
-msgstr ""
-
-msgid "Create canvas from dashboard"
-msgstr ""
-
-msgid "Open canvas"
-msgstr ""
-
-msgid "The canvas could not be created."
-msgstr ""
-
-msgid "The canvas is ready. Everything on the dashboard was carried over."
-msgstr ""
-
-msgid "The canvas is ready. These parts of the dashboard have no canvas equivalent and were left out:"
 msgstr ""
 
 #, python-format
@@ -619,6 +595,10 @@ msgstr[1] ""
 
 #, python-format
 msgid "%s aggregates(s)"
+msgstr ""
+
+#, python-format
+msgid "%s also changed elsewhere while you were editing; your change replaced it."
 msgstr ""
 
 #, python-format
@@ -1370,6 +1350,9 @@ msgstr ""
 msgid "A multiplier applied to the point radius. Use this to uniformly scale all points."
 msgstr ""
 
+msgid "A new canvas is created with the same charts, filters and layout. This dashboard is not changed."
+msgstr ""
+
 msgid "A new chart and dashboard will be created."
 msgstr ""
 
@@ -1504,6 +1487,9 @@ msgid ""
 "A waterfall chart is a form of data visualization that helps in understanding\n"
 "          the cumulative effect of sequentially introduced positive or negative values.\n"
 "          These intermediate values can either be time based or category based."
+msgstr ""
+
+msgid "A widget"
 msgstr ""
 
 msgid "A-Z"
@@ -3217,6 +3203,10 @@ msgid "Before"
 msgstr ""
 
 #, python-format
+msgid "Before %s"
+msgstr ""
+
+#, python-format
 msgid "Before the earliest start allowed (%(date)s)"
 msgstr ""
 
@@ -3644,6 +3634,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -5262,6 +5255,12 @@ msgstr ""
 msgid "Create and explore dataset"
 msgstr ""
 
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
+
 msgid "Create chart"
 msgstr ""
 
@@ -5495,6 +5494,9 @@ msgid "D3 format"
 msgstr ""
 
 msgid "D3 format syntax: https://github.com/d3/d3-format"
+msgstr ""
+
+msgid "D3 format syntax: https://github.com/d3/d3-format. Empty follows the metric."
 msgstr ""
 
 msgid "D3 number format for numbers between -1.0 and 1.0, useful when you want to have different significant digits for small and large numbers"
@@ -7131,6 +7133,9 @@ msgstr ""
 msgid "Edit time range"
 msgstr ""
 
+msgid "Edit title and format"
+msgstr ""
+
 msgid "Edit user"
 msgstr ""
 
@@ -8661,6 +8666,10 @@ msgid "Friction between nodes"
 msgstr ""
 
 msgid "Friday"
+msgstr ""
+
+#, python-format
+msgid "From %s"
 msgstr ""
 
 msgid "From date cannot be larger than to date"
@@ -11973,6 +11982,9 @@ msgid "Open as new chart"
 msgstr ""
 
 msgid "Open as new dashboard"
+msgstr ""
+
+msgid "Open canvas"
 msgstr ""
 
 msgid "Open chart in new tab"
@@ -16589,14 +16601,23 @@ msgstr ""
 msgid "The canvas changed too much since your revision; reload it."
 msgstr ""
 
-msgid "The canvas was replaced since this draft started, so all your changes were reapplied to it without checking what they overwrite. Review them, then save."
-msgstr ""
-
-msgid "The canvas was saved after its history loaded, so the restore was cancelled to keep that save. Reload the history and choose the version to restore again."
+msgid "The canvas could not be created."
 msgstr ""
 
 #, python-format
 msgid "The canvas could not be renamed: %s"
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid "The canvas is ready. These parts of the dashboard have no canvas equivalent and were left out:"
+msgstr ""
+
+msgid "The canvas was replaced since this draft started, so all your changes were reapplied to it without checking what they overwrite. Review them, then save."
+msgstr ""
+
+msgid "The canvas was saved after its history loaded, so the restore was cancelled to keep that save. Reload the history and choose the version to restore again."
 msgstr ""
 
 #, python-format
@@ -17578,6 +17599,9 @@ msgid "The visible title of the layer"
 msgstr ""
 
 msgid "The way the ticks are laid out on the X-axis"
+msgstr ""
+
+msgid "The widget could not be changed."
 msgstr ""
 
 #, python-format
@@ -18564,6 +18588,9 @@ msgstr ""
 msgid "This widget names no chart."
 msgstr ""
 
+msgid "This widget's chart doesn't exist, or you don't have access to it."
+msgstr ""
+
 msgid "This widget's data couldn't be loaded."
 msgstr ""
 
@@ -19449,6 +19476,9 @@ msgstr ""
 msgid "Unsafe template value for key %(key)s: %(value_type)s"
 msgstr ""
 
+msgid "Unsaved changes"
+msgstr ""
+
 msgid "Unsaved dashboard edits"
 msgstr ""
 
@@ -19929,6 +19959,9 @@ msgid "View in Recently Archived →"
 msgstr ""
 
 msgid "View in SQL Lab"
+msgstr ""
+
+msgid "View only"
 msgstr ""
 
 msgid "View query"
@@ -20717,6 +20750,9 @@ msgstr ""
 msgid "You can preview the list of dashboards in the chart settings dropdown."
 msgstr ""
 
+msgid "You can view this canvas but not edit it."
+msgstr ""
+
 msgid "You can't apply cross-filter on this data point."
 msgstr ""
 
@@ -20814,6 +20850,9 @@ msgid "You don't have access to this semantic layer."
 msgstr ""
 
 msgid "You don't have access to this semantic view."
+msgstr ""
+
+msgid "You don't have access to this widget's data."
 msgstr ""
 
 msgid "You don't have permission to access this resource."

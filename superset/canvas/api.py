@@ -75,6 +75,7 @@ from superset.commands.canvas.draft import (
     draft_payload,
     has_open_draft,
     load_draft,
+    open_draft_canvas_ids,
     RebaseCanvasDraftCommand,
     RewindCanvasDraftCommand,
     save_notes,
@@ -468,6 +469,15 @@ class CanvasRestApi(BaseSupersetModelRestApi):
     apispec_parameter_schemas = {"get_delete_ids_schema": get_delete_ids_schema}
 
     allowed_rel_fields = {"created_by", "changed_by", "editors", "viewers"}
+
+    def pre_get_list(self, data: dict[str, Any]) -> None:
+        """Mark each canvas the caller has unsaved changes to, as ``openDraft``."""
+        super().pre_get_list(data)
+        rows = data.get("result") or []
+        open_ids = open_draft_canvas_ids(row["id"] for row in rows if "id" in row)
+        for row in rows:
+            row["openDraft"] = row.get("id") in open_ids
+
     order_rel_fields = {"editors": ("label", "asc"), "viewers": ("label", "asc")}
     text_field_rel_fields = {"editors": "label", "viewers": "label"}
     extra_fields_rel_fields = {

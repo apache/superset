@@ -125,11 +125,24 @@ export function MetricTileRenderer(widget: Props) {
   const { props, refreshKey, title } = widget;
   const theme = useTheme();
   const filters = dataFilters(widget);
-  const { rows, fields, loading, error, query, language, datasource, retry } =
-    useWidgetRows(widget, filters, refreshKey);
+  const {
+    rows,
+    fields,
+    loading,
+    error,
+    forbidden,
+    query,
+    language,
+    datasource,
+    retry,
+  } = useWidgetRows(widget, filters, refreshKey);
   const metadata = inheritsMetricFormats(widget) ? fields : undefined;
   if (loading && rows.length === 0) return <WidgetSkeleton shape="metric" />;
-  if (error) return <WidgetError message={error} onRetry={retry} />;
+  if (error) {
+    return (
+      <WidgetError message={error} forbidden={forbidden} onRetry={retry} />
+    );
+  }
   if (rows.length === 0)
     return (
       <WithQuery query={query} language={language} datasource={datasource}>
@@ -270,6 +283,7 @@ export function TableRenderer(widget: Props) {
     coltypes,
     loading,
     error,
+    forbidden,
     query,
     language,
     datasource,
@@ -319,7 +333,11 @@ export function TableRenderer(widget: Props) {
     });
   }, [defs, rows, binding, metadata, props, coltypes]);
   if (loading && rows.length === 0) return <WidgetSkeleton shape="table" />;
-  if (error) return <WidgetError message={error} onRetry={retry} />;
+  if (error) {
+    return (
+      <WidgetError message={error} forbidden={forbidden} onRetry={retry} />
+    );
+  }
   if (rows.length === 0) {
     return (
       <WithQuery query={query} language={language} datasource={datasource}>

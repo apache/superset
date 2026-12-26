@@ -641,17 +641,6 @@ const Interactive = styled.div<{
     & > .canvas-chrome:has(.ant-dropdown-open) {
       opacity: 1;
     }
-
-    /* None of it while editing: the menu is for reading a widget (its query,
-       say), and in a plan the top right belongs to the remove button. */
-    ${
-      $editable &&
-      css`
-        & > .canvas-chrome {
-          display: none;
-        }
-      `
-    }
   `}
 `;
 
@@ -738,14 +727,36 @@ const Content = styled.div<{ editable: boolean; overflow: string }>`
 `;
 
 /**
+ * The handles: a cluster in the widget's top-right corner, where nothing of
+ * the widget's is while editing. Each is HANDLE_SIZE_UNITS square, centred on
+ * a title row HANDLE_ROW_UNITS tall; the remove button sits
+ * HANDLE_INSET_UNITS in from the right edge, the grip a HANDLE_GAP_UNITS gap
+ * left of it, the widget's menu left of the grip, and the change mark left
+ * of them all.
+ */
+const HANDLE_SIZE_UNITS = 6;
+const HANDLE_INSET_UNITS = 4;
+const HANDLE_GAP_UNITS = 1;
+const HANDLE_ROW_UNITS = 8;
+const GRIP_RIGHT_UNITS =
+  HANDLE_INSET_UNITS + HANDLE_SIZE_UNITS + HANDLE_GAP_UNITS;
+const MENU_RIGHT_UNITS =
+  GRIP_RIGHT_UNITS + HANDLE_SIZE_UNITS + HANDLE_GAP_UNITS;
+/** WidgetMenu's button. */
+const MENU_SIZE_UNITS = 8;
+const MARK_RIGHT_UNITS = MENU_RIGHT_UNITS + MENU_SIZE_UNITS + 2;
+/** How far a child's cluster moves left of its container's; see stepsAside. */
+const HANDLE_STEP_UNITS = 2 * (HANDLE_SIZE_UNITS + HANDLE_GAP_UNITS);
+
+/**
  * Where a widget's own controls go: over the widget, outside the box its
  * content scrolls in.
  *
  * Transparent to the pointer, so it does not shadow the widget beneath it;
  * what it holds takes presses for itself.
  */
-const Chrome = styled.div<{ offset: number }>`
-  ${({ theme, offset }) => css`
+const Chrome = styled.div<{ offset: number; editable: boolean; shift: number }>`
+  ${({ theme, offset, editable, shift }) => css`
     position: absolute;
     inset: 0;
     pointer-events: none;
@@ -764,7 +775,13 @@ const Chrome = styled.div<{ offset: number }>`
        * scrollbar live, and level with the grip's inset on the left. See
        * WithQuery, which uses the same inset when it renders in place.
        */
-      right: ${theme.sizeUnit * 4}px;
+      right: ${
+        editable
+          ? // In a draft the top right is the handles'; the menu, which there
+            // holds the widget's edit dialog, sits left of them.
+            theme.sizeUnit * MENU_RIGHT_UNITS + shift
+          : theme.sizeUnit * 4
+      }px;
       pointer-events: auto;
     }
 
@@ -841,12 +858,15 @@ export const overflowFor = (container: boolean, dragging: boolean): string => {
 function WidgetBody({
   editable,
   offset,
+  shift,
   overflow,
   children,
 }: {
   editable: boolean;
   /** Where the handles sit, so the chrome can sit level with them. */
   offset: number;
+  /** How far the handles step aside; see `stepsAside`. */
+  shift: number;
   /** How this widget's box treats what does not fit; see `overflowFor`. */
   overflow: string;
   children: ReactNode;
@@ -863,7 +883,13 @@ function WidgetBody({
           {children}
         </CanvasWidgetChromeContext.Provider>
       </Content>
-      <Chrome ref={setChrome} className="canvas-chrome" offset={offset} />
+      <Chrome
+        ref={setChrome}
+        className="canvas-chrome"
+        offset={offset}
+        editable={editable}
+        shift={shift}
+      />
     </>
   );
 }
@@ -899,23 +925,6 @@ const Selected = styled.div<{ depth: number }>`
  * on the way to it would be too easy to hit. No confirmation, because the
  * change is only in the draft and Undo in the banner reverses it.
  */
-/**
- * The handles: a cluster in the widget's top-right corner, where nothing of
- * the widget's is while editing. Each is HANDLE_SIZE_UNITS square, centred on
- * a title row HANDLE_ROW_UNITS tall; the remove button sits
- * HANDLE_INSET_UNITS in from the right edge, the grip a HANDLE_GAP_UNITS gap
- * left of it, and the change mark left of both.
- */
-const HANDLE_SIZE_UNITS = 6;
-const HANDLE_INSET_UNITS = 4;
-const HANDLE_GAP_UNITS = 1;
-const HANDLE_ROW_UNITS = 8;
-const GRIP_RIGHT_UNITS =
-  HANDLE_INSET_UNITS + HANDLE_SIZE_UNITS + HANDLE_GAP_UNITS;
-const MARK_RIGHT_UNITS = GRIP_RIGHT_UNITS + HANDLE_SIZE_UNITS + 2;
-/** How far a child's cluster moves left of its container's; see stepsAside. */
-const HANDLE_STEP_UNITS = 2 * (HANDLE_SIZE_UNITS + HANDLE_GAP_UNITS);
-
 /**
  * The backdrop every handle sits on. The handles float over the widget's
  * title row, which reserves no room for them, so each one carries an opaque
@@ -2264,6 +2273,7 @@ export default function CanvasGridSurface({
               <WidgetBody
                 editable={editable}
                 offset={handlesTop}
+                shift={handleShift}
                 overflow={overflowFor(isContainer(childId), drag.dragging)}
               >
                 {rendered.get(childId)}

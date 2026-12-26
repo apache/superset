@@ -52,6 +52,7 @@ import {
   DateFilterTestKey,
   FRAME_OPTIONS,
   guessFrame,
+  plainTimeRange,
   useDefaultTimeFilter,
 } from './utils';
 import {
@@ -166,6 +167,7 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     displayFormat,
     timeRangeLimits: limits,
     customTimePresets,
+    plainRange = false,
   } = props;
   const defaultTimeFilter = useDefaultTimeFilter();
 
@@ -261,6 +263,12 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
             setTooltipTitle(
               getTooltipTitle(labelIsTruncated, value, actualRange),
             );
+          } else if (plainRange && actualRange) {
+            const plain = plainTimeRange(actualRange);
+            setActualTimeRange(plain);
+            setTooltipTitle(
+              getTooltipTitle(labelIsTruncated, plain, actualRange),
+            );
           } else {
             setActualTimeRange(actualRange || '');
             setTooltipTitle(
@@ -279,6 +287,7 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     labelIsTruncated,
     labelRef,
     limitsOn,
+    plainRange,
     value,
   ]);
 

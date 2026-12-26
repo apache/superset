@@ -191,6 +191,7 @@ const layoutOf = (
   tidy: jest.fn(),
   removed: new Set<string>(),
   dismissError: jest.fn(),
+  dismissNotice: jest.fn(),
   adopt: jest.fn(),
 });
 
@@ -1537,9 +1538,10 @@ test('a mark is shown on a canvas at rest and takes no presses', () => {
   expect(mark).toBeVisible();
   const slot = getComputedStyle(mark.parentElement as HTMLElement);
   expect(slot.pointerEvents).toBe('none');
-  // Left of the remove button and the grip: 6 units each, a unit apart, 4 in
-  // from the right edge, plus a gap.
-  expect(slot.right).toBe('76px');
+  // Left of the remove button, the grip and the widget's menu: the handles
+  // 6 units each, a unit apart, 4 in from the right edge, the menu 8 units,
+  // plus a gap.
+  expect(slot.right).toBe('112px');
 });
 
 test('a title reserves no room for the handles while editing', () => {

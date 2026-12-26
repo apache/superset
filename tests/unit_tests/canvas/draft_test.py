@@ -1622,3 +1622,18 @@ def test_save_notes_come_from_the_types_of_the_widgets_a_draft_saves(
     assert len(entry["notes"]) == drafts.MAX_SAVE_NOTES
     assert elsewhere["widgetId"] == "elsewhere-1"
     assert elsewhere["notes"][0] == "Loads b.example.org in elsewhere-1"
+
+
+def test_open_draft_canvas_ids_names_only_the_callers_open_drafts(
+    store: Store,
+) -> None:
+    from superset.commands.canvas.draft import (
+        CreateCanvasDraftCommand,
+        open_draft_canvas_ids,
+    )
+
+    CreateCanvasDraftCommand(7).run()
+
+    assert open_draft_canvas_ids([7, 8]) == {7}
+    store.user_id = 2
+    assert open_draft_canvas_ids([7, 8]) == set()
