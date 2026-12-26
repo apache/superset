@@ -88,9 +88,11 @@ from pydantic import (
     StrictFloat,
     StrictInt,
     StrictStr,
+    with_config,
 )
 from pydantic.json_schema import SkipJsonSchema
 from pydantic_core import PydanticCustomError
+from typing_extensions import TypedDict
 
 from superset.dashboards.tab_url_names import (
     build_active_tabs_param,
@@ -1144,6 +1146,11 @@ class RemoveChartFromDashboardResponse(DashboardMutationErrorFields):
     )
 
 
+@with_config(ConfigDict(extra="allow"))
+class DashboardMetadataOverrides(TypedDict, total=False):
+    cross_filters_enabled: StrictBool
+
+
 class GenerateDashboardRequest(BaseModel):
     """Request schema for generating a dashboard."""
 
@@ -1188,7 +1195,7 @@ class GenerateDashboardRequest(BaseModel):
             "before saving; omitted or incomplete parents arrays are fine."
         ),
     )
-    json_metadata_overrides: Dict[str, Any] | None = Field(
+    json_metadata_overrides: DashboardMetadataOverrides | None = Field(
         None,
         description=(
             "Optional overrides applied on top of the default "
