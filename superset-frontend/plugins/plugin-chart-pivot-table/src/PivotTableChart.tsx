@@ -42,6 +42,7 @@ import {
   NumberFormatter,
 } from '@superset-ui/core';
 import { styled, useTheme } from '@apache-superset/core/theme';
+import type { IconFormatters } from '@superset-ui/chart-controls';
 import { PivotTable, sortAs } from './react-pivottable';
 import {
   DateFormatter,
@@ -100,6 +101,8 @@ const PivotTableWrapper = styled.div`
 
 const METRIC_KEY = t('Metric');
 const vals = ['value'];
+// Stable reference so memoized props don't change when no icon rules exist
+const NO_ICON_FORMATTERS: IconFormatters = [];
 
 const StyledPlusSquareOutlined = styled(PlusSquareOutlined)`
   stroke: ${({ theme }) => theme.colorBorderSecondary};
@@ -254,6 +257,7 @@ export default function PivotTableChart(props: PivotTableProps) {
     hideEmptyColumns = true,
     aggregateFunction,
     metricColorFormatters,
+    metricIconFormatters = NO_ICON_FORMATTERS,
     dateFormatters,
     onContextMenu,
     timeGrainSqla,
@@ -642,6 +646,7 @@ export default function PivotTableChart(props: PivotTableProps) {
       highlightedHeaderCells: selectedFilters,
       omittedHighlightHeaderGroups: [METRIC_KEY],
       cellColorFormatters: { [METRIC_KEY]: metricColorFormatters },
+      cellIconFormatters: { [METRIC_KEY]: metricIconFormatters },
       dateFormatters,
       cellBackgroundColor: theme.colorBgBase,
       cellTextColor: theme.colorPrimaryText,
@@ -653,6 +658,7 @@ export default function PivotTableChart(props: PivotTableProps) {
       dateFormatters,
       emitCrossFilters,
       metricColorFormatters,
+      metricIconFormatters,
       collapseRows,
       rowTotals,
       rowSubTotals,
