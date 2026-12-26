@@ -1038,6 +1038,23 @@ def send_email_smtp(  # pylint: disable=invalid-name,too-many-arguments,too-many
     send_mime_email(smtp_mail_from, recipients, new_msg, config, dryrun=dryrun)
 
 
+def get_smtp_credentials(config: dict[str, Any]) -> tuple[str | None, str | None]:
+    """
+    Return the SMTP ``(user, password)`` to authenticate with.
+
+    ``SMTP_USER`` and ``SMTP_PASSWORD`` may each be a string or a callable
+    returning one (mirroring ``SLACK_API_TOKEN``). A callable is resolved on
+    every send so rotated credentials take effect without a restart.
+    """
+    user = config["SMTP_USER"]
+    password = config["SMTP_PASSWORD"]
+    if callable(user):
+        user = user()
+    if callable(password):
+        password = password()
+    return user, password
+
+
 def send_mime_email(
     e_from: str,
     e_to: list[str],
@@ -1047,8 +1064,6 @@ def send_mime_email(
 ) -> None:
     smtp_host = config["SMTP_HOST"]
     smtp_port = config["SMTP_PORT"]
-    smtp_user = config["SMTP_USER"]
-    smtp_password = config["SMTP_PASSWORD"]
     smtp_starttls = config["SMTP_STARTTLS"]
     smtp_ssl = config["SMTP_SSL"]
     smtp_ssl_server_auth = config["SMTP_SSL_SERVER_AUTH"]
@@ -1076,6 +1091,7 @@ def send_mime_email(
     try:
         if smtp_starttls:
             smtp.starttls(context=ssl_context)
+        smtp_user, smtp_password = get_smtp_credentials(config)
         if smtp_user and smtp_password:
             smtp.login(smtp_user, smtp_password)
         logger.debug("Sent an email to %s", str(e_to))

@@ -176,6 +176,32 @@ retryable. These delivery settings and semantics apply to Slack v2 reports and
 legacy text-only Slack delivery, independently of the
 `ALERT_REPORT_SLACK_V2` feature flag.
 
+### Rotating SMTP credentials
+
+If your mail account's password rotates (for example, it expires every 30
+days), set `SMTP_PASSWORD`, and optionally `SMTP_USER`, to a callable that
+returns the current value instead of a string, as `SLACK_API_TOKEN` allows.
+Superset calls it every time it sends an email, in web and Celery worker
+processes alike, so a rotated password takes effect on the next email without
+editing the config or restarting Superset.
+
+The value can come from any source, such as a file kept up to date by another
+process, a secrets manager reached over HTTP, or a database table:
+
+```python title="superset_config.py"
+SMTP_USER = "reports@example.com"
+
+
+def SMTP_PASSWORD() -> str:
+    # e.g. a mounted secret, updated when the password rotates
+    with open("/run/secrets/smtp_password") as f:
+        return f.read().strip()
+```
+
+Because the callable runs on every send, keep it fast (set a timeout on network
+calls) and never log the secret it returns. If it raises an exception, the email
+is not sent and the error is reported like any other delivery failure.
+
 ### Webhook integration
 
 Superset can send alert and report notifications to any HTTP endpoint — useful for chat platforms, incident management tools, or custom automation.
