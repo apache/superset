@@ -799,7 +799,7 @@ protobuf==5.29.6
     #   grpcio-status
     #   proto-plus
     #   ydb
-psutil==6.1.0
+psutil==7.2.2
     # via
     #   apache-superset
     #   pandas-gbq
