@@ -35,6 +35,8 @@ from flask import current_app
 from openpyxl.reader.excel import load_workbook
 from openpyxl.styles import Alignment
 
+from superset.utils.number_format import LEGACY_FORMAT_SHIMS
+
 # Same grammar as ``superset.utils.number_format.D3_FORMAT_RE``.
 D3_FORMAT_RE = re.compile(
     r"^(?:(.)?([<>=^]))?([+\-( ])?([$#])?(0)?(\d+)?(,)?(?:\.(\d+))?(~)?([a-z%])?$",
@@ -92,6 +94,10 @@ def d3_number_to_excel(
     and ``g`` count significant digits, so they use General too, unless the
     format groups thousands, which General cannot do.
     """
+    # The frontend replaces deprecated or mistyped formats before rendering, so
+    # apply the same substitution to match what the chart shows.
+    if d3_format:
+        d3_format = LEGACY_FORMAT_SHIMS.get(d3_format, d3_format)
     if not d3_format or d3_format in {SMART_NUMBER, SMART_NUMBER_SIGNED}:
         return _currency_excel_format("#,##0.00", currency) if currency else None
 
@@ -111,7 +117,11 @@ def d3_number_to_excel(
     digits = (
         int(precision) if precision is not None else (0 if ntype in {"d", "i"} else 2)
     )
-    decimals = "" if digits == 0 else "." + ("0" * digits)
+    # ``~`` trims trailing zeros in d3. ``#`` is Excel's optional digit, where
+    # ``0`` would force them back. Only for fixed-decimal types, where precision
+    # counts decimal places.
+    trim = bool(match.group(9)) and precision is not None and ntype in {"f", "%"}
+    decimals = "" if digits == 0 else "." + (("#" if trim else "0") * digits)
     grouped = "#,##0" if comma else "0"
     body = f"{grouped}{decimals}"
     if (match.group(10) is None or ntype == "g") and not comma:

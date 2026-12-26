@@ -57,6 +57,26 @@ def test_d3_number_to_excel_common_specifiers() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("legacy_format", "excel_format"),
+    [
+        (",f", "#,##0"),
+        ("f", "#,##0"),
+        ("0f", "#,##0"),
+        ("0%", "0%"),
+        ("1%", "0%"),
+        (",%", "#,##0%"),
+        (",0", "#,##0.####"),
+        (".", "0.####"),
+    ],
+)
+def test_d3_number_to_excel_applies_legacy_shims(
+    legacy_format: str, excel_format: str
+) -> None:
+    """Deprecated formats render as the replacement the chart uses."""
+    assert d3_number_to_excel(legacy_format) == excel_format
+
+
 def test_d3_number_to_excel_significant_digits_keep_full_value() -> None:
     """No type and ``g`` count significant digits, so they are not rounded."""
     euro = {"symbol": "EUR", "symbolPosition": "prefix"}
