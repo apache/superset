@@ -73,7 +73,6 @@ InteractiveLabeledErrorBoundInput.args = {
 
 InteractiveLabeledErrorBoundInput.argTypes = {
   type: {
-    defaultValue: 'textbox',
     control: {
       type: 'select',
       options: ['textbox', 'checkbox', 'radio'],
