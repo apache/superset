@@ -17,8 +17,9 @@
 
 import logging
 import re
+from collections.abc import Callable
 from re import Pattern
-from typing import Any, Callable
+from typing import Any
 from urllib import parse
 
 from flask_babel import gettext as __
@@ -262,6 +263,13 @@ class StarRocksEngineSpec(MySQLEngineSpec):
             {"invalid": ["database"]},
         ),
     }
+
+    @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # ``MySQLEngineSpec``'s millisecond template is verified against
+        # MySQL only, so keep the generic one until it is confirmed on
+        # StarRocks.
+        return cls.epoch_to_dttm().replace("{col}", "(({col})/1000)")
 
     @classmethod
     def adjust_engine_params(

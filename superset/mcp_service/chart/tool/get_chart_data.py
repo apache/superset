@@ -23,20 +23,22 @@ import datetime as dt
 import logging
 import math
 import time
-from typing import Any, Dict, List, NamedTuple
+from typing import Any, NamedTuple
 from uuid import UUID
 
 import pandas as pd
 from fastmcp import Context
 from flask import current_app
+from marshmallow import ValidationError as MarshmallowValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import subqueryload
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
 from superset.charts.data.form_data import set_query_context_form_data
 from superset.commands.chart.exceptions import (
-    ChartDataQueryFailedError,
     ChartDataQueryValidationError,
+    TimeRangeAmbiguousError,
+    TimeRangeParseFailError,
 )
 from superset.commands.exceptions import CommandException
 from superset.exceptions import (
@@ -67,6 +69,11 @@ from superset.mcp_service.chart.chart_utils import (
     validate_chart_dataset,
     validate_chart_semantic_view,
 )
+from superset.mcp_service.chart.permalink_helpers import (
+    get_explore_permalink,
+    permalink_chart_id,
+    permalink_query_form_data,
+)
 from superset.mcp_service.chart.query_result import (
     normalize_chart_query_result,
     null_data_is_empty,
@@ -75,8 +82,8 @@ from superset.mcp_service.chart.query_result import (
     validate_query_result_envelope,
 )
 from superset.mcp_service.chart.response_preflight import (
-    bounded_exception_message,
     finalize_chart_data_response,
+    time_range_limit_error,
 )
 from superset.mcp_service.chart.schemas import (
     BigNumberHeadline,
@@ -96,12 +103,26 @@ from superset.mcp_service.utils.response_utils import (
     format_data_columns,
     format_data_quality,
 )
+from superset.mcp_service.utils.tool_errors import (
+    contains_provider_fault,
+    internal_error_response,
+    invalid_input_detail,
+    report_tool_error,
+    safe_error,
+)
 from superset.semantic_layers.access import (
     is_semantic_layers_enabled,
     SemanticLayersDisabledError,
 )
 from superset.semantic_layers.exceptions import SemanticLayerQueryRejectedError
+from superset.time_range_limits.policy import (
+    TimeRangeLimitError,
+    TimeRangeLimitsUnavailableError,
+)
+from superset.time_range_limits.telemetry import limit_path
 from superset.utils.core import DatasourceType, GenericDataType
+from superset.utils.date_parser import DateArithmeticOutOfRangeError
+from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
 from superset.utils.json import JSONDecodeError
 
 logger = logging.getLogger(__name__)
@@ -131,8 +152,12 @@ def _is_expected_json_load_error(exc: Exception) -> bool:
 
 
 def _access_denied_error(exc: SupersetSecurityException) -> ChartError:
-    """Report a query-time refusal in the category of the chart-data API's 403."""
-    return ChartError(error=bounded_exception_message(exc), error_type="AccessDenied")
+    """Report a query-time refusal in the category of the chart-data API's 403.
+
+    Access-denied error types are in ``SAFE_ERROR_TYPES``, so the refusal text
+    reaches embedded guests as well.
+    """
+    return ChartError(error=safe_error(exc).message, error_type="AccessDenied")
 
 
 # Errors the chart-data API answers with 400, whether raised before or while
@@ -148,11 +173,15 @@ def _validation_error(
     exc: ChartDataQueryValidationError
     | QueryObjectValidationError
     | SemanticLayerQueryRejectedError,
+    *,
+    semantic: bool,
 ) -> ChartError:
-    """Report an invalid query in the category of the chart-data API's 400."""
-    if isinstance(exc, SemanticLayerQueryRejectedError):
-        # Fixed host guidance; the provider's own text is never carried.
-        return ChartError(error=str(exc), error_type="ValidationError")
+    """Report an invalid query in the category of the chart-data API's 400.
+
+    Like the chart-data API, the message is the one Superset attached to the
+    exception, redacted for embedded guests. A semantic-layer rejection carries
+    fixed host guidance, never the provider's own text.
+    """
     # A run-time failure carries its validation error as the cause, so both
     # stages report the same text.
     cause: BaseException = (
@@ -160,9 +189,51 @@ def _validation_error(
         if isinstance(exc, ChartDataQueryValidationError) and exc.__cause__
         else exc
     )
+    message = safe_error(cause, query=True, semantic=semantic).message
+    return ChartError(error=message, error_type="ValidationError")
+
+
+# The date parser's errors about a time range it cannot read or evaluate.
+# Most are marshmallow ValidationErrors, which no other handler here
+# recognises; a range past the representable dates is a ValueError, which the
+# generic handler would report as a DataError.
+_TIME_RANGE_ERRORS: tuple[type[Exception], ...] = (
+    TimeRangeAmbiguousError,
+    TimeRangeParseFailError,
+    DateArithmeticOutOfRangeError,
+)
+
+
+def _query_context_validation_error(
+    exc: MarshmallowValidationError | DateArithmeticOutOfRangeError,
+    *,
+    provenance_unknown: bool = False,
+) -> ChartError:
+    """Report a query context that failed validation, such as an unparsable
+    time range, in the category of the chart-data API's 400.
+
+    Embedded guests get the generic message. Provenance comes first, as in
+    ``safe_error``: a semantic provider that calls the host's date parser
+    must not have its text reported as the caller's guidance. Pass
+    ``provenance_unknown`` when the error may come from a provider but its
+    mark is lost, as when marshmallow replaces an error raised in post_load.
+    """
+    if provenance_unknown or contains_provider_fault(exc):
+        return ChartError(
+            error=str(GENERIC_ERROR_MESSAGE)
+            if provenance_unknown
+            else safe_error(exc, query=True, semantic=True).message,
+            error_type="DataError",
+        )
     return ChartError(
-        error=bounded_exception_message(cause), error_type="ValidationError"
+        error=f"Invalid chart query data: {invalid_input_detail(exc)}",
+        error_type="ValidationError",
     )
+
+
+def _is_semantic_view(datasource_type: object) -> bool:
+    """Whether a chart-data query runs on a semantic view."""
+    return datasource_type == DatasourceType.SEMANTIC_VIEW.value
 
 
 _GENERIC_TYPE_MAP: dict[int, str] = {
@@ -238,9 +309,18 @@ def _build_data_columns(
     data: list[dict[str, Any]],
     raw_columns: list[str],
     coltypes: list[int | GenericDataType] | None = None,
+    display_labels: dict[str, str] | None = None,
 ) -> list[DataColumn]:
     """Build chart metadata through the shared bounded coltype-aware profiler."""
-    return format_data_columns(data, raw_columns, coltypes)
+    return format_data_columns(
+        data, raw_columns, coltypes, display_labels=display_labels
+    )
+
+
+def _drop_rollup_levels(query_context: Any) -> None:
+    """Query only the detail rows, without subtotal and total levels."""
+    for query in getattr(query_context, "queries", None) or []:
+        query.grouping_sets = []
 
 
 def _compute_effective_force(request: GetChartDataRequest) -> bool:
@@ -443,13 +523,85 @@ def _big_number_headline(
     )
 
 
-def _with_query_post_processing(response: ChartData, query_context: Any) -> ChartData:
+# Only these built-ins preserve input rows. Aggregate, boxplot,
+# first_n_per_group, histogram, pivot, resample, rolling and tree_rows
+# can reduce them; prophet rebuilds the time index.
+# Unknown/custom operations are conservative by default, including future additions.
+_ROW_PRESERVING_OPERATIONS = {
+    "compare",
+    "contribution",
+    "cum",
+    "diff",
+    "flatten",
+    "geodetic_parse",
+    "geohash_decode",
+    "geohash_encode",
+    "rank",
+    "rename",
+    "select",
+    "sort",
+}
+
+
+def _may_collapse_rows(operations: list[str]) -> bool:
+    """Whether output counts cannot establish input retrieval coverage."""
+    return any(operation not in _ROW_PRESERVING_OPERATIONS for operation in operations)
+
+
+def _completeness(
+    row_count: int,
+    source_total: int | None,
+    limit: int,
+    operations: list[str] | None = None,
+) -> tuple[int | None, bool]:
+    """Resolve (total_rows, truncated) for a query result. A source total is only
+    authoritative below the limit; a total that reaches the cap is just the cap
+    (the upstream rowcount is the length of the already limited dataframe), so
+    treat it as unknown (None). Truncated means fewer rows were returned than
+    exist, or input coverage is unverified because executed post-processing can
+    reduce rows before these counts are measured.
+    """
+    if _may_collapse_rows(operations or []):
+        # Both counts describe post-processed output, not the capped input.
+        return None, True
+    if source_total is not None and source_total > row_count:
+        return (None if source_total >= limit else source_total), True
+    if row_count >= limit:
+        return None, True
+    return (source_total if source_total is not None else row_count), False
+
+
+# extra_form_data keys the MCP query path applies; the rest is accepted but ignored.
+_APPLIED_EXTRA_FORM_DATA_KEYS = frozenset(
+    {
+        "filters",
+        "adhoc_filters",
+        "time_range",
+        "granularity_sqla",
+        "time_grain_sqla",
+        "relative_start",
+        "relative_end",
+        "semantic_selection_sources",
+    }
+)
+
+
+def _with_query_post_processing(
+    response: ChartData | ChartError,
+    query_context: Any,
+    query_results: list[dict[str, Any]] | None = None,
+    slice_limit: int | None = None,
+) -> ChartData | ChartError:
     """Carry each executed query's operations to the composed dashboard summary.
 
     Use the context passed to the command, not the saved chart's viz type or
     form data: saved, rebuilt and mixed queries can run different pipelines.
-    Private metadata survives response preflight without enlarging the wire payload.
+    It also flags any query whose raw rows reached its SQL row limit or whose
+    output was sliced to ``slice_limit``. Private metadata survives response
+    preflight without enlarging the wire payload.
     """
+    if not isinstance(response, ChartData):
+        return response
     response._query_post_processing = [
         [
             str(step["operation"])
@@ -468,7 +620,77 @@ def _with_query_post_processing(response: ChartData, query_context: Any) -> Char
         getattr(query, "row_limit", None)
         for query in getattr(query_context, "queries", None) or []
     ]
+    response._query_time_offsets = [
+        list(getattr(query, "time_offsets", None) or [])
+        for query in getattr(query_context, "queries", None) or []
+    ]
+    limits = response._query_row_limits
+    operations = response._query_post_processing
+    reached: list[bool] = []
+    for index, query_result in enumerate(query_results or []):
+        total, hit = _row_coverage(
+            query_result,
+            limits[index] if index < len(limits) else None,
+            operations[index] if index < len(operations) else [],
+            slice_limit,
+        )
+        reached.append(hit)
+        if hit:
+            for layer in response.query_results or []:
+                if layer.query_index == index:
+                    layer.limit_reached, layer.total_rows = True, total
+            if index == 0:
+                response.total_rows = total
+    response.row_limit = limits[0] if limits else None
+    if any(reached):
+        response.limit_reached = True
+        hit_limits = sorted(
+            {lim for lim, hit in zip(limits, reached, strict=False) if hit and lim}
+        )
+        shown = ", ".join(map(str, hit_limits)) or "unverified"
+        response.insights.append(
+            f"Result reached the row limit ({shown}); more rows may exist. "
+            "Re-read with a higher limit before ranking or narrowing."
+        )
     return response
+
+
+def _row_coverage(
+    query_result: dict[str, Any],
+    limit: int | None,
+    operations: list[str],
+    slice_limit: int | None = None,
+) -> tuple[int | None, bool]:
+    """Resolve (total_rows, limit_reached) for one executed query.
+
+    The raw SQL row count, measured before post-processing, decides when the
+    result carries it; otherwise fall back to the post-processed counts.
+    """
+    rowcount = query_result.get("rowcount")
+    if not limit:
+        return rowcount, False
+    row_count = len(query_result.get("data") or [])
+    if (raw := query_result.get("sql_rowcount")) is not None:
+        # Compare each count with the cap that was applied to it: the SQL LIMIT
+        # to the raw rows, the output slice to the rest.
+        cut = raw >= limit or bool(slice_limit and row_count > slice_limit)
+        return (None, True) if cut else (rowcount, False)
+    total, truncated = _completeness(row_count, rowcount, limit, operations)
+    return total, truncated
+
+
+def _ignored_extra_form_data_keys(
+    extra_form_data: dict[str, Any] | None,
+    query_time_offsets: list[list[Any]],
+) -> list[str]:
+    """Keys the MCP query path accepts but does not apply."""
+    ignored = set(extra_form_data or {}) - _APPLIED_EXTRA_FORM_DATA_KEYS
+    # A Table query rebuilt from form data inherits time_compare as an offset.
+    if (extra_form_data or {}).get("time_compare") in [
+        offset for offsets in query_time_offsets for offset in offsets
+    ]:
+        ignored.discard("time_compare")
+    return sorted(ignored)
 
 
 def _build_query_results(
@@ -494,8 +716,20 @@ def _build_query_results(
     return results
 
 
+def _unsaved_query_warning(request: GetChartDataRequest) -> str:
+    """Identify the Explore state used to rebuild the query context."""
+    source = "permalink_key" if request.permalink_key else "form_data_key"
+    return (
+        f"Querying unsaved form_data ({source}), which has no "
+        "query_context. Data may not match the chart visualization exactly."
+    )
+
+
 async def _get_chart_data(  # noqa: C901
-    request: GetChartDataRequest, ctx: Context
+    request: GetChartDataRequest,
+    ctx: Context,
+    *,
+    limit_dashboard_id: int | None = None,
 ) -> ChartData | ChartError:
     """Produce chart data for one request, without containment or preflight.
 
@@ -529,7 +763,41 @@ async def _get_chart_data(  # noqa: C901
 
         chart = None
 
-        # Handle unsaved chart (form_data_key only, no identifier)
+        # An Explore permalink is resolved server-side to the form_data it
+        # captured, then queried like unsaved state.
+        permalink_state: dict[str, Any] | None = None
+        permalink_chart_id_value: int | None = None
+        if request.permalink_key:
+            # The permalink store is not dashboard-scoped, so guests can't use it.
+            if guest_scope.is_guest_read():
+                return ChartError(
+                    error="permalink_key is not supported for embedded guest access.",
+                    error_type="PermalinkAccessDenied",
+                )
+            with event_logger.log_context(action="mcp.get_chart_data.permalink"):
+                permalink = get_explore_permalink(request.permalink_key)
+            if isinstance(permalink, ChartError):
+                await ctx.warning(
+                    "Explore permalink lookup failed: %s" % (permalink.error_type,)
+                )
+                return permalink
+            permalink_state = permalink_query_form_data(permalink)
+            permalink_chart_id_value = permalink_chart_id(permalink)
+            if not request.identifier and permalink_chart_id_value:
+                request = request.model_copy(
+                    update={"identifier": permalink_chart_id_value}
+                )
+
+        # Handle unsaved chart (form_data_key or permalink only, no identifier)
+        if not request.identifier and permalink_state is not None:
+            with event_logger.log_context(
+                action="mcp.get_chart_data.unsaved_chart_from_permalink"
+            ):
+                await ctx.info(
+                    "No chart identifier - querying data from explore permalink"
+                )
+                return await _query_from_form_data(permalink_state, request, ctx)
+
         if not request.identifier and request.form_data_key:
             # The unsaved-chart cache is not dashboard-scoped, so guests can't
             # use it.
@@ -553,7 +821,8 @@ async def _get_chart_data(  # noqa: C901
                     )
                     return ChartError(
                         error="No cached chart data found for form_data_key. "
-                        "The cache may have expired.",
+                        "The cache may have expired. For /explore/p/<key>/ "
+                        "links, pass the key as permalink_key.",
                         error_type="NotFound",
                     )
                 try:
@@ -590,6 +859,7 @@ async def _get_chart_data(  # noqa: C901
         # access dataset.metrics without triggering a lazy load. See
         # apache/superset#39206 for the analogous database eager-load fix.
         from superset.connectors.sqla.models import SqlaTable
+        from superset.models.dashboard import saved_chart_display_labels
         from superset.models.slice import Slice
 
         chart_query_options = [
@@ -639,12 +909,35 @@ async def _get_chart_data(  # noqa: C901
             # internal-session error instead of chart data. Plain locals are
             # immune to both expiry and detachment.
             chart_id = chart.id
+            if permalink_state is not None and permalink_chart_id_value != chart_id:
+                # Merging another chart's (or an unsaved session's) form_data
+                # into this chart would describe a chart that does not exist.
+                owner = (
+                    f"chart {permalink_chart_id_value}"
+                    if permalink_chart_id_value
+                    else "an unsaved Explore session"
+                )
+                return ChartError(
+                    error=(
+                        f"The permalink belongs to {owner}, not chart {chart_id}. "
+                        "Omit identifier to query the permalink."
+                    ),
+                    error_type="PermalinkChartMismatch",
+                )
             chart_name = chart.slice_name
             chart_viz_type = chart.viz_type
             chart_datasource_id = chart.datasource_id
             chart_datasource_type = chart.datasource_type
             chart_params = chart.params
             chart_query_context = chart.query_context
+            # Only saved charts on SQL datasets get labels; semantic views and
+            # unsaved explore state keep the title-case fallback.
+            datasource = getattr(chart, "datasource", None)
+            display_labels = (
+                saved_chart_display_labels(datasource, chart)
+                if isinstance(datasource, SqlaTable)
+                else {}
+            )
             chart_facts = _ChartFacts(
                 chart_id,
                 chart_name,
@@ -718,6 +1011,8 @@ async def _get_chart_data(  # noqa: C901
         # Track whether we're using unsaved state
         using_unsaved_state = False
         cached_form_data_dict = None
+        # Explore form_data may point the query at another datasource.
+        query_datasource_type = chart_datasource_type
 
         try:
             await ctx.report_progress(2, 4, "Preparing data query")
@@ -727,7 +1022,11 @@ async def _get_chart_data(  # noqa: C901
             # Guests always read the saved chart config: the cache isn't
             # dashboard-scoped and its payload could point the query at another
             # datasource.
-            if request.form_data_key and not guest_scope.is_guest_read():
+            if permalink_state is not None:
+                cached_form_data_dict = permalink_state
+                using_unsaved_state = True
+                await ctx.info("Using explore permalink form_data for data query")
+            elif request.form_data_key and not guest_scope.is_guest_read():
                 with event_logger.log_context(
                     action="mcp.get_chart_data.unsaved_state_override"
                 ):
@@ -762,7 +1061,8 @@ async def _get_chart_data(  # noqa: C901
                         await ctx.warning(
                             "form_data_key provided but no cached data found. "
                             "The cache may have expired. Using saved chart "
-                            "configuration."
+                            "configuration. For /explore/p/<key>/ links, pass "
+                            "the key as permalink_key."
                         )
 
             # Use the chart's saved query_context - this is the key!
@@ -791,12 +1091,18 @@ async def _get_chart_data(  # noqa: C901
                 except (TypeError, ValueError):
                     form_data = {}
 
-            if not using_unsaved_state:
+            if using_unsaved_state:
+                # Cached state may query another dataset than the saved chart.
+                display_labels = {}
+                # JSON uses the local type; CSV and Excel read the chart snapshot.
+                chart_viz_type = form_data.get("viz_type") or chart_viz_type
+                chart_facts = chart_facts._replace(viz_type=chart_viz_type)
+            else:
                 form_data["viz_type"] = chart_viz_type or form_data.get("viz_type")
             query_datasource_id = chart_datasource_id
             query_datasource_type = chart_datasource_type
 
-            # If using cached form_data, we need to build query_context from it
+            # If using Explore form_data, we need to build query_context from it
             if using_unsaved_state and cached_form_data_dict is not None:
                 cached_datasource_id, cached_datasource_type = (
                     resolve_form_data_datasource(cached_form_data_dict)
@@ -804,7 +1110,7 @@ async def _get_chart_data(  # noqa: C901
                 if not isinstance(cached_datasource_id, (int, str)):
                     return ChartError(
                         error=(
-                            "Cached form_data does not contain datasource information."
+                            "Explore form_data does not contain datasource information."
                         ),
                         error_type="InvalidFormData",
                     )
@@ -840,16 +1146,12 @@ async def _get_chart_data(  # noqa: C901
                     custom_cache_timeout=request.cache_timeout,
                 )
                 await ctx.debug(
-                    "Built query_context from cached form_data (unsaved state)"
+                    "Built query_context from Explore form_data (unsaved state)"
                 )
-                # Cached (unsaved) form_data has no query_context of its own,
+                # Explore (unsaved) form_data has no query_context of its own,
                 # so this always goes through the same buildQuery-skipping
                 # fallback as the no-saved-query_context case below.
-                query_context_accuracy_warning = (
-                    "Querying unsaved form_data (form_data_key), which has no "
-                    "query_context. Data may not match the chart visualization "
-                    "exactly."
-                )
+                query_context_accuracy_warning = _unsaved_query_warning(request)
                 await ctx.warning(query_context_accuracy_warning)
             elif chart_query_context:
                 try:
@@ -989,7 +1291,27 @@ async def _get_chart_data(  # noqa: C901
 
                 # Create QueryContext from the saved context using the schema
                 # This is exactly how the API does it
-                query_context = ChartDataQueryContextSchema().load(query_context_json)
+                try:
+                    query_context = ChartDataQueryContextSchema().load(
+                        query_context_json
+                    )
+                except MarshmallowValidationError as ex:
+                    # The schema's post_load builds the query context, and
+                    # marshmallow re-raises a validation error from it, such
+                    # as the date parser's, as a plain ValidationError.
+                    logger.warning(
+                        "Query context validation failed for chart %s: %s",
+                        chart_id,
+                        ex,
+                    )
+                    # marshmallow drops a provider's mark, so a semantic
+                    # view's error gets the generic message.
+                    return _query_context_validation_error(
+                        ex,
+                        provenance_unknown=_is_semantic_view(
+                            (query_context_json.get("datasource") or {}).get("type")
+                        ),
+                    )
 
             await ctx.report_progress(3, 4, "Executing data query")
             await ctx.debug(
@@ -1032,11 +1354,16 @@ async def _get_chart_data(  # noqa: C901
                     query_context, guest_dashboard_id, guest_chart
                 )
 
+            _drop_rollup_levels(query_context)
             set_query_context_form_data(
                 query_context,
                 query_datasource_id,
                 query_datasource_type,
             )
+
+            if limit_dashboard_id is not None:
+                query_context.limit_slice_id = chart_id
+                query_context.limit_dashboard_id = limit_dashboard_id
 
             # Execute the query
             with event_logger.log_context(action="mcp.get_chart_data.query_execution"):
@@ -1125,9 +1452,15 @@ async def _get_chart_data(  # noqa: C901
                     error=f"No data available for chart {chart_id}", error_type="NoData"
                 )
 
+            # Saved labels describe the chart's own dataset only.
+            if (str(query_datasource_id), query_datasource_type) != (
+                str(chart_datasource_id),
+                chart_datasource_type,
+            ):
+                display_labels = {}
             # Create rich column metadata from a bounded cross-column sample.
             columns = _build_data_columns(
-                data, raw_columns, query_result.get("coltypes", [])
+                data, raw_columns, query_result.get("coltypes", []), display_labels
             )
 
             # Cache status information using utility function
@@ -1220,26 +1553,36 @@ async def _get_chart_data(  # noqa: C901
                 with event_logger.log_context(
                     action="mcp.get_chart_data.format_conversion"
                 ):
-                    return _export_data_as_csv(
-                        chart_facts,
-                        data[: request.limit] if request.limit else data,
-                        raw_columns,
-                        cache_status,
-                        performance,
-                        query_context_accuracy_warning=query_context_accuracy_warning,
+                    return _with_query_post_processing(
+                        _export_data_as_csv(
+                            chart_facts,
+                            data[: request.limit] if request.limit else data,
+                            raw_columns,
+                            cache_status,
+                            performance,
+                            query_context_accuracy_warning=query_context_accuracy_warning,
+                        ),
+                        query_context,
+                        result["queries"],
+                        request.limit,
                     )
             elif request.format == "excel":
                 with event_logger.log_context(
                     action="mcp.get_chart_data.format_conversion"
                 ):
-                    return _export_data_as_excel(
-                        chart_facts,
-                        data[: request.limit] if request.limit else data,
-                        raw_columns,
-                        cache_status,
-                        performance,
-                        _temporal_result_columns(query_result),
-                        query_context_accuracy_warning=query_context_accuracy_warning,
+                    return _with_query_post_processing(
+                        _export_data_as_excel(
+                            chart_facts,
+                            data[: request.limit] if request.limit else data,
+                            raw_columns,
+                            cache_status,
+                            performance,
+                            _temporal_result_columns(query_result),
+                            query_context_accuracy_warning=query_context_accuracy_warning,
+                        ),
+                        query_context,
+                        result["queries"],
+                        request.limit,
                     )
 
             await ctx.report_progress(4, 4, "Building response")
@@ -1286,7 +1629,10 @@ async def _get_chart_data(  # noqa: C901
                 performance=performance,
                 cache_status=cache_status,
             )
-            return _with_query_post_processing(response, query_context)
+            response._display_labels = display_labels
+            return _with_query_post_processing(
+                response, query_context, result["queries"], request.limit
+            )
 
         except (OAuth2RedirectError, OAuth2Error):
             # OAuth errors subclass SupersetException and would otherwise be
@@ -1294,36 +1640,41 @@ async def _get_chart_data(  # noqa: C901
             # dedicated outer handlers return the OAuth redirect message
             # instead of a generic DataError.
             raise
+        except (TimeRangeLimitError, TimeRangeLimitsUnavailableError) as ex:
+            return time_range_limit_error(ex)
         except _VALIDATION_ERRORS as ex:
             logger.warning(
                 "Chart data validation failed for chart %s: %s", chart_id, ex
             )
-            return _validation_error(ex)
+            return _validation_error(
+                ex, semantic=_is_semantic_view(query_datasource_type)
+            )
         except SupersetSecurityException as ex:
             # The chart-data API answers 403; keep refusals out of DataError.
             logger.warning("Chart data access refused for chart %s", chart_id)
             return _access_denied_error(ex)
+        except _TIME_RANGE_ERRORS as ex:
+            logger.warning("Chart time range rejected for chart %s: %s", chart_id, ex)
+            return _query_context_validation_error(ex)
         except (CommandException, SupersetException, ValueError) as data_error:
-            error_text = bounded_exception_message(data_error)
-            await ctx.error(
-                "Data retrieval failed: chart_id=%s, error=%s, error_type=%s"
-                % (
-                    chart_id,
-                    error_text,
-                    type(data_error).__name__,
-                )
+            # Same rule as the chart-data API: engine text for a signed-in
+            # user, the generic message for an embedded guest.
+            semantic = _is_semantic_view(query_datasource_type)
+            await report_tool_error(
+                ctx,
+                "Error retrieving chart data",
+                data_error,
+                query=True,
+                semantic=semantic,
+                chart_id=chart_id,
             )
-            if isinstance(data_error, ChartDataQueryFailedError):
-                # Query execution failed in the underlying database; this also
-                # covers connectivity and authentication failures. The caller
-                # receives the failure as a DataError.
-                logger.warning(
-                    "Chart data query failed for chart %s: %s", chart_id, error_text
-                )
-            else:
-                logger.error("Data retrieval error for chart %s", chart_id)
-            return ChartError(
-                error=f"Error retrieving chart data: {error_text}",
+            return internal_error_response(
+                ChartError,
+                "Error retrieving chart data",
+                data_error,
+                log=False,
+                query=True,
+                semantic=semantic,
                 error_type="DataError",
             )
 
@@ -1357,42 +1708,37 @@ async def _get_chart_data(  # noqa: C901
         CommandException,
         SQLAlchemyError,
     ) as e:
-        error_text = bounded_exception_message(e)
-        await ctx.error(
-            "Chart data retrieval failed: identifier=%s, error=%s, error_type=%s"
-            % (
-                request.identifier,
-                error_text,
-                type(e).__name__,
-            )
+        await report_tool_error(
+            ctx, "Failed to get chart data", e, identifier=request.identifier
         )
-        logger.error("Domain error in get_chart_data")
-        return ChartError(
-            error=f"Failed to get chart data: {error_text}", error_type="InternalError"
+        return internal_error_response(
+            ChartError,
+            "Failed to get chart data",
+            e,
+            log=False,
+            error_type="InternalError",
         )
 
 
 async def _query_from_form_data(  # noqa: C901
-    form_data: Dict[str, Any],
+    form_data: dict[str, Any],
     request: GetChartDataRequest,
     ctx: Context,
 ) -> ChartData | ChartError:
-    """Query chart data using only cached form_data (no saved chart).
-
-    Used for unsaved charts where we only have form_data_key.
-    """
+    """Query an unsaved chart from cached or permalink form_data."""
     from superset.commands.chart.data.get_data_command import ChartDataCommand
 
+    state_source = "permalink_key" if request.permalink_key else "form_data_key"
     datasource_id, datasource_type = resolve_form_data_datasource(form_data)
 
     if not datasource_id:
         logger.warning(
-            "get_chart_data: cached form_data has no datasource information "
-            "(form_data_key=%s)",
-            request.form_data_key,
+            "get_chart_data: Explore form_data has no datasource information "
+            "(source=%s)",
+            state_source,
         )
         return ChartError(
-            error="Cached form_data does not contain datasource information.",
+            error="Explore form_data does not contain datasource information.",
             error_type="InvalidFormData",
         )
 
@@ -1411,13 +1757,9 @@ async def _query_from_form_data(  # noqa: C901
     form_data = _non_paginated_request_form_data(form_data, request, row_limit)
     viz_type = form_data.get("viz_type", "unknown")
     effective_force = _compute_effective_force(request)
-    # Cached form_data has no query_context of its own, so this path always
+    # Explore form_data has no query_context of its own, so this path always
     # goes through the buildQuery-skipping fallback.
-    query_context_accuracy_warning = (
-        "Querying unsaved form_data (form_data_key), which has no "
-        "query_context. Data may not match the chart visualization "
-        "exactly."
-    )
+    query_context_accuracy_warning = _unsaved_query_warning(request)
 
     try:
         query_context = build_query_context_from_form_data(
@@ -1431,6 +1773,7 @@ async def _query_from_form_data(  # noqa: C901
         await ctx.warning(query_context_accuracy_warning)
 
         await ctx.report_progress(3, 4, "Executing data query")
+        _drop_rollup_levels(query_context)
         set_query_context_form_data(query_context, datasource_id, datasource_type)
         with event_logger.log_context(action="mcp.get_chart_data.query_execution"):
             command = ChartDataCommand(query_context)
@@ -1465,9 +1808,8 @@ async def _query_from_form_data(  # noqa: C901
 
         if not result or "queries" not in result or len(result["queries"]) == 0:
             logger.warning(
-                "get_chart_data: empty query results for unsaved chart "
-                "(form_data_key=%s)",
-                request.form_data_key,
+                "get_chart_data: empty query results for unsaved chart (source=%s)",
+                state_source,
             )
             return ChartError(
                 error="No query results returned for unsaved chart.",
@@ -1487,8 +1829,8 @@ async def _query_from_form_data(  # noqa: C901
             query.get("data") for query in result["queries"]
         ):
             logger.warning(
-                "get_chart_data: no data for unsaved chart (form_data_key=%s)",
-                request.form_data_key,
+                "get_chart_data: no data for unsaved chart (source=%s)",
+                state_source,
             )
             return ChartError(
                 error="No data available for unsaved chart.",
@@ -1516,23 +1858,33 @@ async def _query_from_form_data(  # noqa: C901
         )
         unsaved_chart = _ChartFacts(0, chart_name, viz_type)
         if request.format == "csv":
-            return _export_data_as_csv(
-                unsaved_chart,
-                limited_data,
-                raw_columns,
-                cache_status,
-                performance,
-                query_context_accuracy_warning=query_context_accuracy_warning,
+            return _with_query_post_processing(
+                _export_data_as_csv(
+                    unsaved_chart,
+                    limited_data,
+                    raw_columns,
+                    cache_status,
+                    performance,
+                    query_context_accuracy_warning=query_context_accuracy_warning,
+                ),
+                query_context,
+                result["queries"],
+                request.limit,
             )
         if request.format == "excel":
-            return _export_data_as_excel(
-                unsaved_chart,
-                limited_data,
-                raw_columns,
-                cache_status,
-                performance,
-                _temporal_result_columns(query_result),
-                query_context_accuracy_warning=query_context_accuracy_warning,
+            return _with_query_post_processing(
+                _export_data_as_excel(
+                    unsaved_chart,
+                    limited_data,
+                    raw_columns,
+                    cache_status,
+                    performance,
+                    _temporal_result_columns(query_result),
+                    query_context_accuracy_warning=query_context_accuracy_warning,
+                ),
+                query_context,
+                result["queries"],
+                request.limit,
             )
 
         await ctx.report_progress(4, 4, "Building response")
@@ -1551,7 +1903,9 @@ async def _query_from_form_data(  # noqa: C901
             summary=summary,
             insights=[
                 query_context_accuracy_warning,
-                "This is an unsaved chart queried from cached form_data.",
+                "This is an unsaved chart queried from an Explore permalink."
+                if request.permalink_key
+                else "This is an unsaved chart queried from cached form_data.",
             ],
             data_quality=format_data_quality(columns, len(data)),
             recommended_visualizations=[],
@@ -1559,32 +1913,41 @@ async def _query_from_form_data(  # noqa: C901
             performance=performance,
             cache_status=cache_status,
         )
-        return _with_query_post_processing(response, query_context)
+        return _with_query_post_processing(
+            response, query_context, result["queries"], request.limit
+        )
 
     except (OAuth2RedirectError, OAuth2Error):
         # OAuth errors subclass SupersetException; re-raise so the caller's
         # outer OAuth handlers return the redirect instead of a generic
         # DataError.
         raise
+    except (TimeRangeLimitError, TimeRangeLimitsUnavailableError) as ex:
+        return time_range_limit_error(ex)
     except _VALIDATION_ERRORS as ex:
         logger.warning("Unsaved chart data validation failed: %s", ex)
-        return _validation_error(ex)
+        return _validation_error(ex, semantic=_is_semantic_view(datasource_type))
     except SupersetSecurityException as ex:
         logger.warning("Unsaved chart data access refused")
         return _access_denied_error(ex)
+    except _TIME_RANGE_ERRORS as ex:
+        logger.warning("Unsaved chart time range rejected: %s", ex)
+        return _query_context_validation_error(ex)
     except (CommandException, SupersetException, ValueError) as e:
-        error_text = bounded_exception_message(e)
-        logger.error("Domain error querying unsaved chart data")
-        return ChartError(
-            error=f"Error querying unsaved chart data: {error_text}",
+        return internal_error_response(
+            ChartError,
+            "Error querying unsaved chart data",
+            e,
+            query=True,
+            semantic=_is_semantic_view(datasource_type),
             error_type="DataError",
         )
 
 
 def _export_data_as_csv(
     chart: "_ChartFacts",
-    data: List[Dict[str, Any]],
-    columns: List[str],
+    data: list[dict[str, Any]],
+    columns: list[str],
     cache_status: Any,
     performance: Any,
     *,
@@ -1644,8 +2007,8 @@ def _export_data_as_csv(
 
 def _export_data_as_excel(
     chart: "_ChartFacts",
-    data: List[Dict[str, Any]],
-    columns: List[str],
+    data: list[dict[str, Any]],
+    columns: list[str],
     cache_status: Any,
     performance: Any,
     temporal_columns: frozenset[str] = frozenset(),
@@ -1681,8 +2044,8 @@ def _export_data_as_excel(
 
 def _create_excel_with_openpyxl(
     chart: "_ChartFacts",
-    data: List[Dict[str, Any]],
-    columns: List[str],
+    data: list[dict[str, Any]],
+    columns: list[str],
     temporal_columns: frozenset[str] = frozenset(),
 ) -> str:
     """Create Excel file using openpyxl."""
@@ -1707,10 +2070,23 @@ def _create_excel_with_openpyxl(
     return base64.b64encode(output.read()).decode()
 
 
-def _write_excel_headers(ws: Any, columns: List[str]) -> None:
+def _write_excel_headers(ws: Any, columns: list[str]) -> None:
     """Write headers to Excel worksheet."""
     for idx, col in enumerate(columns, 1):
-        ws.cell(row=1, column=idx, value=col)
+        _set_openpyxl_cell(ws, 1, idx, col)
+
+
+def _set_openpyxl_cell(ws: Any, row: int, column: int, value: Any) -> None:
+    """
+    Write one openpyxl cell, keeping a string as text.
+
+    openpyxl stores a string that starts with ``=`` as a formula, so its text
+    is lost: pandas reads the cell back as empty. Marking the cell as a string
+    keeps the text as the query returned it.
+    """
+    cell = ws.cell(row=row, column=column, value=value)
+    if isinstance(value, str):
+        cell.data_type = "s"
 
 
 def _export_scalar(value: Any) -> Any:
@@ -1802,24 +2178,25 @@ def _excel_scalar(value: Any, temporal: bool) -> Any:
 
 def _write_excel_data(
     ws: Any,
-    data: List[Dict[str, Any]],
-    columns: List[str],
+    data: list[dict[str, Any]],
+    columns: list[str],
     temporal_columns: frozenset[str] = frozenset(),
 ) -> None:
     """Write data to Excel worksheet."""
     for row_idx, row in enumerate(data, 2):
         for col_idx, col in enumerate(columns, 1):
-            ws.cell(
-                row=row_idx,
-                column=col_idx,
-                value=_excel_scalar(row.get(col, ""), col in temporal_columns),
+            _set_openpyxl_cell(
+                ws,
+                row_idx,
+                col_idx,
+                _excel_scalar(row.get(col, ""), col in temporal_columns),
             )
 
 
 def _try_xlsxwriter_fallback(
     chart: "_ChartFacts",
-    data: List[Dict[str, Any]],
-    columns: List[str],
+    data: list[dict[str, Any]],
+    columns: list[str],
     cache_status: Any,
     performance: Any,
     temporal_columns: frozenset[str] = frozenset(),
@@ -1855,8 +2232,8 @@ def _try_xlsxwriter_fallback(
 
 def _create_excel_with_xlsxwriter(
     chart: "_ChartFacts",
-    data: List[Dict[str, Any]],
-    columns: List[str],
+    data: list[dict[str, Any]],
+    columns: list[str],
     temporal_columns: frozenset[str] = frozenset(),
 ) -> str:
     """Create Excel file using xlsxwriter."""
@@ -1891,15 +2268,15 @@ def _create_excel_with_xlsxwriter(
 
 def _write_xlsxwriter_data(
     worksheet: Any,
-    data: List[Dict[str, Any]],
-    columns: List[str],
+    data: list[dict[str, Any]],
+    columns: list[str],
     temporal_columns: frozenset[str] = frozenset(),
-    temporal_formats: Dict[type, Any] | None = None,
+    temporal_formats: dict[type, Any] | None = None,
 ) -> None:
     """Write data to xlsxwriter worksheet."""
     # Write headers
     for idx, col in enumerate(columns):
-        worksheet.write(0, idx, col)
+        _write_xlsxwriter_cell(worksheet, 0, idx, col)
 
     # Write data
     for row_idx, row in enumerate(data):
@@ -1909,12 +2286,27 @@ def _write_xlsxwriter_data(
             if cell_format is not None:
                 worksheet.write_datetime(row_idx + 1, col_idx, value, cell_format)
             else:
-                worksheet.write(row_idx + 1, col_idx, value)
+                _write_xlsxwriter_cell(worksheet, row_idx + 1, col_idx, value)
+
+
+def _write_xlsxwriter_cell(worksheet: Any, row: int, col: int, value: Any) -> None:
+    """
+    Write one xlsxwriter cell, keeping a non-empty string as text.
+
+    ``write`` turns a string that starts with ``=``, or one wrapped in ``{=``
+    and ``}``, into a formula, and a URL into a link. ``write_string`` stores
+    the text as it is, as the openpyxl writer does. An empty string still goes
+    through ``write``, which leaves the cell blank.
+    """
+    if isinstance(value, str) and value:
+        worksheet.write_string(row, col, value)
+    else:
+        worksheet.write(row, col, value)
 
 
 def _create_excel_chart_data(
     chart: "_ChartFacts",
-    data: List[Dict[str, Any]],
+    data: list[dict[str, Any]],
     excel_b64: str,
     performance: Any,
     cache_status: Any,
@@ -1954,7 +2346,7 @@ def _create_excel_chart_data(
 
 def _create_excel_chart_data_xlsxwriter(
     chart: "_ChartFacts",
-    data: List[Dict[str, Any]],
+    data: list[dict[str, Any]],
     excel_b64: str,
     performance: Any,
     cache_status: Any,
@@ -2009,7 +2401,10 @@ def _log_chart_data_failure(message: str) -> None:
 
 
 async def execute_chart_data(
-    request: GetChartDataRequest, ctx: Context
+    request: GetChartDataRequest,
+    ctx: Context,
+    *,
+    limit_dashboard_id: int | None = None,
 ) -> ChartData | ChartError:
     """Shared core behind get_chart_data.
 
@@ -2019,7 +2414,20 @@ async def execute_chart_data(
     receive a finalized response instead of an unbounded exception.
     """
     try:
-        response = await _get_chart_data(request, ctx)
+        with limit_path("mcp"):
+            response = await _get_chart_data(
+                request, ctx, limit_dashboard_id=limit_dashboard_id
+            )
+        if isinstance(response, ChartData) and (
+            ignored := _ignored_extra_form_data_keys(
+                request.extra_form_data, response._query_time_offsets
+            )
+        ):
+            response.ignored_extra_form_data_keys = ignored
+            response.insights.append(
+                f"Ignored extra_form_data keys: {', '.join(ignored)}. To filter, "
+                "use filters or time_range."
+            )
     except Exception:
         _log_chart_data_failure("Unhandled exception while retrieving chart data")
         response = _chart_data_internal_error()
@@ -2043,7 +2451,7 @@ async def execute_chart_data(
 async def get_chart_data(
     request: GetChartDataRequest, ctx: Context
 ) -> ChartData | ChartError:
-    """Get chart data by ID or UUID.
+    """Get chart data by ID, UUID, Explore cache key or permalink.
 
     Returns the actual data behind a chart for LLM analysis without image rendering.
 
@@ -2053,6 +2461,7 @@ async def get_chart_data(
     - Cache control: use_cache, force_refresh, cache_timeout
     - Optional row limit override (respects chart's configured limits)
     - form_data_key: retrieves data using unsaved chart configuration from Explore
+    - permalink_key: retrieves data using the state captured in an Explore permalink
 
     When form_data_key is provided, the tool uses the cached (unsaved) chart
     configuration to query data, allowing you to get data for what the user
@@ -2066,6 +2475,6 @@ async def get_chart_data(
     The data rows alone are not that number, so report `headline.value`; when it
     is null, `headline.reason` says why and the chart's value is unknown. The
     "Overall value" (raw) aggregation needs the chart's saved query context, so
-    it has no headline for unsaved state or a `form_data_key`.
+    it has no headline with `form_data_key` or `permalink_key`.
     """
     return await execute_chart_data(request, ctx)

@@ -363,6 +363,9 @@ export function useListViewState<D extends object = any>({
 
   useEffect(() => {
     previousQuery.current = query;
+    if (!isEqual(initialSortBy, sortBy)) {
+      setSortBy(initialSortBy);
+    }
     if (!isEqual(initialState.pageIndex, pageIndex)) {
       gotoPage(initialState.pageIndex);
     }
@@ -378,6 +381,20 @@ export function useListViewState<D extends object = any>({
       setInternalFilters(restoredInternalFilters);
     }
   }, [query]);
+
+  // Write a view-mode toggle to the URL right away (it otherwise waits for the
+  // next fetch), so it is kept on refresh and when navigating back. A forced
+  // view mode (mobile) is not the user's choice, so it is left out.
+  const previousViewMode = useRef(viewMode);
+  useEffect(() => {
+    if (previousViewMode.current === viewMode) return;
+    previousViewMode.current = viewMode;
+    if (renderCard && !forceViewMode && query.viewMode !== viewMode) {
+      setQuery({ viewMode }, 'replaceIn');
+    }
+    // Only react to view-mode changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewMode]);
 
   const applyFilterValue = (index: number, value: InnerFilterValue) => {
     setInternalFilters(currentInternalFilters => {

@@ -16,19 +16,17 @@
 # under the License.
 from __future__ import annotations
 
+import builtins
 import logging
 import uuid as uuid_lib
+from collections.abc import Sequence
 from enum import Enum
 from typing import (
     Any,
     ClassVar,
-    Dict,
     Generic,
     get_args,
-    List,
     Optional,
-    Sequence,
-    Tuple,
     TypeVar,
 )
 
@@ -116,7 +114,7 @@ def _like_op(template: str, case_insensitive: bool = False) -> Any:
 
 
 # Define operator_map as a module-level dict after the enum is defined
-operator_map: Dict[ColumnOperatorEnum, Any] = {
+operator_map: dict[ColumnOperatorEnum, Any] = {
     ColumnOperatorEnum.eq: lambda col, val: col == val,
     ColumnOperatorEnum.ne: lambda col, val: col != val,
     ColumnOperatorEnum.sw: _like_op("{}%"),
@@ -316,6 +314,17 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
                     return uuid_lib.UUID(value)
                 except (ValueError, AttributeError):
                     return None
+        if (
+            hasattr(column.type, "python_type")
+            and column.type.python_type is int
+            and isinstance(value, str)
+        ):
+            # Reject non-numeric strings (e.g. the JS literal "undefined" sent
+            # by a buggy client) before they reach the database, where they'd
+            # raise a DataError/InvalidTextRepresentation instead of cleanly
+            # resolving to "not found".
+            # isdecimal() (not bare int()) so "1_0" isn't coerced to 10.
+            return int(value) if value.isdecimal() else None
         return value
 
     @classmethod
@@ -636,7 +645,9 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
 
     @classmethod
     def apply_column_operators(
-        cls, query: Any, column_operators: Optional[List[ColumnOperator]] = None
+        cls,
+        query: Any,
+        column_operators: Optional[builtins.list[ColumnOperator]] = None,
     ) -> Any:
         """
         Apply column operators (list of ColumnOperator) to the query using
@@ -714,6 +725,18 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
                 f"found {len(pk_cols)} columns."
             )
         related_pk = pk_cols[0]
+        not_deleted = cls._related_not_deleted_criteria(
+            query, column.property.mapper.class_
+        )
+
+        def has_related(*criteria: Any) -> Any:
+            # `.any()` compiles to a correlated EXISTS subquery, which the
+            # soft-delete listener's loader criteria don't reach, so a row
+            # whose only related rows are in the trash would still match.
+            # Add the related model's `deleted_at IS NULL` explicitly.
+            conditions = (*criteria, *not_deleted)
+            return column.any(sa.and_(*conditions)) if conditions else column.any()
+
         if operator_enum in (ColumnOperatorEnum.eq, ColumnOperatorEnum.ne):
             # `value` must be scalar for both eq and ne: a list/tuple would
             # silently compile to `related_pk == [...]` (or `!= [...]`),
@@ -728,28 +751,55 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
                     f"multiple related ids."
                 )
             if operator_enum == ColumnOperatorEnum.eq:
-                return query.filter(column.any(related_pk == value))
-            return query.filter(~column.any(related_pk == value))
+                return query.filter(has_related(related_pk == value))
+            return query.filter(~has_related(related_pk == value))
         if operator_enum == ColumnOperatorEnum.in_:
             values = value if isinstance(value, (list, tuple)) else [value]
-            return query.filter(column.any(related_pk.in_(values)))
+            return query.filter(has_related(related_pk.in_(values)))
         if operator_enum == ColumnOperatorEnum.nin:
             values = value if isinstance(value, (list, tuple)) else [value]
-            return query.filter(~column.any(related_pk.in_(values)))
+            return query.filter(~has_related(related_pk.in_(values)))
         if operator_enum == ColumnOperatorEnum.is_null:
             # "has no related rows at all"
-            return query.filter(~column.any())
+            return query.filter(~has_related())
         if operator_enum == ColumnOperatorEnum.is_not_null:
             # "has at least one related row"
-            return query.filter(column.any())
+            return query.filter(has_related())
         raise ValueError(
             f"Operator '{operator_enum.value}' is not supported on "
             f"relationship column '{col_name}'. Use one of: eq, ne, in, "
             f"nin, is_null, is_not_null."
         )
 
+    @staticmethod
+    def _related_not_deleted_criteria(query: Any, related_cls: Any) -> tuple[Any, ...]:
+        """Criteria that hide soft-deleted rows of ``related_cls`` inside a
+        relationship filter, mirroring the global soft-delete listener: none
+        while the ``SOFT_DELETE`` gate is off, for models without
+        ``SoftDeleteMixin``, or when ``related_cls`` is in the query's or the
+        session's visibility-filter bypass set.
+        """
+        from superset.models.helpers import (
+            SoftDeleteMixin,  # avoid circular import: models.helpers <-> daos
+        )
+
+        if not (
+            isinstance(related_cls, type)
+            and issubclass(related_cls, SoftDeleteMixin)
+            and is_feature_enabled("SOFT_DELETE")
+        ):
+            return ()
+        get_options = getattr(query, "get_execution_options", None)
+        per_query = (
+            get_options().get(SKIP_VISIBILITY_FILTER_CLASSES) if get_options else None
+        )
+        per_session = db.session.info.get(SKIP_VISIBILITY_FILTER_CLASSES)
+        if related_cls in {*(per_query or ()), *(per_session or ())}:
+            return ()
+        return (related_cls.deleted_at.is_(None),)
+
     @classmethod
-    def get_filterable_columns_and_operators(cls) -> Dict[str, List[str]]:
+    def get_filterable_columns_and_operators(cls) -> dict[str, builtins.list[str]]:
         """
         Returns a dict mapping filterable columns (including hybrid/computed fields if
         present) to their supported operators. Used by MCP tools to dynamically expose
@@ -778,7 +828,7 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
         }
         # You may add custom fields here, e.g.:
         # custom_fields = {"tags": ["eq", "in_", "like"], ...}
-        custom_fields: Dict[str, List[str]] = {}
+        custom_fields: dict[str, list[str]] = {}
 
         # Operators apply_relationship_filter supports for collection
         # relationships. Keep in sync with that method.
@@ -791,7 +841,7 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
             ColumnOperatorEnum.is_not_null,
         ]
 
-        filterable: Dict[str, Any] = {}
+        filterable: dict[str, Any] = {}
         for name, col in columns.items():
             if isinstance(col.type, (sa.String, sa.Text)):
                 filterable[name] = TYPE_OPERATOR_MAP["string"]
@@ -819,7 +869,7 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
         filterable.update(custom_fields)
 
         # Convert enum values to strings for the return type
-        result: Dict[str, List[str]] = {}
+        result: dict[str, list[str]] = {}
         for key, operators in filterable.items():
             if isinstance(operators, list):
                 # Convert enums to strings
@@ -835,10 +885,10 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
     @classmethod
     def _build_query(
         cls,
-        column_operators: Optional[List[ColumnOperator]] = None,
+        column_operators: Optional[builtins.list[ColumnOperator]] = None,
         search: Optional[str] = None,
-        search_columns: Optional[List[str]] = None,
-        custom_filters: Optional[Dict[str, BaseFilter]] = None,
+        search_columns: Optional[builtins.list[str]] = None,
+        custom_filters: Optional[dict[str, BaseFilter]] = None,
         skip_base_filter: bool = False,
         data_model: Optional[SQLAInterface] = None,
     ) -> Any:
@@ -874,17 +924,17 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
     @classmethod
     def list(  # noqa: C901
         cls,
-        column_operators: Optional[List[ColumnOperator]] = None,
+        column_operators: Optional[builtins.list[ColumnOperator]] = None,
         order_column: str = "changed_on",
         order_direction: str = "desc",
         page: int = 0,
         page_size: int = 100,
         search: Optional[str] = None,
-        search_columns: Optional[List[str]] = None,
-        custom_filters: Optional[Dict[str, BaseFilter]] = None,
-        columns: Optional[List[str]] = None,
+        search_columns: Optional[builtins.list[str]] = None,
+        custom_filters: Optional[dict[str, BaseFilter]] = None,
+        columns: Optional[builtins.list[str]] = None,
         with_count: bool = True,
-    ) -> Tuple[List[Any], int]:
+    ) -> tuple[builtins.list[Any], int]:
         """
         Generic list method for filtered, sorted, and paginated results.
         If columns is specified, returns a list of tuples (one per row),
@@ -961,7 +1011,6 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
                 query = query.order_by(desc(column))
             else:
                 query = query.order_by(asc(column))
-        page = page
         # Clamp the page size to a sane range: at least 1, and no larger than
         # the configured upper bound, to keep result sets bounded.
         # Normalize the configured maximum to a positive integer so that a
@@ -984,7 +1033,7 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
     @classmethod
     def count(
         cls,
-        column_operators: Optional[List[ColumnOperator]] = None,
+        column_operators: Optional[builtins.list[ColumnOperator]] = None,
         skip_base_filter: bool = False,
     ) -> int:
         """

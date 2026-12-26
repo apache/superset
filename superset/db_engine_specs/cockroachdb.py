@@ -14,8 +14,9 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from collections.abc import Callable
 from datetime import datetime
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from sqlalchemy import types
 from sqlalchemy.sql.elements import ColumnElement
@@ -27,6 +28,10 @@ from superset.db_engine_specs.postgres import PostgresEngineSpec
 class CockroachDbEngineSpec(PostgresEngineSpec):
     engine = "cockroachdb"
     engine_name = "CockroachDB"
+
+    # ``TO_TIMESTAMP(text, text)`` with PostgreSQL templates is not verified
+    # against CockroachDB, so temporal string columns keep the plain ``CAST``.
+    supports_to_timestamp_template = False
 
     # `PostgresEngineSpec._extended_aggregations` (MEDIAN/STDDEV_SAMP/VAR_SAMP)
     # is verified against real Postgres behavior, not CockroachDB's distributed

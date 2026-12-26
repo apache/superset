@@ -19,6 +19,7 @@
 import type { Middleware } from 'redux';
 import { FeatureFlag, isFeatureEnabled } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
+import { isEqualish } from 'src/utils/getChartFormDiffs';
 import {
   appendVersionSessionLog,
   clearVersionSessionLog,
@@ -52,7 +53,7 @@ const HISTORY_CONTROL_NAME = '__history__';
 interface SessionLogState {
   user?: { firstName?: string; lastName?: string };
   explore?: {
-    controls?: Record<string, { label?: unknown } | undefined>;
+    controls?: Record<string, { label?: unknown; value?: unknown } | undefined>;
     form_data?: Record<string, unknown>;
   };
   versionHistory?: {
@@ -74,6 +75,16 @@ const changedFormDataKeys = (
   [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(
     key => before[key] !== after[key],
   );
+
+/** Mounted controls are authoritative; history/defaults can leave form data stale. */
+const controlValues = (explore: SessionLogState['explore']) => ({
+  ...explore?.form_data,
+  ...Object.fromEntries(
+    Object.entries(explore?.controls ?? {}).flatMap(([key, control]) =>
+      control ? [[key, control.value]] : [],
+    ),
+  ),
+});
 
 /**
  * Anti-corruption adapter from Explore's action vocabulary to the stable
@@ -141,7 +152,8 @@ const normalizationControlsNoLongerMatching = (
  */
 export const versionSessionLogMiddleware: Middleware =
   store => next => action => {
-    const before = (store.getState() as SessionLogState).explore?.form_data;
+    const beforeExplore = (store.getState() as SessionLogState).explore;
+    const before = beforeExplore?.form_data;
     const result = next(action);
     if (!isFeatureEnabled(FeatureFlag.VersionHistory)) {
       return result;
@@ -213,14 +225,24 @@ export const versionSessionLogMiddleware: Middleware =
       !action.programmatic
     ) {
       const state = store.getState() as SessionLogState;
-      store.dispatch(
-        appendVersionSessionLog({
-          label: t("Changed '%s'", controlLabel(state, action.controlName)),
-          controlName: action.controlName,
-          ts: Date.now(),
-          user: userName(state),
-        }),
-      );
+      const beforeValues = controlValues(beforeExplore);
+      const afterValues = controlValues(state.explore);
+      // Use reducer-resolved values, including dependent controls and defaults,
+      // with Altered's empty-value semantics. Form data can lag behind controls.
+      if (
+        changedFormDataKeys(beforeValues, afterValues).some(
+          key => !isEqualish(beforeValues[key], afterValues[key]),
+        )
+      ) {
+        store.dispatch(
+          appendVersionSessionLog({
+            label: t("Changed '%s'", controlLabel(state, action.controlName)),
+            controlName: action.controlName,
+            ts: Date.now(),
+            user: userName(state),
+          }),
+        );
+      }
     }
     const state = store.getState() as SessionLogState;
     const changedControls = normalizationControlsNoLongerMatching(

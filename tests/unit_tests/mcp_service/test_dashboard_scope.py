@@ -516,6 +516,18 @@ def test_time_range_intersection() -> None:
         )
 
 
+def test_time_range_intersection_resolves_on_the_given_clock() -> None:
+    """Relative ranges resolve on ``now``, the destination dataset's clock."""
+    from datetime import datetime
+
+    assert (
+        intersect_time_ranges(
+            "Last month", "Last week", now=datetime(2026, 7, 1, 19, 30)
+        )
+        == "2026-06-24T00:00:00 : 2026-07-01T00:00:00"
+    )
+
+
 def _dataset_query(
     constraints: DashboardConstraints, **overrides: Any
 ) -> tuple[list[dict[str, Any]], str | None, str | None]:
@@ -685,7 +697,9 @@ def test_unclassified_tools_are_refused_under_scope(tool_name: str) -> None:
         apply_call_dashboard_scope(tool_name, inspect.Signature(), (), {})
 
 
-@pytest.mark.parametrize("tool_name", ["list_charts", "get_catalog"])
+@pytest.mark.parametrize(
+    "tool_name", ["list_charts", "get_catalog", "list_semantic_views"]
+)
 def test_neutral_tools_pass_untouched(tool_name: str) -> None:
     kwargs = {"request": {"page": 1}}
     with scope_header(encode(scope_payload({"11": {"filters": [CLIENT_A]}}))):
@@ -1090,6 +1104,19 @@ def test_unsaved_state_on_a_dashboard_chart_is_refused(
         _rewrite(tool_name, request_model)
 
 
+def test_dashboard_scope_refuses_permalink_even_with_chart_identifier() -> None:
+    """A permalink can replace the saved query of an on-dashboard chart."""
+    with (
+        scope_header(encode(CHART_SCOPE)),
+        charts_exist(),
+        dashboard([11]),
+        pytest.raises(MCPDashboardScopeError, match="permalink_key"),
+    ):
+        _rewrite(
+            "get_chart_data", GetChartDataRequest(identifier=11, permalink_key="k")
+        )
+
+
 def test_unsaved_chart_data_is_refused() -> None:
     with scope_header(encode(CHART_SCOPE)), pytest.raises(MCPDashboardScopeError):
         _rewrite("get_chart_data", GetChartDataRequest(form_data_key="abc"))
@@ -1175,6 +1202,35 @@ def test_query_dataset_receives_the_dashboard_constraints() -> None:
     assert rewritten.time_column == "ds"
 
 
+def test_query_dataset_intersects_on_the_dataset_clock() -> None:
+    """
+    At 00:30 UTC on July 2 it is still July 1 in Chicago, so the dashboard's
+    "Last week" and the model's "Last month" meet on Chicago's last week.
+    """
+    from freezegun import freeze_time
+
+    dataset = _dataset()
+    dataset.get_dataset_timezone.return_value = "America/Chicago"
+    dataset.adjust_time_bounds.side_effect = lambda since, until, column: (
+        since,
+        until,
+    )
+    request = QueryDatasetRequest(
+        dataset_id=3, metrics=["count"], time_range="Last month"
+    )
+    with (
+        freeze_time("2026-07-02T00:30:00"),
+        scope_header(encode(CHART_SCOPE)),
+        dashboard([11]),
+        patch(
+            "superset.mcp_service.dataset.dataset_utils.resolve_dataset",
+            return_value=dataset,
+        ),
+    ):
+        rewritten = _rewrite("query_dataset", request)
+    assert rewritten.time_range == "2026-06-24T00:00:00 : 2026-07-01T00:00:00"
+
+
 def test_get_table_receives_the_dashboard_constraints() -> None:
     request = GetTableRequest(dataset_id=3, metrics=["count"])
     with (
@@ -1255,6 +1311,7 @@ def test_execute_sql_receives_the_dashboard_constraints() -> None:
     ("tool_name", "request_dict"),
     [
         ("generate_chart", {"generate_preview": True, "preview_formats": ["table"]}),
+        ("duplicate_chart", {"generate_preview": True, "preview_formats": ["table"]}),
         (
             "update_chart_preview",
             {"generate_preview": True, "preview_formats": ["ascii"]},
@@ -1274,6 +1331,15 @@ def test_authoring_data_previews_are_refused(
     ("tool_name", "request_dict"),
     [
         ("generate_chart", {"generate_preview": True, "preview_formats": ["url"]}),
+        ("duplicate_chart", {"generate_preview": True, "preview_formats": ["url"]}),
+        (
+            "duplicate_chart",
+            {
+                "generate_preview": False,
+                "preview_formats": ["table"],
+                "save_chart": True,
+            },
+        ),
         ("generate_chart", {"generate_preview": False, "preview_formats": ["table"]}),
         ("update_chart", {"generate_preview": True, "preview_formats": ["table"]}),
     ],
@@ -1596,3 +1662,193 @@ def test_refusals_never_suggest_clearing_dashboard_filters() -> None:
     )
     offending = [text for text in texts if forbidden.search(text)]
     assert offending == []
+
+
+@pytest.mark.parametrize("chart_filters", [{}, {"3": {"filters": [CLIENT_A]}}])
+@pytest.mark.parametrize("identifier", [7, "7", "active-dashboard", "snapshot"])
+def test_dropdown_scope_requires_same_dashboard_even_without_chart_filters(
+    chart_filters: dict[str, Any], identifier: int | str
+) -> None:
+    """Choices use authorized dropdown context independently of chart row scope."""
+    from superset.mcp_service.dashboard.schemas import GetDashboardInfoRequest
+
+    board = SimpleNamespace(
+        id=DASHBOARD_ID, uuid="active-uuid", slug="active-dashboard"
+    )
+    request = GetDashboardInfoRequest.model_validate(
+        {"identifier": identifier, "include_filter_values": True}
+    )
+    signature = inspect.Signature(
+        [inspect.Parameter("request", inspect.Parameter.POSITIONAL_OR_KEYWORD)]
+    )
+    with (
+        scope_header(encode(scope_payload(chart_filters))),
+        patch(
+            "superset.daos.dashboard.DashboardDAO.get_by_id_or_slug", return_value=board
+        ) as access,
+    ):
+        args, kwargs = apply_call_dashboard_scope(
+            "get_dashboard_info", signature, (), {"request": request}
+        )
+    assert args == ()
+    assert kwargs["request"] is request
+    access.assert_called_once_with(identifier)
+    assert request.filter_state is None
+
+
+@pytest.mark.parametrize("chart_filters", [{}, {"3": {"filters": [CLIENT_A]}}])
+def test_dropdown_scope_rejects_other_dashboard(chart_filters: dict[str, Any]) -> None:
+    """An empty chart_filter_map does not make discovery scope-neutral."""
+    from superset.mcp_service.dashboard.schemas import GetDashboardInfoRequest
+
+    request = GetDashboardInfoRequest.model_validate(
+        {"identifier": 8, "include_filter_values": True}
+    )
+    signature = inspect.Signature(
+        [inspect.Parameter("request", inspect.Parameter.POSITIONAL_OR_KEYWORD)]
+    )
+    with (
+        scope_header(encode(scope_payload(chart_filters))),
+        patch(
+            "superset.daos.dashboard.DashboardDAO.get_by_id_or_slug",
+            return_value=SimpleNamespace(id=8),
+        ),
+        pytest.raises(MCPDashboardScopeError, match="same accessible active dashboard"),
+    ):
+        apply_call_dashboard_scope("get_dashboard_info", signature, (request,), {})
+
+
+def test_dropdown_scope_uses_real_dashboard_authorization() -> None:
+    """The gate traverses DAO.raise_for_access, even when a lookup finds the row."""
+    from superset.exceptions import SupersetSecurityException
+    from superset.mcp_service.dashboard.schemas import GetDashboardInfoRequest
+    from superset.models.dashboard import Dashboard
+
+    board = Mock(id=DASHBOARD_ID)
+    board.raise_for_access.side_effect = SupersetSecurityException(Mock())
+    request = GetDashboardInfoRequest.model_validate(
+        {
+            "identifier": "12345678-1234-1234-1234-123456789012",
+            "include_filter_values": True,
+        }
+    )
+    signature = inspect.Signature(
+        [inspect.Parameter("request", inspect.Parameter.POSITIONAL_OR_KEYWORD)]
+    )
+    with (
+        scope_header(encode(scope_payload({}))),
+        patch.object(Dashboard, "get", return_value=board),
+        patch(
+            "superset.mcp_service.dashboard.permalink.get_dashboard_permalink",
+            return_value=None,
+        ),
+        pytest.raises(MCPDashboardScopeError, match="same accessible active dashboard"),
+    ):
+        apply_call_dashboard_scope("get_dashboard_info", signature, (request,), {})
+    board.raise_for_access.assert_called_once_with()
+
+
+def test_metadata_dashboard_info_keeps_neutral_scope_behavior() -> None:
+    """Metadata remains readable without discovery's dashboard/snapshot gate."""
+    from superset.mcp_service.dashboard.schemas import GetDashboardInfoRequest
+
+    request = GetDashboardInfoRequest.model_validate({"identifier": 8})
+    signature = inspect.Signature(
+        [inspect.Parameter("request", inspect.Parameter.POSITIONAL_OR_KEYWORD)]
+    )
+    with (
+        scope_header(encode(scope_payload({"3": {"filters": [CLIENT_A]}}))),
+        patch("superset.daos.dashboard.DashboardDAO.get_by_id_or_slug") as access,
+    ):
+        args, kwargs = apply_call_dashboard_scope(
+            "get_dashboard_info", signature, (request,), {}
+        )
+    assert args == (request,)
+    assert kwargs == {}
+    access.assert_not_called()
+
+
+def test_dropdown_scope_reads_json_request_form() -> None:
+    """JSON request forms cannot route discovery through the neutral branch."""
+    signature = inspect.Signature(
+        [inspect.Parameter("request", inspect.Parameter.POSITIONAL_OR_KEYWORD)]
+    )
+    request = json.dumps({"id": 8, "include_filter_values": True})
+    with (
+        scope_header(encode(scope_payload({}))),
+        patch(
+            "superset.daos.dashboard.DashboardDAO.get_by_id_or_slug",
+            return_value=SimpleNamespace(id=8),
+        ),
+        pytest.raises(MCPDashboardScopeError, match="same accessible active dashboard"),
+    ):
+        apply_call_dashboard_scope(
+            "get_dashboard_info", signature, (), {"request": request}
+        )
+
+
+def test_query_dataset_time_grain_refuses_dashboard_time_column_conflict() -> None:
+    """Dashboard time_column rewrite must not steal time_grain from another column."""
+    dataset = SimpleNamespace(
+        id=3,
+        table_name="orders",
+        main_dttm_col="ds",
+        columns=[
+            SimpleNamespace(column_name="ds", is_dttm=True),
+            SimpleNamespace(column_name="ship_date", is_dttm=True),
+            SimpleNamespace(column_name="client", is_dttm=False),
+        ],
+    )
+    request = QueryDatasetRequest(
+        dataset_id=3,
+        metrics=["count"],
+        columns=["ship_date"],
+        time_grain="P1M",
+    )
+    with (
+        scope_header(encode(CHART_SCOPE)),
+        dashboard([11]),
+        patch(
+            "superset.mcp_service.dataset.dataset_utils.resolve_dataset",
+            return_value=dataset,
+        ),
+        pytest.raises(
+            MCPDashboardScopeError,
+            match=(
+                "time_grain on 'ship_date' conflicts with the "
+                "dashboard's time filter on 'ds'"
+            ),
+        ),
+    ):
+        _rewrite("query_dataset", request)
+
+
+def test_query_dataset_time_grain_allows_matching_dashboard_time_column() -> None:
+    """Grouping by the same datetime column as the dashboard time filter succeeds."""
+    dataset = SimpleNamespace(
+        id=3,
+        table_name="orders",
+        main_dttm_col="ds",
+        columns=[
+            SimpleNamespace(column_name="ds", is_dttm=True),
+            SimpleNamespace(column_name="ship_date", is_dttm=True),
+            SimpleNamespace(column_name="client", is_dttm=False),
+        ],
+    )
+    request = QueryDatasetRequest(
+        dataset_id=3,
+        metrics=["count"],
+        columns=["ds"],
+        time_grain="P1M",
+    )
+    with (
+        scope_header(encode(CHART_SCOPE)),
+        dashboard([11]),
+        patch(
+            "superset.mcp_service.dataset.dataset_utils.resolve_dataset",
+            return_value=dataset,
+        ),
+    ):
+        rewritten = _rewrite("query_dataset", request)
+    assert rewritten.time_column == "ds"
+    assert rewritten.time_grain == "P1M"

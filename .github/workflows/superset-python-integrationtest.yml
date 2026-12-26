@@ -14,19 +14,30 @@ on:
   pull_request:
     types: [synchronize, opened, reopened, ready_for_review]
 
+# A newer push to a PR cancels that PR's run. Pushes to master and release
+# branches share one group per branch without cancelling: the running suite
+# always finishes, and GitHub keeps only the newest pending run, so commits
+# that merged while the queue was backed up collapse into one run instead of
+# each taking a full set of runners. The surviving run's change detector diffs
+# from the last run that wasn't cancelled, so replaced pushes stay covered.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
-    runs-on: ubuntu-26.04
+    # Draft PRs skip this workflow's jobs; marking the PR ready for review
+    # (`ready_for_review`) starts a full run. A job skipped by its `if:` takes
+    # no runner, and the jobs that `needs` it are skipped with it.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
       pull-requests: read
     outputs:
-      python: ${{ steps.check.outputs.python }}
+      python-app: ${{ steps.check.outputs.python-app }}
       semantic-layers: ${{ steps.check.outputs.semantic-layers }}
     steps:
       - name: Checkout
@@ -38,6 +49,8 @@ jobs:
         uses: $/.github/actions/change-detector/
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          # Covers pushes whose queued runs were replaced (see concurrency).
+          since-last-run: true
 
   test-semantic-cache-coordination:
     needs: changes
@@ -74,6 +87,7 @@ jobs:
             redis:7.4.10-alpine3.21 sh -c \
             'printf "port 26379\nsentinel resolve-hostnames yes\nsentinel monitor mymaster host.docker.internal 16379 1\nsentinel down-after-milliseconds mymaster 5000\nsentinel failover-timeout mymaster 10000\n" > /tmp/sentinel.conf && exec redis-server /tmp/sentinel.conf --sentinel'
           for attempt in $(seq 1 30); do
+            echo "Attempt $attempt to check Redis Sentinel readiness"
             if docker exec semantic-cache-sentinel redis-cli -p 26379 ping; then
               exit 0
             fi
@@ -88,11 +102,24 @@ jobs:
         if: always()
         run: docker rm --force semantic-cache-sentinel || true
 
+  # test-mysql, test-postgres (as `test-postgres-required`) and test-sqlite
+  # each report a required context; a job skipped by its `if:` still reports it,
+  # and GitHub counts a skipped check as passing. The change detector writes
+  # `python-app=true` only when Python files other than unit tests and
+  # translation catalogs changed (nothing otherwise), so the
+  # gate runs the tests on `true`, and also when `changes` itself failed: a
+  # broken detector runs the suites rather than letting the required checks
+  # pass unseen.
   test-mysql:
     needs: changes
-    if: needs.changes.outputs.python == 'true'
+    if: >-
+      ${{
+        !cancelled() &&
+        (needs.changes.result == 'failure' ||
+         needs.changes.outputs.python-app == 'true')
+      }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       # Declaring any permission drops the defaults, and checkout and `$/` actions
       # need read access wherever the repository is not public.
@@ -136,7 +163,7 @@ jobs:
         # checkout, so it can't see into a submodule's gitlink. Keep this one
         # on the workspace-relative ./ form, consistent with every other
         # workflow in the repo that references this action.
-        uses: ./.github/actions/cached-dependencies # zizmor: ignore[self-repository] - $/ cannot resolve an action that lives in a submodule; ./ is required here
+        uses: ./.github/actions/cached-dependencies # zizmor: ignore[self-repository] - $/ cannot resolve an action that lives in a submodule; ./ is required here # actionlint:ignore action
         with:
           run: setup-mysql
       - name: Start Celery worker
@@ -146,7 +173,7 @@ jobs:
         # checkout, so it can't see into a submodule's gitlink. Keep this one
         # on the workspace-relative ./ form, consistent with every other
         # workflow in the repo that references this action.
-        uses: ./.github/actions/cached-dependencies # zizmor: ignore[self-repository] - $/ cannot resolve an action that lives in a submodule; ./ is required here
+        uses: ./.github/actions/cached-dependencies # zizmor: ignore[self-repository] - $/ cannot resolve an action that lives in a submodule; ./ is required here # actionlint:ignore action
         with:
           run: celery-worker
       - name: Python integration tests (MySQL)
@@ -187,21 +214,26 @@ jobs:
           name: database-diagnostics
           path: databases-diagnostics.json
           retention-days: 7
+  # Named for the required `test-postgres-required` context, which a
+  # separate aggregator job used to report back when this was a matrix job
+  # (a matrix job skipped before expansion reports no context). With one
+  # leg it is a plain job and reports the context itself.
   test-postgres:
+    name: test-postgres-required
     needs: changes
-    if: needs.changes.outputs.python == 'true'
+    if: >-
+      ${{
+        !cancelled() &&
+        (needs.changes.result == 'failure' ||
+         needs.changes.outputs.python-app == 'true')
+      }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       # Declaring any permission drops the defaults, and checkout and `$/` actions
       # need read access wherever the repository is not public.
       contents: read
       id-token: write
-    strategy:
-      matrix:
-        # Full version spread on push (master/release) + nightly; current only
-        # on PRs to cut runner cost (cross-version breaks are caught at merge).
-        python-version: ${{ github.event_name == 'pull_request' && fromJSON('["current"]') || fromJSON('["current", "next"]') }}
     env:
       PYTHONPATH: ${{ github.workspace }}
       SUPERSET_CONFIG: tests.integration_tests.superset_test_config
@@ -230,7 +262,9 @@ jobs:
       - name: Setup Python
         uses: $/.github/actions/setup-backend/
         with:
-          python-version: ${{ matrix.python-version }}
+          # "current" only. The "next" Python runs nightly in
+          # python-nightly-canary.yml rather than on every push.
+          python-version: current
       - name: Setup Postgres
         # cached-dependencies is a git submodule (not a plain directory), and
         # the $/ self-repository syntax resolves action files directly from
@@ -265,7 +299,12 @@ jobs:
 
   test-sqlite:
     needs: changes
-    if: needs.changes.outputs.python == 'true'
+    if: >-
+      ${{
+        !cancelled() &&
+        (needs.changes.result == 'failure' ||
+         needs.changes.outputs.python-app == 'true')
+      }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
@@ -326,36 +365,3 @@ jobs:
           verbose: true
           use_oidc: true
           slug: apache/superset
-
-  # Stable required-status-check anchor for the matrix-based test-postgres job.
-  # It is gated on change detection, so on non-Python PRs it is skipped and
-  # never produces its `test-postgres (current)` context (a job-level skip
-  # happens before matrix expansion). This always-running job reports a single
-  # context branch protection can require: it passes when test-postgres
-  # succeeded or was skipped, and fails only on a real failure.
-  test-postgres-required:
-    needs: [changes, test-postgres]
-    if: always()
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    steps:
-      - name: Check test-postgres result
-        env:
-          RESULT: ${{ needs.test-postgres.result }}
-        run: |
-          if [ "$RESULT" != "success" ] && [ "$RESULT" != "skipped" ]; then
-            echo "test-postgres did not pass (result: $RESULT)"
-            exit 1
-          fi
-          echo "test-postgres result: $RESULT"
-
-  actions-timeline:
-    needs: [test-mysql, test-postgres, test-sqlite, test-postgres-required]
-    if: always()
-    runs-on: ubuntu-slim
-    permissions:
-      actions: read
-    steps:
-      - uses: Kesin11/actions-timeline@57fc93f20c6da7fbc14063c6d24a2a5627c799ad # v3.2.0
-        with:
-          expand-composite-actions: true

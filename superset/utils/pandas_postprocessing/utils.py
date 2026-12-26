@@ -14,9 +14,10 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Callable, Sequence
 from functools import partial, wraps
-from typing import Any, Callable
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -25,8 +26,6 @@ from pandas import DataFrame, NamedAgg
 
 from superset.constants import TimeGrain
 from superset.exceptions import InvalidPostProcessingError
-
-_PANDAS_VERSION = tuple(int(x) for x in pd.__version__.split(".")[:2])
 
 NUMPY_FUNCTIONS: dict[str, Callable[..., Any]] = {
     "average": np.average,
@@ -93,6 +92,13 @@ ALLOWLIST_CUMULATIVE_FUNCTIONS = (
     "cumsum",
 )
 
+# Month, quarter and year buckets are truncated to the start of the period, so
+# forecasts use start-anchored frequencies. History labelled just ahead of the
+# next period start keeps its offset from each following period start; any other
+# history steps whole calendar months and keeps its day of the month (see
+# `prophet._future_dates`). P1W is truncated to Monday by some engines and to
+# Sunday by others, so it steps a fixed seven days from whatever weekday the
+# history is aligned to.
 PROPHET_TIME_GRAIN_MAP: dict[str, str] = {
     TimeGrain.SECOND: "s",
     TimeGrain.FIVE_SECONDS: "5s",
@@ -108,12 +114,12 @@ PROPHET_TIME_GRAIN_MAP: dict[str, str] = {
     TimeGrain.HOUR: "h",
     TimeGrain.SIX_HOURS: "6h",
     TimeGrain.DAY: "D",
-    TimeGrain.WEEK: "W",
-    TimeGrain.MONTH: "ME" if _PANDAS_VERSION >= (2, 2) else "M",
-    TimeGrain.QUARTER: "QE" if _PANDAS_VERSION >= (2, 2) else "Q",
+    TimeGrain.WEEK: "7D",
+    TimeGrain.MONTH: "MS",
+    TimeGrain.QUARTER: "QS",
     # An alternate ISO-8601 spelling of QUARTER, as with HALF_HOUR above.
-    TimeGrain.QUARTER_YEAR: "QE" if _PANDAS_VERSION >= (2, 2) else "Q",
-    TimeGrain.YEAR: "YE" if _PANDAS_VERSION >= (2, 2) else "A",
+    TimeGrain.QUARTER_YEAR: "QS",
+    TimeGrain.YEAR: "YS",
     TimeGrain.WEEK_STARTING_SUNDAY: "W-SUN",
     TimeGrain.WEEK_STARTING_MONDAY: "W-MON",
     TimeGrain.WEEK_ENDING_SATURDAY: "W-SAT",
@@ -226,10 +232,21 @@ def _append_columns(
     assign method, which overwrites the original column in `base_df` if the column
     already exists, and appends the column if the name is not defined.
 
-    A mapping may do both at once, so the two halves are handled separately: an
-    entry whose source and target names match overwrites in place, and one that
-    renames is appended. Treating a mixed mapping as a whole would append the
-    column that was meant to be overwritten, leaving a duplicate label behind.
+    A mapping may do both at once, so the two halves are handled separately.
+    An entry is appended only when its target names a column the result does not
+    already have, which means the target differs from the source *and* is not
+    already in `base_df`. Everything else is written in place. Treating a mixed
+    mapping as a whole would append the column that was meant to be overwritten,
+    leaving a duplicate label behind.
+
+    Both parts of that condition are needed. `{'y': 'z'}` against a frame that
+    already has a `z` renames onto an existing label, so appending it duplicates
+    `z`. `{'latitude': 'latitude'}` names a target that is not in `base_df` at
+    all, which `geodetic_parse` does whenever the caller keeps the default
+    column name, and that must keep being written in place: appending it would
+    concatenate, and `pd.concat` unions the index rather than aligning to
+    `base_df`, so an `append_df` that does not share `base_df`'s index would
+    change the row count.
 
     Note that! this is a memory-intensive operation.
 
@@ -248,25 +265,47 @@ def _append_columns(
         # caller which mutates the result does not reach `base_df`.
         return base_df.copy()
 
-    overwritten = {key: value for key, value in columns.items() if key == value}
-    appended = {key: value for key, value in columns.items() if key != value}
+    # Two sources cannot both be written to one target. Rejecting that up front
+    # keeps the in-place write below from being handed a duplicate label, which
+    # pandas refuses, and keeps the append half from quietly returning a frame
+    # that carries the target label twice.
+    duplicate_targets = sorted(
+        {target for target, count in Counter(columns.values()).items() if count > 1}
+    )
+    if duplicate_targets:
+        raise InvalidPostProcessingError(
+            _(
+                "Columns mapped to the same target: %(columns)s",
+                columns=", ".join(duplicate_targets),
+            )
+        )
+
+    appended = {
+        key: value
+        for key, value in columns.items()
+        if value != key and value not in base_df.columns
+    }
+    overwritten = {key: value for key, value in columns.items() if key not in appended}
 
     _base_df = base_df
     if overwritten:
         # make sure to return a new DataFrame instead of changing the `base_df`.
         _base_df = base_df.copy()
-        # One column (list-wrapped, so a pivoted MultiIndex label's sub-columns
-        # resolve correctly) at a time rather than one bulk `.loc` set: pandas 3
-        # still lets `.loc` downcast a lossless float result (e.g. a rolling sum
-        # with no NaN) back to the base column's int64, but raises on a value
-        # that truly needs a wider dtype (e.g. NaN into int64) instead of
-        # silently upcasting the way pandas <3 did -- so that case falls back to
-        # plain column replacement, which allows the dtype to change.
-        for key in overwritten:
+        # One column at a time, keyed by target rather than by source, because
+        # the source name may differ from the target and it is the target that
+        # says which column to write. The label is list-wrapped so that a
+        # pivoted MultiIndex label's sub-columns resolve correctly, and the
+        # write is guarded because pandas 3 raises instead of widening the base
+        # column's dtype when the new values do not fit it, NaN into an int64
+        # column being the common case -- that falls back to plain column
+        # replacement, which allows the dtype to change.
+        for source, target in overwritten.items():
             try:
-                _base_df.loc[:, [key]] = append_df[[key]]
+                _base_df.loc[:, [target]] = append_df[[source]].rename(
+                    columns={source: target}
+                )
             except TypeError:
-                _base_df[key] = append_df[key]
+                _base_df[target] = append_df[source]
     if not appended:
         return _base_df
     # Select before renaming: `append_df` may carry columns the mapping does not

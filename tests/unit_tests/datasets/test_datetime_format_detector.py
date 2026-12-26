@@ -25,6 +25,7 @@ import pytest
 
 from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.datasets.datetime_format_detector import DatetimeFormatDetector
+from superset.utils.pandas import AmbiguousDatetimeFormatError
 
 
 @pytest.fixture
@@ -33,6 +34,7 @@ def mock_dataset() -> MagicMock:
     dataset = MagicMock(spec=SqlaTable)
     dataset.table_name = "test_table"
     dataset.schema = "test_schema"
+    dataset.catalog = None
     dataset.is_virtual = False
 
     # Mock the database engine and dialect for identifier quoting
@@ -105,6 +107,75 @@ def test_detect_column_format_success(
     mock_dataset.database.get_df.assert_called_once()
 
 
+def test_detect_column_format_ambiguous_day_month_order(
+    mock_dataset: MagicMock, mock_column: MagicMock
+) -> None:
+    """A sample that fits both month-first and day-first is not a failure."""
+    mock_dataset.database.get_df.return_value = pd.DataFrame(
+        {"date_column": ["01/02/2026", "02/02/2026"]}
+    )
+
+    detector = DatetimeFormatDetector(sample_size=100)
+
+    with pytest.raises(AmbiguousDatetimeFormatError):
+        detector.detect_column_format(mock_dataset, mock_column)
+
+
+@pytest.mark.parametrize(
+    "stored,expected",
+    [
+        # Nothing stored: the guess is not stored either
+        (None, None),
+        # May have been a guess
+        ("%m/%d/%Y", None),
+        # Doesn't fit the sample
+        ("%Y-%m-%d", None),
+        ("%d-%m-%Y", None),
+        # Only stored when month-first didn't fit
+        ("%d/%m/%Y", "%d/%m/%Y"),
+    ],
+)
+def test_detect_all_formats_force_ambiguous(
+    mock_dataset: MagicMock,
+    mock_column: MagicMock,
+    stored: str | None,
+    expected: str | None,
+) -> None:
+    """A forced run clears a stored format that an ambiguous sample can't confirm."""
+    mock_column.datetime_format = stored
+    mock_dataset.columns = [mock_column]
+    mock_dataset.database.get_df.return_value = pd.DataFrame(
+        {"date_column": ["01/02/2026", "02/02/2026"]}
+    )
+
+    results = DatetimeFormatDetector().detect_all_formats(mock_dataset, force=True)
+
+    assert mock_column.datetime_format == expected
+    assert results == {"date_column": expected}
+
+
+@pytest.mark.parametrize(
+    "query_result",
+    [
+        Exception("connection lost"),
+        [pd.DataFrame({"date_column": []})],
+        [pd.DataFrame({"date_column": ["n/a", "unknown"]})],
+    ],
+    ids=["query failed", "no rows", "no format fits"],
+)
+def test_detect_all_formats_force_keeps_format_without_result(
+    mock_dataset: MagicMock, mock_column: MagicMock, query_result: Any
+) -> None:
+    """A forced run that detects nothing leaves the stored format alone."""
+    mock_column.datetime_format = "%m/%d/%Y"
+    mock_dataset.columns = [mock_column]
+    mock_dataset.database.get_df.side_effect = query_result
+
+    DatetimeFormatDetector().detect_all_formats(mock_dataset, force=True)
+
+    assert mock_column.datetime_format == "%m/%d/%Y"
+
+
 def test_detect_column_format_non_temporal(
     mock_dataset: MagicMock, mock_column: MagicMock
 ) -> None:
@@ -139,7 +210,7 @@ def test_detect_column_format_error_handling(
     A failure while querying the target database (bad connection config,
     transient outage, permission errors, etc.) is expected and already
     fully handled -- it must not be captured as an ERROR-level exception,
-    since that floods Sentry with noise for every sample query a
+    since that floods error monitoring with noise for every sample query a
     misconfigured/unreachable database rejects.
     """
     # Simulate database error
@@ -299,7 +370,7 @@ def test_detect_column_format_query_has_no_is_not_null(
     captured_sql: list[str] = []
     original_get_df = mock_dataset.database.get_df
 
-    def capture_sql(sql: str, schema: str) -> pd.DataFrame:
+    def capture_sql(sql: str, catalog: str | None, schema: str | None) -> pd.DataFrame:
         captured_sql.append(sql)
         return original_get_df.return_value
 
@@ -346,7 +417,7 @@ def test_detect_column_format_runs_unmodified_sql_first(
 
     captured_sql: list[str] = []
 
-    def capture_sql(sql: str, schema: str) -> pd.DataFrame:
+    def capture_sql(sql: str, catalog: str | None, schema: str) -> pd.DataFrame:
         captured_sql.append(sql)
         return sample_data
 
@@ -367,7 +438,7 @@ def test_detect_column_format_retries_with_bounded_read_on_read_limit(
 
     captured_sql: list[str] = []
 
-    def reject_then_succeed(sql: str, schema: str) -> pd.DataFrame:
+    def reject_then_succeed(sql: str, catalog: str | None, schema: str) -> pd.DataFrame:
         captured_sql.append(sql)
         if "SETTINGS" not in sql:
             raise Exception(  # noqa: TRY002
@@ -419,7 +490,7 @@ def test_detect_column_format_failed_retry_surfaces_original_error(
     rejecting in-query SETTINGS), the WARNING carries the original read-limit
     error, not the retry failure."""
 
-    def reject_both(sql: str, schema: str) -> pd.DataFrame:
+    def reject_both(sql: str, catalog: str | None, schema: str) -> pd.DataFrame:
         if "SETTINGS" in sql:
             raise Exception(  # noqa: TRY002
                 "Code: 164. DB::Exception: Cannot modify 'read_overflow_mode' "

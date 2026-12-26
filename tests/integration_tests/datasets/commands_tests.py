@@ -79,17 +79,23 @@ class TestExportDatasetsCommand(SupersetTestCase):
 
         assert list(contents.keys()) == [
             "metadata.yaml",
-            f"datasets/examples/energy_usage_{example_dataset.id}.yaml",
-            "databases/examples.yaml",
+            f"datasets/examples_{example_db.id}/energy_usage_{example_dataset.id}.yaml",
+            f"databases/examples_{example_db.id}.yaml",
         ]
 
         metadata = yaml.safe_load(
-            contents[f"datasets/examples/energy_usage_{example_dataset.id}.yaml"]()
+            contents[
+                f"datasets/examples_{example_db.id}"
+                f"/energy_usage_{example_dataset.id}.yaml"
+            ]()
         )
 
         # sort columns for deterministic comparison
         metadata["columns"] = sorted(metadata["columns"], key=itemgetter("column_name"))
         metadata["metrics"] = sorted(metadata["metrics"], key=itemgetter("metric_name"))
+
+        # the partition mapping fields are absent: this dataset has no mapping, and
+        # they are only exported when set, so older Superset versions can import it
 
         # types are different depending on the backend
         type_map = {
@@ -118,8 +124,6 @@ class TestExportDatasetsCommand(SupersetTestCase):
                     "groupby": True,
                     "is_active": True,
                     "is_dttm": False,
-                    "partition_transform_is_monotonic": False,
-                    "partition_value_transform": None,
                     "python_date_format": None,
                     "type": type_map["source"],
                     "advanced_data_type": None,
@@ -136,8 +140,6 @@ class TestExportDatasetsCommand(SupersetTestCase):
                     "groupby": True,
                     "is_active": True,
                     "is_dttm": False,
-                    "partition_transform_is_monotonic": False,
-                    "partition_value_transform": None,
                     "python_date_format": None,
                     "type": type_map["target"],
                     "uuid": column_uuid_map["target"],
@@ -154,8 +156,6 @@ class TestExportDatasetsCommand(SupersetTestCase):
                     "groupby": True,
                     "is_active": True,
                     "is_dttm": False,
-                    "partition_transform_is_monotonic": False,
-                    "partition_value_transform": None,
                     "python_date_format": None,
                     "type": type_map["value"],
                     "advanced_data_type": None,
@@ -200,8 +200,6 @@ class TestExportDatasetsCommand(SupersetTestCase):
             "folders": None,
             "normalize_columns": False,
             "always_filter_main_dttm": False,
-            "partition_column": None,
-            "partition_mapped_column": None,
             "offset": 0,
             "params": None,
             "schema": get_example_default_schema(),
@@ -247,7 +245,10 @@ class TestExportDatasetsCommand(SupersetTestCase):
         contents = dict(command.run())
 
         metadata = yaml.safe_load(
-            contents[f"datasets/examples/energy_usage_{example_dataset.id}.yaml"]()
+            contents[
+                f"datasets/examples_{example_db.id}"
+                f"/energy_usage_{example_dataset.id}.yaml"
+            ]()
         )
         assert list(metadata.keys()) == [
             "table_name",
@@ -268,8 +269,6 @@ class TestExportDatasetsCommand(SupersetTestCase):
             "normalize_columns",
             "always_filter_main_dttm",
             "folders",
-            "partition_column",
-            "partition_mapped_column",
             "uuid",
             "metrics",
             "columns",
@@ -294,7 +293,7 @@ class TestExportDatasetsCommand(SupersetTestCase):
 
         assert list(contents.keys()) == [
             "metadata.yaml",
-            f"datasets/examples/energy_usage_{example_dataset.id}.yaml",
+            f"datasets/examples_{example_db.id}/energy_usage_{example_dataset.id}.yaml",
         ]
 
     @patch("superset.security.manager.g")
@@ -323,7 +322,7 @@ class TestExportDatasetsCommand(SupersetTestCase):
         command = ExportDatasetsCommand([example_dataset.id], export_related=False)
         contents = dict(command.run())
 
-        path = f"datasets/examples/{example_dataset.id}.yaml"
+        path = f"datasets/examples_{examples_db.id}/{example_dataset.id}.yaml"
         assert path in set(contents.keys())
         yaml_content = contents[path]()
         assert "table_name: 中文" in yaml_content

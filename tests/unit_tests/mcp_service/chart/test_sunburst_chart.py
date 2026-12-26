@@ -70,6 +70,7 @@ from superset.mcp_service.chart.schemas import (
     ColumnRef,
     CountryMapChartConfig,
     DeckScatterChartConfig,
+    FunnelChartConfig,
     GanttChartConfig,
     GanttSortByConfig,
     GaugeChartConfig,
@@ -79,11 +80,14 @@ from superset.mcp_service.chart.schemas import (
     GetChartDataRequest,
     GetChartPreviewRequest,
     HandlebarsChartConfig,
+    HeatmapChartConfig,
     HistogramChartConfig,
     InteractivePivotChartConfig,
     MixedTimeseriesChartConfig,
     PieChartConfig,
     PivotTableChartConfig,
+    RadarChartConfig,
+    SankeyChartConfig,
     SunburstChartConfig,
     SunburstNativeMetricColumn,
     TableChartConfig,
@@ -125,6 +129,7 @@ from superset.utils.core import GenericDataType
 from tests.unit_tests.mcp_service.chart.query_result_fixtures import (
     chart_data_command_result,
 )
+from tests.unit_tests.mcp_service.conftest import regular_user
 
 
 @pytest.fixture(autouse=True)
@@ -395,6 +400,18 @@ def _registered_query_role_matrix() -> list[ChartConfig]:
         ),
         BubbleChartConfig(
             entity=ColumnRef(name="region"), x=metric, y=metric, size=metric
+        ),
+        FunnelChartConfig(dimension=ColumnRef(name="stage"), metric=metric),
+        HeatmapChartConfig(
+            x_axis=ColumnRef(name="region"),
+            y_axis=ColumnRef(name="segment"),
+            metric=metric,
+        ),
+        RadarChartConfig(metrics=[metric], groupby=[ColumnRef(name="region")]),
+        SankeyChartConfig(
+            source=ColumnRef(name="region"),
+            target=ColumnRef(name="segment"),
+            metric=metric,
         ),
         *[
             XYChartConfig(
@@ -797,7 +814,7 @@ async def test_get_chart_data_fallback_uses_rebound_chart_identity() -> None:
     with (
         patch(
             "superset.mcp_service.auth.get_user_from_request",
-            return_value=Mock(id=1, username="admin", roles=[], groups=[]),
+            return_value=regular_user(id=1, username="admin", roles=[], groups=[]),
         ),
         patch(
             "superset.mcp_service.chart.tool.get_chart_data.find_chart_by_identifier",
@@ -1171,8 +1188,27 @@ def test_registered_same_viz_role_registry_is_complete_across_update_products(
         # aliases. Exercise their preservation in every update product.
         stale_roles["percent_metrics"] = deepcopy(mapped["metrics"][:1])
     if isinstance(config, MixedTimeseriesChartConfig):
-        # Valid secondary controls survive omissions. Use malformed values to
-        # test rejection instead of valid strings representing native settings.
+        # Native role families omitted from the typed request are retained and
+        # validated at compile time, not removed by the merge. Their full-state
+        # coverage lives in test_mixed_copy_merge; do not seed them as stale aliases.
+        for key in {
+            "columns",
+            "series_columns",
+            "series",
+            "orderby",
+            "order_by_cols",
+            "series_limit_metric",
+            "timeseries_limit_metric",
+            "having_b",
+            "where_b",
+            "series_columns_b",
+            "columns_b",
+            "order_by_cols_b",
+            "filters_b",
+            "extra_filters_b",
+        }:
+            stale_roles.pop(key, None)
+        # Invalid modeled secondary shapes still must not be resurrected.
         for key in role_keys & MixedTimeseriesChartConfig.model_fields.keys():
             stale_roles[key] = {"malformed": ["stale"]}
     # Gantt's typed schema rejects unmodeled native controls, so its mapper owns
@@ -4218,7 +4254,7 @@ def test_cached_update_preview_rejects_orphan_grain_before_recaching() -> None:
     with (
         patch(
             "superset.mcp_service.auth.get_user_from_request",
-            return_value=Mock(id=1, username="admin", roles=[], groups=[]),
+            return_value=regular_user(id=1, username="admin", roles=[], groups=[]),
         ),
         patch(
             "superset.mcp_service.chart.tool.update_chart_preview._find_dataset",
@@ -4268,7 +4304,9 @@ def test_cached_update_preview_rebinds_datasource_and_stays_unsaved() -> None:
         _dataset: object,
         *,
         run_compile_check: bool,
+        temporal_form_data: dict[str, object] | None = None,
     ) -> Mock:
+        assert temporal_form_data is not None
         if run_compile_check:
             compile_calls.append(deepcopy(form_data))
         return Mock(success=True)
@@ -4279,7 +4317,7 @@ def test_cached_update_preview_rebinds_datasource_and_stays_unsaved() -> None:
     with (
         patch(
             "superset.mcp_service.auth.get_user_from_request",
-            return_value=Mock(id=1, username="admin", roles=[], groups=[]),
+            return_value=regular_user(id=1, username="admin", roles=[], groups=[]),
         ),
         patch(
             "superset.mcp_service.chart.tool.update_chart_preview._find_dataset",
@@ -4356,7 +4394,7 @@ def test_cached_update_preview_honors_explicit_sunburst_clears(
     with (
         patch(
             "superset.mcp_service.auth.get_user_from_request",
-            return_value=Mock(id=1, username="admin", roles=[], groups=[]),
+            return_value=regular_user(id=1, username="admin", roles=[], groups=[]),
         ),
         patch(
             "superset.mcp_service.chart.tool.update_chart_preview._find_dataset",
@@ -4516,7 +4554,7 @@ def test_cached_sunburst_cross_viz_rebind_discards_stale_identity(
     with (
         patch(
             "superset.mcp_service.auth.get_user_from_request",
-            return_value=Mock(id=1, username="admin", roles=[], groups=[]),
+            return_value=regular_user(id=1, username="admin", roles=[], groups=[]),
         ),
         patch(
             "superset.mcp_service.chart.tool.update_chart_preview._find_dataset",
@@ -4599,7 +4637,7 @@ async def test_saved_update_product_paths_reject_same_and_cross_viz_orphan_grain
     with (
         patch(
             "superset.mcp_service.auth.get_user_from_request",
-            return_value=Mock(id=1, username="admin", roles=[], groups=[]),
+            return_value=regular_user(id=1, username="admin", roles=[], groups=[]),
         ),
         patch(
             "superset.mcp_service.chart.tool.update_chart.find_chart_by_identifier",
@@ -4683,7 +4721,7 @@ def test_update_chart_preview_product_path_preserves_cached_sunburst_state() -> 
     with (
         patch(
             "superset.mcp_service.auth.get_user_from_request",
-            return_value=Mock(id=1, username="admin", roles=[], groups=[]),
+            return_value=regular_user(id=1, username="admin", roles=[], groups=[]),
         ),
         patch(
             "superset.mcp_service.chart.tool.update_chart_preview._find_dataset",
@@ -4747,6 +4785,7 @@ def test_cached_mixed_timeseries_update_preserves_native_controls() -> None:
         y=[ColumnRef(name="Sales", aggregate="SUM")],
         y_secondary=[ColumnRef(name="Profit", aggregate="SUM")],
         show_value=False,
+        group_by=[],  # Explicit grouping replacement clears legacy aliases.
     )
     request = UpdateChartPreviewRequest(
         form_data_key="mixed-key",
@@ -4769,7 +4808,7 @@ def test_cached_mixed_timeseries_update_preserves_native_controls() -> None:
     with (
         patch(
             "superset.mcp_service.auth.get_user_from_request",
-            return_value=Mock(id=1, username="admin", roles=[], groups=[]),
+            return_value=regular_user(id=1, username="admin", roles=[], groups=[]),
         ),
         patch(
             "superset.mcp_service.chart.tool.update_chart_preview._find_dataset",
@@ -4855,7 +4894,7 @@ def test_cached_update_deletes_explicit_null_mapping_envelopes() -> None:
     with (
         patch(
             "superset.mcp_service.auth.get_user_from_request",
-            return_value=Mock(id=1, username="admin", roles=[], groups=[]),
+            return_value=regular_user(id=1, username="admin", roles=[], groups=[]),
         ),
         patch(
             "superset.mcp_service.chart.tool.update_chart_preview._find_dataset",
@@ -5030,7 +5069,7 @@ async def test_generate_chart_product_path_returns_sunburst_preview() -> None:
         warnings={},
         error=None,
     )
-    user = Mock(id=1, username="admin", roles=[], groups=[])
+    user = regular_user(id=1, username="admin", roles=[], groups=[])
 
     with (
         patch(
@@ -5088,7 +5127,7 @@ async def test_unsaved_generate_ignores_native_chart_and_datasource_identity(
     with (
         patch(
             "superset.mcp_service.auth.get_user_from_request",
-            return_value=Mock(id=1, username="admin", roles=[], groups=[]),
+            return_value=regular_user(id=1, username="admin", roles=[], groups=[]),
         ),
         patch(
             "superset.mcp_service.chart.validation.ValidationPipeline."
@@ -5158,7 +5197,7 @@ async def test_saved_generate_assigns_only_the_new_chart_identity() -> None:
     with (
         patch(
             "superset.mcp_service.auth.get_user_from_request",
-            return_value=Mock(id=1, username="admin", roles=[], groups=[]),
+            return_value=regular_user(id=1, username="admin", roles=[], groups=[]),
         ),
         patch(
             "superset.mcp_service.chart.validation.ValidationPipeline."
@@ -5234,7 +5273,7 @@ async def test_generate_chart_rejects_orphan_grain_before_caching_preview() -> N
     with (
         patch(
             "superset.mcp_service.auth.get_user_from_request",
-            return_value=Mock(id=1, username="admin", roles=[], groups=[]),
+            return_value=regular_user(id=1, username="admin", roles=[], groups=[]),
         ),
         patch(
             "superset.mcp_service.chart.validation.ValidationPipeline."
@@ -5304,7 +5343,7 @@ async def test_cross_viz_preview_update_and_immediate_save_report_sunburst_state
     with (
         patch(
             "superset.mcp_service.auth.get_user_from_request",
-            return_value=Mock(id=1, username="admin", roles=[], groups=[]),
+            return_value=regular_user(id=1, username="admin", roles=[], groups=[]),
         ),
         patch(
             "superset.mcp_service.chart.tool.update_chart.find_chart_by_identifier",
@@ -5340,7 +5379,7 @@ async def test_cross_viz_preview_update_and_immediate_save_report_sunburst_state
     with (
         patch(
             "superset.mcp_service.auth.get_user_from_request",
-            return_value=Mock(id=1, username="admin", roles=[], groups=[]),
+            return_value=regular_user(id=1, username="admin", roles=[], groups=[]),
         ),
         patch(
             "superset.mcp_service.chart.tool.update_chart_preview._find_dataset",
@@ -5391,7 +5430,7 @@ async def test_cross_viz_preview_update_and_immediate_save_report_sunburst_state
     with (
         patch(
             "superset.mcp_service.auth.get_user_from_request",
-            return_value=Mock(id=1, username="admin", roles=[], groups=[]),
+            return_value=regular_user(id=1, username="admin", roles=[], groups=[]),
         ),
         patch(
             "superset.mcp_service.chart.tool.update_chart.find_chart_by_identifier",

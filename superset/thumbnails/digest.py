@@ -20,7 +20,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from flask import current_app as app
+from flask import current_app as app, has_request_context, request
 
 from superset import security_manager
 from superset.tasks.exceptions import ExecutorNotFoundError
@@ -30,11 +30,15 @@ from superset.utils.core import override_user
 from superset.utils.hashing import hash_from_str
 
 if TYPE_CHECKING:
+    from flask_appbuilder.security.sqla.models import User
+
     from superset.connectors.sqla.models import BaseDatasource, SqlaTable
     from superset.models.dashboard import Dashboard
     from superset.models.slice import Slice
 
 logger = logging.getLogger(__name__)
+
+_EXECUTOR_USER_CACHE_KEY = "superset.thumbnail_executor_users"
 
 
 def _adjust_string_for_executor(
@@ -51,6 +55,27 @@ def _adjust_string_for_executor(
         unique_string = f"{unique_string}\n{executor}"
 
     return unique_string
+
+
+def _find_executor_user(executor: str) -> User | None:
+    """
+    Look up the executor's user, once per request.
+
+    List endpoints compute a digest for every row, and every row usually has
+    the same executor, so the lookup result is kept on the request's WSGI
+    environ (not ``g``, which can outlive a request when an outer app context
+    is pushed) for the rest of the request. Outside a request the lookup is
+    not cached.
+    """
+    if not has_request_context():
+        return security_manager.find_user(executor)
+
+    cache: dict[str, User | None] = request.environ.setdefault(
+        _EXECUTOR_USER_CACHE_KEY, {}
+    )
+    if executor not in cache:
+        cache[executor] = security_manager.find_user(executor)
+    return cache[executor]
 
 
 def _adjust_string_with_rls(
@@ -71,9 +96,8 @@ def _adjust_string_with_rls(
     # user installed by override_user() below) would never enter the digest --
     # letting two guest tokens with the same username but different rls
     # collide on one cache entry.
-    user = (
-        security_manager.get_current_guest_user_if_guest()
-        or security_manager.find_user(executor)
+    user = security_manager.get_current_guest_user_if_guest() or _find_executor_user(
+        executor
     )
 
     if user:
@@ -105,15 +129,33 @@ def _adjust_string_with_rls(
     return unique_string
 
 
-def get_dashboard_digest(dashboard: Dashboard) -> str | None:
+def _get_thumbnail_executor(
+    model: Dashboard | Slice,
+) -> tuple[ExecutorType, str] | None:
+    """
+    Resolve the thumbnail executor, keying an embedded guest on itself when
+    ``CURRENT_USER`` cannot resolve from its username (guest tokens may carry
+    an empty one), so the guest's row level rules still enter the digest.
+    """
+    executors = app.config["THUMBNAIL_EXECUTORS"]
     try:
-        executor_type, executor = get_executor(
-            executors=app.config["THUMBNAIL_EXECUTORS"],
-            model=dashboard,
+        return get_executor(
+            executors=executors,
+            model=model,
             current_user=get_current_user(),
         )
     except ExecutorNotFoundError:
+        if ExecutorType.CURRENT_USER in executors and (
+            guest := security_manager.get_current_guest_user_if_guest()
+        ):
+            return ExecutorType.CURRENT_USER, guest.username
         return None
+
+
+def get_dashboard_digest(dashboard: Dashboard) -> str | None:
+    if not (chosen := _get_thumbnail_executor(dashboard)):
+        return None
+    executor_type, executor = chosen
 
     if func := app.config["THUMBNAIL_DASHBOARD_DIGEST_FUNC"]:
         return func(dashboard, executor_type, executor)
@@ -132,14 +174,9 @@ def get_dashboard_digest(dashboard: Dashboard) -> str | None:
 
 
 def get_chart_digest(chart: Slice) -> str | None:
-    try:
-        executor_type, executor = get_executor(
-            executors=app.config["THUMBNAIL_EXECUTORS"],
-            model=chart,
-            current_user=get_current_user(),
-        )
-    except ExecutorNotFoundError:
+    if not (chosen := _get_thumbnail_executor(chart)):
         return None
+    executor_type, executor = chosen
 
     if func := app.config["THUMBNAIL_CHART_DIGEST_FUNC"]:
         return func(chart, executor_type, executor)

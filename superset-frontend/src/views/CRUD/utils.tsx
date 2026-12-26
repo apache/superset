@@ -27,7 +27,7 @@ import {
 } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
 import { isMobileConsumptionEnabled } from 'src/hooks/useIsMobile';
-import Chart from 'src/types/Chart';
+import { Chart } from 'src/types/Chart';
 import {
   deletedToastContent,
   rememberArchivedType,
@@ -43,14 +43,21 @@ import type {
 import SupersetText from 'src/utils/textUtils';
 import { findPermission } from 'src/utils/findPermission';
 import { User } from 'src/types/bootstrapTypes';
+import {
+  TIME_RANGE_ADJUSTMENTS_FINGERPRINT_KEY,
+  TIME_RANGE_ADJUSTMENTS_KEY,
+  type TimeRangeAdjustment,
+} from 'src/components/TimeRangeAdjustmentList/types';
 import getBootstrapData from 'src/utils/getBootstrapData';
 import { RecentActivity, WelcomeTable } from 'src/features/home/types';
 import { normalizeSubjectToPickerValue } from 'src/features/subjects/SubjectPicker/utils';
+import { announceIfDeferred } from 'src/core/deferredWrites';
 import {
   Dashboard,
   EncryptedExtraField,
   FileEncryptedExtraFields,
   Filter,
+  ImportError,
   TableTab,
 } from './types';
 
@@ -221,7 +228,7 @@ export const getUserEditableObjects = (
   }).then(res => res.json?.result);
 
 export const getFilteredChartsandDashboards = (
-  addDangerToast: (arg1: string, arg2: any) => any,
+  addDangerToast: (message: string) => void,
   filters: Filter[],
   dashboardSelectColumns?: string[],
   chartSelectColumns?: string[],
@@ -241,11 +248,12 @@ export const getFilteredChartsandDashboards = (
     .then(([chartRes, dashboardRes]) => ({
       other: [...chartRes.json.result, ...dashboardRes.json.result],
     }))
-    .catch(errMsg => {
-      addDangerToast(
-        t('There was an error fetching the filtered charts and dashboards:'),
-        errMsg,
+    .catch(async response => {
+      const { error } = await getClientErrorObject(response);
+      const message = t(
+        'There was an error fetching the filtered charts and dashboards:',
       );
+      addDangerToast(`${message} ${error}`);
       return { other: [] };
     });
 };
@@ -253,7 +261,7 @@ export const getFilteredChartsandDashboards = (
 export const getRecentActivityObjs = (
   userId: string | number,
   recent: string,
-  addDangerToast: (arg1: string, arg2: any) => any,
+  addDangerToast: (message: string) => void,
   filters: Filter[],
 ) =>
   SupersetClient.get({ endpoint: recent }).then(recentsRes => {
@@ -378,10 +386,11 @@ export function handleChartDelete(
   SupersetClient.delete({
     endpoint: `/api/v1/chart/${id}`,
   }).then(
-    () => {
+    response => {
       if (chartFilter === 'Mine') refreshData(filters);
       else if (chartFilter && getData) getData(chartFilter as TableTab);
       else refreshData();
+      if (announceIfDeferred(response, addSuccessToast)) return;
       rememberArchivedType('chart');
       const toast = deletedToastContent(sliceName, 'chart');
       addSuccessToast(toast.text, toast.options);
@@ -404,7 +413,7 @@ export function handleDashboardDelete(
   return SupersetClient.delete({
     endpoint: `/api/v1/dashboard/${id}`,
   }).then(
-    () => {
+    response => {
       const filters = {
         pageIndex: 0,
         pageSize: PAGE_SIZE,
@@ -426,6 +435,7 @@ export function handleDashboardDelete(
       else if (dashboardFilter === 'Other' && getData)
         getData(dashboardFilter as TableTab);
       else refreshData();
+      if (announceIfDeferred(response, addSuccessToast)) return;
       rememberArchivedType('dashboard');
       const toast = deletedToastContent(dashboardTitle, 'dashboard');
       addSuccessToast(toast.text, toast.options);
@@ -571,6 +581,50 @@ export const getSSHPrivateKeyPasswordsNeeded = (
       .map(([fileName]) => fileName),
   );
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isTimeRangeAdjustment = (value: unknown): value is TimeRangeAdjustment =>
+  isRecord(value) &&
+  (value.kind === 'time_range_limit' || value.kind === 'filter_default') &&
+  typeof value.dashboard === 'string' &&
+  typeof value.name === 'string' &&
+  typeof value.field === 'string' &&
+  typeof value.old_label === 'string' &&
+  typeof value.new_label === 'string';
+
+export const isTimeRangeAdjustments = (
+  payload: unknown,
+): payload is { [TIME_RANGE_ADJUSTMENTS_KEY]: TimeRangeAdjustment[] } =>
+  isRecord(payload) &&
+  Array.isArray(payload[TIME_RANGE_ADJUSTMENTS_KEY]) &&
+  payload[TIME_RANGE_ADJUSTMENTS_KEY].every(isTimeRangeAdjustment);
+
+const errorExtras = (errors: unknown): Record<string, unknown>[] =>
+  Array.isArray(errors)
+    ? errors.flatMap(error =>
+        isRecord(error) && isRecord(error.extra) ? [error.extra] : [],
+      )
+    : [];
+
+export const getTimeRangeAdjustments = (
+  errors: unknown,
+): TimeRangeAdjustment[] =>
+  errorExtras(errors).flatMap(extra =>
+    Object.values(extra).flatMap(payload =>
+      isTimeRangeAdjustments(payload)
+        ? payload[TIME_RANGE_ADJUSTMENTS_KEY]
+        : [],
+    ),
+  );
+
+export const getTimeRangeAdjustmentsFingerprint = (
+  errors: unknown,
+): string | undefined =>
+  errorExtras(errors)
+    .map(extra => extra[TIME_RANGE_ADJUSTMENTS_FINGERPRINT_KEY])
+    .find((value): value is string => typeof value === 'string');
+
 export const getAlreadyExists = (errors: Record<string, any>[]) =>
   errors.flatMap(error =>
     Object.entries(error.extra)
@@ -603,29 +657,56 @@ export const getEncryptedExtraFieldsNeeded = (
           .map((e: string) => {
             const match = e.match(ENCRYPTED_EXTRA_FIELD_REGEX);
             if (!match) return null;
-            const path = match[1];
+            const [, path] = match;
             return { path, label: match[2] || path };
           })
           .filter(Boolean) as EncryptedExtraField[],
       })),
   );
 
+// Key of a failed import's `extra` listing the fields the server does not
+// recognise, beside the per-file keys and `issue_codes`.
+const UNKNOWN_FIELDS_KEY = 'unknown_fields';
+
+const NON_FILE_EXTRA_KEYS = new Set([
+  'issue_codes',
+  UNKNOWN_FIELDS_KEY,
+  TIME_RANGE_ADJUSTMENTS_FINGERPRINT_KEY,
+]);
+
+/**
+ * Lists the fields a failed import does not recognise, as `<file>: <field path>`.
+ */
+export const getUnknownFields = (errors: ImportError[]): string[] =>
+  errors.flatMap(
+    error => (error.extra?.[UNKNOWN_FIELDS_KEY] as string[] | undefined) ?? [],
+  );
+
 export const hasTerminalValidation = (errors: Record<string, any>[]) =>
   errors.some(error => {
-    const noIssuesCodes = Object.entries(error.extra).filter(
-      ([key]) => key !== 'issue_codes',
+    const extra = error.extra || {};
+    const fileErrors = Object.entries(extra).filter(
+      ([key]) => !NON_FILE_EXTRA_KEYS.has(key),
     );
 
-    if (noIssuesCodes.length === 0) return true;
+    // Unknown fields alone are fixable: the user can choose to skip them.
+    // A time range adjustment fingerprint alone asks the user to confirm.
+    if (fileErrors.length === 0) {
+      return (
+        !(UNKNOWN_FIELDS_KEY in extra) &&
+        typeof extra[TIME_RANGE_ADJUSTMENTS_FINGERPRINT_KEY] !== 'string'
+      );
+    }
 
-    return !noIssuesCodes.every(
+    return !fileErrors.every(
       ([, payload]) =>
         isNeedsPassword(payload) ||
         isAlreadyExists(payload) ||
         isNeedsSSHPassword(payload) ||
         isNeedsSSHPrivateKey(payload) ||
         isNeedsSSHPrivateKeyPassword(payload) ||
-        isNeedsEncryptedExtraField(payload),
+        isNeedsEncryptedExtraField(payload) ||
+        isTimeRangeAdjustments(payload),
     );
   });
 

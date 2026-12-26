@@ -21,7 +21,9 @@ Orchestrates schema, dataset, and runtime validations.
 """
 
 import logging
-from typing import Any, Dict, List, Tuple
+from typing import Any
+
+from pydantic import ValidationError
 
 from superset.mcp_service.chart.schemas import (
     ChartConfig,
@@ -52,7 +54,7 @@ class ValidationResult:
         is_valid: bool,
         request: GenerateChartRequest | None = None,
         error: ChartGenerationError | None = None,
-        warnings: Dict[str, Any] | None = None,
+        warnings: dict[str, Any] | None = None,
     ):
         self.is_valid = is_valid
         self.request = request
@@ -70,8 +72,8 @@ class ValidationPipeline:
 
     @staticmethod
     def validate_request(
-        request_data: Dict[str, Any],
-    ) -> Tuple[bool, GenerateChartRequest | None, ChartGenerationError | None]:
+        request_data: dict[str, Any],
+    ) -> tuple[bool, GenerateChartRequest | None, ChartGenerationError | None]:
         """
         Validate a chart generation request through all validation layers.
 
@@ -88,7 +90,7 @@ class ValidationPipeline:
 
     @staticmethod
     def validate_request_with_warnings(
-        request_data: Dict[str, Any],
+        request_data: dict[str, Any],
     ) -> ValidationResult:
         """
         Validate a chart generation request and return warnings as metadata.
@@ -107,7 +109,6 @@ class ValidationPipeline:
             if not is_valid:
                 return ValidationResult(is_valid=False, error=error)
 
-            # Ensure request is not None
             if request is None:
                 return ValidationResult(is_valid=False, error=error)
             if request.dataset_id is None:
@@ -132,7 +133,10 @@ class ValidationPipeline:
             # Canonicalize against the same authorized schema used by
             # validation. Ambiguous case-insensitive matches must fail rather
             # than silently selecting one dataset field.
-            from .dataset_validator import GanttSemanticNormalizationError
+            from .dataset_validator import (
+                DatasetValidator,
+                GanttSemanticNormalizationError,
+            )
 
             try:
                 normalized_request = ValidationPipeline._normalize_column_names(
@@ -165,6 +169,12 @@ class ValidationPipeline:
                         ],
                         error_code="GANTT_SEMANTIC_VALIDATION_ERROR",
                     ),
+                )
+            except ValidationError as ex:
+                return ValidationResult(
+                    is_valid=False,
+                    request=request,
+                    error=DatasetValidator.normalization_error(ex),
                 )
             except ValueError as ex:
                 return ValidationResult(
@@ -202,19 +212,21 @@ class ValidationPipeline:
             )
 
         except Exception as e:
-            logger.exception("Validation pipeline error")
             from superset.mcp_service.utils.error_builder import (
                 ChartErrorBuilder,
             )
+            from superset.mcp_service.utils.tool_errors import (
+                log_tool_exception,
+                tool_error_message,
+            )
 
-            # SECURITY FIX: Sanitize validation error to prevent information disclosure.
-            # logger.exception above already logged the original error; pass
-            # log_original=False so the sanitizer does not log it a second time at INFO.
-            sanitized_reason = _sanitize_validation_error(e, log_original=False)
+            log_tool_exception("Validation pipeline error", e)
             error = ChartErrorBuilder.build_error(
                 error_type="validation_system_error",
                 template_key="validation_error",
-                template_vars={"reason": sanitized_reason},
+                template_vars={
+                    "reason": tool_error_message("Validation pipeline error", e)
+                },
                 error_code="VALIDATION_PIPELINE_ERROR",
             )
             return ValidationResult(is_valid=False, error=error)
@@ -237,7 +249,7 @@ class ValidationPipeline:
         config: ChartConfig,
         dataset_id: int | str,
         dataset_context: DatasetContext | None = None,
-    ) -> Tuple[bool, ChartGenerationError | None]:
+    ) -> tuple[bool, ChartGenerationError | None]:
         """Validate configuration against dataset schema."""
         try:
             from .dataset_validator import DatasetValidator
@@ -259,7 +271,7 @@ class ValidationPipeline:
     @staticmethod
     def _validate_runtime(
         config: ChartConfig, dataset_id: int | str
-    ) -> Tuple[bool, Dict[str, Any] | None]:
+    ) -> tuple[bool, dict[str, Any] | None]:
         """
         Validate runtime issues (performance, compatibility).
 
@@ -332,7 +344,11 @@ class ValidationPipeline:
                 update={"chart_name": request.chart_name}
             )
 
-        except (GanttSemanticNormalizationError, AmbiguousDatasetReferenceError):
+        except (
+            GanttSemanticNormalizationError,
+            AmbiguousDatasetReferenceError,
+            ValidationError,
+        ):
             # These name a real, actionable schema conflict rather than a
             # transient normalization failure; callers map them to structured
             # errors instead of silently querying an unresolved reference.
@@ -345,8 +361,8 @@ class ValidationPipeline:
 
     @staticmethod
     def validate_filters(
-        filters: List[Any],
-    ) -> Tuple[bool, ChartGenerationError | None]:
+        filters: list[Any],
+    ) -> tuple[bool, ChartGenerationError | None]:
         """
         Validate filter logic for contradictions and empty results.
 
@@ -359,7 +375,6 @@ class ValidationPipeline:
         if not filters:
             return True, None
 
-        # Check for contradictory filters
         if ValidationPipeline._has_contradictory_filters(filters):
             from superset.mcp_service.utils.error_builder import (
                 ChartErrorBuilder,
@@ -378,7 +393,6 @@ class ValidationPipeline:
                 error_code="CONTRADICTORY_FILTERS",
             )
 
-        # Check for filters likely to return empty
         if empty_warnings := ValidationPipeline._check_empty_result_filters(filters):
             from superset.mcp_service.utils.error_builder import (
                 ChartErrorBuilder,
@@ -399,17 +413,16 @@ class ValidationPipeline:
         return True, None
 
     @staticmethod
-    def _has_contradictory_filters(filters: List[Any]) -> bool:
+    def _has_contradictory_filters(filters: list[Any]) -> bool:
         """Check if filters contain logical contradictions."""
         # Group filters by column
-        column_filters: Dict[str, List[Any]] = {}
+        column_filters: dict[str, list[Any]] = {}
         for f in filters:
             col = f.column
             if col not in column_filters:
                 column_filters[col] = []
             column_filters[col].append(f)
 
-        # Check for contradictions within same column
         for _col, col_filters in column_filters.items():
             # Check for > X AND < Y where X >= Y
             gt_values = [f.value for f in col_filters if f.op == ">"]
@@ -431,7 +444,7 @@ class ValidationPipeline:
         return False
 
     @staticmethod
-    def _check_empty_result_filters(filters: List[Any]) -> List[str]:
+    def _check_empty_result_filters(filters: list[Any]) -> list[str]:
         """Check for filter patterns that commonly result in empty results."""
         warnings = []
 
@@ -439,7 +452,6 @@ class ValidationPipeline:
             col_lower = f.column.lower()
             val_str = str(f.value).lower() if f.value is not None else ""
 
-            # Check for common empty result patterns
             if f.op == "=" and any(
                 pattern in val_str
                 for pattern in ["deleted", "archived", "inactive", "disabled"]

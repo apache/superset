@@ -23,18 +23,13 @@ import logging
 from typing import Annotated, Any, cast
 
 from fastmcp import Context
-from marshmallow import ValidationError
 from pydantic import Field
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import subqueryload
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
 from superset.commands.dashboard.exceptions import DashboardNotFoundError
-from superset.commands.exceptions import CommandException, ForbiddenError
 from superset.exceptions import (
-    SupersetParseError,
     SupersetSecurityException,
-    SupersetTemplateException,
 )
 from superset.explore.permalink.types import ExplorePermalinkValue
 from superset.extensions import event_logger
@@ -47,6 +42,11 @@ from superset.mcp_service.chart.chart_utils import (
     DatasetValidationResult,
     validate_chart_dataset,
     validate_chart_semantic_view,
+)
+from superset.mcp_service.chart.permalink_helpers import (
+    get_explore_permalink,
+    permalink_chart_id,
+    permalink_form_data,
 )
 from superset.mcp_service.chart.schemas import (
     ChartError,
@@ -61,6 +61,7 @@ from superset.mcp_service.privacy import (
     redact_chart_data_model_fields,
     user_can_view_data_model_metadata,
 )
+from superset.mcp_service.utils.tool_errors import internal_error_response
 from superset.utils.core import DatasourceType
 
 logger = logging.getLogger(__name__)
@@ -80,8 +81,10 @@ def _build_unsaved_chart_info(form_data_key: str) -> ChartInfo | ChartError:
     try:
         form_data = utils_json.loads(cached_form_data)
     except (TypeError, ValueError) as e:
-        return ChartError(
-            error=f"Failed to parse cached form_data: {e}",
+        return internal_error_response(
+            ChartError,
+            "Failed to parse cached form_data",
+            e,
             error_type="ParseError",
         )
     if not isinstance(form_data, dict):
@@ -98,72 +101,6 @@ def _build_unsaved_chart_info(form_data_key: str) -> ChartInfo | ChartError:
         form_data_key=form_data_key,
         is_unsaved_state=True,
     )
-
-
-def _get_explore_permalink(
-    permalink_key: str,
-) -> ExplorePermalinkValue | ChartError:
-    """Read an Explore permalink, enforcing the same access checks as Explore.
-
-    ``GetExplorePermalinkCommand`` checks access to the permalink's datasource
-    and, when it references a saved chart, to that chart.
-    """
-    from superset.commands.explore.permalink.get import GetExplorePermalinkCommand
-
-    try:
-        value = GetExplorePermalinkCommand(permalink_key).run()
-    except (ForbiddenError, SupersetSecurityException):
-        # Tables raise ForbiddenError subclasses; SQL Lab queries go through
-        # security_manager.raise_for_access, which raises
-        # SupersetSecurityException.
-        return ChartError(
-            error="You do not have access to the chart or dataset in this permalink.",
-            error_type="PermalinkAccessDenied",
-        )
-    except (SupersetTemplateException, SupersetParseError) as ex:
-        # The access check renders a SQL Lab query's Jinja and parses the
-        # result to find its tables; if either fails, access cannot be checked
-        # at all. The message stays generic: parser errors quote the SQL.
-        logger.warning("Failed to render or parse explore permalink query: %s", ex)
-        return ChartError(
-            error=(
-                "The SQL of the SQL Lab query behind this permalink could not be "
-                "rendered or parsed, so access to it could not be checked."
-            ),
-            error_type="InvalidPermalink",
-        )
-    except (CommandException, SQLAlchemyError, ValidationError, ValueError) as ex:
-        # ValidationError: the permalink's datasource no longer exists or has an
-        # invalid type (raised by the access check).
-        logger.warning("Failed to read explore permalink: %s", ex)
-        return ChartError(
-            error="The explore permalink could not be read. Check the key.",
-            error_type="InvalidPermalink",
-        )
-    if not value:
-        return ChartError(
-            error="No explore permalink found for permalink_key.",
-            error_type="NotFound",
-        )
-    return value
-
-
-def _permalink_chart_id(permalink: ExplorePermalinkValue) -> int | None:
-    """Return the saved chart a permalink was created from, if any.
-
-    ``chartId`` is copied from the client-supplied ``formData.slice_id``, so
-    it is not guaranteed to be an int.
-    """
-    try:
-        return int(permalink.get("chartId") or 0) or None
-    except (TypeError, ValueError):
-        return None
-
-
-def _permalink_form_data(permalink: ExplorePermalinkValue) -> dict[str, Any]:
-    state = permalink.get("state")
-    form_data = state.get("formData") if isinstance(state, dict) else None
-    return dict(form_data) if isinstance(form_data, dict) else {}
 
 
 def _permalink_datasource(
@@ -397,7 +334,7 @@ async def _load_permalink(
             error_type="PermalinkAccessDenied",
         )
     with event_logger.log_context(action="mcp.get_chart_info.permalink"):
-        permalink = _get_explore_permalink(permalink_key)
+        permalink = get_explore_permalink(permalink_key)
     if isinstance(permalink, ChartError):
         await ctx.warning(
             "Explore permalink lookup failed: %s" % (permalink.error_type,)
@@ -409,13 +346,13 @@ def _merge_permalink_state(
     result: ChartInfo, permalink_key: str, permalink: ExplorePermalinkValue
 ) -> ChartError | None:
     """Apply a permalink's state to the saved chart it was created from."""
-    permalink_chart_id = _permalink_chart_id(permalink)
-    if permalink_chart_id != result.id:
+    owner_chart_id = permalink_chart_id(permalink)
+    if owner_chart_id != result.id:
         # Merging another chart's (or an unsaved session's) form_data into
         # this chart would describe a chart that does not exist.
         owner = (
-            f"chart {permalink_chart_id}"
-            if permalink_chart_id
+            f"chart {owner_chart_id}"
+            if owner_chart_id
             else "an unsaved Explore session"
         )
         return ChartError(
@@ -427,7 +364,7 @@ def _merge_permalink_state(
         )
     with event_logger.log_context(action="mcp.get_chart_info.permalink_state_override"):
         _apply_permalink_state_override(
-            result, permalink_key, _permalink_form_data(permalink)
+            result, permalink_key, permalink_form_data(permalink)
         )
     return None
 
@@ -484,6 +421,10 @@ async def get_chart_info(  # noqa: C901
       Explore permalink (/explore/p/<key>/), e.g. a link a user shared or one
       returned by generate_explore_link. The chart is resolved from the
       permalink, so identifier is optional
+    - Before editing or copying a chart, add "form_data" to select_columns;
+      it is not returned by default. It comes back as stored (native control
+      names, not a valid config), null if the role cannot view dataset
+      metadata, and may be clipped when _response_truncated=true
 
     Example usage:
     ```json
@@ -497,6 +438,11 @@ async def get_chart_info(  # noqa: C901
     {
         "identifier": "a1b2c3d4-5678-90ab-cdef-1234567890ab"
     }
+    ```
+
+    Read before write:
+    ```json
+    {"identifier": 123, "select_columns": ["id", "viz_type", "form_data"]}
     ```
 
     With unsaved state (form_data_key from Explore URL):
@@ -558,17 +504,17 @@ async def get_chart_info(  # noqa: C901
         if isinstance(loaded, ChartError):
             return loaded
         permalink = loaded
-        if not identifier and not _permalink_chart_id(permalink):
+        if not identifier and not permalink_chart_id(permalink):
             # The permalink captures an Explore session that was never saved as
             # a chart, so there is no saved chart to merge it into.
             return _dump_chart_info(
                 _build_permalink_chart_info(
-                    request.permalink_key, permalink, _permalink_form_data(permalink)
+                    request.permalink_key, permalink, permalink_form_data(permalink)
                 ),
                 request,
                 can_view_data_model_metadata,
             )
-        identifier = identifier or _permalink_chart_id(permalink)
+        identifier = identifier or permalink_chart_id(permalink)
 
     # At this point identifier must be set (validator ensures at least one of
     # identifier/form_data_key/permalink_key is provided, and the branches

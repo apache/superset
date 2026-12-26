@@ -14,8 +14,9 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from collections.abc import Callable
 from datetime import datetime
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from sqlalchemy import types
 from sqlalchemy.sql.elements import ColumnElement
@@ -67,6 +68,12 @@ class HanaEngineSpec(PostgresBaseEngineSpec):
                    TO_DATE({col}), 1), 7, 1) as int)-1)*3 +1 as text),2,'0') ||'-01')",
         TimeGrain.YEAR: "TO_DATE(YEAR({col})||'-01-01')",
     }
+
+    @classmethod
+    def epoch_to_dttm(cls) -> str:
+        # The inherited Postgres expression (`timestamp 'epoch'` plus an
+        # `interval` literal) is not valid HANA SQL.
+        return "ADD_SECONDS(TO_TIMESTAMP('1970-01-01 00:00:00'), {col})"
 
     @classmethod
     def convert_dttm(

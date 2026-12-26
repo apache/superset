@@ -22,14 +22,16 @@ Pydantic schemas for query history-related responses
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any, Dict, List, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
     model_serializer,
+    model_validator,
 )
+from pydantic_core import PydanticCustomError
 
 from superset.daos.base import ColumnOperator, ColumnOperatorEnum
 from superset.mcp_service.common.pagination_schemas import (
@@ -87,9 +89,43 @@ class QueryFilter(ColumnOperator):
         ...,
         description="Operator to use.",
     )
-    value: str | int | float | bool | List[str | int | float | bool] = Field(
-        ..., description="Value to filter by (type depends on col and opr)"
+    value: str | int | float | bool | list[str | int | float | bool] = Field(
+        ...,
+        description=(
+            "Value to filter by (type depends on col and opr). For start_time, "
+            "use a numeric epoch timestamp in milliseconds (not an ISO date "
+            "string)."
+        ),
     )
+
+    @model_validator(mode="after")
+    def _validate_start_time_value(self) -> QueryFilter:
+        """start_time is a numeric column; reject non-numeric values up front
+        instead of letting the database raise a DataError. is_null and
+        is_not_null ignore the value, so it is not coerced."""
+        if self.col != "start_time" or self.opr in (
+            ColumnOperatorEnum.is_null,
+            ColumnOperatorEnum.is_not_null,
+        ):
+            return self
+
+        def _to_number(item: Any) -> float:
+            if isinstance(item, bool):
+                raise PydanticCustomError(
+                    "start_time_not_numeric", "start_time filter value must be numeric"
+                )
+            try:
+                return float(item)
+            except (TypeError, ValueError):
+                raise PydanticCustomError(
+                    "start_time_not_numeric", "start_time filter value must be numeric"
+                ) from None
+
+        if isinstance(self.value, list):
+            self.value = [_to_number(item) for item in self.value]
+        else:
+            self.value = _to_number(self.value)
+        return self
 
 
 class QueryInfo(BaseModel):
@@ -125,7 +161,7 @@ class QueryInfo(BaseModel):
     )
 
     @model_serializer(mode="wrap")
-    def _filter_fields_by_context(self, serializer: Any, info: Any) -> Dict[str, Any]:
+    def _filter_fields_by_context(self, serializer: Any, info: Any) -> dict[str, Any]:
         data = filter_user_directory_fields(serializer(self))
 
         if info.context and isinstance(info.context, dict):
@@ -138,7 +174,7 @@ class QueryInfo(BaseModel):
 
 
 class QueryList(PaginatedResponse[QueryFilter]):
-    queries: List[QueryInfo]
+    queries: list[QueryInfo]
 
 
 class ListQueriesRequest(PaginatedListRequest[QueryFilter]):

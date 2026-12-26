@@ -17,13 +17,14 @@
 from __future__ import annotations
 
 import logging
+from functools import cache, partial
 from typing import Any, TypedDict
 
 from flask import current_app as app
 from flask_babel import gettext as __
 from jinja2.exceptions import TemplateError
 
-from superset import is_feature_enabled, security_manager
+from superset import is_feature_enabled
 from superset.commands.base import BaseCommand
 from superset.daos.database import DatabaseDAO
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -37,11 +38,16 @@ from superset.exceptions import (
     SupersetGenericDBErrorException,
     SupersetTimeoutException,
 )
-from superset.jinja_context import get_template_processor
 from superset.models.core import Database
 from superset.sql.parse import SQLScript
+from superset.sqllab.utils import render_and_authorize_sql
 from superset.utils import core as utils, json
-from superset.utils.rls import apply_rls
+from superset.utils.rls import (
+    apply_rls,
+    get_disallowed_tables,
+    get_unqualified_table_schemas,
+    has_qualified_table_entry,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +65,8 @@ class QueryEstimationCommand(BaseCommand):
     _sql: str
     _template_params: dict[str, Any]
     _schema: str
+    # Set by callers that invoke ``_apply_sql_security`` on its own.
+    # ``run()`` passes the database it loaded and does not assign this.
     _database: Database
     _catalog: str | None
 
@@ -70,6 +78,10 @@ class QueryEstimationCommand(BaseCommand):
         self._catalog = params.get("catalog")
 
     def validate(self) -> None:
+        self._load_database_and_render()
+
+    def _load_database_and_render(self) -> tuple[Database, str]:
+        """Load the database and render and authorize the SQL to estimate."""
         # Load the database through the DAO so ``DatabaseFilter`` scopes
         # visibility the same way it does on the SQL Lab execution path.
         database = DatabaseDAO.find_by_id(self._database_id)
@@ -82,19 +94,29 @@ class QueryEstimationCommand(BaseCommand):
                 ),
                 status=404,
             )
-        self._database = database
         # Pass the SQL so table-level authorization runs, mirroring the SQL
-        # Lab execution path. Runs before Jinja templating in ``run()``.
-        security_manager.raise_for_access(
-            database=self._database,
-            sql=self._sql,
-            catalog=self._catalog,
-            schema=self._schema or None,
-            template_params=self._template_params,
-            force_dataset_match=True,
-        )
+        # Lab execution path. The template is rendered once here; the
+        # rendered text is what gets checked and, in ``run()``, estimated.
+        try:
+            rendered_sql = render_and_authorize_sql(
+                database,
+                self._sql,
+                self._template_params,
+                catalog=self._catalog,
+                schema=self._schema or None,
+            )
+        except TemplateError as ex:
+            raise SupersetErrorException(
+                SupersetError(
+                    message=str(ex),
+                    error_type=SupersetErrorType.GENERIC_COMMAND_ERROR,
+                    level=ErrorLevel.ERROR,
+                ),
+                status=400,
+            ) from ex
+        return database, rendered_sql
 
-    def _apply_sql_security(self, sql: str) -> str:
+    def _apply_sql_security(self, sql: str, database: Database | None = None) -> str:
         """Run the disallowed-function/table, file-transfer, DML and RLS controls
         against the SQL to be estimated, mirroring
         ``sql_lab.execute_sql_statements``.
@@ -102,14 +124,16 @@ class QueryEstimationCommand(BaseCommand):
         Returns the SQL with RLS predicates injected (when ``RLS_IN_SQLLAB`` is
         enabled), so the cost estimate reflects the same constrained query the
         user would actually be allowed to run.
+
+        ``database`` is the one ``run()`` loaded. When it is omitted, the
+        database previously supplied on the command is used.
         """
-        db_engine_spec = self._database.db_engine_spec
+        if database is None:
+            database = self._database
+        db_engine_spec = database.db_engine_spec
         parsed_script = SQLScript(sql, engine=db_engine_spec.engine)
 
-        disallowed_functions = app.config["DISALLOWED_SQL_FUNCTIONS"].get(
-            db_engine_spec.engine,
-            set(),
-        )
+        disallowed_functions = db_engine_spec.get_disallowed_sql_functions()
         if disallowed_functions and parsed_script.check_functions_present(
             disallowed_functions
         ):
@@ -132,20 +156,42 @@ class QueryEstimationCommand(BaseCommand):
         catalog: str | None = None
         effective_schema = ""
         if disallowed_tables or rls_enabled:
-            catalog = self._catalog or self._database.get_default_catalog()
-            resolved_schema = self._database.resolve_query_default_schema(
-                self._sql, self._schema, catalog, self._template_params
+            # The resolver reads the text that is estimated as-is, without
+            # rendering it again.
+            catalog = self._catalog or database.get_default_catalog()
+            resolved_schema = database.resolve_query_default_schema(
+                sql, self._schema, catalog, rendered=True
             )
             # An explicit schema still wins for matching/RLS targeting; otherwise
             # fall back to the runtime-resolved default.
             effective_schema = self._schema or resolved_schema or ""
 
+        # A query without a schema still reads unqualified tables through the
+        # connection's search path, so RLS and schema-qualified denylist entries
+        # match each against the schema it's read from there. Looking that up
+        # connects to the database, so it runs at most once and only when a
+        # control needs it.
+        table_schemas = cache(
+            partial(
+                get_unqualified_table_schemas,
+                database,
+                catalog,
+                effective_schema,
+                parsed_script.statements,
+            )
+        )
+
         if disallowed_tables:
             # Honors schema-qualified denylist entries (e.g.
             # ``information_schema.tables``) and reports only the tables
             # actually referenced by the query.
-            found_tables = parsed_script.get_disallowed_tables(
-                disallowed_tables, effective_schema
+            found_tables = get_disallowed_tables(
+                database,
+                parsed_script,
+                disallowed_tables,
+                table_schemas()
+                if has_qualified_table_entry(disallowed_tables)
+                else effective_schema,
             )
             if found_tables:
                 raise SupersetDisallowedSQLTableException(found_tables)
@@ -154,12 +200,12 @@ class QueryEstimationCommand(BaseCommand):
         if file_transfer_commands := parsed_script.get_client_file_transfer_commands():
             raise SupersetDisallowedClientFileTransferException(file_transfer_commands)
 
-        if parsed_script.has_mutation() and not self._database.allow_dml:
+        if parsed_script.has_mutation() and not database.allow_dml:
             raise SupersetDMLNotAllowedException()
 
         if rls_enabled:
             for statement in parsed_script.statements:
-                apply_rls(self._database, catalog, effective_schema, statement)
+                apply_rls(database, catalog, table_schemas(), statement)
             return parsed_script.format()
 
         return sql
@@ -167,36 +213,20 @@ class QueryEstimationCommand(BaseCommand):
     def run(
         self,
     ) -> list[dict[str, Any]]:
-        self.validate()
-
-        sql = self._sql
-        if self._template_params:
-            # Access is already checked in validate() before any rendering.
-            template_processor = get_template_processor(self._database)
-            try:
-                sql = template_processor.process_template(sql, **self._template_params)
-            except TemplateError as ex:
-                raise SupersetErrorException(
-                    SupersetError(
-                        message=str(ex),
-                        error_type=SupersetErrorType.GENERIC_COMMAND_ERROR,
-                        level=ErrorLevel.ERROR,
-                    ),
-                    status=400,
-                ) from ex
+        database, sql = self._load_database_and_render()
 
         # Apply the same SQL security controls used by the execution path
         # (sql_lab.execute_sql_statements) so cost estimation cannot be used to
         # probe disallowed functions/tables, bypass the DML guard, or confirm
         # the existence of rows hidden by row-level security.
-        sql = self._apply_sql_security(sql)
+        sql = self._apply_sql_security(sql, database)
 
         timeout = app.config["SQLLAB_QUERY_COST_ESTIMATE_TIMEOUT"]
         timeout_msg = f"The estimation exceeded the {timeout} seconds timeout."
         try:
             with utils.timeout(seconds=timeout, error_message=timeout_msg):
-                cost = self._database.db_engine_spec.estimate_query_cost(
-                    self._database,
+                cost = database.db_engine_spec.estimate_query_cost(
+                    database,
                     self._catalog,
                     self._schema,
                     sql,
@@ -238,7 +268,7 @@ class QueryEstimationCommand(BaseCommand):
                 utils.error_msg_from_exception(ex)
             ) from ex
 
-        spec = self._database.db_engine_spec
+        spec = database.db_engine_spec
         query_cost_formatters: dict[str, Any] = app.config[
             "QUERY_COST_FORMATTERS_BY_ENGINE"
         ]

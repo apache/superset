@@ -35,6 +35,7 @@ import {
   BinaryQueryObjectFilterClause,
   Column,
   ContextMenuFilters,
+  DataMask,
   ensureIsArray,
   FeatureFlag,
   getChartMetadataRegistry,
@@ -47,6 +48,8 @@ import { MenuItem } from '@superset-ui/core/components/Menu';
 import { usePermissions } from 'src/hooks/usePermissions';
 import { Dropdown } from '@superset-ui/core/components';
 import { updateDataMask } from 'src/dataMask/actions';
+import { releaseFilterKeyPublish } from 'src/dashboard/util/sharedFilterStateHold';
+import { selectHasCrossFilterTargets } from 'src/dashboard/util/crossFilters';
 import DrillByModal from 'src/components/Chart/DrillBy/DrillByModal';
 import { useDatasetDrillInfo } from 'src/hooks/apiResources/datasets';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
@@ -66,6 +69,7 @@ export enum ContextMenuItem {
 export interface ChartContextMenuProps {
   id: number;
   formData: QueryFormData;
+  setDataMask?: (dataMask: DataMask) => void;
   onSelection: (args?: any) => void;
   onClose: () => void;
   additionalConfig?: {
@@ -84,10 +88,15 @@ export interface ChartContextMenuRef {
   ) => void;
 }
 
+function ChartContextMenuDropdown({ menu }: { menu: ReactNode }) {
+  return <div data-test="chart-context-menu">{menu}</div>;
+}
+
 const ChartContextMenu = (
   {
     id,
     formData,
+    setDataMask,
     onSelection,
     onClose,
     displayedItems = ContextMenuItem.All,
@@ -101,6 +110,9 @@ const ChartContextMenu = (
 
   const crossFiltersEnabled = useSelector<RootState, boolean>(
     ({ dashboardInfo }) => dashboardInfo.crossFiltersEnabled,
+  );
+  const hasCrossFilterTargets = useSelector<RootState, boolean>(state =>
+    selectHasCrossFilterTargets(state, id),
   );
   const dashboardId = useSelector<RootState, number>(
     ({ dashboardInfo }) => dashboardInfo.id,
@@ -297,10 +309,12 @@ const ChartContextMenu = (
   });
 
   if (showCrossFilters) {
+    // Removing an applied cross-filter stays possible when the scope is empty
     const isCrossFilterDisabled =
       !isCrossFilteringSupportedByChart ||
       !crossFiltersEnabled ||
-      !filters?.crossFilter;
+      !filters?.crossFilter ||
+      (!hasCrossFilterTargets && !filters.crossFilter.isCurrentValueSelected);
 
     let crossFilteringTooltipTitle: ReactNode = null;
     if (!isCrossFilterDisabled) {
@@ -308,7 +322,7 @@ const ChartContextMenu = (
         <>
           <div>
             {t(
-              'Cross-filter will be applied to all of the charts that use this dataset.',
+              "Cross-filter will be applied to the charts in this chart's cross-filtering scope.",
             )}
           </div>
           <div>
@@ -336,6 +350,16 @@ const ChartContextMenu = (
           <div>{t(`You can't apply cross-filter on this data point.`)}</div>
         </>
       );
+    } else if (!hasCrossFilterTargets) {
+      crossFilteringTooltipTitle = (
+        <>
+          <div>
+            {t(
+              "This chart's cross-filtering scope doesn't include any other charts.",
+            )}
+          </div>
+        </>
+      );
     }
 
     menuItems.push(
@@ -355,7 +379,12 @@ const ChartContextMenu = (
         disabled: isCrossFilterDisabled,
         onClick: () => {
           if (filters?.crossFilter) {
-            dispatch(updateDataMask(id, filters.crossFilter.dataMask));
+            if (setDataMask) {
+              setDataMask(filters.crossFilter.dataMask);
+            } else {
+              releaseFilterKeyPublish();
+              dispatch(updateDataMask(id, filters.crossFilter.dataMask));
+            }
           }
         },
       },
@@ -439,6 +468,11 @@ const ChartContextMenu = (
     [open],
   );
 
+  const renderDropdown = useCallback(
+    (menu: ReactNode) => <ChartContextMenuDropdown menu={menu} />,
+    [],
+  );
+
   return ReactDOM.createPortal(
     <>
       <Dropdown
@@ -453,9 +487,7 @@ const ChartContextMenu = (
             onClose();
           },
         }}
-        dropdownRender={menu => (
-          <div data-test="chart-context-menu">{menu}</div>
-        )}
+        dropdownRender={renderDropdown}
         trigger={['click']}
         onOpenChange={value => {
           visibleRef.current = value;

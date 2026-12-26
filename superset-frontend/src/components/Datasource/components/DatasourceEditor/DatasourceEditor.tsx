@@ -16,7 +16,6 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { sanitizeUrl } from '@braintree/sanitize-url';
 import rison from 'rison';
 import {
   useCallback,
@@ -36,21 +35,18 @@ import {
   SupersetClient,
   getClientErrorObject,
   getExtensionsRegistry,
-  formatSpecifier,
+  isPercentD3Format,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import { t } from '@apache-superset/core/translation';
-import {
-  css,
-  styled,
-  themeObject,
-  useTheme,
-} from '@apache-superset/core/theme';
+import { css, styled, useTheme } from '@apache-superset/core/theme';
 import { Alert } from '@apache-superset/core/components';
 import Tabs from '@superset-ui/core/components/Tabs';
 import WarningIconWithTooltip from '@superset-ui/core/components/WarningIconWithTooltip';
 import TableSelector from 'src/components/TableSelector';
 import CheckboxControl from 'src/explore/components/controls/CheckboxControl';
+import DateFilterControl from 'src/explore/components/controls/DateFilterControl';
+import { getDatasetDefaultTimeFilter } from '@superset-ui/chart-controls';
 import TextControl from 'src/explore/components/controls/TextControl';
 import TextAreaControl from 'src/explore/components/controls/TextAreaControl';
 import withToasts from 'src/components/MessageToasts/withToasts';
@@ -70,12 +66,14 @@ import {
   Input,
   Loading,
   Row,
+  SafeMarkdown,
   Select,
   Tooltip,
   Typography,
   Label,
+  Modal,
 } from '@superset-ui/core/components';
-import { FilterableTable } from 'src/components';
+import { FilterableTable, ListViewFilterOperator } from 'src/components';
 import {
   executeQuery,
   formatQuery,
@@ -83,23 +81,28 @@ import {
 } from 'src/database/actions';
 import Mousetrap from 'mousetrap';
 import { clearDatasetCache } from 'src/utils/cachedSupersetGet';
-import { makeUrl, openInNewTab } from 'src/utils/navigationUtils';
-import Subject from 'src/types/Subject';
+import { makeUrl } from 'src/utils/navigationUtils';
 import SubjectPicker, {
   normalizeSubjectsToPickerValues,
   type SubjectPickerValue,
 } from 'src/features/subjects/SubjectPicker';
 import { DatabaseSelector } from '../../../DatabaseSelector';
+import type { DatabaseObject } from '../../../DatabaseSelector/types';
 import SpatialControl from 'src/explore/components/controls/SpatialControl';
 import CollectionTable from '../CollectionTable';
 import Fieldset from '../Fieldset';
 import Field from '../Field';
 import {
   clearDanglingPartitionMapping,
+  type ColumnMetadata,
+  type ColumnUsageEntry,
+  describeColumnSync,
+  fetchColumnUsage,
   fetchSyncedColumns,
+  listColumnUsage,
   updateColumns,
 } from '../../utils';
-import DatasetUsageTab from './components/DatasetUsageTab';
+import DatasetUsageTab, { type UsageChart } from './components/DatasetUsageTab';
 import {
   PartitionColumnFields,
   PartitionMappingSection,
@@ -110,8 +113,11 @@ import {
   clearMappingTransforms,
   clearUnmappedTransformsAcrossMove,
   defaultTransformFor,
+  discardedMappedTransform,
   nextMappedColumnOverride,
+  partitionFilterMappingEnabled,
   partitionMappingErrors,
+  resolveMappedColumn,
 } from './components/PartitionFilterMapping/utils';
 import {
   DEFAULT_COLUMNS_FOLDER_UUID,
@@ -129,6 +135,7 @@ import { DatasourceFolder } from 'src/explore/components/DatasourcePanel/types';
 import {
   getDatasetCertification,
   isDatasetExtraValid,
+  parseExtra,
 } from './datasetCertification';
 
 const extensionsRegistry = getExtensionsRegistry();
@@ -221,6 +228,9 @@ interface DatasourceObject {
   partition_mapped_column?: string | null;
   // Engine-supplied pre-fill for a temporal column's value transform. Read-only.
   partition_value_transform_default?: string | null;
+  // Whether the engine's tables are partition-directory laid out. Gates whether
+  // the partition filter mapping UI is offered at all. Engine-supplied, read-only.
+  supports_partition_filter_mapping?: boolean;
   template_params?: string;
   spatials?: SpatialConfig[];
   all_cols?: string[];
@@ -281,7 +291,9 @@ interface DatasourceEditorOwnProps {
   addSuccessToast: (msg: string) => void;
   addDangerToast: (msg: string) => void;
   setIsEditing?: (isEditing: boolean) => void;
+  onPendingSyncChange?: (pending: boolean) => void;
   currencies?: string[];
+  timeRangeLimits?: ReactNode;
 }
 
 interface QueryResultColumn {
@@ -315,28 +327,6 @@ interface DatabaseState {
 
 interface RootState {
   database?: DatabaseState;
-}
-
-interface ChartUsageData {
-  id: number;
-  slice_name: string;
-  url: string;
-  certified_by?: string;
-  certification_details?: string;
-  description?: string;
-  editors?: Subject[];
-  changed_on_delta_humanized?: string;
-  changed_on?: string;
-  changed_by?: {
-    first_name?: string;
-    last_name?: string;
-    id?: number;
-  };
-  dashboards?: Array<{
-    id: number;
-    dashboard_title: string;
-    url: string;
-  }>;
 }
 
 interface AbortControllers {
@@ -475,9 +465,11 @@ const ColumnButtonWrapper = styled.div`
 const StyledLabelWrapper = styled.div`
   display: flex;
   align-items: center;
-  span {
-    margin-right: ${({ theme }) => theme.sizeUnit}px;
-  }
+  /* Space the row's items (certified badge, column-name control, PARTITION tag)
+     with a flex gap rather than a span margin: the name is rendered via
+     EditableTitle/TextControl, not a plain span, so the old span-only rule left
+     the tag touching the name. */
+  gap: ${({ theme }) => theme.sizeUnit * 2}px;
 `;
 
 // The partition column is a technical key rather than something an analyst
@@ -556,6 +548,23 @@ const FieldLabelWithTooltip = styled.div`
   `}
 `;
 
+// Mirrors the Select's rendered height (sizeXL line-height plus antd's
+// vertical padding and border); the date picker defaults to controlHeight.
+// antd derives fontHeight as round(fontSize * lineHeight) but does not type
+// it, so it is computed here from typed tokens.
+// Remove if the two components are aligned upstream.
+const DefaultTimeFilterField = styled(Flex)`
+  ${({ theme }) => css`
+    button[name='default_time_filter'] {
+      height: ${
+        theme.sizeXL +
+        theme.controlHeight -
+        Math.round(theme.fontSize * theme.lineHeight)
+      }px;
+    }
+  `}
+`;
+
 const StyledButtonWrapper = styled.span`
   ${({ theme }) => `
     margin-top: ${theme.sizeUnit * 3}px;
@@ -577,6 +586,107 @@ const checkboxGenerator = (
     }}
   />
 );
+
+const renderDataType = (d: unknown): ReactNode =>
+  d ? <Label>{String(d)}</Label> : null;
+
+const renderAdvancedDataType = (d: unknown): ReactNode => (
+  <Label>{d as string}</Label>
+);
+
+const renderMetricName = (
+  v: unknown,
+  onItemChange: (value: unknown) => void,
+  _: string,
+  record: Metric & { is_certified?: boolean },
+): ReactNode => (
+  <FlexRowContainer>
+    {record.is_certified && (
+      <CertifiedBadge
+        certifiedBy={record.certified_by}
+        details={record.certification_details}
+      />
+    )}
+    {record.warning_markdown && (
+      <WarningIconWithTooltip warningMarkdown={record.warning_markdown} />
+    )}
+    <EditableTitle
+      canEdit
+      title={v as string}
+      onSaveTitle={onItemChange}
+      maxWidth={300}
+    />
+  </FlexRowContainer>
+);
+
+const renderTextControl = (
+  v: unknown,
+  onItemChange: (value: unknown) => void,
+): ReactNode => <TextControl value={v as string} onChange={onItemChange} />;
+
+const renderMetricExpression = (v: unknown): ReactNode => (
+  <Tooltip title={t('Expand row to edit')}>
+    <Typography.Text
+      code
+      ellipsis
+      css={css`
+        cursor: default;
+      `}
+    >
+      {v as string}
+    </Typography.Text>
+  </Tooltip>
+);
+
+function StackedField({ label, formElement }: StackedFieldProps): JSX.Element {
+  return (
+    <div>
+      <div>
+        <strong>{label}</strong>
+      </div>
+      <div>{formElement}</div>
+    </div>
+  );
+}
+
+const renderStackedTextControl = (
+  v: unknown,
+  onItemChange: (value: unknown) => void,
+  label: string,
+): ReactNode => (
+  <StackedField
+    label={label}
+    formElement={renderTextControl(v, onItemChange)}
+  />
+);
+
+const renderSpatialName = (
+  d: unknown,
+  onChange: (value: unknown) => void,
+): ReactNode => (
+  <EditableTitle canEdit title={d as string} onSaveTitle={onChange} />
+);
+
+const renderSpatialConfig = (
+  v: unknown,
+  onChange: (value: unknown) => void,
+  allCols: DatasourceObject['all_cols'],
+): ReactNode => (
+  <SpatialControl
+    value={
+      v as {
+        type: 'latlong' | 'delimited' | 'geohash';
+      }
+    }
+    onChange={onChange}
+    choices={allCols?.map(col => [col, col] as [string, string])}
+  />
+);
+
+const PYTHON_DATETIME_FORMAT_URL =
+  'https://docs.python.org/3/library/datetime.html#strftime-strptime-behavior';
+const ISO_8601_URL = 'https://en.wikipedia.org/wiki/ISO_8601';
+
 const DATA_TYPES = [
   { value: 'STRING', label: t('STRING') },
   { value: 'NUMERIC', label: t('NUMERIC') },
@@ -622,8 +732,9 @@ function CollectionTabTitle({
 }
 
 function FormContainer({ children }: FormContainerProps): JSX.Element {
+  const { colorBgLayout } = useTheme();
   return (
-    <Card padded style={{ backgroundColor: themeObject.theme.colorBgLayout }}>
+    <Card padded style={{ backgroundColor: colorBgLayout }}>
       {children}
     </Card>
   );
@@ -680,8 +791,7 @@ function ColumnCollectionTable({
     />
   );
 
-  const partitionMappingEnabled =
-    isFeatureEnabled(FeatureFlag.PartitionFilterMapping) && Boolean(datasource);
+  const partitionMappingEnabled = partitionFilterMappingEnabled(datasource);
   const partitionColumn = partitionMappingEnabled
     ? datasource?.partition_column
     : null;
@@ -824,26 +934,33 @@ function ColumnCollectionTable({
                 fieldKey="python_date_format"
                 label={t('Datetime format')}
                 description={
-                  /* Note the fragmented translations may not work. */
-                  <div>
-                    {t('The pattern of timestamp format. For strings use ')}
-                    <Typography.Link href="https://docs.python.org/2/library/datetime.html#strftime-strptime-behavior">
-                      {t('Python datetime string pattern')}
-                    </Typography.Link>
-                    {t(' expression which needs to adhere to the ')}
-                    <Typography.Link href="https://en.wikipedia.org/wiki/ISO_8601">
-                      {t('ISO 8601')}
-                    </Typography.Link>
-                    {t(` standard to ensure that the lexicographical ordering
-                      coincides with the chronological ordering. If the
-                      timestamp format does not adhere to the ISO 8601 standard
-                      you will need to define an expression and type for
-                      transforming the string into a date or timestamp. Note
-                      currently time zones are not supported. If time is stored
-                      in epoch format, put \`epoch_s\`, \`epoch_ms\` or \`epoch_us\`. If no pattern
-                      is specified we fall back to using the optional defaults on a per
-                      database/column name level via the extra parameter.`)}
-                  </div>
+                  <SafeMarkdown
+                    // i18n: translate the whole sentence, including the link
+                    // text; keep the [text](%(…)s) link syntax, the backticks
+                    // and both placeholders unchanged
+                    source={t(
+                      'The pattern of timestamp format. For strings use ' +
+                        '[Python datetime string pattern](%(python_url)s) ' +
+                        'expression. A pattern that adheres to the ' +
+                        '[ISO 8601](%(iso_url)s) standard works on every ' +
+                        'database, since its lexicographical ordering ' +
+                        'coincides with the chronological ordering. Other ' +
+                        'patterns, such as day/month/year, work on string ' +
+                        'columns in databases that can parse them, such as ' +
+                        'PostgreSQL; elsewhere you will need to define an ' +
+                        'expression and type for transforming the string ' +
+                        'into a date or timestamp. Note currently time ' +
+                        'zones are not supported. If time is stored in epoch ' +
+                        'format, put `epoch_s`, `epoch_ms` or `epoch_us`. If ' +
+                        'no pattern is specified we fall back to using the ' +
+                        'optional defaults on a per database/column name ' +
+                        'level via the extra parameter.',
+                      {
+                        python_url: PYTHON_DATETIME_FORMAT_URL,
+                        iso_url: ISO_8601_URL,
+                      },
+                    )}
+                  />
                 }
                 control={
                   <TextControl
@@ -929,8 +1046,8 @@ function ColumnCollectionTable({
           isFeatureEnabled(FeatureFlag.EnableAdvancedDataTypes)
             ? {
                 column_name: renderColumnName('editableTitle'),
-                type: d => (d ? <Label>{String(d)}</Label> : null),
-                advanced_data_type: d => <Label>{d as string}</Label>,
+                type: renderDataType,
+                advanced_data_type: renderAdvancedDataType,
                 expression: renderExpressionCell,
                 is_dttm: checkboxGenerator,
                 filterable: checkboxGenerator,
@@ -938,7 +1055,7 @@ function ColumnCollectionTable({
               }
             : {
                 column_name: renderColumnName('textControl'),
-                type: d => (d ? <Label>{String(d)}</Label> : null),
+                type: renderDataType,
                 expression: renderExpressionCell,
                 is_dttm: checkboxGenerator,
                 filterable: checkboxGenerator,
@@ -947,17 +1064,6 @@ function ColumnCollectionTable({
         }
       />
     </StyledColumnsTableWrapper>
-  );
-}
-
-function StackedField({ label, formElement }: StackedFieldProps): JSX.Element {
-  return (
-    <div>
-      <div>
-        <strong>{label}</strong>
-      </div>
-      <div>{formElement}</div>
-    </div>
   );
 }
 
@@ -978,23 +1084,6 @@ function EditorsSelector({
 }
 const ResultTable =
   extensionsRegistry.get('sqleditor.extension.resultTable') ?? FilterableTable;
-
-// D3's '%' and 'p' types both multiply by 100; parsed via d3-format's own
-// grammar so garbage like "foo%" is rejected rather than matched by suffix.
-// The stored value is trimmed before parsing because
-// NumberFormatterRegistry.get() trims it the same way before rendering, so
-// this check agrees with what the renderer actually sees.
-export const isPercentD3Format = (d3format?: string): boolean => {
-  if (!d3format) {
-    return false;
-  }
-  try {
-    const { type } = formatSpecifier(d3format.trim());
-    return type === '%' || type === 'p';
-  } catch {
-    return false;
-  }
-};
 
 // Matches the outermost COUNT(...) call's parens by depth, so a ratio like
 // `COUNT(*) / COUNT(*)` isn't misclassified but a nested call like
@@ -1102,6 +1191,8 @@ function DatasourceEditor({
   addSuccessToast,
   addDangerToast,
   setIsEditing = () => {},
+  onPendingSyncChange,
+  timeRangeLimits,
   database,
   runQuery,
   resetQuery,
@@ -1157,13 +1248,26 @@ function DatasourceEditor({
     return savedCount + (hasDefaultsSaved ? 0 : DEFAULT_FOLDERS_COUNT);
   });
   const [metadataLoading, setMetadataLoading] = useState(false);
+  // Fetched source columns awaiting Apply/Discard; the diff is computed at render.
+  const [pendingSync, setPendingSync] = useState<ColumnMetadata[] | null>(null);
+  const [columnUsage, setColumnUsage] = useState<
+    ColumnUsageEntry[] | 'loading' | 'failed' | null
+  >(null);
+  // How the next `syncMetadata` call runs: as a preview, or from fetched columns.
+  const previewNextSync = useRef(false);
+  const prefetchedColumns = useRef<ColumnMetadata[] | null>(null);
+  // Lets edit mode cancel a preview without cancelling a table-change sync.
+  const previewRequest = useRef<AbortController | null>(null);
+  const syncButtonRef = useRef<HTMLElement>(null);
+  const applyButtonRef = useRef<HTMLElement>(null);
+  const previewWasOpen = useRef(false);
   const [activeTabKey, setActiveTabKey] = useState(TABS_KEYS.SOURCE);
   const [datasourceType, setDatasourceType] = useState(
     propsDatasource.sql
       ? DATASOURCE_TYPES.virtual.key
       : DATASOURCE_TYPES.physical.key,
   );
-  const [usageCharts, setUsageCharts] = useState<ChartUsageData[]>([]);
+  const [usageCharts, setUsageCharts] = useState<UsageChart[]>([]);
   const [usageChartsCount, setUsageChartsCount] = useState(0);
   const [metricSearchTerm, setMetricSearchTerm] = useState('');
   const [columnSearchTerm, setColumnSearchTerm] = useState('');
@@ -1249,7 +1353,7 @@ function DatasourceEditor({
       // that is a blocking error with no way out -- the partition-column
       // dropdown is physical-only, so reopening such a dataset and changing
       // nothing but its description left Save permanently disabled.
-      if (isFeatureEnabled(FeatureFlag.PartitionFilterMapping)) {
+      if (partitionFilterMappingEnabled(datasource)) {
         validationErrors = validationErrors.concat(
           partitionMappingErrors(datasource, [
             ...databaseColumns,
@@ -1329,6 +1433,24 @@ function DatasourceEditor({
     });
   }, []);
 
+  // The partition mapping capability and its transform pre-fill belong to the
+  // engine, and arrive on the dataset payload for the database it was loaded
+  // with. Pointing the dataset at another database has to re-derive both from
+  // the selected database's engine, or the editor keeps offering (or keeps
+  // hiding) partition mapping according to the engine it just left.
+  const onDatabaseChange = useCallback((db: DatabaseObject | undefined) => {
+    if (db === undefined) return;
+    setDatasource(prev => ({
+      ...prev,
+      database: db,
+      supports_partition_filter_mapping: Boolean(
+        db.supports_partition_filter_mapping,
+      ),
+      partition_value_transform_default:
+        db.partition_value_transform_default ?? null,
+    }));
+  }, []);
+
   // Effect to trigger validation after datasource changes (skip initial mount)
   useEffect(() => {
     if (isInitialMount.current) {
@@ -1341,6 +1463,16 @@ function DatasourceEditor({
   }, [datasource]);
 
   const onChangeEditMode = useCallback(() => {
+    if (!isEditMode) {
+      // Editing the source can change which table the preview was fetched
+      // from, so a preview, open or still loading, no longer applies.
+      if (previewRequest.current) {
+        previewRequest.current.abort();
+        previewRequest.current = null;
+        setMetadataLoading(false);
+      }
+      setPendingSync(null);
+    }
     setIsEditing(!isEditMode);
     setIsEditMode(prev => !prev);
   }, [isEditMode, setIsEditing]);
@@ -1404,6 +1536,69 @@ function DatasourceEditor({
   // refused. Reported rather than lifted: the transform the preview judges is
   // the debounced local one that panel owns. `null` means no verdict yet.
   const [previewMirrors, setPreviewMirrors] = useState<boolean | null>(null);
+  // A verdict about the old mapping says nothing about the new one, and the
+  // banner now reads a `true` as well as a `false` -- so a mapping moved off a
+  // column whose preview passed must not inherit that pass.
+  const mappedColumnName = resolveMappedColumn(datasource);
+  useEffect(() => {
+    setPreviewMirrors(null);
+  }, [mappedColumnName, datasource.partition_column]);
+
+  const [modal, modalContextHolder] = Modal.useModal();
+  // One confirmation at a time: clearing a select reports through both its
+  // `onChange` and its `onClear`, and each would otherwise open a dialog.
+  const isConfirmingDiscard = useRef(false);
+  // Bumped when the owner cancels, to remount the selects that asked. Superset's
+  // `Select` keeps its own copy of the value and only re-reads the prop when it
+  // changes, and a cancelled change leaves the prop exactly where it was -- so
+  // without this the select would go on showing the choice that was refused.
+  const [discardCancelCount, setDiscardCancelCount] = useState(0);
+
+  // Runs `apply` straight away unless the columns it leads to have lost the
+  // transform the mapping is mirroring, in which case the owner confirms first
+  // and cancelling leaves every field as it was. See
+  // `discardedMappedTransform` for why only that transform counts. `apply`
+  // still writes through the functional setters, so a confirmation lands on
+  // the live column state rather than the snapshot `nextColumns` came from.
+  const confirmMappingDiscard = useCallback(
+    (nextColumns: Column[], apply: () => void) => {
+      const discarded = discardedMappedTransform(
+        datasource,
+        [...databaseColumns, ...calculatedColumns],
+        nextColumns,
+      );
+      if (!discarded) {
+        apply();
+        return;
+      }
+      if (isConfirmingDiscard.current) {
+        return;
+      }
+      isConfirmingDiscard.current = true;
+      modal.confirm({
+        title: t('Discard the value transform?'),
+        content: t(
+          'This change discards the value transform on %s. Once you save, filters on %s will no longer be applied to the partition column, so charts on this dataset can scan every partition and time out. Selecting %s again will not restore the transform.',
+          discarded,
+          discarded,
+          discarded,
+        ),
+        okText: t('Discard transform'),
+        okButtonProps: { danger: true },
+        cancelText: t('Cancel'),
+        autoFocusButton: 'cancel',
+        onOk: () => {
+          isConfirmingDiscard.current = false;
+          apply();
+        },
+        onCancel: () => {
+          isConfirmingDiscard.current = false;
+          setDiscardCancelCount(count => count + 1);
+        },
+      });
+    },
+    [calculatedColumns, databaseColumns, datasource, modal],
+  );
 
   const handlePartitionColumnChange = useCallback(
     (columnName: string | null) => {
@@ -1415,11 +1610,6 @@ function DatasourceEditor({
           columnName,
         ),
       };
-      setDatasource(prev => ({
-        ...prev,
-        partition_column: next.partition_column,
-        partition_mapped_column: next.partition_mapped_column,
-      }));
       // Choosing or clearing the partition column moves which column the
       // mapping mirrors, so the one-transform invariant is enforced on both
       // sides of it -- the same reason the column sync does, and the same
@@ -1428,28 +1618,50 @@ function DatasourceEditor({
       // column the mapped one, and a transform stranded there by an earlier
       // writer would otherwise arrive live from a single select. Clearing the
       // partition column leaves no mapped column at all, so no column may hold
-      // a transform -- which is what the server does too.
+      // a transform -- which is what the server does too. When that costs the
+      // transform the mapping is mirroring, the owner confirms it first.
       //
       // A transform on a column that is mapped on both sides is untouched, so
       // re-pointing the partition column does not cost the owner what they
-      // wrote.
-      setDatabaseColumns(prev =>
-        clearUnmappedTransformsAcrossMove(datasource, next, prev),
+      // wrote, and does not ask.
+      confirmMappingDiscard(
+        [
+          ...clearUnmappedTransformsAcrossMove(
+            datasource,
+            next,
+            databaseColumns,
+          ),
+          ...clearUnmappedTransformsAcrossMove(
+            datasource,
+            next,
+            calculatedColumns,
+          ),
+        ],
+        () => {
+          setDatasource(prev => ({
+            ...prev,
+            partition_column: next.partition_column,
+            partition_mapped_column: next.partition_mapped_column,
+          }));
+          setDatabaseColumns(prev =>
+            clearUnmappedTransformsAcrossMove(datasource, next, prev),
+          );
+          setCalculatedColumns(prev =>
+            clearUnmappedTransformsAcrossMove(datasource, next, prev),
+          );
+          // Deliberately nothing else. Designating a partition column must not
+          // touch that column's own `filterable`/`groupby` flags: hiding it from
+          // Explore is a per-column decision the owner makes, not a side effect of
+          // the mapping, and forcing it here silently changed behaviour for a
+          // dataset that already exposes its partition column.
+          //
+          // No feature-flag gate, unlike `handleMainDttmColChange`: the select that
+          // calls this only renders inside `PartitionColumnFields`, which mounts
+          // only when the flag is on.
+        },
       );
-      setCalculatedColumns(prev =>
-        clearUnmappedTransformsAcrossMove(datasource, next, prev),
-      );
-      // Deliberately nothing else. Designating a partition column must not
-      // touch that column's own `filterable`/`groupby` flags: hiding it from
-      // Explore is a per-column decision the owner makes, not a side effect of
-      // the mapping, and forcing it here silently changed behaviour for a
-      // dataset that already exposes its partition column.
-      //
-      // No feature-flag gate, unlike `handleMainDttmColChange`: the select that
-      // calls this only renders inside `PartitionColumnFields`, which mounts
-      // only when the flag is on.
     },
-    [datasource],
+    [calculatedColumns, confirmMappingDiscard, databaseColumns, datasource],
   );
 
   const handleNavigateToColumn = useCallback((columnName: string) => {
@@ -1466,26 +1678,41 @@ function DatasourceEditor({
 
   const handleMoveMappingHere = useCallback(
     (columnName: string) => {
-      setDatabaseColumns(prev =>
+      const moveOnto = (columns: Column[]) =>
         applyMappingMove(
           datasource,
-          prev,
+          columns,
           columnName,
           defaultTransformFor(
             datasource,
-            prev.find(column => column.column_name === columnName),
+            columns.find(column => column.column_name === columnName),
           ),
-        ),
+        );
+      // The move clears the transform it leaves, even when the column it lands
+      // on gets a default of its own -- so it asks first whenever that
+      // transform is one the mapping is mirroring.
+      confirmMappingDiscard(
+        [
+          ...moveOnto(databaseColumns),
+          ...clearMappingTransforms(calculatedColumns),
+        ],
+        () => {
+          setDatabaseColumns(moveOnto);
+          // A calculated column can be the default datetime column, and so can
+          // be holding the transform the mapping is being moved off.
+          // `applyMappingMove` only sees the physical list.
+          setCalculatedColumns(prev => clearMappingTransforms(prev));
+          // Always explicit from here: the owner picked this column, so the
+          // mapping must not drift back the next time the default datetime
+          // column moves.
+          setDatasource(prev => ({
+            ...prev,
+            partition_mapped_column: columnName,
+          }));
+        },
       );
-      // A calculated column can be the default datetime column, and so can be
-      // holding the transform the mapping is being moved off. `applyMappingMove`
-      // only sees the physical list.
-      setCalculatedColumns(prev => clearMappingTransforms(prev));
-      // Always explicit from here: the owner picked this column, so the mapping
-      // must not drift back the next time the default datetime column moves.
-      setDatasource(prev => ({ ...prev, partition_mapped_column: columnName }));
     },
-    [datasource],
+    [calculatedColumns, confirmMappingDiscard, databaseColumns, datasource],
   );
 
   const handleRemoveMapping = useCallback(() => {
@@ -1496,11 +1723,13 @@ function DatasourceEditor({
     // calculated column, so both lists are cleared.
     setDatabaseColumns(prev => clearMappingTransforms(prev));
     setCalculatedColumns(prev => clearMappingTransforms(prev));
-    // The partition column stays designated; only the mapping goes away, which
-    // is the 1g state -- nothing mirrored onto it, and the panel's warning
-    // saying so. The column's own `filterable`/`groupby` flags are untouched:
-    // designating a partition column has never hidden it from Explore (see
-    // `handlePartitionColumnChange`).
+    // The partition column stays designated and the override is cleared. A null
+    // `partition_mapped_column` means "follow `main_dttm_col`", so when the
+    // dataset has a default datetime column the mapping returns to it rather
+    // than going away. Only without one does this reach the 1g state -- no
+    // mapped column, nothing mirrored onto the partition column. The column's
+    // own `filterable`/`groupby` flags are untouched: designating a partition
+    // column has never hidden it from Explore (see `handlePartitionColumnChange`).
     setDatasource(prev => ({ ...prev, partition_mapped_column: null }));
   }, []);
 
@@ -1536,25 +1765,52 @@ function DatasourceEditor({
       // an explicit null inside the `columns` payload, which `update_columns`
       // writes whatever the flag says. The datetime column select itself is
       // not gated, since it predates this feature.
+      //
+      // The engine gate applies for the same reason. On an engine without the
+      // capability the mapping is hidden and ignored but kept, so it comes
+      // back if the dataset is pointed at a supported engine; clearing it here
+      // would save the loss as explicit nulls behind a control nobody can see.
+      //
+      // Changing the default datetime column is rarely meant as a change to
+      // the mapping, so when it would cost the transform the mapping mirrors,
+      // the owner confirms that first and cancelling keeps the old column.
       if (
-        isFeatureEnabled(FeatureFlag.PartitionFilterMapping) &&
-        datasource.partition_column &&
-        !datasource.partition_mapped_column
+        !partitionFilterMappingEnabled(datasource) ||
+        !datasource.partition_column ||
+        datasource.partition_mapped_column
       ) {
-        setDatabaseColumns(prev =>
-          applyImplicitMappingMove(prev, datasource.main_dttm_col, value),
-        );
-        // A calculated column can be the default datetime column but can never
-        // show a transform, and anything already stored on one still has to go
-        // either way, because it is saved and the query path reads it.
-        setCalculatedColumns(prev => clearMappingTransforms(prev));
+        setDatasource(prev => ({ ...prev, main_dttm_col: value }));
+        return;
       }
-      setDatasource(prev => ({ ...prev, main_dttm_col: value }));
+      const moveFrom = datasource.main_dttm_col;
+      confirmMappingDiscard(
+        [
+          ...applyImplicitMappingMove(databaseColumns, moveFrom, value),
+          ...applyImplicitMappingMove(calculatedColumns, moveFrom, value),
+        ],
+        () => {
+          setDatabaseColumns(prev =>
+            applyImplicitMappingMove(prev, moveFrom, value),
+          );
+          // A calculated column can be the default datetime column but can
+          // never show a transform, and anything already stored on one still
+          // has to go on a move, because it is saved and the query path reads
+          // it.
+          setCalculatedColumns(prev =>
+            applyImplicitMappingMove(prev, moveFrom, value),
+          );
+          setDatasource(prev => ({ ...prev, main_dttm_col: value }));
+        },
+      );
     },
     [
+      calculatedColumns,
+      confirmMappingDiscard,
+      databaseColumns,
       datasource.main_dttm_col,
       datasource.partition_column,
       datasource.partition_mapped_column,
+      datasource.supports_partition_filter_mapping,
     ],
   );
 
@@ -1571,23 +1827,18 @@ function DatasourceEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [databaseColumns, calculatedColumns]);
 
-  const getSQLLabUrl = useCallback(() => {
-    const queryParams = new URLSearchParams({
-      dbid: String(datasource.database?.id ?? ''),
-      sql: datasource.sql ?? '',
-      name: datasource.datasource_name ?? '',
-      schema: datasource.schema ?? '',
-      autorun: 'true',
-      isDataset: 'true',
-    });
-    return makeUrl(`/sqllab/?${queryParams.toString()}`);
-  }, [datasource]);
-
   const openOnSqlLab = useCallback(() => {
-    // `getSQLLabUrl()` already runs the path through `makeUrl`; `openInNewTab`
-    // re-applies `ensureAppRoot`, which is idempotent on already-prefixed paths.
-    openInNewTab(getSQLLabUrl());
-  }, [getSQLLabUrl]);
+    SupersetClient.postForm('/sqllab/', {
+      form_data: JSON.stringify({
+        dbid: datasource.database?.id,
+        sql: datasource.sql,
+        name: datasource.datasource_name,
+        schema: datasource.schema,
+        autorun: true,
+        isDataset: true,
+      }),
+    });
+  }, [datasource]);
 
   const onQueryRun = useCallback(async () => {
     const databaseId = datasource.database?.id;
@@ -1692,8 +1943,19 @@ function DatasourceEditor({
 
     setMetadataLoading(true);
 
+    // Read once and reset, so a later sync (e.g. after a table change) runs as
+    // a plain sync.
+    const preview = previewNextSync.current;
+    const prefetched = prefetchedColumns.current;
+    previewNextSync.current = false;
+    prefetchedColumns.current = null;
+    previewRequest.current = preview
+      ? abortControllers.current.syncMetadata
+      : null;
+
     try {
-      const newCols = await fetchSyncedColumns(datasource, signal);
+      const newCols =
+        prefetched ?? (await fetchSyncedColumns(datasource, signal));
 
       // Everything past the `await` reads the refs rather than the closure;
       // see their declaration.
@@ -1703,8 +1965,32 @@ function DatasourceEditor({
       const columnChanges = updateColumns(
         liveColumns,
         newCols,
-        addSuccessToast,
+        // A preview reports its changes in the editor; toasts come on Apply.
+        preview ? () => {} : addSuccessToast,
       );
+      if (preview) {
+        if (
+          columnChanges.added.length ||
+          columnChanges.removed.length ||
+          columnChanges.modified.length
+        ) {
+          setPendingSync(newCols);
+          setMetadataLoading(false);
+          return;
+        }
+        // Nothing to review, so nothing is applied: the merge below would
+        // still reorder the columns to the source's order. A dangling
+        // partition mapping is the exception, because the merge is what
+        // clears it.
+        if (!clearDanglingPartitionMapping(liveDatasource, liveColumns)) {
+          if (liveDatasource.id !== undefined) {
+            clearDatasetCache(liveDatasource.id);
+          }
+          addSuccessToast(t('Metadata has been synced'));
+          setMetadataLoading(false);
+          return;
+        }
+      }
       // Merging against the live rows means a column deleted this session but
       // still in the source comes back as "added", with a fresh id -- and the
       // save then tries to create a name the dataset already has ("One or more
@@ -1859,7 +2145,6 @@ function DatasourceEditor({
             'changed_by.id',
             'dashboards.id',
             'dashboards.dashboard_title',
-            'dashboards.url',
           ],
           filters: [
             {
@@ -1867,7 +2152,24 @@ function DatasourceEditor({
               opr: 'eq',
               value: datasource.id,
             },
+            {
+              col: 'datasource_type',
+              opr: 'eq',
+              value: datasource.datasource_type || datasource.type,
+            },
+            ...(isFeatureEnabled(FeatureFlag.SoftDelete)
+              ? [
+                  {
+                    col: 'id',
+                    opr: ListViewFilterOperator.ChartDeletedState,
+                    value: 'include',
+                  },
+                ]
+              : []),
           ],
+          ...(isFeatureEnabled(FeatureFlag.SoftDelete) && {
+            include_archived_dashboards: true,
+          }),
           order_column: sortColumn,
           order_direction: sortDirection,
           page: page - 1,
@@ -1883,7 +2185,7 @@ function DatasourceEditor({
         const ids = json?.ids || [];
 
         const chartsWithIds = charts.map(
-          (chart: Omit<ChartUsageData, 'id'>, index: number) => ({
+          (chart: Omit<UsageChart, 'id'>, index: number) => ({
             ...chart,
             id: ids[index],
           }),
@@ -1923,7 +2225,12 @@ function DatasourceEditor({
         abortControllers.current.fetchUsageData = null;
       }
     },
-    [datasource.id, addDangerToast],
+    [
+      datasource.id,
+      datasource.datasource_type,
+      datasource.type,
+      addDangerToast,
+    ],
   );
 
   const handleTabSelect = useCallback((key: string) => {
@@ -2057,20 +2364,22 @@ function DatasourceEditor({
 
   const renderOpenInSqlLabLink = useCallback(
     (isError = false) => (
-      <a
-        href={sanitizeUrl(getSQLLabUrl())}
-        target="_blank"
-        rel="noopener noreferrer"
+      <Button
+        buttonStyle="link"
+        onClick={openOnSqlLab}
         css={themeParam => css`
           color: ${isError ? themeParam.colorErrorText : themeParam.colorText};
           font-size: ${themeParam.fontSizeSM}px;
+          font-weight: normal;
+          height: auto;
+          padding: 0;
           text-decoration: underline;
         `}
       >
         {t('Open in SQL lab')}
-      </a>
+      </Button>
     ),
-    [getSQLLabUrl],
+    [openOnSqlLab],
   );
 
   const renderSqlErrorMessage = useCallback(
@@ -2088,6 +2397,157 @@ function DatasourceEditor({
     ),
     [database?.error, renderOpenInSqlLabLink],
   );
+
+  const applyPendingSync = useCallback(() => {
+    prefetchedColumns.current = pendingSync;
+    setPendingSync(null);
+    syncMetadata();
+  }, [pendingSync, syncMetadata]);
+
+  useEffect(() => {
+    if (pendingSync) {
+      applyButtonRef.current?.focus();
+    } else if (previewWasOpen.current) {
+      syncButtonRef.current?.focus();
+    }
+    previewWasOpen.current = !!pendingSync;
+  }, [pendingSync]);
+
+  useEffect(() => {
+    onPendingSyncChange?.(!!pendingSync);
+  }, [pendingSync, onPendingSyncChange]);
+
+  const syncDescription = useMemo(
+    () =>
+      pendingSync
+        ? describeColumnSync(
+            currentColumns,
+            pendingSync,
+            datasource.main_dttm_col,
+          )
+        : null,
+    [pendingSync, currentColumns, datasource.main_dttm_col],
+  );
+  const affectedColumnsKey = JSON.stringify(
+    syncDescription?.affectedColumns ?? [],
+  );
+
+  useEffect(() => {
+    const columns: string[] = JSON.parse(affectedColumnsKey);
+    if (!datasource.id || columns.length === 0) {
+      setColumnUsage(null);
+      return undefined;
+    }
+    const controller = new AbortController();
+    setColumnUsage('loading');
+    fetchColumnUsage(datasource.id, columns, controller.signal)
+      .then(usage => setColumnUsage(listColumnUsage(usage)))
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setColumnUsage('failed');
+        }
+      });
+    return () => controller.abort();
+  }, [affectedColumnsKey, datasource.id]);
+
+  const renderColumnUsage = useCallback(() => {
+    if (columnUsage === 'loading') {
+      return <div>{t('Checking what uses these columns...')}</div>;
+    }
+    if (columnUsage === 'failed') {
+      return <div>{t('Could not check what uses these columns.')}</div>;
+    }
+    if (!columnUsage || columnUsage.length === 0) {
+      return null;
+    }
+    const renderEntries = (entries: ColumnUsageEntry[]) => (
+      <ul>
+        {entries.map(entry => (
+          <li key={entry.key}>
+            {entry.href ? (
+              <a
+                href={makeUrl(entry.href)}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {entry.label}
+              </a>
+            ) : (
+              entry.label
+            )}
+          </li>
+        ))}
+      </ul>
+    );
+    const used = columnUsage.filter(entry => entry.exact);
+    const possible = columnUsage.filter(entry => !entry.exact);
+    return (
+      <div data-test="sync-preview-usage">
+        {used.length > 0 && (
+          <>
+            <div>{t('Used by:')}</div>
+            {renderEntries(used)}
+          </>
+        )}
+        {possible.length > 0 && (
+          <>
+            <div>{t('May be affected:')}</div>
+            {renderEntries(possible)}
+          </>
+        )}
+      </div>
+    );
+  }, [columnUsage]);
+
+  const renderSyncPreview = useCallback(() => {
+    if (!pendingSync || !syncDescription) {
+      return null;
+    }
+    const { lines, removesMainDttmCol } = syncDescription;
+
+    return (
+      <Alert
+        type={removesMainDttmCol ? 'warning' : 'info'}
+        closable={false}
+        data-test="sync-preview"
+        description={
+          <Flex vertical gap={(theme?.sizeUnit ?? 4) * 2}>
+            <div>
+              {lines.map(line => (
+                <div key={line}>{line}</div>
+              ))}
+            </div>
+            {renderColumnUsage()}
+            <Flex gap={theme?.sizeUnit ?? 4}>
+              <Button
+                ref={applyButtonRef}
+                buttonSize="small"
+                buttonStyle="primary"
+                onClick={applyPendingSync}
+              >
+                {t('Apply')}
+              </Button>
+              <Button
+                buttonSize="small"
+                buttonStyle="secondary"
+                onClick={() => setPendingSync(null)}
+              >
+                {t('Discard')}
+              </Button>
+            </Flex>
+          </Flex>
+        }
+      >
+        {t('Review the changes from the source before applying them')}
+      </Alert>
+    );
+  }, [
+    pendingSync,
+    syncDescription,
+    renderColumnUsage,
+    theme,
+    applyPendingSync,
+  ]);
 
   const renderDefaultColumnSettings = useCallback(() => {
     const allColumns = [...databaseColumns, ...calculatedColumns];
@@ -2110,33 +2570,99 @@ function DatasourceEditor({
         label: col.verbose_name || col.column_name,
       }));
 
+    const mainDttmColMissing =
+      !!datasource.main_dttm_col &&
+      !allColumns.some(col => col.column_name === datasource.main_dttm_col);
+    // An unset default time filter inherits the instance default. The field is
+    // hidden while the Extra JSON is malformed.
+    const extra = parseExtra(datasource.extra);
+    const showDefaultTimeFilter = isSqla && !!extra;
+    const defaultTimeFilter = getDatasetDefaultTimeFilter({ extra });
+    const setDefaultTimeFilter = (range?: string) => {
+      // An empty range is unset. Leave the Extra JSON as written when the
+      // range does not change.
+      const default_time_filter = range || undefined;
+      if (default_time_filter === defaultTimeFilter) return;
+      onDatasourceChange({
+        ...datasource,
+        extra: JSON.stringify({ ...extra, default_time_filter }),
+      });
+    };
+    const DateFilterComponent =
+      extensionsRegistry.get('filter.dateFilterControl') ?? DateFilterControl;
+
     return (
       <DefaultColumnSettingsContainer data-test="default-column-settings">
         <DefaultColumnSettingsTitle>
           {t('Default Column Settings')}
         </DefaultColumnSettingsTitle>
         <Flex vertical gap={(theme?.sizeUnit ?? 4) * 3}>
-          <Flex vertical gap={theme?.sizeUnit ?? 4}>
-            <FieldLabelWithTooltip>
-              <span>{t('Default datetime column')}</span>
-              <InfoTooltip
-                tooltip={t(
-                  'Sets the default temporal column for this dataset. Automatically selected as the time column when building charts that require a time dimension and used in dashboard level time filters.',
+          <Row gutter={[16, (theme?.sizeUnit ?? 4) * 3]}>
+            <Col xs={24} md={showDefaultTimeFilter ? 12 : 24}>
+              <Flex vertical gap={theme?.sizeUnit ?? 4}>
+                <FieldLabelWithTooltip>
+                  <span>{t('Default datetime column')}</span>
+                  <InfoTooltip
+                    tooltip={t(
+                      'Sets the default temporal column for this dataset. Automatically selected as the time column when building charts that require a time dimension and used in dashboard level time filters.',
+                    )}
+                  />
+                </FieldLabelWithTooltip>
+                <Select
+                  key={discardCancelCount}
+                  ariaLabel={t('Default datetime column')}
+                  options={datetimeColumns}
+                  value={datasource.main_dttm_col}
+                  onChange={value =>
+                    handleMainDttmColChange(value as string | undefined)
+                  }
+                  placeholder={t('Select datetime column')}
+                  allowClear
+                  data-test="default-datetime-column-select"
+                />
+                {mainDttmColMissing && (
+                  <Alert type="warning" closable={false}>
+                    {t(
+                      'The default datetime column "%s" is not a column of this dataset. Choose another default datetime column.',
+                      datasource.main_dttm_col,
+                    )}
+                  </Alert>
                 )}
-              />
-            </FieldLabelWithTooltip>
-            <Select
-              ariaLabel={t('Default datetime column')}
-              options={datetimeColumns}
-              value={datasource.main_dttm_col}
-              onChange={value =>
-                handleMainDttmColChange(value as string | undefined)
-              }
-              placeholder={t('Select datetime column')}
-              allowClear
-              data-test="default-datetime-column-select"
-            />
-          </Flex>
+              </Flex>
+            </Col>
+            {showDefaultTimeFilter && (
+              <Col xs={24} md={12}>
+                <DefaultTimeFilterField vertical gap={theme?.sizeUnit ?? 4}>
+                  <FieldLabelWithTooltip>
+                    <span id="filter-name-default_time_filter">
+                      {t('Default time filter')}
+                    </span>
+                    <InfoTooltip
+                      tooltip={t(
+                        'Time range of the time filters Explore adds for this dataset, such as on new charts.',
+                      )}
+                    />
+                  </FieldLabelWithTooltip>
+                  <DateFilterComponent
+                    name="default_time_filter"
+                    placeholder={t('Use instance default')}
+                    value={defaultTimeFilter}
+                    onChange={setDefaultTimeFilter}
+                  />
+                  {defaultTimeFilter && (
+                    <div>
+                      <Button
+                        buttonStyle="link"
+                        onClick={() => setDefaultTimeFilter()}
+                      >
+                        {t('Use instance default')}
+                      </Button>
+                    </div>
+                  )}
+                </DefaultTimeFilterField>
+              </Col>
+            )}
+          </Row>
           <Flex vertical gap={theme?.sizeUnit ?? 4}>
             <FieldLabelWithTooltip>
               <span>{t('Currency code column')}</span>
@@ -2161,8 +2687,9 @@ function DatasourceEditor({
               data-test="currency-code-column-select"
             />
           </Flex>
-          {isFeatureEnabled(FeatureFlag.PartitionFilterMapping) && (
+          {partitionFilterMappingEnabled(datasource) && (
             <PartitionColumnFields
+              key={discardCancelCount}
               datasource={datasource}
               columns={databaseColumns}
               allColumns={[...databaseColumns, ...calculatedColumns]}
@@ -2177,6 +2704,7 @@ function DatasourceEditor({
   }, [
     databaseColumns,
     calculatedColumns,
+    discardCancelCount,
     handlePartitionColumnChange,
     handleNavigateToColumn,
     handleMainDttmColChange,
@@ -2184,6 +2712,7 @@ function DatasourceEditor({
     theme?.sizeUnit,
     datasource,
     onDatasourceChange,
+    isSqla,
   ]);
 
   const renderCertificationFieldset = useCallback(() => {
@@ -2259,6 +2788,12 @@ function DatasourceEditor({
             />
           }
         />
+        <EditorsSelector
+          datasource={datasource}
+          onChange={newEditors => {
+            onDatasourcePropChange('editors', newEditors);
+          }}
+        />
         <Field
           fieldKey="default_endpoint"
           label={t('Default URL')}
@@ -2300,12 +2835,6 @@ function DatasourceEditor({
             }
           />
         )}
-        <EditorsSelector
-          datasource={datasource}
-          onChange={newEditors => {
-            onDatasourcePropChange('editors', newEditors);
-          }}
-        />
         {isSqla && (
           <Field
             fieldKey="extra"
@@ -2343,7 +2872,9 @@ function DatasourceEditor({
           fieldKey="cache_timeout"
           label={t('Cache timeout')}
           description={t(
-            'The duration of time in seconds before the cache is invalidated. Set to -1 to bypass the cache.',
+            'Duration (in seconds) of the caching timeout for charts of this dataset.' +
+              ' A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache.' +
+              " Note this defaults to the database's timeout, then the global timeout if undefined.",
           )}
           control={<TextControl controlId="cache_timeout" />}
         />
@@ -2502,8 +3033,7 @@ function DatasourceEditor({
                               onDatasourcePropChange('schema', schema)
                             }
                             onDbChange={db =>
-                              isEditMode &&
-                              onDatasourcePropChange('database', db)
+                              isEditMode && onDatabaseChange(db)
                             }
                             formMode={false}
                             handleError={addDangerToast}
@@ -2701,11 +3231,7 @@ function DatasourceEditor({
                             ? schema => onDatasourcePropChange('schema', schema)
                             : undefined
                         }
-                        onDbChange={
-                          isEditMode
-                            ? db => onDatasourcePropChange('database', db)
-                            : undefined
-                        }
+                        onDbChange={isEditMode ? onDatabaseChange : undefined}
                         onTableSelectChange={
                           isEditMode
                             ? table =>
@@ -2905,59 +3431,11 @@ function DatasourceEditor({
             expression: () => ({ className: 'datasource-sql-cell' }),
           }}
           itemRenderers={{
-            metric_name: (v, onItemChange, _, record) => (
-              <FlexRowContainer>
-                {record.is_certified && (
-                  <CertifiedBadge
-                    certifiedBy={record.certified_by}
-                    details={record.certification_details}
-                  />
-                )}
-                {record.warning_markdown && (
-                  <WarningIconWithTooltip
-                    warningMarkdown={record.warning_markdown}
-                  />
-                )}
-                <EditableTitle
-                  canEdit
-                  title={v as string}
-                  onSaveTitle={onItemChange}
-                  maxWidth={300}
-                />
-              </FlexRowContainer>
-            ),
-            verbose_name: (v, onItemChange) => (
-              <TextControl value={v as string} onChange={onItemChange} />
-            ),
-            expression: (v: unknown) => (
-              <Tooltip title={t('Expand row to edit')}>
-                <Typography.Text
-                  code
-                  ellipsis
-                  css={css`
-                    cursor: default;
-                  `}
-                >
-                  {v as string}
-                </Typography.Text>
-              </Tooltip>
-            ),
-            description: (v, onItemChange, label) => (
-              <StackedField
-                label={label}
-                formElement={
-                  <TextControl value={v as string} onChange={onItemChange} />
-                }
-              />
-            ),
-            d3format: (v, onItemChange, label) => (
-              <StackedField
-                label={label}
-                formElement={
-                  <TextControl value={v as string} onChange={onItemChange} />
-                }
-              />
-            ),
+            metric_name: renderMetricName,
+            verbose_name: renderTextControl,
+            expression: renderMetricExpression,
+            description: renderStackedTextControl,
+            d3format: renderStackedTextControl,
           }}
           allowDeletes
           stickyHeader
@@ -2995,24 +3473,8 @@ function DatasourceEditor({
           collection={spatials ?? []}
           allowDeletes
           itemRenderers={{
-            name: (d, onChange) => (
-              <EditableTitle
-                canEdit
-                title={d as string}
-                onSaveTitle={onChange}
-              />
-            ),
-            config: (v, onChange) => (
-              <SpatialControl
-                value={
-                  v as {
-                    type: 'latlong' | 'delimited' | 'geohash';
-                  }
-                }
-                onChange={onChange}
-                choices={allCols?.map(col => [col, col] as [string, string])}
-              />
-            ),
+            name: renderSpatialName,
+            config: (v, onChange) => renderSpatialConfig(v, onChange, allCols),
           }}
         />
       ),
@@ -3054,11 +3516,15 @@ function DatasourceEditor({
             <ColumnButtonWrapper>
               <StyledButtonWrapper>
                 <Button
+                  ref={syncButtonRef}
                   buttonSize="small"
                   buttonStyle="tertiary"
-                  onClick={syncMetadata}
+                  onClick={() => {
+                    previewNextSync.current = true;
+                    syncMetadata();
+                  }}
                   className="sync-from-source"
-                  disabled={isEditMode}
+                  disabled={isEditMode || metadataLoading || !!pendingSync}
                 >
                   <Icons.DatabaseOutlined iconSize="m" />
                   {t('Sync columns from source')}
@@ -3072,12 +3538,27 @@ function DatasourceEditor({
               style={{ marginBottom: 16, width: 300 }}
               allowClear
             />
+            {renderSyncPreview()}
             <ColumnCollectionTable
               className="columns-table"
               columns={databaseColumns}
               filterTerm={columnSearchTerm}
               filterFields={['column_name']}
               onColumnsChange={cols => setColumns({ databaseColumns: cols })}
+              columnLabelTooltips={{
+                is_dttm: t(
+                  'Marks the column as a time column for time range filters ' +
+                    'and time grains. If the column type in the database is ' +
+                    'not a date or timestamp, set a Datetime format below: ' +
+                    'for strings it sets how time range filter values are ' +
+                    'written, and for epoch numbers (epoch_s, epoch_ms, ' +
+                    'epoch_us) it converts them to timestamps. A Datetime ' +
+                    'format does not convert a string column, so on some ' +
+                    'databases a time grain on it can fail or return wrong ' +
+                    'results; a calculated column that casts the value to a ' +
+                    'timestamp avoids this.',
+                ),
+              }}
               datasource={datasource}
               onMoveMappingHere={handleMoveMappingHere}
               onRemoveMapping={handleRemoveMapping}
@@ -3150,11 +3631,7 @@ function DatasourceEditor({
           <StyledTableTabWrapper>
             <DatasetUsageTab
               datasourceId={datasource.id ?? 0}
-              charts={
-                usageCharts as React.ComponentProps<
-                  typeof DatasetUsageTab
-                >['charts']
-              }
+              charts={usageCharts}
               totalCount={usageChartsCount}
               onFetchCharts={fetchUsageData}
               addDangerToast={addDangerToast}
@@ -3187,7 +3664,7 @@ function DatasourceEditor({
         key: TABS_KEYS.SETTINGS,
         label: t('Settings'),
         children: (
-          <Row gutter={16}>
+          <Row gutter={timeRangeLimits ? [16, 16] : 16}>
             <Col xs={24} md={12}>
               <FormContainer>
                 {renderSettingsFieldset()}
@@ -3197,6 +3674,15 @@ function DatasourceEditor({
             <Col xs={24} md={12}>
               <FormContainer>{renderAdvancedFieldset()}</FormContainer>
             </Col>
+            {timeRangeLimits && (
+              <Col span={24}>
+                <FormContainer>
+                  <Fieldset title={t('Time range limits')}>
+                    {timeRangeLimits}
+                  </Fieldset>
+                </FormContainer>
+              </Col>
+            )}
           </Row>
         ),
       },
@@ -3207,6 +3693,8 @@ function DatasourceEditor({
       renderMetricCollection,
       databaseColumns,
       renderDefaultColumnSettings,
+      renderSyncPreview,
+      pendingSync,
       syncMetadata,
       isEditMode,
       datasource,
@@ -3229,6 +3717,7 @@ function DatasourceEditor({
       columnToReveal,
       renderSettingsFieldset,
       renderAdvancedFieldset,
+      timeRangeLimits,
       // `renderSpatialTab` is intentionally retained (see its definition above)
       // to preserve its translatable strings; referencing it here keeps it from
       // being flagged as an unused local without rendering the Spatial tab.
@@ -3238,6 +3727,7 @@ function DatasourceEditor({
 
   return (
     <DatasourceContainer data-test="datasource-editor">
+      {modalContextHolder}
       {renderErrors()}
       <Alert
         css={themeParam => ({ marginBottom: themeParam.sizeUnit * 4 })}

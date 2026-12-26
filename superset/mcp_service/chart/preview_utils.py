@@ -26,13 +26,14 @@ import logging
 import math
 import re
 import unicodedata
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date, datetime, time, timezone
 from decimal import Decimal, localcontext
 from enum import Enum
 from numbers import Real
-from typing import Any, Dict, List
+from typing import Any
 from uuid import UUID
 
 import numpy as np
@@ -54,6 +55,11 @@ from superset.mcp_service.chart.schemas import (
 from superset.mcp_service.chart.sunburst import (
     normalize_and_validate_sunburst_result_data,
     resolve_sunburst_result_roles,
+)
+from superset.mcp_service.utils.tool_errors import internal_error_response
+from superset.time_range_limits.policy import (
+    TimeRangeLimitError,
+    TimeRangeLimitsUnavailableError,
 )
 from superset.utils import json
 from superset.utils.core import DatasourceType, get_column_name
@@ -100,7 +106,7 @@ def _canonical_preview_text(value: Any) -> str:
     return repr(canonical)[:MAX_PREVIEW_VALUE_LENGTH]
 
 
-def _bounded_vega_data(data: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _bounded_vega_data(data: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Bound the rows, cells, and nested values embedded in a Vega spec."""
     if not data:
         return []
@@ -111,7 +117,7 @@ def _bounded_vega_data(data: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     ]
 
 
-def _build_query_columns(form_data: Dict[str, Any]) -> list[str]:
+def _build_query_columns(form_data: dict[str, Any]) -> list[str]:
     """Build query columns list from form_data, including both x_axis and groupby.
 
     Delegates to the shared builder so the MCP and dashboard-export paths stay in
@@ -137,7 +143,7 @@ def _preview_source_exists(dataset_id: int, datasource_type: str) -> bool:
 
 
 def generate_preview_from_form_data(
-    form_data: Dict[str, Any],
+    form_data: dict[str, Any],
     dataset_id: int,
     preview_format: str,
     datasource_type: str = "table",
@@ -216,15 +222,23 @@ def generate_preview_from_form_data(
                 error_type="UnsupportedFormat",
             )
 
+    except (TimeRangeLimitError, TimeRangeLimitsUnavailableError) as ex:
+        return ChartError(error=ex.error.message, error_type=ex.error.error_type.value)
     except Exception as e:
-        logger.error("Preview generation from form data failed: %s", e)
-        return ChartError(
-            error=f"Failed to generate preview: {str(e)}", error_type="PreviewError"
+        # Access refusals keep their text for guests too: their error types are
+        # in SAFE_ERROR_TYPES.
+        return internal_error_response(
+            ChartError,
+            "Failed to generate preview",
+            e,
+            query=True,
+            semantic=datasource_type == DatasourceType.SEMANTIC_VIEW.value,
+            error_type="PreviewError",
         )
 
 
 def plugin_ascii_preview(
-    data: List[Any], form_data: Dict[str, Any], width: int, height: int = 20
+    data: list[Any], form_data: dict[str, Any], width: int, height: int = 20
 ) -> str | ChartError | None:
     """Return the owning plugin's ASCII preview, or None for the generic one."""
     from superset.mcp_service.chart.registry import plugin_for_viz_type
@@ -236,7 +250,7 @@ def plugin_ascii_preview(
 
 
 def plugin_table_preview(
-    data: List[Any], form_data: Dict[str, Any]
+    data: list[Any], form_data: dict[str, Any]
 ) -> TablePreview | ChartError | None:
     """Return the owning plugin's table preview, or None for the generic one."""
     from superset.mcp_service.chart.registry import plugin_for_viz_type
@@ -260,7 +274,7 @@ def plugin_unsupported_preview(
 
 
 def empty_vega_lite_preview_error(
-    data: object, form_data: Dict[str, Any]
+    data: object, form_data: dict[str, Any]
 ) -> ChartError | None:
     """Reject empty Vega-Lite results unless the owning plugin allows them."""
     from superset.mcp_service.chart.registry import plugin_for_viz_type
@@ -277,7 +291,7 @@ def empty_vega_lite_preview_error(
 
 
 def plugin_vega_lite_preview(
-    data: List[Any], form_data: Dict[str, Any]
+    data: list[Any], form_data: dict[str, Any]
 ) -> VegaLitePreview | ChartError | None:
     """Return the owning plugin's Vega-Lite preview, or None for the generic one."""
     from superset.mcp_service.chart.registry import plugin_for_viz_type
@@ -289,8 +303,8 @@ def plugin_vega_lite_preview(
 
 
 def _generate_ascii_preview_from_data(
-    data: List[Dict[str, Any]],
-    form_data: Dict[str, Any],
+    data: list[dict[str, Any]],
+    form_data: dict[str, Any],
     *,
     width: int = 80,
     height: int = 20,
@@ -353,8 +367,8 @@ def _truncate_display_line(line: str, width: int) -> str:
 
 
 def _calculate_column_widths(
-    display_columns: List[str], data: List[Dict[str, Any]]
-) -> Dict[str, int]:
+    display_columns: list[str], data: list[dict[str, Any]]
+) -> dict[str, int]:
     """Calculate optimal width for each column."""
     column_widths = {}
     for col in display_columns:
@@ -372,7 +386,6 @@ def _calculate_column_widths(
                 val_str = _canonical_preview_text(val)
             max_width = max(max_width, len(val_str))
 
-        # Set reasonable bounds
         column_widths[col] = min(max(max_width, 8), 25)
     return column_widths
 
@@ -405,7 +418,7 @@ def _format_value(val: Any, width: int) -> str:
 
 
 def _generate_table_preview_from_data(
-    data: List[Dict[str, Any]], form_data: Dict[str, Any]
+    data: list[dict[str, Any]], form_data: dict[str, Any]
 ) -> TablePreview | ChartError:
     """Generate table preview from raw data with improved formatting."""
     if (plugin_preview := plugin_table_preview(data, form_data)) is not None:
@@ -413,14 +426,13 @@ def _generate_table_preview_from_data(
     return render_table_preview(data)
 
 
-def render_table_preview(data: List[Dict[str, Any]]) -> TablePreview:
+def render_table_preview(data: list[dict[str, Any]]) -> TablePreview:
     """Render rows as the aligned, bounded form-data table preview."""
     if not data:
         return TablePreview(
             table_data="No data available", row_count=0, supports_sorting=False
         )
 
-    # Get columns
     columns = list(data[0].keys()) if data else []
 
     # Determine optimal column widths and how many columns to show
@@ -473,7 +485,7 @@ def render_table_preview(data: List[Dict[str, Any]]) -> TablePreview:
     )
 
 
-def _generate_safe_ascii_bar_chart(data: List[Dict[str, Any]]) -> str:
+def _generate_safe_ascii_bar_chart(data: list[dict[str, Any]]) -> str:
     """Generate ASCII bar chart with proper error handling."""
     if not data:
         return "No data available for bar chart"
@@ -514,7 +526,7 @@ def _generate_safe_ascii_bar_chart(data: List[Dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def _generate_safe_ascii_line_chart(data: List[Dict[str, Any]]) -> str:
+def _generate_safe_ascii_line_chart(data: list[dict[str, Any]]) -> str:
     """Generate ASCII line chart with proper NaN handling."""
     if not data:
         return "No data available for line chart"
@@ -534,7 +546,7 @@ def _generate_safe_ascii_line_chart(data: List[Dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def _extract_numeric_values_safe(data: List[Dict[str, Any]]) -> List[float]:
+def _extract_numeric_values_safe(data: list[dict[str, Any]]) -> list[float]:
     """Extract numeric values safely from data."""
     values = []
     for row in data[:20]:
@@ -545,7 +557,7 @@ def _extract_numeric_values_safe(data: List[Dict[str, Any]]) -> List[float]:
     return values
 
 
-def _format_range_display(values: List[float]) -> str:
+def _format_range_display(values: list[float]) -> str:
     """Format range display safely."""
     min_val = min(values)
     max_val = max(values)
@@ -556,7 +568,7 @@ def _format_range_display(values: List[float]) -> str:
         return f"Range: {min_val:.2f} to {max_val:.2f}"
 
 
-def _generate_sparkline_safe(values: List[float]) -> str:
+def _generate_sparkline_safe(values: list[float]) -> str:
     """Generate sparkline from values."""
     if not values:
         return ""
@@ -582,7 +594,7 @@ def _generate_sparkline_safe(values: List[float]) -> str:
         return "─" * len(values)  # Flat line if all values are same
 
 
-def _generate_safe_ascii_pie_chart(data: List[Dict[str, Any]]) -> str:
+def _generate_safe_ascii_pie_chart(data: list[dict[str, Any]]) -> str:
     """Generate ASCII pie chart representation."""
     if not data:
         return "No data available for pie chart"
@@ -625,8 +637,8 @@ def _generate_safe_ascii_pie_chart(data: List[Dict[str, Any]]) -> str:
 
 
 def _generate_safe_ascii_sunburst(
-    data: List[Dict[str, Any]],
-    form_data: Dict[str, Any],
+    data: list[dict[str, Any]],
+    form_data: dict[str, Any],
     *,
     height: int = 20,
 ) -> str:
@@ -657,7 +669,7 @@ def _generate_safe_ascii_sunburst(
 
 
 def generate_sunburst_ascii_preview(
-    data: List[Any], form_data: Dict[str, Any], width: int, height: int
+    data: list[Any], form_data: dict[str, Any], width: int, height: int
 ) -> str | ChartError:
     """Validate Sunburst rows and render their bounded hierarchy paths."""
     rows = [dict(row) if type(row) is dict else row for row in data]
@@ -671,7 +683,7 @@ def generate_sunburst_ascii_preview(
 
 
 def generate_sunburst_table_preview(
-    data: List[Any], form_data: Dict[str, Any]
+    data: list[Any], form_data: dict[str, Any]
 ) -> TablePreview | ChartError:
     """Validate Sunburst rows before rendering the shared table preview."""
     rows = [dict(row) if type(row) is dict else row for row in data]
@@ -682,7 +694,7 @@ def generate_sunburst_table_preview(
 
 
 def _sunburst_preview_lines(
-    data: List[Dict[str, Any]],
+    data: list[dict[str, Any]],
     hierarchy: list[str],
     primary_label: str,
     secondary_label: str | None,
@@ -710,14 +722,13 @@ def _sunburst_preview_lines(
     return lines
 
 
-def _generate_safe_ascii_table(data: List[Dict[str, Any]]) -> str:
+def _generate_safe_ascii_table(data: list[dict[str, Any]]) -> str:
     """Generate ASCII table with safe formatting."""
     if not data:
         return "No data available"
 
     lines = ["Data Table", "=" * 50]
 
-    # Get columns
     columns = list(data[0].keys()) if data else []
 
     # Format header
@@ -851,7 +862,7 @@ def _is_valid_gantt_category(value: Any) -> bool:
 
 
 def _generate_gantt_vega_lite_preview(  # noqa: C901
-    data: Any, form_data: Dict[str, Any]
+    data: Any, form_data: dict[str, Any]
 ) -> VegaLitePreview | ChartError:
     """Build a bounded preview from renderable intervals, checking result shape."""
     if not isinstance(data, list):
@@ -1058,7 +1069,7 @@ def _parse_gauge_number_list(value: Any, field_name: str) -> list[float]:
 
 
 def _prepare_gauge_preview(  # noqa: C901
-    data: Any, form_data: Dict[str, Any]
+    data: Any, form_data: dict[str, Any]
 ) -> tuple[list[dict[str, Any]], dict[str, Any]] | ChartError:
     """Validate Gauge rows and derive display values used by both previews."""
     normalized = normalize_gauge_query_result(
@@ -1114,9 +1125,16 @@ def _prepare_gauge_preview(  # noqa: C901
         interval_bounds = _parse_gauge_number_list(
             form_data.get("intervals", ""), "intervals"
         )
-        color_indices = _parse_gauge_number_list(
-            form_data.get("interval_color_indices", ""),
-            "interval_color_indices",
+        # Explicit interval_colors make the renderer ignore the legacy indices,
+        # so stale or malformed indices must not reject the preview then.
+        explicit_interval_colors = form_data.get("interval_colors")
+        color_indices = (
+            []
+            if isinstance(explicit_interval_colors, list) and explicit_interval_colors
+            else _parse_gauge_number_list(
+                form_data.get("interval_color_indices", ""),
+                "interval_color_indices",
+            )
         )
     except ValueError as ex:
         return ChartError(error=str(ex), error_type="InvalidGaugeFormData")
@@ -1200,9 +1218,23 @@ def _prepare_gauge_preview(  # noqa: C901
             }
         )
 
-    colors = [
-        _GAUGE_COLORS[(int(index) - 1) % len(_GAUGE_COLORS)] for index in color_indices
-    ] or list(_GAUGE_COLORS[: max(1, len(interval_bounds))])
+    explicit_colors = form_data.get("interval_colors")
+    if not isinstance(explicit_colors, list):
+        explicit_colors = []
+    colors = []
+    for position in range(max(1, len(interval_bounds))):
+        # Explicit per-interval colors win. Once any are saved the renderer
+        # ignores the legacy palette indices, so a blank entry falls back to
+        # the positional palette color only; otherwise legacy indices apply.
+        custom = explicit_colors[position] if position < len(explicit_colors) else None
+        if isinstance(custom, str) and custom:
+            colors.append(custom)
+        elif not explicit_colors and position < len(color_indices):
+            colors.append(
+                _GAUGE_COLORS[(int(color_indices[position]) - 1) % len(_GAUGE_COLORS)]
+            )
+        else:
+            colors.append(_GAUGE_COLORS[position % len(_GAUGE_COLORS)])
     return decorated, {
         "metric_label": metric_label,
         "group_labels": group_labels,
@@ -1214,7 +1246,7 @@ def _prepare_gauge_preview(  # noqa: C901
 
 
 def generate_gauge_ascii_preview(
-    data: Any, form_data: Dict[str, Any], width: int = 80
+    data: Any, form_data: dict[str, Any], width: int = 80
 ) -> str | ChartError:
     """Render a bounded dial-like ASCII Gauge using the configured value format."""
     prepared = _prepare_gauge_preview(data, form_data)
@@ -1248,7 +1280,7 @@ def generate_gauge_ascii_preview(
 
 
 def generate_gauge_vega_lite_preview(  # noqa: C901
-    data: Any, form_data: Dict[str, Any]
+    data: Any, form_data: dict[str, Any]
 ) -> VegaLitePreview | ChartError:
     """Build a Gauge-specific layered radial Vega-Lite preview."""
     prepared = _prepare_gauge_preview(data, form_data)
@@ -1487,7 +1519,7 @@ def _is_finite_number(value: Any) -> bool:
 
 
 def generate_bubble_vega_lite_preview(
-    data: List[Dict[str, Any]], form_data: Dict[str, Any]
+    data: list[dict[str, Any]], form_data: dict[str, Any]
 ) -> VegaLitePreview:
     """Build a Bubble-specific Vega-Lite preview.
 
@@ -1496,7 +1528,7 @@ def generate_bubble_vega_lite_preview(
     encoding rather than the generic x-axis/metrics layout.
     """
     sample = data[0] if data else {}
-    encoding: Dict[str, Any] = {}
+    encoding: dict[str, Any] = {}
 
     for channel in ("x", "y", "size"):
         field = metric_result_label(form_data.get(channel))
@@ -1522,7 +1554,7 @@ def generate_bubble_vega_lite_preview(
     if isinstance(entity, str) and entity in sample and entity != color_field:
         tooltip.insert(0, {"field": entity, "type": "nominal"})
 
-    spec: Dict[str, Any] = {
+    spec: dict[str, Any] = {
         "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
         "data": {"values": data},
         "mark": "circle",
@@ -1642,11 +1674,13 @@ def generate_histogram_vega_lite_preview(
 
 
 # Vega-Lite renderers for native viz types that have no plugin-owned preview.
-_FALLBACK_VEGA_RENDERERS = {"funnel": generate_funnel_vega_lite_preview}
+_FALLBACK_VEGA_RENDERERS: dict[
+    str, Callable[[list[Any], dict[str, Any]], VegaLitePreview | ChartError | None]
+] = {}
 
 
 def fallback_vega_lite_preview(
-    data: List[Any], form_data: Dict[str, Any]
+    data: list[Any], form_data: dict[str, Any]
 ) -> VegaLitePreview | ChartError | None:
     """Preview viz types without a plugin renderer, or None for the generic spec.
 
@@ -1661,7 +1695,7 @@ def fallback_vega_lite_preview(
     return None
 
 
-def _resolve_y_metric_column(row: Dict[str, Any], metrics: List[Any]) -> str | None:
+def _resolve_y_metric_column(row: dict[str, Any], metrics: list[Any]) -> str | None:
     """Pick the y-axis column for a Vega-Lite preview.
 
     Prefers the first chart metric with a numeric or null result value.
@@ -1689,7 +1723,7 @@ def _resolve_y_metric_column(row: Dict[str, Any], metrics: List[Any]) -> str | N
 
 
 def _generate_vega_lite_preview_from_data(  # noqa: C901
-    data: List[Dict[str, Any]], form_data: Dict[str, Any], *, use_plugin: bool = True
+    data: list[dict[str, Any]], form_data: dict[str, Any], *, use_plugin: bool = True
 ) -> VegaLitePreview | ChartError:
     """Generate Vega-Lite preview from raw data and form_data."""
     if empty_error := empty_vega_lite_preview_error(data, form_data):
@@ -1725,7 +1759,6 @@ def _generate_vega_lite_preview_from_data(  # noqa: C901
         "mark": mark,
     }
 
-    # Get x_axis and metrics from form_data
     axis = form_data.get("x_axis")
     x_axis = get_column_name(axis) if axis else "__timestamp"
     metrics = form_data.get("metrics", [])
@@ -1788,7 +1821,6 @@ def _generate_vega_lite_preview_from_data(  # noqa: C901
             }
             del encoding["x"]
 
-    # Add encoding to spec
     if encoding:
         spec["encoding"] = encoding
 
@@ -1796,7 +1828,6 @@ def _generate_vega_lite_preview_from_data(  # noqa: C901
     spec["width"] = "container"
     spec["height"] = 400
 
-    # Add interactivity
     if mark in ["line", "point", "bar", "area"]:
         spec["selection"] = {
             "highlight": {
@@ -1960,6 +1991,7 @@ class BulletRenderModel:
     measures: list[float]
     ranges: list[float]
     range_labels: list[str]
+    range_colors: list[str]
     markers: list[float]
     marker_labels: list[str]
     marker_lines: list[float]
@@ -2391,8 +2423,8 @@ def _containing_bullet_range_label(
 
 
 def resolve_bullet_render_model(  # noqa: C901
-    data: List[Dict[str, Any]],
-    form_data: Dict[str, Any],
+    data: list[dict[str, Any]],
+    form_data: dict[str, Any],
     *,
     validate_format: bool = True,
     bound_labels: bool = True,
@@ -2490,6 +2522,7 @@ def resolve_bullet_render_model(  # noqa: C901
             measures = [0.0]
 
     ranges = _bullet_numeric_control_tokens(dict.get(form_data, "ranges"), "ranges")
+    ranges_user_entered = bool(ranges)
     if not ranges:
         # Match Bullet/transformProps.ts: the largest measure drives one
         # qualitative band whose upper threshold is 110% of that measure.
@@ -2508,6 +2541,14 @@ def resolve_bullet_render_model(  # noqa: C901
         raise BulletOutputError("Bullet label and legend controls must be booleans")
 
     range_labels = _bullet_string_tokens(dict.get(form_data, "range_labels"))
+    # Hidden `range_colors` left over from cleared Ranges must not tint the
+    # synthesized band; Explore ignores them unless `ranges` is user-entered.
+    raw_range_colors = dict.get(form_data, "range_colors")
+    range_colors = (
+        [color if type(color) is str else "" for color in raw_range_colors]
+        if type(raw_range_colors) is list and ranges_user_entered
+        else []
+    )
     marker_labels = _bullet_string_tokens(dict.get(form_data, "marker_labels"))
     marker_line_labels = _bullet_string_tokens(
         dict.get(form_data, "marker_line_labels")
@@ -2519,6 +2560,7 @@ def resolve_bullet_render_model(  # noqa: C901
         measures=measures,
         ranges=ranges,
         range_labels=range_labels,
+        range_colors=range_colors,
         markers=markers,
         marker_labels=marker_labels,
         marker_lines=marker_lines,
@@ -2536,7 +2578,7 @@ def resolve_bullet_render_model(  # noqa: C901
 
 
 def _generate_ascii_bullet_chart(
-    data: List[Dict[str, Any]], form_data: Dict[str, Any]
+    data: list[dict[str, Any]], form_data: dict[str, Any]
 ) -> str:
     """Generate a horizontal Bullet preview from the shared strict model."""
     model = resolve_bullet_render_model(data, form_data)
@@ -2642,7 +2684,7 @@ def _bullet_numeric_control_tokens(value: Any, role: str) -> list[float]:  # noq
 
 
 def _generate_bullet_vega_lite_preview(  # noqa: C901
-    data: List[Dict[str, Any]], form_data: Dict[str, Any]
+    data: list[dict[str, Any]], form_data: dict[str, Any]
 ) -> VegaLitePreview:
     """Build a horizontal layered preview from the shared strict model."""
     model = resolve_bullet_render_model(data, form_data)
@@ -2740,12 +2782,19 @@ def _generate_bullet_vega_lite_preview(  # noqa: C901
             else _format_bullet_number(model.y_axis_format, value)
         )
 
-    def legend_color(name: str) -> dict[str, Any]:
-        return {
+    def legend_color(name: str, color: str = "") -> dict[str, Any]:
+        encoding: dict[str, Any] = {
             "datum": name,
             "type": "nominal",
             "legend": {"title": None} if model.show_legend else None,
         }
+        if color:
+            # Pin a custom color through this layer's own color scale
+            # (`resolve.scale.color` is independent per layer) rather than a
+            # fixed `{"value": color}`, which would bypass the legend-bearing
+            # encoding and silently drop the range's legend entry.
+            encoding["scale"] = {"domain": [name], "range": [color]}
+        return encoding
 
     label_field = _unique_bullet_derived_field(values, "__mcp_bullet_threshold_label")
     value_field = _unique_bullet_derived_field(
@@ -2773,18 +2822,24 @@ def _generate_bullet_vega_lite_preview(  # noqa: C901
         )
 
     layers: list[dict[str, Any]] = []
+    # Custom colors (if any) are authored positionally against the original,
+    # pre-sort `ranges` order via the `range_colors` control -- capture each
+    # range's color here, before the descending sort below reorders them.
+    # Mirrors Bullet/transformProps.ts exactly, so the MCP preview matches
+    # what Explore actually renders for the saved chart.
     range_entries = sorted(
         [
             (
                 threshold,
                 label_at(model.range_labels, index, threshold, "Range"),
+                model.range_colors[index] if index < len(model.range_colors) else "",
             )
             for index, threshold in enumerate(model.ranges)
         ],
         key=lambda entry: entry[0],
         reverse=True,
     )
-    for index, (threshold, label) in enumerate(range_entries):
+    for index, (threshold, label, color) in enumerate(range_entries):
         transforms, threshold_tooltip = threshold_details(
             label, threshold, "Range", "Threshold"
         )
@@ -2793,15 +2848,25 @@ def _generate_bullet_vega_lite_preview(  # noqa: C901
                 "transform": transforms,
                 "mark": {
                     "type": "rect",
-                    "opacity": max(0.08, 0.28 - index * 0.04),
+                    # The faint ramp only suits the default legend colors.
+                    # Explore paints a custom `range_colors` entry at full
+                    # strength, so the preview does too.
+                    "opacity": 1 if color else max(0.08, 0.28 - index * 0.04),
                 },
                 "encoding": {
                     "x": {"datum": axis_min, "type": "quantitative"},
                     "x2": {"datum": threshold},
                     "y": y_encoding,
+                    # A custom `range_colors` entry wins; otherwise fall back
+                    # to the default categorical legend coloring exactly as
+                    # before this control existed, so a Bullet chart saved
+                    # without `range_colors` previews unchanged. Either way
+                    # the range keeps its legend entry.
                     "color": legend_color(
                         (f"{label}: " if label else "")
-                        + f"≤ {_format_bullet_number(model.y_axis_format, threshold)}"
+                        + "≤ "
+                        + _format_bullet_number(model.y_axis_format, threshold),
+                        color,
                     ),
                     "tooltip": threshold_tooltip,
                 },

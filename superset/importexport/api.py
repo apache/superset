@@ -102,6 +102,8 @@ class ImportExportRestApi(BaseSupersetApi):
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.import_",
         log_to_statsd=False,
+        # The form carries secrets.
+        include_request_data=False,
     )
     @requires_form_data
     def import_(self) -> Response:
@@ -168,6 +170,25 @@ class ImportExportRestApi(BaseSupersetApi):
                         backwards compatibility. When ``false``, the import
                         fails if any of the assets already exist.
                       type: boolean
+                    adjust_time_ranges:
+                      description: >-
+                        apply the changes a dashboard's time ranges need to fit
+                        the time range limits? Without it, an import that needs
+                        them answers 422 listing the changes, and nothing is
+                        imported.
+                      type: boolean
+                    time_range_adjustments_fingerprint:
+                      description: >-
+                        the time_range_adjustments_fingerprint of the 422 the
+                        caller agreed to. With it, adjust_time_ranges applies
+                        only those changes and answers a new 422 if they changed
+                        since; without it, whatever changes are needed.
+                      type: string
+                    ignore_unknown_fields:
+                      description: >-
+                        skip fields this Superset version doesn't recognise;
+                        skipped fields are returned in `warnings`
+                      type: boolean
           responses:
             200:
               description: Assets import result
@@ -178,12 +199,29 @@ class ImportExportRestApi(BaseSupersetApi):
                     properties:
                       message:
                         type: string
+                      warnings:
+                        description: >-
+                          fields skipped because this Superset version doesn't
+                          recognise them, as `<file>: <field path>`
+                        type: array
+                        items:
+                          type: string
             400:
               $ref: '#/components/responses/400'
             401:
               $ref: '#/components/responses/401'
             422:
-              $ref: '#/components/responses/422'
+              description: >-
+                The bundle is invalid, or the time ranges of its dashboards
+                need changes the request has not agreed to. Nothing is
+                imported. For
+                time range changes, errors[0].extra maps each dashboard file to
+                {"time_range_adjustments": [...]} and holds
+                time_range_adjustments_fingerprint.
+              content:
+                application/json:
+                  schema:
+                    $ref: '#/components/schemas/TimeRangeAdjustmentsImportErrorSchema'
             500:
               $ref: '#/components/responses/500'
         """
@@ -202,6 +240,9 @@ class ImportExportRestApi(BaseSupersetApi):
         # Defaults to True for backwards compatibility: historically this
         # endpoint always overwrote existing assets.
         overwrite = parse_boolean_string(request.form.get("overwrite", "true"))
+        ignore_unknown_fields = parse_boolean_string(
+            request.form.get("ignore_unknown_fields", "false")
+        )
 
         passwords = parse_json_form_field("passwords")
         ssh_tunnel_passwords = parse_json_form_field("ssh_tunnel_passwords")
@@ -215,6 +256,11 @@ class ImportExportRestApi(BaseSupersetApi):
             contents,
             sparse=sparse,
             overwrite=overwrite,
+            adjust_time_ranges=request.form.get("adjust_time_ranges") == "true",
+            time_range_adjustments_fingerprint=request.form.get(
+                "time_range_adjustments_fingerprint"
+            ),
+            ignore_unknown_fields=ignore_unknown_fields,
             passwords=passwords,
             ssh_tunnel_passwords=ssh_tunnel_passwords,
             ssh_tunnel_private_keys=ssh_tunnel_private_keys,
@@ -222,4 +268,4 @@ class ImportExportRestApi(BaseSupersetApi):
             encrypted_extra_secrets=encrypted_extra_secrets,
         )
         command.run()
-        return self.response(200, message="OK")
+        return self.response(200, message="OK", warnings=command.warnings)

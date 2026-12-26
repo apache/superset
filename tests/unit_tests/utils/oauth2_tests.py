@@ -26,6 +26,7 @@ from datetime import datetime
 from typing import cast
 
 import pytest
+import requests
 from freezegun import freeze_time
 from pytest_mock import MockerFixture
 from sqlalchemy import Column, create_engine, DateTime, Integer, String
@@ -37,9 +38,11 @@ from superset.exceptions import (
     AcquireDistributedLockFailedException,
     LockAlreadyHeldException,
     OAuth2Error,
+    OAuth2ProviderUnreachableError,
     OAuth2RedirectError,
     OAuth2TokenRefreshError,
 )
+from superset.security.guest_token import GuestToken, GuestUser
 from superset.superset_typing import OAuth2ClientConfig
 from superset.utils.oauth2 import (
     check_for_oauth2,
@@ -55,6 +58,7 @@ from superset.utils.oauth2 import (
     OAUTH2_LOCK_BACKOFF_MAX_TRIES,
     refresh_oauth2_token,
 )
+from tests.unit_tests.conftest import with_feature_flags
 
 DUMMY_OAUTH2_CONFIG = cast(OAuth2ClientConfig, {})
 
@@ -578,6 +582,47 @@ def test_refresh_oauth2_token_keeps_token_on_other_exception(
     )
 
 
+def test_refresh_oauth2_token_network_error_raises_typed_error(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """
+    A network failure during token refresh is a typed 424, not a raw ConnectionError.
+
+    The refresh token is kept since it may still be valid.
+    """
+    db = mocker.patch("superset.utils.oauth2.db")
+    mocker.patch("superset.utils.oauth2.DistributedLock")
+
+    class OAuth2ExceptionError(Exception):
+        pass
+
+    db_engine_spec = mocker.MagicMock()
+    db_engine_spec.engine = "gsheets"
+    db_engine_spec.oauth2_exception = OAuth2ExceptionError
+    db_engine_spec.get_oauth2_fresh_token.side_effect = (
+        requests.exceptions.ConnectionError(
+            "Connection aborted.", ConnectionResetError(104, "reset by peer")
+        )
+    )
+    token = mocker.MagicMock()
+    token.access_token = None
+    token.refresh_token = "refresh-token-sentinel"  # noqa: S105
+    db.session.query().filter_by().one_or_none.return_value = token
+
+    with (
+        caplog.at_level(logging.WARNING, logger="superset.utils.oauth2"),
+        pytest.raises(OAuth2ProviderUnreachableError) as exc_info,
+    ):
+        refresh_oauth2_token(DUMMY_OAUTH2_CONFIG, 1, 1, db_engine_spec)
+
+    assert isinstance(exc_info.value, OAuth2Error)
+    assert exc_info.value.status == 424
+    db.session.delete.assert_not_called()
+    assert "error_type=ConnectionError" in caplog.text
+    assert "refresh-token-sentinel" not in caplog.text
+
+
 def test_refresh_oauth2_token_no_access_token_in_response(
     mocker: MockerFixture,
 ) -> None:
@@ -1097,3 +1142,153 @@ def test_execute_with_oauth2_retry_survives_lock_contention(
 
     assert lock.call_count == OAUTH2_LOCK_BACKOFF_MAX_TRIES
     db.session.query().filter_by().one_or_none.assert_called()
+
+
+def _guest_user() -> GuestUser:
+    """
+    Build an embedded guest principal, the way the guest-token loader would.
+    """
+    token: GuestToken = {
+        "user": {"username": "guest_user"},
+        "resources": [],
+        "rls_rules": [],
+        "iat": 0,
+        "exp": 1,
+    }
+    return GuestUser(token=token, roles=[])
+
+
+@with_feature_flags(EMBEDDED_SUPERSET=True)
+def test_check_for_oauth2_starts_the_dance_for_a_logged_in_user(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that `check_for_oauth2` still starts the dance for a real user.
+    """
+    mocker.patch("superset.utils.oauth2.g").user = mocker.MagicMock(
+        spec=["id", "username"]
+    )
+
+    database = mocker.MagicMock()
+    database.is_oauth2_enabled.return_value = True
+
+    with pytest.raises(OAuth2TokenRefreshError):
+        with check_for_oauth2(database):
+            raise OAuth2TokenRefreshError()
+
+    database.db_engine_spec.start_oauth2_dance.assert_called_once_with(database)
+
+
+@with_feature_flags(EMBEDDED_SUPERSET=True)
+def test_check_for_oauth2_skips_the_dance_for_an_embedded_guest(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that an embedded guest does not trigger the dance from `check_for_oauth2`.
+
+    The `OAuth2TokenRefreshError` arm of the condition reaches the dance without
+    consulting `needs_oauth2`, so the guest check has to be repeated here. Without it
+    an embedded viewer reaches `start_oauth2_dance`, which needs a user id the guest
+    token does not carry.
+    """
+    mocker.patch("superset.utils.oauth2.g").user = _guest_user()
+
+    database = mocker.MagicMock()
+    database.is_oauth2_enabled.return_value = True
+
+    with pytest.raises(OAuth2TokenRefreshError):
+        with check_for_oauth2(database):
+            raise OAuth2TokenRefreshError()
+
+    database.db_engine_spec.start_oauth2_dance.assert_not_called()
+
+
+@with_feature_flags(EMBEDDED_SUPERSET=True)
+def test_check_for_oauth2_keeps_a_guests_error_if_the_client_cannot_load(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that a guest's error survives an OAuth2 client config that cannot load.
+
+    With no request context and no `DATABASE_OAUTH2_REDIRECT_URI`, as in an async
+    worker, resolving a deployment-wide client raises `OAuth2Error`. A guest never
+    takes the dance, so that must not replace the error they would have got.
+    """
+    mocker.patch("superset.utils.oauth2.g").user = _guest_user()
+
+    database = mocker.MagicMock()
+    database.is_oauth2_enabled.side_effect = OAuth2Error("no redirect URI")
+
+    with pytest.raises(ValueError, match="driver refused the login"):
+        with check_for_oauth2(database):
+            raise ValueError("driver refused the login")
+
+
+@with_feature_flags(EMBEDDED_SUPERSET=True)
+def test_execute_with_oauth2_retry_skips_the_dance_for_an_embedded_guest(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that a guest gets the driver's error out of `execute_with_oauth2_retry`.
+
+    `needs_oauth2` claims the error here, so only the guest check keeps the guest
+    out of the dance.
+    """
+    mocker.patch("superset.utils.oauth2.g").user = _guest_user()
+    mocker.patch("superset.utils.oauth2.db")
+
+    database = mocker.MagicMock()
+    database.is_oauth2_enabled.return_value = True
+    database.db_engine_spec.needs_oauth2.return_value = True
+
+    def operation() -> None:
+        raise OAuth2TokenRefreshError()
+
+    with pytest.raises(OAuth2TokenRefreshError):
+        execute_with_oauth2_retry(database, operation)
+
+    database.start_oauth2_dance.assert_not_called()
+
+
+@with_feature_flags(EMBEDDED_SUPERSET=True)
+def test_execute_with_oauth2_retry_keeps_a_guests_error_if_the_client_cannot_load(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test the `check_for_oauth2` case above on the retry path.
+    """
+    mocker.patch("superset.utils.oauth2.g").user = _guest_user()
+    mocker.patch("superset.utils.oauth2.db")
+
+    database = mocker.MagicMock()
+    database.is_oauth2_enabled.side_effect = OAuth2Error("no redirect URI")
+
+    def operation() -> None:
+        raise ValueError("driver refused the login")
+
+    with pytest.raises(ValueError, match="driver refused the login"):
+        execute_with_oauth2_retry(database, operation)
+
+
+def test_execute_with_oauth2_retry_preserves_failed_flush_error(
+    mocker: MockerFixture,
+) -> None:
+    """Expired metadata must not mask an operation's failed-flush exception."""
+    error = RuntimeError("metadata flush failed")
+    operation = mocker.Mock(side_effect=error)
+    database = mocker.MagicMock()
+    database.is_oauth2_enabled.side_effect = RuntimeError("expired config accessed")
+    mocker.patch("superset.utils.oauth2.g").user = None
+    db = mocker.patch("superset.utils.oauth2.db")
+    db.session.is_active = False
+    refresh = mocker.patch("superset.utils.oauth2.refresh_oauth2_token")
+
+    with pytest.raises(RuntimeError, match="metadata flush failed") as caught:
+        execute_with_oauth2_retry(database, operation)
+
+    assert caught.value is error
+    operation.assert_called_once_with()
+    database.is_oauth2_enabled.assert_not_called()
+    refresh.assert_not_called()
+    db.session.rollback.assert_not_called()
+    assert not is_oauth2_retry_active()

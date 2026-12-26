@@ -31,16 +31,16 @@ test('semantic view without the adhoc-expressions feature is Saved-only', () => 
   });
 });
 
-test('semantic view declaring the adhoc-expressions feature keeps existing modes', () => {
+test('semantic view declaring the reserved adhoc-expressions feature is Saved-only', () => {
   expect(
     getColumnPickerCapabilities({
       type: 'semantic_view',
       semantic_view_features: ['ADHOC_COLUMN_EXPRESSIONS'],
     }),
   ).toEqual({
-    dimensionClassification: 'expression',
-    disabledModes: ['sqlExpression'],
-    showCompatibilityFailure: false,
+    dimensionClassification: 'saved',
+    disabledModes: ['simple', 'sqlExpression'],
+    showCompatibilityFailure: true,
   });
 });
 
@@ -65,17 +65,17 @@ test('unknown feature strings are ignored', () => {
       ],
     }),
   ).toEqual({
-    dimensionClassification: 'expression',
-    disabledModes: ['sqlExpression'],
-    showCompatibilityFailure: false,
+    dimensionClassification: 'saved',
+    disabledModes: ['simple', 'sqlExpression'],
+    showCompatibilityFailure: true,
   });
 });
 
-test('semantic view without feature metadata keeps existing semantic-view behavior', () => {
+test('semantic view without feature metadata is Saved-only', () => {
   expect(getColumnPickerCapabilities({ type: 'semantic_view' })).toEqual({
-    dimensionClassification: 'expression',
-    disabledModes: ['sqlExpression'],
-    showCompatibilityFailure: false,
+    dimensionClassification: 'saved',
+    disabledModes: ['simple', 'sqlExpression'],
+    showCompatibilityFailure: true,
   });
 });
 
@@ -99,3 +99,53 @@ test('absent datasource metadata produces default capabilities', () => {
     showCompatibilityFailure: false,
   });
 });
+
+test('old server metadata leaves operation fallback to the caller', () => {
+  expect(getColumnPickerCapabilities().operations).toBeUndefined();
+  expect(
+    getColumnPickerCapabilities({ capabilities: {} }).operations,
+  ).toBeUndefined();
+});
+
+test('the existing adapter preserves explicit empty operations', () => {
+  expect(
+    getColumnPickerCapabilities({
+      type: 'semantic_view',
+      capabilities: { operations: [] },
+    }).operations ?? ['RAW_ROWS'],
+  ).toEqual([]);
+});
+
+test('operation projection accepts the five known names and ignores unknown values', () => {
+  expect(
+    getColumnPickerCapabilities({
+      capabilities: {
+        operations: [
+          'ADHOC_METRICS',
+          'FILTERED_ROWS',
+          'RAW_ROWS',
+          'ROW_SAMPLE',
+          'SQL_HANDOFF',
+          'future_operation',
+          7,
+        ],
+      },
+    }).operations,
+  ).toEqual([
+    'ADHOC_METRICS',
+    'FILTERED_ROWS',
+    'RAW_ROWS',
+    'ROW_SAMPLE',
+    'SQL_HANDOFF',
+  ]);
+});
+
+test.each([null, true, 'RAW_ROWS', { RAW_ROWS: true }])(
+  'malformed explicit operations %p do not become legacy fallback',
+  operations => {
+    expect(
+      getColumnPickerCapabilities({ capabilities: { operations } })
+        .operations ?? ['RAW_ROWS'],
+    ).toEqual([]);
+  },
+);

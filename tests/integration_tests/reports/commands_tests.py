@@ -71,6 +71,7 @@ from superset.commands.report.execute import (
 from superset.commands.report.log_prune import AsyncPruneReportScheduleLogCommand
 from superset.daos.report import (
     REPORT_SCHEDULE_ERROR_NOTIFICATION_MARKER,
+    REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
     ReportScheduleDAO,
 )
 from superset.exceptions import SupersetException
@@ -94,7 +95,7 @@ from superset.reports.notifications.exceptions import (
     NotificationParamException,
 )
 from superset.tasks.types import ExecutorType
-from superset.tasks.utils import get_executor
+from superset.tasks.utils import get_executor, naive_utcnow
 from superset.utils import json
 from superset.utils.core import override_user
 from superset.utils.database import get_example_database
@@ -820,7 +821,7 @@ def test_email_chart_report_schedule_with_cc_bcc(
 
     with freeze_time("2020-01-01T00:00:00Z"):
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, create_report_email_chart_with_cc_and_bcc.id, datetime.utcnow()
+            TEST_ID, create_report_email_chart_with_cc_and_bcc.id, naive_utcnow()
         ).run()
 
         notification_targets = get_target_from_report_schedule(
@@ -864,7 +865,6 @@ def test_email_chart_report_schedule_with_cc_bcc(
         # Assert the email inline screenshot
         smtp_images = email_mock.call_args[1]["images"]
         assert smtp_images[list(smtp_images.keys())[0]] == SCREENSHOT_FILE
-        # Assert logs are correct
         assert_log(ReportState.SUCCESS)
 
 
@@ -886,7 +886,7 @@ def test_email_chart_report_schedule(
 
     with freeze_time("2020-01-01T00:00:00Z"):
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, create_report_email_chart.id, datetime.utcnow()
+            TEST_ID, create_report_email_chart.id, naive_utcnow()
         ).run()
 
         notification_targets = get_target_from_report_schedule(
@@ -903,7 +903,6 @@ def test_email_chart_report_schedule(
         # Assert the email inline screenshot
         smtp_images = email_mock.call_args[1]["images"]
         assert smtp_images[list(smtp_images.keys())[0]] == SCREENSHOT_FILE
-        # Assert logs are correct
         assert_log(ReportState.SUCCESS)
 
 
@@ -932,7 +931,7 @@ def test_email_chart_report_schedule_single_log_per_execution(
 
     with freeze_time("2020-01-01T00:00:00Z"):
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, create_report_email_chart.id, datetime.utcnow()
+            TEST_ID, create_report_email_chart.id, naive_utcnow()
         ).run()
 
         db.session.commit()
@@ -983,7 +982,7 @@ def test_email_chart_report_schedule_alpha_owner(
         AsyncExecuteReportScheduleCommand(
             TEST_ID,
             create_report_email_chart_alpha_owner.id,
-            datetime.utcnow(),
+            naive_utcnow(),
         ).run()
 
         notification_targets = get_target_from_report_schedule(
@@ -1003,7 +1002,6 @@ def test_email_chart_report_schedule_alpha_owner(
         # Assert the email inline screenshot
         smtp_images = email_mock.call_args[1]["images"]
         assert smtp_images[list(smtp_images.keys())[0]] == SCREENSHOT_FILE
-        # Assert logs are correct
         assert_log(ReportState.SUCCESS)
 
     app.config[config_key] = original_config_value
@@ -1033,7 +1031,7 @@ def test_email_chart_report_schedule_force_screenshot(
         AsyncExecuteReportScheduleCommand(
             TEST_ID,
             create_report_email_chart_force_screenshot.id,
-            datetime.utcnow(),
+            naive_utcnow(),
         ).run()
 
         notification_targets = get_target_from_report_schedule(
@@ -1050,7 +1048,6 @@ def test_email_chart_report_schedule_force_screenshot(
         # Assert the email inline screenshot
         smtp_images = email_mock.call_args[1]["images"]
         assert smtp_images[list(smtp_images.keys())[0]] == SCREENSHOT_FILE
-        # Assert logs are correct
         assert_log(ReportState.SUCCESS)
 
 
@@ -1072,7 +1069,7 @@ def test_email_chart_alert_schedule(
 
     with freeze_time("2020-01-01T00:00:00Z"):
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, create_alert_email_chart.id, datetime.utcnow()
+            TEST_ID, create_alert_email_chart.id, naive_utcnow()
         ).run()
 
         notification_targets = get_target_from_report_schedule(create_alert_email_chart)
@@ -1087,7 +1084,6 @@ def test_email_chart_alert_schedule(
         # Assert the email inline screenshot
         smtp_images = email_mock.call_args[1]["images"]
         assert smtp_images[list(smtp_images.keys())[0]] == SCREENSHOT_FILE
-        # Assert logs are correct
         assert_log(ReportState.SUCCESS)
 
 
@@ -1109,7 +1105,7 @@ def test_email_chart_report_dry_run(
     app.config["ALERT_REPORTS_NOTIFICATION_DRY_RUN"] = True
     with freeze_time("2020-01-01T00:00:00Z"):
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, create_report_email_chart.id, datetime.utcnow()
+            TEST_ID, create_report_email_chart.id, naive_utcnow()
         ).run()
 
         email_mock.assert_not_called()
@@ -1143,7 +1139,7 @@ def test_email_chart_report_schedule_with_csv(
 
     with freeze_time("2020-01-01T00:00:00Z"):
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, create_report_email_chart_with_csv.id, datetime.utcnow()
+            TEST_ID, create_report_email_chart_with_csv.id, naive_utcnow()
         ).run()
 
         notification_targets = get_target_from_report_schedule(
@@ -1160,7 +1156,6 @@ def test_email_chart_report_schedule_with_csv(
         # Assert the email csv file
         smtp_images = email_mock.call_args[1]["data"]
         assert smtp_images[list(smtp_images.keys())[0]] == CSV_FILE
-        # Assert logs are correct
         assert_log(ReportState.SUCCESS)
 
 
@@ -1191,7 +1186,7 @@ def test_email_chart_report_schedule_with_xlsx(
 
     with freeze_time("2020-01-01T00:00:00Z"):
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, create_report_email_chart_with_xlsx.id, datetime.utcnow()
+            TEST_ID, create_report_email_chart_with_xlsx.id, naive_utcnow()
         ).run()
 
         notification_targets = get_target_from_report_schedule(
@@ -1204,7 +1199,6 @@ def test_email_chart_report_schedule_with_xlsx(
         attachment_name = list(attachments.keys())[0]
         assert attachment_name.endswith(".xlsx")
         assert attachments[attachment_name] == XLSX_FILE
-        # Assert logs are correct
         assert_log(ReportState.SUCCESS)
 
 
@@ -1242,7 +1236,7 @@ def test_email_chart_report_schedule_with_csv_no_query_context(
         AsyncExecuteReportScheduleCommand(
             TEST_ID,
             create_report_email_chart_with_csv_no_query_context.id,
-            datetime.utcnow(),
+            naive_utcnow(),
         ).run()
 
         # verify that when query context is null we request a screenshot
@@ -1326,7 +1320,7 @@ def test_email_chart_report_schedule_with_text(
 
     with freeze_time("2020-01-01T00:00:00Z"):
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, create_report_email_chart_with_text.id, datetime.utcnow()
+            TEST_ID, create_report_email_chart_with_text.id, naive_utcnow()
         ).run()
 
         # assert that the data is embedded correctly
@@ -1356,13 +1350,12 @@ def test_email_chart_report_schedule_with_text(
 </table>"""
         assert table_html in email_mock.call_args[0][2]
 
-        # Assert logs are correct
         assert_log(ReportState.SUCCESS)
 
     # Redelivering the completed window must not send a second email.
     with freeze_time("2020-01-01T00:00:00Z"):
         AsyncExecuteReportScheduleCommand(
-            str(uuid4()), create_report_email_chart_with_text.id, datetime.utcnow()
+            str(uuid4()), create_report_email_chart_with_text.id, naive_utcnow()
         ).run()
         email_mock.assert_called_once()
         assert_log(ReportState.SUCCESS)
@@ -1389,7 +1382,7 @@ def test_email_chart_report_schedule_with_text(
 
     with freeze_time("2020-01-01T00:01:00Z"):
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, create_report_email_chart_with_text.id, datetime.utcnow()
+            TEST_ID, create_report_email_chart_with_text.id, naive_utcnow()
         ).run()
 
         # assert that the data is embedded correctly
@@ -1440,7 +1433,7 @@ def test_email_dashboard_report_schedule(
             "superset.extensions.stats_logger_manager.instance.gauge"
         ) as statsd_mock:
             AsyncExecuteReportScheduleCommand(
-                TEST_ID, create_report_email_dashboard.id, datetime.utcnow()
+                TEST_ID, create_report_email_dashboard.id, naive_utcnow()
             ).run()
 
             notification_targets = get_target_from_report_schedule(
@@ -1451,7 +1444,6 @@ def test_email_dashboard_report_schedule(
             # Assert the email inline screenshot
             smtp_images = email_mock.call_args[1]["images"]
             assert smtp_images[list(smtp_images.keys())[0]] == SCREENSHOT_FILE
-            # Assert logs are correct
             assert_log(ReportState.SUCCESS)
             statsd_mock.assert_called_once_with("reports.email.send.ok", 1)
 
@@ -1490,10 +1482,9 @@ def test_email_dashboard_report_schedule_with_tab_anchor(
                 },
             )
             AsyncExecuteReportScheduleCommand(
-                TEST_ID, report_schedule.id, datetime.utcnow()
+                TEST_ID, report_schedule.id, naive_utcnow()
             ).run()
 
-            # Assert logs are correct
             assert_log(ReportState.SUCCESS)
             statsd_mock.assert_called_once_with("reports.email.send.ok", 1)
 
@@ -1586,7 +1577,7 @@ def test_dashboard_report_executor_without_access_is_logged(
         ):
             with pytest.raises(ReportScheduleExecutorAccessDeniedError):
                 AsyncExecuteReportScheduleCommand(
-                    TEST_ID, report_schedule.id, datetime.utcnow()
+                    TEST_ID, report_schedule.id, naive_utcnow()
                 ).run()
 
         screenshot_mock.assert_not_called()
@@ -1641,10 +1632,9 @@ def test_email_dashboard_report_schedule_disabled_tabs(
                 },
             )
             AsyncExecuteReportScheduleCommand(
-                TEST_ID, report_schedule.id, datetime.utcnow()
+                TEST_ID, report_schedule.id, naive_utcnow()
             ).run()
 
-            # Assert logs are correct
             assert_log(ReportState.SUCCESS)
             statsd_mock.assert_called_once_with("reports.email.send.ok", 1)
 
@@ -1676,7 +1666,7 @@ def test_email_dashboard_report_schedule_force_screenshot(
         AsyncExecuteReportScheduleCommand(
             TEST_ID,
             create_report_email_dashboard_force_screenshot.id,
-            datetime.utcnow(),
+            naive_utcnow(),
         ).run()
 
         notification_targets = get_target_from_report_schedule(
@@ -1688,7 +1678,6 @@ def test_email_dashboard_report_schedule_force_screenshot(
         # Assert the email inline screenshot
         smtp_images = email_mock.call_args[1]["images"]
         assert smtp_images[list(smtp_images.keys())[0]] == SCREENSHOT_FILE
-        # Assert logs are correct
         assert_log(ReportState.SUCCESS)
 
 
@@ -1732,7 +1721,7 @@ def test_slack_chart_report_schedule_converts_to_v2(
             "superset.extensions.stats_logger_manager.instance.gauge"
         ) as statsd_mock:
             AsyncExecuteReportScheduleCommand(
-                TEST_ID, create_report_slack_chart.id, datetime.utcnow()
+                TEST_ID, create_report_slack_chart.id, naive_utcnow()
             ).run()
 
             assert (
@@ -1750,7 +1739,6 @@ def test_slack_chart_report_schedule_converts_to_v2(
                 == ReportRecipientType.SLACKV2
             )
 
-            # Assert logs are correct
             assert_log(ReportState.SUCCESS)
             statsd_mock.assert_called_once_with("reports.slack.send.ok", 1)
 
@@ -1797,7 +1785,7 @@ def test_slack_chart_report_schedule_converts_to_v2_channel_with_hash(
             "superset.extensions.stats_logger_manager.instance.gauge"
         ) as statsd_mock:
             AsyncExecuteReportScheduleCommand(
-                TEST_ID, report_schedule.id, datetime.utcnow()
+                TEST_ID, report_schedule.id, naive_utcnow()
             ).run()
 
             assert (
@@ -1812,7 +1800,6 @@ def test_slack_chart_report_schedule_converts_to_v2_channel_with_hash(
             )
             assert report_schedule.recipients[0].type == ReportRecipientType.SLACKV2
 
-            # Assert logs are correct
             assert_log(ReportState.SUCCESS)
             statsd_mock.assert_called_once_with("reports.slack.send.ok", 1)
 
@@ -1859,7 +1846,7 @@ def test_slack_chart_report_schedule_failed_v2_conversion_rejects_v1_file_upload
             pytest.raises(ReportScheduleClientErrorsException),
         ):
             AsyncExecuteReportScheduleCommand(
-                TEST_ID, report_schedule.id, datetime.utcnow()
+                TEST_ID, report_schedule.id, naive_utcnow()
             ).run()
 
         expected_message = (
@@ -1908,7 +1895,7 @@ def test_slack_chart_report_schedule_v2(
             "superset.extensions.stats_logger_manager.instance.gauge"
         ) as statsd_mock:
             AsyncExecuteReportScheduleCommand(
-                TEST_ID, create_report_slack_chartv2.id, datetime.utcnow()
+                TEST_ID, create_report_slack_chartv2.id, naive_utcnow()
             ).run()
 
             assert (
@@ -1917,7 +1904,6 @@ def test_slack_chart_report_schedule_v2(
             )
             assert slack_raw_upload_mock.call_args.kwargs["data"] == SCREENSHOT_FILE
 
-            # Assert logs are correct
             assert_log(ReportState.SUCCESS)
             assert statsd_mock.call_args_list[0] == call("reports.slack.send.ok", 1)
 
@@ -1950,7 +1936,7 @@ def test_slack_chart_report_schedule_with_errors(
         SlackApiError(message="foo", response="bar"),
     ]
 
-    scheduled_dttm = datetime.utcnow()
+    scheduled_dttm = naive_utcnow()
     for idx, er in enumerate(slack_errors):
         web_client_mock.side_effect = [SlackApiError(None, None), er]
 
@@ -2007,7 +1993,7 @@ def test_slack_chart_report_schedule_with_csv(
     with freeze_time("2020-01-01T00:00:00Z"):
         with pytest.raises(ReportScheduleClientErrorsException):
             AsyncExecuteReportScheduleCommand(
-                TEST_ID, create_report_slack_chart_with_csv.id, datetime.utcnow()
+                TEST_ID, create_report_slack_chart_with_csv.id, naive_utcnow()
             ).run()
 
         expected_message = (
@@ -2048,7 +2034,7 @@ def test_slack_chart_report_schedule_with_xlsx(
     with freeze_time("2020-01-01T00:00:00Z"):
         with pytest.raises(ReportScheduleClientErrorsException):
             AsyncExecuteReportScheduleCommand(
-                TEST_ID, create_report_slack_chart_with_xlsx.id, datetime.utcnow()
+                TEST_ID, create_report_slack_chart_with_xlsx.id, naive_utcnow()
             ).run()
 
         expected_message = (
@@ -2104,7 +2090,7 @@ def test_slack_chart_report_schedule_with_text(
 
     with freeze_time("2020-01-01T00:00:00Z"):
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, create_report_slack_chart_with_text.id, datetime.utcnow()
+            TEST_ID, create_report_slack_chart_with_text.id, naive_utcnow()
         ).run()
 
         table_markdown = """|    | t1   | t2   | t3__sum   |
@@ -2124,7 +2110,6 @@ def test_slack_chart_report_schedule_with_text(
             ]
         )
 
-        # Assert logs are correct
         assert_log(ReportState.SUCCESS)
 
 
@@ -2181,7 +2166,7 @@ def test_slack_text_fallback_persists_success_for_multiple_recipient_rows(
         AsyncExecuteReportScheduleCommand(
             TEST_ID,
             report_schedule_id,
-            datetime.utcnow(),
+            naive_utcnow(),
         ).run()
 
     db.session.expire_all()
@@ -2301,7 +2286,7 @@ def test_slack_text_fallback_persists_later_recipient_ambiguous_failure(
         AsyncExecuteReportScheduleCommand(
             TEST_ID,
             report_schedule_id,
-            datetime.utcnow(),
+            naive_utcnow(),
         ).run()
 
     db.session.expire_all()
@@ -2360,7 +2345,7 @@ def test_report_schedule_not_found(create_report_slack_chart):
     """
     max_id = db.session.query(func.max(ReportSchedule.id)).scalar()
     with pytest.raises(ReportScheduleNotFoundError):
-        AsyncExecuteReportScheduleCommand(TEST_ID, max_id + 1, datetime.utcnow()).run()
+        AsyncExecuteReportScheduleCommand(TEST_ID, max_id + 1, naive_utcnow()).run()
 
 
 @pytest.mark.usefixtures("create_report_slack_chart_working")
@@ -2374,7 +2359,7 @@ def test_report_schedule_working(create_report_slack_chart_working):
             AsyncExecuteReportScheduleCommand(
                 TEST_ID,
                 create_report_slack_chart_working.id,
-                datetime.utcnow(),
+                naive_utcnow(),
             ).run()
 
         assert_log(
@@ -2406,7 +2391,7 @@ def test_report_schedule_same_execution_replay_stays_working(
             AsyncExecuteReportScheduleCommand(
                 str(active_log.uuid),
                 create_report_slack_chart_working.id,
-                datetime.utcnow(),
+                naive_utcnow(),
             ).run()
 
     db.session.refresh(active_log)
@@ -2458,7 +2443,7 @@ def test_same_execution_replay_write_failure_does_not_claim_active_row(
             AsyncExecuteReportScheduleCommand(
                 str(active_log.uuid),
                 create_report_slack_chart_working.id,
-                datetime.utcnow(),
+                naive_utcnow(),
             ).run()
 
     db.session.refresh(active_log)
@@ -2469,10 +2454,87 @@ def test_same_execution_replay_write_failure_does_not_claim_active_row(
 
 
 @pytest.mark.usefixtures("create_report_slack_chart_working")
-def test_report_schedule_working_timeout(create_report_slack_chart_working):
+@patch(
+    "superset.reports.notifications.slack_channel_resolver.get_channels_with_search_and_cache_status"
+)
+@patch("superset.reports.notifications.slack.should_use_v2_api", return_value=True)
+@patch("superset.reports.notifications.slackv2.get_slack_client")
+@patch("superset.utils.screenshots.ChartScreenshot.get_screenshot")
+def test_report_schedule_working_timeout(
+    screenshot_mock,
+    slack_client_mock,
+    slack_should_use_v2_api_mock,
+    get_channels_with_search_mock,
+    create_report_slack_chart_working,
+    slack_raw_upload_mock,
+):
     """
-    ExecuteReport Command: Test report schedule still working but should timed out
+    ExecuteReport Command: a report stuck in WORKING past its timeout is reset
+    and retried immediately, and the retry delivers.
     """
+    screenshot_mock.return_value = SCREENSHOT_FILE
+    _configure_v2_upload_client(slack_client_mock.return_value)
+    get_channels_with_search_mock.return_value = (
+        [
+            {
+                "id": "slack_channel_id",
+                "name": "slack_channel",
+                "is_member": True,
+                "is_private": False,
+            },
+        ],
+        False,
+    )
+    stuck_log = db.session.query(ReportExecutionLog).one()
+    current_time = create_report_slack_chart_working.last_eval_dttm + timedelta(
+        seconds=create_report_slack_chart_working.working_timeout + 1
+    )
+    with freeze_time(current_time):
+        AsyncExecuteReportScheduleCommand(
+            TEST_ID,
+            create_report_slack_chart_working.id,
+            naive_utcnow(),
+        ).run()
+
+    db.session.commit()
+    logs = db.session.query(ReportExecutionLog).order_by(ReportExecutionLog.id).all()
+    # The stuck execution's row is left as it was, followed by this
+    # invocation's reset row and the retry's terminal row.
+    assert [(log.uuid, log.state, log.error_message) for log in logs] == [
+        (stuck_log.uuid, ReportState.WORKING, None),
+        (UUID(TEST_ID), ReportState.NOOP, REPORT_SCHEDULE_STUCK_RESET_MESSAGE),
+        (UUID(TEST_ID), ReportState.SUCCESS, None),
+    ]
+    assert slack_raw_upload_mock.call_args.kwargs["data"] == SCREENSHOT_FILE
+    assert create_report_slack_chart_working.last_state == ReportState.SUCCESS
+    assert create_report_slack_chart_working.execution_owner == TEST_ID
+
+
+@pytest.mark.usefixtures("create_report_slack_chart_working")
+@patch("superset.reports.notifications.email.send_email_smtp")
+@patch("superset.utils.screenshots.ChartScreenshot.get_screenshot")
+def test_report_schedule_working_timeout_after_reset_retry(
+    screenshot_mock,
+    email_mock,
+    create_report_slack_chart_working,
+):
+    """
+    ExecuteReport Command: when the stuck execution was itself a reset retry,
+    recovery stops retrying and falls back to ERROR.
+    """
+    stuck_log = db.session.query(ReportExecutionLog).one()
+    db.session.add(
+        ReportExecutionLog(
+            scheduled_dttm=stuck_log.scheduled_dttm,
+            start_dttm=stuck_log.start_dttm,
+            end_dttm=stuck_log.end_dttm - timedelta(seconds=1),
+            state=ReportState.NOOP,
+            error_message=REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
+            report_schedule=create_report_slack_chart_working,
+            uuid=stuck_log.uuid,
+        )
+    )
+    db.session.commit()
     current_time = create_report_slack_chart_working.last_eval_dttm + timedelta(
         seconds=create_report_slack_chart_working.working_timeout + 1
     )
@@ -2481,18 +2543,128 @@ def test_report_schedule_working_timeout(create_report_slack_chart_working):
             AsyncExecuteReportScheduleCommand(
                 TEST_ID,
                 create_report_slack_chart_working.id,
-                datetime.utcnow(),
+                naive_utcnow(),
             ).run()
 
-    logs = db.session.query(ReportExecutionLog).all()
-    # Two logs, first is created by fixture
-    assert len(logs) == 2
-    assert ReportScheduleWorkingTimeoutError.message in [
-        log.error_message for log in logs
-    ]
-    assert sum(log.state == ReportState.WORKING for log in logs) == 1
-    assert sum(log.state == ReportState.ERROR for log in logs) == 1
+    db.session.commit()
+    logs = (
+        db.session.query(ReportExecutionLog)
+        .filter(ReportExecutionLog.uuid == UUID(TEST_ID))
+        .order_by(ReportExecutionLog.id)
+        .all()
+    )
+    assert [(log.state, log.error_message) for log in logs][0] == (
+        ReportState.ERROR,
+        ReportScheduleWorkingTimeoutError.message,
+    )
+    assert all(log.state == ReportState.ERROR for log in logs)
+    # The fallback never re-executes the report.
+    screenshot_mock.assert_not_called()
     assert create_report_slack_chart_working.last_state == ReportState.ERROR
+    assert create_report_slack_chart_working.execution_owner is None
+
+
+@pytest.mark.usefixtures("create_report_slack_chart_working")
+@patch("superset.reports.notifications.slack.should_use_v2_api", return_value=False)
+@patch("superset.utils.screenshots.ChartScreenshot.get_screenshot")
+def test_report_schedule_working_timeout_takes_over_owned_execution(
+    screenshot_mock,
+    slack_should_use_v2_api_mock,
+    create_report_slack_chart_working,
+    monkeypatch,
+):
+    """
+    ExecuteReport Command: a stuck execution that holds an owner claim and a
+    window is taken over by a newer window, and a retry that dies after the
+    takeover is terminalized at the command boundary.
+    """
+    original_update = BaseReportState.update_report_schedule_and_log
+
+    def fail_error_transition(
+        state: BaseReportState,
+        report_state: ReportState,
+        error_message: Optional[str] = None,
+    ) -> None:
+        # The retry's own handler cannot persist its Error state, so only the
+        # command-boundary write can terminalize the schedule.
+        if report_state == ReportState.ERROR:
+            raise OperationalError(
+                "UPDATE report_schedule",
+                {},
+                RuntimeError("connection lost before terminal commit"),
+            )
+        original_update(state, report_state, error_message)
+
+    monkeypatch.setattr(
+        BaseReportState,
+        "update_report_schedule_and_log",
+        fail_error_transition,
+    )
+    screenshot_mock.side_effect = Exception("screenshot failed")
+    stuck_log = db.session.query(ReportExecutionLog).one()
+    create_report_slack_chart_working.execution_owner = str(stuck_log.uuid)
+    create_report_slack_chart_working.execution_window = datetime(2020, 1, 1, 0, 0)
+    db.session.commit()
+    current_time = create_report_slack_chart_working.last_eval_dttm + timedelta(
+        seconds=create_report_slack_chart_working.working_timeout + 1
+    )
+    with freeze_time(current_time):
+        with pytest.raises(Exception):  # noqa: B017, PT011
+            AsyncExecuteReportScheduleCommand(
+                TEST_ID,
+                create_report_slack_chart_working.id,
+                naive_utcnow(),
+            ).run()
+
+    db.session.commit()
+    db.session.refresh(create_report_slack_chart_working)
+    logs = (
+        db.session.query(ReportExecutionLog)
+        .filter(ReportExecutionLog.uuid == UUID(TEST_ID))
+        .all()
+    )
+    assert any(
+        log.state == ReportState.NOOP
+        and log.error_message == REPORT_SCHEDULE_STUCK_RESET_MESSAGE
+        for log in logs
+    )
+    assert create_report_slack_chart_working.last_state == ReportState.ERROR
+
+
+@pytest.mark.usefixtures("create_report_slack_chart_working")
+def test_prune_keeps_latest_stuck_reset_marker(create_report_slack_chart_working):
+    """
+    Log pruning never deletes the newest stuck-reset marker, even when it is
+    older than the retention window.
+    """
+    old = datetime(2019, 1, 1, 0, 0)
+    for offset in (0, 1):
+        db.session.add(
+            ReportExecutionLog(
+                scheduled_dttm=old,
+                start_dttm=old,
+                end_dttm=old + timedelta(days=offset),
+                state=ReportState.NOOP,
+                error_message=REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
+                report_schedule=create_report_slack_chart_working,
+                uuid=uuid4(),
+            )
+        )
+    db.session.commit()
+    latest_marker = (
+        db.session.query(ReportExecutionLog)
+        .filter(ReportExecutionLog.error_message == REPORT_SCHEDULE_STUCK_RESET_MESSAGE)
+        .order_by(ReportExecutionLog.id.desc())
+        .first()
+    )
+
+    ReportScheduleDAO.bulk_delete_logs(
+        create_report_slack_chart_working, datetime(2021, 1, 1)
+    )
+    db.session.commit()
+
+    remaining = db.session.query(ReportExecutionLog).all()
+    assert [log.id for log in remaining] == [latest_marker.id]
 
 
 @pytest.mark.usefixtures("create_alert_slack_chart_success")
@@ -2507,7 +2679,7 @@ def test_report_schedule_success_grace(create_alert_slack_chart_success):
 
     with freeze_time(current_time):
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, create_alert_slack_chart_success.id, datetime.utcnow()
+            TEST_ID, create_alert_slack_chart_success.id, naive_utcnow()
         ).run()
 
     db.session.commit()
@@ -2560,7 +2732,7 @@ def test_report_schedule_success_grace_end(
 
     with freeze_time(current_time):
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, create_alert_slack_chart_grace.id, datetime.utcnow()
+            TEST_ID, create_alert_slack_chart_grace.id, naive_utcnow()
         ).run()
 
     db.session.commit()
@@ -2596,7 +2768,7 @@ def test_alert_limit_is_applied(
             return_value=[],
         ):  # noqa: F841
             AsyncExecuteReportScheduleCommand(
-                TEST_ID, create_alert_email_chart.id, datetime.utcnow()
+                TEST_ID, create_alert_email_chart.id, naive_utcnow()
             ).run()
             assert "LIMIT 2" in execute_mock.call_args[0][1]
 
@@ -2620,7 +2792,7 @@ def test_email_dashboard_report_fails(
 
     with pytest.raises(ReportScheduleSystemErrorsException):
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, create_report_email_dashboard.id, datetime.utcnow()
+            TEST_ID, create_report_email_dashboard.id, naive_utcnow()
         ).run()
 
     assert_log(ReportState.ERROR, error_message="Could not connect to SMTP XPTO")
@@ -2647,7 +2819,7 @@ def test_email_dashboard_report_fails_uncaught_exception(
 
     with pytest.raises(Exception):  # noqa: B017, PT011
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, create_report_email_dashboard.id, datetime.utcnow()
+            TEST_ID, create_report_email_dashboard.id, naive_utcnow()
         ).run()
 
     assert_log(ReportState.ERROR, error_message="Uncaught exception")
@@ -2680,7 +2852,7 @@ def test_slack_chart_alert(
 
     with freeze_time("2020-01-01T00:00:00Z"):
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, create_alert_email_chart.id, datetime.utcnow()
+            TEST_ID, create_alert_email_chart.id, naive_utcnow()
         ).run()
 
         notification_targets = get_target_from_report_schedule(create_alert_email_chart)
@@ -2689,7 +2861,6 @@ def test_slack_chart_alert(
         # Assert the email inline screenshot
         smtp_images = email_mock.call_args[1]["images"]
         assert smtp_images[list(smtp_images.keys())[0]] == SCREENSHOT_FILE
-        # Assert logs are correct
         assert_log(ReportState.SUCCESS)
 
 
@@ -2709,7 +2880,7 @@ def test_slack_chart_alert_no_attachment(email_mock, create_alert_email_chart):
 
     with freeze_time("2020-01-01T00:00:00Z"):
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, create_alert_email_chart.id, datetime.utcnow()
+            TEST_ID, create_alert_email_chart.id, naive_utcnow()
         ).run()
 
         notification_targets = get_target_from_report_schedule(create_alert_email_chart)
@@ -2717,7 +2888,6 @@ def test_slack_chart_alert_no_attachment(email_mock, create_alert_email_chart):
         assert email_mock.call_args[0][0] == notification_targets[0]
         # Assert the there is no attached image
         assert email_mock.call_args[1]["images"] == {}
-        # Assert logs are correct
         assert_log(ReportState.SUCCESS)
 
 
@@ -2770,7 +2940,7 @@ def test_slack_token_callable_chart_report(
 
         with freeze_time("2020-01-01T00:00:00Z"):
             AsyncExecuteReportScheduleCommand(
-                TEST_ID, create_report_slack_chart.id, datetime.utcnow()
+                TEST_ID, create_report_slack_chart.id, naive_utcnow()
             ).run()
             slack_token_mock.assert_called()
             assert slack_client_mock_class.call_args_list == [
@@ -2797,7 +2967,7 @@ def test_email_chart_no_alert(create_no_alert_email_chart):
     """
     with freeze_time("2020-01-01T00:00:00Z"):
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, create_no_alert_email_chart.id, datetime.utcnow()
+            TEST_ID, create_no_alert_email_chart.id, naive_utcnow()
         ).run()
     assert_log(ReportState.NOOP)
 
@@ -2812,7 +2982,7 @@ def test_email_mul_alert(create_mul_alert_email_chart):
             (AlertQueryMultipleRowsError, AlertQueryMultipleColumnsError)
         ):
             AsyncExecuteReportScheduleCommand(
-                TEST_ID, create_mul_alert_email_chart.id, datetime.utcnow()
+                TEST_ID, create_mul_alert_email_chart.id, naive_utcnow()
             ).run()
 
 
@@ -2834,7 +3004,7 @@ def test_soft_timeout_alert(email_mock, create_alert_email_chart):
         execute_mock.side_effect = SoftTimeLimitExceeded()
         with pytest.raises(AlertQueryTimeout):
             AsyncExecuteReportScheduleCommand(
-                TEST_ID, create_alert_email_chart.id, datetime.utcnow()
+                TEST_ID, create_alert_email_chart.id, naive_utcnow()
             ).run()
 
     get_target_from_report_schedule(create_alert_email_chart)  # noqa: F841
@@ -2864,7 +3034,7 @@ def test_soft_timeout_screenshot(screenshot_mock, email_mock, create_alert_email
     screenshot_mock.side_effect = SoftTimeLimitExceeded()
     with pytest.raises(ReportScheduleScreenshotTimeout):
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, create_alert_email_chart.id, datetime.utcnow()
+            TEST_ID, create_alert_email_chart.id, naive_utcnow()
         ).run()
 
     # Assert the email smtp address, asserts a notification was sent with the error
@@ -2901,7 +3071,7 @@ def test_soft_timeout_csv(
 
     with pytest.raises(SoftTimeLimitExceeded):
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, create_report_email_chart_with_csv.id, datetime.utcnow()
+            TEST_ID, create_report_email_chart_with_csv.id, naive_utcnow()
         ).run()
 
     # Reports preserve the hard-limit grace for terminal persistence instead
@@ -2938,7 +3108,7 @@ def test_generate_no_csv(
 
     with pytest.raises(ReportScheduleCsvFailedError):
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, create_report_email_chart_with_csv.id, datetime.utcnow()
+            TEST_ID, create_report_email_chart_with_csv.id, naive_utcnow()
         ).run()
 
     get_target_from_report_schedule(create_report_email_chart_with_csv)  # noqa: F841
@@ -2967,7 +3137,7 @@ def test_fail_screenshot(screenshot_mock, email_mock, create_report_email_chart)
     screenshot_mock.side_effect = Exception("Unexpected error")
     with pytest.raises(ReportScheduleScreenshotFailedError):
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, create_report_email_chart.id, datetime.utcnow()
+            TEST_ID, create_report_email_chart.id, naive_utcnow()
         ).run()
 
     get_target_from_report_schedule(create_report_email_chart)  # noqa: F841
@@ -3022,7 +3192,7 @@ def test_readiness_timeout_retries_terminal_persistence_and_allows_next_schedule
     )
     create_report_email_chart.last_state = ReportState.SUCCESS
     db.session.commit()
-    scheduled_dttm = datetime.utcnow()
+    scheduled_dttm = naive_utcnow()
 
     with pytest.raises(ReportScheduleScreenshotFailedError):
         AsyncExecuteReportScheduleCommand(
@@ -3107,7 +3277,7 @@ def test_fail_csv(
 
     with pytest.raises(ReportScheduleCsvFailedError):
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, create_report_email_chart_with_csv.id, datetime.utcnow()
+            TEST_ID, create_report_email_chart_with_csv.id, naive_utcnow()
         ).run()
 
     get_target_from_report_schedule(create_report_email_chart_with_csv)
@@ -3142,7 +3312,7 @@ def test_email_disable_screenshot(email_mock, create_alert_email_chart):
     """
 
     AsyncExecuteReportScheduleCommand(
-        TEST_ID, create_alert_email_chart.id, datetime.utcnow()
+        TEST_ID, create_alert_email_chart.id, naive_utcnow()
     ).run()
 
     notification_targets = get_target_from_report_schedule(create_alert_email_chart)
@@ -3164,7 +3334,7 @@ def test_invalid_sql_alert(email_mock, create_invalid_sql_alert_email_chart):
             AsyncExecuteReportScheduleCommand(
                 TEST_ID,
                 create_invalid_sql_alert_email_chart.id,
-                datetime.utcnow(),
+                naive_utcnow(),
             ).run()
 
         # Assert the email smtp address, asserts a notification was sent with the error
@@ -3182,7 +3352,7 @@ def test_grace_period_error(email_mock, create_invalid_sql_alert_email_chart):
             AsyncExecuteReportScheduleCommand(
                 TEST_ID,
                 create_invalid_sql_alert_email_chart.id,
-                datetime.utcnow(),
+                naive_utcnow(),
             ).run()
 
         # Assert the email smtp address, asserts a notification was sent with the error
@@ -3196,7 +3366,7 @@ def test_grace_period_error(email_mock, create_invalid_sql_alert_email_chart):
             AsyncExecuteReportScheduleCommand(
                 TEST_ID,
                 create_invalid_sql_alert_email_chart.id,
-                datetime.utcnow(),
+                naive_utcnow(),
             ).run()
         db.session.commit()
         assert (
@@ -3209,7 +3379,7 @@ def test_grace_period_error(email_mock, create_invalid_sql_alert_email_chart):
             AsyncExecuteReportScheduleCommand(
                 TEST_ID,
                 create_invalid_sql_alert_email_chart.id,
-                datetime.utcnow(),
+                naive_utcnow(),
             ).run()
         db.session.commit()
         assert (
@@ -3233,7 +3403,7 @@ def test_grace_period_error_flap(
             AsyncExecuteReportScheduleCommand(
                 TEST_ID,
                 create_invalid_sql_alert_email_chart.id,
-                datetime.utcnow(),
+                naive_utcnow(),
             ).run()
         db.session.commit()
         # Assert we have 1 notification sent on the log
@@ -3246,7 +3416,7 @@ def test_grace_period_error_flap(
             AsyncExecuteReportScheduleCommand(
                 TEST_ID,
                 create_invalid_sql_alert_email_chart.id,
-                datetime.utcnow(),
+                naive_utcnow(),
             ).run()
         db.session.commit()
         assert (
@@ -3261,11 +3431,11 @@ def test_grace_period_error_flap(
     with freeze_time("2020-01-01T00:31:00Z"):
         # One success
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, create_invalid_sql_alert_email_chart.id, datetime.utcnow()
+            TEST_ID, create_invalid_sql_alert_email_chart.id, naive_utcnow()
         ).run()
         # Grace period ends
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, create_invalid_sql_alert_email_chart.id, datetime.utcnow()
+            TEST_ID, create_invalid_sql_alert_email_chart.id, naive_utcnow()
         ).run()
 
         db.session.commit()
@@ -3281,7 +3451,7 @@ def test_grace_period_error_flap(
             AsyncExecuteReportScheduleCommand(
                 TEST_ID,
                 create_invalid_sql_alert_email_chart.id,
-                datetime.utcnow(),
+                naive_utcnow(),
             ).run()
         db.session.commit()
         assert (
@@ -3307,7 +3477,7 @@ def test_prune_log_soft_time_out(bulk_delete_logs, create_report_email_dashboard
 def test__send_with_client_errors(notification_mock, logger_mock):
     notification_content = NotificationContent(name="I am some content", header_data={})
     recipients = ["test@foo.com"]
-    report_state = BaseReportState(ReportSchedule(), datetime.utcnow(), uuid4())
+    report_state = BaseReportState(ReportSchedule(), naive_utcnow(), uuid4())
     notification_mock.return_value.send.side_effect = NotificationParamException()
     with pytest.raises(ReportScheduleClientErrorsException) as excinfo:
         report_state._send(notification_content, recipients)
@@ -3323,7 +3493,7 @@ def test__send_with_client_errors(notification_mock, logger_mock):
 def test__send_with_multiple_errors(notification_mock, logger_mock):
     notification_content = NotificationContent(name="I am some content", header_data={})
     recipients = ["test@foo.com", "test2@bar.com"]
-    report_state = BaseReportState(ReportSchedule(), datetime.utcnow(), uuid4())
+    report_state = BaseReportState(ReportSchedule(), naive_utcnow(), uuid4())
     notification_mock.return_value.send.side_effect = [
         NotificationParamException(),
         NotificationError(),
@@ -3351,7 +3521,7 @@ def test__send_with_multiple_errors(notification_mock, logger_mock):
 def test__send_with_server_errors(notification_mock, logger_mock):
     notification_content = NotificationContent(name="I am some content", header_data={})
     recipients = ["test@foo.com"]
-    report_state = BaseReportState(ReportSchedule(), datetime.utcnow(), uuid4())
+    report_state = BaseReportState(ReportSchedule(), naive_utcnow(), uuid4())
     notification_mock.return_value.send.side_effect = NotificationError()
     with pytest.raises(ReportScheduleSystemErrorsException) as excinfo:
         report_state._send(notification_content, recipients)
@@ -3397,7 +3567,7 @@ def test_retry_on_failure_schedules_retry(
 
         # Should NOT re-raise (retry path exits cleanly)
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, report_schedule.id, datetime.utcnow()
+            TEST_ID, report_schedule.id, naive_utcnow()
         ).run()
 
         db.session.refresh(report_schedule)
@@ -3614,7 +3784,7 @@ def test_retry_disabled_preserves_default_error_path(
 
         with pytest.raises(Exception, match="screenshot failed"):
             AsyncExecuteReportScheduleCommand(
-                TEST_ID, report_schedule.id, datetime.utcnow()
+                TEST_ID, report_schedule.id, naive_utcnow()
             ).run()
 
         db.session.refresh(report_schedule)
@@ -3821,7 +3991,7 @@ def test_get_retry_delay_exponential_backoff() -> None:
         name="delay_test",
         crontab="0 9 * * *",
     )
-    state = BaseReportState(report_schedule, datetime.utcnow(), uuid4())
+    state = BaseReportState(report_schedule, naive_utcnow(), uuid4())
     assert state._get_retry_delay(0) == 60  # 60 * 2^0 = 60
     assert state._get_retry_delay(1) == 120  # 60 * 2^1 = 120
     assert state._get_retry_delay(2) == 240  # 60 * 2^2 = 240

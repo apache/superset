@@ -17,7 +17,7 @@
 
 """Schemas for SQL Lab MCP tools."""
 
-from typing import Any, Dict
+from typing import Any
 
 from pydantic import (
     AliasChoices,
@@ -46,7 +46,7 @@ class _SchemaFieldNormalizer(BaseModel):
     """
 
     @model_serializer(mode="wrap", when_used="json")
-    def _normalize_schema_field(self, serializer: Any, _info: Any) -> Dict[str, Any]:
+    def _normalize_schema_field(self, serializer: Any, _info: Any) -> dict[str, Any]:
         data = serializer(self)
         if "schema_name" in data:
             data["schema"] = data.pop("schema_name")
@@ -179,6 +179,13 @@ class ExecuteSqlResponse(BaseModel):
     """Response schema for SQL execution results."""
 
     success: bool = Field(..., description="Whether query executed successfully")
+    query_id: int | None = Field(
+        None,
+        description=(
+            "Query history ID of this run; null for dry runs, errors before "
+            "a run is recorded, or when cache-hit history could not be recorded"
+        ),
+    )
     rows: JsonSafeRows | None = Field(
         None,
         description=(

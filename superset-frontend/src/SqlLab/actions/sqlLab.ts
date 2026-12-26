@@ -24,6 +24,7 @@ import type { QueryColumn, SupersetError } from '@superset-ui/core';
 import {
   DatasourceType,
   FeatureFlag,
+  QueryState,
   SupersetClient,
   isFeatureEnabled,
   COMMON_ERR_MESSAGES,
@@ -47,6 +48,7 @@ import type { QueryEditor, SqlLabRootState, Table } from '../types';
 import { newQueryTabName } from '../utils/newQueryTabName';
 import getInitialState from '../reducers/getInitialState';
 import { rehydratePersistedState } from '../utils/reduxStateToLocalStorageHelper';
+import { clearNorthPaneStorage } from '../utils/northPaneStorage';
 import { PREVIEW_QUERY_LIMIT } from '../constants';
 import { EMPTY_STATE_QE_ID } from '../hooks/useQueryEditor';
 import { queryHistoryApi } from '../../hooks/apiResources/queries';
@@ -1012,7 +1014,7 @@ export function setActiveSouthPaneTab(tabId: string): SqlLabAction {
 export function toggleLeftBar(shouldHide: boolean): SqlLabThunkAction {
   return (dispatch: AppDispatch, getState: GetState) => {
     const { sqlLab } = getState();
-    const id = sqlLab.tabHistory.slice(-1)[0];
+    const [id] = sqlLab.tabHistory.slice(-1);
     if (!id) return;
     const qe = sqlLab.queryEditors.find(e => e.id === id);
     const merged =
@@ -1035,6 +1037,7 @@ export function clearDestoryedQueryEditor(queryEditorId: string): SqlLabAction {
 }
 
 export function removeQueryEditor(queryEditor: QueryEditor): SqlLabAction {
+  clearNorthPaneStorage(queryEditor);
   return { type: REMOVE_QUERY_EDITOR, queryEditor };
 }
 
@@ -1051,16 +1054,37 @@ export function removeAllOtherQueryEditors(
   };
 }
 
+// States in which a query can still be stopped on the server. `fetching`
+// is left out: the server has finished by then and only the results
+// download is left.
+const STOPPABLE_QUERY_STATES: string[] = [
+  QueryState.Pending,
+  QueryState.Scheduled,
+  QueryState.Started,
+  QueryState.Running,
+];
+
 export function removeQuery(query: Query): SqlLabThunkAction<Promise<unknown>> {
   return function (dispatch: RootDispatch) {
     const queryEditorId = query.sqlEditorId ?? query.id;
-    const sync = isFeatureEnabled(FeatureFlag.SqllabBackendPersistence)
-      ? SupersetClient.delete({
-          endpoint: encodeURI(
-            `/tabstateview/${queryEditorId}/query/${query.id}`,
-          ),
-        })
-      : Promise.resolve();
+    // Removing a query from the history must not leave it running. Stop it
+    // through the regular stop endpoint first, while its row still exists
+    // for the server to find; postStopQuery reports its own failures, and
+    // any rejection it still lets through is dropped so the removal goes
+    // ahead either way.
+    const stop =
+      query.state && STOPPABLE_QUERY_STATES.includes(query.state)
+        ? dispatch(postStopQuery(query)).catch(() => undefined)
+        : Promise.resolve();
+    const sync = stop.then(() =>
+      isFeatureEnabled(FeatureFlag.SqllabBackendPersistence)
+        ? SupersetClient.delete({
+            endpoint: encodeURI(
+              `/tabstateview/${queryEditorId}/query/${query.id}`,
+            ),
+          })
+        : undefined,
+    );
 
     return sync
       .then(() => {
@@ -1143,6 +1167,25 @@ export function queryEditorSetTitle(
   };
 }
 
+// Rejects so callers (the Save query modal) know the save failed. A rejected
+// request that the server flagged as invalid (422) rejects with an `Error`
+// carrying the server's message, to be shown next to the form; any other
+// failure raises the generic toast and rejects with the original error.
+const rejectFailedSavedQueryRequest = async (
+  dispatch: AppDispatch,
+  error: unknown,
+  toastMessage: string,
+): Promise<never> => {
+  const clientError = await getClientErrorObject(
+    error as Parameters<typeof getClientErrorObject>[0],
+  );
+  if (clientError.status === 422 && clientError.error) {
+    throw new Error(clientError.error);
+  }
+  dispatch(addDangerToast(toastMessage));
+  throw error;
+};
+
 export function saveQuery(
   query: Partial<QueryEditor>,
   clientId: string,
@@ -1170,8 +1213,12 @@ export function saveQuery(
         dispatch(queryEditorSetTitle(query, query.name ?? '', clientId));
         return savedQuery;
       })
-      .catch(() =>
-        dispatch(addDangerToast(t('Your query could not be saved'))),
+      .catch(error =>
+        rejectFailedSavedQueryRequest(
+          dispatch,
+          error,
+          t('Your query could not be saved'),
+        ),
       );
 }
 
@@ -1214,16 +1261,15 @@ export function updateSavedQuery(
       .then(() => {
         dispatch(addSuccessToast(t('Your query was updated')));
         dispatch(queryEditorSetTitle(query, query.name ?? '', clientId));
-      })
-      .catch(e => {
-        const message = t('Your query could not be updated');
-        // eslint-disable-next-line no-console
-        console.error(message, e);
-        dispatch(addDangerToast(message));
-      })
-      .then(() => {
         dispatch(updateQueryEditor(query));
-      });
+      })
+      .catch(error =>
+        rejectFailedSavedQueryRequest(
+          dispatch,
+          error,
+          t('Your query could not be updated'),
+        ),
+      );
 }
 
 export function queryEditorSetSql(

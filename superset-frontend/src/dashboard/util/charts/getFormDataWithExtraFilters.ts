@@ -36,7 +36,10 @@ import {
   ChartQueryPayload,
   ActiveFilters,
 } from 'src/dashboard/types';
-import { getExtraFormData } from 'src/dashboard/components/nativeFilters/utils';
+import {
+  getExtraFormData,
+  isHiddenSemanticCustomization,
+} from 'src/dashboard/components/nativeFilters/utils';
 import { ChartCustomizationPlugins } from 'src/constants';
 import { isChartCustomization } from 'src/dashboard/components/nativeFilters/FiltersConfigModal/utils';
 import { isEqual } from 'lodash-es';
@@ -46,8 +49,15 @@ import {
   limitColumnsForChartType,
   isChartWithoutGroupBy,
 } from './chartTypeLimitations';
+import {
+  getIgnoredDashboardFilterIds,
+  ChartDatasources,
+} from './getIgnoredDashboardFilterIds';
 import getEffectiveExtraFilters from './getEffectiveExtraFilters';
-import { getAllActiveFilters } from '../activeAllDashboardFilters';
+import {
+  getAllActiveFilters,
+  getFilterIdsAppliedOnChart,
+} from '../activeAllDashboardFilters';
 
 /** Return provenance only for customizations that contribute member selections. */
 export function getCustomizationSelectionSources({
@@ -99,6 +109,7 @@ export function getCustomizationSelectionSources({
 }
 
 interface CachedFormData {
+  semantic_selection_version?: string;
   extra_form_data?: JsonObject;
   extra_filters: {
     col: string;
@@ -161,6 +172,7 @@ export interface GetFormDataWithExtraFiltersArguments {
   allSliceIds: number[];
   chartCustomization?: JsonObject;
   activeFilters?: ActiveFilters;
+  sourceDatasources?: ChartDatasources;
 }
 
 const createFilterDataMapping = (
@@ -281,7 +293,7 @@ function applyChartSpecificGroupBy(
       chartType,
       groupByColumns,
     );
-    groupByFormData.series = limitedColumns[0];
+    [groupByFormData.series] = limitedColumns;
     groupByFormData.groupby = [];
   } else if (chartType === 'heatmap' || chartType === 'heatmap_v2') {
     groupByFormData.groupby =
@@ -302,18 +314,18 @@ function applyChartSpecificGroupBy(
       chartType,
       groupByColumns,
     );
-    groupByFormData.source = limitedColumns[0];
+    [groupByFormData.source] = limitedColumns;
     if (limitedColumns.length > 1) {
-      groupByFormData.target = limitedColumns[1];
+      [, groupByFormData.target] = limitedColumns;
     }
   } else if (chartType === 'sankey_v2') {
     const { limitedColumns } = limitColumnsForChartType(
       chartType,
       groupByColumns,
     );
-    groupByFormData.source = limitedColumns[0];
+    [groupByFormData.source] = limitedColumns;
     if (limitedColumns.length > 1) {
-      groupByFormData.target = limitedColumns[1];
+      [, groupByFormData.target] = limitedColumns;
     }
   } else if (['chord'].includes(chartType)) {
     groupByFormData.groupby =
@@ -323,9 +335,9 @@ function applyChartSpecificGroupBy(
       chartType,
       groupByColumns,
     );
-    groupByFormData.series = limitedColumns[0];
+    [groupByFormData.series] = limitedColumns;
     if (limitedColumns.length > 1) {
-      groupByFormData.entity = limitedColumns[1];
+      [, groupByFormData.entity] = limitedColumns;
     }
     groupByFormData.groupby = [];
   } else if (chartType === 'pivot_table_v2') {
@@ -354,8 +366,7 @@ function getMatchingGroupByCustomizations(
   // datasource type to avoid matching a semantic-view customization to a
   // table chart that happens to share its numeric ID.
   const chartDatasetParts = String(chartDataset).split('__');
-  const chartDatasetId = chartDatasetParts[0];
-  const chartDatasourceType = chartDatasetParts[1];
+  const [chartDatasetId, chartDatasourceType] = chartDatasetParts;
 
   return chartCustomizationItems.filter(item => {
     if (item.removed) return false;
@@ -452,7 +463,7 @@ function processGroupByCustomizations(
     const previousLength = groupByColumns.length;
     if (isSingleColumnDimensionChart(chartType)) {
       if (!heatmapColumnAdded && nonConflictingColumns.length > 0) {
-        const firstColumn = nonConflictingColumns[0];
+        const [firstColumn] = nonConflictingColumns;
         if (!groupByColumns.includes(firstColumn)) {
           groupByColumns.push(firstColumn);
           heatmapColumnAdded = true;
@@ -504,7 +515,7 @@ export default function getFormDataWithExtraFilters({
   ownColorScheme,
   colorNamespace,
   sliceId,
-  dataMask,
+  dataMask: allDataMask,
   extraControls,
   labelsColor,
   labelsColorMap,
@@ -512,12 +523,35 @@ export default function getFormDataWithExtraFilters({
   allSliceIds,
   chartCustomization,
   activeFilters: passedActiveFilters,
+  sourceDatasources,
 }: GetFormDataWithExtraFiltersArguments) {
+  const hiddenCustomizationIds = new Set(
+    (chartCustomizationItems ?? [])
+      .filter(isHiddenSemanticCustomization)
+      .map(item => item.id),
+  );
+  const dataMask = hiddenCustomizationIds.size
+    ? (Object.fromEntries(
+        Object.entries(allDataMask).filter(
+          ([id]) => !hiddenCustomizationIds.has(id),
+        ),
+      ) as DataMaskStateWithId)
+    : allDataMask;
+  const ignoredFilterIds = getIgnoredDashboardFilterIds(
+    chart.form_data ?? {},
+    nativeFilters,
+    dataMask,
+    sourceDatasources,
+  );
   const chartSelectionInput = {
+    ignoredFilterIds,
     datasource: chart.form_data?.datasource,
     semantic_selection_version: chart.form_data?.semantic_selection_version,
     semantic_selection_sources: chart.form_data?.semantic_selection_sources,
   };
+  const isSemanticChart = String(chart.form_data?.datasource).endsWith(
+    '__semantic_view',
+  );
   const cachedFormData = cachedFormdataByChart[sliceId];
   const dataMaskEqual = areObjectsEqual(cachedFormData?.dataMask, dataMask, {
     ignoreUndefined: true,
@@ -567,17 +601,34 @@ export default function getFormDataWithExtraFilters({
   let extraData: JsonObject = {};
   // Cross-filter ids are chart ids, so plain key order would put them before
   // native filter ids and let a native filter's override keys (e.g. a Time
-  // Range filter's time_range) replace the cross-filter's. Merge native
-  // filters first so a cross-filter selection takes precedence.
-  const filterIdsAppliedOnChart = Object.entries(activeFilters)
-    .filter(([, activeFilter]) => activeFilter?.scope?.includes(chart.id))
-    .map(([filterId]) => filterId)
-    .sort((a, b) => Number(!nativeFilters?.[a]) - Number(!nativeFilters?.[b]));
+  // Range filter's time_range) replace the cross-filter's. The shared helper
+  // merges native filters first so a cross-filter selection takes precedence,
+  // and dynamic chart titles follow the same order.
+  const filterIdsAppliedOnChart = getFilterIdsAppliedOnChart(
+    activeFilters,
+    nativeFilters,
+    chart.id,
+    ignoredFilterIds,
+  );
+  // Control types let the merge drop provenance a cleared grain control
+  // carries, including masks saved before its type was considered.
+  const controlTypes: Record<string, string | undefined> = {
+    ...Object.fromEntries(
+      Object.entries(activeFilters).map(([id, filter]) => [
+        id,
+        filter?.filterType,
+      ]),
+    ),
+    ...Object.fromEntries(
+      (chartCustomizationItems ?? []).map(item => [item.id, item.filterType]),
+    ),
+  };
 
   if (filterIdsAppliedOnChart.length) {
     const aggregatedFormData = getExtraFormData(
       dataMask,
       filterIdsAppliedOnChart,
+      controlTypes,
     );
     extraData = {
       extra_form_data: aggregatedFormData,
@@ -633,7 +684,13 @@ export default function getFormDataWithExtraFilters({
         (customization.chartsInScope == null ||
           customization.chartsInScope.includes(chart.id));
 
-      if (isInScope) {
+      const isUnsupportedGroupBy =
+        customization &&
+        (isHiddenSemanticCustomization(customization) ||
+          (isSemanticChart &&
+            customization.filterType ===
+              ChartCustomizationPlugins.DynamicGroupBy));
+      if (isInScope && !isUnsupportedGroupBy) {
         customizationIds.push(key);
       }
 
@@ -649,17 +706,18 @@ export default function getFormDataWithExtraFilters({
     }
   });
 
-  const groupByCustomizations =
-    chartCustomizationItems?.filter(
-      item => item.filterType === 'chart_customization_dynamic_groupby',
-    ) || [];
+  const groupByCustomizations = isSemanticChart
+    ? []
+    : chartCustomizationItems?.filter(
+        item => item.filterType === ChartCustomizationPlugins.DynamicGroupBy,
+      ) || [];
 
   const { formData: groupByFormData, appliedIds: appliedGroupByIds } =
     processGroupByCustomizations(groupByCustomizations, chart, groupByState);
 
   const customizationExtraFormData =
     customizationIds.length > 0
-      ? getExtraFormData(dataMask, customizationIds)
+      ? getExtraFormData(dataMask, customizationIds, controlTypes)
       : {};
 
   const formData: CachedFormDataWithExtraControls = {

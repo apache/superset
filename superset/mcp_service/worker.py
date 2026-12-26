@@ -30,10 +30,12 @@ import logging
 import threading
 import time
 import uuid
+from collections.abc import Callable, Coroutine, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
-from typing import Any, Callable, Coroutine, Iterator, ParamSpec, TYPE_CHECKING, TypeVar
+from inspect import iscoroutinefunction
+from typing import Any, ParamSpec, TYPE_CHECKING, TypeVar
 from weakref import WeakKeyDictionary
 
 from fastmcp.exceptions import ToolError
@@ -79,6 +81,7 @@ METADATA_ONLY_TOOLS = frozenset(
         "find_users",
         "get_annotation_layer_info",
         "get_chart_info",
+        "get_chart_performance",
         "get_chart_type_schema",
         "get_dashboard_info",
         "get_database_info",
@@ -95,6 +98,7 @@ METADATA_ONLY_TOOLS = frozenset(
         "get_task_info",
         "get_theme_info",
         "get_user_info",
+        "get_widget_info",
         "health_check",
         "list_annotation_layers",
         "list_charts",
@@ -107,10 +111,12 @@ METADATA_ONLY_TOOLS = frozenset(
         "list_rls_filters",
         "list_roles",
         "list_saved_queries",
+        "list_semantic_views",
         "list_tags",
         "list_tasks",
         "list_themes",
         "list_users",
+        "list_widgets",
     }
 )
 
@@ -372,6 +378,43 @@ class WorkerCall:
         self.cancel_query: Callable[[], None] | None = None
         self.cancel_dispatched = False
         self.user_id: int | None = None
+        self.is_guest: bool | None = None
+        self.query_id: int | None = None
+        self._abandon_callbacks: list[Callable[[], None]] = []
+
+    def remaining(self) -> float:
+        """Seconds left before this call's deadline (negative once past)."""
+        return self.deadline - time.monotonic()
+
+    def on_abandon(self, callback: Callable[[], None]) -> Callable[[], None]:
+        """Run ``callback`` when this call is abandoned, or at once if it was.
+
+        For work the worker cannot interrupt by itself, such as a subprocess:
+        the tool's own task is never cancelled when its caller stops waiting.
+        Callbacks run on the transport loop and must not block. Returns a
+        function that unregisters the callback once the work has ended.
+        """
+        with self.lock:
+            if not self.expired.is_set():
+                self._abandon_callbacks.append(callback)
+                return functools.partial(self._forget_abandon_callback, callback)
+        self._run_abandon_callback(callback)
+        return lambda: None
+
+    def _forget_abandon_callback(self, callback: Callable[[], None]) -> None:
+        with self.lock:
+            if callback in self._abandon_callbacks:
+                self._abandon_callbacks.remove(callback)
+
+    def _run_abandon_callback(self, callback: Callable[[], None]) -> None:
+        try:
+            callback()
+        except Exception:  # noqa: BLE001
+            logger.exception("MCP call %s: abandonment callback failed", self.call_id)
+
+    def record_query(self, query_id: int) -> None:
+        """Remember the query history row of this call's run for a deadline reply."""
+        self.query_id = query_id
 
     def check(self) -> None:
         """Prevent an abandoned tool from starting more work or mutations."""
@@ -418,7 +461,11 @@ class WorkerCall:
 
     def abandon(self) -> None:
         """Signal abandonment and dispatch cancellation without blocking asyncio."""
-        self.expired.set()
+        with self.lock:
+            self.expired.set()
+            callbacks, self._abandon_callbacks = self._abandon_callbacks, []
+        for callback in callbacks:
+            self._run_abandon_callback(callback)
         dispatched = self.dispatch_cancel()
         logger.warning(
             "MCP call %s exceeded its deadline or disconnected; "
@@ -440,7 +487,7 @@ class TransportContext:
 
     def __getattr__(self, name: str) -> Any:
         value = getattr(self.context, name)
-        if not asyncio.iscoroutinefunction(value):
+        if not iscoroutinefunction(value):
             return value
 
         @functools.wraps(value)
@@ -466,6 +513,11 @@ class TransportContext:
             return result
 
         return forward
+
+
+def active_call() -> WorkerCall | None:
+    """The tool call the current code runs in, or None outside a worker."""
+    return _active_call.get()
 
 
 @contextmanager
@@ -640,10 +692,13 @@ def _handle_worker_timeout_or_cancel(
         # done. Propagate that one as itself rather than relabeling it as
         # our deadline.
         raise exc
+    # The abandoned run finishes its history row on its own; name it so the
+    # caller can look it up. A run not yet recorded at the deadline has no id.
+    query = f". Query history id: {call.query_id}" if call.query_id else ""
     raise ToolError(
         f"MCP tool timed out after {seconds:g} seconds. "
         "Warehouse cancellation was requested where supported. "
-        f"Call id: {call.call_id}"
+        f"Call id: {call.call_id}{query}"
     ) from None
 
 
@@ -712,11 +767,13 @@ async def run_in_worker(
         from superset.sql.execution.cancellation import (
             before_warehouse_access,
             cursor_scope,
+            query_recorded,
         )
 
         _active_call.set(call)
         cursor_scope.set(warehouse_cursor)
         before_warehouse_access.set(call.admit_warehouse)
+        query_recorded.set(call.record_query)
         with _worker_context(app):
             vars(g._get_current_object()).update(globals_snapshot)
             with request_copy if request_copy is not None else nullcontext():
@@ -742,13 +799,14 @@ async def run_in_worker(
         except (TimeoutError, WorkerDeadlineExceeded, asyncio.CancelledError) as exc:
             _handle_worker_timeout_or_cancel(exc, wrapped, call, seconds)
     finally:
-        from superset.mcp_service.auth import _mcp_user_id_var
+        from superset.mcp_service.auth import _mcp_guest_var, _mcp_user_id_var
 
         _mcp_user_id_var.set(call.user_id)
+        _mcp_guest_var.set(call.is_guest)
 
 
 class QueryCancellation:
-    """Bridge engine cancellation to a separate, freshly scoped metadata session."""
+    """Cancel through an owned live cursor or a freshly scoped metadata session."""
 
     def __init__(
         self,
@@ -767,6 +825,8 @@ class QueryCancellation:
         self.schema = schema
         self.cancel_id: str | None = None
         self.context = copy_context()
+        self._cursor_lock = threading.Lock()
+        self._cursor_active = True
 
     def capture(self) -> None:
         """Capture an engine handle without making unsupported drivers fail.
@@ -790,8 +850,9 @@ class QueryCancellation:
 
     def register(self) -> None:
         """Publish a usable handle, including one obtained after the deadline."""
+        live = self.spec.can_cancel_live_cursor(self.database.driver, self.cursor)
         with self.call.lock:
-            if self.spec.has_implicit_cancel():
+            if self.spec.has_implicit_cancel() or live is True:
                 self.call.cancel_query = self.cancel_live_cursor
             elif (
                 self.cancel_id is not None
@@ -812,15 +873,23 @@ class QueryCancellation:
         self.call.check()
 
     def cancel_live_cursor(self) -> None:
-        """Use the same implicit driver cancellation as engine handle_cursor."""
-        try:
-            self.cursor.cancel()
-        except Exception:
-            logger.warning(
-                "MCP call %s: cursor cancellation failed",
-                self.call.call_id,
-                exc_info=True,
-            )
+        """Keep the driver's original cursor alive until cancellation finishes."""
+        with self._cursor_lock:
+            if not self._cursor_active:
+                return
+            try:
+                self.cursor.cancel()
+            except Exception:
+                logger.warning(
+                    "MCP call %s: cursor cancellation failed",
+                    self.call.call_id,
+                    exc_info=True,
+                )
+
+    def deactivate(self) -> None:
+        """Drain native cancellation before the owner closes or reuses its cursor."""
+        with self._cursor_lock:
+            self._cursor_active = False
 
     def cancel(self) -> None:
         """Resolve a fresh Database and acting user on the cancellation worker."""
@@ -890,8 +959,13 @@ def warehouse_cursor(
         call.check()
         yield
         call.check()
+    except Exception as exc:
+        if call.expired.is_set():
+            raise WorkerDeadlineExceeded() from exc
+        raise
     finally:
         after_execute.reset(execute_token)
         check_deadline.reset(deadline_token)
         with call.lock:
             call.cancel_query = None
+        cancellation.deactivate()

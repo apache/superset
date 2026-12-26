@@ -20,6 +20,7 @@ import traceback
 import uuid
 from collections.abc import Callable
 from datetime import date, datetime
+from functools import partial
 from typing import Any, cast
 from unittest.mock import MagicMock, PropertyMock
 
@@ -28,7 +29,14 @@ import pytest
 from flask.testing import FlaskClient
 from pytest_mock import MockerFixture
 from superset_core.semantic_layers.context import ExecutionMethod
-from superset_core.semantic_layers.errors import SemanticQueryRejectedError
+from superset_core.semantic_layers.errors import (
+    SemanticBackendError,
+    SemanticQueryRejectedError,
+)
+from superset_core.semantic_layers.transport import (
+    ProviderRequestError,
+    ProviderRequestFailure,
+)
 from superset_core.semantic_layers.types import Dimension, Metric, SemanticResult
 from superset_core.semantic_layers.view import SemanticView as ProviderView
 from werkzeug.test import TestResponse
@@ -67,9 +75,11 @@ def date_view(mocker: MockerFixture) -> MagicMock:
             id="orders.ORDER_DATE",
             name="ORDER_DATE",
             type=pa.date32(),
-            grain=None,
         )
     }
+    provider.get_compatible_dimensions.side_effect = (
+        lambda selected_metrics, selected_dimensions: provider.get_dimensions()
+    )
     provider.get_metrics.return_value = {
         Metric(
             id="orders.ORDER_COUNT",
@@ -197,6 +207,9 @@ def test_malformed_provider_timezone_remains_500(
     date_view.get_dimensions.return_value = {
         Dimension("order_date", "ORDER_DATE", pa.timestamp("us", tz="/abs"))
     }
+    date_view.get_compatible_dimensions.side_effect = (
+        lambda selected_metrics, selected_dimensions: date_view.get_dimensions()
+    )
     response: TestResponse = client.post(
         "/api/v1/chart/data",
         json={
@@ -338,6 +351,9 @@ def provider_class(app_context: None, mocker: MockerFixture) -> MagicMock:
         provider.from_configuration.return_value.get_semantic_view.return_value
     )
     provider_view.get_dimensions.return_value = set()
+    provider_view.get_compatible_dimensions.side_effect = (
+        lambda selected_metrics, selected_dimensions: provider_view.get_dimensions()
+    )
     provider_view.get_metrics.return_value = set()
     mocker.patch.dict("superset.semantic_layers.models.registry", {"fixture": provider})
     return provider
@@ -355,6 +371,74 @@ def bound_view(provider_class: MagicMock) -> SemanticView:
             uuid=LAYER_UUID, type="fixture", configuration="{}"
         ),
     )
+
+
+@pytest.mark.parametrize("fault_type", [RuntimeError, ValueError])
+def test_evidence_read_recovers_after_provider_fault(
+    bound_view: SemanticView,
+    provider_class: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    fault_type: type[Exception],
+) -> None:
+    """A failed read is advisory and does not poison later evidence or legacy reads."""
+    from superset_core.semantic_layers.view import CompatibilityEvidence
+
+    provider_view: MagicMock = (
+        provider_class.from_configuration.return_value.get_semantic_view.return_value
+    )
+    provider_view.get_compatibility_evidence.side_effect = fault_type(
+        "private-evidence-failure"
+    )
+    assert bound_view.get_compatibility_evidence() == CompatibilityEvidence(
+        "unknown", 0
+    )
+    assert "private-evidence-failure" not in caplog.text
+    assert "view_id=7" in caplog.text
+    assert f"layer_uuid={LAYER_UUID}" in caplog.text
+    assert f"error={fault_type.__name__}" in caplog.text
+
+    evidence: CompatibilityEvidence = CompatibilityEvidence("known", 2_000)
+    provider_view.get_compatibility_evidence.side_effect = None
+    provider_view.get_compatibility_evidence.return_value = evidence
+    assert bound_view.get_compatibility_evidence() is evidence
+    provider_view.get_compatibility_evidence.return_value = None
+    assert bound_view.get_compatibility_evidence() is None
+
+
+@pytest.mark.parametrize("kind", ["oauth", "cancel", "worker_timeout", "security"])
+def test_evidence_read_preserves_host_signals(
+    bound_view: SemanticView, provider_class: MagicMock, kind: str
+) -> None:
+    """Advisory evidence must not swallow authorization or execution control."""
+    from billiard.exceptions import SoftTimeLimitExceeded
+
+    from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+    from superset.exceptions import (
+        OAuth2TokenRefreshError,
+        SupersetCancelQueryException,
+        SupersetSecurityException,
+    )
+
+    control: Exception = {
+        "security": SupersetSecurityException(
+            SupersetError(
+                message="Denied",
+                error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+                level=ErrorLevel.WARNING,
+            )
+        ),
+        "oauth": OAuth2TokenRefreshError(),
+        "cancel": SupersetCancelQueryException(),
+        "worker_timeout": SoftTimeLimitExceeded(),
+    }[kind]
+    provider_view: MagicMock = (
+        provider_class.from_configuration.return_value.get_semantic_view.return_value
+    )
+    provider_view.get_compatibility_evidence.side_effect = control
+    captured: pytest.ExceptionInfo[Exception]
+    with pytest.raises(type(control)) as captured:
+        bound_view.get_compatibility_evidence()
+    assert captured.value is control
 
 
 @pytest.mark.parametrize("operation", ["get_metrics", "get_dimensions"])
@@ -575,7 +659,7 @@ def test_unexpected_mapper_value_error_is_not_converted(
 @pytest.mark.parametrize(
     "selection,message",
     [
-        ({"columns": ["MISSING"]}, "All dimensions must be defined"),
+        ({"columns": ["MISSING"]}, "Dimensions not in this semantic view: 'MISSING'"),
         (
             {
                 "filters": [
@@ -769,9 +853,18 @@ def test_provider_execution_error_http(
             and record.levelno == logging.ERROR
         ]
         assert len(records) == 1
-        assert records[0].getMessage() == "Semantic provider query execution failed"
-        assert records[0].exc_info is not None
-        assert records[0].exc_info[1] is date_view.get_table.side_effect
+        assert (
+            records[0]
+            .getMessage()
+            .startswith(
+                "Semantic provider query execution failed "
+                "view_id=None layer_uuid=None error=ValueError\n"
+                "Traceback (exception text and source omitted):\n"
+            )
+        )
+        assert '  File "' in records[0].getMessage()
+        assert records[0].exc_info is None
+        assert "private-provider" not in caplog.text
     date_view.get_table.assert_called_once()
 
 
@@ -782,6 +875,11 @@ def test_provider_execution_error_http(
         "UNSUPPORTED_OFFSET",
         "INVALID_FILTER",
         "INVALID_QUERY",
+        "UNRELATED_FIELDS",
+        "TIME_RANGE_REQUIRED",
+        "TIME_DIMENSION_REQUIRED",
+        "UNALIGNED_TIME_RANGE",
+        "RESULT_LIMIT_EXCEEDED",
         "private-unknown-code",
     ],
 )
@@ -795,6 +893,65 @@ def test_rejection_contract_does_not_retain_arbitrary_text(code: str) -> None:
     assert str(error) == "Semantic query rejected."
     assert "private" not in repr(error)
     assert error.code in SemanticQueryErrorCode
+
+
+@pytest.mark.parametrize(
+    "code,guidance",
+    [
+        ("TIME_RANGE_REQUIRED", "Choose a time range"),
+        ("TIME_DIMENSION_REQUIRED", "Add the date to the chart"),
+    ],
+)
+def test_time_refusals_give_actionable_client_messages(
+    app_context: None, code: str, guidance: str
+) -> None:
+    """A portable provider code becomes translated, actionable HTTP 400 text."""
+    from superset.semantic_layers.exceptions import (
+        execute_semantic_query,
+        SemanticLayerQueryRejectedError,
+    )
+
+    error: SemanticQueryRejectedError = SemanticQueryRejectedError(code)
+    assert error.code.value == code
+    provider: MagicMock = MagicMock(side_effect=error)
+    captured: pytest.ExceptionInfo[SemanticLayerQueryRejectedError]
+    with pytest.raises(SemanticLayerQueryRejectedError) as captured:
+        execute_semantic_query(provider)
+    assert captured.value.status == 400
+    assert guidance in str(captured.value.to_dict())
+    provider.assert_called_once_with()
+
+
+def test_result_limit_refusal_is_an_expected_command_error(
+    app_context: None,
+) -> None:
+    """A query past the provider's result limit is a user warning, not a fault."""
+    from superset_core.semantic_layers.errors import SemanticQueryErrorCode
+
+    from superset.errors import ErrorLevel, SupersetErrorType
+    from superset.semantic_layers.exceptions import (
+        execute_semantic_query,
+        SemanticLayerQueryRejectedError,
+    )
+
+    error: SemanticQueryRejectedError = SemanticQueryRejectedError(
+        "RESULT_LIMIT_EXCEEDED"
+    )
+    assert error.code == SemanticQueryErrorCode.RESULT_LIMIT_EXCEEDED
+    provider: MagicMock = MagicMock(side_effect=error)
+    captured: pytest.ExceptionInfo[SemanticLayerQueryRejectedError]
+    with pytest.raises(SemanticLayerQueryRejectedError) as captured:
+        execute_semantic_query(provider)
+    assert captured.value.status == 400
+    assert captured.value.error.error_type == SupersetErrorType.GENERIC_COMMAND_ERROR
+    assert captured.value.error.level == ErrorLevel.WARNING
+    # The refusal also fires for a first page or a page-less request (MCP
+    # get_table), so the guidance must not assume the user is paging.
+    assert "more rows than" in captured.value.message
+    assert "fewer rows" in captured.value.message
+    # Host-owned text cannot know the provider's configured ceiling.
+    assert not any(char.isdigit() for char in captured.value.message)
+    provider.assert_called_once_with()
 
 
 @pytest.mark.parametrize("fault", [ValueError, RuntimeError, TimeoutError])
@@ -852,16 +1009,22 @@ def test_required_secondary_query_rejection(
         },
     )
     assert response.status_code == 400
-    assert "This semantic provider does not support this query." in response.get_data(
-        as_text=True
+    message: str = (
+        "This semantic provider does not support this query."
+        if phase == "count"
+        else "Time comparison is not yet supported on semantic views."
     )
+    assert message in response.get_data(as_text=True)
     assert "result" not in response.get_json()
     assert date_view.get_row_count.call_count == (1 if phase == "count" else 0)
-    assert date_view.get_table.call_count == (0 if phase == "count" else 2)
+    date_view.get_table.assert_not_called()
 
 
 @pytest.mark.parametrize("kind", ["oauth", "cancel", "worker_timeout", "security"])
-def test_provider_control_signal_is_preserved(app_context: None, kind: str) -> None:
+@pytest.mark.parametrize("preparation", [False, True])
+def test_provider_control_signal_is_preserved(
+    app_context: None, kind: str, preparation: bool
+) -> None:
     """Do not turn authentication, cancellation or worker control into faults."""
     from billiard.exceptions import SoftTimeLimitExceeded
     from superset_core.semantic_layers.types import SemanticQuery
@@ -872,7 +1035,10 @@ def test_provider_control_signal_is_preserved(app_context: None, kind: str) -> N
         SupersetCancelQueryException,
         SupersetSecurityException,
     )
-    from superset.semantic_layers.exceptions import execute_semantic_query
+    from superset.semantic_layers.exceptions import (
+        execute_semantic_query,
+        normalize_provider_request_errors,
+    )
 
     control: Exception = {
         "security": SupersetSecurityException(
@@ -887,9 +1053,16 @@ def test_provider_control_signal_is_preserved(app_context: None, kind: str) -> N
         "worker_timeout": SoftTimeLimitExceeded(),
     }[kind]
     dispatcher: MagicMock = MagicMock(side_effect=control)
+    operation: Callable[[], object] = (
+        normalize_provider_request_errors()(dispatcher)
+        if preparation
+        else partial(
+            execute_semantic_query, dispatcher, SemanticQuery(dimensions=[], metrics=[])
+        )
+    )
     captured: pytest.ExceptionInfo[Exception]
     with pytest.raises(type(control)) as captured:
-        execute_semantic_query(dispatcher, SemanticQuery(dimensions=[], metrics=[]))
+        operation()
     assert captured.value is control
     dispatcher.assert_called_once()
 
@@ -1170,6 +1343,14 @@ def test_async_completeness_does_not_publish_success(
             ),
         ),
         (
+            "UNSUPPORTED_GROUP_OTHERS_METRIC",
+            (
+                'Group remaining as "Others" cannot be calculated for this metric '
+                "on a semantic view. Turn it off, or choose a sum, count, minimum, "
+                "or maximum metric."
+            ),
+        ),
+        (
             "INVALID_FILTER",
             (
                 "A semantic query filter is invalid. "
@@ -1181,6 +1362,35 @@ def test_async_completeness_does_not_publish_success(
             (
                 "The semantic query is invalid. "
                 "Check its fields and options, then try again."
+            ),
+        ),
+        (
+            "UNRELATED_FIELDS",
+            (
+                "The selected metrics, dimensions and filters can't be combined "
+                "in one query because the semantic view doesn't relate them. "
+                "Remove a field or filter, or chart the metrics separately, then "
+                "try again."
+            ),
+        ),
+        (
+            "UNALIGNED_TIME_RANGE",
+            (
+                "This metric can only be filtered on whole time periods, such as "
+                "whole days or months. Choose a time range that starts and ends on "
+                "those period boundaries, for example a calendar range such as "
+                '"previous calendar month" or "previous calendar year", or remove '
+                "the time range. A filter with <= or > on a date or time must use "
+                ">= and < on period starts instead, for example < 2024-02-01 "
+                "rather than <= 2024-01-31."
+            ),
+        ),
+        (
+            "RESULT_LIMIT_EXCEEDED",
+            (
+                "This query asks for more rows than this semantic provider can "
+                "return. Request fewer rows, add filters, or go back to an "
+                "earlier page."
             ),
         ),
         (
@@ -1213,6 +1423,71 @@ def test_provider_rejection_uses_host_guidance(
     dispatcher.assert_called_once()
 
 
+def test_host_guidance_works_with_an_sdk_that_predates_newer_codes(
+    app_context: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A host paired with an older SDK enum must not fail on any code."""
+    from enum import Enum
+
+    from superset_core.semantic_layers.errors import SemanticQueryErrorCode
+
+    from superset.semantic_layers import exceptions
+
+    class OlderCode(str, Enum):
+        UNSUPPORTED_QUERY = "UNSUPPORTED_QUERY"
+        UNSUPPORTED_OFFSET = "UNSUPPORTED_OFFSET"
+        UNSUPPORTED_GROUP_OTHERS_METRIC = "UNSUPPORTED_GROUP_OTHERS_METRIC"
+        INVALID_FILTER = "INVALID_FILTER"
+        INVALID_QUERY = "INVALID_QUERY"
+
+    monkeypatch.setattr(exceptions, "SemanticQueryErrorCode", OlderCode)
+    # The stand-in enum plays the SDK's role, so present it under that type.
+    older_filter = cast(SemanticQueryErrorCode, OlderCode.INVALID_FILTER)
+    older_query = cast(SemanticQueryErrorCode, OlderCode.INVALID_QUERY)
+    assert exceptions.rejection_message(older_filter).startswith(
+        "A semantic query filter is invalid."
+    )
+    assert exceptions.rejection_message(older_query).startswith(
+        "The semantic query is invalid."
+    )
+
+
+@pytest.mark.parametrize("guest", [False, True])
+def test_others_metric_guidance_in_chart_response(
+    client: FlaskClient,
+    full_api_access: None,
+    date_view: MagicMock,
+    mocker: MockerFixture,
+    guest: bool,
+) -> None:
+    """Chart responses identify Others while preserving embedded guest sanitization."""
+    mocker.patch("superset.security_manager.is_guest_user", return_value=guest)
+    date_view.get_table.side_effect = SemanticQueryRejectedError(
+        "UNSUPPORTED_GROUP_OTHERS_METRIC"
+    )
+    response: TestResponse = client.post(
+        "/api/v1/chart/data",
+        json={
+            "datasource": {"id": 7, "type": "semantic_view"},
+            "queries": [{"columns": ["ORDER_DATE"], "metrics": ["ORDER_COUNT"]}],
+            "result_format": "json",
+            "result_type": "full",
+            "force": True,
+        },
+    )
+    assert response.status_code == 400
+    assert response.get_json()["message"] == (
+        "An error occurred while fetching the data."
+        if guest
+        else (
+            'Group remaining as "Others" cannot be calculated for this metric '
+            "on a semantic view. Turn it off, or choose a sum, count, minimum, "
+            "or maximum metric."
+        )
+    )
+    date_view.get_table.assert_called_once()
+
+
 def test_unknown_rejection_code_is_logged_before_normalizing(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -1233,8 +1508,11 @@ def test_unknown_rejection_code_is_logged_before_normalizing(
     [
         "UNSUPPORTED_QUERY",
         "UNSUPPORTED_OFFSET",
+        "UNSUPPORTED_GROUP_OTHERS_METRIC",
         "INVALID_FILTER",
         "INVALID_QUERY",
+        "UNRELATED_FIELDS",
+        "RESULT_LIMIT_EXCEEDED",
         "unknown-private-code",
         None,
     ],
@@ -1294,6 +1572,249 @@ def test_async_provider_error_matches_sync_chart_error(
     assert captured.value.status == expected.status
     assert captured.value.message == expected.message
     assert error_update(captured.value)["error_message"] == expected.message
+    if code == "UNSUPPORTED_GROUP_OTHERS_METRIC" and not guest:
+        assert captured.value.message == (
+            'Group remaining as "Others" cannot be calculated for this metric '
+            "on a semantic view. Turn it off, or choose a sum, count, minimum, "
+            "or maximum metric."
+        )
     assert "private" not in str(captured.value.to_dict())
     task_context.update_task.assert_not_called()
     date_view.get_table.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "kind,status", [("backend", 500), ("transport", 400), ("refusal", 400)]
+)
+def test_sdk_failure_chart_status_and_no_success_cache(
+    client: FlaskClient,
+    full_api_access: None,
+    date_view: MagicMock,
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+    kind: str,
+    status: int,
+) -> None:
+    """Real chart execution preserves SDK failure categories without cache writes."""
+    error: Exception = {
+        "backend": SemanticBackendError(),
+        "transport": ProviderRequestError(
+            ProviderRequestFailure.HTTP_STATUS, status=401, provider="MetricFlow"
+        ),
+        "refusal": SemanticQueryRejectedError("INVALID_QUERY"),
+    }[kind]
+    error.__cause__ = ValueError("private-provider-cause")
+    date_view.get_table.side_effect = error
+    cache_write: MagicMock = mocker.patch(
+        "superset.common.query_context_processor.QueryCacheManager.set_query_result"
+    )
+    response: TestResponse = client.post(
+        "/api/v1/chart/data",
+        json={
+            "datasource": {"id": 7, "type": "semantic_view"},
+            "queries": [{"columns": ["ORDER_DATE"], "metrics": ["ORDER_COUNT"]}],
+            "result_format": "json",
+            "result_type": "full",
+            "force": True,
+        },
+    )
+    assert response.status_code == status
+    assert "private-provider" not in response.get_data(as_text=True)
+    assert "private-provider" not in caplog.text
+    if kind == "transport":
+        assert str(error) in response.get_data(as_text=True)
+    cache_write.assert_not_called()
+    date_view.get_table.assert_called_once()
+
+
+@pytest.mark.parametrize("transport", [False, True])
+def test_sdk_failure_values_lookup_keeps_category_and_never_retries(
+    date_view: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    transport: bool,
+) -> None:
+    """Filter suggestions preserve the same safe SDK failure boundary as charts."""
+    from superset.exceptions import QueryObjectValidationError
+    from superset.semantic_layers.exceptions import SemanticLayerExecutionError
+
+    error: Exception = (
+        ProviderRequestError(
+            ProviderRequestFailure.HTTP_STATUS, status=403, provider="MetricFlow"
+        )
+        if transport
+        else SemanticBackendError()
+    )
+    error.__cause__ = ValueError("private-provider-cause")
+    date_view.get_values.side_effect = error
+    expected: type[Exception] = (
+        QueryObjectValidationError if transport else SemanticLayerExecutionError
+    )
+    view: SemanticView = SemanticView(id=7, name="Orders", configuration="{}")
+    caught: pytest.ExceptionInfo[Exception]
+    with pytest.raises(expected) as caught:
+        view.values_for_column("ORDER_DATE")
+    assert caught.value.__suppress_context__
+    assert caught.value.__cause__ is None
+    assert "private-provider" not in str(caught.value)
+    assert "private-provider" not in caplog.text
+    if transport:
+        assert str(caught.value) == str(error)
+    date_view.get_values.assert_called_once()
+
+
+@pytest.mark.parametrize("operation", ["query", "values"])
+@pytest.mark.parametrize("stage", ["factory", "dimensions"])
+def test_transport_failure_during_query_preparation_is_normalized(
+    date_view: MagicMock,
+    mocker: MockerFixture,
+    operation: str,
+    stage: str,
+) -> None:
+    """Preparation gets the dispatch classification without executing or retrying."""
+    error: ProviderRequestError = ProviderRequestError(ProviderRequestFailure.TIMEOUT)
+    error.__cause__ = ValueError("private-preparation-cause")
+    if stage == "factory":
+        mocker.patch.object(
+            SemanticView, "implementation", new_callable=PropertyMock, side_effect=error
+        )
+    else:
+        date_view.get_dimensions.side_effect = error
+    view: SemanticView = SemanticView(id=7, name="Orders", configuration="{}")
+    prepare: Callable[[], object]
+    if operation == "query":
+        prepare = partial(
+            get_results,
+            QueryObject(datasource=view, columns=["ORDER_DATE"], metrics=[]),
+        )
+    else:
+        prepare = partial(view.values_for_column, "ORDER_DATE")
+    caught: pytest.ExceptionInfo[QueryObjectValidationError]
+    with pytest.raises(QueryObjectValidationError) as caught:
+        prepare()
+    assert str(caught.value) == str(error)
+    assert caught.value.__cause__ is None
+    assert caught.value.__suppress_context__
+    date_view.get_table.assert_not_called()
+    date_view.get_values.assert_not_called()
+
+
+@pytest.mark.parametrize("stage", ["factory", "dimensions"])
+def test_transport_failure_during_chart_preparation_returns_400(
+    client: FlaskClient,
+    full_api_access: None,
+    date_view: MagicMock,
+    mocker: MockerFixture,
+    stage: str,
+) -> None:
+    """Chart preparation exposes only the same safe transport guidance as dispatch."""
+    error: ProviderRequestError = ProviderRequestError(ProviderRequestFailure.TIMEOUT)
+    error.__cause__ = ValueError("private-preparation-cause")
+    if stage == "factory":
+        mocker.patch.object(
+            SemanticView, "implementation", new_callable=PropertyMock, side_effect=error
+        )
+    else:
+        date_view.get_dimensions.side_effect = error
+    response: TestResponse = client.post(
+        "/api/v1/chart/data",
+        json={
+            "datasource": {"id": 7, "type": "semantic_view"},
+            "queries": [{"columns": ["ORDER_DATE"], "metrics": ["ORDER_COUNT"]}],
+            "result_format": "json",
+            "result_type": "full",
+            "force": True,
+        },
+    )
+    assert response.status_code == 400
+    assert str(error) in response.get_data(as_text=True)
+    assert "private-preparation" not in response.get_data(as_text=True)
+    date_view.get_table.assert_not_called()
+
+
+def test_old_configuration_discovery_is_actionable_not_backend_failure() -> None:
+    from superset_core.semantic_layers.errors import SemanticViewConfigurationError
+
+    from superset.semantic_layers.exceptions import discover_dimensions, DiscoveryTarget
+
+    bind: MagicMock = MagicMock(side_effect=SemanticViewConfigurationError())
+    with pytest.raises(QueryObjectValidationError, match="Re-select fields"):
+        discover_dimensions(bind, DiscoveryTarget(view_id=7, layer_uuid=None))
+
+
+def test_old_configuration_chart_request_returns_recovery_without_execution(
+    client: FlaskClient, full_api_access: None, date_view: MagicMock
+) -> None:
+    from superset_core.semantic_layers.errors import SemanticViewConfigurationError
+
+    date_view.get_dimensions.side_effect = SemanticViewConfigurationError()
+    response: TestResponse = client.post(
+        "/api/v1/chart/data",
+        json={
+            "datasource": {"id": 7, "type": "semantic_view"},
+            "queries": [{"columns": ["ORDER_DATE"], "metrics": ["ORDER_COUNT"]}],
+            "result_format": "json",
+            "result_type": "full",
+            "force": True,
+        },
+    )
+    assert response.status_code == 400
+    assert "Re-select fields" in response.get_data(as_text=True)
+    assert "re-add" not in response.get_data(as_text=True)
+    date_view.get_table.assert_not_called()
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_async_refusal_over_http(
+    client: FlaskClient,
+    full_api_access: None,
+    date_view: MagicMock,
+    mocker: MockerFixture,
+    force: bool,
+) -> None:
+    """Async chart requests preserve refusals instead of returning a job or 500."""
+    from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+    from superset.exceptions import SupersetSecurityException
+
+    message: str = "This data source can't be queried in the current context."
+    refusal: SupersetSecurityException = SupersetSecurityException(
+        SupersetError(
+            message=message,
+            error_type=SupersetErrorType.SEMANTIC_EXECUTION_REFUSED_ERROR,
+            level=ErrorLevel.ERROR,
+            extra={"reason": "method_not_supported"},
+        )
+    )
+    # Exercise both async paths: cache probe and fresh task submission.
+    mocker.patch(
+        "superset.charts.data.api.ChartDataRestApi._should_run_async", return_value=True
+    )
+    execute: MagicMock = mocker.patch(
+        "superset.charts.data.api.ChartDataCommand.execute", side_effect=refusal
+    )
+    submit: MagicMock = mocker.patch(
+        "superset.charts.data.api.submit_chart_data_query_tasks", side_effect=refusal
+    )
+    response: TestResponse = client.post(
+        "/api/v1/chart/data",
+        json={
+            "datasource": {"id": 7, "type": "semantic_view"},
+            "queries": [{"columns": ["ORDER_DATE"], "metrics": ["ORDER_COUNT"]}],
+            "result_format": "json",
+            "result_type": "full",
+            "async_mode": True,
+            "force": force,
+        },
+    )
+    assert response.status_code == 403
+    assert (
+        response.json["errors"][0]["error_type"] == "SEMANTIC_EXECUTION_REFUSED_ERROR"
+    )
+    assert response.json["errors"][0]["message"] == message
+    assert "job_id" not in response.json
+    if force:
+        execute.assert_not_called()
+        submit.assert_called_once()
+    else:
+        execute.assert_called_once_with(force_cached=True)
+        submit.assert_not_called()
+    date_view.get_table.assert_not_called()

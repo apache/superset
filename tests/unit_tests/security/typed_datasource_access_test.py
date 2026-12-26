@@ -73,6 +73,8 @@ def manager(app_context: None, mocker: MockerFixture) -> SupersetSecurityManager
     mocker.patch.object(sm, "can_access", return_value=False)
     mocker.patch.object(sm, "is_editor", return_value=False)
     mocker.patch.object(sm, "is_viewer", return_value=True)
+    mocker.patch.object(sm, "has_promiscuous_dashboard_access", return_value=True)
+    mocker.patch.object(sm, "is_listed_viewer", return_value=True)
     mocker.patch.object(sm, "is_guest_user", return_value=False)
     mocker.patch.object(sm, "get_current_guest_user_if_guest", return_value=None)
     mocker.patch.object(sm, "can_access_dashboard", return_value=True)
@@ -169,6 +171,49 @@ def test_native_filter_access_requires_typed_target(
     # A missing or null target type refers to a SQL dataset.
     effective_type: str = "table" if target_type in (None, "null") else str(target_type)
     if effective_type == requested_type:
+        manager.raise_for_access(query_context=context)
+    else:
+        with pytest.raises(SupersetSecurityException):
+            manager.raise_for_access(query_context=context)
+
+
+@pytest.mark.parametrize(
+    "native_filters,allowed",
+    [
+        pytest.param(None, False, id="null-filter-list"),
+        pytest.param([{"id": "F1", "targets": None}], False, id="null-targets"),
+        pytest.param(
+            [
+                {"id": "F0", "targets": None},
+                {
+                    "id": "F1",
+                    "targets": [{"datasetId": 7, "column": {"name": "region"}}],
+                },
+            ],
+            True,
+            id="null-targets-on-another-filter",
+        ),
+    ],
+)
+@pytest.mark.parametrize("guest", [False, True])
+def test_native_filter_access_with_null_lists(
+    manager: SupersetSecurityManager,
+    mocker: MockerFixture,
+    native_filters: list[dict[str, Any]] | None,
+    allowed: bool,
+    guest: bool,
+) -> None:
+    """A null filter or target list matches nothing instead of failing the
+    request, and does not affect access through another filter."""
+    context: MagicMock = native_filter_context(mocker, manager, "table", None)
+    dashboard: Dashboard = (
+        manager.session.query.return_value.filter.return_value.one_or_none.return_value
+    )
+    dashboard.json_metadata = json.dumps(
+        {"native_filter_configuration": native_filters}
+    )
+    mocker.patch.object(manager, "is_guest_user", return_value=guest)
+    if allowed:
         manager.raise_for_access(query_context=context)
     else:
         with pytest.raises(SupersetSecurityException):

@@ -33,23 +33,32 @@ from __future__ import annotations
 
 import logging
 import sys
-from typing import Any, Dict, List, NamedTuple, Union
+from collections.abc import Callable
+from copy import deepcopy
+from typing import Any, NamedTuple, Union
 
 from pydantic import BaseModel
 from typing_extensions import TypeAlias
 
-from superset.mcp_service.constants import DEFAULT_MAX_LIST_ITEMS
+from superset.mcp_service.constants import (
+    DEFAULT_MAX_LIST_ITEMS,
+    DEFAULT_MAX_RESPONSE_BYTES,
+)
 
 logger = logging.getLogger(__name__)
 
 # Type alias for MCP tool responses (Pydantic models, dicts, lists, strings, bytes)
-ToolResponse: TypeAlias = Union[BaseModel, Dict[str, Any], List[Any], str, bytes]
+ToolResponse: TypeAlias = Union[BaseModel, dict[str, Any], list[Any], str, bytes]
 
 # Reported by ``get_response_size_bytes`` when a response cannot be serialized
 # and so cannot be measured. It exceeds any configurable ``max_bytes``, so an
 # unmeasurable response is always treated as oversized rather than allowed
 # through on a guess that happens to sit under the operator's limit.
 UNMEASURABLE_RESPONSE_BYTES = sys.maxsize
+
+# Includes the filter identities, mode/echo/status fields, and page/proposal
+# companion object, not just the option strings themselves.
+MAX_FILTER_VALUE_BYTES = 20 * 1024
 
 
 def get_response_size_bytes(response: ToolResponse) -> int:
@@ -87,7 +96,7 @@ def get_response_size_bytes(response: ToolResponse) -> int:
         return UNMEASURABLE_RESPONSE_BYTES
 
 
-def extract_query_params(params: Dict[str, Any] | None) -> Dict[str, Any]:
+def extract_query_params(params: dict[str, Any] | None) -> dict[str, Any]:
     """
     Extract relevant query parameters from tool params for suggestions.
 
@@ -122,6 +131,8 @@ def extract_query_params(params: Dict[str, Any] | None) -> Dict[str, Any]:
         "tab",
         "tabs_only",
         "untabbed_only",
+        "include_components",
+        "components_limit",
     ]
     return {k: params[k] for k in extract_keys if k in params}
 
@@ -136,11 +147,11 @@ def _parse_page_size(value: Any) -> int | None:
 
 def generate_size_reduction_suggestions(
     tool_name: str,
-    params: Dict[str, Any] | None,
+    params: dict[str, Any] | None,
     actual_bytes: int,
     max_bytes: int,
     response: ToolResponse | None = None,
-) -> List[str]:
+) -> list[str]:
     """
     Generate smart suggestions for reducing response size.
 
@@ -237,7 +248,7 @@ def generate_size_reduction_suggestions(
     return suggestions
 
 
-def _identify_large_fields(response: ToolResponse) -> List[str]:
+def _identify_large_fields(response: ToolResponse) -> list[str]:
     """
     Identify fields that contribute most to response size.
 
@@ -247,7 +258,7 @@ def _identify_large_fields(response: ToolResponse) -> List[str]:
     Returns:
         List of field names that are particularly large
     """
-    large_fields: List[str] = []
+    large_fields: list[str] = []
 
     try:
         from superset.utils import json
@@ -303,7 +314,7 @@ _MAX_SUGGESTED_TAB_IDS = 5
 _MAX_SUGGESTED_TAB_ID_CHARS = 64
 
 
-def _format_tab_ids(tab_ids: List[str]) -> str:
+def _format_tab_ids(tab_ids: list[str]) -> str:
     """Quote a bounded sample of tab IDs for inclusion in a suggestion."""
     from superset.utils import json
 
@@ -315,9 +326,9 @@ def _format_tab_ids(tab_ids: List[str]) -> str:
     return ", ".join(sample) + suffix
 
 
-def _layout_tab_entries(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _layout_tab_entries(payload: dict[str, Any]) -> list[dict[str, Any]]:
     """Return the tab entries (full tabs or tab_tree summaries) in a payload."""
-    entries: List[Dict[str, Any]] = []
+    entries: list[dict[str, Any]] = []
     for key in ("tabs", "tab_tree"):
         value = payload.get(key)
         if isinstance(value, list):
@@ -331,12 +342,12 @@ def _layout_tab_entries(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 def _selected_tab_suggestions(
     selected_tab: str,
-    tabs: List[Dict[str, Any]],
+    tabs: list[dict[str, Any]],
     *,
     tabs_only: bool,
     known: bool,
     list_charts_hint: str,
-) -> List[str]:
+) -> list[str]:
     """Suggest how to narrow a response already scoped to one tab."""
     child_ids = [tab["id"] for tab in tabs if tab.get("parent_tab_id") == selected_tab]
     if child_ids:
@@ -370,12 +381,12 @@ def _selected_tab_suggestions(
 
 
 def _unscoped_layout_suggestions(
-    tabs: List[Dict[str, Any]],
+    tabs: list[dict[str, Any]],
     untabbed_count: int,
     *,
     known: bool,
     list_charts_hint: str,
-) -> List[str]:
+) -> list[str]:
     """Suggest how to narrow a full dashboard layout."""
     if known and not tabs:
         return [
@@ -402,15 +413,15 @@ def _unscoped_layout_suggestions(
 
 
 def _dashboard_layout_suggestions(
-    query_params: Dict[str, Any], response: ToolResponse | None
-) -> List[str]:
+    query_params: dict[str, Any], response: ToolResponse | None
+) -> list[str]:
     """Suggest the next narrower get_dashboard_layout scope.
 
     The blocked payload, when available, tells whether the dashboard has tabs,
     whether the selected tab has nested tabs, and whether charts sit outside
     every tab. Without it, suggestions depend on the request parameters only.
     """
-    payload: Dict[str, Any] = {}
+    payload: dict[str, Any] = {}
     if isinstance(response, BaseModel):
         payload = response.model_dump()
     elif isinstance(response, dict):
@@ -418,7 +429,7 @@ def _dashboard_layout_suggestions(
     known = bool(payload)
     tabs = _layout_tab_entries(payload)
     raw_scope = payload.get("scope")
-    scope: Dict[str, Any] = raw_scope if isinstance(raw_scope, dict) else {}
+    scope: dict[str, Any] = raw_scope if isinstance(raw_scope, dict) else {}
     dashboard_id = payload.get("id")
     list_charts_hint = (
         "Use list_charts with filters=[{col: 'dashboards', opr: 'eq', value: "
@@ -464,9 +475,9 @@ def _dashboard_layout_suggestions(
     )
 
 
-def _dashboard_datasets_suggestions(query_params: Dict[str, Any]) -> List[str]:
+def _dashboard_datasets_suggestions(query_params: dict[str, Any]) -> list[str]:
     """Suggest the per-dataset caps that remain, or a fallback when none do."""
-    remaining: List[str] = []
+    remaining: list[str] = []
     if _parse_page_size(query_params.get("max_columns")) != 0:
         remaining.append("'max_columns' (0-100)")
     if _parse_page_size(query_params.get("max_metrics")) != 0:
@@ -487,9 +498,9 @@ def _dashboard_datasets_suggestions(query_params: Dict[str, Any]) -> List[str]:
 
 def _get_tool_specific_suggestions(
     tool_name: str,
-    query_params: Dict[str, Any],
+    query_params: dict[str, Any],
     response: ToolResponse,
-) -> List[str]:
+) -> list[str]:
     """
     Generate tool-specific suggestions based on the tool being called.
 
@@ -528,6 +539,12 @@ def _get_tool_specific_suggestions(
         )
 
     elif tool_name == "get_dashboard_layout":
+        if query_params.get("include_components") and not query_params.get("tabs_only"):
+            suggestions.append(
+                "Set include_components=false to omit component placements, or "
+                "reduce components_limit (1-100) and page with components_offset "
+                "using components_next_offset. Chart positions are not paginated."
+            )
         suggestions.extend(_dashboard_layout_suggestions(query_params, response))
 
     elif tool_name in ("get_chart_info", "get_dashboard_info", "get_dataset_info"):
@@ -641,33 +658,51 @@ def _spec(
 # permalink it commits is the whole result of the call: hard-erroring would
 # strand that row and lose the key the caller needs, and a retry would commit
 # a second one.
-COMMITTED_WRITE_SPECS: Dict[str, CommittedWriteSpec] = {
+COMMITTED_WRITE_SPECS: dict[str, CommittedWriteSpec] = {
     "add_chart_to_existing_dashboard": _spec("dashboard", "dashboard"),
     "apply_dashboard_filters": _spec("dashboard"),
+    "apply_canvas_draft_ops": _spec("canvas draft", "ops"),
+    "commit_canvas_draft": _spec("canvas draft"),
+    "convert_dashboard_to_canvas": _spec("canvas", "report"),
+    "create_canvas": _spec("canvas", "ops"),
+    "create_canvas_draft": _spec("canvas draft"),
+    "delete_canvas_draft": _spec("canvas draft"),
     "create_dataset": _spec("dataset"),
+    "create_dataset_column": _spec("dataset", "column"),
     "create_dataset_metric": _spec("dataset", "metric"),
     "create_theme": _spec("theme", reports_success=True),
     "create_virtual_dataset": _spec("dataset"),
     "delete_chart": _spec("chart", reports_success=True),
     "delete_dashboard": _spec("dashboard", reports_success=True),
     "delete_dataset": _spec("dataset", reports_success=True),
+    "delete_dataset_column": _spec("dataset", "column"),
     "delete_dataset_metric": _spec("dataset", "metric"),
     "duplicate_dashboard": _spec("dashboard", "dashboard"),
     "generate_chart": _spec("chart", "chart", reports_success=True),
+    "duplicate_chart": _spec("chart", "chart", reports_success=True),
     "generate_dashboard": _spec("dashboard", "dashboard"),
     "manage_dashboard_certification": _spec("dashboard"),
     "manage_dashboard_markdown": _spec("dashboard"),
+    "move_dashboard_component": _spec("dashboard", "component"),
     "manage_dashboard_owners": _spec("dashboard"),
     "manage_dashboard_roles": _spec("dashboard"),
     "manage_native_filters": _spec("dashboard"),
     "remove_chart_from_dashboard": _spec("dashboard", "dashboard"),
     "restore_chart": _spec("chart", reports_success=True),
+    "restore_chart_version": _spec(
+        "chart", "restored_to", "new_version", reports_success=True
+    ),
     "restore_dashboard": _spec("dashboard", reports_success=True),
+    "restore_dashboard_version": _spec(
+        "dashboard", "restored_to", "new_version", reports_success=True
+    ),
     "restore_dataset": _spec("dataset", reports_success=True),
     "save_sql_query": _spec("saved query"),
+    "update_canvas": _spec("canvas"),
     "update_chart": _spec("chart", "chart", reports_success=True),
     "update_dashboard": _spec("dashboard", "dashboard"),
     "update_dataset": _spec("dataset", "updated_properties"),
+    "update_dataset_column": _spec("dataset", "column"),
     "update_dataset_metric": _spec("dataset", "metric"),
 }
 
@@ -677,7 +712,7 @@ COMMITTED_WRITE_TOOLS = frozenset(COMMITTED_WRITE_SPECS)
 # with no row/page/limit parameter the caller could add to shrink it (e.g.
 # get_chart_sql's rendered SQL). Maps tool name to the field to bisect; see
 # ``truncate_string_field_response``.
-STRING_FIELD_TRUNCATION_TOOLS: Dict[str, str] = {
+STRING_FIELD_TRUNCATION_TOOLS: dict[str, str] = {
     "get_chart_sql": "sql",
 }
 
@@ -708,7 +743,7 @@ STRING_FIELD_TRUNCATION_TOOLS: Dict[str, str] = {
 #
 # This is defense in depth. ``_response_truncated`` / ``_truncation_notes``
 # remain the authoritative signal that the SQL is partial.
-_STRING_FIELD_TRUNCATION_MARKERS: Dict[str, str] = {
+_STRING_FIELD_TRUNCATION_MARKERS: dict[str, str] = {
     "sql": "\n*/\n'SQL TRUNCATED -- INCOMPLETE STATEMENT, DO NOT EXECUTE",
 }
 
@@ -743,7 +778,7 @@ def string_clip_chars(max_bytes: int, ceiling: int = _MAX_STRING_CHARS) -> int:
 
 
 def _truncate_strings(
-    data: Dict[str, Any], notes: List[str], max_chars: int = _MAX_STRING_CHARS
+    data: dict[str, Any], notes: list[str], max_chars: int = _MAX_STRING_CHARS
 ) -> bool:
     """Truncate string fields exceeding max_chars at the top level only."""
     changed = False
@@ -758,7 +793,7 @@ def _truncate_strings(
 
 def _truncate_strings_recursive(
     data: Any,
-    notes: List[str],
+    notes: list[str],
     max_chars: int = _MAX_STRING_CHARS,
     path: str = "",
     _depth: int = 0,
@@ -797,7 +832,7 @@ def _truncate_strings_recursive(
     return changed
 
 
-def _truncate_lists(data: Dict[str, Any], notes: List[str], max_items: int) -> bool:
+def _truncate_lists(data: dict[str, Any], notes: list[str], max_items: int) -> bool:
     """Truncate list fields exceeding max_items. Returns True if any truncated.
 
     Does NOT append marker objects into the list to preserve the element type
@@ -819,8 +854,8 @@ def _truncate_lists(data: Dict[str, Any], notes: List[str], max_items: int) -> b
 
 
 def _summarize_large_dicts(
-    data: Dict[str, Any],
-    notes: List[str],
+    data: dict[str, Any],
+    notes: list[str],
     max_keys: int = _MAX_DICT_KEYS,
     protected_keys: frozenset[str] = frozenset(),
 ) -> bool:
@@ -851,8 +886,8 @@ def _summarize_large_dicts(
 
 
 def _replace_collections_with_summaries(
-    data: Dict[str, Any],
-    notes: List[str],
+    data: dict[str, Any],
+    notes: list[str],
     protected_keys: frozenset[str] = frozenset(),
 ) -> bool:
     """Replace all non-empty list/dict fields with empty/minimal values.
@@ -879,7 +914,7 @@ def _replace_collections_with_summaries(
     return changed
 
 
-def _is_under_limit(data: Dict[str, Any], max_bytes: int) -> bool:
+def _is_under_limit(data: dict[str, Any], max_bytes: int) -> bool:
     """Check if the serialized data fits within the byte limit."""
     return get_response_size_bytes(data) <= max_bytes
 
@@ -960,39 +995,193 @@ def truncate_oversized_response(
     return data, was_truncated, notes
 
 
-def _bisect_row_limit(
-    data: Dict[str, Any],
-    row_field: str,
-    original_rows: List[Any],
+def _discovery_json_size(value: Any) -> int:
+    """Measure discovery's JSON bytes using the Unicode-preserving transport."""
+    from superset.utils import json
+
+    return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+
+
+def _measure_filter_options(
+    protected: dict[str, Any],
+) -> tuple[int, list[tuple[dict[str, Any], list[int]]]]:
+    """Measure the skeleton and each scalar once for linear-time trimming."""
+    option_sizes: list[tuple[dict[str, Any], list[int]]] = []
+    option_lists: list[list[Any]] = []
+    for native_filter in protected["native_filters"]:
+        choices = native_filter.get("available_values")
+        if choices and choices.get("values"):
+            values = choices["values"]
+            option_lists.append(values)
+            option_sizes.append((choices, [_discovery_json_size(v) for v in values]))
+            choices["values"] = []
+    size = _discovery_json_size(protected)
+    for (choices, sizes), values in zip(option_sizes, option_lists, strict=True):
+        choices["values"] = values
+        size += sum(sizes) + 2 * (len(values) - 1)
+    return size, option_sizes
+
+
+def _trim_filter_options(
+    option_sizes: list[tuple[dict[str, Any], list[int]]],
+    size: int,
+    limit: int,
+) -> int:
+    """Drop whole options using premeasured bytes, including changed statuses."""
+    for choices, sizes in reversed(option_sizes):
+        if size <= limit:
+            break
+        values = choices["values"]
+        if not values:
+            continue
+        # A first removal changes the completeness claim. Measure its exact
+        # overhead once per filter without serializing the option list again.
+        previous_metadata = {**choices, "values": []}
+        choices.update(status="truncated", reason="response_limit")
+        size += _discovery_json_size({**choices, "values": []})
+        size -= _discovery_json_size(previous_metadata)
+        while values and size > limit:
+            # The serializer separates list items with a comma and a space.
+            size -= sizes.pop() + (2 if len(values) > 1 else 0)
+            values.pop()
+    return size
+
+
+def finalize_dashboard_filter_values_response(
+    response: dict[str, Any],
+    max_bytes: int | None = None,
+    max_list_items: int = DEFAULT_MAX_LIST_ITEMS,
+) -> dict[str, Any]:
+    """Enforce discovery's transport contract even when the general guard is off.
+
+    Tool code calls this inside its Flask context. Middleware may supply its
+    resolved limit explicitly. Both paths produce the same bounded payload.
+    """
+    from fastmcp.exceptions import ToolError
+    from flask import current_app
+
+    if max_bytes is None:
+        config = current_app.config.get("MCP_RESPONSE_SIZE_CONFIG", {})
+        try:
+            max_bytes = int(config.get("max_bytes", DEFAULT_MAX_RESPONSE_BYTES))
+        except (ValueError, TypeError):
+            max_bytes = DEFAULT_MAX_RESPONSE_BYTES
+    try:
+        bounded = truncate_dashboard_filter_values_response(
+            response, max_bytes, max_list_items
+        )
+    except UnicodeEncodeError as ex:
+        raise ToolError(
+            "Filter choice response contains invalid Unicode and cannot be "
+            "encoded as UTF-8."
+        ) from ex
+    except (TypeError, ValueError) as ex:
+        raise ToolError("Filter choice response could not be serialized.") from ex
+    if bounded is None:
+        raise ToolError(
+            "Response too large: filter choice metadata exceeds the "
+            "response size limit. Request fewer filter IDs or a "
+            "narrower select_columns projection."
+        )
+    return bounded
+
+
+def truncate_dashboard_filter_values_response(
+    response: dict[str, Any],
     max_bytes: int,
+    max_list_items: int = DEFAULT_MAX_LIST_ITEMS,
+) -> dict[str, Any] | None:
+    """Bound discovery without ever changing an option or exact-probe scalar.
+
+    The complete filter/page envelope is detached before generic metadata
+    truncation. Options are removed from list ends in reverse filter order;
+    every affected list explicitly loses its completeness claim. Returning
+    ``None`` requires a size-limit error, never generic recursive clipping.
+    The input is not mutated, including its nested lists and status objects.
+    """
+    data = deepcopy(response)
+    protected = {
+        "native_filters": data.pop("native_filters"),
+        "filter_value_discovery": data.pop("filter_value_discovery"),
+    }
+
+    # Measure the skeleton once and each option once. Repeatedly serializing
+    # an oversized envelope would make trimming quadratic in its input size.
+    protected_size, option_sizes = _measure_filter_options(protected)
+    protected_size = _trim_filter_options(
+        option_sizes, protected_size, min(MAX_FILTER_VALUE_BYTES, max_bytes)
+    )
+    if protected_size > min(MAX_FILTER_VALUE_BYTES, max_bytes):
+        return None
+
+    combined = {**data, **protected}
+    if _discovery_json_size(combined) <= max_bytes:
+        return combined
+
+    markers: dict[str, Any] = {
+        "_response_truncated": True,
+        "_truncation_notes": [
+            "Ordinary dashboard metadata truncated to fit the response limit."
+        ],
+    }
+    # Reserve markers before reducing metadata so final serialization cannot
+    # overflow merely because a truncation warning was appended afterwards.
+    metadata_budget = max_bytes - protected_size - _discovery_json_size(markers)
+    metadata, _, _ = truncate_oversized_response(
+        data, max(0, metadata_budget), max_list_items=max_list_items
+    )
+    assert isinstance(metadata, dict)
+    combined = {**metadata, **markers, **protected}
+    combined_size = _trim_filter_options(
+        option_sizes, _discovery_json_size(combined), max_bytes
+    )
+    if combined_size <= max_bytes:
+        return combined
+
+    # Generic truncation can leave large scalar metadata even at its most
+    # aggressive setting. Keep the marker and whatever ordinary fields fit;
+    # the choice envelope itself remains indivisible after option removal.
+    combined = {**markers, **protected}
+    if _discovery_json_size(combined) > max_bytes:
+        return None
+    for key, value in metadata.items():
+        if key in markers:
+            continue
+        candidate = {key: value, **combined}
+        if _discovery_json_size(candidate) <= max_bytes:
+            combined = candidate
+    return combined
+
+
+def _bisect_row_limit(
+    data: dict[str, Any],
+    row_field: str,
+    original_rows: list[Any],
+    max_bytes: int,
+    update_metadata: Callable[[int], None],
 ) -> int:
     """Binary-search for the largest row prefix that keeps data under limit.
 
-    Mutates ``data[row_field]`` during the search and leaves it at the final
-    kept count on return.  Returns the number of rows kept (>= 1 if the
-    original list was non-empty).
+    Measures the complete candidate, including count-dependent metadata.
+    Returns zero when no row fits; the caller can still return metadata alone.
     """
     lo, hi = 0, len(original_rows)
     while lo < hi:
         mid = (lo + hi + 1) // 2
         data[row_field] = original_rows[:mid]
+        update_metadata(mid)
         if get_response_size_bytes(data) <= max_bytes:
             lo = mid
         else:
             hi = mid - 1
 
-    kept = lo
-    if kept == 0 and original_rows:
-        # Even a single row is too large — keep it anyway so the caller gets
-        # at least some data rather than an empty list.
-        kept = 1
-
-    data[row_field] = original_rows[:kept]
-    return kept
+    data[row_field] = original_rows[:lo]
+    update_metadata(lo)
+    return lo
 
 
 def _bisect_string_length(
-    data: Dict[str, Any],
+    data: dict[str, Any],
     field: str,
     original_value: str,
     max_bytes: int,
@@ -1038,10 +1227,12 @@ _DEFAULT_ROW_LIMIT_ADVICE = (
 
 
 def _truncate_rows_field(
-    data: Dict[str, Any],
+    data: dict[str, Any],
     row_field: str,
     max_bytes: int,
     advice: str,
+    *,
+    query_dataset: bool = False,
 ) -> list[str] | None:
     """Try to bisect ``data[row_field]`` down to fit the limit.
 
@@ -1053,96 +1244,114 @@ def _truncate_rows_field(
     if not original_rows:
         return None
 
-    # Reserve space for the truncation-note metadata *before* bisecting so
-    # the search already accounts for it, rather than measuring fit on bare
-    # row data and finding out only afterward that appending the note
-    # pushed the payload back over the limit. The placeholder uses
-    # original_count for both halves of "X of Y rows", which is the
-    # longest the real note can ever be (kept <= original_count).
-    placeholder_note = (
-        f"Result truncated: {original_count} of {original_count} rows returned "
-        f"(limit ~{max_bytes:,} bytes). {advice}"
-    )
-    data["_response_truncated"] = True
-    data["_truncation_notes"] = [placeholder_note]
+    original_metadata = {
+        key: data[key]
+        for key in ("summary", "warnings", "total_rows", "row_count", "truncated")
+        if key in data
+    }
 
-    kept = _bisect_row_limit(data, row_field, original_rows, max_bytes)
-
-    if kept < original_count:
-        notes = [
+    def update_metadata(kept: int) -> None:
+        """Measure exactly the metadata that will accompany this row prefix."""
+        data["_response_truncated"] = True
+        data["_truncation_notes"] = [
             f"Result truncated: {kept} of {original_count} rows returned "
             f"(limit ~{max_bytes:,} bytes). {advice}"
+            + (" No single row fits; select fewer columns." if kept == 0 else "")
         ]
-        data["_truncation_notes"] = notes
+        if query_dataset:
+            data["total_rows"] = None
+            data["summary"] = f"{kept} rows returned (size truncated)."
+            data["warnings"] = [
+                *(original_metadata.get("warnings") or []),
+                "Result truncated: response size limit.",
+            ]
         if "row_count" in data:
             data["row_count"] = kept
-        return notes
+        if "truncated" in data:
+            data["truncated"] = True
 
-    # Reserving headroom turned out not to be needed after all — no rows
-    # were actually dropped, so undo the placeholder metadata.
+    kept = _bisect_row_limit(data, row_field, original_rows, max_bytes, update_metadata)
+    if kept < original_count:
+        return data["_truncation_notes"]
+
+    # No rows were dropped, so restore the original metadata.
     del data["_response_truncated"]
     del data["_truncation_notes"]
+    for key in ("summary", "warnings", "total_rows", "row_count", "truncated"):
+        if key in original_metadata:
+            data[key] = original_metadata[key]
+        else:
+            data.pop(key, None)
     return None
 
 
 def _truncate_chart_query_results(
-    data: Dict[str, Any], max_bytes: int, advice: str
+    data: dict[str, Any], max_bytes: int, advice: str
 ) -> list[str] | None:
     """Apply one response-wide row cap to every result of a multi-query chart."""
     query_results = data.get("query_results")
     if not isinstance(query_results, list) or not query_results:
         return None
 
-    row_lists = [data.get("data", [])]
-    row_lists.extend(
-        result.get("data", [])
+    results_with_data = [
+        result
         for result in query_results
         if isinstance(result, dict) and isinstance(result.get("data"), list)
-    )
+    ]
+    row_lists = [
+        data.get("data", []),
+        *(result["data"] for result in results_with_data),
+    ]
     originals = [list(rows) for rows in row_lists]
     if not any(originals):
         return None
 
     original_count = sum(len(rows) for rows in originals[1:])
-    data["_response_truncated"] = True
-    data["_truncation_notes"] = [
-        f"Result truncated: {original_count} of {original_count} rows returned "
-        f"across multiple queries "
-        f"(limit ~{max_bytes:,} bytes). {advice}"
+    counted_results = [data, *results_with_data]
+    original_counts = [
+        {"row_count": result["row_count"]} if "row_count" in result else {}
+        for result in counted_results
     ]
+
+    def apply_cap(cap: int) -> int:
+        """Update rows and their exact response-wide truncation metadata."""
+        for rows, original in zip(row_lists, originals, strict=False):
+            rows[:] = original[:cap]
+        kept_count = sum(len(rows) for rows in row_lists[1:])
+        data["row_count"] = len(row_lists[0])
+        for result in results_with_data:
+            result["row_count"] = len(result["data"])
+        data["_response_truncated"] = True
+        data["_truncation_notes"] = [
+            f"Result truncated: {kept_count} of {original_count} rows returned "
+            f"across multiple queries (limit ~{max_bytes:,} bytes). {advice}"
+            + (" No single row fits; select fewer columns." if kept_count == 0 else "")
+        ]
+        return kept_count
 
     lo, hi = 0, max(len(rows) for rows in originals)
     while lo < hi:
         cap = (lo + hi + 1) // 2
-        for rows, original in zip(row_lists, originals, strict=False):
-            rows[:] = original[:cap]
+        apply_cap(cap)
         if get_response_size_bytes(data) <= max_bytes:
             lo = cap
         else:
             hi = cap - 1
 
-    cap = max(lo, 1)
-    for rows, original in zip(row_lists, originals, strict=False):
-        rows[:] = original[:cap]
-    kept_count = sum(len(rows) for rows in row_lists[1:])
+    kept_count = apply_cap(lo)
     if kept_count >= original_count:
         del data["_response_truncated"]
         del data["_truncation_notes"]
+        for result, counts in zip(counted_results, original_counts, strict=False):
+            result.pop("row_count", None)
+            result.update(counts)
         return None
 
-    data["row_count"] = len(row_lists[0])
-    for result in query_results:
-        if isinstance(result, dict) and isinstance(result.get("data"), list):
-            result["row_count"] = len(result["data"])
-    data["_truncation_notes"] = [
-        f"Result truncated: {kept_count} of {original_count} rows returned "
-        f"across multiple queries (limit ~{max_bytes:,} bytes). {advice}"
-    ]
     return data["_truncation_notes"]
 
 
 def _truncate_named_string_field(
-    data: Dict[str, Any],
+    data: dict[str, Any],
     field: str,
     max_bytes: int,
     advice: str,
@@ -1218,7 +1427,8 @@ def truncate_query_result(
     QueryDatasetResponse, GetChartDataResponse) that contain a ``rows`` or
     ``data`` field. Note that summary/column-level statistics (e.g.
     ``summary``, per-column ``null_count``/``unique_count``, ``insights``)
-    describe the pre-truncation dataset and are not recomputed here; callers
+    describe the pre-truncation dataset and are not recomputed here, except
+    query_dataset's summary, warnings and completeness metadata. Other callers
     rely on ``_truncation_notes`` and the true ``total_rows`` to catch this.
 
     Args:
@@ -1255,7 +1465,13 @@ def truncate_query_result(
 
     notes = _truncate_chart_query_results(data, max_bytes, advice)
     if notes is None:
-        notes = _truncate_rows_field(data, row_field, max_bytes, advice)
+        notes = _truncate_rows_field(
+            data,
+            row_field,
+            max_bytes,
+            advice,
+            query_dataset=tool_name == "query_dataset",
+        )
     if notes is None:
         notes = _truncate_named_string_field(
             data,
@@ -1316,7 +1532,7 @@ def truncate_string_field_response(
 
 def format_size_limit_error(
     tool_name: str,
-    params: Dict[str, Any] | None,
+    params: dict[str, Any] | None,
     actual_bytes: int,
     max_bytes: int,
     response: ToolResponse | None = None,

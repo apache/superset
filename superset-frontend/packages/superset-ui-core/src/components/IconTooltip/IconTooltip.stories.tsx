@@ -61,7 +61,6 @@ InteractiveIconTooltip.args = {
 
 InteractiveIconTooltip.argTypes = {
   placement: {
-    defaultValue: 'top',
     control: { type: 'select' },
     options: PLACEMENTS,
     description: 'Position of the tooltip relative to the icon.',

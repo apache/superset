@@ -17,9 +17,9 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from functools import lru_cache
-from typing import Callable, TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, TypeVar
 from uuid import UUID
 
 from flask_babel import lazy_gettext as _
@@ -62,7 +62,11 @@ def get_physical_table_metadata(
     db_dialect = database.get_dialect()
 
     # Table does not exist or is not visible to a connection.
-    if not (database.has_table(table) or database.has_view(table)):
+    if not (
+        database.has_table(table)
+        or database.has_view(table)
+        or db_engine_spec.has_unreflected_view(database, table)
+    ):
         raise NoSuchTableError(table)
 
     cols = database.get_columns(table)

@@ -97,6 +97,158 @@ for more information on how to configure it.
 
 At the very least, you'll want to change `SECRET_KEY` and `SQLALCHEMY_DATABASE_URI`. Continue reading for more about each of these.
 
+## Configuring disallowed SQL functions
+
+`DISALLOWED_SQL_FUNCTIONS` maps engine names to collections of function names.
+Each engine spec combines its own entry with the entries of its parent specs.
+For example, ClickHouse Connect (`clickhousedb`) applies both the `clickhouse`
+and `clickhousedb` entries. Sets, lists, and tuples are accepted as entries.
+
+To allow an inherited function, remove it from the parent engine's entry in
+`superset_config.py`. This affects all engines inheriting that entry. The default
+configuration also includes separate `mariadb` and `clickhousedb` entries, so
+allowing a function for either engine requires removing it from that engine's own
+entry as well. To disallow additional functions for one child engine, add them
+under that child's engine name. Setting the child's entry to an empty collection
+does not clear inherited entries.
+
+On Oracle, an entry can also name a package (`utl_http`) or one function of a
+package (`utl_http.request`). A package entry matches every package-qualified
+call to it, such as `UTL_HTTP.REQUEST(...)`, also when it is schema-qualified
+(`SYS.UTL_HTTP.REQUEST(...)`) or written without parentheses. The default
+`oracle` entry includes the file, network and LDAP packages `utl_http`,
+`utl_tcp`, `utl_smtp`, `utl_file`, `utl_inaddr` and `dbms_ldap`, so SQL Lab
+queries and charts on Oracle that call them are refused. To allow one, remove it
+in `superset_config.py`:
+
+```python
+from superset.config import DISALLOWED_SQL_FUNCTIONS
+
+DISALLOWED_SQL_FUNCTIONS["oracle"].discard("utl_http")
+```
+
+## Configuring disallowed SQL tables
+
+`DISALLOWED_SQL_TABLES` maps engine names to sets of table names that queries
+can't reference. SQL Lab queries, cost estimates, the SQL of every chart query
+(physical and virtual datasets, adhoc expressions included) and SQL run through
+the MCP `execute_sql` tool are checked against it, and a query that references a
+listed table is rejected with an error naming the table it matched.
+
+Entries come in two forms:
+
+- A bare name (`pg_stat_activity`) matches a table of that name in any schema.
+- A schema-qualified name (`information_schema.tables`) matches only when the
+  reference resolves to that schema, either written explicitly or as an
+  unqualified name read from that schema at runtime (for example, through the
+  session `search_path`). A user table called `tables` in another schema is
+  not affected, with two exceptions where Superset can't tell which schema an
+  unqualified reference reads from: when the search path can't be looked up,
+  and when a script that changes the database (`CREATE`, `DROP`, `ALTER`...)
+  runs with several schemas on its search path. Then an unqualified `tables`
+  is taken to be in any schema on the path (or any schema at all, if the path
+  is unknown) and can match this entry. Qualify the table name to avoid that.
+
+The defaults in `superset/config.py` list selected system catalog tables for
+`postgresql` (a set of `pg_*` tables and the main `information_schema` views;
+check the file for the exact list), `mysql`, `mariadb`
+and `mssql`. Unlike `DISALLOWED_SQL_FUNCTIONS`, entries are looked up by the
+engine's own name only and are not inherited from parent engine specs, which is
+why the default configuration copies the `mysql` entry to `mariadb`. That copy
+is a separate set, so a change to `mysql` doesn't reach `mariadb`, and other
+derived engines, such as `cockroachdb`, get no default entries.
+
+To extend or relax the list, change the set for each engine in
+`superset_config.py`:
+
+```python
+from superset.config import DISALLOWED_SQL_TABLES
+
+# Block an extra table on PostgreSQL
+DISALLOWED_SQL_TABLES["postgresql"].add("pg_largeobject")
+
+# Allow one information_schema view again
+DISALLOWED_SQL_TABLES["postgresql"].discard("information_schema.columns")
+```
+
+If you replace the dictionary instead, include every engine you still want
+covered, `mariadb` included.
+
+## Limiting the length of parsed SQL
+
+`SQL_MAX_PARSE_LENGTH` caps the size, in UTF-8 bytes, of a SQL script Superset
+hands to its SQL parser. Longer scripts are rejected with a parse error before
+parsing starts. The default is `1_000_000` (1 MB); set it to `None` to turn the
+check off:
+
+```python
+SQL_MAX_PARSE_LENGTH = 5_000_000  # allow scripts up to 5 MB
+```
+
+## Exposing build details to all users
+
+The git SHA and build number of a deployment are included in the **About**
+section of the user menu, the bootstrap payload and the `/version` endpoint for
+admins only. Other users see the release version string. To show the build
+details to every user, set `EXPOSE_BUILD_DETAILS_TO_USERS = True` in
+`superset_config.py`, or set the `SUPERSET_EXPOSE_BUILD_DETAILS` environment
+variable to `true`. The default is `False`.
+
+## BigQuery fetch memory budget
+
+`BQ_FETCH_MAX_MB` limits the estimated size of BigQuery results fetched for
+on-screen charts and SQL Lab. The default is `200` MiB. SQL Lab identifies
+results truncated below the query row limit by this budget with the `MEMORY`
+limiting factor. Chart results keep their truncation warning when a time
+comparison fetch fits within the budget. Changing the budget also changes the
+cache identity of rendered BigQuery chart results; download cache entries are
+independent of the budget.
+
+The fetch budget is also included in SQL executor and column-values cache keys.
+
+Chart CSV/XLSX/JSON downloads bypass this memory budget, but retain their query
+row limits. SQL Lab CSV downloads also bypass the budget when the query is safe
+to re-execute. An eligible memory-truncated read-only query is rerun rather than
+using its incomplete stored result. When SQL Lab has no configured query row
+limit (including `SQL_MAX_ROW = 0` with no API `queryLimit`), on-screen results
+and exports preserve every row allowed by a user-written SQL `LIMIT`. No extra
+probe row is added or removed in that case.
+SQL Lab uses only stored rows for the following scripts, so their downloads
+may remain memory-capped:
+
+- Scripts with detected data or schema mutations, on any engine (including
+  BigQuery `LOAD DATA INTO` and `LOAD DATA OVERWRITE`).
+- Opaque control-flow blocks on **any engine**, even when read-only. Examples
+  include SQL Server `BEGIN SELECT 1 END; SELECT 2` and
+  `BEGIN TRY SELECT 1 END TRY BEGIN CATCH SELECT 2 END CATCH`.
+  An unparsed body can hide writes that must not run again.
+- BigQuery statements that cannot be fully parsed, including opaque
+  `IF ... ELSE ... END IF` and `BEGIN ... END` blocks, even when read-only.
+
+BigQuery mutation detection distinguishes `CASE` expressions (including
+`REPLACE()` calls in their branches) from procedural `CASE` statements with
+write statements in their branches. A read-only mutation classification is
+not proof that an opaque block is safe to replay: its export still needs
+stored results under the policy above.
+
+Streaming downloads fall back to buffered export for these scripts. If the
+results backend is not configured, the query has no result key, or the stored
+results have expired, export returns HTTP 400 explaining that the script cannot
+be safely re-executed. Run a standalone read-only query to export the data.
+
+Eligible read-only queries re-run when stored results are unavailable (or
+memory-capped). On BigQuery, re-execution requires fully parsed statements with
+no detected mutations or opaque control-flow bodies. Other engines also allow
+metadata commands such as MySQL `SHOW TABLES` / `SHOW TABLES FROM some_schema`,
+PostgreSQL `SHOW server_version`, and Kusto KQL reads to re-run: lacking a full
+AST alone does not block them, but a detected mutation or opaque control-flow
+body does. SQL that raises a parse error still fails in the normal
+query-execution path before connecting.
+
+To disable the budget for on-screen results too, set `BQ_FETCH_MAX_MB = None`
+(or `0`) in `superset_config.py`. Downloads and uncapped on-screen results can
+use substantially more server and browser memory, respectively.
+
 ## Localizing D3 date and time labels
 
 `BABEL_DEFAULT_LOCALE` controls Superset's application translations, while
@@ -144,6 +296,84 @@ D3_TIME_FORMAT = {
 
 Restart Superset after changing `superset_config.py` so the frontend receives
 the updated formatter configuration.
+
+## CSV decimal separators
+
+CSV exports contain data values rather than the chart's D3 display strings.
+Configure the export delimiter and decimal separator independently of the UI
+language in `superset_config.py`, for example:
+
+```python
+CSV_EXPORT = {"encoding": "utf-8-sig", "sep": ";", "decimal": ","}
+```
+
+This writes `12,3400` for a database decimal value of `12.3400` and `1,25` for
+a floating-point value of `1.25`, including numeric cells in mixed object
+columns. Direct CSV serialization preserves Decimal precision and trailing zeros.
+CSV reports for table and pivot table charts, and pivoted CSV exports, pass
+through client-side post-processing that re-reads CSV data and infers numeric
+types. Those paths can drop trailing zeros (for example, `12.3400` becomes
+`12.34`, or `12,3400` becomes `12,34` with `decimal=","`). Text values
+such as `"1.25"` keep their contents, and spreadsheet formula protection
+still applies to strings. Streaming CSV exports use the same decimal
+separator. The default separator remains `.`.
+Duplicate row labels and repeated verbose column names preserve each cell's
+value independently when formatting and escaping CSV exports.
+
+Changing `BABEL_DEFAULT_LOCALE` or a chart's number format does not set these
+CSV options. These settings also do not convert numeric XLSX cells into
+localized text; spreadsheet applications render numeric cells according to
+the workbook and application settings.
+
+## Other export settings
+
+`CSV_EXPORT` is passed to pandas
+[`DataFrame.to_csv`](https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.to_csv.html),
+so other `to_csv` options work too, such as a date format:
+
+```python
+CSV_EXPORT = {"encoding": "utf-8-sig", "date_format": "%m/%d/%Y"}
+```
+
+Exports large enough to stream (`CSV_STREAMING_ROW_THRESHOLD`, 100,000 rows by default) only
+apply `sep`, `decimal` and `encoding`, so `date_format` has no effect on them.
+
+`EXCEL_EXPORT` (`{}` by default) does the same job for Excel: it is passed to
+[`DataFrame.to_excel`](https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.to_excel.html),
+so options such as `float_format` work on chart downloads. A dashboard's **Export Data to Excel**
+workbook doesn't read it.
+
+Don't set `index` in either setting. Superset passes it itself: in `EXCEL_EXPORT` it is ignored,
+and in `CSV_EXPORT` it makes CSV downloads fail with a `TypeError`.
+
+`PDF_COMPRESSION_LEVEL` sets how much the images in a dashboard's **Download as PDF** are
+compressed: `"NONE"`, `"FAST"`, `"MEDIUM"` (default) or `"SLOW"`. `WEBDRIVER_WINDOW` sets the
+screenshot size for alerts and reports. Its `slice` entry also sizes the chart images in a
+dashboard's **Export Images to Excel** download; other downloads from the browser don't use it.
+
+## Full CSV exports
+
+Enable the `ALLOW_FULL_CSV_EXPORT` feature flag to show **Export to full .CSV** to users with download permission on dashboard table charts. The full export requests up to `SQL_MAX_ROW` rows in place of the chart’s row limit. Superset 6.1 introduced streaming for large CSV exports. Eligible SQL-backed exports can stream when the requested row limit reaches `CSV_STREAMING_ROW_THRESHOLD` (default `100000`). To download the rows behind a data point, use **Download** in [Drill to detail](/user-docs/using-superset/exploring-data#downloading-drill-to-detail-and-drill-by-results) and choose CSV or Excel.
+
+## Enabling the language picker
+
+`LANGUAGES` is empty by default, which hides the language picker and keeps the UI in
+`BABEL_DEFAULT_LOCALE`. List the languages to offer in `superset_config.py`:
+
+```python
+LANGUAGES = {
+    "en": {"flag": "us", "name": "English"},
+    "de": {"flag": "de", "name": "German"},
+    "fr": {"flag": "fr", "name": "French"},
+}
+```
+
+The full list of available languages is in
+[`superset/config.py`](https://github.com/apache/superset/blob/master/superset/config.py). On
+Kubernetes, put the setting in the same config override as the rest of your
+`superset_config.py` changes. Translation covers the Superset UI, and with
+[asset metadata translation](/admin-docs/configuration/asset-metadata-translation) the titles
+of charts and dashboards. It doesn't translate query results.
 
 ## Serving translated language packs
 
@@ -229,6 +459,66 @@ post-processing, JSON serialization, network transfer, and background async
 producer execution. Additive optional fields can preserve version 1; a field
 rename, removal, or semantic change requires a new version.
 
+## Tagging queries in the database's query log
+
+Set `QUERY_LOG_COMMENT_FUNC` to tag each query Superset sends with the user,
+dashboard and chart it ran for. ClickHouse (`clickhousedb://`) stores the tag in
+`system.query_log.log_comment`, including on the shard queries of Distributed
+tables, and shows it on running queries in `system.processes`.
+
+```python
+# superset_config.py
+import json
+
+
+def QUERY_LOG_COMMENT_FUNC(database, context):
+    return json.dumps({"app": "superset", **context})
+```
+
+The function receives the `Database` and a dict with whichever of these keys
+apply:
+
+- `user`: the Superset username
+- `dashboard_id` and `chart_id`: from dashboards, Explore, chart exports,
+  reports and cache warm-up
+- `report_id`: the alert or report that ran the query, including its alert SQL,
+  CSV and screenshot queries
+- `sqllab_query_id`: the SQL Lab query
+
+Async chart queries (`GLOBAL_ASYNC_QUERIES`) carry the same context into the
+Celery worker.
+
+It returns the string to send, or `None` to send nothing for that query. The
+setting defaults to `None`, which sends nothing.
+
+```sql
+SELECT
+    event_time,
+    JSONExtractString(log_comment, 'user') AS superset_user,
+    JSONExtractUInt(log_comment, 'dashboard_id') AS dashboard_id,
+    JSONExtractUInt(log_comment, 'chart_id') AS chart_id,
+    JSONExtractUInt(log_comment, 'report_id') AS report_id,
+    query_duration_ms,
+    read_rows
+FROM system.query_log
+WHERE type = 'QueryFinish' AND JSONExtractString(log_comment, 'app') = 'superset'
+ORDER BY event_time DESC
+```
+
+- The user is the logged-in Superset user. The dashboard and chart ids come
+  from the request, so treat them as a hint rather than an audit record.
+- Anyone who can read `system.query_log` can see these values, so leave `user`
+  out of the returned string if usernames shouldn't be visible there.
+- Results served from Superset's cache never reach the database, so the log
+  shows the queries that ran, not every chart view.
+- Metadata queries (schema, table and column lists) are not tagged.
+- ClickHouse refuses the setting for a user with `readonly = 1`, so Superset
+  skips it and logs a warning. To allow only this setting, give the user a
+  settings profile with
+  `SETTINGS readonly = 1, log_comment CHANGEABLE_IN_READONLY`.
+- When the function returns a value, it replaces a `log_comment` set in the
+  connection URI.
+
 ## Specifying a SECRET_KEY
 
 ### Adding an initial SECRET_KEY
@@ -267,6 +557,38 @@ from flask import current_app; print(current_app.config["SECRET_KEY"])
 
 Save your `superset_config.py` with these values and then run `superset re-encrypt-secrets`.
 
+The same command can also move stored secrets to a different encryption cipher; see
+[Encrypting stored secrets](/admin-docs/security/securing_superset#encrypting-stored-secrets).
+
+## Revealing the ending of stored database secrets
+
+The Secure extra field of a database connection is masked once saved, so an
+editor cannot tell which token or key is stored, for example after a rotation.
+Set `ENCRYPTED_EXTRA_HINT_CHARS` to let editors reveal the last characters of
+each stored secret:
+
+```python
+ENCRYPTED_EXTRA_HINT_CHARS = 5
+```
+
+The default, `0`, turns the feature off. When it is above zero, the ending of
+each secret stored at a sensitive path of the engine can be requested from the
+endpoint below. The database edit modal then shows one field per masked secret,
+with an eye that reveals its ending on request.
+
+- At most 25% of a value is ever revealed: a value shorter than four times the
+  configured number of characters reveals nothing, and its length is not
+  reported either.
+- For a PEM private key, the ending comes from its base64 body, without the
+  fixed footer, the line breaks or the padding.
+- A stored JWT also shows when it expires, read from its `exp` claim without
+  verifying the signature; no other claim is read. The warning shown when the
+  modal opens on an expired or expiring JWT does not depend on this setting:
+  it reads the expiry from `GET /api/v1/database/<pk>/connection`.
+- The endings come from
+  `GET /api/v1/database/<pk>/encrypted_extra_hints/`, which requires the same
+  permission as editing the database. Each call is recorded in the event log.
+
 ## Setting up a production metadata database
 
 Superset needs a database to store the information it manages, like the definitions of
@@ -285,10 +607,10 @@ queries instead; measure pruning cost on the selected backend before enabling it
 
 Superset supports the following database engines/versions:
 
-| Database Engine                           | Supported Versions                             |
-| ----------------------------------------- | ---------------------------------------------- |
-| [PostgreSQL](https://www.postgresql.org/) | 10.X, 11.X, 12.X, 13.X, 14.X, 15.X, 16.X, 17.X |
-| [MySQL](https://www.mysql.com/)           | 5.7, 8.X                                       |
+| Database Engine                           | Supported Versions                                                                                             |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| [PostgreSQL](https://www.postgresql.org/) | Regularly tested against PostgreSQL 17 (see docker-compose.yml). Other actively-supported PostgreSQL versions are expected to work but aren't covered by CI. |
+| [MySQL](https://www.mysql.com/)           | 5.7, 8.X                                                                                                        |
 
 Use the following database drivers and connection strings:
 
@@ -321,7 +643,7 @@ well in your environment. Here’s an async setup known to work well in producti
       --timeout 120 \
       -b  0.0.0.0:6666 \
       --limit-request-line 0 \
-      --limit-request-field_size 0 \
+      --limit-request-field_size 65536 \
       --statsd-host localhost:8125 \
       "superset.app:create_app()"
 ```
@@ -335,6 +657,12 @@ If you're not using Gunicorn, you may want to disable the use of `flask-compress
 
 Currently, the Google BigQuery Python SDK is not compatible with `gevent`, due to some dynamic monkeypatching on python core library by `gevent`.
 So, when you use `BigQuery` datasource on Superset, you have to use `gunicorn` worker type except `gevent`.
+
+Run Gunicorn under a process manager such as systemd or supervisor, or redirect its output to a
+file, rather than from an interactive terminal. If Gunicorn is started from an SSH session that
+later closes, new workers fail with `OSError: [Errno 5] Input/output error` as soon as they
+print `Loaded your LOCAL configuration`, so Superset stops responding once the original workers
+are replaced, often after a period of inactivity.
 
 ## HTTPS Configuration
 
@@ -364,6 +692,16 @@ In case the reverse proxy is used for providing SSL encryption, an explicit defi
 
 ```
 RequestHeader set X-Forwarded-Proto "https"
+```
+
+Long-running chart and SQL Lab queries can also be cut off by the load balancer's idle timeout
+before Gunicorn's `--timeout` is reached. An AWS Application Load Balancer has a single idle
+timeout, 60 seconds by default, with no separate connect or read timeouts; raise it above your
+longest expected query. With the AWS Load Balancer Controller on Kubernetes, set it with an
+ingress annotation:
+
+```yaml
+alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=300
 ```
 
 ## Configuring the application root
@@ -408,6 +746,10 @@ services up with `docker compose up --detach`.
 
 ### Swagger UI
 
+The Swagger UI (`/swagger/v1`) is off by default. Turn it on by setting the
+`SUPERSET_ENABLE_SWAGGER_UI` environment variable to `true`, or with
+`FAB_API_SWAGGER_UI = True` in `superset_config.py`.
+
 By default, Superset's Swagger UI and OpenAPI spec (enabled via `FAB_API_SWAGGER_UI`) are
 served by Flask-AppBuilder and don't account for a non-root `APPLICATION_ROOT` prefix. If
 you're running Superset behind a URL prefix and want the Swagger UI and OpenAPI spec to
@@ -421,6 +763,10 @@ in your `superset_config.py` file. This serves an `APPLICATION_ROOT`-aware Swagg
 OpenAPI spec at `/swagger/<version>` and `/api/<version>/_openapi` respectively, resolved
 through the configured prefix. This flag only takes effect when `FAB_API_SWAGGER_UI` is
 also enabled, and defaults to `False`.
+
+## Redirect after logout
+
+Set `LOGOUT_REDIRECT_URL = "https://app.example.com/"` in `superset_config.py` to choose where Flask-AppBuilder sends users after logout. The standard logout view supports this setting in Superset 6.0 (Flask-AppBuilder 5) and later.
 
 ## Custom OAuth2 Configuration
 
@@ -446,16 +792,12 @@ OAUTH_PROVIDERS = [
             'client_id':'myClientId',  # Client Id (Identify Superset application)
             'client_secret':'MySecret', # Secret for this Client Id (Identify Superset application)
             'client_kwargs':{
-                'scope': 'read'               # Scope for the Authorization
-            },
-            'access_token_method':'POST',    # HTTP Method to call access_token_url
-            'access_token_params':{        # Additional parameters for calls to access_token_url
-                'client_id':'myClientId'
+                'scope': 'read',              # Scope for the Authorization
+                # How client_id/client_secret are sent to access_token_url. Defaults to
+                # 'client_secret_basic' (HTTP Basic); use 'client_secret_post' to send them in the form body
+                'token_endpoint_auth_method': 'client_secret_basic'
             },
             'jwks_uri':'https://myAuthorizationServe/adfs/discovery/keys', # may be required to generate token
-            'access_token_headers':{    # Additional headers for calls to access_token_url
-                'Authorization': 'Basic Base64EncodedClientIdAndSecret'
-            },
             'api_base_url':'https://myAuthorizationServer/oauth2AuthorizationServer/',
             'access_token_url':'https://myAuthorizationServer/oauth2AuthorizationServer/token',
             'authorize_url':'https://myAuthorizationServer/oauth2AuthorizationServer/authorize'
@@ -469,6 +811,8 @@ AUTH_USER_REGISTRATION = True
 # The default user self registration role
 AUTH_USER_REGISTRATION_ROLE = "Public"
 ```
+
+Authlib sends the client credentials to `access_token_url` according to `token_endpoint_auth_method` (HTTP Basic, `client_secret_basic`, by default). To change it, set it in `client_kwargs`, for example `"token_endpoint_auth_method": "client_secret_post"`. Don't also put `client_id` or `client_secret` in `access_token_params`, since providers reject requests that use more than one authentication method. Keys such as `access_token_headers` and `access_token_method` are not read by Authlib, so they have no effect.
 
 In case you want to assign the `Admin` role on new user registration, it can be assigned as follows:
 
@@ -516,6 +860,12 @@ CUSTOM_SECURITY_MANAGER = CustomSsoSecurityManager
   When configuring an OAuth2 authorization provider if needed. For instance, the redirect URL will
   be `https://<superset-webserver>/oauth-authorized/egaSSO` for the above configuration.
 
+- When `OAUTH_PROVIDERS` contains exactly one provider, the login page skips the provider choice and
+  sends users straight to that provider's sign-in. After logging out, users land on the login page
+  and are sent to the provider again, which may sign them straight back in while their provider
+  session is active. Set `LOGOUT_REDIRECT_URL`, or override `logout` in a custom OAuth view as in
+  [OAuth Configuration](/admin-docs/security/oauth), to send them elsewhere or end the provider session.
+
 - If an OAuth2 authorization server supports OpenID Connect 1.0, you could configure its configuration
   document URL only without providing `api_base_url`, `access_token_url`, `authorize_url` and other
   required options like user info endpoint, jwks uri etc. For instance:
@@ -531,6 +881,36 @@ CUSTOM_SECURITY_MANAGER = CustomSsoSecurityManager
             'server_metadata_url': 'https://myAuthorizationServer/.well-known/openid-configuration'
         }
     }
+  ]
+  ```
+
+- For Microsoft Entra ID (Azure AD), use the v2.0 metadata document and leave out any
+  `resource` parameter, which belongs to the older v1.0 endpoints. Mixing v1.0 parameters or URLs
+  with v2.0 ones fails with errors such as `Missing "jwks_uri" in metadata` or
+  `Invalid JSON Web Key Set`. Naming the provider `azure` makes Flask-AppBuilder read the user's
+  details from the ID token:
+
+  ```python
+  TENANT_ID = "<tenant id>"
+
+  OAUTH_PROVIDERS = [
+      {
+          "name": "azure",
+          "icon": "fa-windows",
+          "token_key": "access_token",
+          "remote_app": {
+              "client_id": "<application id>",
+              "client_secret": "<client secret>",
+              "server_metadata_url": (
+                  f"https://login.microsoftonline.com/{TENANT_ID}"
+                  "/v2.0/.well-known/openid-configuration"
+              ),
+              "client_kwargs": {
+                  "scope": "openid profile email",
+                  "verify_signature": True,
+              },
+          },
+      }
   ]
   ```
 
@@ -581,6 +961,8 @@ AUTH_ROLES_MAPPING = {
 
 ### Mapping LDAP groups to Superset roles
 
+Flask-AppBuilder reads group memberships from the attribute named by `AUTH_LDAP_GROUP_FIELD` (default `memberOf`) on the **user entry**. Its values must match the keys in `AUTH_ROLES_MAPPING`. If your POSIX directory stores membership only in `memberUid` on group entries, expose memberships on user entries before mapping them. For example, OpenLDAP’s `memberOf` overlay can maintain these values for groups whose member attribute contains user DNs. To apply the mapping to existing users, see [Syncing roles at login](#syncing-roles-at-login).
+
 The following `AUTH_ROLES_MAPPING` dictionary would map the LDAP DN "cn=superset_users,ou=groups,dc=example,dc=com" to the Superset roles "Gamma" as well as "Alpha", and the LDAP DN "cn=superset_admins,ou=groups,dc=example,dc=com" to the Superset role "Admin".
 
 ```python
@@ -594,7 +976,7 @@ Note: This requires `AUTH_LDAP_SEARCH` to be set. For more details, please see t
 
 ### Syncing roles at login
 
-You can also use the `AUTH_ROLES_SYNC_AT_LOGIN` configuration variable to control how often Flask-AppBuilder syncs the user's roles with the LDAP/OAUTH groups. If `AUTH_ROLES_SYNC_AT_LOGIN` is set to True, Flask-AppBuilder will sync the user's roles each time they log in. If `AUTH_ROLES_SYNC_AT_LOGIN` is set to False, Flask-AppBuilder will only sync the user's roles when they first register.
+You can also use the `AUTH_ROLES_SYNC_AT_LOGIN` configuration variable to control how often Flask-AppBuilder syncs the user's roles with the LDAP/OAUTH groups. If `AUTH_ROLES_SYNC_AT_LOGIN` is set to True, Flask-AppBuilder will sync the user's roles each time they log in. If `AUTH_ROLES_SYNC_AT_LOGIN` is set to False, Flask-AppBuilder will only sync the user's roles when they first register. Each sync replaces the user's roles with the mapped ones, so roles assigned by hand in Superset are removed at the next login.
 
 ## Flask app Configuration Hook
 
@@ -619,15 +1001,18 @@ def FLASK_APP_MUTATOR(app: Flask) -> None:
     app.before_request_funcs.setdefault(None, []).append(make_session_permanent)
 ```
 
-## Reacting to chart and dashboard creation
+## Reacting to chart, dashboard and canvas creation
 
-`AFTER_ASSET_CREATE` is an optional hook that runs after a chart or dashboard
-is created, letting deployments react to new assets without forking the
+`AFTER_ASSET_CREATE` is an optional hook that runs after a chart, dashboard or
+canvas is created, letting deployments react to new assets without forking the
 creation commands or views — for example to auto-categorize the asset, write
 an audit log entry, or fire a notification.
 
-The hook receives the model instance and the asset type string (`"chart"` or
-`"dashboard"`):
+The hook receives the model instance and the asset type string (`"chart"`,
+`"dashboard"` or `"canvas"`). Branch on the asset type rather than assuming a
+model shape: a hook that reads `slice_name` or `dashboard_title` for anything
+that is not a chart raises on every canvas create, and because the hook runs
+inside the creation transaction, that cancels the creation.
 
 ```python
 # superset_config.py
@@ -638,17 +1023,20 @@ def _after_asset_create(model, asset_type):
     # The model is pending in the session but may not be flushed yet, so
     # flush first if you need database-assigned fields like ``id``.
     db.session.flush()
+    # Only read fields the asset type actually has: a chart has
+    # ``slice_name``, a dashboard ``dashboard_title``, a canvas ``title``.
     audit_log.write(f"{asset_type} {model.id} created by {model.created_by}")
 
 
 AFTER_ASSET_CREATE = _after_asset_create
 ```
 
-It defaults to `None`, which is a no-op: with nothing configured, chart and
-dashboard creation behaves exactly as it did before this hook existed.
+It defaults to `None`, which is a no-op: with nothing configured, chart,
+dashboard and canvas creation behaves exactly as it did before this hook
+existed.
 
 The hook runs before the surrounding database transaction commits, so an
-exception raised inside it aborts the chart or dashboard creation, while work
+exception raised inside it aborts the asset's creation, while work
 it does outside the session (an external audit write, a notification) is not
 undone if the transaction later rolls back. Keep it fast and
 side-effect-light, and avoid raising unless you intend to cancel the
@@ -657,7 +1045,7 @@ create command never flushes first), so `id`, `created_by`, and other
 database-assigned fields can still be `None` unless the hook flushes the
 session itself, as in the example above.
 
-The hook fires for any chart or dashboard created through the REST API
+The hook fires for any chart, dashboard or canvas created through the REST API
 (including Explore's Save As) and for blank dashboards created from the UI's
 "+ New dashboard" button. MCP-generated charts go through the same path, but
 MCP-generated dashboards currently build the dashboard directly and skip the
@@ -762,6 +1150,78 @@ A few things that commonly trip people up:
   routes are already registered, so the assignment has no effect on the `/` route. Use
   `FAB_INDEX_VIEW` instead.
 
+## Changing connection parameters per user
+
+`DB_CONNECTION_MUTATOR` is called with the SQLAlchemy URL and engine parameters for each
+connection Superset opens to an analytic database through a saved database connection, plus the
+username it runs as, so it can change them per user. The `URL` object is immutable: build a new
+one with `uri.set(...)` or `uri.update_query_dict(...)` and return it with the parameters. For
+example, to tag PostgreSQL sessions with the user:
+
+```python
+# superset_config.py
+def DB_CONNECTION_MUTATOR(uri, params, username, security_manager, source):
+    if uri.drivername.startswith("postgresql") and username:
+        uri = uri.update_query_dict({"application_name": f"superset-{username}"})
+    return uri, params
+```
+
+`username` can be `None`, for example for background tasks without a user. Some databases limit
+which characters such values can hold (BigQuery labels, for instance, only allow lowercase
+letters, digits, `_` and `-`), so clean the username up before using it.
+
+## Database connection notices (`superset_text.yml`)
+
+The **Connect a database** modal can show your own notices: a line on the connection step that
+lists the network addresses to allow (for example, the egress IPs your users need to allow in
+their database firewalls), and a message on the first step with a contact link. Set them under
+`DB_CONNECTION_ALERTS` in `superset_text.yml` at the root of the repository. The frontend reads
+this file when it is built, so rebuild the frontend after changing it. The repository's `Dockerfile`
+doesn't copy the file into its frontend build stage, so to bake it into an image, add
+`COPY superset_text.yml /app/superset_text.yml` to that stage before the frontend build runs.
+
+```yaml
+DB_CONNECTION_ALERTS:
+  DEFAULT:
+    lead: "Using a firewall?"
+    link: "Show the IP addresses to allow"
+    popover_title: "IP addresses to allow"
+    popover_description: "Allow these addresses in your database's firewall or network policy."
+  REGIONAL_IPS:
+    default: "203.0.113.10 / 203.0.113.11"
+    "\\.eu\\.": ["198.51.100.0/24", "198.51.100.200"]
+  ADD_DATABASE:
+    message: "Need a database that isn't listed?"
+    contact_link: "https://example.com/support"
+    contact_description_link: "Contact support"
+    description: "and we'll help you connect it."
+```
+
+`DEFAULT` controls the line on the connection step:
+
+- When `REGIONAL_IPS` yields at least one address, the line shows `lead` followed by a `link`.
+  The link opens a popover with `popover_title`, `popover_description`, the addresses, and a
+  button that copies them. Every key is optional and falls back to built-in text. The older
+  `message` and `description` keys still work as the popover's title and text when
+  `popover_title` and `popover_description` aren't set.
+- When there are no addresses, the line shows only the first of `lead`, `description` or
+  `message` that is set.
+- Without `DEFAULT`, nothing is shown on the connection step, and `REGIONAL_IPS` is not used.
+- The line isn't shown when connecting a Google Sheets database, when editing a database, or on
+  the SQLAlchemy URI form (used by databases without a dynamic form, and by "Other").
+
+`REGIONAL_IPS` maps hostname patterns to addresses. Every key, `default` included, is a regular
+expression matched against the hostname Superset is served from. Keys are checked in order and
+the **last** matching key wins. The `default` entry is also the fallback when no key matches, but
+as a pattern it can still win over an earlier match on a hostname containing `default`. A value can be a
+string or a YAML list. Addresses in a string are separated by a slash with spaces around it
+(`203.0.113.10 / 203.0.113.11`), commas or new lines, and CIDR ranges such as `198.51.100.0/24`
+stay whole.
+
+`ADD_DATABASE` replaces the built-in "Any database with a SQLAlchemy URI can be added." message
+below the database type picker on the first step with `message`, a `contact_link` labeled `contact_description_link`, and
+`description`, in that order.
+
 ## Feature Flags
 
 To support a diverse set of users, Superset has some features that are not enabled by default. For
@@ -833,7 +1293,62 @@ for results, and propagates asynchronous database errors. If an operation is sti
 pending when result fetching begins, the additional polling wait is bounded by
 `SQLLAB_TIMEOUT` (in seconds); on expiry, Superset requests cancellation and reports
 a timeout. Configure the driver's network timeout separately to bound individual
-RPC calls.
+RPC calls. A signal-based SQL Lab time limit can interrupt any HiveServer2
+response, including execution, lazy result metadata, status, logs, rows, or
+cleanup. Superset abandons the affected Impala or Hive cursor and connection
+before driver exception handlers run: subsequent cancellation, close, and
+finalizer calls send no RPCs on that transport. The socket is dropped locally;
+cleanup failures are logged without replacing the original time-limit exception.
+No reconnect or cancellation is attempted after an interrupted RPC. Configure
+server-side query and session timeouts to release an abandoned operation.
+A time limit between RPCs leaves the transport usable: Impala requests cancellation,
+and Hive retains its normal session cleanup. During Impala result fetching, only
+CancelOperation is sent before abandoning the cursor locally; CloseOperation and
+CloseSession are skipped to shorten cleanup in alerts/reports' soft-to-hard limit
+gap. The cancellation RPC itself is not bounded by this handler. Configure a driver
+network timeout or increase `ALERT_REPORTS_WORKING_TIME_OUT_LAG` for Impala
+alerts/reports. SQL Lab's execution-status polling retains full operation/session
+cleanup after cancellation.
+Abandoned Impala and Hive connections are invalidated when returned to a
+SQLAlchemy pool, so later checkouts open a fresh connection rather than replaying
+the previous time limit or reusing a locally dropped transport.
+The local Impala polling deadline and an explicit Stop also request cancellation
+when the transport has not been interrupted; an incomplete cleanup reply abandons
+the transport rather than attempting another cleanup RPC.
+
+Impala reports a streaming `SELECT` as finished as soon as its rows can be fetched,
+so most of such a query runs while SQL Lab reads its results. While it fetches, the
+worker checks for a stop between result RPCs, at most once per
+`DB_POLL_INTERVAL_SECONDS`, and cancels the query on its own connection. Each result
+RPC returns within Impala's `FETCH_ROWS_TIMEOUT_MS` query option (10 seconds by
+default, available from Impala 3.4) when it is positive, even when no rows are ready,
+so a stop takes effect within about that timeout plus `DB_POLL_INTERVAL_SECONDS`.
+Lowering a positive timeout or the poll interval makes stops take effect sooner.
+Setting `FETCH_ROWS_TIMEOUT_MS=0` disables the timeout and can delay Stop until the
+fetch returns. Impala checks for cancellation between row batches, so a batch whose
+rows are slow to compute runs to its end before the query stops.
+
+## SQL Lab query cost estimation
+
+SQL Lab can show a database's own estimate of what a query will cost before it runs (see
+[SQL Lab Tips](/user-docs/using-superset/exploring-data#sql-lab-tips)). To turn it on:
+
+1. Enable the `ESTIMATE_QUERY_COST` feature flag in `superset_config.py`:
+
+   ```python
+   FEATURE_FLAGS = {"ESTIMATE_QUERY_COST": True}
+   ```
+
+2. Edit the database connection and, under **Advanced** > **SQL Lab**, check **Enable query cost
+   estimation**. This sets `cost_estimate_enabled: true` in the connection's Extra.
+
+The estimate is available on PostgreSQL, Presto (0.319 or later; set the connection's
+**Version**, under **Advanced** > **Other**, to the server's version), Trino, BigQuery, Oracle,
+Snowflake, Redshift and ClickHouse. It runs an `EXPLAIN` (a dry run on BigQuery), never the query
+itself, and goes through the same SQL checks as running the query, such as
+[disallowed functions](#configuring-disallowed-sql-functions) and tables. An estimate that takes
+longer than `SQLLAB_QUERY_COST_ESTIMATE_TIMEOUT` seconds (10 by default) is stopped with an
+error.
 
 ## SQL Lab Query History Pruning
 
@@ -868,6 +1383,56 @@ SUPERSET_DASHBOARD_POSITION_DATA_LIMIT = 131072  # double the default
 ```
 
 Alternatively, split a very large dashboard into several smaller ones. Note that this check is enforced when saving layout edits in the UI; a dashboard imported from a ZIP with an oversized layout will load and render, but cannot be edited and re-saved until the limit is raised.
+
+## Upload, import and request size limits
+
+These settings bound the work a single upload, import or request can cause. Set
+them in `superset_config.py`:
+
+| Setting | Default | Applies to | Past the limit |
+| ------- | ------- | ---------- | -------------- |
+| `UPLOAD_MAX_FILE_SIZE_BYTES` | `100 * 1024 * 1024` (100 MB) | CSV, Excel and columnar file uploads to a database | The upload is rejected with HTTP 413 before Superset parses the file; the request body has already been received by then. Set to `None` to turn the check off. |
+| `ZIPPED_FILE_MAX_SIZE` | `100 * 1024 * 1024` (100 MB) | Each file inside a ZIP archive: zipped columnar uploads, asset import bundles and extension bundles. Also caps the bytes read from a dataset's example data URI, before and after gzip decompression. | The archive is rejected. |
+| `ZIP_FILE_MAX_TOTAL_SIZE` | `1024 * 1024 * 1024` (1 GB) | The total uncompressed size of all files in one of those ZIP archives | The archive is rejected. |
+| `ZIP_FILE_MAX_COMPRESS_RATIO` | `200.0` | The ratio of total uncompressed size to total compressed size of one of those ZIP archives | The archive is rejected. |
+| `SQLALCHEMY_DAO_MAX_PAGE_SIZE` | `1000` | The page size of list queries that go through Superset's DAO layer. The MCP service's `list_*` and `get_catalog` tools cap their own pages at 100 rows first, so only a value of 100 or less can change them. Most `/api/v1/<resource>/` list endpoints are bounded by Flask-AppBuilder's `FAB_API_MAX_PAGE_SIZE` instead; `/api/v1/database/` has no page-size cap. | The page size is lowered to the limit; the request still succeeds. A value that cannot be converted to an integer falls back to `1000`; `0` or a negative value caps pages at `1`. |
+| `MAX_PROPHET_PERIODS` | `10000` | The `periods` of the Prophet forecast post-processing operation in chart data requests | The forecast step fails with an error; the database query has already run by then. Values that are not a positive integer fall back to `10000`. |
+
+```python
+# superset_config.py
+UPLOAD_MAX_FILE_SIZE_BYTES = 250 * 1024 * 1024  # allow uploads up to 250 MB
+SQLALCHEMY_DAO_MAX_PAGE_SIZE = 500
+```
+
+## Per-user upload schemas
+
+`ALLOWED_USER_CSV_SCHEMA_FUNC(database, user)` returns the schemas a user may upload files
+(CSV, Excel and columnar) to in a database. Its result is added to that database's
+**Schemas allowed for File upload** list (`schemas_allowed_for_file_upload` in the connection's
+Extra), and an upload to a schema outside the combined list is refused. When the combined list is
+empty, a user with access to the whole database can upload to any schema. The default function
+returns `UPLOADED_CSV_HIVE_NAMESPACE` when that is set, and nothing otherwise.
+
+Anyone with `schema access` on a schema can read every table in it, whoever owns the dataset. To
+keep each user's uploads private, give each user their own schema:
+
+```python
+# superset_config.py
+def allowed_schemas_for_csv_upload(database, user):
+    if database.database_name != "uploads":
+        return []
+    return [f"upload_{user.username}"]
+
+
+ALLOWED_USER_CSV_SCHEMA_FUNC = allowed_schemas_for_csv_upload
+```
+
+Then, for each user:
+
+- create their schema (here `upload_<username>`) in the database;
+- give them a role with `schema access` on only that schema, plus `can upload on Database`;
+- keep the per-user schemas out of the database's **Schemas allowed for File upload** list,
+  since every user may upload to the schemas in that list.
 
 ## Semantic layer setup documentation
 

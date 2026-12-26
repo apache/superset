@@ -33,6 +33,8 @@ export const SET_VERSION_PREVIEW = 'SET_VERSION_PREVIEW';
 export const CLEAR_VERSION_PREVIEW = 'CLEAR_VERSION_PREVIEW';
 export const VERSION_PREVIEW_APPLIED = 'VERSION_PREVIEW_APPLIED';
 export const VERSION_RESTORED = 'VERSION_RESTORED';
+export const VERSION_ETAG_LOADED = 'VERSION_ETAG_LOADED';
+export const VERSION_ACTIVITY_STALE = 'VERSION_ACTIVITY_STALE';
 export const APPEND_VERSION_SESSION_LOG = 'APPEND_VERSION_SESSION_LOG';
 export const CLEAR_VERSION_SESSION_LOG = 'CLEAR_VERSION_SESSION_LOG';
 export const HYDRATE_CHART_NORMALIZATION = 'HYDRATE_CHART_NORMALIZATION';
@@ -48,6 +50,7 @@ export const MAX_SESSION_LOG_ENTRIES = 50;
 interface OpenPanelAction {
   type: typeof OPEN_VERSION_HISTORY_PANEL;
   entityType: VersionedEntityType;
+  focusCloseOnOpen: boolean;
 }
 
 interface ClosePanelAction {
@@ -82,6 +85,18 @@ interface VersionRestoredAction {
    * clearing its filters and edits for a restore that happened elsewhere.
    * Consumers compare this against their own entity before reacting.
    */
+  entityUuid: string;
+}
+
+interface VersionEtagLoadedAction {
+  type: typeof VERSION_ETAG_LOADED;
+  entityUuid: string;
+  /** Undefined clears it: the history is reloading or had no validator. */
+  etag: string | undefined;
+}
+
+interface VersionActivityStaleAction {
+  type: typeof VERSION_ACTIVITY_STALE;
   entityUuid: string;
 }
 
@@ -127,6 +142,8 @@ export type VersionHistoryAction =
   | ClearPreviewAction
   | PreviewAppliedAction
   | VersionRestoredAction
+  | VersionEtagLoadedAction
+  | VersionActivityStaleAction
   | AppendSessionLogAction
   | ClearSessionLogAction
   | HydrateChartNormalizationAction
@@ -136,9 +153,11 @@ export type VersionHistoryAction =
 
 export const openVersionHistoryPanel = (
   entityType: VersionedEntityType,
+  { focusCloseOnOpen = false } = {},
 ): OpenPanelAction => ({
   type: OPEN_VERSION_HISTORY_PANEL,
   entityType,
+  focusCloseOnOpen,
 });
 
 export const closeVersionHistoryPanel = (): ClosePanelAction => ({
@@ -184,6 +203,32 @@ export const versionPreviewApplied = (): PreviewAppliedAction => ({
 
 export const versionRestored = (entityUuid: string): VersionRestoredAction => ({
   type: VERSION_RESTORED,
+  entityUuid,
+});
+
+/**
+ * Records the `ETag` the history panel's "Current version" was read against,
+ * so a restore from the panel or the preview banner can send it as
+ * `If-Match`.
+ */
+export const versionEtagLoaded = (
+  entityUuid: string,
+  etag: string | undefined,
+): VersionEtagLoadedAction => ({
+  type: VERSION_ETAG_LOADED,
+  entityUuid,
+  etag,
+});
+
+/**
+ * Signals that *entityUuid*'s loaded history is out of date (a restore came
+ * back 412), so its panel reloads. Unlike `versionRestored`, the page is not
+ * rehydrated: nothing was written.
+ */
+export const versionActivityStale = (
+  entityUuid: string,
+): VersionActivityStaleAction => ({
+  type: VERSION_ACTIVITY_STALE,
   entityUuid,
 });
 
@@ -245,6 +290,9 @@ const initialState: VersionHistoryState = {
   sessionLog: [],
   restoreCount: 0,
   lastRestoredEntityUuid: null,
+  currentEtag: null,
+  activityStaleCount: 0,
+  lastStaleEntityUuid: null,
   chartNormalization: null,
 };
 
@@ -254,12 +302,18 @@ export default function versionHistoryReducer(
 ): VersionHistoryState {
   switch (action.type) {
     case OPEN_VERSION_HISTORY_PANEL:
-      return { ...state, isPanelOpen: true, entityType: action.entityType };
+      return {
+        ...state,
+        isPanelOpen: true,
+        entityType: action.entityType,
+        focusCloseOnOpen: action.focusCloseOnOpen,
+      };
     case CLOSE_VERSION_HISTORY_PANEL:
       // Closing the panel also exits any active preview.
       return {
         ...state,
         isPanelOpen: false,
+        focusCloseOnOpen: false,
         preview: null,
         isPreviewApplying: false,
       };
@@ -294,6 +348,19 @@ export default function versionHistoryReducer(
         ...state,
         restoreCount: state.restoreCount + 1,
         lastRestoredEntityUuid: action.entityUuid,
+      };
+    case VERSION_ETAG_LOADED:
+      return {
+        ...state,
+        currentEtag: action.etag
+          ? { entityUuid: action.entityUuid, etag: action.etag }
+          : null,
+      };
+    case VERSION_ACTIVITY_STALE:
+      return {
+        ...state,
+        activityStaleCount: (state.activityStaleCount ?? 0) + 1,
+        lastStaleEntityUuid: action.entityUuid,
       };
     case APPEND_VERSION_SESSION_LOG: {
       const last = state.sessionLog[state.sessionLog.length - 1];
@@ -384,6 +451,10 @@ export const selectIsVersionHistoryPanelOpen = (
   state: VersionHistoryRootState,
 ) => selectVersionHistory(state).isPanelOpen;
 
+export const selectFocusVersionHistoryCloseOnOpen = (
+  state: VersionHistoryRootState,
+) => selectVersionHistory(state).focusCloseOnOpen ?? false;
+
 export const selectVersionHistoryInclude = (state: VersionHistoryRootState) =>
   selectVersionHistory(state).include;
 
@@ -417,6 +488,25 @@ export const selectVersionRestoreCount = (state: VersionHistoryRootState) =>
 
 export const selectVersionLastRestoredUuid = (state: VersionHistoryRootState) =>
   selectVersionHistory(state).lastRestoredEntityUuid;
+
+export const selectVersionActivityStaleCount = (
+  state: VersionHistoryRootState,
+) => selectVersionHistory(state).activityStaleCount ?? 0;
+
+export const selectVersionActivityStaleUuid = (
+  state: VersionHistoryRootState,
+) => selectVersionHistory(state).lastStaleEntityUuid ?? null;
+
+/** The stored `ETag`, only when it was read for *entityUuid*. */
+export const selectVersionEtag = (
+  state: VersionHistoryRootState,
+  entityUuid: string | undefined,
+): string | undefined => {
+  const { currentEtag } = selectVersionHistory(state);
+  return currentEtag && currentEtag.entityUuid === entityUuid
+    ? currentEtag.etag
+    : undefined;
+};
 
 export const selectVersionSessionLog = (state: VersionHistoryRootState) =>
   selectVersionHistory(state).sessionLog;

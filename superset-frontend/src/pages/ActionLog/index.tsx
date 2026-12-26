@@ -24,6 +24,7 @@ import { useListViewResource } from 'src/views/CRUD/hooks';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
 import {
   ListView,
+  type ListViewColumn,
   ListViewFilterOperator,
   type ListViewFilter,
 } from 'src/components/ListView';
@@ -58,7 +59,142 @@ const JsonCellTrigger = styled.div`
     cursor: pointer;
   }
 `;
+type ActionLogCellProps = {
+  row: {
+    original: ActionLogObject;
+  };
+};
+function ActionCell({
+  row: {
+    original: { action },
+  },
+}: ActionLogCellProps) {
+  return <span>{action}</span>;
+}
 
+function UserCell({
+  row: {
+    original: { user },
+  },
+}: ActionLogCellProps) {
+  const username = user?.username ?? '';
+  const fullName = [user?.first_name, user?.last_name]
+    .filter(Boolean)
+    .join(' ');
+
+  const displayName = fullName || username;
+
+  return (
+    <Typography.Text
+      ellipsis={fullName ? { tooltip: { title: username } } : true}
+    >
+      {displayName}
+    </Typography.Text>
+  );
+}
+
+function DurationCell({
+  row: {
+    original: { duration_ms },
+  },
+}: ActionLogCellProps) {
+  return <span>{duration_ms}</span>;
+}
+
+function DashboardIdCell({
+  row: {
+    original: { dashboard_id },
+  },
+}: ActionLogCellProps) {
+  return <span>{dashboard_id}</span>;
+}
+
+function SliceIdCell({
+  row: {
+    original: { slice_id },
+  },
+}: ActionLogCellProps) {
+  return <span>{slice_id}</span>;
+}
+
+function JsonCell({
+  row: {
+    original: { json },
+  },
+}: ActionLogCellProps) {
+  const jsonObject = safeJsonObjectParse(json);
+
+  if (jsonObject && json !== undefined) {
+    return (
+      <JsonCellTrigger>
+        <JsonModal
+          modalTitle={t('JSON')}
+          jsonObject={jsonObject}
+          jsonValue={json}
+          wrapContent={false}
+        />
+      </JsonCellTrigger>
+    );
+  }
+
+  return (
+    <Typography.Text
+      css={css`
+        .ant-typography-copy {
+          visibility: hidden;
+        }
+        &:hover .ant-typography-copy {
+          visibility: visible;
+        }
+      `}
+      copyable={!!json}
+      ellipsis={{
+        tooltip: {
+          styles: { root: { maxWidth: '900px' } },
+          title: json,
+        },
+      }}
+    >
+      {json}
+    </Typography.Text>
+  );
+}
+
+function ReferrerCell({
+  row: {
+    original: { referrer },
+  },
+}: ActionLogCellProps) {
+  return (
+    <Typography.Text
+      css={css`
+        .ant-typography-copy {
+          visibility: hidden;
+        }
+        &:hover .ant-typography-copy {
+          visibility: visible;
+        }
+      `}
+      copyable={!!referrer}
+      ellipsis={{
+        tooltip: {
+          styles: { root: { maxWidth: '580px' } },
+          title: referrer,
+        },
+      }}
+    >
+      {referrer}
+    </Typography.Text>
+  );
+}
+
+function DttmCell({
+  row: {
+    original: { dttm },
+  },
+}: ActionLogCellProps) {
+  return <span>{dttm}</span>;
+}
 function ActionLogList() {
   const { addDangerToast, addSuccessToast } = useToasts();
   const initialSort = [{ id: 'dttm', desc: true }];
@@ -76,6 +212,8 @@ function ActionLogList() {
     toggleBulkSelect,
   } = useListViewResource<ActionLogObject>(
     'log',
+    // i18n: the record of user actions listed in the Action Log view; not a
+    // logarithm and not a login
     t('Log'),
     addDangerToast,
     false,
@@ -99,28 +237,30 @@ function ActionLogList() {
         Header: t('Dashboard Id'),
         key: 'dashboard_id',
         id: 'dashboard_id',
-        input: 'search',
+        input: 'text',
         operator: ListViewFilterOperator.Equals,
+        numeric: true,
       },
       {
         Header: t('Slice Id'),
         key: 'slice_id',
         id: 'slice_id',
-        input: 'search',
+        input: 'text',
         operator: ListViewFilterOperator.Equals,
+        numeric: true,
       },
       {
         Header: t('Action'),
         key: 'action',
         id: 'action',
-        input: 'search',
+        input: 'text',
         operator: ListViewFilterOperator.Contains,
       },
       {
         Header: t('JSON'),
         key: 'json',
         id: 'json',
-        input: 'search',
+        input: 'text',
         operator: ListViewFilterOperator.Contains,
       },
       {
@@ -135,173 +275,75 @@ function ActionLogList() {
         Header: t('Referrer'),
         key: 'referrer',
         id: 'referrer',
-        input: 'search',
+        input: 'text',
         operator: ListViewFilterOperator.Equals,
       },
       {
         Header: t('Duration Ms'),
         key: 'duration_ms',
         id: 'duration_ms',
-        input: 'search',
+        input: 'text',
         operator: ListViewFilterOperator.Equals,
+        numeric: true,
       },
     ],
     [],
   );
 
-  const columns = useMemo(
+  const columns = useMemo<ListViewColumn<ActionLogObject>[]>(
     () => [
       {
         accessor: 'action',
         Header: t('Action'),
-        Cell: ({
-          row: {
-            original: { action },
-          },
-        }: any) => <span>{action}</span>,
+        layout: 'text',
+        Cell: ActionCell,
       },
       {
         accessor: 'user',
         Header: t('User'),
+        layout: 'text',
         // The log API only orders by scalar fields (e.g. `user.username`),
         // not the `user` relationship itself.
         disableSortBy: true,
-        Cell: ({
-          row: {
-            original: { user },
-          },
-        }: any) => {
-          const username = user?.username ?? '';
-          const fullName = [user?.first_name, user?.last_name]
-            .filter(Boolean)
-            .join(' ');
-
-          const displayName = fullName || username;
-
-          return (
-            <Typography.Text
-              ellipsis={fullName ? { tooltip: { title: username } } : true}
-            >
-              {displayName}
-            </Typography.Text>
-          );
-        },
+        Cell: UserCell,
       },
-
       {
         accessor: 'duration_ms',
         Header: t('Duration Ms'),
-
-        Cell: ({
-          row: {
-            original: { duration_ms },
-          },
-        }: any) => <span>{duration_ms}</span>,
+        layout: 'count',
+        Cell: DurationCell,
       },
       {
         accessor: 'dashboard_id',
         Header: t('Dashboard Id'),
+        layout: 'count',
         hidden: false,
-        Cell: ({
-          row: {
-            original: { dashboard_id },
-          },
-        }: any) => <span>{dashboard_id}</span>,
+        Cell: DashboardIdCell,
       },
       {
         accessor: 'slice_id',
         Header: t('Slice Id'),
+        layout: 'count',
         hidden: false,
-        Cell: ({
-          row: {
-            original: { slice_id },
-          },
-        }: any) => <span>{slice_id}</span>,
+        Cell: SliceIdCell,
       },
       {
         accessor: 'json',
         Header: t('JSON'),
-
-        Cell: ({
-          row: {
-            original: { json },
-          },
-        }: any) => {
-          const jsonObject = safeJsonObjectParse(json);
-          if (jsonObject) {
-            return (
-              <JsonCellTrigger>
-                <JsonModal
-                  modalTitle={t('JSON')}
-                  jsonObject={jsonObject}
-                  jsonValue={json}
-                  wrapContent={false}
-                />
-              </JsonCellTrigger>
-            );
-          }
-          return (
-            <Typography.Text
-              css={css`
-                .ant-typography-copy {
-                  visibility: hidden;
-                }
-                &:hover .ant-typography-copy {
-                  visibility: visible;
-                }
-              `}
-              copyable={!!json}
-              ellipsis={{
-                tooltip: {
-                  styles: { root: { maxWidth: '900px' } },
-                  title: json,
-                },
-              }}
-            >
-              {json}
-            </Typography.Text>
-          );
-        },
+        layout: 'longtext',
+        Cell: JsonCell,
       },
-
       {
         accessor: 'referrer',
         Header: t('Referrer'),
-
-        Cell: ({
-          row: {
-            original: { referrer },
-          },
-        }: any) => (
-          <Typography.Text
-            css={css`
-              .ant-typography-copy {
-                visibility: hidden;
-              }
-              &:hover .ant-typography-copy {
-                visibility: visible;
-              }
-            `}
-            copyable={!!referrer}
-            ellipsis={{
-              tooltip: {
-                styles: { root: { maxWidth: '580px' } },
-                title: referrer,
-              },
-            }}
-          >
-            {referrer}
-          </Typography.Text>
-        ),
+        layout: 'text',
+        Cell: ReferrerCell,
       },
       {
         accessor: 'dttm',
         Header: t('Dttm'),
-        Cell: ({
-          row: {
-            original: { dttm },
-          },
-        }: any) => <span>{dttm}</span>,
+        layout: 'timestamp',
+        Cell: DttmCell,
       },
     ],
     [],

@@ -30,14 +30,17 @@ import pyarrow as pa
 import pytest
 from pydantic import BaseModel
 from pytest_mock import MockerFixture
+from superset_core.semantic_layers.config import SemanticCredentialReadiness
 from superset_core.semantic_layers.context import (
     ExecutionOrigin,
     SemanticCredentials,
     SemanticExecutionContext,
 )
 from superset_core.semantic_layers.layer import SemanticLayer
+from superset_core.semantic_layers.transport import ProviderTransport
 from superset_core.semantic_layers.types import (
     Dimension,
+    DimensionSelection,
     Filter,
     Metric,
     SemanticQuery,
@@ -60,6 +63,7 @@ from superset.semantic_layers.models import (
     SemanticView as SemanticViewModel,
 )
 from superset.semantic_layers.registry import registry
+from superset.semantic_layers.transport import build_provider_transport
 
 
 @dataclass(frozen=True)
@@ -86,7 +90,7 @@ def build_semantic_query() -> SemanticQuery:
         name="Country",
         type=pa.string(),
     )
-    return SemanticQuery(metrics=[metric], dimensions=[dimension])
+    return SemanticQuery(metrics=[metric], dimensions=[DimensionSelection(dimension)])
 
 
 def build_semantic_result() -> SemanticResult:
@@ -128,7 +132,7 @@ class LegacyView(SemanticView):
         return {Metric("orders", "Orders", pa.int64(), "orders")}
 
     def get_values(
-        self, dimension: Dimension, filters: set[Filter] | None = None
+        self, dimension: DimensionSelection, filters: set[Filter] | None = None
     ) -> SemanticResult:
         return SemanticResult([], pa.table({"value": [17]}))
 
@@ -139,12 +143,16 @@ class LegacyView(SemanticView):
         return SemanticResult([], pa.table({"count": [1]}))
 
     def get_compatible_metrics(
-        self, selected_metrics: set[Metric], selected_dimensions: set[Dimension]
+        self,
+        selected_metrics: set[Metric],
+        selected_dimensions: set[DimensionSelection],
     ) -> set[Metric]:
         return self.get_metrics()
 
     def get_compatible_dimensions(
-        self, selected_metrics: set[Metric], selected_dimensions: set[Dimension]
+        self,
+        selected_metrics: set[Metric],
+        selected_dimensions: set[DimensionSelection],
     ) -> set[Dimension]:
         return self.get_dimensions()
 
@@ -166,6 +174,7 @@ class LegacyLayer(SemanticLayer[LegacyConfiguration, LegacyView]):
         *,
         cache_token: str,
         context: SemanticExecutionContext,
+        transport: ProviderTransport,
         credentials: SemanticCredentials | None = None,
     ) -> LegacyLayer:
         layer: LegacyLayer = cls()
@@ -176,13 +185,22 @@ class LegacyLayer(SemanticLayer[LegacyConfiguration, LegacyView]):
 
     @classmethod
     def get_configuration_schema(
-        cls, configuration: BaseModel | None = None
+        cls,
+        configuration: BaseModel | None = None,
+        *,
+        transport: ProviderTransport,
+        readiness: SemanticCredentialReadiness,
     ) -> dict[str, Any]:
         return {"type": "object"}
 
     @classmethod
     def get_runtime_schema(
-        cls, configuration: BaseModel, runtime_data: dict[str, Any] | None = None
+        cls,
+        configuration: BaseModel,
+        runtime_data: dict[str, Any] | None = None,
+        *,
+        transport: ProviderTransport,
+        readiness: SemanticCredentialReadiness,
     ) -> dict[str, Any]:
         return {"type": "object"}
 
@@ -243,6 +261,7 @@ def stub_view(
         {},
         cache_token="test",  # noqa: S106
         context=make_execution_context(),
+        transport=build_provider_transport(),
     ).get_semantic_view("orders", {})
     model: SemanticViewModel = SemanticViewModel(
         id=91,

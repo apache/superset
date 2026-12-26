@@ -16,13 +16,17 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ChartProps } from '@superset-ui/core';
+import { ChartProps, SqlaFormData } from '@superset-ui/core';
 import { supersetTheme } from '@apache-superset/core/theme';
+import { BarSeriesOption } from 'echarts/charts';
+import { OpacityEnum } from '../../src/constants';
+import { getWaterfallCrossFilterKey } from '../../src/Waterfall/crossFilter';
 import {
   EchartsWaterfallChartProps,
   WaterfallChartTransformedProps,
 } from '../../src/Waterfall/types';
 import transformProps from '../../src/Waterfall/transformProps';
+import { LEGEND } from '../../src/Waterfall/constants';
 
 const extractSeries = (props: WaterfallChartTransformedProps) => {
   const { echartOptions } = props;
@@ -102,6 +106,37 @@ test('should tranform chart props for viz when breakdown exist', () => {
     ['-', '-', '-', 10, '-', '-'],
     ['-', '-', 13, '-', '-', 8],
   ]);
+});
+
+test('resolves a hex increase/decrease/total color carried over from another chart type', () => {
+  // `normalizeRgbaColor` tolerates a hex string left over from switching
+  // viz types (e.g. Big Number with Time Period Comparison, which stores
+  // these controls as hex rather than {r,g,b,a}) -- this exercises that
+  // through the actual Waterfall transform, not `normalizeRgbaColor` alone.
+  const chartProps = new ChartProps({
+    formData: {
+      ...formData,
+      increaseColor: '#336699',
+      decreaseColor: '#996633',
+      totalColor: '#669933',
+    },
+    width: 800,
+    height: 600,
+    queriesData: [{ data }],
+    theme: supersetTheme,
+  });
+  const transformedProps = transformProps(
+    chartProps as unknown as EchartsWaterfallChartProps,
+  );
+  const { series } = transformedProps.echartOptions as unknown as {
+    series: { name: string; itemStyle?: { color: string } }[];
+  };
+  const colorByName = Object.fromEntries(
+    series.map(item => [item.name, item.itemStyle?.color]),
+  );
+  expect(colorByName[LEGEND.INCREASE]).toBe('#336699');
+  expect(colorByName[LEGEND.DECREASE]).toBe('#996633');
+  expect(colorByName[LEGEND.TOTAL]).toBe('#669933');
 });
 
 test('renaming series names, checking legend and X axis labels', () => {
@@ -218,4 +253,248 @@ test('reclaims the left grid margin when the Y axis is hidden', () => {
   const { grid: hidden } = buildAxes({ showYAxis: false });
   expect(hidden.left).toBeLessThan(shown.left);
   expect(hidden.bottom).toBe(shown.bottom);
+});
+
+test('renders an empty chart when the query result is missing', () => {
+  expect(() =>
+    transformProps(
+      new ChartProps({
+        formData: formData as unknown as SqlaFormData,
+        width: 800,
+        height: 600,
+        queriesData: [],
+        theme: supersetTheme,
+      }) as unknown as EchartsWaterfallChartProps,
+    ),
+  ).not.toThrow();
+});
+
+test('dims bars outside the selected period and uses a pointer cursor', () => {
+  const transformedProps = transformProps(
+    new ChartProps({
+      formData: formData as unknown as SqlaFormData,
+      width: 800,
+      height: 600,
+      queriesData: [{ data }],
+      filterState: { selectedValues: [JSON.stringify(['2019'])] },
+      emitCrossFilters: true,
+      theme: supersetTheme,
+    }) as unknown as EchartsWaterfallChartProps,
+  );
+  const series = transformedProps.echartOptions.series as BarSeriesOption[];
+  expect(series[0]?.cursor).toBe('default');
+  expect(series[1]?.cursor).toBe('pointer');
+  const increase = series[1]?.data as Array<{
+    value: number | string;
+    itemStyle?: { opacity?: number };
+  }>;
+  expect(transformedProps.categories[0]).toBeDefined();
+  expect(getWaterfallCrossFilterKey(transformedProps.categories[0]!)).toBe(
+    JSON.stringify(['2019']),
+  );
+  expect(increase[0]?.itemStyle?.opacity).toBeUndefined();
+  const decrease = series[2]?.data as Array<{
+    itemStyle?: { opacity?: number };
+  }>;
+  expect(decrease[1]?.itemStyle?.opacity).toBe(OpacityEnum.SemiTransparent);
+  const total = series[3]?.data as Array<{
+    itemStyle?: { opacity?: number };
+  }>;
+  expect(total[2]?.itemStyle?.opacity).toBe(OpacityEnum.SemiTransparent);
+});
+
+test('uses the default cursor when cross-filtering is off', () => {
+  const transformedProps = transformProps(
+    new ChartProps({
+      formData: formData as unknown as SqlaFormData,
+      width: 800,
+      height: 600,
+      queriesData: [{ data }],
+      emitCrossFilters: false,
+      theme: supersetTheme,
+    }) as unknown as EchartsWaterfallChartProps,
+  );
+  const series = transformedProps.echartOptions.series as BarSeriesOption[];
+  expect(series[0]?.cursor).toBe('default');
+});
+
+test('dims bars outside the selection when cross-filtering is off', () => {
+  const transformedProps = transformProps(
+    new ChartProps({
+      formData: formData as unknown as SqlaFormData,
+      width: 800,
+      height: 600,
+      queriesData: [{ data }],
+      filterState: { selectedValues: [JSON.stringify(['2019'])] },
+      emitCrossFilters: false,
+      theme: supersetTheme,
+    }) as unknown as EchartsWaterfallChartProps,
+  );
+  const series = transformedProps.echartOptions.series as BarSeriesOption[];
+  const increase = series[1]?.data as Array<{
+    itemStyle?: { opacity?: number };
+  }>;
+  const decrease = series[2]?.data as Array<{
+    itemStyle?: { opacity?: number };
+  }>;
+  expect(increase[0]?.itemStyle?.opacity).toBeUndefined();
+  expect(decrease[1]?.itemStyle?.opacity).toBe(OpacityEnum.SemiTransparent);
+});
+
+const transformWaterfall = (
+  rows: Record<string, string | number | boolean | null>[],
+  extraFormData: Record<string, unknown>,
+) =>
+  transformProps(
+    new ChartProps({
+      formData: { ...formData, ...extraFormData },
+      width: 800,
+      height: 600,
+      queriesData: [{ data: rows }],
+      theme: supersetTheme,
+    }) as unknown as EchartsWaterfallChartProps,
+  );
+
+const totalCategoryData = [
+  { category: 'Revenue', sum: 100 },
+  { category: 'Costs', sum: -30 },
+  { category: 'Total', sum: 10 },
+  { category: 'Tax', sum: -5 },
+];
+
+test('treats a data category named Total as a regular bar when totals are hidden', () => {
+  const transformedProps = transformWaterfall(totalCategoryData, {
+    x_axis: 'category',
+    showTotal: false,
+  });
+  expect(extractSeries(transformedProps)).toEqual([
+    [0, 70, 70, 75],
+    [100, '-', 10, '-'],
+    ['-', 30, '-', 5],
+    ['-', '-', '-', '-'],
+  ]);
+  expect((transformedProps.echartOptions.xAxis as any).data).toEqual([
+    'Revenue',
+    'Costs',
+    'Total',
+    'Tax',
+  ]);
+  expect(transformedProps.categories[2]?.isGrandTotal).toBe(false);
+  expect(transformedProps.categories[2]?.xValue).toBe('Total');
+  expect(getWaterfallCrossFilterKey(transformedProps.categories[2]!)).toBe(
+    JSON.stringify(['Total']),
+  );
+});
+
+test('keeps a data category named Total distinct from the synthetic grand total', () => {
+  const transformedProps = transformWaterfall(totalCategoryData, {
+    x_axis: 'category',
+    showTotal: true,
+  });
+  expect(extractSeries(transformedProps)).toEqual([
+    [0, 70, 70, 75, '-'],
+    [100, '-', 10, '-', '-'],
+    ['-', 30, '-', 5, '-'],
+    ['-', '-', '-', '-', 75],
+  ]);
+  expect(transformedProps.categories[2]?.isGrandTotal).toBe(false);
+  expect(transformedProps.categories[2]?.xValue).toBe('Total');
+  expect(transformedProps.categories[4]?.isGrandTotal).toBe(true);
+  expect(transformedProps.categories[4]?.xValue).toBeNull();
+
+  const { formatter } = transformedProps.echartOptions.tooltip as unknown as {
+    formatter: (params: unknown) => string;
+  };
+  const realTotalTooltip = formatter([
+    {
+      seriesName: LEGEND.INCREASE,
+      name: 'Total',
+      dataIndex: 2,
+      data: { value: 10, originalValue: 10, totalSum: 80 },
+    },
+  ]);
+  expect(realTotalTooltip).toContain(LEGEND.INCREASE);
+  const grandTotalTooltip = formatter([
+    {
+      seriesName: LEGEND.TOTAL,
+      name: 'Total',
+      dataIndex: 4,
+      data: { value: 75, originalValue: 75, totalSum: 75 },
+    },
+  ]);
+  expect(grandTotalTooltip).not.toContain(LEGEND.INCREASE);
+});
+
+test('treats a breakdown value named Total as a regular bar when totals are hidden', () => {
+  const transformedProps = transformWaterfall(
+    [
+      { year: '2024', name: 'Total', sum: 10 },
+      { year: '2024', name: 'Other', sum: 5 },
+      { year: '2025', name: 'Other', sum: 7 },
+    ],
+    { groupby: 'name', showTotal: false },
+  );
+  expect(extractSeries(transformedProps)).toEqual([
+    [0, 10, 15],
+    [10, 5, 7],
+    ['-', '-', '-'],
+    ['-', '-', '-'],
+  ]);
+  expect((transformedProps.echartOptions.xAxis as any).data).toEqual([
+    'Total',
+    'Other',
+    'Other',
+  ]);
+  expect(transformedProps.categories[0]?.isGrandTotal).toBe(false);
+  expect(transformedProps.categories[0]?.xValue).toBe('2024');
+  expect(transformedProps.categories[0]?.breakdownValue).toBe('Total');
+  expect(getWaterfallCrossFilterKey(transformedProps.categories[0]!)).toBe(
+    JSON.stringify(['2024', 'Total']),
+  );
+});
+
+test('keeps a breakdown value named Total distinct from synthetic period totals', () => {
+  const transformedProps = transformWaterfall(
+    [
+      { year: '2024', name: 'Total', sum: 10 },
+      { year: '2024', name: 'Other', sum: 5 },
+      { year: '2025', name: 'Other', sum: 7 },
+    ],
+    { groupby: 'name', showTotal: true },
+  );
+  expect(extractSeries(transformedProps)).toEqual([
+    [0, 10, '-', 15, '-'],
+    [10, 5, '-', 7, '-'],
+    ['-', '-', '-', '-', '-'],
+    ['-', '-', 15, '-', 22],
+  ]);
+  expect((transformedProps.echartOptions.xAxis as any).data).toEqual([
+    'Total',
+    'Other',
+    '2024',
+    'Other',
+    '2025',
+  ]);
+  expect(transformedProps.categories[0]?.breakdownValue).toBe('Total');
+  expect(transformedProps.categories[2]?.xOnly).toBe(true);
+  expect(transformedProps.categories[2]?.breakdownValue).toBeUndefined();
+});
+
+test('labels null, zero, false and empty string categories', () => {
+  const rows = [
+    { year: 2020, category: null, sum: 4 },
+    { year: 2020, category: 0, sum: 3 },
+    { year: 2020, category: false, sum: 2 },
+    { year: 2020, category: '', sum: 1 },
+  ];
+  const xAxisLabels = (extraFormData: Record<string, unknown>) =>
+    (transformWaterfall(rows, extraFormData).echartOptions.xAxis as any).data;
+
+  const expected = ['<NULL>', 0, 'false', '<empty string>'];
+  expect(xAxisLabels({ x_axis: 'category', showTotal: false })).toEqual(
+    expected,
+  );
+  expect(
+    xAxisLabels({ x_axis: 'year', groupby: 'category', showTotal: false }),
+  ).toEqual(expected);
 });
