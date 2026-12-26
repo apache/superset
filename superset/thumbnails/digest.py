@@ -18,16 +18,22 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from collections.abc import Iterable, Iterator
+from typing import Any, TYPE_CHECKING
 
 from flask import current_app as app, has_request_context, request
 
-from superset import security_manager
+from superset import is_feature_enabled, security_manager
 from superset.tasks.exceptions import ExecutorNotFoundError
 from superset.tasks.types import ExecutorType
 from superset.tasks.utils import get_current_user, get_executor
-from superset.utils.core import override_user
+from superset.utils import json
+from superset.utils.core import (
+    ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE,
+    override_user,
+)
 from superset.utils.hashing import hash_from_str
+from superset.utils.temporal_semantics import FEATURE_FLAG
 
 if TYPE_CHECKING:
     from flask_appbuilder.security.sqla.models import User
@@ -152,6 +158,51 @@ def _get_thumbnail_executor(
         return None
 
 
+def _annotation_datasources(charts: Iterable[Slice]) -> Iterator[Any]:
+    """The datasources of the charts that annotate ``charts``."""
+    # Imported lazily: query_context_processor pulls in the whole query stack.
+    from superset.common.query_context_processor import QueryContextProcessor
+
+    chart_ids = set()
+    for chart in charts:
+        try:
+            layers = json.loads(chart.params or "{}").get("annotation_layers") or []
+            chart_ids |= {
+                layer.get("value")
+                for layer in layers
+                if layer.get("sourceType")
+                in ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE
+            }
+        except (AttributeError, TypeError, ValueError):
+            logger.debug("Unreadable annotation layers in chart %s", chart.id)
+    for chart_id in chart_ids:
+        # Every user must get the same digest, whether or not they can access the
+        # annotating chart.
+        yield QueryContextProcessor._annotation_source_datasource(
+            chart_id, skip_base_filter=True
+        )
+
+
+def _temporal_suffix(datasources: Iterable[Any], charts: Iterable[Slice]) -> str:
+    """
+    Digest fragment for the time zones in effect, or an empty string.
+
+    The deployment default and the feature flag live in config, so changing them
+    does not otherwise change the digest of a cached screenshot.
+    """
+    if not is_feature_enabled(FEATURE_FLAG):
+        return ""
+    # Imported lazily: query_context_processor pulls in the whole query stack.
+    from superset.common.query_context_processor import temporal_cache_parts
+
+    found = {d for d in (*datasources, *_annotation_datasources(charts)) if d}
+    parts = []
+    for datasource in sorted(found, key=lambda d: str(getattr(d, "id", ""))):
+        if (zone_parts := temporal_cache_parts(datasource)) is not None:
+            parts.append(f"{getattr(datasource, 'id', None)}\t{zone_parts}")
+    return "\n".join(parts)
+
+
 def get_dashboard_digest(dashboard: Dashboard) -> str | None:
     if not (chosen := _get_thumbnail_executor(dashboard)):
         return None
@@ -169,6 +220,8 @@ def get_dashboard_digest(dashboard: Dashboard) -> str | None:
     unique_string = _adjust_string_with_rls(
         unique_string, dashboard.datasources, executor
     )
+    if temporal := _temporal_suffix(dashboard.datasources, dashboard.slices):
+        unique_string = f"{unique_string}\n{temporal}"
 
     return hash_from_str(unique_string)
 
@@ -184,5 +237,7 @@ def get_chart_digest(chart: Slice) -> str | None:
     unique_string = f"{chart.params or ''}.{executor}"
     unique_string = _adjust_string_for_executor(unique_string, executor_type, executor)
     unique_string = _adjust_string_with_rls(unique_string, [chart.table], executor)
+    if temporal := _temporal_suffix([chart.table], [chart]):
+        unique_string = f"{unique_string}\n{temporal}"
 
     return hash_from_str(unique_string)

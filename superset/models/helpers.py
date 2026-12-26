@@ -211,7 +211,6 @@ from superset.utils.date_parser import (
 )
 from superset.utils.dates import (
     datetime_to_epoch,
-    get_zone,
     is_date_only_format,
     is_iso_python_date_format,
     normalize_time_bound,
@@ -228,6 +227,13 @@ from superset.utils.rls import (
     reads_unqualified_table,
     RLSSchema,
     SearchPath,
+)
+from superset.utils.temporal_semantics import (
+    CONFIG_DEFAULT_KEY,
+    FEATURE_FLAG,
+    parse_zone,
+    resolve_temporal_semantics,
+    TemporalSemantics,
 )
 from superset.utils.timing_metrics import timed
 
@@ -2491,30 +2497,56 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
     def get_dataset_timezone(self) -> str | None:
         """
-        Get the timezone configured for this dataset from the extra JSON field.
+        The IANA zone configured on this dataset, or ``None``.
 
-        Returns an IANA timezone name (e.g., "Europe/Berlin", "America/New_York")
-        or None if not configured.
-
-        ``extra`` is arbitrary user-supplied JSON, so the ``timezone`` key could
-        hold a non-string value (a number, object, list, ...). Only a string is
-        ever a valid IANA name, so anything else is treated as "not configured"
-        rather than propagating a bad value on to ``ZoneInfo``.
-
-        ``extra_dict`` is provided by concrete datasources (e.g. ``SqlaTable``)
-        rather than this mixin, so read it defensively: subclasses without it
-        simply have no configured timezone.
+        ``extra`` is arbitrary user-supplied JSON, so anything but a string in
+        ``extra["timezone"]`` is ignored.
         """
-        extra = getattr(self, "extra_dict", None) or {}
-        dataset_timezone = extra.get("timezone")
-        return dataset_timezone if isinstance(dataset_timezone, str) else None
+        extra = getattr(self, "extra_dict", None)
+        if not isinstance(extra, dict):
+            return None
+        extra_value = extra.get("timezone")
+        return extra_value if isinstance(extra_value, str) else None
 
     def _has_valid_dataset_timezone(self) -> bool:
         """
         Whether the dataset timezone resolves. ``normalize_dttm_col`` applies the
         Hours offset instead when it does not, so filters must invert it too.
         """
-        return get_zone(self.get_dataset_timezone()) is not None
+        return parse_zone(self.get_dataset_timezone()) is not None
+
+    @property
+    def temporal_semantics(self) -> "TemporalSemantics":
+        """
+        The resolved answer to "how is this dataset bucketed?".
+
+        Every consumer must read this rather than the zone, the deployment default,
+        the feature flag or the Hours offset, so that surfaces cannot disagree. It
+        is resolved per call because the flag and the default live in config.
+
+        With the feature flag off it reports no zone, which does not mean that none
+        applies: ``get_dataset_timezone`` still converts labels and filter bounds in
+        pandas, and then replaces the Hours offset.
+        """
+        enabled = feature_flag_manager.is_feature_enabled(FEATURE_FLAG)
+        engine_supports = False
+        if enabled:
+            try:
+                engine_supports = bool(
+                    self.database.db_engine_spec.supports_timezone_bucketing
+                )
+            except (AttributeError, NotImplementedError, SupersetException):
+                # A datasource without a usable database must still render; it
+                # has no SQL-side bucketing.
+                logger.debug("No engine for %s time buckets", type(self).__name__)
+
+        return resolve_temporal_semantics(
+            dataset_zone_name=self.get_dataset_timezone() if enabled else None,
+            deployment_default=app.config.get(CONFIG_DEFAULT_KEY),
+            offset_hours=getattr(self, "offset", 0) or 0,
+            engine_supports_bucketing=engine_supports,
+            feature_enabled=enabled,
+        )
 
     def get_fetch_values_predicate(
         self,
@@ -7154,7 +7186,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         """
         tz = None
         if dataset_timezone := self.get_dataset_timezone():
-            if (tz := get_zone(dataset_timezone)) is None:
+            tz = parse_zone(dataset_timezone)
+            if tz is None:
                 logger.warning(
                     "Invalid timezone %r in dataset extra; falling back to Hour "
                     "Offset if configured",

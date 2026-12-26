@@ -1858,6 +1858,20 @@ precedence over Hours offset. Columns that Superset reads as a date type are
 treated the same even if the database stores a time of day in them, such as
 Oracle `DATE`. `DATETIME` and `TIMESTAMP` columns are not affected.
 
+### Dataset time zones in SQL (opt-in)
+
+This change applies with the `DATASET_TIMEZONE_SQL_BUCKETING` feature flag off too:
+
+- An unusable timezone name, such as `America`, no longer breaks the charts of a
+  dataset. It is ignored, like any other unknown name.
+- Timezone names must match the IANA name exactly. `europe/berlin` and names under
+  `posix/` or `right/`, which work on some systems, are ignored, and so are `Factory`
+  and `posixrules`.
+  The Hours offset of the dataset applies instead.
+- A date with no local time in the timezone of the dataset, such as `9999-12-31` used
+  for "no end", is shown as it is stored.
+- The `extra` field of a dataset is ignored when it is valid JSON but not an object.
+
 ### Table and AG Grid server pagination for semantic views
 
 Table and AG Grid Table charts backed by semantic views require the optional `ROW_OFFSET`

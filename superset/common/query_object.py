@@ -56,9 +56,9 @@ from superset.utils.core import (
     is_adhoc_metric,
     QueryObjectFilterClause,
 )
-from superset.utils.dates import get_zone
 from superset.utils.hashing import hash_from_dict
 from superset.utils.json import json_int_dttm_ser
+from superset.utils.temporal_semantics import parse_zone
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import BaseDatasource
@@ -1025,7 +1025,7 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             return bound.replace(tzinfo=None)
         get_timezone = getattr(self.datasource, "get_dataset_timezone", None)
         dataset_timezone = get_timezone() if callable(get_timezone) else None
-        if (zone := get_zone(dataset_timezone)) is not None:
+        if (zone := parse_zone(dataset_timezone)) is not None:
             return bound.astimezone(zone).replace(tzinfo=None)
         # normalize_dttm_col applies the legacy display offset after reading
         # UTC timestamps. Padding must use that same frame, exactly once.

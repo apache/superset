@@ -225,6 +225,11 @@ SUPERSET_CLIENT_RETRY_STATUS_CODES = [502, 503, 504]
 # values may be "Last day", "Last week", "<ISO date> : now", etc.
 DEFAULT_TIME_FILTER = utils.NO_TIME_RANGE
 
+# Default IANA time zone (for example "Europe/London") for datasets that do not
+# set their own. Used only with the DATASET_TIMEZONE_SQL_BUCKETING feature flag.
+# Superset refuses to start when the name is not valid.
+DATASET_TIMEZONE_DEFAULT: str | None = None
+
 # This is an important setting, and should be lower than your
 # [load balancer / proxy / envoy / kong / ...] timeout settings.
 # You should also make sure to configure your WSGI server
@@ -800,6 +805,12 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # Allow metrics and columns to be grouped into folders in the chart builder
     # @lifecycle: development
     "DATASET_FOLDERS": False,
+    # Build time buckets (for example "day") in the time zone of the dataset, or in
+    # DATASET_TIMEZONE_DEFAULT, instead of in UTC. On databases without support for
+    # it, charts with a time grain fail for a dataset that has its own time zone, and
+    # DATASET_TIMEZONE_DEFAULT has no effect.
+    # @lifecycle: development
+    "DATASET_TIMEZONE_SQL_BUCKETING": False,
     # Enable support for date range timeshifts (e.g., "2015-01-03 : 2015-01-04")
     # in addition to relative timeshifts (e.g., "1 day ago")
     # @lifecycle: development

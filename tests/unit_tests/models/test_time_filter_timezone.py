@@ -842,30 +842,18 @@ def test_is_date_only_column(column: object, expected: bool) -> None:
     assert ExploreMixin._is_date_only_column(datasource, "day") is expected
 
 
-def test_a_zone_directory_name_reads_as_no_zone() -> None:
-    """A tz database directory, such as ``"America"``, names no zone."""
-    from superset.utils.dates import get_zone
-
-    assert get_zone("America") is None
-
-
-def test_an_unreadable_zone_name_is_logged(
+def test_an_unreadable_zone_database_is_logged(
     mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """
-    A zone that cannot be read reads as no zone, with a warning to find it by.
+    """Every dataset silently going back to the server clock would be hard to find."""
+    from superset.utils import temporal_semantics
 
-    ``ZoneInfo`` is patched because the exception a directory name raises
-    depends on the Python version: ``IsADirectoryError`` from the ``tzdata``
-    package up to early 3.13 releases, ``ZoneInfoNotFoundError`` after that.
-    """
-    from superset.utils.dates import get_zone
+    mocker.patch.object(temporal_semantics, "available_timezones", return_value=set())
+    temporal_semantics._zone_names.cache_clear()
+    try:
+        with caplog.at_level(logging.WARNING, logger=temporal_semantics.__name__):
+            assert temporal_semantics.parse_zone("America/Chicago") is None
+    finally:
+        temporal_semantics._zone_names.cache_clear()
 
-    mocker.patch(
-        "superset.utils.dates.ZoneInfo",
-        side_effect=IsADirectoryError(21, "Is a directory"),
-    )
-    with caplog.at_level(logging.WARNING, logger="superset.utils.dates"):
-        assert get_zone("America") is None
-
-    assert "Time zone 'America' could not be read" in caplog.text
+    assert "The time zone database could not be read" in caplog.text

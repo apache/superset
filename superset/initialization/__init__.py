@@ -1325,6 +1325,26 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         )
         sys.exit(1)
 
+    def check_dataset_timezone_default(self) -> None:
+        """Refuse to start when ``DATASET_TIMEZONE_DEFAULT`` is not a usable zone.
+
+        Checked even while the feature flag is off, so that a typo does not wait
+        until the flag is enabled.
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset.utils.temporal_semantics import CONFIG_DEFAULT_KEY, parse_zone
+
+        value = self.config.get(CONFIG_DEFAULT_KEY)
+        if value in (None, "") or parse_zone(value) is not None:
+            return
+        message = (
+            f"{CONFIG_DEFAULT_KEY} is set to {value!r}, which is not a valid IANA "
+            "time zone name (for example 'Europe/Berlin' or 'America/New_York').\n"
+            "Fix it in superset_config.py, or set it to None for no default."
+        )
+        logger.error("Refusing to start: %s", message)
+        raise ValueError(message)
+
     def check_encryption_engine(self) -> None:
         """Warn when app-encrypted fields use the legacy AES-CBC engine.
 
@@ -1515,6 +1535,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         self.configure_feature_flags()
         self.check_guest_token_secret()
         self.check_websocket_secret()
+        self.check_dataset_timezone_default()
         self.check_encryption_engine()
         self.configure_db_encrypt()
         self.setup_db()
