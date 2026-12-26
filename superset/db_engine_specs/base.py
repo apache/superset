@@ -42,6 +42,7 @@ from urllib.parse import urlencode, urljoin, urlparse
 from uuid import UUID, uuid4
 
 import pandas as pd
+import sqlalchemy as sa
 from apispec import APISpec
 from apispec.ext.marshmallow import MarshmallowPlugin
 from celery.exceptions import SoftTimeLimitExceeded
@@ -57,14 +58,16 @@ from sqlalchemy.engine.interfaces import Compiled, Dialect
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.engine.url import URL
 from sqlalchemy.ext.compiler import compiles
-from sqlalchemy.sql import literal_column, quoted_name, text
+from sqlalchemy.sql import literal_column, operators, quoted_name, text
 from sqlalchemy.sql.expression import (
     BinaryExpression,
     ClauseElement,
     ColumnClause,
     ColumnElement,
+    Label,
     Select,
     TextClause,
+    UnaryExpression,
 )
 from sqlalchemy.types import TypeEngine
 
@@ -830,6 +833,63 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         this engine has no verified, correct expression for it.
         """
         return cls._extended_aggregations.get(aggregate)
+
+    # Cast applied inside AVG() for integer-family inputs on engines whose
+    # AVG() returns an integer for integer input (truncating the fraction).
+    # None (default): plain AVG, correct on engines returning a fractional
+    # mean. Engines with truncating AVG opt in with a decimal type wide
+    # enough to hold any bigint integer part plus fractional digits.
+    avg_integer_cast: types.Numeric | None = None
+
+    _AVG_INTEGER_NATIVE_TYPES = re.compile(
+        r"^(TINYINT|SMALLINT|MEDIUMINT|INT|INTEGER|BIGINT|INT2|INT4|INT8|"
+        r"SERIAL|BIGSERIAL|SMALLSERIAL|BIT|BOOLEAN|BOOL)\b",
+        re.IGNORECASE,
+    )
+
+    @classmethod
+    def get_avg_expression(
+        cls,
+        column_element: ColumnElement,
+        native_type: str | None,
+    ) -> ColumnElement:
+        """
+        AVG() expression for a simple metric column.
+
+        On engines that truncate AVG of integers, cast integer-family
+        inputs to decimal first so the mean keeps its fraction. Unknown
+        or non-integer types are left untouched: casting a wide decimal
+        could itself truncate, and an unknown type cannot be assumed
+        integer.
+        """
+        # A labelled column (calculated columns) must be unwrapped so the
+        # cast wraps the expression, not its alias. Only a Label is
+        # unwrapped: other wrappers (negation, DISTINCT) carry meaning
+        # that dropping would silently change the expression.
+        element = (
+            column_element.element
+            if isinstance(column_element, Label)
+            else column_element
+        )
+        if (
+            cls.avg_integer_cast is not None
+            and native_type
+            and cls._AVG_INTEGER_NATIVE_TYPES.match(native_type.strip())
+        ):
+            if (
+                isinstance(element, UnaryExpression)
+                and element.operator is operators.distinct_op
+            ):
+                # DISTINCT cannot sit inside CAST, so the cast goes
+                # inside it: AVG(DISTINCT CAST(x AS ...)).
+                inner = (
+                    element.element.element
+                    if isinstance(element.element, Label)
+                    else element.element
+                )
+                return sa.func.AVG(sa.distinct(sa.cast(inner, cls.avg_integer_cast)))
+            return sa.func.AVG(sa.cast(element, cls.avg_integer_cast))
+        return sa.func.AVG(element)
 
     # Is the DB engine spec able to change the default schema? This requires implementing  # noqa: E501
     # a custom `adjust_engine_params` method.

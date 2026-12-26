@@ -2676,7 +2676,14 @@ class SqlaTable(
                     )
                 )
 
-            if isinstance(aggregate, str) and aggregate in self.sqla_aggregations:
+            if aggregate == "AVG":
+                native_type = (
+                    table_column.type if table_column else metric_column.get("type")
+                )
+                sqla_metric = self.db_engine_spec.get_avg_expression(
+                    sqla_column, native_type
+                )
+            elif isinstance(aggregate, str) and aggregate in self.sqla_aggregations:
                 sqla_metric = self.sqla_aggregations[aggregate](sqla_column)
             elif isinstance(aggregate, str) and (
                 extended_func := self.db_engine_spec.get_extended_aggregation_func(

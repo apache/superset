@@ -5790,7 +5790,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 )
             )
 
-            if isinstance(aggregate, str) and aggregate in self.sqla_aggregations:
+            if aggregate == "AVG":
+                sqla_metric = self.db_engine_spec.get_avg_expression(
+                    sqla_column, metric_column.get("type")
+                )
+            elif isinstance(aggregate, str) and aggregate in self.sqla_aggregations:
                 sqla_metric = self.sqla_aggregations[aggregate](sqla_column)
             elif isinstance(aggregate, str) and (
                 extended_func := self.db_engine_spec.get_extended_aggregation_func(
