@@ -576,7 +576,8 @@ assists people when migrating to a new version.
   from `requirements/development.txt`.) Anything that calls `pip` directly against these images will fail
   with `pip: not found`, most likely custom Helm `bootstrapScript` overrides, `requirements-local.txt`
   setups with their own install step, and images built `FROM apache/superset` that run `pip install`.
-  Replace `pip install <package>` with `uv pip install <package>` (as in the
+  Replace `pip install <package>` with `uv pip install <package>`, run as `USER root` in derived
+  Dockerfiles (as in the
   [Docker builds docs](https://superset.apache.org/admin-docs/installation/docker-builds)).
 - The project replaces [`pre-commit`](https://pre-commit.com/) hooks with [`prek`](https://prek.j178.dev/) to run pre-commit checks
   during development. Please rerun `pip install -r requirements/development.txt && prek install` in your local Superset directory

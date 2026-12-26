@@ -673,15 +673,21 @@ supervisorctl status superset-mcp
 **Dockerfile**:
 
 ```dockerfile
-FROM apache/superset:latest
+# Replace this with the release tag you deploy.
+FROM apache/superset:7.0.0-lean
 
-# The default image includes the fastmcp extra from Superset 7.0.0. For an
-# image that lacks it (e.g. apache/superset:latest-lean), install the extra's
-# packages (fastmcp, authlib, httpx; see the fastmcp extra in pyproject.toml
-# for version bounds):
-# USER root
-# RUN uv pip install fastmcp authlib httpx
-# USER superset
+# The lean images don't include the fastmcp extra, and neither does any image
+# from a release before 7.0.0, so install it from the Superset source shipped in
+# /app. `-e` keeps the image's editable install. The dependencies (fastmcp, mcp,
+# authlib, httpx, ...) resolve to the newest versions the image's own Superset
+# allows at build time; pin them yourself if you need reproducible builds.
+# The lean images also have no metadata database driver; `postgres` adds the
+# psycopg2 driver for the postgresql:// URI in superset_config.py. The default
+# image (e.g. apache/superset:7.0.0) already has both extras and doesn't need
+# this step.
+USER root
+RUN uv pip install -e "/app[fastmcp,postgres]"
+USER superset
 
 # Copy production config
 COPY superset_config.py /app/pythonpath/

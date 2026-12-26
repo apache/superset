@@ -26,6 +26,8 @@
 ARG PY_VER=3.12-slim-trixie@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
 
 # uv release the Python stages install (from PyPI, refreshed by Renovate).
+# A PyPI version pin stands in for an image digest: PyPI files are immutable
+# and PyPI is already a build dependency.
 ARG UV_VERSION=0.14.0
 
 # If BUILDPLATFORM is null, set it to 'amd64' (or leave as is otherwise).
@@ -194,11 +196,13 @@ ENV UV_SYSTEM_CERTS=true
 # uv handles every Python install in the image. The pip that the python base
 # image bundles installs the pinned uv release, then is removed, so pip
 # doesn't ship in the image. Derived images install packages with
-# `uv pip install`.
+# `uv pip install`. The closing `! python -m pip --version` fails the build if
+# a base image change ever leaves pip behind.
 ARG UV_VERSION
 RUN PIP_CERT=/etc/ssl/certs/ca-certificates.crt \
     pip install --no-cache-dir "uv==${UV_VERSION}" \
-    && uv pip uninstall --system pip
+    && uv pip uninstall --system pip \
+    && ! python -m pip --version
 
 # Using uv as it's faster/simpler than pip
 RUN uv venv /app/.venv
