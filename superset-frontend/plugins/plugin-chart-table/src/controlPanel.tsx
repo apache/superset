@@ -676,6 +676,21 @@ const config: ControlPanelConfig = {
         ],
         [
           {
+            name: 'show_total_records',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Show total rows and columns'),
+              default: false,
+              description: t(
+                'Show the number of rows that match the current filters, and the number of columns, at the top right of the table',
+              ),
+              visibility: ({ controls }) =>
+                Boolean(controls?.server_pagination?.value),
+            },
+          },
+        ],
+        [
+          {
             name: 'allow_rearrange_columns',
             config: {
               type: 'CheckboxControl',

@@ -2293,6 +2293,11 @@
             "nullable": true,
             "type": "boolean"
           },
+          "is_total_rowcount": {
+            "description": "With `is_rowcount`, also return `total_rowcount`, the number of rows matching the query beyond its `row_limit`.",
+            "nullable": true,
+            "type": "boolean"
+          },
           "is_window_totals": {
             "description": "Return the sum of each metric over the first `row_limit` rows of the query. Used as the denominator of percentages over the row limit when the chart is paged; see the `window_row_limit` option of the `contribution` post-processing operation.",
             "nullable": true,

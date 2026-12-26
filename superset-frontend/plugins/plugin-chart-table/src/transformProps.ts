@@ -550,6 +550,7 @@ const transformProps = (
     color_pn: colorPositiveNegative = true,
     show_cell_bars: showCellBars = true,
     include_search: includeSearch = false,
+    show_total_records: showTotalRecords = false,
     page_length: pageLength,
     server_pagination: serverPagination = false,
     server_page_length: serverPageLength = 10,
@@ -738,9 +739,13 @@ const transformProps = (
   let countQuery;
   let totalQuery;
   let rowCount;
+  let totalRecords;
   if (serverPagination) {
     [baseQuery, countQuery] = queriesData;
     rowCount = (countQuery?.data?.[0]?.rowcount as number) ?? 0;
+    // Missing for sources that only return the limited count (semantic layers),
+    // which must not be shown as a total.
+    totalRecords = countQuery?.data?.[0]?.total_rowcount as number | undefined;
   } else {
     [baseQuery] = queriesData;
     rowCount = baseQuery?.rowcount ?? 0;
@@ -843,6 +848,9 @@ const transformProps = (
     sortDesc,
     includeSearch,
     rowCount,
+    totalRecords,
+    // Only the server pagination count query knows the total
+    showTotalRecords: serverPagination && showTotalRecords,
     pageSize: serverPagination
       ? serverPaginationData?.pageSize
         ? serverPaginationData?.pageSize

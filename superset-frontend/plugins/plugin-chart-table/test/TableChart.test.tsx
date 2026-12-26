@@ -429,6 +429,63 @@ test.each([DatasourceType.Table, DatasourceType.SemanticView])(
   },
 );
 
+test.each([
+  [
+    'the limited download when there are more records than the row limit',
+    { show_total_records: true },
+    { rowcount: 100000, total_rowcount: 312400 },
+    'Total rows: 312,400 · Columns: N (export limit: 100,000)',
+  ],
+  [
+    'only the total when every record fits the row limit',
+    { show_total_records: true },
+    { rowcount: 2591, total_rowcount: 2591 },
+    'Total rows: 2,591 · Columns: N',
+  ],
+  [
+    'nothing when the source returns no total',
+    { show_total_records: true },
+    { rowcount: 2591 },
+    null,
+  ],
+  [
+    'nothing without server pagination',
+    { show_total_records: true, server_pagination: false },
+    { rowcount: 2591, total_rowcount: 2591 },
+    null,
+  ],
+  [
+    'nothing when the setting is off',
+    {},
+    { rowcount: 2591, total_rowcount: 2591 },
+    null,
+  ],
+])('total rows and columns shows %s', (_, formData, count, expected) => {
+  const props = transformProps({
+    ...testData.basic,
+    rawFormData: {
+      ...testData.basic.rawFormData,
+      server_pagination: true,
+      server_page_length: 10,
+      ...formData,
+    },
+    queriesData: [
+      testData.basic.queriesData[0],
+      { ...testData.basic.queriesData[0], data: [count] },
+    ],
+  });
+  const { container } = render(
+    <ProviderWrapper>
+      <TableChart {...props} sticky={false} />
+    </ProviderWrapper>,
+  );
+  const columnCount = container.querySelectorAll('thead th').length;
+  expect(columnCount).toBeGreaterThan(1);
+  expect(
+    container.querySelector('.dt-total-records')?.textContent ?? null,
+  ).toBe(expected?.replace('N', String(columnCount)) ?? null);
+});
+
 test('sanitizeHeaderId should sanitize percent sign', () => {
   expect(sanitizeHeaderId('%pct_nice')).toBe('percentpct_nice');
 });

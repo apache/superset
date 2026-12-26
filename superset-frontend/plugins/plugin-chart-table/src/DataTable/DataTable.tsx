@@ -79,6 +79,8 @@ export interface DataTableProps<D extends object> extends TableOptions<D> {
   noResults?: string | ((filterString: string) => ReactNode);
   sticky?: boolean;
   rowCount: number;
+  /** Records matching the filters, before the row limit. Shown when set. */
+  totalRecords?: number;
   wrapperRef?: MutableRefObject<HTMLDivElement>;
   onColumnOrderChange?: () => void;
   resetColumnOrder?: boolean;
@@ -156,6 +158,7 @@ export default typedMemo(function DataTable<D extends object>({
   searchInput = true,
   onServerPaginationChange,
   rowCount,
+  totalRecords,
   selectPageSize,
   noResults: noResultsText = t('No data found'),
   hooks,
@@ -211,7 +214,10 @@ export default typedMemo(function DataTable<D extends object>({
   const pageSizeRef = useRef([initialPageSize, resultsSize]);
   const hasPagination = initialPageSize > 0 && resultsSize > 0; // pageSize == 0 means no pagination
   const hasGlobalControl =
-    hasPagination || !!searchInput || renderTimeComparisonDropdown;
+    hasPagination ||
+    !!searchInput ||
+    renderTimeComparisonDropdown ||
+    totalRecords !== undefined;
   const initialState = {
     ...initialState_,
     // zero length means all pages, the `usePagination` plugin does not
@@ -247,6 +253,7 @@ export default typedMemo(function DataTable<D extends object>({
     paginationRef,
     resultsSize,
     paginationData,
+    totalRecords,
   ]);
 
   const defaultGlobalFilter: FilterType<D> = useCallback(
@@ -668,6 +675,22 @@ export default typedMemo(function DataTable<D extends object>({
                 ? renderTimeComparisonDropdown()
                 : null}
             </Flex>
+            {totalRecords !== undefined && (
+              <span className="dt-total-records">
+                {totalRecords > rowCount
+                  ? t(
+                      'Total rows: %s · Columns: %s (export limit: %s)',
+                      totalRecords.toLocaleString(),
+                      columns.length,
+                      rowCount.toLocaleString(),
+                    )
+                  : t(
+                      'Total rows: %s · Columns: %s',
+                      totalRecords.toLocaleString(),
+                      columns.length,
+                    )}
+              </span>
+            )}
           </Flex>
         </div>
       ) : null}

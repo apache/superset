@@ -15413,6 +15413,9 @@ msgstr ""
 msgid "Show the main ticks on axes."
 msgstr ""
 
+msgid "Show the number of rows that match the current filters, and the number of columns, at the top right of the table"
+msgstr ""
+
 msgid "Show the numbers along the value axis."
 msgstr ""
 
@@ -15423,6 +15426,9 @@ msgid "Show total"
 msgstr ""
 
 msgid "Show total aggregations of selected metrics. Note that row limit does not apply to the result."
+msgstr ""
+
+msgid "Show total rows and columns"
 msgstr ""
 
 msgid "Show value"
@@ -18989,6 +18995,14 @@ msgid "Total cost"
 msgstr ""
 
 msgid "Total label"
+msgstr ""
+
+#, python-format
+msgid "Total rows: %s · Columns: %s"
+msgstr ""
+
+#, python-format
+msgid "Total rows: %s · Columns: %s (export limit: %s)"
 msgstr ""
 
 msgid "Total value"

@@ -1703,6 +1703,13 @@ class ChartDataQueryObjectSchema(Schema):
         metadata={"description": "Should the rowcount of the actual query be returned"},
         allow_none=True,
     )
+    is_total_rowcount = fields.Boolean(
+        metadata={
+            "description": "With `is_rowcount`, also return `total_rowcount`, the "
+            "number of rows matching the query beyond its `row_limit`."
+        },
+        allow_none=True,
+    )
     is_window_totals = fields.Boolean(
         metadata={
             "description": "Return the sum of each metric over the first "
