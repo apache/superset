@@ -233,7 +233,7 @@ fastmcp = [
     # - python-multipart (pulled in transitively via fastmcp-slim and mcp).
     "python-multipart>=0.0.33",
     # The PNG chart preview kills a timed-out capture's browser process tree.
-    "psutil>=5.9.0,<8.0",
+    "psutil>=7.2.2,<8.0",
 ]
 # sqlalchemy-firebird >=2.0.0 unconditionally requires SQLAlchemy 2.0 on
 # Python >=3.8 (which covers Superset's >=3.11 floor), with no dual-compat
