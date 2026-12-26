@@ -2827,6 +2827,16 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 and len(node.expressions) == 2
                 and not isinstance(node.parent, (exp.Dot, exp.Table))
             )
+        if (
+            self._dialect == Dialects.TSQL
+            and isinstance(node, exp.TableAlias)
+            and node.columns
+            and isinstance(node.parent, exp.Table)
+            and not isinstance(node.parent.this, exp.Func)
+        ):
+            # SQLGlot can parse possible table hints as column aliases.
+            # Fail closed on this ambiguity after a T-SQL base table alias.
+            return False
         return type(node) in self._READ_ONLY_NODES and self._is_read_only_operand(node)
 
     @staticmethod
