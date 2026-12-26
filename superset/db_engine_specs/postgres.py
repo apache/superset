@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Collection
+from contextlib import closing
 from datetime import datetime
 from re import Pattern
 from typing import Any, Callable, Optional, TYPE_CHECKING
@@ -46,6 +47,12 @@ from superset.db_engine_specs.base import (
     BasicParametersType,
     DatabaseCategory,
     TimestampExpression,
+)
+from superset.db_engine_specs.query_warning import (
+    is_read_only_warning_query,
+    QueryCostEstimate,
+    QueryCostThresholdCheck,
+    warning_query_error,
 )
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetException, SupersetSecurityException
@@ -1175,6 +1182,49 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
     @classmethod
     def get_allow_cost_estimate(cls, extra: dict[str, Any]) -> bool:
         return True
+
+    @classmethod
+    def get_query_warning_check(cls) -> QueryCostThresholdCheck | None:
+        """Opt only the verified PostgresEngineSpec into native cost warnings."""
+        return (
+            QueryCostThresholdCheck("total_cost") if cls is PostgresEngineSpec else None
+        )
+
+    @classmethod
+    def estimate_query_cost_for_warning(
+        cls,
+        database: Database,
+        catalog: str | None,
+        schema: str,
+        sql: str,
+    ) -> QueryCostEstimate:
+        """Read the root planner cost with EXPLAIN, without executing the SQL."""
+        if cls.get_query_warning_check() is None:
+            return QueryCostEstimate()
+        script = SQLScript(sql, engine=cls.engine)
+        if not is_read_only_warning_query(script):
+            return QueryCostEstimate()
+        with database.get_raw_connection(
+            catalog=catalog, schema=schema, source=QuerySource.SQL_LAB
+        ) as connection:
+            with closing(connection.cursor()) as cursor:
+                statement = cls.process_statement(script.statements[0], database)
+                dbapi = database.url_object.get_dialect().import_dbapi()
+                try:
+                    cursor.execute(f"EXPLAIN (FORMAT JSON) {statement}")
+                    row = cursor.fetchone()
+                except (dbapi.ProgrammingError, dbapi.DataError) as ex:
+                    raise warning_query_error(database, ex) from ex
+        if not isinstance(row, (list, tuple)) or len(row) != 1:
+            return QueryCostEstimate()
+        plans = row[0]
+        if not isinstance(plans, list) or len(plans) != 1:
+            return QueryCostEstimate()
+        root = plans[0]
+        plan = root.get("Plan") if isinstance(root, dict) else None
+        if not isinstance(plan, dict):
+            return QueryCostEstimate()
+        return QueryCostEstimate.from_value(plan.get("Total Cost"))
 
     @classmethod
     def estimate_statement_cost(

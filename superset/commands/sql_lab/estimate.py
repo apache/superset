@@ -18,15 +18,24 @@ from __future__ import annotations
 
 import logging
 from functools import cache, partial
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 from flask import current_app as app
 from flask_babel import gettext as __
 from jinja2.exceptions import TemplateError
+from marshmallow import ValidationError
 
-from superset import is_feature_enabled
+from superset import config, db, is_feature_enabled
 from superset.commands.base import BaseCommand
 from superset.daos.database import DatabaseDAO
+from superset.db_engine_specs.query_warning import (
+    is_read_only_warning_query,
+    query_warning_applies_to_user,
+    QueryWarningCheck,
+    QueryWarningResult,
+    QueryWarningRuleSchema,
+    validate_query_warning_rule,
+)
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     OAuth2RedirectError,
@@ -39,8 +48,10 @@ from superset.exceptions import (
     SupersetTimeoutException,
 )
 from superset.models.core import Database
+from superset.models.sql_lab import Query
 from superset.sql.parse import SQLScript
-from superset.sqllab.utils import render_and_authorize_sql
+from superset.sql_lab import prepare_sql_for_execution
+from superset.sqllab.utils import render_and_authorize_sql, set_query_limit
 from superset.utils import core as utils, json
 from superset.utils.rls import (
     apply_rls,
@@ -58,6 +69,8 @@ class EstimateQueryCostType(TypedDict):
     template_params: dict[str, Any]
     catalog: str | None
     schema: str | None
+    check_warning: NotRequired[bool]
+    query_limit: NotRequired[int | None]
 
 
 class QueryEstimationCommand(BaseCommand):
@@ -76,12 +89,14 @@ class QueryEstimationCommand(BaseCommand):
         self._template_params = params.get("template_params", {})
         self._schema = params.get("schema") or ""
         self._catalog = params.get("catalog")
+        self._check_warning = params.get("check_warning", False)
+        self._query_limit = params.get("query_limit")
 
     def validate(self) -> None:
         self._load_database_and_render()
 
-    def _load_database_and_render(self) -> tuple[Database, str]:
-        """Load the database and render and authorize the SQL to estimate."""
+    def load_database(self) -> Database:
+        """Resolve the scoped connection without rendering the SQL template."""
         # Load the database through the DAO so ``DatabaseFilter`` scopes
         # visibility the same way it does on the SQL Lab execution path.
         database = DatabaseDAO.find_by_id(self._database_id)
@@ -94,6 +109,11 @@ class QueryEstimationCommand(BaseCommand):
                 ),
                 status=404,
             )
+        return database
+
+    def _load_database_and_render(self) -> tuple[Database, str]:
+        """Load the database and render and authorize the SQL to estimate."""
+        database = self.load_database()
         # Pass the SQL so table-level authorization runs, mirroring the SQL
         # Lab execution path. The template is rendered once here; the
         # rendered text is what gets checked and, in ``run()``, estimated.
@@ -210,10 +230,134 @@ class QueryEstimationCommand(BaseCommand):
 
         return sql
 
+    @staticmethod
+    def _get_warning_rule(
+        database: Database, check: QueryWarningCheck | None
+    ) -> dict[str, Any]:
+        """Validate applicable settings without blocking users outside the audience."""
+        try:
+            rule = json.loads(database.extra or "{}").get(
+                "query_cost_warning", {"enabled": False}
+            )
+            rule = QueryWarningRuleSchema().load(rule)
+            if not query_warning_applies_to_user(rule):
+                return {"enabled": False}
+            rule = validate_query_warning_rule(rule, check)
+        except ValidationError as ex:
+            raise SupersetErrorException(
+                SupersetError(
+                    message=__("The saved query cost warning rule is invalid."),
+                    error_type=SupersetErrorType.GENERIC_COMMAND_ERROR,
+                    level=ErrorLevel.ERROR,
+                    extra={"messages": ex.messages},
+                ),
+                status=400,
+            ) from ex
+        return rule
+
+    def _create_warning_query(self, database: Database, rendered_sql: str) -> Query:
+        """Build an unsaved query for a check outside the execution workflow."""
+        from superset.sqllab.sqllab_execution_context import SqlJsonExecutionContext
+
+        context = SqlJsonExecutionContext(
+            {
+                "database_id": self._database_id,
+                "sql": self._sql,
+                "catalog": self._catalog,
+                "schema": self._schema,
+                "queryLimit": self._query_limit,
+                "templateParams": json.dumps(self._template_params),
+            }
+        )
+        context.set_database(database)
+        query = context.create_query()
+        query.database = database
+        if query in db.session:
+            db.session.expunge(query)
+        set_query_limit(query, rendered_sql, context.limit, database.db_engine_spec)
+        return query
+
+    @staticmethod
+    def prepare_warning_sql(
+        query: Query, rendered_sql: str
+    ) -> tuple[str | None, str | None]:
+        """Prepare the rendered SQL using the execution path."""
+        spec = query.database.db_engine_spec
+        script = prepare_sql_for_execution(query, rendered_sql)
+        mutator = app.config["SQL_QUERY_MUTATOR"]
+        if mutator and mutator is not config._default_sql_query_mutator:
+            return None, __(
+                "Warning checks are unavailable for custom SQL transformations."
+            )
+        if not is_read_only_warning_query(script):
+            return None, __("Warning checks require a single read-only SELECT.")
+        return script.format(comments=spec.allows_sql_comments), None
+
+    def get_enabled_check(
+        self, database: Database
+    ) -> tuple[QueryWarningCheck, dict[str, Any]] | None:
+        """Resolve eligibility without rendering a query or performing estimation."""
+        check = database.db_engine_spec.get_query_warning_check()
+        rule = self._get_warning_rule(database, check)
+        if (
+            check is None
+            or not rule["enabled"]
+            or not check.is_enabled(database)
+            or not query_warning_applies_to_user(rule)
+        ):
+            return None
+        return check, rule
+
+    def _run_warning_check(self, database: Database, sql: str) -> QueryWarningResult:
+        """Prepare the intended query and delegate assessment to its engine check."""
+        enabled = self.get_enabled_check(database)
+        if enabled is None:
+            return {"action": "proceed"}
+        query = self._create_warning_query(database, sql)
+        prepared_sql, reason = self.prepare_warning_sql(query, sql)
+        return self.assess_prepared_sql(query, prepared_sql, reason, enabled)
+
+    def assess_prepared_sql(
+        self,
+        query: Query,
+        prepared_sql: str | None,
+        unavailable_reason: str | None,
+        enabled: tuple[QueryWarningCheck, dict[str, Any]],
+    ) -> QueryWarningResult:
+        """Assess already prepared SQL without rendering or authorizing it again."""
+        check, rule = enabled
+        if prepared_sql is None:
+            return {
+                "action": "confirm",
+                "reason": "unavailable",
+                "message": unavailable_reason
+                or __(
+                    "The estimate is unavailable or cannot establish whether "
+                    "usage is within the warning threshold."
+                ),
+            }
+        timeout = app.config["SQLLAB_QUERY_COST_ESTIMATE_TIMEOUT"]
+        try:
+            with utils.timeout(
+                seconds=timeout,
+                error_message=f"The assessment exceeded the {timeout} seconds timeout.",
+            ):
+                return check.assess(
+                    query.database, query.catalog, self._schema, prepared_sql, rule
+                )
+        except SupersetTimeoutException:
+            return {
+                "action": "confirm",
+                "reason": "unavailable",
+                "message": __("The query cost estimate timed out."),
+            }
+
     def run(
         self,
-    ) -> list[dict[str, Any]]:
+    ) -> list[dict[str, Any]] | QueryWarningResult:
         database, sql = self._load_database_and_render()
+        if self._check_warning:
+            return self._run_warning_check(database, sql)
 
         # Apply the same SQL security controls used by the execution path
         # (sql_lab.execute_sql_statements) so cost estimation cannot be used to

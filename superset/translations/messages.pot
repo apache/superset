@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-25 05:39+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -121,30 +121,6 @@ msgid " to see details."
 msgstr ""
 
 msgid "!= (Is not equal)"
-msgstr ""
-
-msgid "A new canvas is created with the same charts, filters and layout. This dashboard is not changed."
-msgstr ""
-
-msgid "Canvas title"
-msgstr ""
-
-msgid "Create canvas"
-msgstr ""
-
-msgid "Create canvas from dashboard"
-msgstr ""
-
-msgid "Open canvas"
-msgstr ""
-
-msgid "The canvas could not be created."
-msgstr ""
-
-msgid "The canvas is ready. Everything on the dashboard was carried over."
-msgstr ""
-
-msgid "The canvas is ready. These parts of the dashboard have no canvas equivalent and were left out:"
 msgstr ""
 
 #, python-format
@@ -1370,6 +1346,9 @@ msgstr ""
 msgid "A multiplier applied to the point radius. Use this to uniformly scale all points."
 msgstr ""
 
+msgid "A new canvas is created with the same charts, filters and layout. This dashboard is not changed."
+msgstr ""
+
 msgid "A new chart and dashboard will be created."
 msgstr ""
 
@@ -2288,6 +2267,9 @@ msgstr ""
 msgid "An archived semantic view has the same name and definition. Restore it from Recently Archived, or delete it permanently."
 msgstr ""
 
+msgid "An enabled query cost warning requires this field."
+msgstr ""
+
 msgid "An enclosed time range (both start and end) must be specified when using a Time Comparison."
 msgstr ""
 
@@ -2807,6 +2789,9 @@ msgstr ""
 msgid "Apply the level 1 date range to this level's time column."
 msgstr ""
 
+msgid "Apply warnings to all SQL Lab users on this connection"
+msgstr ""
+
 msgid "April"
 msgstr ""
 
@@ -2982,6 +2967,10 @@ msgid "Associated alerts and reports"
 msgstr ""
 
 msgid "Asynchronous query execution"
+msgstr ""
+
+#, python-format
+msgid "At least %(value)s"
 msgstr ""
 
 msgid "At least one editor is required"
@@ -3232,6 +3221,12 @@ msgstr ""
 msgid "Big Number with Trendline"
 msgstr ""
 
+msgid "BigQuery cannot provide an estimate when row-level security hides usage."
+msgstr ""
+
+msgid "BigQuery is temporarily unable to provide a query cost estimate."
+msgstr ""
+
 msgid "BigQuery quota exceeded while listing projects. Please retry later or request a quota increase from Google Cloud."
 msgstr ""
 
@@ -3375,6 +3370,9 @@ msgid "By key: use row names as sorting key"
 msgstr ""
 
 msgid "By value: use metric values as sorting key"
+msgstr ""
+
+msgid "Bytes"
 msgstr ""
 
 msgid "CC recipients"
@@ -3644,6 +3642,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -5262,6 +5263,12 @@ msgstr ""
 msgid "Create and explore dataset"
 msgstr ""
 
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
+
 msgid "Create chart"
 msgstr ""
 
@@ -6614,6 +6621,9 @@ msgstr ""
 msgid "Disable embedding?"
 msgstr ""
 
+msgid "Disable saved rule"
+msgstr ""
+
 msgid "Disabled"
 msgstr ""
 
@@ -7312,7 +7322,13 @@ msgstr ""
 msgid "Enable node dragging"
 msgstr ""
 
+msgid "Enable pre-run warnings"
+msgstr ""
+
 msgid "Enable query cost estimation"
+msgstr ""
+
+msgid "Enable query cost estimation to activate pre-run warnings. Saved settings are retained."
 msgstr ""
 
 msgid "Enable row expansion in schemas"
@@ -7403,10 +7419,19 @@ msgstr ""
 msgid "Enter a part of the object name"
 msgstr ""
 
+msgid "Enter a positive, finite warning threshold."
+msgstr ""
+
 msgid "Enter a title template."
 msgstr ""
 
 msgid "Enter a value transform before validating against data."
+msgstr ""
+
+msgid "Enter a warning threshold no greater than 9,007,199,254,740,991."
+msgstr ""
+
+msgid "Enter a warning threshold."
 msgstr ""
 
 #, python-format
@@ -7414,6 +7439,9 @@ msgid "Enter a whole number from %(low)s to %(high)s."
 msgstr ""
 
 msgid "Enter alert name"
+msgstr ""
+
+msgid "Enter an amount that equals positive whole bytes, no greater than 9,007,199,254,740,991."
 msgstr ""
 
 msgid "Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 hours\"). The number can be up to 4 digits (1 to 9999), and the range cannot reach before year 1."
@@ -7490,6 +7518,9 @@ msgid "Enter theme name"
 msgstr ""
 
 msgid "Enter values"
+msgstr ""
+
+msgid "Enter whole bytes, no greater than 9,007,199,254,740,991."
 msgstr ""
 
 #, python-format
@@ -7668,7 +7699,19 @@ msgstr ""
 msgid "Estimate the cost before running a query"
 msgstr ""
 
+msgid "Estimated bytes processed"
+msgstr ""
+
 msgid "Estimated output rows"
+msgstr ""
+
+msgid "Estimated planner cost"
+msgstr ""
+
+msgid "Estimated usage, not a guaranteed bill."
+msgstr ""
+
+msgid "Estimated usage, not a guaranteed bill. 1 MB = 1,000,000 bytes; 1 GB = 1,000,000,000 bytes."
 msgstr ""
 
 msgid "Event"
@@ -8471,6 +8514,9 @@ msgid "Fix the Extra JSON to edit certification"
 msgstr ""
 
 msgid "Fix the JSON errors below to edit colors here; your changes sync automatically once the JSON is valid again."
+msgstr ""
+
+msgid "Fix the query cost warning settings in Advanced."
 msgstr ""
 
 msgid "Fix the trend line to the full time range specified in case filtered results do not include the start or end dates"
@@ -11971,6 +12017,9 @@ msgstr ""
 msgid "Open as new dashboard"
 msgstr ""
 
+msgid "Open canvas"
+msgstr ""
+
 msgid "Open chart in new tab"
 msgstr ""
 
@@ -12539,6 +12588,9 @@ msgstr ""
 msgid "Plain"
 msgstr ""
 
+msgid "Planner cost is relative, not dollars or memory."
+msgstr ""
+
 msgid "Please check your connection details and database settings, and ensure that your database is accepting connections, then try connecting again."
 msgstr ""
 
@@ -12931,6 +12983,12 @@ msgid "Query name"
 msgstr ""
 
 msgid "Query preview"
+msgstr ""
+
+msgid "Query warning"
+msgstr ""
+
+msgid "Query warning check failed."
 msgstr ""
 
 msgid "Query was stopped"
@@ -13943,6 +14001,9 @@ msgstr ""
 msgid "Run alert query as type"
 msgstr ""
 
+msgid "Run anyway"
+msgstr ""
+
 msgid "Run as"
 msgstr ""
 
@@ -14232,6 +14293,9 @@ msgid "Saved semantic selections use a different identity format. Reset the char
 msgstr ""
 
 msgid "Saved semantic selections use an older identity format. Reset and explicitly reselect the metrics and dimensions, then save the chart. Display titles cannot be recovered automatically. For API requests, select current member IDs and supply semantic_selection_version from datasource metadata or MCP list_metrics."
+msgstr ""
+
+msgid "Saved warning settings are invalid. Turn warnings off to clear invalid fields."
 msgstr ""
 
 msgid "Saved when you apply, separately from the dashboard."
@@ -16585,6 +16649,15 @@ msgstr ""
 msgid "The canvas changed too much since your revision; reload it."
 msgstr ""
 
+msgid "The canvas could not be created."
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid "The canvas is ready. These parts of the dashboard have no canvas equivalent and were left out:"
+msgstr ""
+
 msgid "The canvas was replaced since this draft started, so all your changes were reapplied to it without checking what they overwrite. Review them, then save."
 msgstr ""
 
@@ -16865,6 +16938,12 @@ msgid "The ending is hidden because the secret is too short."
 msgstr ""
 
 msgid "The engine_params object gets unpacked into the sqlalchemy.create_engine call."
+msgstr ""
+
+msgid "The estimate exceeds this connection's warning threshold."
+msgstr ""
+
+msgid "The estimate is unavailable or cannot establish whether usage is within the warning threshold."
 msgstr ""
 
 msgid "The exponent to compute all sizes from. \"EXP\" only"
@@ -17191,6 +17270,24 @@ msgstr ""
 msgid "The query context for chart ID %(chart_id)s (referenced by annotation layer '%(layer_name)s') was not found. Please ensure the chart is properly configured and has a valid query context."
 msgstr ""
 
+msgid "The query cost estimate timed out."
+msgstr ""
+
+msgid "The query cost warning enabled setting must be a boolean."
+msgstr ""
+
+msgid "The query cost warning metric is not supported by this engine."
+msgstr ""
+
+msgid "The query cost warning threshold must be a positive finite number."
+msgstr ""
+
+msgid "The query cost warning threshold must be no greater than 9007199254740991."
+msgstr ""
+
+msgid "The query cost warning threshold must be whole bytes no greater than 9007199254740991."
+msgstr ""
+
 msgid "The query couldn't be loaded"
 msgstr ""
 
@@ -17205,6 +17302,9 @@ msgid "The query returned no data"
 msgstr ""
 
 msgid "The query used a function (e.g. sequence()) that generated more entries than the engine allows. Reduce the range or step size."
+msgstr ""
+
+msgid "The query warning response was invalid."
 msgstr ""
 
 #, python-format
@@ -17269,6 +17369,12 @@ msgstr ""
 
 #, python-format
 msgid "The sample row limit was reached. This %s may contain more rows."
+msgstr ""
+
+msgid "The saved query cost warning rule is invalid."
+msgstr ""
+
+msgid "The saved warning metric is not supported by this engine. Turn warnings off or enter a new threshold."
 msgstr ""
 
 #, python-format
@@ -17571,6 +17677,9 @@ msgid "The virtual dataset query could not be safely parsed, so the tables it re
 msgstr ""
 
 msgid "The visible title of the layer"
+msgstr ""
+
+msgid "The warning audience setting must be a boolean."
 msgstr ""
 
 msgid "The way the ticks are laid out on the X-axis"
@@ -18238,6 +18347,9 @@ msgstr ""
 msgid "This engine compares less of a %(operator)s value on %(column)s than the filter carries, so there is no mirror a predicate on the partition column could stand in for. Map a column the engine compares in full to mirror this operator."
 msgstr ""
 
+msgid "This engine does not support pre-run warnings."
+msgstr ""
+
 #, python-format
 msgid "This export was requested on %(when)s UTC."
 msgstr ""
@@ -18356,6 +18468,9 @@ msgstr ""
 msgid "This link will take you to an external website. We cannot guarantee the safety of external destinations."
 msgstr ""
 
+msgid "This lower-bound estimate cannot establish whether usage is within the warning threshold."
+msgstr ""
+
 msgid "This markdown component has an error."
 msgstr ""
 
@@ -18412,6 +18527,9 @@ msgid "This placement has no data binding."
 msgstr ""
 
 msgid "This query asks for more rows than this semantic provider can return. Request fewer rows, add filters, or go back to an earlier page."
+msgstr ""
+
+msgid "This query preparation is no longer available or has changed. Run the query again."
 msgstr ""
 
 #, python-format
@@ -18586,6 +18704,9 @@ msgid "Threshold alpha level for determining significance"
 msgstr ""
 
 msgid "Threshold for Other"
+msgstr ""
+
+msgid "Threshold size unit"
 msgstr ""
 
 msgid "Threshold: "
@@ -19509,6 +19630,10 @@ msgid "Unverified"
 msgstr ""
 
 #, python-format
+msgid "Up to %(value)s"
+msgstr ""
+
+#, python-format
 msgid "Up to %s"
 msgstr ""
 
@@ -20078,6 +20203,21 @@ msgstr ""
 msgid "Warning"
 msgstr ""
 
+msgid "Warning checks are unavailable for custom SQL transformations."
+msgstr ""
+
+msgid "Warning checks require a single read-only SELECT."
+msgstr ""
+
+msgid "Warning threshold"
+msgstr ""
+
+msgid "Warning threshold (bytes processed)"
+msgstr ""
+
+msgid "Warning threshold (planner cost)"
+msgstr ""
+
 msgid "Warning!"
 msgstr ""
 
@@ -20085,6 +20225,9 @@ msgid "Warning! Changing the dataset may break the chart if the metadata does no
 msgstr ""
 
 msgid "Warning: ILIKE queries may be slow on large datasets as they cannot use indexes effectively."
+msgstr ""
+
+msgid "Warnings are inactive because ESTIMATE_QUERY_COST is off."
 msgstr ""
 
 msgid "Was unable to check your query"
@@ -20227,6 +20370,9 @@ msgid "When typing or pasting filter values, commas will separate values into mu
 msgstr ""
 
 msgid "When unchecked, colors from the selected color scheme will be used for time shifted series"
+msgstr ""
+
+msgid "When unchecked, only users with estimation permission receive warnings; other users run normally. This does not grant access to the manual estimator or to additional data."
 msgstr ""
 
 msgid "When unchecked, the \"Explore in Superset\" link is omitted from the delivered notifications."
@@ -21290,6 +21436,9 @@ msgstr ""
 msgid "by using"
 msgstr ""
 
+msgid "bytes"
+msgstr ""
+
 #, python-format
 msgid "cannot be deleted because %s dataset is still attached to it."
 msgid_plural "cannot be deleted because %s datasets are still attached to it."
@@ -21970,6 +22119,9 @@ msgid "pivoted_xlsx"
 msgstr ""
 
 msgid "pixels"
+msgstr ""
+
+msgid "planner cost units"
 msgstr ""
 
 msgid "previous calendar month"

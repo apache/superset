@@ -54,6 +54,7 @@ from superset_core.queries.models import (
 )
 
 from superset import security_manager
+from superset.common.db_query_status import HIDDEN_QUERY_STATUSES
 from superset.db_engine_specs.base import reuse_discovered_default_schema
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
@@ -261,7 +262,11 @@ class Query(
             "user": user_label(self.user),
             "resultsKey": self.results_key,
             "trackingUrl": self.tracking_url,
-            "extra": self.extra,
+            "extra": {
+                key: value
+                for key, value in self.extra.items()
+                if key != "_warning_preparation"
+            },
         }
 
     @property
@@ -892,7 +897,10 @@ class TabState(AuditMixinNullable, ExtraJSONMixin, Model):
     def to_dict(self) -> dict[str, Any]:
         latest_query = None
         try:
-            if self.latest_query:
+            if (
+                self.latest_query
+                and self.latest_query.status not in HIDDEN_QUERY_STATUSES
+            ):
                 latest_query = self.latest_query.to_dict()
         except Exception:
             query = self.__dict__.get("latest_query")

@@ -24,6 +24,7 @@ from flask_babel import gettext as __
 from sqlalchemy import and_, or_
 
 from superset import db
+from superset.common.db_query_status import HIDDEN_QUERY_STATUSES, QueryStatus
 from superset.models.sql_lab import Query, TableSchema, TabState
 from superset.superset_typing import FlaskResponse
 from superset.utils import json
@@ -194,19 +195,21 @@ class TabStateView(BaseSupersetView):
                 for k, v in request.form.to_dict().items()
                 if k in _TAB_STATE_PUT_FIELDS
             }
-            # Drop latest_query_id only when it points at a query owned by a
-            # different user; the caller's own and unowned queries are fine.
+            # Autosave can race execution of a prepared query. Only discarded
+            # attempts are known never to become an executed query.
             if (latest_query_id := fields.get("latest_query_id")) is not None:
-                owned_by_other = (
+                invalid_reference = (
                     db.session.query(Query.id)
                     .filter(
                         Query.client_id == latest_query_id,
-                        Query.user_id.isnot(None),
-                        Query.user_id != user_id,
+                        or_(
+                            Query.status == QueryStatus.DISCARDED,
+                            and_(Query.user_id.isnot(None), Query.user_id != user_id),
+                        ),
                     )
                     .first()
                 )
-                if owned_by_other:
+                if invalid_reference:
                     del fields["latest_query_id"]
             db.session.query(TabState).filter_by(id=tab_state_id).update(fields)
             db.session.commit()
@@ -260,7 +263,7 @@ class TabStateView(BaseSupersetView):
 
             # Before deleting the query, ensure it's not tied to any
             # active tab as the last query. If so, replace the query
-            # with the latest one created in that tab
+            # with the latest visible query created in that tab.
             tab_state_query = db.session.query(TabState).filter_by(
                 id=tab_state_id, latest_query_id=client_id
             )
@@ -272,6 +275,7 @@ class TabStateView(BaseSupersetView):
                             Query.client_id != client_id,
                             Query.user_id == get_user_id(),
                             Query.sql_editor_id == str(tab_state_id),
+                            ~Query.status.in_(HIDDEN_QUERY_STATUSES),
                         ),
                     )
                     .order_by(Query.id.desc())

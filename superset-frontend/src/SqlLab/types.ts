@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { QueryResponse } from '@superset-ui/core';
+import { QueryResponse, SupersetError } from '@superset-ui/core';
 import {
   CommonBootstrapData,
   UserWithPermissionsAndRoles,
@@ -28,6 +28,11 @@ import type {
 } from '@superset-ui/core/components';
 import type { TableMetaData } from 'src/hooks/apiResources';
 import type Subject from 'src/types/Subject';
+
+export type QueryErrorDetails = {
+  errors: SupersetError[];
+  link?: string;
+};
 
 export type QueryButtonProps = DropdownButtonProps | ButtonProps;
 
@@ -57,6 +62,8 @@ export interface QueryEditor {
   catalog?: string | null;
   schema?: string;
   autorun: boolean;
+  /** "Run query in a new tab" uses autorun, but must still receive the warning check. */
+  autorunSource?: 'history';
   sql: string;
   remoteId: number | null;
   hideLeftBar?: boolean;

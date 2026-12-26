@@ -188,7 +188,7 @@ def _post_execute_with_access_failure(
     from superset.sqllab.api import SqlLabRestApi
 
     mocker.patch("superset.commands.sql_lab.execute.db")
-    execution_context = MagicMock()
+    execution_context = MagicMock(prepared_query_id=None)
     execution_context.template_params = {}
     execution_context.database.db_engine_spec.engine = "sqlite"
     query_dao = MagicMock()
@@ -516,7 +516,7 @@ def _post_execute_with_template(
 
     mocker.patch("superset.commands.sql_lab.execute.db")
     database = Database(id=1, database_name="db", sqlalchemy_uri=sqlalchemy_uri)
-    execution_context = MagicMock()
+    execution_context = MagicMock(prepared_query_id=None)
     execution_context.template_params = {}
     execution_context.allowed_partition_tables = None
     query = execution_context.query

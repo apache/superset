@@ -50,6 +50,7 @@ import type {
   CursorPosition,
 } from 'src/SqlLab/types';
 import type { DatabaseObject } from 'src/features/databases/types';
+
 import { debounce, isEmpty } from 'lodash-es';
 import Mousetrap from 'mousetrap';
 import {
@@ -77,11 +78,9 @@ import {
   queryEditorSetCursorPosition,
   queryEditorSetAndSaveSql,
   queryEditorSetTemplateParams,
-  runQueryFromSqlEditor,
   saveQuery,
   addSavedQueryToTabState,
   scheduleQuery,
-  setActiveSouthPaneTab,
   updateSavedQuery,
   formatQuery,
   fetchQueryEditor,
@@ -130,6 +129,9 @@ import SqlEditorLeftBar from '../SqlEditorLeftBar';
 import { resolveView } from 'src/core/views';
 import { useExtensionsReady } from 'src/extensions/useExtensionsReady';
 import useNorthPaneView from './useNorthPaneView';
+import getCurrentStatement from './getCurrentStatement';
+import useQueryCostWarning from './useQueryCostWarning';
+import QueryCostWarningDialog from './QueryCostWarningDialog';
 
 const bootstrapData = getBootstrapData();
 const scheduledQueriesConf = bootstrapData?.common?.conf?.SCHEDULED_QUERIES;
@@ -327,32 +329,32 @@ const SqlEditor: FC<Props> = ({
 
   const SqlFormExtension = extensionsRegistry.get('sqleditor.extension.form');
 
-  const successful = latestQuery?.state === QueryState.Success;
-  const resultColumns = latestQuery?.results?.columns || [];
+  const queryRun = useQueryCostWarning(queryEditor, defaultQueryLimit);
+  const resultQuery = queryRun.warningError ? undefined : latestQuery;
+  const successful = resultQuery?.state === QueryState.Success;
+  const resultColumns = resultQuery?.results?.columns || [];
 
+  const isHistoryRerun = queryEditor.autorunSource === 'history';
   const startQuery = useCallback(
     (
       ctasArg = false,
       ctas_method: (typeof CtasEnum)[keyof typeof CtasEnum] = CtasEnum.Table,
+      isAutomaticRun = false,
+      sql?: string,
     ) => {
-      if (!database) {
-        return;
+      if (autorun && isHistoryRerun) {
+        setAutorun(false);
+        dispatch(queryEditorSetAutorun(queryEditor, false));
       }
-
-      dispatch(
-        runQueryFromSqlEditor(
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          database as any,
-          queryEditor,
-          defaultQueryLimit,
-          ctasArg ? ctas : '',
-          ctasArg,
-          ctas_method,
-        ),
+      return queryRun.start(
+        ctasArg ? ctas : '',
+        ctasArg,
+        ctas_method,
+        isAutomaticRun,
+        sql,
       );
-      dispatch(setActiveSouthPaneTab('Results'));
     },
-    [ctas, database, defaultQueryLimit, dispatch, queryEditor],
+    [autorun, queryRun.start, ctas, dispatch, isHistoryRerun, queryEditor],
   );
 
   const formatCurrentQuery = useCallback(
@@ -366,11 +368,12 @@ const SqlEditor: FC<Props> = ({
   );
 
   const stopQuery = useCallback(() => {
+    if (queryRun.cancel()) return false;
     if (latestQuery && ['running', 'pending'].indexOf(latestQuery.state) >= 0) {
       dispatch(postStopQuery(latestQuery));
     }
     return false;
-  }, [dispatch, latestQuery]);
+  }, [queryRun.cancel, dispatch, latestQuery]);
 
   const runQuery = () => {
     if (database) {
@@ -380,11 +383,21 @@ const SqlEditor: FC<Props> = ({
 
   useEffect(() => {
     if (autorun) {
+      if (isHistoryRerun && !isActive) return;
       setAutorun(false);
       dispatch(queryEditorSetAutorun(queryEditor, false));
-      if (!northPaneViewId) startQuery();
+      // History reruns start on tab open, but still require the user-run warning check.
+      if (!northPaneViewId) startQuery(false, CtasEnum.Table, !isHistoryRerun);
     }
-  }, [autorun, dispatch, northPaneViewId, queryEditor, startQuery]);
+  }, [
+    autorun,
+    dispatch,
+    isActive,
+    isHistoryRerun,
+    northPaneViewId,
+    queryEditor,
+    startQuery,
+  ]);
 
   const getHotkeyConfig = useCallback(() => {
     // Get the user's OS
@@ -478,43 +491,6 @@ const SqlEditor: FC<Props> = ({
 
     type EditorHandle = editors.EditorHandle;
 
-    /**
-     * Find the position of a semicolon in the given direction from a starting position.
-     * Returns the position after the semicolon (for backwards) or at the semicolon (for forwards).
-     */
-    const findSemicolon = (
-      lines: string[],
-      fromLine: number,
-      fromColumn: number,
-      backwards: boolean,
-    ): { line: number; column: number } | null => {
-      if (backwards) {
-        // Search backwards: start from current position going up
-        for (let line = fromLine; line >= 0; line -= 1) {
-          const lineText = lines[line];
-          const searchEnd = line === fromLine ? fromColumn : lineText.length;
-          // Search from right to left within the line
-          const idx = lineText.lastIndexOf(';', searchEnd - 1);
-          if (idx !== -1) {
-            // Return position after the semicolon
-            return { line, column: idx + 1 };
-          }
-        }
-      } else {
-        // Search forwards: start from current position going down
-        for (let line = fromLine; line < lines.length; line += 1) {
-          const lineText = lines[line];
-          const searchStart = line === fromLine ? fromColumn + 1 : 0;
-          const idx = lineText.indexOf(';', searchStart);
-          if (idx !== -1) {
-            // Return position at the semicolon (end of statement)
-            return { line, column: idx + 1 };
-          }
-        }
-      }
-      return null;
-    };
-
     const base = [
       ...getHotkeyConfig(),
       {
@@ -522,86 +498,14 @@ const SqlEditor: FC<Props> = ({
         key: KeyboardShortcut.CtrlShiftEnter,
         descr: KEY_MAP[KeyboardShortcut.CtrlShiftEnter],
         func: (editor: EditorHandle) => {
-          const value = editor.getValue();
-          if (!value.trim()) {
-            return;
-          }
-
-          const lines = value.split('\n');
-          const cursorPosition = editor.getCursorPosition();
-          const totalLines = lines.length;
-
-          // Find the end of the statement (next semicolon or end of file)
-          const semicolonEnd = findSemicolon(
-            lines,
-            cursorPosition.line,
-            cursorPosition.column,
-            false,
+          const statement = getCurrentStatement(
+            editor.getValue(),
+            editor.getCursorPosition(),
+            database?.backend,
           );
-          let end: { line: number; column: number };
-          if (semicolonEnd && semicolonEnd.line >= cursorPosition.line) {
-            end = semicolonEnd;
-          } else {
-            // No semicolon found forward, use end of file
-            const lastLineIndex = totalLines - 1;
-            end = {
-              line: lastLineIndex,
-              column: lines[lastLineIndex]?.length ?? 0,
-            };
-          }
-
-          // Find the start of the statement (previous semicolon or start of file)
-          const semicolonStart = findSemicolon(
-            lines,
-            cursorPosition.line,
-            cursorPosition.column,
-            true,
-          );
-          let start: { line: number; column: number } | undefined;
-          if (semicolonStart) {
-            start = semicolonStart;
-          }
-
-          // Determine the starting line
-          let currentLine = start?.line;
-          if (
-            currentLine === undefined ||
-            currentLine > cursorPosition.line ||
-            (currentLine === cursorPosition.line &&
-              (start?.column || 0) > cursorPosition.column)
-          ) {
-            currentLine = 0;
-          }
-
-          // Skip empty lines to find actual content
-          let content =
-            currentLine === start?.line && start
-              ? lines[currentLine].slice(start.column).trim()
-              : (lines[currentLine]?.trim() ?? '');
-          while (!content && currentLine < totalLines - 1) {
-            currentLine += 1;
-            content = lines[currentLine]?.trim() ?? '';
-          }
-
-          // Adjust start if we skipped lines
-          if (start === undefined || currentLine !== start.line) {
-            start = { line: currentLine, column: 0 };
-          }
-
-          // Set selection and run query
-          editor.setSelection({
-            start: start ?? { line: 0, column: 0 },
-            end,
-          });
-          startQuery();
-
-          // Clear selection and restore cursor position
-          editor.setSelection({
-            start: cursorPosition,
-            end: cursorPosition,
-          });
-          editor.moveCursorToPosition(cursorPosition);
-          editor.scrollToLine(cursorPosition.line);
+          // An empty selection would make Run fall back to the entire editor.
+          if (!statement) return;
+          startQuery(false, CtasEnum.Table, false, statement);
         },
       },
     ];
@@ -623,7 +527,7 @@ const SqlEditor: FC<Props> = ({
     }
 
     return base;
-  }, [getHotkeyConfig, startQuery]);
+  }, [database?.backend, getHotkeyConfig, startQuery]);
 
   const onBeforeUnload = useEffectEvent(event => {
     if (
@@ -631,7 +535,8 @@ const SqlEditor: FC<Props> = ({
       latestQuery?.state === 'running'
     ) {
       event.preventDefault();
-      stopQuery();
+      queryRun.cancel();
+      dispatch(postStopQuery(latestQuery));
     }
   });
 
@@ -872,10 +777,13 @@ const SqlEditor: FC<Props> = ({
       <>
         <RunQueryActionButton
           queryEditorId={queryEditor.id}
-          queryState={latestQuery?.state}
+          queryState={queryRun.checking ? 'pending' : latestQuery?.state}
+          awaitingConfirmation={!!queryRun.confirmation}
           runQuery={runQuery}
           stopQuery={stopQuery}
-          overlayCreateAsMenu={showMenu ? runMenuBtn : null}
+          overlayCreateAsMenu={
+            showMenu && !queryRun.checking ? runMenuBtn : null
+          }
         />
         <QueryLimitSelect
           queryEditorId={queryEditor.id}
@@ -1059,6 +967,7 @@ const SqlEditor: FC<Props> = ({
       </Splitter.Panel>
       <Splitter.Panel className="queryPane">
         <SouthPane
+          warningError={queryRun.warningError}
           queryEditorId={queryEditor.id}
           latestQueryId={latestQuery?.id}
           displayLimit={displayLimit}
@@ -1158,6 +1067,11 @@ const SqlEditor: FC<Props> = ({
         <span>{t('Name')}</span>
         <Input placeholder={createModalPlaceHolder} onChange={ctasChanged} />
       </Modal>
+      <QueryCostWarningDialog
+        confirmation={queryRun.confirmation}
+        onCancel={queryRun.cancel}
+        onContinue={queryRun.continueRun}
+      />
     </StyledSqlEditor>
   );
 };

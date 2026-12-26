@@ -23,6 +23,20 @@ const CACHE_TIMEOUT_KEYS = [
   'catalog_cache_timeout',
 ] as const;
 
+/** Return only JSON objects that can populate the connection form. */
+export function parseDatabaseExtra(
+  extra: string,
+): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(extra);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Converts numeric-string cache timeouts stored in `extra.metadata_cache_timeout`
  * (e.g. `"1800"`) to integers, since the API only accepts integers. Values that
@@ -34,16 +48,8 @@ export function normalizeMetadataCacheTimeouts<
   T extends string | null | undefined,
 >(extra: T): T {
   if (!extra) return extra;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(extra);
-  } catch {
-    return extra;
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return extra;
-  }
-  const extraJson = parsed as Record<string, unknown>;
+  const extraJson = parseDatabaseExtra(extra);
+  if (!extraJson) return extra;
   const timeouts = extraJson.metadata_cache_timeout;
   if (!timeouts || typeof timeouts !== 'object' || Array.isArray(timeouts)) {
     return extra;
