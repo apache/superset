@@ -59,7 +59,9 @@ export interface TableProps<RecordType> extends AntTableProps<RecordType> {
    */
   columns: ColumnsType<RecordType>;
   /**
-   * Array of row keys to represent list of selected rows.
+   * Keys of the rows selected when the table mounts. The table then tracks
+   * the selection itself and reports each change through
+   * `handleRowSelection`; a later change to this prop is not applied.
    */
   selectedRows?: Key[];
   /**
