@@ -316,6 +316,30 @@ def test_get_mcp_config_respects_app_config_override() -> None:
     assert config["MCP_DISABLED_TOOLS"] == custom
 
 
+def test_analytics_timeout_is_opt_in() -> None:
+    from superset.mcp_service.mcp_config import get_mcp_config
+
+    key = "MCP_ANALYTICS_TIMEOUT_SECONDS"
+    assert get_mcp_config()[key] is None
+    assert get_mcp_config({key: None})[key] is None
+    assert get_mcp_config({key: 90})[key] == 90
+
+
+@pytest.mark.parametrize(
+    "value",
+    [0, -1, True, False, 1.5, 30.0, "30", "", pytest.param(10**400, id="overflow")],
+)
+def test_reject_invalid_analytics_timeout(value: object) -> None:
+    from superset.mcp_service.mcp_config import (
+        get_mcp_config,
+        get_mcp_config_with_overrides,
+    )
+
+    for load in (get_mcp_config, get_mcp_config_with_overrides):
+        with pytest.raises(ValueError, match="MCP_ANALYTICS_TIMEOUT_SECONDS"):
+            load({"MCP_ANALYTICS_TIMEOUT_SECONDS": value})
+
+
 def test_get_mcp_config_structured_output_is_opt_in() -> None:
     """Text-only results remain the default for bridge compatibility."""
     from superset.mcp_service.mcp_config import get_mcp_config

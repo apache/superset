@@ -18,6 +18,7 @@
 
 import logging
 import secrets
+import sys
 from collections.abc import Callable
 from typing import Any, Dict, Optional, Sequence, TYPE_CHECKING
 
@@ -126,6 +127,10 @@ MCP_PNG_PREVIEW_MAX_CONCURRENT: int = 2
 # must be positive and finite. Malformed limits return ConfigurationError.
 MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER: int = 10
 MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS: float = 60
+
+# Server-side deadline for query_dataset and get_chart_data, in seconds.
+# None keeps the SQLLAB_TIMEOUT used by other tools without a request timeout.
+MCP_ANALYTICS_TIMEOUT_SECONDS: int | None = None
 
 # Maximum admitted warehouse-capable tool calls per application/process. There
 # is no waiting queue: a saturated pool returns a server-busy error. Timed-out
@@ -1047,6 +1052,24 @@ def generate_secret_key() -> str:
     return secrets.token_urlsafe(42)
 
 
+def get_mcp_analytics_timeout(config: dict[str, Any]) -> int | None:
+    """Validate the optional override for standalone and embedded MCP servers."""
+    value = config.get("MCP_ANALYTICS_TIMEOUT_SECONDS", MCP_ANALYTICS_TIMEOUT_SECONDS)
+    if value is None:
+        return None
+    # WorkerCall adds seconds to a floating-point monotonic clock.
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or not 0 < value <= sys.float_info.max
+    ):
+        raise ValueError(
+            "MCP_ANALYTICS_TIMEOUT_SECONDS must be None or a positive integer "
+            "in floating-point range"
+        )
+    return value
+
+
 def get_mcp_config(app_config: dict[str, Any] | None = None) -> dict[str, Any]:
     """
     Get complete MCP configuration dictionary.
@@ -1088,7 +1111,11 @@ def get_mcp_config(app_config: dict[str, Any] | None = None) -> dict[str, Any]:
     }
 
     # Merge app_config over defaults - app_config takes precedence
-    return {**defaults, **{k: v for k, v in app_config.items() if k in defaults}}
+    return {
+        **defaults,
+        **{k: v for k, v in app_config.items() if k in defaults},
+        "MCP_ANALYTICS_TIMEOUT_SECONDS": get_mcp_analytics_timeout(app_config),
+    }
 
 
 def get_mcp_config_with_overrides(
@@ -1101,7 +1128,7 @@ def get_mcp_config_with_overrides(
     that aren't predefined in the defaults.
     """
     app_config = app_config or {}
-    defaults = get_mcp_config()
+    defaults = get_mcp_config(app_config)
 
     # Start with defaults, then overlay any app_config values
     return {**defaults, **app_config}
