@@ -5341,7 +5341,7 @@ def _find_show_statement_tables(statement: exp.Show) -> set[Table]:
     return show_tables
 
 
-def _find_table_sources(
+def _find_table_sources(  # noqa: C901
     statement: exp.Expression,
     dialect: Dialects | None,
     cte_forward_references: bool = False,
@@ -5367,6 +5367,20 @@ def _find_table_sources(
         # target table but builds no SELECT scope for scope traversal to walk,
         # so the target table is read directly off the node.
         return list(statement.find_all(exp.Table))
+    if isinstance(statement, exp.Values):
+        try:
+            return [
+                source
+                for query in statement.find_all(exp.Query)
+                if query.find_ancestor(exp.Query) is None
+                for scope in traverse_scope(query)
+                for source in _find_scope_table_reads(
+                    scope, dialect, cte_forward_references
+                )
+            ]
+        except OptimizeError:
+            # Same flat-scan fallback as the general path below.
+            return list(statement.find_all(exp.Table))
     if isinstance(statement, exp.Export):
         # BigQuery `EXPORT DATA ... AS SELECT` wraps the query it reads in
         # the export node, and scope traversal builds no scope for the

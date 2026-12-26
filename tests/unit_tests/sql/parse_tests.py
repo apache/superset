@@ -592,6 +592,43 @@ def test_extract_tables_select_from_values() -> None:
     assert extract_tables_from_sql("SELECT * FROM VALUES (13, 42)") == set()
 
 
+def test_extract_tables_values_with_subquery() -> None:
+    """
+    Test that a top-level ``VALUES`` clause whose rows contain sub-queries has
+    those sub-queries' tables extracted.
+
+    A bare ``VALUES`` row expression is not a query sqlglot builds a scope for,
+    so scope traversal alone would miss any table a scalar sub-query inside the
+    row reads, even though the engine evaluates it.
+    """
+    assert extract_tables_from_sql(
+        "VALUES ((SELECT string_agg(name, ',') FROM t1))"
+    ) == {Table("t1")}
+
+    assert extract_tables_from_sql(
+        "VALUES ((SELECT max(id) FROM t1)), ((SELECT min(id) FROM t2))"
+    ) == {Table("t1"), Table("t2")}
+
+    # A CTE defined inside the sub-query resolves to its underlying table, not
+    # the CTE alias.
+    assert extract_tables_from_sql(
+        "VALUES ((WITH c AS (SELECT * FROM t1) SELECT count(*) FROM c))"
+    ) == {Table("t1")}
+    # ...including when the CTE is referenced from a deeper sub-query.
+    assert extract_tables_from_sql(
+        "VALUES ((WITH c AS (SELECT * FROM t1) SELECT (SELECT count(*) FROM c)))"
+    ) == {Table("t1")}
+
+    # Rows with no sub-query still read no tables.
+    assert extract_tables_from_sql("VALUES (1, 2), (3, 4)") == set()
+
+    # A set operation operand sqlglot can't build a scope for falls back to a
+    # flat scan, like the same fragment does outside ``VALUES``.
+    assert extract_tables_from_sql(
+        "VALUES ((SELECT 1 FROM t1 WHERE x IN (1 = 1 UNION ALL SELECT y FROM t2)))"
+    ) == {Table("t1"), Table("t2")}
+
+
 def test_extract_tables_select_array() -> None:
     """
     Test that queries selecting arrays work as expected.
