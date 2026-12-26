@@ -1367,6 +1367,34 @@ class QueryContextProcessor:
         )
         return bool(engine_spec and engine_spec.supports_grouping_sets)
 
+    def _limit_level_by_rows(self, sub_query: QueryObject) -> None:
+        """
+        Limit a rollup level to the chart's top ``row_limit`` leaf groups, as the
+        native GROUPING SETS query does, by expressing the row limit as a series
+        limit over every dimension. An explicit series limit takes precedence, and
+        semantic views (no engine spec) bound their levels separately.
+        """
+        engine_spec: type[BaseEngineSpec] | None = getattr(
+            self._qc_datasource, "db_engine_spec", None
+        )
+        if (
+            sub_query.row_limit
+            and not sub_query.series_limit
+            and sub_query.columns
+            # The time pseudo-column is not a real column the join can rank by.
+            and DTTM_ALIAS not in sub_query.columns
+            and engine_spec
+            and engine_spec.allows_joins
+            and engine_spec.allows_subqueries
+            # A plain-equality join would drop groups with a NULL dimension.
+            and engine_spec.supports_series_limit_null_join
+        ):
+            sub_query.series_columns = sub_query.columns
+            sub_query.series_limit = sub_query.row_limit
+            # The native path ranks by the main metric and has no "Others" group.
+            sub_query.series_limit_metric = None
+            sub_query.group_others_when_limit_reached = False
+
     @staticmethod
     def _limit_level_by_series(sub_query: QueryObject) -> None:
         """
@@ -1431,14 +1459,15 @@ class QueryContextProcessor:
             level_labels: set[str] = set(level)
             sub_query = copy.copy(query_object)
             sub_query.grouping_sets = []
+            self._limit_level_by_rows(sub_query)
             self._limit_level_by_series(sub_query)
             sub_query.columns = [
                 label_to_column[label] for label in all_labels if label in level_labels
             ]
-            # The SQL native path does not apply row_limit to GROUPING SETS
-            # (see `use_grouping_sets` in models/helpers.py). Semantic pivots
-            # bound every level and refuse a result that reaches the limit;
-            # other datasources retain the unbounded fallback. The native path
+            # Semantic pivots bound every level and refuse a result that reaches
+            # the limit. Other datasources limit the leaf groups instead (see
+            # `_limit_level_by_rows`): a plain LIMIT per level would keep
+            # different groups at each one. The native path
             # applies `row_offset` exactly once,
             # to the combined multi-level result (see the unconditional
             # `qry.offset()` call in models/helpers.py). Applying the same
