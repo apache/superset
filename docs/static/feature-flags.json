@@ -467,6 +467,14 @@
         "description": "Exposes API endpoint to compute thumbnails",
         "docs": "https://superset.apache.org/docs/configuration/cache",
         "category": "runtime_config"
+      },
+      {
+        "name": "THUMBNAILS_SQLA_LISTENERS",
+        "default": false,
+        "lifecycle": "stable",
+        "description": "Recompute chart and dashboard thumbnails when they are saved (requires THUMBNAILS)",
+        "docs": "https://superset.apache.org/docs/configuration/cache",
+        "category": "runtime_config"
       }
     ],
     "deprecated": [
