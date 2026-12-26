@@ -816,6 +816,51 @@ def test_get_sqla_engine_doris_enforces_local_infile(
     assert kwargs["connect_args"].get("local_infile") == 0
 
 
+@pytest.mark.parametrize(
+    "extra,encrypted_extra",
+    [
+        ("{}", None),
+        (json.dumps({"engine_params": {"connect_args": {"local_infile": 1}}}), None),
+        ("{}", json.dumps({"connect_args": {"local_infile": 1}})),
+    ],
+)
+def test_get_sqla_engine_starrocks_enforces_local_infile(
+    mocker: MockerFixture,
+    extra: str,
+    encrypted_extra: str | None,
+) -> None:
+    """
+    ``StarRocksEngineSpec.adjust_engine_params`` does not call ``super()``, so
+    the enforced ``connect_args`` it inherits from ``MySQLEngineSpec`` are
+    applied only by ``_get_sqla_engine``. The StarRocks dialect subclasses
+    ``MySQLDialect_pymysql`` (driver ``pymysql``).
+    """
+    from sqlalchemy.dialects import registry
+    from sqlalchemy.dialects.mysql.pymysql import MySQLDialect_pymysql
+
+    from superset.models.core import Database
+
+    class StarRocksDialect(MySQLDialect_pymysql):
+        name = "starrocks"
+
+    mocker.patch.dict(registry.impls, {"starrocks": lambda: StarRocksDialect})
+    create_engine_mock = mocker.patch(
+        "superset.models.core.create_engine",
+        return_value=create_engine("sqlite://"),
+    )
+
+    database = Database(
+        database_name="my_db",
+        sqlalchemy_uri="starrocks://u:p@h/catalog.db",
+        extra=extra,
+        encrypted_extra=encrypted_extra,
+    )
+    database._get_sqla_engine(nullpool=False)
+
+    _, kwargs = create_engine_mock.call_args
+    assert kwargs["connect_args"].get("local_infile") == 0
+
+
 def test_get_sqla_engine_caches_engine_per_url(mocker: MockerFixture) -> None:
     """
     Regression for #27897: a single SQLAlchemy ``Engine`` should be created per
