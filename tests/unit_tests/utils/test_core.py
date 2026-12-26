@@ -1510,11 +1510,50 @@ def test_merge_extra_filters_ignores_empty_filters():
         "extra_filters": [
             {"col": "a", "op": "in", "val": ""},
             {"col": "B", "op": "==", "val": []},
+            {"col": "c", "op": "==", "val": None},
         ]
     }
     expected = {"adhoc_filters": [], "applied_time_extras": {}}
     merge_extra_filters(form_data)
     assert form_data == expected
+
+
+@pytest.mark.parametrize("val", [0, False, 0.0])
+def test_merge_extra_filters_keeps_falsy_values(val: Any) -> None:
+    # 0/False are real filter values (e.g. a cross-filter on a zero or
+    # boolean column), not empty selections, so they must reach the query.
+    form_data = {"extra_filters": [{"col": "amount", "op": "==", "val": val}]}
+    merge_extra_filters(form_data)
+    assert len(form_data["adhoc_filters"]) == 1
+    adhoc_filter = form_data["adhoc_filters"][0]
+    assert adhoc_filter["subject"] == "amount"
+    assert adhoc_filter["operator"] == "=="
+    assert adhoc_filter["comparator"] == val
+    assert type(adhoc_filter["comparator"]) is type(val)
+    assert adhoc_filter["isExtra"] is True
+
+
+@pytest.mark.parametrize(
+    "existing,extra,expected_count",
+    [(0, 0, 1), (False, False, 1), (1, 0, 2), (True, False, 2)],
+)
+def test_merge_extra_filters_dedupes_falsy_values(
+    existing: Any, extra: Any, expected_count: int
+) -> None:
+    form_data = {
+        "adhoc_filters": [
+            {
+                "clause": "WHERE",
+                "comparator": existing,
+                "expressionType": "SIMPLE",
+                "operator": "==",
+                "subject": "amount",
+            }
+        ],
+        "extra_filters": [{"col": "amount", "op": "==", "val": extra}],
+    }
+    merge_extra_filters(form_data)
+    assert len(form_data["adhoc_filters"]) == expected_count
 
 
 def test_merge_extra_filters_ignores_nones():
