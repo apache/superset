@@ -21,7 +21,7 @@ Consolidates pre-validation, schema validation, and error enhancement.
 """
 
 import logging
-from typing import Any, Dict, Tuple
+from typing import Any
 
 from pydantic import ValidationError as PydanticValidationError
 
@@ -39,8 +39,8 @@ class SchemaValidator:
 
     @staticmethod
     def validate_request(
-        request_data: Dict[str, Any],
-    ) -> Tuple[bool, GenerateChartRequest | None, ChartGenerationError | None]:
+        request_data: dict[str, Any],
+    ) -> tuple[bool, GenerateChartRequest | None, ChartGenerationError | None]:
         """
         Validate request data with pre-validation and enhanced error handling.
 
@@ -63,8 +63,8 @@ class SchemaValidator:
 
     @staticmethod
     def _pre_validate(
-        data: Dict[str, Any],
-    ) -> Tuple[bool, ChartGenerationError | None]:
+        data: dict[str, Any],
+    ) -> tuple[bool, ChartGenerationError | None]:
         """Pre-validate request data before Pydantic processing."""
         if not isinstance(data, dict):
             return False, ChartGenerationError(
@@ -156,8 +156,8 @@ class SchemaValidator:
     @staticmethod
     def _pre_validate_chart_type(
         chart_type: str,
-        config: Dict[str, Any],
-    ) -> Tuple[bool, ChartGenerationError | None]:
+        config: dict[str, Any],
+    ) -> tuple[bool, ChartGenerationError | None]:
         """Validate chart type and dispatch to plugin pre-validation."""
         # avoid circular import — a top-level import of registry here would pull in
         # the plugins package before it finishes registering, creating an import cycle.
@@ -211,7 +211,7 @@ class SchemaValidator:
 
     @staticmethod
     def _enhance_validation_error(
-        error: PydanticValidationError, request_data: Dict[str, Any]
+        error: PydanticValidationError, request_data: dict[str, Any]
     ) -> ChartGenerationError:
         """Convert Pydantic validation errors to user-friendly messages."""
         errors = error.errors()

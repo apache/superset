@@ -35,6 +35,7 @@ interface CommonFiltersBarProps {
   filterValues: (Filter | Divider)[];
   chartCustomizationValues: (ChartCustomization | ChartCustomizationDivider)[];
   isInitialized: boolean;
+  onRestoreDefaults?: () => void;
   onSelectionChange: (
     filter: Pick<Filter, 'id'> & Partial<Filter>,
     dataMask: Partial<DataMask>,
@@ -43,7 +44,7 @@ interface CommonFiltersBarProps {
     customizationId: string,
     dataMask: DataMask,
   ) => void;
-  clearAllTriggers?: Record<string, boolean>;
+  clearAllTriggers?: Record<string, boolean | DataMask>;
   onClearAllComplete?: (filterId: string) => void;
   cascadeReinitTriggers?: Record<string, number>;
   onCascadeReinitComplete?: (filterId: string) => void;

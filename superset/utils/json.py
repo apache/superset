@@ -20,8 +20,10 @@ import logging
 import math
 import re
 import uuid
+from collections.abc import Callable
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Any, Callable, Dict, Optional, Union
+from functools import lru_cache
+from typing import Any, Optional, Union
 
 import jwt
 import numpy as np
@@ -29,7 +31,14 @@ import pandas as pd
 import simplejson
 from flask_babel.speaklater import LazyString
 from jsonpath_ng import parse
-from jsonpath_ng.jsonpath import Child, Fields, Root
+from jsonpath_ng.exceptions import JSONPathError
+from jsonpath_ng.jsonpath import (
+    Child,
+    Fields,
+    Index,
+    JSONPath,
+    Root,
+)
 from simplejson import JSONDecodeError
 
 from superset.constants import PASSWORD_MASK
@@ -218,7 +227,7 @@ def dumps(  # pylint: disable=too-many-arguments
     """
 
     results_string = ""
-    dumps_kwargs: Dict[str, Any] = {
+    dumps_kwargs: dict[str, Any] = {
         "default": default,
         "allow_nan": allow_nan,
         "ignore_nan": ignore_nan,
@@ -260,6 +269,18 @@ def loads(
     )
 
 
+@lru_cache(maxsize=256)
+def _parse_sensitive_path(json_path: str) -> JSONPath:
+    """
+    Parse a JSONPath expression from an engine spec's sensitive fields, once.
+
+    Parsing builds a lexer and parser on every call, and the same small set of
+    paths is parsed on every redact or reveal. The parsed expression is only
+    read by ``find``, so one instance can be shared.
+    """
+    return parse(json_path)
+
+
 def redact_sensitive(
     payload: dict[str, Any],
     sensitive_fields: set[str],
@@ -274,7 +295,7 @@ def redact_sensitive(
     redacted_payload = copy.deepcopy(payload)
 
     for json_path in sensitive_fields:
-        jsonpath_expr = parse(json_path)
+        jsonpath_expr = _parse_sensitive_path(json_path)
         for match in jsonpath_expr.find(redacted_payload):
             # An empty value has nothing to hide. Masking it would tell the admin a
             # secret is stored when none is, and send back a mask paired with,
@@ -309,7 +330,7 @@ def reveal_sensitive(
     revealed_payload = copy.deepcopy(new_payload)
 
     for json_path in sensitive_fields:
-        jsonpath_expr = parse(json_path)
+        jsonpath_expr = _parse_sensitive_path(json_path)
         for match in jsonpath_expr.find(revealed_payload):
             if match.value == PASSWORD_MASK:
                 # a masked value can arrive for a path the stored payload never
@@ -329,8 +350,12 @@ def _render_jsonpath(node: Any) -> str:
     ``str()`` of a jsonpath-ng path is not stable across releases: as of
     jsonpath-ng 1.8.0 a ``Child`` node renders with surrounding parentheses
     (e.g. ``(foo.bar)``). This helper produces the historic dotted notation so
-    that the strings returned by :func:`get_masked_fields` remain consistent and
-    can be round-tripped back through ``parse``.
+    that the strings returned by :func:`get_masked_fields` remain consistent.
+
+    The strings are for reporting. Field names are joined as they are, without
+    quoting, so a key such as ``a b``, ``a.b`` or ``*`` renders to a string
+    that doesn't parse, or that parses to a different path. Callers that need
+    to look a match up again use the match's own path, not this string.
 
     Falls back to ``str()`` for node kinds that aren't plain field access (e.g.
     array indices, slices), preserving their existing representation.
@@ -359,7 +384,7 @@ def get_masked_fields(
     """
     masked = []
     for json_path in sensitive_fields:
-        jsonpath_expr = parse(json_path)
+        jsonpath_expr = _parse_sensitive_path(json_path)
         for match in jsonpath_expr.find(payload):
             if match.value == PASSWORD_MASK:
                 # Using `match.full_path` instead of json_path to account
@@ -393,14 +418,21 @@ def unrevealable_masked_fields(
     :param sensitive_fields: The set of fields to check, as JSONPath expressions
     :returns: JSONPath expressions for masked fields with nothing to reveal
     """
-    return [
-        field
-        for field in get_masked_fields(new_payload, sensitive_fields)
-        if old_payload is None
-        or not any(
-            match.value != PASSWORD_MASK for match in parse(field).find(old_payload)
-        )
-    ]
+    unrevealable = []
+    for json_path in sensitive_fields:
+        for match in _parse_sensitive_path(json_path).find(new_payload):
+            if match.value != PASSWORD_MASK:
+                continue
+            # Look the stored value up with the match's own path, as
+            # `reveal_sensitive` does. The rendered string is for reporting
+            # only: a key such as `a b` or `a"b` doesn't render to a JSONPath
+            # that parses, so it can't be read back.
+            if old_payload is None or not any(
+                stored.value != PASSWORD_MASK
+                for stored in match.full_path.find(old_payload)
+            ):
+                unrevealable.append(f"$.{_render_jsonpath(match.full_path)}")
+    return unrevealable
 
 
 # A PEM block with an RFC 7468 label (`PRIVATE KEY`, `PKCS7`, `X509 CRL`, ...).
@@ -501,7 +533,7 @@ def _sensitive_string_values(
 
     values: dict[str, str] = {}
     for json_path in sensitive_fields:
-        for match in parse(json_path).find(payload):
+        for match in _parse_sensitive_path(json_path).find(payload):
             if isinstance(match.value, str) and _dotted_path_holds(match.full_path):
                 values[f"$.{_render_jsonpath(match.full_path)}"] = match.value
     return dict(sorted(values.items()))
@@ -596,6 +628,65 @@ def get_sensitive_field_hints(
     return hints
 
 
+# Longest JSONPath ``set_masked_fields`` parses. jsonpath-ng walks an expression
+# recursively, one step per segment, so an unbounded key can exhaust the
+# interpreter's recursion limit. The paths engine specs declare are a few dozen
+# characters long.
+MAX_JSONPATH_LENGTH = 256
+
+
+class JSONPathFieldError(ValueError):
+    """
+    A JSONPath that can't be used to set a field of an object.
+
+    Raised when the path is not a string, is longer than
+    ``MAX_JSONPATH_LENGTH``, doesn't parse, has a step other than a single
+    field name or a single list position, or matches something other than a
+    field of an object (the root, a list item).
+    """
+
+
+def _names_one_location(expression: JSONPath) -> bool:
+    """
+    Whether a parsed JSONPath can match one location at most.
+
+    Only four node types are accepted: the root (``$``) as the leftmost node,
+    a child step, a single field name and a single list position. The root
+    anywhere else (``$.a.$.b``) restarts the path from the top, so it is
+    refused. Every other step is refused,
+    including the ones that can match several locations or the same location
+    more than once: a wildcard (``*``), a descendant step (``..``), a slice
+    (``[0:2]``), several names (``a,b``) or positions (``[0,1]``) in one step,
+    a union (``a|b``) and a ``where`` clause. An intersection and the
+    ``parent`` and ``this`` steps are refused as well.
+
+    The parsed expression is walked rather than the text, so a quoted field
+    name that merely contains those characters (``$."a*b"``) is accepted. The
+    one exception is a field named exactly ``*``, which is refused however it
+    is written.
+    """
+    # Each entry is a node and whether it is the leftmost one of the expression.
+    nodes: list[tuple[JSONPath, bool]] = [(expression, True)]
+    while nodes:
+        node, leftmost = nodes.pop()
+        # Exact types: a subclass could evaluate differently from its base.
+        node_type = type(node)
+        if node_type is Child:
+            nodes.extend(((node.left, leftmost), (node.right, False)))
+        elif node_type is Fields:
+            if len(node.fields) != 1 or node.fields[0] == "*":
+                return False
+        elif node_type is Index:
+            if len(node.indices) != 1:
+                return False
+        elif node_type is Root:
+            if not leftmost:
+                return False
+        else:
+            return False
+    return True
+
+
 def set_masked_fields(
     payload: dict[str, Any],
     path_values: dict[str, Any],
@@ -603,15 +694,58 @@ def set_masked_fields(
     """
     Sets values at JSONPath locations in a payload.
 
+    Each path names the one field to set, using only field names and single
+    list positions (``$.a.b``, ``$.a[0].b``). Wildcards (``*``), descendant
+    steps (``..``), slices, unions, steps with several names or positions and
+    the root after the start of the path are refused, unlike in the paths
+    engine specs declare as sensitive, which :func:`get_masked_fields` expands
+    to concrete paths. A path that matches nothing is skipped.
+
     :param payload: The payload to modify
     :param path_values: A dict mapping JSONPath expressions to values
     :returns: The modified payload (copy)
+    :raises JSONPathFieldError: If a path is unusable or its match is not a
+        field of an object. The payload passed in is never modified.
     """
     result = copy.deepcopy(payload)
 
     for json_path, value in path_values.items():
-        jsonpath_expr = parse(json_path)
-        for match in jsonpath_expr.find(result):
+        if not isinstance(json_path, str):
+            raise JSONPathFieldError("A JSONPath must be a string.")
+        if len(json_path) > MAX_JSONPATH_LENGTH:
+            raise JSONPathFieldError(
+                f"A JSONPath can be at most {MAX_JSONPATH_LENGTH} characters long."
+            )
+        try:
+            expression = parse(json_path)
+        except JSONPathError as ex:
+            raise JSONPathFieldError("The JSONPath could not be parsed.") from ex
+        # A key names one location. Any step that can match several, or the
+        # same one more than once, is refused before ``find`` runs, so the
+        # list of matches it builds never holds more than one. The steps
+        # jsonpath-ng parses but can't evaluate (an intersection, a parent step
+        # with nothing above it) are not accepted either, so ``find`` has
+        # nothing to raise.
+        if not _names_one_location(expression):
+            raise JSONPathFieldError(
+                "The JSONPath can only use field names and single list positions, "
+                "for example `$.a.b` or `$.a[0].b`."
+            )
+
+        # An accepted path can still end somewhere a value can't be written:
+        # the root (``$``) or a list item (``$.a[0]``). Check before writing:
+        # a match is only writable when it is a named field of an object.
+        matches = expression.find(result)
+        for match in matches:
+            if (
+                match.context is None
+                or not isinstance(match.path, Fields)
+                or not isinstance(match.context.value, dict)
+            ):
+                raise JSONPathFieldError(
+                    "The JSONPath must point at a field of an object."
+                )
+        for match in matches:
             match.context.value[match.path.fields[0]] = value
 
     return result

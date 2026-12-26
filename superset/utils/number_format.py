@@ -37,9 +37,10 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
+from collections.abc import Iterable
 from decimal import Decimal, ROUND_HALF_UP
 from functools import lru_cache
-from typing import Any, Iterable
+from typing import Any
 
 from babel.numbers import format_currency, get_currency_symbol
 from flask import current_app
@@ -125,6 +126,9 @@ SI_PREFIXES: dict[int, str] = {
     7: "Z",
     8: "Y",
 }
+
+# Types d3-format knows, from ``d3-format/src/formatTypes.js``
+D3_FORMAT_TYPES: frozenset[str] = frozenset("%bcdefgoprsXx")
 
 # d3-format specifier grammar:
 # [[fill]align][sign][symbol][0][width][,][.precision][~][type]
@@ -276,7 +280,8 @@ def format_d3(d3_format: str, value: float) -> str:
     subset of the specifier grammar the Table/Pivot plugins emit:
     the ``+ - ( space`` sign modes, the ``$`` currency prefix, the ``,`` group
     separator, ``.precision``, the ``~`` trim flag, and the ``s`` (SI), ``r``
-    (significant), ``d`` (integer), ``f``/``e``/``g``/``%`` numeric types.
+    (significant), ``p`` (significant percentage), ``d`` (integer),
+    ``f``/``e``/``g``/``%`` numeric types.
     Returns the formatted string and raises ``ValueError`` for an unparseable
     specifier. Padding flags are rejected because they cannot be represented by
     the report table path.
@@ -294,18 +299,22 @@ def format_d3(d3_format: str, value: float) -> str:
     comma = "," if match.group(7) else ""
     precision = int(match.group(8)) if match.group(8) is not None else None
     trim = bool(match.group(9))
-    type_ = (match.group(10) or "").lower()
+    type_ = match.group(10) or ""
 
     if type_ == "n":
         comma = ","
         type_ = "g"
+    elif type_ not in D3_FORMAT_TYPES:
+        # d3 formats an unknown type, uppercase letters included, as no type
+        type_ = ""
 
     formatted = format_d3_magnitude(
         type_, abs(value), precision, trim, comma, d3_format
     )
 
     if currency_symbol:
-        formatted = f"${formatted}"
+        # d3 drops the percent sign when the specifier has a currency symbol
+        formatted = f"${formatted.removesuffix('%')}"
     return apply_sign(formatted, value, sign_mode)
 
 
@@ -327,13 +336,18 @@ def format_d3_magnitude(
         return format_si(
             magnitude, max(1, precision if precision is not None else 6), trim
         )
-    if type_ == "r":
-        return format_significant(
-            magnitude,
+    if type_ in ("r", "p"):
+        suffix = "%" if type_ == "p" else ""
+        if magnitude == 0:
+            # d3 has no significant digits to show for zero
+            return f"0{suffix}"
+        formatted = format_significant(
+            magnitude * 100 if type_ == "p" else magnitude,
             max(1, precision if precision is not None else 6),
             trim,
             comma,
         )
+        return f"{formatted}{suffix}"
     if type_ == "":
         return format_general(
             magnitude, precision if precision is not None else 12, True, comma

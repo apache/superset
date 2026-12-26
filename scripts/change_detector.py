@@ -21,7 +21,7 @@ import os
 import re
 import subprocess
 import time
-from typing import Any, List, Optional
+from typing import Any, Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -53,14 +53,39 @@ RETRYABLE_STATUS_CODES: frozenset[int] = frozenset({429})
 # of the repository's workflow runs share. The GitHub API is only the fallback.
 GIT_TIMEOUT_SECONDS: int = 120
 
+# Translation catalogs under superset/translations/. The app never reads
+# them from the repository (images compile the .mo files at build time), and
+# the Translations workflow checks them on their own, so a change touching
+# only catalogs leaves the "python" and "python-app" groups alone. Only .po
+# and .pot files are committed; .mo is listed so a compiled catalog that does
+# get committed is treated the same way.
+TRANSLATION_CATALOGS = r"translations/.+\.(po|pot|mo)$"
+
+# Modules under tests/unit_tests/ that the integration suites import. They
+# stay in "python-app" so a change to one still runs the suites that use it;
+# test_python_app_covers_unit_test_modules_the_app_suites_import keeps this
+# list in step with the imports.
+UNIT_TEST_MODULES_SHARED_WITH_APP_SUITES = [
+    r"^tests/unit_tests/__init__\.py$",
+    r"^tests/unit_tests/fixtures/",
+    r"^tests/unit_tests/annotation_layers/(__init__|fixtures)\.py$",
+    r"^tests/unit_tests/commands/(__init__|report/__init__)\.py$",
+    r"^tests/unit_tests/commands/report/execution_claim_test\.py$",
+    r"^tests/unit_tests/semantic_layers/conftest\.py$",
+]
+
 # Define patterns for each group of files you're interested in
 PATTERNS = {
     "python": [
         r"^\.github/workflows/.*python",
         r"^\.github/workflows/frontend-bundle-size-nightly\.yml$",
+        # tests/unit_tests/scripts/change_detector_test.py reads these
+        # workflows to pin their gates, so a change to one runs Python-Unit. They
+        # land in "python-app" too, so it also starts the app suites.
+        r"^\.github/workflows/superset-(translations|e2e|app-cli)\.yml$",
         r"^docker-compose-image-tag\.yml$",
         r"^tests/",
-        r"^superset/",
+        rf"^superset/(?!{TRANSLATION_CATALOGS})",
         r"^superset-core/",
         r"^scripts/",
         r"^setup\.py",
@@ -68,6 +93,10 @@ PATTERNS = {
         r"^requirements/.+\.txt",
         r"^pyproject\.toml",
         r"^.pylintrc",
+        # Cases shared by a Python and a frontend test suite, kept in the
+        # frontend tree; a change to one must run the Python side too.
+        r"^superset-frontend/src/features/canvas/gridCases\.json$",
+        r"^superset-frontend/src/dashboard/util/tabUrlNamesCases\.json$",
         # See the note in "frontend": setup-backend/change-detector are this
         # group's own setup.
         r"^\.github/actions/",
@@ -95,21 +124,188 @@ PATTERNS = {
         r"^tests/unit_tests/semantic_layers/",
         r"^tests/integration_tests/semantic_layers/",
     ],
+    # Scopes the Presto/Hive legs on pull requests to changes that can affect
+    # them: the engine specs, SQL parsing, the models and connectors, and the
+    # chart-data and SQL Lab flows those legs run (`-m 'chart_data_flow or
+    # sql_json_flow or hive_engine_spec'`), plus dependencies and CI setup.
+    # Pushes still run both legs on any "python" change.
+    "db-engines": [
+        r"^\.github/workflows/superset-python-presto-hive\.yml$",
+        r"^\.github/workflows/bashlib\.sh$",
+        r"^\.github/actions/",
+        r"^scripts/change_detector\.py$",
+        r"^scripts/python_tests\.sh$",
+        r"^scripts/databases/hive/",
+        r"^requirements/.+\.txt$",
+        r"^pyproject\.toml$",
+        r"^setup\.py$",
+        r"^superset/config\.py$",
+        r"^superset/db_engine_specs/",
+        r"^superset/sql_validators/",
+        r"^superset/jinja_context\.py$",
+        r"^superset/commands/(chart/data|sql_lab)/",
+        r"^superset/commands/chart/query_context_builder\.py$",
+        r"^superset/commands/database/validate_sql\.py$",
+        r"^superset/databases/api\.py$",
+        r"^superset/sql/",
+        r"^superset/models/",
+        r"^superset/connectors/",
+        r"^superset/sql_lab\.py$",
+        r"^superset/sqllab/",
+        r"^superset/common/",
+        r"^superset/charts/data/",
+        r"^superset/result_set\.py$",
+        r"^tests/integration_tests/(conftest|superset_test_config|sqllab_tests)\.py$",
+        r"^tests/integration_tests/charts/data/",
+        # Test support the marked tests run through: example-table setup and
+        # loading, query-context builders and the SQL Lab helpers.
+        r"^tests/conftest\.py$",
+        r"^tests/(common|example_data)/",
+        r"^tests/integration_tests/(base_tests|test_app|constants)\.py$",
+        r"^tests/integration_tests/fixtures/",
+        r"^tests/integration_tests/databases/api_tests\.py$",
+        r"^tests/integration_tests/db_engine_specs/hive_tests\.py$",
+    ],
+    # The Translations workflow's catalog checks (babel-extract, and the
+    # frontend language-pack build, which reads the .po files).
+    "translations": [
+        r"^superset/translations/",
+        r"^scripts/translations/",
+        r"^\.github/workflows/superset-translations\.yml$",
+    ],
     "docker": [
         r"^Dockerfile$",
         r"^docker.*",
         r"^\.github/workflows/docker\.yml$",
         r"^\.grype\.yaml$",
     ],
+    # Files outside the "docker" group that can still break an image build:
+    # the Python and npm dependency manifests the Dockerfile installs from,
+    # the build context filter, the frontend build configuration the webpack
+    # build reads, and the scripts and setup actions the docker.yml build
+    # runs through.
+    # Pull requests build images only for "docker" or "docker-deps" changes;
+    # pushes build for any python/frontend/docker/docker-deps change.
+    "docker-deps": [
+        # "^docker.*" above does not match the leading dot.
+        r"^\.dockerignore$",
+        r"^requirements/.+\.txt$",
+        r"^pyproject\.toml$",
+        r"^setup\.py$",
+        r"^MANIFEST\.in$",
+        r"^superset-core/pyproject\.toml$",
+        r"^superset-extensions-cli/pyproject\.toml$",
+        r"^superset-frontend/(.+/)?package(-lock)?\.json$",
+        r"^superset-frontend/\.npmrc$",
+        # webpack.config.js imports webpack.proxy-config.js unconditionally.
+        r"^superset-frontend/(webpack\.config|webpack\.proxy-config|babel\.config)\.js$",
+        r"^superset-frontend/tsconfig\.json$",
+        r"^superset-websocket/package(-lock)?\.json$",
+        r"^scripts/docker-(build-plan|build-extra-flags|publish-guard)\.sh$",
+        r"^\.github/actions/setup-(docker|supersetbot)/",
+    ],
+    # Scopes E2E's Global Async Queries suite on pull requests. Pushes run it
+    # on any Python or frontend change, so a regression from outside these
+    # paths still shows up on master.
+    "e2e-async-queries": [
+        r"^\.github/workflows/(superset-e2e\.yml|bashlib\.sh)$",
+        r"^\.github/actions/",
+        r"^scripts/change_detector\.py$",
+        r"^requirements/.+\.txt$",
+        r"^pyproject\.toml$",
+        r"^superset/config\.py$",
+        r"^superset/initialization/",
+        r"^superset/realtime/",
+        r"^superset/websocket/",
+        r"^superset/tasks/",
+        r"^superset/commands/(tasks|distributed_lock|sql_lab)/",
+        r"^superset/distributed_lock/",
+        r"^superset/(daos|models)/task(s|_subscribers|_dependencies)\.py$",
+        r"^superset/coordination/",
+        r"^superset/utils/cache_manager\.py$",
+        r"^superset-core/src/superset_core/tasks/",
+        r"^superset/common/query_(context|serialization)",
+        r"^superset/charts/data/",
+        r"^superset/charts/schemas\.py$",
+        r"^superset/commands/chart/data/",
+        r"^superset/sql_lab\.py$",
+        r"^superset/sqllab/",
+        r"^superset/views/base\.py$",
+        r"^tests/integration_tests/superset_test_config(_gaq)?\.py$",
+        r"^superset-frontend/package(-lock)?\.json$",
+        r"^superset-frontend/playwright\.config\.ts$",
+        r"^superset-frontend/playwright/tests/.*global-async-query",
+        # What the GAQ specs import: fixtures, page objects and helpers.
+        r"^superset-frontend/playwright/(global-setup\.ts|helpers/|pages/|"
+        r"components/|utils/|tests/dashboard/dashboard-test-helpers\.ts$)",
+        r"^superset-frontend/src/middleware/",
+        r"^superset-frontend/src/utils/asyncMode\.ts$",
+        r"^superset-frontend/src/explore/exploreUtils/",
+        r"^superset-frontend/src/components/Chart/",
+        r"^superset-frontend/src/SqlLab/actions/",
+        r"^superset-frontend/src/hooks/useTabId\.ts$",
+        r"^superset-frontend/src/dashboard/components/nativeFilters/"
+        r"FilterBar/FilterControls/FilterValue\.tsx$",
+        r"^superset-frontend/packages/superset-ui-core/src/(chart|connection)/",
+    ],
     "docs": [
         r"^docs/",
+        # Database pages are generated from the engine specs.
+        r"^superset/db_engine_specs/",
+        r"^\.github/workflows/superset-docs-verify\.yml$",
+        # The docs build compiles these, and intro.md is built from README.md.
+        r"^superset-frontend/packages/superset-ui-core/src/",
+        r"^superset-frontend/packages/superset-core/src/",
+        r"^README\.md$",
+        r"^scripts/change_detector\.py$",
+        r"^\.github/actions/",
     ],
     "superset-extensions-cli": [
-        r"^\.github/workflows/superset-extensions-cli\.yml",
+        r"^\.github/workflows/superset-python-checks\.yml$",
         r"^superset-extensions-cli/",
         r"^superset-core/",
     ],
+    # Scopes E2E's `/app/prefix` leg (subdirectory deployment) on pull
+    # requests. Pushes run it on any Python or frontend change, so a
+    # regression from outside these paths still shows up on master.
+    "e2e-app-root": [
+        r"^\.github/workflows/(superset-e2e\.yml|bashlib\.sh)$",
+        r"^\.github/actions/",
+        r"^scripts/change_detector\.py$",
+        r"^requirements/.+\.txt$",
+        r"^pyproject\.toml$",
+        r"^superset/(app|config)\.py$",
+        r"^superset/initialization/",
+        r"^superset/middleware/",
+        r"^superset/templates/",
+        r"^superset/extensions/__init__\.py$",
+        r"^superset/utils/urls\.py$",
+        r"^superset/views/(base|pwa_manifest)\.py$",
+        r"^tests/integration_tests/superset_test_config\.py$",
+        r"^superset-frontend/package(-lock)?\.json$",
+        r"^superset-frontend/webpack\.config\.js$",
+        r"^superset-frontend/playwright\.config\.ts$",
+        # The leg runs the whole suite, so any test, page object or helper
+        # change can break it under the prefix.
+        r"^superset-frontend/playwright/",
+        r"^superset-frontend/src/(preamble\.ts|setup/|views/|embedded/)",
+        r"^superset-frontend/src/pages/Login/",
+        r"^superset-frontend/src/utils/navigationUtils\.ts$",
+        r"^superset-frontend/src/explore/exploreUtils/",
+        r"^superset-frontend/src/SqlLab/components/ResultSet/index\.tsx$",
+        r"^superset-frontend/src/utils/(pathUtils|getBootstrapData)\.ts$",
+        r"^superset-frontend/packages/superset-ui-core/src/connection/",
+    ],
 }
+# What the app-level suites (Integration, E2E, App CLI) need: "python" minus
+# unit tests, which only the Python-Unit workflow runs. Shared test support
+# (tests/conftest.py, tests/common/, tests/fixtures/, tests/example_data/,
+# tests/integration_tests/, ...) stays in, along with the unit-test modules
+# the integration suites import.
+PATTERNS["python-app"] = [
+    r"^tests/(?!unit_tests/)" if pattern == r"^tests/" else pattern
+    for pattern in PATTERNS["python"]
+] + UNIT_TEST_MODULES_SHARED_WITH_APP_SUITES
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN")
 
 # Maps each PATTERNS group to the CodeQL language(s) its files are written
@@ -143,7 +339,7 @@ LANGUAGE_EXTENSIONS: dict[str, str] = {
 }
 
 
-def detect_languages(files: Optional[List[str]]) -> List[str]:
+def detect_languages(files: Optional[list[str]]) -> list[str]:
     """Returns the CodeQL languages actually touched, by file extension.
 
     Unlike the PATTERNS groups above, this ignores which directory a file
@@ -253,7 +449,7 @@ def _is_shallow() -> bool:
 
 def fetch_changed_files_git(
     base: str, head: str, fetch: tuple[str, ...] = ()
-) -> Optional[List[str]]:
+) -> Optional[list[str]]:
     """Lists the files that differ between two commits, using git only.
 
     `fetch` names commits to fetch first when they are not already present.
@@ -281,7 +477,7 @@ def fetch_changed_files_git(
     return [path for path in output.split("\0") if path]
 
 
-def fetch_changed_files_pr(repo: str, pr_number: str) -> List[str]:
+def fetch_changed_files_pr(repo: str, pr_number: str) -> list[str]:
     """Fetches files changed in a PR using the GitHub API."""
 
     # NOTE: limited to 100 files ideally should page-through but instead resorting
@@ -293,7 +489,7 @@ def fetch_changed_files_pr(repo: str, pr_number: str) -> List[str]:
 
 def fetch_changed_files_push(
     repo: str, sha: str, before_sha: Optional[str] = None
-) -> List[str]:
+) -> list[str]:
     """Fetches files changed in a push event using GitHub API."""
     if before_sha:
         compare_url = (
@@ -315,7 +511,7 @@ def fetch_changed_files_push(
     return [file["filename"] for file in comparison_data["files"]]
 
 
-def changed_files_pr(repo: str, pr_number: str, sha: str) -> List[str]:
+def changed_files_pr(repo: str, pr_number: str, sha: str) -> list[str]:
     """Files a PR changes, from git when possible, else from the GitHub API.
 
     For pull_request events the checked-out SHA is GitHub's test merge
@@ -330,7 +526,7 @@ def changed_files_pr(repo: str, pr_number: str, sha: str) -> List[str]:
 
 def changed_files_push(
     repo: str, sha: str, before_sha: Optional[str] = None
-) -> List[str]:
+) -> list[str]:
     """Files a push changes, from git when possible, else from the GitHub API."""
     files = None
     if before_sha:
@@ -340,7 +536,7 @@ def changed_files_push(
     return files
 
 
-def detect_changes(files: List[str], check_patterns: List) -> bool:  # type: ignore
+def detect_changes(files: list[str], check_patterns: list) -> bool:  # type: ignore
     """Detects if any of the specified files match the provided patterns."""
     for file in files:
         for pattern in check_patterns:
@@ -349,7 +545,7 @@ def detect_changes(files: List[str], check_patterns: List) -> bool:  # type: ign
     return False
 
 
-def print_files(files: List[str]) -> None:
+def print_files(files: list[str]) -> None:
     print("\n".join([f"- {s}" for s in files]))
 
 
@@ -371,7 +567,9 @@ def get_push_event() -> dict[str, Any]:
         return json.load(event_file)
 
 
-def last_evaluated_sha(repo: str, sha: str, before_sha: str) -> str:
+def last_evaluated_sha(
+    repo: str, sha: str, before_sha: str, skip_failed: bool = False
+) -> str:
     """The newest commit an earlier push run of this workflow covered.
 
     Workflows that collapse queued push runs (a concurrency group without
@@ -385,9 +583,14 @@ def last_evaluated_sha(repo: str, sha: str, before_sha: str) -> str:
     running, against everything up to its head). "Not cancelled" is taken as
     "evaluated": a run that failed before its suites ran (a checkout or runner
     failure) still counts as covering its head. It shows as failed on the
-    branch, and re-running it recomputes the base.
+    branch, and re-running it recomputes the base. With `skip_failed`, only a
+    run that succeeded counts, for workflows whose output a failed run never
+    produced, such as published images. A run with no conclusion does not
+    count either: with one concurrency group per branch, an earlier push run
+    still pending is a re-run (it keeps its run id), and it has published
+    nothing yet.
 
-    Returns `EVALUATE_ALL` when every earlier run listed was cancelled, or
+    Returns `EVALUATE_ALL` when no earlier run listed counts, or
     when the API cannot answer: either way the last run that covered anything
     is out of reach, so diffing from `before_sha` could skip the replaced
     pushes for good. Falls back to `before_sha` only when there are no
@@ -414,7 +617,8 @@ def last_evaluated_sha(repo: str, sha: str, before_sha: str) -> str:
         return EVALUATE_ALL
     earlier_runs = [run for run in runs if run["id"] < int(run_id)]
     for run in earlier_runs:
-        if run.get("conclusion") == "cancelled":
+        conclusion = run.get("conclusion")
+        if conclusion == "cancelled" or (skip_failed and conclusion != "success"):
             continue
         if run["head_sha"] in (sha, before_sha):
             return before_sha
@@ -422,13 +626,14 @@ def last_evaluated_sha(repo: str, sha: str, before_sha: str) -> str:
         return run["head_sha"]
     if earlier_runs:
         print(
-            f"All {len(earlier_runs)} earlier runs were cancelled; checking everything"
+            f"None of {len(earlier_runs)} earlier runs covered anything; "
+            "checking everything"
         )
         return EVALUATE_ALL
     return before_sha
 
 
-def push_changed_files(repo: str, sha: str) -> Optional[List[str]]:
+def push_changed_files(repo: str, sha: str) -> Optional[list[str]]:
     """Files a push event changes, or None when every group should run."""
     event = get_push_event()
     before_sha = event.get("before")
@@ -437,7 +642,12 @@ def push_changed_files(repo: str, sha: str) -> Optional[List[str]]:
         and before_sha != ZERO_SHA
         and os.getenv("CHANGE_DETECTOR_SINCE_LAST_RUN") == "true"
     ):
-        before_sha = last_evaluated_sha(repo, sha, before_sha)
+        before_sha = last_evaluated_sha(
+            repo,
+            sha,
+            before_sha,
+            skip_failed=os.getenv("CHANGE_DETECTOR_SKIP_FAILED_RUNS") == "true",
+        )
     if before_sha == EVALUATE_ALL:
         # No earlier run in reach covered anything, so the replaced pushes
         # can't be diffed: every group is changed.
@@ -460,7 +670,7 @@ def main(event_type: str, sha: str, repo: str) -> None:
     """Main function to check for file changes based on event context."""
     print("SHA:", sha)
     print("EVENT_TYPE", event_type)
-    files: Optional[List[str]] = []
+    files: Optional[list[str]] = []
     if event_type == "pull_request":
         pr_number = os.getenv("GITHUB_REF", "").split("/")[-2]
         if is_int(pr_number):

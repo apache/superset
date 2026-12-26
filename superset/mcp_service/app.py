@@ -23,7 +23,8 @@ mcp from here and use @mcp.tool decorators.
 """
 
 import logging
-from typing import Any, Callable, Dict, List, Sequence, Set
+from collections.abc import Callable, Sequence
+from typing import Any
 
 from fastmcp import FastMCP
 from fastmcp.server.middleware import Middleware
@@ -176,7 +177,7 @@ necessary access — do NOT attempt to call it.
 Available tools:
 
 Dashboard Management:
-- list_dashboards: List dashboards with advanced filters (1-based pagination; deleted_state='only'/'include' surfaces trashed dashboards the caller may restore)
+- list_dashboards: List dashboards with advanced filters (1-based pagination; deleted_state='only'/'include' shows dashboards in Recently archived (trash) the caller may restore)
 - get_dashboard_info: Resolve a dashboard by ID/UUID/slug or shared /dashboard/p/<key>/ permalink, including its active-tab and filter state
 - get_dashboard_layout: Get parsed tabs, charts and text component coordinates by dashboard identifier or shared permalink, including the permalink's active-tab and filter context
 - get_dashboard_datasets: List the datasets used by a dashboard's charts, with columns and metrics (context for configuring native filters)
@@ -185,13 +186,13 @@ Dashboard Management:
 - update_dashboard: Update an existing dashboard's title/description/slug/published/layout/theme/CSS (requires write access; editorship-checked per-instance)
 - duplicate_dashboard: Duplicate an existing dashboard under a new title. By default the copy deep-copies charts so subsequent edits are isolated. Set duplicate_slices=false only to deliberately share the source charts (requires write access)
 - add_chart_to_existing_dashboard: Add a chart to an existing dashboard (requires write access)
-- delete_dashboard: Delete a dashboard by ID/UUID/slug (requires editor rights — owner or Admin; destructive; does not delete its charts; soft-deletes to trash when the SOFT_DELETE feature flag is on, permanent otherwise)
+- delete_dashboard: Delete a dashboard by ID/UUID/slug (requires editor rights — owner or Admin; destructive; does not delete its charts; archives to Recently archived (trash) when SOFT_DELETE is on, permanently deletes when off)
 - manage_native_filters: Add, update, remove, or reorder native filters on a dashboard (requires write access; supports filter_select, filter_time, filter_range, filter_timegrain, filter_timecolumn, and filter-bar divider)
 - move_dashboard_component: Move or resize a chart or text tile by layout component ID (requires write access)
 - manage_dashboard_markdown: Add, update, or remove markdown/header/divider layout components on a dashboard (requires write access)
 - apply_dashboard_filters: Apply values to a dashboard's existing native filters for the calling user and return a shareable permalink (read access; does NOT change the saved dashboard)
 - remove_chart_from_dashboard: Remove a chart from an existing dashboard (requires write access)
-- restore_dashboard: Restore a soft-deleted dashboard from trash by ID/UUID (requires editor rights — owner or Admin; only applies to dashboards trashed under the SOFT_DELETE feature flag)
+- restore_dashboard: Restore a soft-deleted dashboard from Recently archived (trash) by ID/UUID (requires editor rights — owner or Admin; only applies to dashboards trashed under the SOFT_DELETE feature flag)
 - list_dashboard_versions: List a dashboard's saved versions, newest first, with who changed what (requires editor rights; only when version history is enabled)
 - restore_dashboard_version: Restore a dashboard to an earlier version, recorded as a new version (requires editor rights; only when version history is enabled; needs a version_uuid from list_dashboard_versions)
 - manage_dashboard_owners: Add/remove dashboard owners by explicit operation (requires write access; rejects changes that would leave zero owners)
@@ -242,7 +243,7 @@ Dataset discovery and attribution:
 - If a dataset or operation is outside the configured MCP dataset scope, refuse plainly. Never silently substitute an allowed-but-different dataset.
 
 Dataset Management:
-- list_datasets: List datasets with advanced filters (1-based pagination; deleted_state='only'/'include' surfaces trashed datasets the caller may restore)
+- list_datasets: List datasets with advanced filters (1-based pagination; deleted_state='only'/'include' shows datasets in Recently archived (trash) the caller may restore)
 - get_dataset_info: Get detailed dataset information by ID (includes columns/metrics)
 - create_dataset: Register a physical table as a dataset against an existing DB connection (requires write access)
 - create_virtual_dataset: Save a SQL query as a virtual dataset for charting (requires write access)
@@ -253,8 +254,8 @@ Dataset Management:
 - create_dataset_metric: Add a saved metric to a dataset (requires dataset editorship)
 - delete_dataset_metric: Delete a saved metric and report referencing charts (requires dataset editorship)
 - update_dataset_metric: Update a saved metric on a dataset — expression, name, verbose_name, format (requires dataset ownership)
-- delete_dataset: Delete a dataset by ID/UUID (requires editor rights — owner or Admin; destructive; charts built on it stop working; soft-deletes to trash when the SOFT_DELETE feature flag is on, permanent otherwise)
-- restore_dataset: Restore a soft-deleted dataset from trash by ID/UUID (requires editor rights — owner or Admin; only applies to datasets trashed under the SOFT_DELETE feature flag)
+- delete_dataset: Delete a dataset by ID/UUID (requires editor rights — owner or Admin; destructive; charts built on it stop working; archives to Recently archived (trash) when SOFT_DELETE is on, permanently deletes when off)
+- restore_dataset: Restore a soft-deleted dataset from Recently archived (trash) by ID/UUID (requires editor rights — owner or Admin; only applies to datasets trashed under the SOFT_DELETE feature flag)
 - query_dataset: Query a dataset using its semantic layer (saved metrics, dimensions, filters) without needing a saved chart
 
 Semantic Layer:
@@ -265,10 +266,11 @@ Semantic Layer:
 - get_compatible_metrics: Get metrics compatible with a given dimension/metric selection
 
 Chart Management:
-- list_charts: List charts with advanced filters (1-based pagination; deleted_state='only'/'include' surfaces trashed charts the caller may restore)
+- list_charts: List charts with advanced filters (1-based pagination; deleted_state='only'/'include' shows charts in Recently archived (trash) the caller may restore)
 - get_chart_info: Get detailed chart information by ID, or the chart state behind an Explore permalink (permalink_key)
+- get_chart_performance: Data cache timeout and its source, and the cache backend, for a chart
 - get_chart_preview: Get a visual preview of a chart as formatted content or URL
-- get_chart_data: Get underlying chart data in text-friendly format
+- get_chart_data: Get underlying chart data in text-friendly format, by chart ID or from the chart state behind an Explore permalink (permalink_key)
 - get_chart_sql: Get the rendered SQL query for a chart (without executing it)
 - get_chart_type_schema: Get the JSON Schema and examples for a chart_type before calling generate_chart/update_chart
 - duplicate_chart: Copy a saved chart with native settings and optional update-style overrides; preview by default, save_chart=True creates a standalone copy (requires write access)
@@ -277,8 +279,8 @@ Chart Management:
 - update_chart: Update existing saved chart configuration (requires write access;
   by default returns an unsaved preview URL — pass generate_preview=False to persist)
 - update_chart_preview: Update cached chart preview without saving (requires write access)
-- delete_chart: Delete a chart by ID/UUID (requires editor rights — owner or Admin; destructive; soft-deletes to trash when the SOFT_DELETE feature flag is on, permanent otherwise)
-- restore_chart: Restore a soft-deleted chart from trash by ID/UUID (requires editor rights — owner or Admin; only applies to charts trashed under the SOFT_DELETE feature flag)
+- delete_chart: Delete a chart by ID/UUID (requires editor rights — owner or Admin; destructive; archives to Recently archived (trash) when SOFT_DELETE is on, permanently deletes when off)
+- restore_chart: Restore a soft-deleted chart from Recently archived (trash) by ID/UUID (requires editor rights — owner or Admin; only applies to charts trashed under the SOFT_DELETE feature flag)
 - list_chart_versions: List a chart's saved versions, newest first, with who changed what (requires editor rights; only when version history is enabled)
 - restore_chart_version: Restore a chart to an earlier version, recorded as a new version (requires editor rights; only when version history is enabled; needs a version_uuid from list_chart_versions)
 
@@ -303,6 +305,7 @@ Canvases and widgets (requires CANVAS feature flag):
 - get_canvas: Get a canvas' published definition by ID or UUID
 - create_canvas: Create an empty canvas; initial ops go into a draft of it
 - update_canvas: Change a canvas' title, slug or description
+- convert_dashboard_to_canvas: Copy a dashboard into a new canvas, with a report of what was left out
 - create_canvas_draft: Start a private draft of a canvas and get its token and link
 - get_canvas_draft: Read a draft
 - apply_canvas_draft_ops: Change a draft through operations
@@ -542,7 +545,7 @@ Each chart returned by list_charts / get_chart_info includes a
 chart_type_display_name field with a human-readable name when available.
 This field is populated for chart types known to the MCP registry
 (xy, pie, sunburst, table, pivot_table, big_number, mixed_timeseries, handlebars,
-histogram, box_plot, funnel, heatmap_v2, radar, waterfall, gantt, bullet, bubble_v2, and interactive_pivot).
+histogram, box_plot, funnel, heatmap_v2, radar, sankey_v2, waterfall, gantt, bullet, bubble_v2, and interactive_pivot).
 Availability gates creation and schema discovery, not display names for
 existing charts.
 For all other viz_types (Gauge, Heatmap, etc.) it will be null —
@@ -769,14 +772,14 @@ def _build_mcp_kwargs(
     instructions: str,
     auth: Any | None,
     lifespan: Callable[..., Any] | None,
-    tools: List[Any] | None,
-    include_tags: Set[str] | None,
-    exclude_tags: Set[str] | None,
+    tools: list[Any] | None,
+    include_tags: set[str] | None,
+    exclude_tags: set[str] | None,
     middleware: Sequence[Middleware] | None = None,
     **kwargs: Any,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Build FastMCP constructor arguments."""
-    mcp_kwargs: Dict[str, Any] = {
+    mcp_kwargs: dict[str, Any] = {
         "name": name,
         "instructions": instructions,
     }
@@ -800,7 +803,7 @@ def _build_mcp_kwargs(
     return mcp_kwargs
 
 
-def _apply_config(mcp_instance: FastMCP, config: Dict[str, Any] | None) -> None:
+def _apply_config(mcp_instance: FastMCP, config: dict[str, Any] | None) -> None:
     """Apply additional configuration to FastMCP instance."""
     if config:
         for key, value in config.items():
@@ -810,8 +813,8 @@ def _apply_config(mcp_instance: FastMCP, config: Dict[str, Any] | None) -> None:
 def _log_instance_creation(
     name: str,
     auth: Any | None,
-    include_tags: Set[str] | None,
-    exclude_tags: Set[str] | None,
+    include_tags: set[str] | None,
+    exclude_tags: set[str] | None,
 ) -> None:
     """Log FastMCP instance creation details."""
     logger.info("Created FastMCP instance: %s", name)
@@ -831,10 +834,10 @@ def create_mcp_app(
     branding: str | None = None,
     auth: Any | None = None,
     lifespan: Callable[..., Any] | None = None,
-    tools: List[Any] | None = None,
-    include_tags: Set[str] | None = None,
-    exclude_tags: Set[str] | None = None,
-    config: Dict[str, Any] | None = None,
+    tools: list[Any] | None = None,
+    include_tags: set[str] | None = None,
+    exclude_tags: set[str] | None = None,
+    config: dict[str, Any] | None = None,
     middleware: Sequence[Middleware] | None = None,
     **kwargs: Any,
 ) -> FastMCP:
@@ -962,6 +965,7 @@ from superset.mcp_service.annotation_layer.tool import (  # noqa: F401, E402
 from superset.mcp_service.canvas.tool import (  # noqa: F401, E402
     apply_canvas_draft_ops,
     commit_canvas_draft,
+    convert_dashboard_to_canvas,
     create_canvas,
     create_canvas_draft,
     delete_canvas_draft,
@@ -985,6 +989,7 @@ from superset.mcp_service.chart.tool import (  # noqa: F401, E402
     generate_chart,
     get_chart_data,
     get_chart_info,
+    get_chart_performance,
     get_chart_preview,
     get_chart_sql,
     get_chart_type_schema,
@@ -1208,6 +1213,7 @@ CANVAS_TOOLS = (
     "get_canvas",
     "create_canvas",
     "update_canvas",
+    "convert_dashboard_to_canvas",
     "create_canvas_draft",
     "get_canvas_draft",
     "apply_canvas_draft_ops",
@@ -1234,8 +1240,9 @@ def _apply_config_guards(flask_app: Any) -> set[str]:
       IS_FEATURE_ENABLED_FUNC, etc.) are respected.
     - Canvas and widget tools: removed while the CANVAS feature flag is off,
       as the canvas and widget APIs answer 404 then.
-    - ``commit_canvas_draft``: removed while ``MCP_CANVAS_AGENT_PUBLISH`` is
-      off, so agents leave publishing to people in the UI.
+    - ``commit_canvas_draft`` and ``convert_dashboard_to_canvas``: removed
+      while ``MCP_CANVAS_AGENT_PUBLISH`` is off, so agents leave publishing to
+      people in the UI; a conversion publishes the canvas it creates.
     """
     removed: set[str] = set()
 
@@ -1251,8 +1258,9 @@ def _apply_config_guards(flask_app: Any) -> set[str]:
             _remove_tool_quietly(tool_name, "CANVAS not enabled")
             removed.add(tool_name)
     elif not flask_app.config.get("MCP_CANVAS_AGENT_PUBLISH", True):
-        _remove_tool_quietly("commit_canvas_draft", "MCP_CANVAS_AGENT_PUBLISH off")
-        removed.add("commit_canvas_draft")
+        for tool_name in ("commit_canvas_draft", "convert_dashboard_to_canvas"):
+            _remove_tool_quietly(tool_name, "MCP_CANVAS_AGENT_PUBLISH off")
+            removed.add(tool_name)
 
     return removed
 
@@ -1262,10 +1270,10 @@ def init_fastmcp_server(
     instructions: str | None = None,
     auth: Any | None = None,
     lifespan: Callable[..., Any] | None = None,
-    tools: List[Any] | None = None,
-    include_tags: Set[str] | None = None,
-    exclude_tags: Set[str] | None = None,
-    config: Dict[str, Any] | None = None,
+    tools: list[Any] | None = None,
+    include_tags: set[str] | None = None,
+    exclude_tags: set[str] | None = None,
+    config: dict[str, Any] | None = None,
     middleware: Sequence[Middleware] | None = None,
     **kwargs: Any,
 ) -> FastMCP:

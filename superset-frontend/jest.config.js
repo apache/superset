@@ -134,4 +134,11 @@ export default {
   // a percentage string such as "50%") to cap the worker pool on a shared or
   // busy machine without changing the npm scripts.
   maxWorkers: process.env.JEST_MAX_WORKERS || '80%',
+  // Replace a worker once its heap passes 1 GB after a test file. Workers
+  // otherwise keep what each file leaves behind: the heavy modal integration
+  // suites leave 0.6-1.5 GB live heap, and a worker that ran a few of them
+  // grew until the 16 GB CI runner killed the container near the end of a
+  // shard. Jest uses workers rather than running in band while this is set,
+  // unless --runInBand is passed.
+  workerIdleMemoryLimit: '1GB',
 };

@@ -81,6 +81,7 @@ import {
 } from 'src/database/actions';
 import Mousetrap from 'mousetrap';
 import { clearDatasetCache } from 'src/utils/cachedSupersetGet';
+import { makeUrl } from 'src/utils/navigationUtils';
 import SubjectPicker, {
   normalizeSubjectsToPickerValues,
   type SubjectPickerValue,
@@ -94,8 +95,11 @@ import Field from '../Field';
 import {
   clearDanglingPartitionMapping,
   type ColumnMetadata,
+  type ColumnUsageEntry,
   describeColumnSync,
+  fetchColumnUsage,
   fetchSyncedColumns,
+  listColumnUsage,
   updateColumns,
 } from '../../utils';
 import DatasetUsageTab, { type UsageChart } from './components/DatasetUsageTab';
@@ -289,6 +293,7 @@ interface DatasourceEditorOwnProps {
   setIsEditing?: (isEditing: boolean) => void;
   onPendingSyncChange?: (pending: boolean) => void;
   currencies?: string[];
+  timeRangeLimits?: ReactNode;
 }
 
 interface QueryResultColumn {
@@ -543,10 +548,19 @@ const FieldLabelWithTooltip = styled.div`
   `}
 `;
 
+// Mirrors the Select's rendered height (sizeXL line-height plus antd's
+// vertical padding and border); the date picker defaults to controlHeight.
+// antd derives fontHeight as round(fontSize * lineHeight) but does not type
+// it, so it is computed here from typed tokens.
+// Remove if the two components are aligned upstream.
 const DefaultTimeFilterField = styled(Flex)`
   ${({ theme }) => css`
     button[name='default_time_filter'] {
-      height: ${theme.sizeXL + 2 * (theme.sizeUnit + theme.lineWidth)}px;
+      height: ${
+        theme.sizeXL +
+        theme.controlHeight -
+        Math.round(theme.fontSize * theme.lineHeight)
+      }px;
     }
   `}
 `;
@@ -572,6 +586,103 @@ const checkboxGenerator = (
     }}
   />
 );
+
+const renderDataType = (d: unknown): ReactNode =>
+  d ? <Label>{String(d)}</Label> : null;
+
+const renderAdvancedDataType = (d: unknown): ReactNode => (
+  <Label>{d as string}</Label>
+);
+
+const renderMetricName = (
+  v: unknown,
+  onItemChange: (value: unknown) => void,
+  _: string,
+  record: Metric & { is_certified?: boolean },
+): ReactNode => (
+  <FlexRowContainer>
+    {record.is_certified && (
+      <CertifiedBadge
+        certifiedBy={record.certified_by}
+        details={record.certification_details}
+      />
+    )}
+    {record.warning_markdown && (
+      <WarningIconWithTooltip warningMarkdown={record.warning_markdown} />
+    )}
+    <EditableTitle
+      canEdit
+      title={v as string}
+      onSaveTitle={onItemChange}
+      maxWidth={300}
+    />
+  </FlexRowContainer>
+);
+
+const renderTextControl = (
+  v: unknown,
+  onItemChange: (value: unknown) => void,
+): ReactNode => <TextControl value={v as string} onChange={onItemChange} />;
+
+const renderMetricExpression = (v: unknown): ReactNode => (
+  <Tooltip title={t('Expand row to edit')}>
+    <Typography.Text
+      code
+      ellipsis
+      css={css`
+        cursor: default;
+      `}
+    >
+      {v as string}
+    </Typography.Text>
+  </Tooltip>
+);
+
+function StackedField({ label, formElement }: StackedFieldProps): JSX.Element {
+  return (
+    <div>
+      <div>
+        <strong>{label}</strong>
+      </div>
+      <div>{formElement}</div>
+    </div>
+  );
+}
+
+const renderStackedTextControl = (
+  v: unknown,
+  onItemChange: (value: unknown) => void,
+  label: string,
+): ReactNode => (
+  <StackedField
+    label={label}
+    formElement={renderTextControl(v, onItemChange)}
+  />
+);
+
+const renderSpatialName = (
+  d: unknown,
+  onChange: (value: unknown) => void,
+): ReactNode => (
+  <EditableTitle canEdit title={d as string} onSaveTitle={onChange} />
+);
+
+const renderSpatialConfig = (
+  v: unknown,
+  onChange: (value: unknown) => void,
+  allCols: DatasourceObject['all_cols'],
+): ReactNode => (
+  <SpatialControl
+    value={
+      v as {
+        type: 'latlong' | 'delimited' | 'geohash';
+      }
+    }
+    onChange={onChange}
+    choices={allCols?.map(col => [col, col] as [string, string])}
+  />
+);
+
 const PYTHON_DATETIME_FORMAT_URL =
   'https://docs.python.org/3/library/datetime.html#strftime-strptime-behavior';
 const ISO_8601_URL = 'https://en.wikipedia.org/wiki/ISO_8601';
@@ -830,13 +941,15 @@ function ColumnCollectionTable({
                     source={t(
                       'The pattern of timestamp format. For strings use ' +
                         '[Python datetime string pattern](%(python_url)s) ' +
-                        'expression which needs to adhere to the ' +
-                        '[ISO 8601](%(iso_url)s) standard to ensure that the ' +
-                        'lexicographical ordering coincides with the ' +
-                        'chronological ordering. If the timestamp format does ' +
-                        'not adhere to the ISO 8601 standard you will need to ' +
-                        'define an expression and type for transforming the ' +
-                        'string into a date or timestamp. Note currently time ' +
+                        'expression. A pattern that adheres to the ' +
+                        '[ISO 8601](%(iso_url)s) standard works on every ' +
+                        'database, since its lexicographical ordering ' +
+                        'coincides with the chronological ordering. Other ' +
+                        'patterns, such as day/month/year, work on string ' +
+                        'columns in databases that can parse them, such as ' +
+                        'PostgreSQL; elsewhere you will need to define an ' +
+                        'expression and type for transforming the string ' +
+                        'into a date or timestamp. Note currently time ' +
                         'zones are not supported. If time is stored in epoch ' +
                         'format, put `epoch_s`, `epoch_ms` or `epoch_us`. If ' +
                         'no pattern is specified we fall back to using the ' +
@@ -933,8 +1046,8 @@ function ColumnCollectionTable({
           isFeatureEnabled(FeatureFlag.EnableAdvancedDataTypes)
             ? {
                 column_name: renderColumnName('editableTitle'),
-                type: d => (d ? <Label>{String(d)}</Label> : null),
-                advanced_data_type: d => <Label>{d as string}</Label>,
+                type: renderDataType,
+                advanced_data_type: renderAdvancedDataType,
                 expression: renderExpressionCell,
                 is_dttm: checkboxGenerator,
                 filterable: checkboxGenerator,
@@ -942,7 +1055,7 @@ function ColumnCollectionTable({
               }
             : {
                 column_name: renderColumnName('textControl'),
-                type: d => (d ? <Label>{String(d)}</Label> : null),
+                type: renderDataType,
                 expression: renderExpressionCell,
                 is_dttm: checkboxGenerator,
                 filterable: checkboxGenerator,
@@ -951,17 +1064,6 @@ function ColumnCollectionTable({
         }
       />
     </StyledColumnsTableWrapper>
-  );
-}
-
-function StackedField({ label, formElement }: StackedFieldProps): JSX.Element {
-  return (
-    <div>
-      <div>
-        <strong>{label}</strong>
-      </div>
-      <div>{formElement}</div>
-    </div>
   );
 }
 
@@ -1090,6 +1192,7 @@ function DatasourceEditor({
   addDangerToast,
   setIsEditing = () => {},
   onPendingSyncChange,
+  timeRangeLimits,
   database,
   runQuery,
   resetQuery,
@@ -1147,6 +1250,9 @@ function DatasourceEditor({
   const [metadataLoading, setMetadataLoading] = useState(false);
   // Fetched source columns awaiting Apply/Discard; the diff is computed at render.
   const [pendingSync, setPendingSync] = useState<ColumnMetadata[] | null>(null);
+  const [columnUsage, setColumnUsage] = useState<
+    ColumnUsageEntry[] | 'loading' | 'failed' | null
+  >(null);
   // How the next `syncMetadata` call runs: as a preview, or from fetched columns.
   const previewNextSync = useRef(false);
   const prefetchedColumns = useRef<ColumnMetadata[] | null>(null);
@@ -2311,15 +2417,93 @@ function DatasourceEditor({
     onPendingSyncChange?.(!!pendingSync);
   }, [pendingSync, onPendingSyncChange]);
 
-  const renderSyncPreview = useCallback(() => {
-    if (!pendingSync) {
+  const syncDescription = useMemo(
+    () =>
+      pendingSync
+        ? describeColumnSync(
+            currentColumns,
+            pendingSync,
+            datasource.main_dttm_col,
+          )
+        : null,
+    [pendingSync, currentColumns, datasource.main_dttm_col],
+  );
+  const affectedColumnsKey = JSON.stringify(
+    syncDescription?.affectedColumns ?? [],
+  );
+
+  useEffect(() => {
+    const columns: string[] = JSON.parse(affectedColumnsKey);
+    if (!datasource.id || columns.length === 0) {
+      setColumnUsage(null);
+      return undefined;
+    }
+    const controller = new AbortController();
+    setColumnUsage('loading');
+    fetchColumnUsage(datasource.id, columns, controller.signal)
+      .then(usage => setColumnUsage(listColumnUsage(usage)))
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setColumnUsage('failed');
+        }
+      });
+    return () => controller.abort();
+  }, [affectedColumnsKey, datasource.id]);
+
+  const renderColumnUsage = useCallback(() => {
+    if (columnUsage === 'loading') {
+      return <div>{t('Checking what uses these columns...')}</div>;
+    }
+    if (columnUsage === 'failed') {
+      return <div>{t('Could not check what uses these columns.')}</div>;
+    }
+    if (!columnUsage || columnUsage.length === 0) {
       return null;
     }
-    const { lines, removesMainDttmCol } = describeColumnSync(
-      currentColumns,
-      pendingSync,
-      datasource.main_dttm_col,
+    const renderEntries = (entries: ColumnUsageEntry[]) => (
+      <ul>
+        {entries.map(entry => (
+          <li key={entry.key}>
+            {entry.href ? (
+              <a
+                href={makeUrl(entry.href)}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {entry.label}
+              </a>
+            ) : (
+              entry.label
+            )}
+          </li>
+        ))}
+      </ul>
     );
+    const used = columnUsage.filter(entry => entry.exact);
+    const possible = columnUsage.filter(entry => !entry.exact);
+    return (
+      <div data-test="sync-preview-usage">
+        {used.length > 0 && (
+          <>
+            <div>{t('Used by:')}</div>
+            {renderEntries(used)}
+          </>
+        )}
+        {possible.length > 0 && (
+          <>
+            <div>{t('May be affected:')}</div>
+            {renderEntries(possible)}
+          </>
+        )}
+      </div>
+    );
+  }, [columnUsage]);
+
+  const renderSyncPreview = useCallback(() => {
+    if (!pendingSync || !syncDescription) {
+      return null;
+    }
+    const { lines, removesMainDttmCol } = syncDescription;
 
     return (
       <Alert
@@ -2333,6 +2517,7 @@ function DatasourceEditor({
                 <div key={line}>{line}</div>
               ))}
             </div>
+            {renderColumnUsage()}
             <Flex gap={theme?.sizeUnit ?? 4}>
               <Button
                 ref={applyButtonRef}
@@ -2358,8 +2543,8 @@ function DatasourceEditor({
     );
   }, [
     pendingSync,
-    currentColumns,
-    datasource.main_dttm_col,
+    syncDescription,
+    renderColumnUsage,
     theme,
     applyPendingSync,
   ]);
@@ -3246,59 +3431,11 @@ function DatasourceEditor({
             expression: () => ({ className: 'datasource-sql-cell' }),
           }}
           itemRenderers={{
-            metric_name: (v, onItemChange, _, record) => (
-              <FlexRowContainer>
-                {record.is_certified && (
-                  <CertifiedBadge
-                    certifiedBy={record.certified_by}
-                    details={record.certification_details}
-                  />
-                )}
-                {record.warning_markdown && (
-                  <WarningIconWithTooltip
-                    warningMarkdown={record.warning_markdown}
-                  />
-                )}
-                <EditableTitle
-                  canEdit
-                  title={v as string}
-                  onSaveTitle={onItemChange}
-                  maxWidth={300}
-                />
-              </FlexRowContainer>
-            ),
-            verbose_name: (v, onItemChange) => (
-              <TextControl value={v as string} onChange={onItemChange} />
-            ),
-            expression: (v: unknown) => (
-              <Tooltip title={t('Expand row to edit')}>
-                <Typography.Text
-                  code
-                  ellipsis
-                  css={css`
-                    cursor: default;
-                  `}
-                >
-                  {v as string}
-                </Typography.Text>
-              </Tooltip>
-            ),
-            description: (v, onItemChange, label) => (
-              <StackedField
-                label={label}
-                formElement={
-                  <TextControl value={v as string} onChange={onItemChange} />
-                }
-              />
-            ),
-            d3format: (v, onItemChange, label) => (
-              <StackedField
-                label={label}
-                formElement={
-                  <TextControl value={v as string} onChange={onItemChange} />
-                }
-              />
-            ),
+            metric_name: renderMetricName,
+            verbose_name: renderTextControl,
+            expression: renderMetricExpression,
+            description: renderStackedTextControl,
+            d3format: renderStackedTextControl,
           }}
           allowDeletes
           stickyHeader
@@ -3336,24 +3473,8 @@ function DatasourceEditor({
           collection={spatials ?? []}
           allowDeletes
           itemRenderers={{
-            name: (d, onChange) => (
-              <EditableTitle
-                canEdit
-                title={d as string}
-                onSaveTitle={onChange}
-              />
-            ),
-            config: (v, onChange) => (
-              <SpatialControl
-                value={
-                  v as {
-                    type: 'latlong' | 'delimited' | 'geohash';
-                  }
-                }
-                onChange={onChange}
-                choices={allCols?.map(col => [col, col] as [string, string])}
-              />
-            ),
+            name: renderSpatialName,
+            config: (v, onChange) => renderSpatialConfig(v, onChange, allCols),
           }}
         />
       ),
@@ -3543,7 +3664,7 @@ function DatasourceEditor({
         key: TABS_KEYS.SETTINGS,
         label: t('Settings'),
         children: (
-          <Row gutter={16}>
+          <Row gutter={timeRangeLimits ? [16, 16] : 16}>
             <Col xs={24} md={12}>
               <FormContainer>
                 {renderSettingsFieldset()}
@@ -3553,6 +3674,15 @@ function DatasourceEditor({
             <Col xs={24} md={12}>
               <FormContainer>{renderAdvancedFieldset()}</FormContainer>
             </Col>
+            {timeRangeLimits && (
+              <Col span={24}>
+                <FormContainer>
+                  <Fieldset title={t('Time range limits')}>
+                    {timeRangeLimits}
+                  </Fieldset>
+                </FormContainer>
+              </Col>
+            )}
           </Row>
         ),
       },
@@ -3587,6 +3717,7 @@ function DatasourceEditor({
       columnToReveal,
       renderSettingsFieldset,
       renderAdvancedFieldset,
+      timeRangeLimits,
       // `renderSpatialTab` is intentionally retained (see its definition above)
       // to preserve its translatable strings; referencing it here keeps it from
       // being flagged as an unused local without rendering the Spatial tab.

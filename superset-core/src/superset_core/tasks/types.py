@@ -18,9 +18,10 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Callable, Literal, TYPE_CHECKING, TypedDict, Union
+from typing import Any, Literal, TYPE_CHECKING, TypedDict, Union
 from uuid import UUID
 
 if TYPE_CHECKING:

@@ -613,6 +613,62 @@ const stateSchema = z.object({
   areaStyle: areaStyleSchema.optional(),
 });
 
+/**
+ * Reference lines drawn over a series: a statistic (min, max, average or
+ * median) of that series' data, or a fixed axis value. ECharts computes the
+ * statistic from the data being rendered, so the line follows dashboard
+ * filters. Labels take string templates only, as labelSchema does, and the
+ * two-point (coordinate pair) form of a data entry is not admitted.
+ */
+const markLineLabelSchema = z.object({
+  show: z.boolean().optional(),
+  position: z
+    .enum([
+      'start',
+      'middle',
+      'end',
+      'insideStartTop',
+      'insideStartBottom',
+      'insideMiddleTop',
+      'insideMiddleBottom',
+      'insideEndTop',
+      'insideEndBottom',
+    ])
+    .optional(),
+  distance: z.union([z.number(), z.array(z.number())]).optional(),
+  formatter: z.string().optional(),
+  color: colorSchema.optional(),
+  fontStyle: fontStyleSchema.optional(),
+  fontWeight: fontWeightSchema.optional(),
+  fontFamily: z.string().optional(),
+  fontSize: z.number().optional(),
+  lineHeight: z.number().optional(),
+});
+
+const markLineStyleSchema = z.object({
+  label: markLineLabelSchema.optional(),
+  lineStyle: lineStyleSchema.optional(),
+  symbol: z
+    .union([symbolTypeSchema, z.tuple([symbolTypeSchema, symbolTypeSchema])])
+    .optional(),
+  symbolSize: z.union([z.number(), z.array(z.number())]).optional(),
+});
+
+const markLineDataEntrySchema = markLineStyleSchema.extend({
+  type: z.enum(['min', 'max', 'average', 'median']).optional(),
+  name: z.string().optional(),
+  xAxis: z.union([z.number(), z.string()]).optional(),
+  yAxis: z.union([z.number(), z.string()]).optional(),
+  valueIndex: z.number().optional(),
+  valueDim: z.string().optional(),
+});
+
+export const markLineSchema = markLineStyleSchema.extend({
+  silent: z.boolean().optional(),
+  precision: z.number().optional(),
+  data: z.array(markLineDataEntrySchema).optional(),
+});
+
 export const seriesSchema = z.object({
   type: z.string().optional(),
   id: z.string().optional(),
@@ -649,6 +705,7 @@ export const seriesSchema = z.object({
   itemStyle: itemStyleSchema.optional(),
   lineStyle: lineStyleSchema.optional(),
   areaStyle: areaStyleSchema.optional(),
+  markLine: markLineSchema.optional(),
   emphasis: emphasisSchema.optional(),
   blur: stateSchema.optional(),
   select: stateSchema.optional(),
@@ -846,6 +903,7 @@ export type TooltipOption = z.infer<typeof tooltipSchema>;
 export type DataZoomOption = z.infer<typeof dataZoomSchema>;
 export type ToolboxOption = z.infer<typeof toolboxSchema>;
 export type VisualMapOption = z.infer<typeof visualMapSchema>;
+export type MarkLineOption = z.infer<typeof markLineSchema>;
 export type SeriesOption = z.infer<typeof seriesSchema>;
 export type GraphicElementOption = z.infer<typeof graphicElementSchema>;
 export type AxisPointerOption = z.infer<typeof axisPointerSchema>;

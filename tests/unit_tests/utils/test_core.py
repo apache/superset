@@ -37,6 +37,7 @@ from superset.utils.core import (
     check_is_safe_zip,
     DateColumn,
     extract_dataframe_dtypes,
+    extract_display_labels,
     FilterOperator,
     generic_find_constraint_name,
     generic_find_fk_constraint_name,
@@ -49,6 +50,7 @@ from superset.utils.core import (
     get_user_agent,
     is_test,
     markdown,
+    merge_custom_form_data,
     merge_extra_filters,
     merge_extra_form_data,
     merge_request_params,
@@ -1039,7 +1041,7 @@ def test_generic_find_fk_constraint_none_exist():
 
 
 def test_generic_find_uq_constraint_accepts_list():
-    """Regression pin for the ``list == set`` foot-gun (sc-112173).
+    """Regression pin for the ``list == set`` foot-gun.
 
     Migration ``df3d7e2eb9a4`` passed a list and silently never matched,
     because the helper compared it with ``==`` against a set. The helper
@@ -1460,6 +1462,47 @@ def test_merge_extra_filters():
     }
     merge_extra_filters(form_data)
     assert form_data == expected
+
+
+def test_merge_custom_form_data():
+    base = {"existing": 1, "groupby": ["country"], "override": "base"}
+    new = {"groupby": ["region"], "override": "new", "added": True}
+    assert merge_custom_form_data(base, new) == {
+        "existing": 1,
+        "groupby": ["country", "region"],
+        "override": "new",
+        "added": True,
+    }
+    # inputs are not mutated
+    assert base == {"existing": 1, "groupby": ["country"], "override": "base"}
+    assert new == {"groupby": ["region"], "override": "new", "added": True}
+    assert merge_custom_form_data({}, {}) == {}
+
+
+def test_merge_extra_form_data_append_keys():
+    form_data = {
+        "viz_type": "table",
+        "custom_form_data": {"existing": 1, "groupby": ["country"]},
+        "interactive_groupby": ["country"],
+        "extra_form_data": {
+            "custom_form_data": {"groupby": ["region"]},
+            "interactive_groupby": ["region"],
+            "interactive_highlight": ["region"],
+            "interactive_drilldown": ["city"],
+            "time_range": "Last 7 days",
+        },
+    }
+    merge_extra_form_data(form_data)
+    assert form_data["custom_form_data"] == {
+        "existing": 1,
+        "groupby": ["country", "region"],
+    }
+    assert form_data["interactive_groupby"] == ["country", "region"]
+    assert form_data["interactive_highlight"] == ["region"]
+    assert form_data["interactive_drilldown"] == ["city"]
+    assert form_data["time_range"] == "Last 7 days"
+    assert "extra_form_data" not in form_data
+    assert "key" not in form_data
 
 
 def test_merge_extra_filters_ignores_empty_filters():
@@ -2485,3 +2528,76 @@ def test_extract_dataframe_dtypes_with_duplicate_columns() -> None:
     df = pd.DataFrame([[1, 2, 3]], columns=["a", "b", "a"])
     result = extract_dataframe_dtypes(df)
     assert len(result) == 3
+
+
+def _display_labels_datasource(
+    columns: list[Any], metrics: list[Any] | None = None
+) -> MagicMock:
+    datasource = MagicMock()
+    datasource.columns = columns
+    datasource.metrics = metrics or []
+    return datasource
+
+
+def test_extract_display_labels_accepts_dict_column_metadata() -> None:
+    """Dict-shaped column metadata resolves to its verbose name without raising."""
+    datasource = _display_labels_datasource(
+        [
+            {"column_name": "revenue", "verbose_name": "Revenue"},
+            {"column_name": "region", "is_dttm": False},
+            {"is_dttm": False},
+        ]
+    )
+    assert extract_display_labels(
+        {"revenue": ["revenue"], "region": ["region"]},
+        ["revenue", "region"],
+        datasource,
+    ) == ["Revenue", "region"]
+
+
+def test_extract_display_labels_uses_orm_column_verbose_name() -> None:
+    """ORM-style columns resolve to verbose_name, falling back to column_name."""
+    datasource = _display_labels_datasource(
+        [
+            MagicMock(column_name="revenue", verbose_name="Revenue"),
+            MagicMock(column_name="region", verbose_name=None),
+        ]
+    )
+    assert extract_display_labels({}, ["revenue", "region", "other"], datasource) == [
+        "Revenue",
+        "region",
+        "other",
+    ]
+
+
+def test_extract_display_labels_does_not_leak_alias_onto_raw_column() -> None:
+    """An adhoc alias of a column does not relabel the raw column itself."""
+    datasource = _display_labels_datasource(
+        [MagicMock(column_name="revenue", verbose_name="Revenue")]
+    )
+    label_map = {"revenue": ["revenue"], "Revenue copy": ["revenue"]}
+    assert extract_display_labels(
+        label_map, ["revenue", "Revenue copy"], datasource
+    ) == ["Revenue", "Revenue copy"]
+
+
+def test_extract_display_labels_handles_missing_label_map() -> None:
+    """A payload without a label map still yields one label per column."""
+    assert extract_display_labels({}, ["a", "b"]) == ["a", "b"]
+    assert extract_display_labels({}, []) == []
+
+
+def test_extract_display_labels_uses_saved_metric_verbose_name() -> None:
+    """Saved metrics resolve to their verbose name, as dicts or objects."""
+    datasource = _display_labels_datasource(
+        [],
+        [
+            {"metric_name": "sum__num", "verbose_name": "Yearly Total"},
+            MagicMock(metric_name="count", verbose_name="Row Count"),
+        ],
+    )
+    assert extract_display_labels(
+        {"sum__num": ["sum__num"], "count": ["count"]},
+        ["sum__num", "count"],
+        datasource,
+    ) == ["Yearly Total", "Row Count"]

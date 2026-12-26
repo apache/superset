@@ -31,8 +31,9 @@ from superset.canvas.definition.ops import (
     SETTINGS_ID,
     Touch,
 )
-from superset.canvas.definition.schemas import empty_definition
+from superset.canvas.definition.schemas import empty_definition, ROOT_ID
 from superset.canvas.definition.validation import DefinitionValidationError
+from superset.exceptions import SupersetSecurityException
 from tests.unit_tests.canvas.fixtures import (
     canvas_widget_types,
     FakeResolver,
@@ -685,6 +686,131 @@ def test_a_container_grows_to_fit_a_child_pushed_down() -> None:
     assert result["nodes"]["below"]["layout"]["row"] == 9
 
 
+def test_a_container_shrinks_when_its_bottom_child_is_removed() -> None:
+    doc = build(
+        add(
+            "group", id="kpis", layout={"col": 1, "row": 1, "colSpan": 24, "rowSpan": 8}
+        ),
+        add(
+            "chart-1",
+            id="a",
+            parent="kpis",
+            layout={"col": 1, "row": 1, "colSpan": 12, "rowSpan": 4},
+        ),
+        add(
+            "chart-2",
+            id="b",
+            parent="kpis",
+            layout={"col": 1, "row": 5, "colSpan": 12, "rowSpan": 4},
+        ),
+        add(
+            "chart-3",
+            id="below",
+            layout={"col": 1, "row": 9, "colSpan": 24, "rowSpan": 4},
+        ),
+    )
+
+    result, _ = apply(doc, {"op": "remove", "id": "b"})
+
+    # No empty band where b was: the group closes around a. What sat below
+    # the group stays put; only a tidy pulls it up.
+    assert result["nodes"]["kpis"]["layout"]["rowSpan"] == 4
+    assert result["nodes"]["below"]["layout"]["row"] == 9
+
+
+def test_a_container_shrinks_when_a_child_is_moved_out_of_it() -> None:
+    doc = build(
+        add(
+            "group", id="kpis", layout={"col": 1, "row": 1, "colSpan": 24, "rowSpan": 8}
+        ),
+        add(
+            "chart-1",
+            id="a",
+            parent="kpis",
+            layout={"col": 1, "row": 1, "colSpan": 12, "rowSpan": 4},
+        ),
+        add(
+            "chart-2",
+            id="b",
+            parent="kpis",
+            layout={"col": 1, "row": 5, "colSpan": 12, "rowSpan": 4},
+        ),
+    )
+
+    result, _ = apply(doc, {"op": "move", "id": "b", "parent": ROOT_ID})
+
+    assert result["nodes"]["kpis"]["layout"]["rowSpan"] == 4
+
+
+def test_a_container_shrinks_when_a_container_inside_it_does() -> None:
+    doc = build(
+        add(
+            "group",
+            id="outer",
+            layout={"col": 1, "row": 1, "colSpan": 24, "rowSpan": 9},
+        ),
+        add(
+            "group",
+            id="inner",
+            parent="outer",
+            layout={"col": 1, "row": 1, "colSpan": 12, "rowSpan": 8},
+        ),
+        add(
+            "chart-1",
+            id="a",
+            parent="inner",
+            layout={"col": 1, "row": 1, "colSpan": 6, "rowSpan": 4},
+        ),
+        add(
+            "chart-2",
+            id="b",
+            parent="inner",
+            layout={"col": 1, "row": 5, "colSpan": 6, "rowSpan": 4},
+        ),
+    )
+
+    result, _ = apply(doc, {"op": "remove", "id": "b"})
+
+    # No empty band in the outer group where the inner one gave rows back.
+    assert result["nodes"]["inner"]["layout"]["rowSpan"] == 4
+    assert result["nodes"]["outer"]["layout"]["rowSpan"] == 4
+
+
+def test_a_tabs_container_shrinks_when_a_tab_loses_content() -> None:
+    doc = build(
+        add("tabs", id="t", layout=_layout(1, 1, 24, 10)),
+        add("tab", id="tab", parent="t"),
+        add("chart-1", parent="tab", layout=_layout(1, 1, 12, 4)),
+        add("chart-2", id="b", parent="tab", layout=_layout(1, 5, 12, 4)),
+        add("chart-3", id="below", layout=_layout(1, 11, 24, 2)),
+    )
+
+    result, _ = apply(doc, {"op": "remove", "id": "b"})
+
+    assert result["nodes"]["t"]["layout"]["rowSpan"] == 4
+    assert result["nodes"]["below"]["layout"]["row"] == 11
+
+
+def test_a_container_does_not_shrink_below_its_minimum() -> None:
+    rules = changed_rules("group", min_row_span=6)
+    doc = apply_with(
+        rules,
+        empty_definition(),
+        add("group", id="g", layout=_layout(1, 1, 24, 8)),
+        add("chart-1", parent="g", layout=_layout(1, 1, 6, 2)),
+        add("chart-2", id="b", parent="g", layout=_layout(1, 3, 6, 6)),
+    )
+
+    result, _ = apply_operations(
+        doc,
+        ops({"op": "remove", "id": "b"}),
+        widget_types=rules,
+        resolver=FakeResolver(),
+    )
+
+    assert result["nodes"]["g"]["layout"]["rowSpan"] == 6
+
+
 def test_a_container_keeps_a_height_its_children_fit_in() -> None:
     doc = build(
         add(
@@ -1077,6 +1203,365 @@ def test_binding_a_dataset_the_user_cannot_read_is_refused(mocker: Any) -> None:
             _apply_bound(empty_definition(), op)
 
 
+def test_binding_a_semantic_view_the_user_cannot_read_is_refused(
+    mocker: Any,
+) -> None:
+    datasets = mocker.patch(
+        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_semantic_views",
+        side_effect=lambda ids: set(ids),
+    )
+    binding = {"dataBinding": {"semanticViewId": 9}}
+
+    with pytest.raises(OperationError, match="semantic view 9"):
+        _apply_bound(
+            empty_definition(), {"op": "add", "widgetType": "bound", "props": binding}
+        )
+    datasets.assert_called_once_with(set())
+
+
+def test_a_versioned_semantic_view_binding_takes_the_views_current_version(
+    mocker: Any,
+) -> None:
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_semantic_views", return_value=set()
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.unsupported_semantic_views", return_value={}
+    )
+    version = mocker.patch(
+        "superset.canvas.definition.ops.current_selection_version",
+        return_value="v2",
+    )
+
+    definition, _ = _apply_bound(
+        empty_definition(),
+        {
+            "op": "add",
+            "id": "tile",
+            "widgetType": "note",
+            "props": {"dataBinding": {"semanticViewId": 9, "metrics": ["revenue"]}},
+        },
+    )
+
+    assert definition["nodes"]["tile"]["props"]["dataBinding"] == {
+        "semanticViewId": 9,
+        "metrics": ["revenue"],
+        "semanticSelectionVersion": "v2",
+    }
+    version.assert_called_once_with(9)
+
+
+def test_a_selection_version_that_is_set_is_kept(mocker: Any) -> None:
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_semantic_views", return_value=set()
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.unsupported_semantic_views", return_value={}
+    )
+    version = mocker.patch(
+        "superset.canvas.definition.ops.current_selection_version",
+        return_value="v3",
+    )
+    binding = {"semanticViewId": 9, "semanticSelectionVersion": "v2"}
+
+    definition, _ = _apply_bound(
+        empty_definition(),
+        {
+            "op": "add",
+            "id": "tile",
+            "widgetType": "note",
+            "props": {"dataBinding": binding},
+        },
+    )
+
+    assert definition["nodes"]["tile"]["props"]["dataBinding"] == binding
+    version.assert_not_called()
+
+
+def test_a_props_write_without_a_version_keeps_the_previous_one(
+    mocker: Any,
+) -> None:
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_semantic_views", return_value=set()
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.unsupported_semantic_views", return_value={}
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.current_selection_version",
+        return_value="v3",
+    )
+    canvas = empty_definition()
+    canvas["root"]["children"] = ["n"]
+    canvas["nodes"]["n"] = {
+        "widgetType": "note",
+        "schemaVersion": 1,
+        "props": {
+            "dataBinding": {"semanticViewId": 9, "semanticSelectionVersion": "v2"}
+        },
+        "layout": {},
+    }
+
+    result, _ = _apply_bound(
+        canvas,
+        {"op": "set_props", "id": "n", "props": {"dataBinding": {"semanticViewId": 9}}},
+    )
+    assert result["nodes"]["n"]["props"]["dataBinding"] == {
+        "semanticViewId": 9,
+        "semanticSelectionVersion": "v2",
+    }
+
+    # Another view has no version to carry over, so it takes the current one.
+    result, _ = _apply_bound(
+        canvas,
+        {"op": "set_props", "id": "n", "props": {"dataBinding": {"semanticViewId": 8}}},
+    )
+    assert result["nodes"]["n"]["props"]["dataBinding"] == {
+        "semanticViewId": 8,
+        "semanticSelectionVersion": "v3",
+    }
+
+
+def test_a_binding_stored_without_a_version_takes_one_only_once_repicked(
+    mocker: Any,
+) -> None:
+    """Stored for the same view without a version, the binding was made under
+    an older one, or before the view had one, and the query refuses it. A
+    retitle must not mark it current; picking its members again does."""
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_semantic_views", return_value=set()
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.unsupported_semantic_views", return_value={}
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.current_selection_version",
+        return_value="v3",
+    )
+    binding = {"semanticViewId": 9, "metrics": ["revenue"]}
+    canvas = empty_definition()
+    canvas["root"]["children"] = ["n"]
+    canvas["nodes"]["n"] = {
+        "widgetType": "note",
+        "schemaVersion": 1,
+        "props": {"title": "a", "dataBinding": binding},
+        "layout": {},
+    }
+
+    result, _ = _apply_bound(
+        canvas,
+        {
+            "op": "set_props",
+            "id": "n",
+            "props": {"title": "b", "dataBinding": binding},
+        },
+    )
+    assert result["nodes"]["n"]["props"]["dataBinding"] == binding
+
+    repicked = {"semanticViewId": 9, "metrics": ["profit"]}
+    result, _ = _apply_bound(
+        canvas,
+        {
+            "op": "set_props",
+            "id": "n",
+            "props": {"title": "a", "dataBinding": repicked},
+        },
+    )
+    assert result["nodes"]["n"]["props"]["dataBinding"] == {
+        **repicked,
+        "semanticSelectionVersion": "v3",
+    }
+
+
+def test_a_filter_stored_without_a_version_takes_one_only_for_a_new_column(
+    mocker: Any,
+) -> None:
+    from superset.canvas.definition.ops import with_selection_versions
+
+    mocker.patch(
+        "superset.canvas.definition.ops.current_selection_version", return_value="v3"
+    )
+    stored = {"title": "Region", "semanticViewId": 9, "column": "region"}
+
+    assert with_selection_versions({**stored, "title": "Area"}, stored) == {
+        **stored,
+        "title": "Area",
+    }
+    assert with_selection_versions({**stored, "column": "country"}, stored) == {
+        **stored,
+        "column": "country",
+        "semanticSelectionVersion": "v3",
+    }
+
+
+def test_retitling_a_widget_bound_to_an_uninstalled_provider_is_allowed(
+    mocker: Any,
+) -> None:
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_semantic_views", return_value=set()
+    )
+    unsupported = mocker.patch(
+        "superset.canvas.definition.ops.unsupported_semantic_views",
+        return_value={9: "gone"},
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.current_selection_version", return_value=None
+    )
+    bound = {"title": "a", "dataBinding": {"semanticViewId": 9}}
+    canvas = empty_definition()
+    canvas["root"]["children"] = ["n"]
+    canvas["nodes"]["n"] = {
+        "widgetType": "note",
+        "schemaVersion": 1,
+        "props": bound,
+        "layout": {},
+    }
+
+    result, _ = _apply_bound(
+        canvas, {"op": "set_props", "id": "n", "props": {**bound, "title": "b"}}
+    )
+    assert result["nodes"]["n"]["props"]["title"] == "b"
+    unsupported.assert_not_called()
+
+    with pytest.raises(OperationError, match="'gone'"):
+        _apply_bound(
+            canvas,
+            {
+                "op": "set_props",
+                "id": "n",
+                "props": {**bound, "dataBinding": {"semanticViewId": 9, "x": 1}},
+            },
+        )
+
+
+def test_retitling_a_widget_entity_skips_the_provider_check(mocker: Any) -> None:
+    from superset.canvas.definition.ops import entity_props
+
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_semantic_views", return_value=set()
+    )
+    unsupported = mocker.patch(
+        "superset.canvas.definition.ops.unsupported_semantic_views",
+        return_value={9: "gone"},
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.current_selection_version", return_value=None
+    )
+    bound = {"title": "a", "dataBinding": {"semanticViewId": 9}}
+
+    props, _ = entity_props(
+        "bound",
+        {**bound, "title": "b"},
+        1,
+        widget_types=_bound_widget_types(),
+        previous=bound,
+    )
+    assert props["title"] == "b"
+    unsupported.assert_not_called()
+
+
+def test_an_unversioned_view_and_a_dataset_get_no_selection_version(
+    mocker: Any,
+) -> None:
+    from superset.canvas.definition.ops import with_selection_versions
+
+    mocker.patch(
+        "superset.canvas.definition.ops.current_selection_version", return_value=None
+    )
+
+    assert with_selection_versions({"semanticViewId": 9, "column": "c"}) == {
+        "semanticViewId": 9,
+        "column": "c",
+    }
+    assert with_selection_versions({"dataBinding": {"datasetId": 9}}) == {
+        "dataBinding": {"datasetId": 9}
+    }
+
+
+def test_the_current_selection_version_is_read_from_a_readable_view(
+    mocker: Any,
+) -> None:
+    from superset.canvas.definition.ops import current_selection_version
+
+    enabled = mocker.patch(
+        "superset.semantic_layers.access.is_semantic_layers_enabled",
+        return_value=True,
+    )
+    view = mocker.MagicMock()
+    view.implementation.selection_identity_version = "v2"
+    get = mocker.patch("superset.db.session.get", return_value=view)
+
+    assert current_selection_version(9) == "v2"
+    view.raise_for_access.assert_called_once()
+
+    view.raise_for_access.side_effect = SupersetSecurityException(mocker.MagicMock())
+    assert current_selection_version(9) is None
+
+    get.return_value = None
+    assert current_selection_version(9) is None
+
+    enabled.return_value = False
+    assert current_selection_version(9) is None
+
+
+def test_binding_a_view_whose_provider_is_not_installed_is_refused(
+    mocker: Any,
+) -> None:
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_semantic_views", return_value=set()
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.unsupported_semantic_views",
+        return_value={9: "gone"},
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.installed_semantic_providers",
+        return_value=["pg"],
+    )
+    binding = {"dataBinding": {"semanticViewId": 9}}
+
+    with pytest.raises(OperationError, match="'gone'.*not installed.*pg"):
+        _apply_bound(
+            empty_definition(), {"op": "add", "widgetType": "bound", "props": binding}
+        )
+
+
+def test_the_installed_providers_decide_which_views_are_supported(
+    mocker: Any,
+) -> None:
+    from superset.canvas.definition.ops import (
+        installed_semantic_providers,
+        unsupported_semantic_views,
+    )
+
+    mocker.patch.dict("superset.semantic_layers.registry.registry", {"pg": object()})
+    views = [
+        mocker.MagicMock(id=3, semantic_layer=mocker.MagicMock(type="pg")),
+        mocker.MagicMock(id=4, semantic_layer=mocker.MagicMock(type="gone")),
+    ]
+    mocker.patch("superset.db.session.query").return_value.filter.return_value = views
+
+    assert unsupported_semantic_views([3, 4]) == {4: "gone"}
+    assert unsupported_semantic_views([]) == {}
+    assert installed_semantic_providers() == ["pg"]
+
+
+def test_every_semantic_view_is_unreadable_while_semantic_layers_are_off(
+    mocker: Any,
+) -> None:
+    from superset.canvas.definition.ops import unreadable_semantic_views
+
+    mocker.patch(
+        "superset.semantic_layers.access.is_semantic_layers_enabled",
+        return_value=False,
+    )
+
+    assert unreadable_semantic_views([3, 4]) == {3, 4}
+
+
 def test_editing_a_widget_bound_by_someone_else_needs_no_dataset_access(
     mocker: Any,
 ) -> None:
@@ -1195,3 +1680,319 @@ def test_a_placed_layout_is_stored_and_logged_as_parsed() -> None:
 
     assert result["nodes"]["a"]["layout"] == {"col": 2, "row": 1, "colSpan": 4}
     assert applied[0].op["layout"] == {"col": 2, "row": 1, "colSpan": 4}
+
+
+def _rows(definition: dict[str, Any]) -> dict[str, tuple[int, int, int]]:
+    """Each node's stored (col, row, rowSpan)."""
+    return {
+        node_id: (
+            node["layout"].get("col"),
+            node["layout"].get("row"),
+            node["layout"].get("rowSpan"),
+        )
+        for node_id, node in definition["nodes"].items()
+    }
+
+
+def test_removing_a_widget_leaves_its_gap_for_a_tidy() -> None:
+    doc = build(*_placed((1, 1, 24, 2), (1, 3, 24, 4), (1, 7, 12, 2)))
+
+    result, _ = apply(doc, {"op": "remove", "id": "n1"})
+    assert _rows(result) == {"n0": (1, 1, 2), "n2": (1, 7, 2)}
+
+    result, _ = apply(result, {"op": "tidy"})
+    assert _rows(result) == {"n0": (1, 1, 2), "n2": (1, 3, 2)}
+
+
+def test_a_grid_nobody_writes_to_keeps_its_gaps() -> None:
+    from superset.canvas.definition.validation import normalize_definition
+
+    gappy = empty_definition()
+    gappy["root"]["children"] = ["a"]
+    gappy["nodes"]["a"] = {
+        "widgetId": "chart-1",
+        "layout": {"col": 1, "row": 9, "colSpan": 12, "rowSpan": 2},
+    }
+
+    result = normalize_definition(gappy, canvas_widget_types(), FakeResolver())
+
+    assert result["nodes"]["a"]["layout"]["row"] == 9
+
+
+def test_a_place_keeps_the_gap_above_it() -> None:
+    doc = apply_operations(
+        {
+            **empty_definition(),
+            "root": {
+                "layout": {"columns": 24},
+                "children": ["g", "loose"],
+            },
+            "nodes": {
+                "g": {
+                    "widgetType": "group",
+                    "schemaVersion": 1,
+                    "props": {},
+                    "layout": {"col": 1, "row": 1, "colSpan": 12, "rowSpan": 10},
+                    "children": ["inner"],
+                },
+                "inner": {
+                    "widgetId": "chart-1",
+                    "layout": {"col": 1, "row": 5, "colSpan": 6, "rowSpan": 2},
+                },
+                "loose": {
+                    "widgetId": "chart-2",
+                    "layout": {"col": 13, "row": 20, "colSpan": 12, "rowSpan": 2},
+                },
+            },
+        },
+        [],
+        widget_types=canvas_widget_types(),
+        resolver=FakeResolver(),
+    )[0]
+
+    result, _ = apply(doc, {"op": "rename", "id": "inner", "name": "Renamed"})
+    assert result["nodes"]["inner"]["layout"]["row"] == 5
+    assert result["nodes"]["loose"]["layout"]["row"] == 20
+
+    result, _ = apply(
+        doc,
+        {
+            "op": "place",
+            "id": "inner",
+            "layout": {"col": 7, "row": 5, "colSpan": 6, "rowSpan": 2},
+        },
+    )
+    # Nothing above it in its group, and it stays at the row it was put on.
+    assert result["nodes"]["inner"]["layout"]["row"] == 5
+    assert result["nodes"]["loose"]["layout"]["row"] == 20
+
+
+def test_a_drop_onto_a_row_takes_its_height_and_logs_what_was_asked() -> None:
+    doc = build(*_placed((1, 1, 12, 6), (1, 7, 8, 2)))
+    asked = _layout(13, 1, 8, 2)
+
+    result, applied = apply(doc, {"op": "place", "id": "n1", "layout": asked})
+
+    assert result["nodes"]["n1"]["layout"] == _layout(13, 1, 8, 6)
+    # Replaying the logged operation drops it into the row again.
+    assert applied[0].op["layout"] == asked
+
+
+def test_a_resize_keeps_the_height_it_asked_for() -> None:
+    doc = build(*_placed((1, 1, 12, 6), (13, 1, 8, 2)))
+
+    result, _ = apply(doc, {"op": "place", "id": "n1", "layout": _layout(13, 1, 8, 3)})
+
+    assert result["nodes"]["n1"]["layout"] == _layout(13, 1, 8, 3)
+
+
+def test_a_dropped_row_height_is_clamped_to_the_widget() -> None:
+    doc = build(
+        add("chart-1", layout=_layout(1, 1, 12, 6)),
+        add("xchart-1", layout=_layout(1, 7, 8, 2)),
+    )
+
+    result = apply_with(
+        changed_rules("xchart", max_row_span=4),
+        doc,
+        {"op": "place", "id": "n1", "layout": _layout(13, 1, 8, 2)},
+    )
+
+    assert result["nodes"]["n1"]["layout"] == _layout(13, 1, 8, 4)
+
+
+def test_a_move_into_another_grid_drops_into_its_row() -> None:
+    doc = build(
+        add("group", id="g", layout=_layout(1, 1, 24, 8)),
+        add("chart-1", parent="g", layout=_layout(1, 1, 6, 5)),
+        add("chart-2", layout=_layout(1, 9, 6, 2)),
+    )
+
+    result, _ = apply(
+        doc,
+        {
+            "op": "move",
+            "id": "n1",
+            "parent": "g",
+            "layout": _layout(7, 1, 6, 2),
+        },
+    )
+
+    assert result["nodes"]["n1"]["layout"] == _layout(7, 1, 6, 5)
+
+
+def test_tidy_evens_out_rows_and_closes_gaps_in_one_step() -> None:
+    rules = changed_rules("xchart", max_row_span=3)
+    doc = apply_with(
+        rules,
+        empty_definition(),
+        add("chart-1", layout=_layout(1, 1, 8, 2)),
+        add("chart-2", layout=_layout(9, 1, 8, 5)),
+        add("xchart-1", layout=_layout(17, 1, 8, 2)),
+        add("chart-3", layout=_layout(1, 12, 24, 2)),
+    )
+
+    result, applied = apply_operations(
+        doc, ops({"op": "tidy"}), widget_types=rules, resolver=FakeResolver()
+    )
+
+    assert _rows(result) == {
+        "n0": (1, 1, 5),
+        "n1": (9, 1, 5),
+        "n2": (17, 1, 3),
+        "n3": (1, 6, 2),
+    }
+    assert [entry.op for entry in applied] == [{"op": "tidy"}]
+    # Layout help, like compaction: nothing is touched, so nothing is strict.
+    assert applied[0].touched == []
+
+
+def test_tidy_leaves_a_stack_beside_a_tall_widget_and_a_second_does_nothing() -> None:
+    doc = build(
+        add("chart-1", layout=_layout(1, 1, 8, 2)),
+        add("chart-2", layout=_layout(9, 1, 8, 5)),
+        add("chart-3", layout=_layout(1, 3, 8, 2)),
+        add("chart-4", layout=_layout(17, 1, 8, 1)),
+    )
+
+    once, _ = apply(doc, {"op": "tidy"})
+    twice, _ = apply(once, {"op": "tidy"})
+
+    # chart-1 has chart-3 under it, so neither moves; chart-4 stands alone.
+    assert _rows(once) == {
+        "n0": (1, 1, 2),
+        "n1": (9, 1, 5),
+        "n2": (1, 3, 2),
+        "n3": (17, 1, 5),
+    }
+    assert _rows(twice) == _rows(once)
+
+
+def test_tidy_keeps_a_child_whose_width_predates_a_raised_minimum() -> None:
+    doc = build(
+        add("chart-1", layout=_layout(1, 1, 6, 2)),
+        add("chart-2", layout=_layout(7, 1, 6, 4)),
+    )
+    rules = changed_rules("chart", min_col_span=8)
+
+    result, _ = apply_operations(
+        doc, ops({"op": "tidy"}), widget_types=rules, resolver=FakeResolver()
+    )
+
+    assert _rows(result) == {"n0": (1, 1, 4), "n1": (7, 1, 4)}
+    assert result["nodes"]["n0"]["layout"]["colSpan"] == 6
+
+
+def test_tidy_reaches_every_grid_or_only_the_one_named() -> None:
+    doc = build(
+        add("group", id="g", layout=_layout(1, 1, 24, 10)),
+        add("chart-1", parent="g", layout=_layout(1, 1, 6, 2)),
+        add("chart-2", parent="g", layout=_layout(7, 1, 6, 4)),
+        add("chart-3", layout=_layout(1, 11, 12, 2)),
+        add("chart-4", layout=_layout(13, 11, 12, 1)),
+    )
+
+    everywhere, _ = apply(doc, {"op": "tidy"})
+    assert everywhere["nodes"]["n0"]["layout"]["rowSpan"] == 4
+    assert everywhere["nodes"]["n3"]["layout"]["rowSpan"] == 2
+
+    group_only, _ = apply(doc, {"op": "tidy", "parent": "g"})
+    assert group_only["nodes"]["n0"]["layout"]["rowSpan"] == 4
+    assert group_only["nodes"]["n3"]["layout"]["rowSpan"] == 1
+
+
+def test_tidy_refuses_what_is_not_a_grid() -> None:
+    doc = build(add("chart-1", id="leaf"))
+
+    with pytest.raises(OperationError, match="not lay its children out on a grid"):
+        apply(doc, {"op": "tidy", "parent": "leaf"})
+    with pytest.raises(OperationError, match="unknown node"):
+        apply(doc, {"op": "tidy", "parent": "gone"})
+
+
+def test_tidy_is_accepted_by_both_write_requests() -> None:
+    from superset.canvas.definition.schemas import (
+        ApplyOperationsRequest,
+        DraftOperationsRequest,
+    )
+
+    ApplyOperationsRequest.model_validate({"base_revision": 0, "ops": [{"op": "tidy"}]})
+    DraftOperationsRequest.model_validate(
+        {"revision": 0, "ops": [{"op": "tidy", "parent": "g"}]}
+    )
+
+
+def _failing_migrator(props: dict[str, Any]) -> dict[str, Any]:
+    raise RuntimeError("cannot migrate")
+
+
+class _StoredAt(FakeResolver):
+    """Widget entities whose props were saved at ``version``."""
+
+    def __init__(self, version: int) -> None:
+        super().__init__()
+        self.version = version
+
+    def widgets(self, widget_ids: Any) -> dict[str, StoredWidget]:
+        return {
+            widget_id: dataclasses.replace(stored, schema_version=self.version)
+            for widget_id, stored in super().widgets(widget_ids).items()
+        }
+
+
+@pytest.mark.parametrize("cause", ["newer-version", "failing-migrator"])
+def test_a_full_replacement_repairs_props_that_cannot_be_upgraded(
+    cause: str,
+) -> None:
+    """Stored props that can't migrate are compared as stored, not refused."""
+    widget_types = canvas_widget_types()
+    if cause == "failing-migrator":
+        widget_types["chart"] = type(
+            "BrokenChart",
+            (widget_types["chart"],),
+            {"schema_version": 2, "migrators": {1: _failing_migrator}},
+        )
+        stored_version = 1
+    else:
+        stored_version = widget_types["chart"].schema_version + 1
+    current = widget_types["chart"].schema_version
+    doc = build(add("chart-1"))
+    pending: dict[str, StoredWidget] = {}
+
+    apply_operations(
+        doc,
+        ops({"op": "set_props", "id": "n0", "props": {"metric": "avg"}}),
+        widget_types=widget_types,
+        resolver=_StoredAt(stored_version),
+        new_id=sequential_ids(),
+        pending=pending,
+        new_widget_id=sequential_widget_ids(),
+    )
+
+    assert pending["chart-1"].props == {"metric": "avg"}
+    assert pending["chart-1"].schema_version == current
+
+
+def test_a_full_replacement_repairs_inline_props_at_a_newer_version() -> None:
+    doc = build({"op": "add", "widgetType": "markdown", "props": {"title": "A"}})
+    doc["nodes"]["n0"]["schemaVersion"] = 99
+
+    result, _ = apply(doc, {"op": "set_props", "id": "n0", "props": {"title": "B"}})
+
+    assert result["nodes"]["n0"]["props"] == {"title": "B"}
+    assert result["nodes"]["n0"]["schemaVersion"] == 1
+
+
+def test_entity_props_repairs_previous_props_that_cannot_be_upgraded() -> None:
+    from superset.canvas.definition.ops import entity_props
+
+    props, version = entity_props(
+        "chart",
+        {"metric": "avg"},
+        None,
+        widget_types=canvas_widget_types(),
+        previous={"metric": "sum"},
+        previous_version=99,
+    )
+
+    assert (props, version) == ({"metric": "avg"}, 1)

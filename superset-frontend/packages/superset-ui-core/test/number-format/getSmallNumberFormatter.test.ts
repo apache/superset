@@ -26,57 +26,53 @@ import {
 
 const defaultFormatter = getNumberFormatter('.8%');
 
-describe('getSmallNumberFormatter', () => {
-  test('returns defaultFormatter when d3SmallNumberFormat is undefined', () => {
-    expect(getSmallNumberFormatter(defaultFormatter, undefined)).toBe(
-      defaultFormatter,
-    );
-  });
+test('getSmallNumberFormatter returns defaultFormatter when d3SmallNumberFormat is undefined', () => {
+  expect(getSmallNumberFormatter(defaultFormatter, undefined)).toBe(
+    defaultFormatter,
+  );
+});
 
-  test('returns defaultFormatter when d3SmallNumberFormat is null (JSON round-trip)', () => {
-    expect(getSmallNumberFormatter(defaultFormatter, null)).toBe(
-      defaultFormatter,
-    );
-  });
+test('getSmallNumberFormatter returns defaultFormatter when d3SmallNumberFormat is null (JSON round-trip)', () => {
+  expect(getSmallNumberFormatter(defaultFormatter, null)).toBe(
+    defaultFormatter,
+  );
+});
 
-  test('returns defaultFormatter when d3SmallNumberFormat is empty string (cleared Select)', () => {
-    expect(getSmallNumberFormatter(defaultFormatter, '')).toBe(
-      defaultFormatter,
-    );
-  });
+test('getSmallNumberFormatter returns defaultFormatter when d3SmallNumberFormat is empty string (cleared Select)', () => {
+  expect(getSmallNumberFormatter(defaultFormatter, '')).toBe(defaultFormatter);
+});
 
-  test('returns defaultFormatter when d3SmallNumberFormat is whitespace', () => {
-    expect(getSmallNumberFormatter(defaultFormatter, '  ')).toBe(
-      defaultFormatter,
-    );
-  });
+test('getSmallNumberFormatter returns defaultFormatter when d3SmallNumberFormat is whitespace', () => {
+  expect(getSmallNumberFormatter(defaultFormatter, '  ')).toBe(
+    defaultFormatter,
+  );
+});
 
-  test('returns a NumberFormatter when d3SmallNumberFormat is a valid format', () => {
-    const result = getSmallNumberFormatter(defaultFormatter, ',.4f');
-    expect(result).toBeInstanceOf(NumberFormatter);
-    expect(result).not.toBe(defaultFormatter);
-    expect(result!(0.12345)).toBe('0.1235');
-  });
+test('getSmallNumberFormatter returns a NumberFormatter when d3SmallNumberFormat is a valid format', () => {
+  const result = getSmallNumberFormatter(defaultFormatter, ',.4f');
+  expect(result).toBeInstanceOf(NumberFormatter);
+  expect(result).not.toBe(defaultFormatter);
+  expect(result!(0.12345)).toBe('0.1235');
+});
 
-  test('returns a CurrencyFormatter when currencyFormat is provided', () => {
-    const result = getSmallNumberFormatter(defaultFormatter, ',.4f', {
-      symbol: 'USD',
-      symbolPosition: 'prefix',
-    });
-    expect(result).toBeInstanceOf(CurrencyFormatter);
-    expect(result!(0.12345)).toContain('0.1235');
-    expect(result!(0.12345)).toContain('$');
+test('getSmallNumberFormatter returns a CurrencyFormatter when currencyFormat is provided', () => {
+  const result = getSmallNumberFormatter(defaultFormatter, ',.4f', {
+    symbol: 'USD',
+    symbolPosition: 'prefix',
   });
+  expect(result).toBeInstanceOf(CurrencyFormatter);
+  expect(result!(0.12345)).toContain('0.1235');
+  expect(result!(0.12345)).toContain('$');
+});
 
-  test('preserves percentage formatter output for small numbers when d3SmallNumberFormat is null', () => {
-    const pctFormatter = getNumberFormatter('.8%');
-    const result = getSmallNumberFormatter(pctFormatter, null);
-    expect(result!(-0.00001229)).toBe('-0.00122900%');
-  });
+test('getSmallNumberFormatter preserves percentage formatter output for small numbers when d3SmallNumberFormat is null', () => {
+  const pctFormatter = getNumberFormatter('.8%');
+  const result = getSmallNumberFormatter(pctFormatter, null);
+  expect(result!(-0.00001229)).toBe('-0.00122900%');
+});
 
-  test('returns undefined when defaultFormatter is undefined and d3SmallNumberFormat is nullish', () => {
-    expect(getSmallNumberFormatter(undefined, null)).toBeUndefined();
-    expect(getSmallNumberFormatter(undefined, undefined)).toBeUndefined();
-    expect(getSmallNumberFormatter(undefined, '')).toBeUndefined();
-  });
+test('getSmallNumberFormatter returns undefined when defaultFormatter is undefined and d3SmallNumberFormat is nullish', () => {
+  expect(getSmallNumberFormatter(undefined, null)).toBeUndefined();
+  expect(getSmallNumberFormatter(undefined, undefined)).toBeUndefined();
+  expect(getSmallNumberFormatter(undefined, '')).toBeUndefined();
 });

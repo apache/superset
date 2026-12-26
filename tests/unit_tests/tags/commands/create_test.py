@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import copy
 from datetime import datetime
 from unittest.mock import MagicMock
 
@@ -24,6 +25,7 @@ from sqlalchemy.orm.session import Session
 from superset import db
 from superset.utils.core import DatasourceType
 from tests.unit_tests.conftest import with_feature_flags
+from tests.unit_tests.tags.commands.conftest import as_user
 
 
 @pytest.fixture
@@ -234,6 +236,9 @@ def _deny_access(mocker: MockerFixture) -> tuple[MagicMock, MagicMock]:
     from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
     from superset.exceptions import SupersetSecurityException
 
+    mocker.patch(
+        "superset.security.SupersetSecurityManager.is_admin", return_value=False
+    )
     raise_for_access: MagicMock = mocker.patch(
         "superset.commands.tag.create.security_manager.raise_for_access",
         side_effect=SupersetSecurityException(
@@ -423,3 +428,250 @@ def test_create_with_relationships_drops_association_on_missing_object(
     ).run()
 
     assert _tagged_object_count(9999) == 0
+
+
+@pytest.mark.parametrize("bulk_create", [False, True])
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"name": "owned_tag", "description": "changed"},
+        {"name": "owned_tag", "description": None},
+        {"name": "owned_tag"},
+    ],
+)
+def test_create_with_relationships_keeps_existing_description_for_non_creator(
+    session_with_owned_tags: Session,
+    mocker: MockerFixture,
+    bulk_create: bool,
+    data: dict[str, str | None],
+) -> None:
+    """Creating a tag whose name already exists reuses that tag. Its
+    description follows the update rule: only an admin or the tag's creator
+    changes it, on both the single and the bulk create path."""
+    from superset.commands.tag.create import CreateCustomTagWithRelationshipsCommand
+    from superset.tags.models import Tag
+
+    as_user(mocker, "other")
+
+    CreateCustomTagWithRelationshipsCommand(data=data, bulk_create=bulk_create).run()
+
+    db.session.expire_all()
+    assert db.session.query(Tag).filter_by(name="owned_tag").one().description == (
+        "owned"
+    )
+
+
+def test_create_with_relationships_keeps_creatorless_description_for_non_admin(
+    session_with_owned_tags: Session, mocker: MockerFixture
+) -> None:
+    from superset.commands.tag.create import CreateCustomTagWithRelationshipsCommand
+    from superset.tags.models import Tag
+
+    as_user(mocker, "other")
+
+    CreateCustomTagWithRelationshipsCommand(
+        data={"name": "creatorless_tag", "description": "changed"}
+    ).run()
+
+    db.session.expire_all()
+    tag = db.session.query(Tag).filter_by(name="creatorless_tag").one()
+    assert tag.description == "kept"
+
+
+def test_create_with_relationships_non_creator_can_still_tag_own_objects(
+    session_with_owned_tags: Session, mocker: MockerFixture
+) -> None:
+    """Associations keep going through the per-object check, whoever created
+    the tag."""
+    from superset.commands.tag.create import CreateCustomTagWithRelationshipsCommand
+    from superset.models.slice import Slice
+    from superset.tags.models import ObjectType, Tag, TaggedObject
+
+    as_user(mocker, "other")
+    chart = db.session.query(Slice).first()
+    mocker.patch("superset.daos.chart.ChartDAO.find_by_id", return_value=chart)
+    mocker.patch(
+        "superset.commands.tag.create.current_user_can_modify_object",
+        return_value=True,
+    )
+
+    CreateCustomTagWithRelationshipsCommand(
+        data={
+            "name": "owned_tag",
+            "description": "changed",
+            "objects_to_tag": [(ObjectType.chart, chart.id)],
+        }
+    ).run()
+
+    db.session.expire_all()
+    tag = db.session.query(Tag).filter_by(name="owned_tag").one()
+    assert tag.description == "owned"
+    assert [
+        (obj.object_type, obj.object_id)
+        for obj in db.session.query(TaggedObject).filter_by(tag_id=tag.id).all()
+    ] == [(ObjectType.chart, chart.id)]
+
+
+@pytest.mark.parametrize(("username", "is_admin"), [("owner", False), ("other", True)])
+def test_create_with_relationships_creator_or_admin_sets_description(
+    session_with_owned_tags: Session,
+    mocker: MockerFixture,
+    username: str,
+    is_admin: bool,
+) -> None:
+    from superset.commands.tag.create import CreateCustomTagWithRelationshipsCommand
+    from superset.tags.models import Tag
+
+    as_user(mocker, username, is_admin=is_admin)
+
+    CreateCustomTagWithRelationshipsCommand(
+        data={"name": "owned_tag", "description": "changed"}
+    ).run()
+
+    db.session.expire_all()
+    assert db.session.query(Tag).filter_by(name="owned_tag").one().description == (
+        "changed"
+    )
+
+
+def test_create_with_relationships_new_tag_gets_description(
+    session_with_owned_tags: Session, mocker: MockerFixture
+) -> None:
+    from superset.commands.tag.create import CreateCustomTagWithRelationshipsCommand
+    from superset.tags.models import Tag
+
+    as_user(mocker, "other")
+
+    CreateCustomTagWithRelationshipsCommand(
+        data={"name": "brand_new_tag", "description": "fresh"}
+    ).run()
+
+    db.session.expire_all()
+    assert db.session.query(Tag).filter_by(name="brand_new_tag").one().description == (
+        "fresh"
+    )
+
+
+@pytest.mark.parametrize("bulk_create", [False, True])
+def test_create_with_relationships_checks_creator_when_tag_appears_after_lookup(
+    session_with_owned_tags: Session, mocker: MockerFixture, bulk_create: bool
+) -> None:
+    """Whether the tag is new comes from the get-or-create step itself, not
+    from a lookup made before it: a tag another request created in between
+    is an existing tag, and its description follows the creator rule."""
+    from superset.commands.tag.create import CreateCustomTagWithRelationshipsCommand
+    from superset.tags.models import Tag
+
+    as_user(mocker, "other")
+    # A lookup that ran before the other request's insert sees no tag.
+    stale_lookup = mocker.patch(
+        "superset.daos.tag.TagDAO.find_by_name", return_value=None
+    )
+
+    CreateCustomTagWithRelationshipsCommand(
+        data={"name": "owned_tag", "description": "changed"},
+        bulk_create=bulk_create,
+    ).run()
+
+    mocker.stop(stale_lookup)
+    db.session.expire_all()
+    assert db.session.query(Tag).filter_by(name="owned_tag").one().description == (
+        "owned"
+    )
+
+
+@pytest.mark.parametrize("bulk_create", [False, True])
+@pytest.mark.parametrize(("username", "is_admin"), [("owner", False), ("other", True)])
+def test_create_with_relationships_keeps_description_when_none_is_sent(
+    session_with_owned_tags: Session,
+    mocker: MockerFixture,
+    username: str,
+    is_admin: bool,
+    bulk_create: bool,
+) -> None:
+    """Reusing a tag without sending a description (the bulk tag modal sends
+    only a name and objects) leaves the description alone, for an admin and
+    the tag's creator too."""
+    from superset.commands.tag.create import CreateCustomTagWithRelationshipsCommand
+    from superset.tags.models import Tag
+
+    as_user(mocker, username, is_admin=is_admin)
+
+    CreateCustomTagWithRelationshipsCommand(
+        data={"name": "owned_tag"}, bulk_create=bulk_create
+    ).run()
+
+    db.session.expire_all()
+    assert db.session.query(Tag).filter_by(name="owned_tag").one().description == (
+        "owned"
+    )
+
+
+@pytest.mark.parametrize(("username", "is_admin"), [("owner", False), ("other", True)])
+def test_create_with_relationships_creator_or_admin_can_clear_description(
+    session_with_owned_tags: Session,
+    mocker: MockerFixture,
+    username: str,
+    is_admin: bool,
+) -> None:
+    """An explicit null is a description that was sent, so it still clears."""
+    from superset.commands.tag.create import CreateCustomTagWithRelationshipsCommand
+    from superset.tags.models import Tag
+
+    as_user(mocker, username, is_admin=is_admin)
+
+    CreateCustomTagWithRelationshipsCommand(
+        data={"name": "owned_tag", "description": None}
+    ).run()
+
+    db.session.expire_all()
+    assert db.session.query(Tag).filter_by(name="owned_tag").one().description is None
+
+
+def test_create_with_relationships_database_error_is_logged(
+    session_with_owned_tags: Session,
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from superset.commands.tag.create import CreateCustomTagWithRelationshipsCommand
+    from superset.commands.tag.exceptions import TagCreateFailedError
+
+    as_user(mocker, "owner")
+    mocker.patch(
+        "superset.commands.tag.create.TagDAO.create_tag_relationship",
+        side_effect=SQLAlchemyError("boom"),
+    )
+
+    with pytest.raises(TagCreateFailedError):
+        CreateCustomTagWithRelationshipsCommand(data={"name": "owned_tag"}).run()
+
+    assert "boom" in caplog.text
+
+
+def test_create_with_relationships_validate_does_not_mutate_command_state(
+    session_with_data: Session, mocker: MockerFixture
+) -> None:
+    """Filtering out a dashboard must leave the original request intact."""
+    from superset.commands.tag.create import CreateCustomTagWithRelationshipsCommand
+    from superset.tags.models import ObjectType
+
+    mocker.patch(
+        "superset.commands.tag.create.current_user_can_modify_object",
+        return_value=False,
+    )
+    objects_to_tag: list[tuple[str, int]] = [(ObjectType.dashboard.name, 100)]
+    command = CreateCustomTagWithRelationshipsCommand(
+        data={"name": "test_tag", "objects_to_tag": objects_to_tag},
+    )
+    state_before = copy.deepcopy(vars(command))
+
+    command.validate()
+
+    assert vars(command) == state_before
+    assert command._properties["objects_to_tag"] == [(ObjectType.dashboard.name, 100)]
+
+    tagged, skipped = command.run()
+    assert tagged == set()
+    assert skipped == {(ObjectType.dashboard.name, 100)}

@@ -1,0 +1,207 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+name: Python checks
+
+# Three small Python checks that used to be separate workflows
+# (check-openapi-spec-drift.yml, check-python-deps.yml and
+# superset-extensions-cli.yml), now steps of one job so each push takes one
+# runner instead of three. None of them is a required status check. Each
+# check's steps run even when an earlier check failed (`!cancelled()`), so one
+# failure doesn't hide another.
+on:
+  push:
+    branches:
+      - "master"
+      - "[0-9].[0-9]*"
+  pull_request:
+    # Not on ready_for_review: no job here skips drafts, and results stay
+    # on the commit, so marking a draft ready has nothing to re-check.
+    types: [synchronize, opened, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+
+# A newer push to a PR cancels that PR's run. Pushes to master and release
+# branches share one group per branch without cancelling: the running run
+# always finishes, and GitHub keeps only the newest pending run, so commits
+# that merged while the queue was backed up collapse into one run instead of
+# each taking a full set of runners.
+# The surviving run's change detector diffs from the last run that wasn't
+# cancelled, so replaced pushes stay covered. The OpenAPI check reads the
+# tree at the pushed commit, so it covers them too.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  python-checks:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    steps:
+      - name: "Checkout ${{ github.ref }} ( ${{ github.sha }} )"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Check for file changes
+        id: check
+        uses: $/.github/actions/change-detector/
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          # Covers pushes whose queued runs were replaced (see concurrency).
+          since-last-run: true
+
+      # --- OpenAPI spec drift (every run, not path-filtered) ---------------
+      # Not gated on the change detector: the OpenAPI check runs on every
+      # push, as its own workflow did.
+      - name: Setup Python (base requirements)
+        id: setup-base
+        if: ${{ !cancelled() }}
+        uses: $/.github/actions/setup-backend/
+        with:
+          # The generated output depends on the pinned apispec version.
+          requirements-type: base
+      - name: "OpenAPI spec: regenerate"
+        id: openapi-regen
+        if: ${{ !cancelled() && steps.setup-base.outcome == 'success' }}
+        env:
+          # No config file: the spec documents what a default deployment
+          # registers, so feature flags must stay off.
+          SUPERSET__SQLALCHEMY_DATABASE_URI: "sqlite:///:memory:"
+          FLASK_APP: "superset.app:create_app()"
+        run: superset update-api-docs
+      - name: "OpenAPI spec: assert the published spec is up to date"
+        if: ${{ !cancelled() && steps.openapi-regen.outcome == 'success' }}
+        env:
+          SPEC: docs/static/resources/openapi.json
+        run: |
+          if git diff --quiet -- "$SPEC"; then
+            exit 0
+          fi
+
+          # Staged to a file, not piped: `head` closing the pipe would
+          # SIGPIPE-kill `git diff` under pipefail and abort this step.
+          diff_file="$RUNNER_TEMP/openapi.diff"
+          git diff -- "$SPEC" > "$diff_file"
+
+          regen="SUPERSET__SQLALCHEMY_DATABASE_URI='sqlite:///:memory:' FLASK_APP='superset.app:create_app()' superset update-api-docs"
+
+          echo "::error::$SPEC is stale. Regenerate it on the pinned requirements:"
+          echo "$regen"
+          git diff --stat -- "$SPEC"
+
+          # Summaries cap at 1 MiB, well under a full regeneration.
+          {
+            echo '### OpenAPI spec is stale'
+            echo
+            git diff --stat -- "$SPEC"
+            echo
+            echo 'Regenerate with:'
+            echo
+            echo '```bash'
+            echo "$regen"
+            echo '```'
+            echo
+            echo '```diff'
+            head -300 "$diff_file"
+            echo '```'
+            if [ "$(wc -l < "$diff_file")" -gt 300 ]; then
+              echo
+              echo '_Truncated at 300 lines; see the job log for the full diff._'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "::group::Full diff"
+          cat "$diff_file"
+          echo "::endgroup::"
+          exit 1
+
+      # --- Pinned Python dependencies (when Python files change) -----------
+      # uv-pip-compile.sh runs uv inside a python:slim container, so this
+      # check needs Docker, not the Python set up above.
+      #
+      # Authenticate the Docker daemon so the python:slim pull in
+      # uv-pip-compile.sh uses our (much higher) authenticated rate limit
+      # instead of the shared-runner anonymous one. Best-effort: on fork PRs the
+      # secrets are unavailable, so this no-ops and the pull falls back to
+      # anonymous (covered by the retry loop in the script).
+      - name: "Python deps: login to Docker Hub"
+        if: ${{ !cancelled() && steps.check.outputs.python }}
+        continue-on-error: true
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USER }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: "Python deps: run uv"
+        id: uv
+        if: ${{ !cancelled() && steps.check.outputs.python }}
+        run: ./scripts/uv-pip-compile.sh
+      - name: "Python deps: check for uncommitted changes"
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        run: |
+          # Scoped to requirements/: the OpenAPI step above may have
+          # rewritten docs/static/resources/openapi.json.
+          echo "Full diff (for logging/debugging):"
+          git diff -- requirements/
+
+          echo "Filtered diff (excluding comments and whitespace):"
+          filtered_diff=$(git diff -U0 -- requirements/ | grep '^[-+]' | grep -vE '^[-+]{3}' | grep -vE '^[-+][[:space:]]*#' | grep -vE '^[-+][[:space:]]*$' || true)
+          echo "$filtered_diff"
+
+          if [[ -n "$filtered_diff" ]]; then
+            echo
+            echo "ERROR: The pinned dependencies are not up-to-date."
+            echo "Please run './scripts/uv-pip-compile.sh' and commit the changes."
+            echo "More info: https://github.com/apache/superset/tree/master/requirements"
+            exit 1
+          else
+            echo "Pinned dependencies are up-to-date."
+          fi
+
+      # --- superset-extensions-cli package tests (when it changes) ---------
+      # Runs last: it installs the dev requirements over the base ones the
+      # OpenAPI check needs. The "next" Python runs nightly in
+      # python-nightly-canary.yml.
+      - name: "Extensions CLI: setup Python (dev requirements)"
+        id: setup-dev
+        if: ${{ !cancelled() && steps.check.outputs.superset-extensions-cli }}
+        uses: $/.github/actions/setup-backend/
+        with:
+          python-version: current
+          requirements-type: dev
+      - name: "Extensions CLI: run pytest with coverage"
+        if: ${{ !cancelled() && steps.setup-dev.outcome == 'success' }}
+        working-directory: superset-extensions-cli
+        run: |
+          pytest --cov=superset_extensions_cli --cov-report=xml --cov-report=term-missing --cov-report=html -v --tb=short
+      - name: "Extensions CLI: upload coverage reports to Codecov"
+        if: ${{ !cancelled() && steps.setup-dev.outcome == 'success' }}
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          file: ./superset-extensions-cli/coverage.xml
+          flags: superset-extensions-cli
+          name: superset-extensions-cli-coverage
+          fail_ci_if_error: false
+      - name: "Extensions CLI: upload HTML coverage report"
+        if: ${{ !cancelled() && steps.setup-dev.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: superset-extensions-cli-coverage-html
+          path: superset-extensions-cli/htmlcov/

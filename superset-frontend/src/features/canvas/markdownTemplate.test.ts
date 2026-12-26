@@ -39,3 +39,11 @@ test('shows a dash for missing values', () => {
   expect(renderTemplate('{{nope}}', rows)).toBe('–');
   expect(renderTemplate('{{country}}', [])).toBe('–');
 });
+
+test('string and date-looking pipes leave nonnumeric values unchanged', () => {
+  expect(
+    renderTemplate('{{country|upper}} {{date|%Y}}', [
+      { country: 'France', date: '2003-01-01' },
+    ]),
+  ).toBe('France 2003-01-01');
+});

@@ -18,12 +18,12 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any
 
-import dateutil.parser
 from sqlalchemy import or_, select
 from sqlalchemy.exc import NoSuchTableError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, Query
+from sqlalchemy.sql.elements import ColumnElement
 
 from superset.connectors.sqla.models import (
     RLSFilterTables,
@@ -37,7 +37,6 @@ from superset.connectors.sqla.partition_mapping import (
     FEATURE_FLAG as PARTITION_FILTER_MAPPING_FLAG,
     follow_partition_column_renames,
 )
-from superset.constants import EPOCH_FORMATS
 from superset.daos.base import BaseDAO, ColumnOperator, ColumnOperatorEnum
 from superset.dashboards.dataset_references import (
     dashboard_dataset_ids,
@@ -50,6 +49,7 @@ from superset.models.slice import Slice
 from superset.sql.parse import SQLScript, Table
 from superset.utils.class_utils import _Unset
 from superset.utils.core import DatasourceType
+from superset.utils.dates import is_valid_python_date_format
 from superset.views.base import DatasourceFilter
 
 logger = logging.getLogger(__name__)
@@ -72,7 +72,23 @@ PARTITION_MAPPING_ATTRIBUTES = frozenset(
 DATASET_CUSTOM_FIELDS: dict[str, list[str]] = {
     "database_name": ["eq", "like", "ilike"],
     "editor": ["eq", "in"],
+    "certified": ["eq"],
 }
+
+
+def _certified_clause(c: ColumnOperator) -> ColumnElement[bool]:
+    """Predicate for the boolean certification flag.
+
+    Shares ``dataset_certified_clause`` with the REST dataset list so the two
+    surfaces cannot disagree on what "certified" means.
+    """
+    from superset.datasets.filters import dataset_certified_clause
+
+    if c.opr != "eq":
+        raise ValueError(f"certified only supports 'eq'; got '{c.opr}'")
+    if not isinstance(c.value, bool):
+        raise ValueError("certified requires a boolean value")
+    return dataset_certified_clause(c.value)
 
 
 class DatasetDAO(BaseDAO[SqlaTable]):
@@ -151,6 +167,8 @@ class DatasetDAO(BaseDAO[SqlaTable]):
                         SqlaTable.id.in_(editor_subq),  # type: ignore[attr-defined,unused-ignore]
                     )
                 )
+            elif c.col == "certified":
+                query = query.filter(_certified_clause(c))
             else:
                 remaining_operators.append(c)
 
@@ -272,9 +290,51 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             return False
 
     @staticmethod
+    def default_catalog_aliases(
+        database: Database, default_catalog: str | None
+    ) -> set[str]:
+        """Stored spellings that name the database's default catalog.
+
+        A connection limited to its default catalog can only mean that catalog,
+        but earlier versions stored it as the URI spelled it (eg, ``my_db`` for
+        Snowflake's ``MY_DB``). Every stored value the engine folds onto the
+        default is the same catalog, so identity matching must treat them alike
+        or a legacy row and a new one become twins of one physical table. With
+        multi-catalog enabled another spelling may be a distinct catalog, so
+        only the default itself is returned.
+        """
+        if default_catalog is None:
+            return set()
+        if not database.folds_catalog_spellings() or database.id is None:
+            return {default_catalog}
+
+        # avoid app-init regression: see ``validate_uniqueness``.
+        from superset.models.helpers import (  # pylint: disable=import-outside-toplevel
+            skip_visibility_filter,
+        )
+
+        # Soft-deleted rows count too: they block creates and restores.
+        with skip_visibility_filter(db.session, SqlaTable):
+            stored = {
+                catalog
+                for (catalog,) in db.session.query(SqlaTable.catalog)
+                .filter(
+                    SqlaTable.database_id == database.id,
+                    SqlaTable.catalog.is_not(None),
+                )
+                .distinct()
+            }
+        return {default_catalog} | {
+            catalog
+            for catalog in stored
+            if database.normalize_catalog(catalog) == default_catalog
+        }
+
+    @staticmethod
     def _catalog_identity_filter(
         catalog: str | None,
         default_catalog: str | None,
+        database: Database | None = None,
     ) -> Any:
         """Null-aware catalog predicate for physical-identity matching.
 
@@ -286,12 +346,18 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         counts as the same physical table and let a default-catalog twin slip
         through.
 
-        - probe is the default catalog  → match ``= default`` OR ``IS NULL``
+        - probe is the default catalog  → match any stored spelling of the
+          default (see ``default_catalog_aliases``) OR ``IS NULL``
         - probe is ``None`` (no catalog support) → match ``IS NULL``
         - probe is a non-default catalog → match ``= probe`` exactly
         """
         if catalog is not None and catalog == default_catalog:
-            return or_(SqlaTable.catalog == catalog, SqlaTable.catalog.is_(None))
+            aliases = (
+                DatasetDAO.default_catalog_aliases(database, default_catalog)
+                if database is not None
+                else {catalog}
+            )
+            return or_(SqlaTable.catalog.in_(aliases), SqlaTable.catalog.is_(None))
         if catalog is None:
             return SqlaTable.catalog.is_(None)
         return SqlaTable.catalog == catalog
@@ -305,7 +371,7 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         # The catalog might not be set even if the database supports catalogs, in case
         # multi-catalog is disabled.
         default_catalog = database.get_default_catalog()
-        catalog = table.catalog or default_catalog
+        catalog = database.normalize_catalog(table.catalog) or default_catalog
 
         # Bypass the soft-delete visibility filter so a soft-deleted row with
         # the same physical identity still blocks the create. Otherwise a
@@ -331,10 +397,26 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         )
 
         with skip_visibility_filter(db.session, SqlaTable):
+            # Another stored spelling of the default catalog only claims the
+            # table for a new dataset, or for a save that moves this one to
+            # another catalog value. A legacy twin pair (``my_db`` and ``MY_DB``
+            # rows for one table) predates this matching; widening an unchanged
+            # save would block every edit and re-import of either row.
+            widen = dataset_id is None or (
+                (
+                    db.session.query(SqlaTable.catalog)
+                    .filter(SqlaTable.id == dataset_id)
+                    .scalar()
+                    or default_catalog
+                )
+                != catalog
+            )
             dataset_query = db.session.query(SqlaTable).filter(
                 SqlaTable.table_name == table.table,
                 SqlaTable.schema == table.schema,
-                DatasetDAO._catalog_identity_filter(catalog, default_catalog),
+                DatasetDAO._catalog_identity_filter(
+                    catalog, default_catalog, database if widen else None
+                ),
                 SqlaTable.database_id == database.id,
             )
 
@@ -394,7 +476,10 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         default_catalog = model.database.get_default_catalog()
         probe_table_name = table.table if table else model.table_name
         probe_schema = table.schema if table else model.schema
-        probe_catalog = (table.catalog if table else model.catalog) or default_catalog
+        probe_catalog = (
+            model.database.normalize_catalog(table.catalog if table else model.catalog)
+            or default_catalog
+        )
         # This is a best-effort read for a friendly early error; it does not
         # lock, so two concurrent creates could both pass it. That race is
         # benign: the DB-level UniqueConstraint on
@@ -405,7 +490,9 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             db.session.query(SqlaTable.id)
             .filter(
                 SqlaTable.database_id == model.database_id,
-                DatasetDAO._catalog_identity_filter(probe_catalog, default_catalog),
+                DatasetDAO._catalog_identity_filter(
+                    probe_catalog, default_catalog, model.database
+                ),
                 SqlaTable.schema == probe_schema,
                 SqlaTable.table_name == probe_table_name,
                 SqlaTable.id != model.id,
@@ -439,13 +526,15 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         )
 
         default_catalog = database.get_default_catalog()
-        catalog = table.catalog or default_catalog
+        catalog = database.normalize_catalog(table.catalog) or default_catalog
         with skip_visibility_filter(db.session, SqlaTable):
             return (
                 db.session.query(SqlaTable)
                 .filter(
                     SqlaTable.database_id == database.id,
-                    DatasetDAO._catalog_identity_filter(catalog, default_catalog),
+                    DatasetDAO._catalog_identity_filter(
+                        catalog, default_catalog, database
+                    ),
                     SqlaTable.schema == table.schema,
                     SqlaTable.table_name == table.table,
                     SqlaTable.deleted_at.is_not(None),
@@ -492,15 +581,19 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         return len(dataset_query) == 0
 
     @staticmethod
-    def validate_python_date_format(dt_format: str) -> bool:
-        if dt_format in EPOCH_FORMATS:
-            return True
-        try:
-            dt_str = datetime.now().strftime(dt_format)
-            dateutil.parser.isoparse(dt_str)
-            return True
-        except ValueError:
-            return False
+    def validate_python_date_format(
+        dt_format: str,
+        database: Database | None = None,
+        column_type: str | None = None,
+    ) -> bool:
+        """
+        Whether ``dt_format`` is a valid ``python_date_format``; with a
+        ``database``, also one its engine can filter on for a column of
+        ``column_type`` (see `is_valid_python_date_format`).
+        """
+        return is_valid_python_date_format(
+            dt_format, database.db_engine_spec if database else None, column_type
+        )
 
     @classmethod
     def update(
@@ -658,6 +751,9 @@ class DatasetDAO(BaseDAO[SqlaTable]):
                 item,
                 attributes.pop("columns"),
                 override_columns=bool(attributes.get("override_columns")),
+                # The children land before the scalars, so a repoint in this
+                # same update is not on `item` yet.
+                database=attributes.get("database"),
             )
             force_update = True
 
@@ -676,7 +772,11 @@ class DatasetDAO(BaseDAO[SqlaTable]):
 
     @classmethod
     def _validate_column_date_formats(
-        cls, property_columns: list[dict[str, Any]]
+        cls,
+        model: SqlaTable,
+        property_columns: list[dict[str, Any]],
+        database: Database,
+        override_columns: bool,
     ) -> None:
         for column in property_columns:
             if column.get("python_date_format") is None:
@@ -685,6 +785,13 @@ class DatasetDAO(BaseDAO[SqlaTable]):
                 raise ValueError(
                     "python_date_format is an invalid date/timestamp format."
                 )
+        if find_invalid_date_format_column(
+            model, property_columns, database, match_by_id=not override_columns
+        ):
+            raise ValueError(
+                "python_date_format is an invalid date/timestamp format for this "
+                "database."
+            )
 
     @staticmethod
     def clear_unmapped_partition_transforms(model: SqlaTable) -> None:
@@ -898,6 +1005,7 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         model: SqlaTable,
         property_columns: list[dict[str, Any]],
         override_columns: bool = False,
+        database: Database | None = None,
     ) -> set[str]:
         """
         Creates/updates and/or deletes a list of columns, based on a
@@ -915,8 +1023,13 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         can repair a dangling mapping *after* the dataset-level attributes land.
         Doing it here would read the persisted `partition_column`, which a
         request renaming that column has already replaced.
+
+        ``database`` is the one the dataset will be on, when the same update
+        moves it; date formats are checked against it. Defaults to the model's.
         """
-        cls._validate_column_date_formats(property_columns)
+        cls._validate_column_date_formats(
+            model, property_columns, database or model.database, override_columns
+        )
         if override_columns:
             return cls._override_columns(model, property_columns)
         return cls._upsert_columns(model, property_columns)
@@ -1036,7 +1149,7 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         return query.one_or_none()
 
     @classmethod
-    def get_filterable_columns_and_operators(cls) -> Dict[str, List[str]]:
+    def get_filterable_columns_and_operators(cls) -> dict[str, list[str]]:
         filterable = super().get_filterable_columns_and_operators()
         # Add custom fields
         filterable.update(DATASET_CUSTOM_FIELDS)
@@ -1404,3 +1517,71 @@ class DatasetColumnDAO(BaseDAO[TableColumn]):
 
 class DatasetMetricDAO(BaseDAO[SqlMetric]):
     pass
+
+
+def find_invalid_date_format_column(
+    model: Any,
+    property_columns: list[dict[str, Any]],
+    database: Database,
+    include_stored: bool = False,
+    match_by_id: bool = True,
+) -> str | None:
+    """
+    The name of a column whose ``python_date_format`` ``database`` can't
+    filter on after this write, or ``None``.
+
+    A column in ``property_columns`` keeps the stored format or type it
+    omits, from the stored column it updates: matched by ``id``, ``uuid`` and
+    then name, or without ``id`` when ``match_by_id=False`` (how an override
+    write and an import match them). A column that sets neither is only
+    checked when the write moves the dataset to another database, so a stored
+    format saved before these checks doesn't block an update of another field.
+    With ``include_stored``, the stored columns the write leaves alone are
+    checked too, for an update that moves the dataset to another database.
+    """
+    columns = list(model.columns) if model is not None else []
+    stored_database = getattr(model, "database", None)
+    same_database = stored_database is not None and (
+        database is stored_database
+        or (database.id is not None and database.id == stored_database.id)
+    )
+    stored_by_id = {column.id: column for column in columns} if match_by_id else {}
+    stored_by_uuid = {str(column.uuid): column for column in columns if column.uuid}
+    stored_by_name = {column.column_name: column for column in columns}
+    touched: set[str] = set()
+    effective: list[tuple[str, str | None, str | None]] = []
+    for column in property_columns:
+        stored = (
+            stored_by_id.get(column.get("id"))
+            or stored_by_uuid.get(str(column.get("uuid")))
+            or stored_by_name.get(column.get("column_name"))
+        )
+        if stored is not None:
+            touched.add(stored.column_name)
+        if (
+            same_database
+            and "python_date_format" not in column
+            and "type" not in column
+        ):
+            continue
+        effective.append(
+            (
+                str(column.get("column_name") or getattr(stored, "column_name", "")),
+                column["python_date_format"]
+                if "python_date_format" in column
+                else getattr(stored, "python_date_format", None),
+                column["type"] if "type" in column else getattr(stored, "type", None),
+            )
+        )
+    if include_stored:
+        effective.extend(
+            (column.column_name, column.python_date_format, column.type)
+            for column in columns
+            if column.column_name not in touched
+        )
+    for name, dt_format, column_type in effective:
+        if dt_format and not DatasetDAO.validate_python_date_format(
+            dt_format, database, column_type
+        ):
+            return name
+    return None

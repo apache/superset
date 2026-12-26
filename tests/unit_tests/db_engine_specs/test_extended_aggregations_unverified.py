@@ -31,13 +31,10 @@ own documented SQL function reference confirmed for MEDIAN/STDDEV_SAMP/
 VAR_SAMP, though not yet against a live Snowflake instance.
 """
 
-from typing import Type
-
 import pytest
 
 from superset.db_engine_specs.base import BaseEngineSpec
 from superset.db_engine_specs.cockroachdb import CockroachDbEngineSpec
-from superset.db_engine_specs.doris import DorisEngineSpec
 from superset.db_engine_specs.greenplum import GreenplumEngineSpec
 from superset.db_engine_specs.hana import HanaEngineSpec
 from superset.db_engine_specs.hologres import HologresEngineSpec
@@ -60,13 +57,12 @@ from superset.db_engine_specs.yugabytedb import YugabyteDBEngineSpec
         RisingWaveDbEngineSpec,
         YugabyteDBEngineSpec,
         HologresEngineSpec,
-        DorisEngineSpec,
         StarRocksEngineSpec,
         OceanBaseEngineSpec,
     ],
 )
 @pytest.mark.parametrize("aggregate", ["MEDIAN", "STDDEV_SAMP", "VAR_SAMP"])
 def test_unverified_postgres_and_mysql_family_specs_reject_extended_aggregations(
-    spec_cls: Type[BaseEngineSpec], aggregate: str
+    spec_cls: type[BaseEngineSpec], aggregate: str
 ) -> None:
     assert spec_cls.get_extended_aggregation_func(aggregate) is None

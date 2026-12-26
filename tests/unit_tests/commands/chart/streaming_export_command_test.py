@@ -16,8 +16,9 @@
 # under the License.
 """Unit tests for Chart Streaming CSV Export Command."""
 
+from collections.abc import Iterator
 from types import SimpleNamespace
-from typing import Any, Iterator
+from typing import Any
 
 import pytest
 from flask import g
@@ -148,6 +149,46 @@ def test_csv_generation_with_small_dataset(mocker: MockerFixture) -> None:
     assert "row1_val1,row1_val2,row1_val3" in csv_data
     assert "row2_val1,row2_val2,row2_val3" in csv_data
     assert "row3_val1,row3_val2,row3_val3" in csv_data
+
+
+def test_streaming_export_surfaces_classified_db_error(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A classified, customer-caused DB error (e.g. a suspended Snowflake
+    account) surfaces its specific message in the stream marker and is
+    logged at warning level, not error, so it doesn't page as an unhandled
+    application error.
+    """
+    _mock_db, query_context, datasource = _setup_chart_mocks(mocker)
+
+    from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+
+    classified_error = SupersetError(
+        message="This Snowflake account is suspended due to a lack of "
+        "payment method. Please contact your Snowflake account "
+        "administrator.",
+        error_type=SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR,
+        level=ErrorLevel.ERROR,
+    )
+    datasource.database.db_engine_spec.extract_errors.return_value = [classified_error]
+
+    mocker.patch.object(
+        StreamingCSVExportCommand,
+        "_execute_query_and_stream",
+        side_effect=Exception("account is suspended due to lack of payment"),
+    )
+    logger_warning = mocker.patch(
+        "superset.commands.streaming_export.base.logger.warning"
+    )
+    logger_error = mocker.patch("superset.commands.streaming_export.base.logger.error")
+
+    command = StreamingCSVExportCommand(query_context)
+    stream = "".join(command.run()())
+
+    assert stream == f"__STREAM_ERROR__:{classified_error.message}\n"
+    logger_warning.assert_called_once()
+    logger_error.assert_not_called()
 
 
 def test_csv_generation_with_special_characters(mocker: MockerFixture) -> None:

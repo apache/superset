@@ -240,6 +240,25 @@ export class ExplorePage {
   }
 
   /**
+   * Opens "View query" from the chart actions menu and returns its dialog,
+   * which shows the SQL the chart's query context compiles to.
+   */
+  async openViewQuery(): Promise<Locator> {
+    await this.openActionsMenu();
+    await this.page.getByTestId('view-query-menu-item').click();
+    const dialog = this.page.getByRole('dialog', { name: 'View query' });
+    await dialog.waitFor({ state: 'visible', timeout: TIMEOUT.FORM_LOAD });
+    return dialog;
+  }
+
+  /**
+   * The glyph on a filter whose column is mirrored onto a partition column.
+   */
+  getPartitionPruningIndicator(): Locator {
+    return this.page.getByTestId('partition-pruning-indicator');
+  }
+
+  /**
    * Opens the chart actions menu and its "On dashboards" submenu, returning
    * the submenu's popup locator so callers can inspect the listed dashboards.
    */
