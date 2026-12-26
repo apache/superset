@@ -818,12 +818,33 @@ class ExportExampleCommand(BaseCommand):
                 if data:
                     yield ("data.parquet", _make_bytes_generator(data))
 
-        # Export charts
+        # Export charts with unique filenames (handle sanitized name collisions)
+        seen_chart_stems: set[str] = set()
         for chart in charts:
             dataset_uuid = chart_to_dataset_uuid.get(chart.id, "")
             chart_config = export_chart(chart, dataset_uuid)
-            filename = sanitize_filename(chart.slice_name) + ".yaml"
-            yield (f"charts/{filename}", _make_yaml_generator(chart_config))
+            chart_uuid = str(chart.uuid)
+            base = sanitize_filename(chart.slice_name or "") or (
+                f"chart-{chart_uuid[:8]}"
+            )
+            stem = base
+            if stem.lower() in seen_chart_stems:
+                stem = f"{base}-{chart_uuid[:8]}"
+            if stem.lower() in seen_chart_stems:
+                stem = f"{base}-{chart_uuid}"
+            if stem.lower() in seen_chart_stems:
+                suffix = 2
+                while f"{base}-{chart_uuid}-{suffix}".lower() in seen_chart_stems:
+                    suffix += 1
+                stem = f"{base}-{chart_uuid}-{suffix}"
+            if stem != base:
+                logger.info(
+                    "Chart filename collision for '%s', using '%s'",
+                    chart.slice_name,
+                    stem,
+                )
+            seen_chart_stems.add(stem.lower())
+            yield (f"charts/{stem}.yaml", _make_yaml_generator(chart_config))
 
         # Export dashboard
         dashboard_config = export_dashboard_yaml(
