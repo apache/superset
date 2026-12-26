@@ -1067,6 +1067,57 @@ def test_temporal_lookup_non_mapping_on_pivot_siblings(viz_type: str) -> None:
     assert query["columns"] == ["ts"]
 
 
+def test_pivot_series_limit_names_row_dimensions_as_series_columns() -> None:
+    """The backend only applies series_limit to named series_columns.
+
+    The frontend Pivot buildQuery sends the (post-transpose) row dimensions;
+    a server-side rebuild must do the same or the limit is silently ignored
+    and every row group comes back.
+    """
+    base = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": ["region"],
+        "groupbyColumns": ["year"],
+        "metrics": ["revenue"],
+        "series_limit": 2,
+        "series_limit_metric": "revenue",
+    }
+    [query] = build_query_objects_from_form_data(base)
+    assert query["series_columns"] == ["region"]
+
+    [query] = build_query_objects_from_form_data({**base, "transposePivot": True})
+    assert query["series_columns"] == ["year"]
+
+    # No limit set: leave series_columns unset, like the frontend.
+    [query] = build_query_objects_from_form_data(
+        {**base, "series_limit": 0},
+    )
+    assert "series_columns" not in query
+
+    # Semantic views hide the control and drop a saved limit.
+    [query] = build_query_objects_from_form_data(
+        {**base, "datasource": "7__semantic_view"},
+    )
+    assert "series_columns" not in query
+
+
+def test_pivot_series_limit_temporal_row_matches_column_handling() -> None:
+    """A grained temporal row dimension is named the same way in both lists."""
+    [query] = build_query_objects_from_form_data(
+        {
+            "viz_type": "pivot_table_v2",
+            "groupbyRows": ["ds"],
+            "groupbyColumns": ["region"],
+            "metrics": ["revenue"],
+            "series_limit": 2,
+            "time_grain_sqla": "P1M",
+            "temporal_columns_lookup": {"ds": True},
+        }
+    )
+    assert query["series_columns"] == [query["columns"][0]]
+    assert query["series_columns"][0]["columnType"] == "BASE_AXIS"
+
+
 @pytest.mark.parametrize("entry_point", ["common", "mcp-normalizer", "legacy-to-adhoc"])
 def test_temporal_drill_grain_survives_adhoc_adapters(entry_point: str) -> None:
     """A modal filter retains its grain through every server filter adapter."""
