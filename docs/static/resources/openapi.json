@@ -9104,6 +9104,11 @@
             "description": "The global and dataset time range limits and the server's time zone, or an error object when the limits can't be loaded. Only when time range limits are on.",
             "nullable": true,
             "type": "object"
+          },
+          "time_scope": {
+            "description": "The chart's own time columns, to which a dashboard time range applies: whether they are known, the x-axis and main datetime columns, the Time Column and the x-axis datetime column; for a Mixed Timeseries chart, the same for its query B in `secondary`.",
+            "nullable": true,
+            "type": "object"
           }
         },
         "type": "object"

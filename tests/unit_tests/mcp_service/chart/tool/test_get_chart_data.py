@@ -3718,6 +3718,27 @@ class TestSavedChartExtraFormDataFilters:
         assert {"col": "country", "op": "==", "val": "USA", "isExtra": True} in filters
 
     @pytest.mark.asyncio
+    async def test_dashboard_time_range_reads_the_chart_form_data(
+        self, mcp_server: Any, mock_auth: Any
+    ) -> None:
+        """A saved context without form data gets the chart's own, so the
+        factory scopes the dashboard time range to the chart's x-axis."""
+        from superset.utils import json as utils_json
+
+        chart = self._chart()
+        chart.viz_type = "line"
+        chart.params = utils_json.dumps({"x_axis": "ds", "viz_type": "line"})
+        self._chart = lambda queries=None: chart  # type: ignore[method-assign]
+
+        loaded, _ = await self._run({"time_range": "Last week"}, mcp_server)
+
+        assert loaded["form_data"] == {
+            "x_axis": "ds",
+            "viz_type": "line",
+            "extra_form_data": {"time_range": "Last week"},
+        }
+
+    @pytest.mark.asyncio
     async def test_adhoc_filters_key_reaches_executed_query(
         self, mcp_server: Any, mock_auth: Any
     ) -> None:

@@ -43,6 +43,7 @@ from superset.commands.dataset.exceptions import (
     DatasetInvalidError,
     DatasetNotFoundError,
 )
+from superset.common.chart_data import ChartDataResultType
 from superset.common.utils.time_range_utils import get_since_until_from_time_range
 from superset.constants import LRU_CACHE_MAX_SIZE, NO_TIME_RANGE
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -59,6 +60,7 @@ from superset.utils import json
 from superset.utils.class_utils import _Unset
 from superset.utils.core import (
     AdhocFilterClause,
+    chart_scopes_x_axis,
     convert_legacy_filters_into_adhoc,
     FilterOperator,
     get_user_email,
@@ -139,6 +141,45 @@ COLLECTION_TYPES = ("list", "dict", "tuple", "set")
 JsonValue = Union[
     str, int, float, bool, list["JsonValue"], dict[str, "JsonValue"], None
 ]
+
+
+def _chart_form_data() -> dict[str, Any] | None:
+    """Return the chart's form data a chart data request carries next to its queries.
+
+    The macros read the first query, which lacks the chart's x-axis; this form
+    data scopes a dashboard time range to the chart's time columns, as the query
+    context factory does.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.views.utils import get_chart_data_request
+
+    body: dict[str, Any] | None = get_chart_data_request()
+    form_data: object = body.get("form_data") if body else None
+    return form_data if isinstance(form_data, dict) else None
+
+
+def _chart_x_axis_scoped() -> bool:
+    """Return whether the chart data request's form data x-axis scopes its range.
+
+    Read over all the request's queries, as the query context factory does; true
+    without a chart data request. A request that carries the chart-wide decision
+    (an async worker rebuilding one query of the chart) uses it, since its
+    queries are only the rebuilt one.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.views.utils import get_chart_data_request
+
+    body: dict[str, Any] | None = get_chart_data_request()
+    if not body:
+        return True
+    stored: object = body.get("chart_has_base_axis")
+    if isinstance(stored, bool):
+        return stored or body.get("result_type") == ChartDataResultType.DRILL_DETAIL
+    queries: object = body.get("queries")
+    return chart_scopes_x_axis(
+        queries if isinstance(queries, list) else None,
+        body.get("result_type") == ChartDataResultType.DRILL_DETAIL,
+    )
 
 
 @lru_cache(maxsize=LRU_CACHE_MAX_SIZE)
@@ -740,7 +781,13 @@ class ExtraCache:
 
         form_data, _ = get_form_data(checked=True)
         convert_legacy_filters_into_adhoc(form_data)
-        merge_extra_filters(form_data)
+        merge_extra_filters(
+            form_data,
+            self.table,
+            _chart_form_data(),
+            insert_filters=True,
+            x_axis_scoped=_chart_x_axis_scoped(),
+        )
 
         filters: list[Filter] = []
 
@@ -877,7 +924,13 @@ class ExtraCache:
 
         form_data, _ = get_form_data(checked=True)
         convert_legacy_filters_into_adhoc(form_data)
-        merge_extra_filters(form_data)
+        merge_extra_filters(
+            form_data,
+            self.table,
+            _chart_form_data(),
+            insert_filters=True,
+            x_axis_scoped=_chart_x_axis_scoped(),
+        )
         time_range = form_data.get("time_range")
         if column:
             flt: AdhocFilterClause | None = next(

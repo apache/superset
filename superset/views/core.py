@@ -61,6 +61,7 @@ from superset.commands.explore.form_data.parameters import CommandParameters
 from superset.commands.explore.get import _authorize_datasource
 from superset.commands.explore.permalink.get import GetExplorePermalinkCommand
 from superset.commands.temporary_cache.exceptions import TemporaryCacheCreateFailedError
+from superset.common.utils.time_range_utils import get_time_scope_source
 from superset.connectors.sqla.models import BaseDatasource, SqlaTable
 from superset.daos.chart import ChartDAO
 from superset.daos.datasource import DatasourceDAO
@@ -280,9 +281,13 @@ class Superset(BaseSupersetView):
 
         form_data["datasource"] = str(datasource_id) + "__" + cast(str, datasource_type)
 
-        # On explore, merge legacy and extra filters into the form data
+        # On explore, merge legacy and extra filters into the form data. The
+        # datasource scopes a dashboard time range to the chart's time columns,
+        # as the Explore API does.
         utils.convert_legacy_filters_into_adhoc(form_data)
-        utils.merge_extra_filters(form_data)
+        utils.merge_extra_filters(
+            form_data, get_time_scope_source(datasource, form_data)
+        )
 
         # merge request url params
         if request.method == "GET":

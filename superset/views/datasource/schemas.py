@@ -20,6 +20,7 @@ from flask import current_app as app
 from marshmallow import fields, post_load, pre_load, Schema, validate
 
 from superset.charts.schemas import ChartDataExtrasSchema, ChartDataFilterSchema
+from superset.constants import MCP_DASHBOARD_TIME_FILTER_SUBJECT
 from superset.utils.core import DatasourceType
 
 
@@ -82,6 +83,36 @@ class SamplesPayloadSchema(Schema):
     extras = fields.Nested(
         ChartDataExtrasSchema,
         metadata={"description": "Extra parameters to add to the query."},
+        allow_none=True,
+    )
+    x_axis = fields.Raw(
+        metadata={
+            "description": "X-axis of the chart the samples are drilled from, which "
+            "scopes a time range to the chart's time column."
+        },
+        allow_none=True,
+    )
+    x_axis_time_filter_declined = fields.String(
+        metadata={
+            "description": "The x-axis whose time filter the chart's author "
+            "declined, which then takes no time range of its own."
+        },
+        allow_none=True,
+    )
+    extra_form_data = fields.Dict(
+        metadata={
+            "description": "The dashboard time range and temporal cross-filters "
+            "of the chart the samples are drilled from, as the chart applies them."
+        },
+        allow_none=True,
+    )
+    mcp_dashboard_time_filter_subject = fields.String(
+        data_key=MCP_DASHBOARD_TIME_FILTER_SUBJECT,
+        metadata={
+            "description": "The column an MCP-generated chart the samples are "
+            "drilled from binds its dashboard time filter to, which is then its "
+            "time column."
+        },
         allow_none=True,
     )
     url_params = fields.Dict(

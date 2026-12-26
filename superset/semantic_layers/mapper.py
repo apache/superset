@@ -60,6 +60,7 @@ from superset_core.semantic_layers.view import SemanticView, SemanticViewFeature
 from superset.common.db_query_status import QueryStatus
 from superset.common.query_object import QueryObject, selection_version_error
 from superset.common.utils.time_range_utils import (
+    get_query_column_types,
     get_since_until_from_query_object,
     get_since_until_from_time_range,
     get_time_range_from_filters,
@@ -972,6 +973,9 @@ def _get_adhoc_filters(
             query_object.time_range,
             query_object.filter,
             query_object.columns,
+            query_object.x_axis,
+            get_query_column_types(query_object),
+            query_object.x_axis_time_filter_declined,
         )
         if replaced_time_axis is not None
         else None
@@ -1133,9 +1137,12 @@ def _get_time_bounds(
     outer_to = query_object.to_dttm
 
     if not outer_from or not outer_to:
-        # Fall back to parsing time_range if from_dttm/to_dttm not set
+        # Fall back to parsing the range the main query's bounds come from: the
+        # time range, else the x-axis filter's. A temporal x-axis without a
+        # filter of its own is unbounded in the main query, so it is here too,
+        # rather than taking another column's range.
         outer_from, outer_to = _parse_time_input(
-            get_since_until_from_query_object, query_object
+            get_since_until_from_query_object, query_object, follow_axis=True
         )
 
     if not outer_from or not outer_to:

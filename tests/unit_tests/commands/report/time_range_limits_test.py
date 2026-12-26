@@ -3129,3 +3129,25 @@ def test_save_skips_a_stored_value_the_check_cant_read(
     assert [record.getMessage() for record in caplog.records] == [
         "Time range limits could not be checked for chart 11 on a report save"
     ]
+
+
+@pytest.mark.parametrize(
+    "viz_type,x_axis,expected",
+    [
+        ("echarts_timeseries_line", "ds", True),
+        ("mixed_timeseries", "ds", True),
+        ("echarts_area", "ds", True),
+        ("big_number", "ds", True),
+        ("heatmap_v2", "ds", True),
+        ("candlestick", "ds", True),
+        ("waterfall", "ds", True),
+        ("echarts_timeseries_line", None, False),
+        ("table", "ds", False),
+    ],
+)
+def test_form_data_base_axis_for_chart_without_query_context(
+    viz_type: str, x_axis: str | None, expected: bool
+) -> None:
+    from superset.utils.core import form_data_scopes_x_axis
+
+    assert form_data_scopes_x_axis(viz_type, {"x_axis": x_axis}) is expected

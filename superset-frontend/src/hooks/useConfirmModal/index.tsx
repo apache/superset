@@ -23,6 +23,8 @@ export interface ConfirmConfig {
   title: string;
   body: string | ReactNode;
   onConfirm: () => void | Promise<void>;
+  /** Called when the modal is closed without confirming. */
+  onCancel?: () => void;
   confirmText?: string;
   cancelText?: string;
   confirmButtonStyle?: 'primary' | 'danger' | 'dashed';
@@ -39,9 +41,10 @@ export const useConfirmModal = () => {
 
   const handleHide = useCallback(() => {
     if (!loading) {
+      config?.onCancel?.();
       setConfig(null);
     }
-  }, [loading]);
+  }, [config, loading]);
 
   const handleConfirm = useCallback(async () => {
     if (!config) return;

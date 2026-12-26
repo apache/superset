@@ -56,6 +56,9 @@ EPOCH_FORMATS: dict[str, int] = {
 }
 
 NO_TIME_RANGE = "No filter"
+# Form data key with the column an MCP generated chart binds its dashboard time
+# filter to: the chart's declared Time Column (see ``get_chart_time_scope``).
+MCP_DASHBOARD_TIME_FILTER_SUBJECT = "_mcp_dashboard_time_filter_subject"
 
 # Keep in sync with superset-frontend/src/utils/common.ts; select-filter masks
 # and dataMask hydration use this exact predicate to recognize an explicit clear.

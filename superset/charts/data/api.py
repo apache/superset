@@ -43,6 +43,7 @@ from superset.charts.client_processing import apply_client_processing
 from superset.charts.data.dashboard_filter_context import (
     apply_dashboard_filter_context,
     DashboardFilterContext,
+    fill_chart_form_data,
     get_dashboard_filter_context,
 )
 from superset.charts.data.form_data import (
@@ -315,6 +316,11 @@ class ChartDataRestApi(ChartRestApi):
         if json_body["result_format"] in ChartDataResultFormat.table_like():
             check_download_reason()  # 400 via the SupersetErrorException handler
         json_body["force"] = request.args.get("force")
+
+        if "filters_dashboard_id" in request.args:
+            # Before the stamp below: the dashboard time range is scoped by the
+            # chart's x-axis, in the form data a saved context may lack.
+            fill_chart_form_data(json_body, chart.form_data)
 
         if chart.datasource_type == "semantic_view":
             # Semantic views bind this chart as ``slice_`` below, and the guest

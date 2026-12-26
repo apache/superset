@@ -766,3 +766,66 @@ def test_get_samples_failure_without_error_text_keeps_the_default_message(
     assert "None" not in str(excinfo.value)
     assert str(excinfo.value) == DatasetSamplesFailedError.message
     datasource.database.db_engine_spec.extract_errors.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "x_axis", ["ds", {"label": "day", "sqlExpression": "DATE(created_at)"}]
+)
+def test_samples_form_data_carries_the_chart_x_axis(x_axis: object) -> None:
+    """Drill to Detail scopes a time range to the chart's x-axis, as the chart does."""
+    from superset.views.datasource import utils
+    from superset.views.datasource.schemas import SamplesPayloadSchema
+
+    payload = SamplesPayloadSchema().load(
+        {"x_axis": x_axis, "time_range": "Last week", "filters": []}
+    )
+    query, form_data = utils._split_samples_form_data(payload, None)
+    assert query == {"time_range": "Last week", "filters": []}
+    assert form_data == {"x_axis": x_axis}
+
+
+def test_samples_form_data_carries_the_time_scope_inputs() -> None:
+    """The declined x-axis filter and the dashboard range reach the factory."""
+    from superset.views.datasource import utils
+    from superset.views.datasource.schemas import SamplesPayloadSchema
+
+    extra_form_data = {
+        "time_range": "Last week",
+        "filters": [{"col": "ds", "op": "TEMPORAL_RANGE", "val": "Last week"}],
+    }
+    payload = SamplesPayloadSchema().load(
+        {
+            "x_axis": "created_at",
+            "x_axis_time_filter_declined": "created_at",
+            "extra_form_data": extra_form_data,
+            "time_range": "Last week",
+            "filters": [],
+        }
+    )
+    query, form_data = utils._split_samples_form_data(payload, None)
+    assert query == {"time_range": "Last week", "filters": []}
+    assert form_data == {
+        "x_axis": "created_at",
+        "x_axis_time_filter_declined": "created_at",
+        "extra_form_data": extra_form_data,
+    }
+
+
+@pytest.mark.parametrize("drill", [False, True], ids=["samples", "drill"])
+def test_count_star_query_scopes_the_time_range_as_the_rows(drill: bool) -> None:
+    """A Drill to Detail count bounds the columns its rows bound.
+
+    The rows run as a ``DRILL_DETAIL`` query and the count as a ``FULL`` one, so
+    the count passes ``drill_detail`` for the form data x-axis to scope it too.
+    """
+    from superset.views.datasource import utils
+
+    datasource = MagicMock(type="table", id=1)
+    with patch.object(utils, "QueryContextFactory") as qcf:
+        utils._count_star_query_context(
+            datasource,
+            {"filters": [], "time_range": "Last week"} if drill else None,
+            {"x_axis": "ds"},
+            force=False,
+        )
+    assert qcf.return_value.create.call_args.kwargs["drill_detail"] is drill

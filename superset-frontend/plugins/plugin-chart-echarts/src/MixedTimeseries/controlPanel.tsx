@@ -383,6 +383,7 @@ const config: ControlPanelConfig = {
       expanded: true,
       controlSetRows: [
         ['x_axis'],
+        ['x_axis_time_filter_declined'],
         ['time_grain_sqla'],
         [
           createXAxisContinuousNumericControl(controls =>

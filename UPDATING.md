@@ -1073,6 +1073,28 @@ assists people when migrating to a new version.
   `maxPendingConnections` (`MAX_PENDING_CONNECTIONS`) is recommended, see the
   [websocket server README](superset-websocket/README.md).
 
+- [#39681](https://github.com/apache/superset/issues/39681): A dashboard time
+  range lands on a chart's time columns (its Time Column, its temporal x-axis
+  column, and the main datetime column when the chart filters it or the dataset
+  always filters it) instead of on every `TEMPORAL_RANGE` filter. Filters on
+  other datetime columns keep their own ranges in chart queries, time
+  comparisons, Drill to Detail, the `get_time_filter` and `get_filters` Jinja
+  macros, Explore opened from a dashboard (through the new `time_scope` field of
+  `GET /api/v1/explore/`), MCP chart data and `query_dataset`/`get_table` calls
+  scoped to a dashboard, and dashboard exports and cache warm-up. A temporal
+  x-axis without a filter of its own gets one unless its author declined it in
+  Explore; a chart with no x-axis, or a Custom SQL x-axis that does not read
+  exactly one datetime column (parsed in the database's SQL dialect), keeps the
+  previous behavior. A chart with no time filter on its x-axis and no time range
+  has empty `from_dttm`/`to_dttm`, so its cache key changes. A time comparison
+  with a recorded time range also gets a new cache key once after upgrading: the
+  filters the range lands on join the key of a query with time offsets, and only
+  of such a query. Rolling upgrade: a new frontend sends Drill to Detail fields
+  that an older API pod rejects as unknown, so Drill to Detail returns 400 from
+  not-yet-upgraded pods until every pod runs this version. See
+  [Dashboard time ranges and datetime columns](docs/docs/using-superset/exploring-data.mdx)
+  for the full rules.
+
 - Semantic-view column pickers only offer saved dimensions, including for older metadata without feature declarations. `ADHOC_COLUMN_EXPRESSIONS` remains importable but is reserved and grants no capability. Providers must use recognized SDK enum members; raw-string declarations are ignored. SQL dataset expression controls are unchanged.
 
 - Semantic-layer connection updates that reuse masked credentials require a

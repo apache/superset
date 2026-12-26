@@ -32,7 +32,11 @@ from superset.common.query_context_processor import _apply_time_range
 from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.constants import NO_TIME_RANGE
-from superset.jinja_context import ExtraCache, get_dataset_id_from_context
+from superset.jinja_context import (
+    _chart_x_axis_scoped,
+    ExtraCache,
+    get_dataset_id_from_context,
+)
 from superset.models.core import Database
 
 
@@ -253,3 +257,40 @@ def test_one_sided_comparison_on_other_column_is_not_time_range() -> None:
     with current_app.test_request_context():
         set_query_context_form_data(cast(Any, query_context), 7, "table")
         assert ExtraCache().get_time_filter().time_range == NO_TIME_RANGE
+
+
+def test_query_context_form_data_carries_the_chart_wide_base_axis_decision() -> None:
+    """An async worker's single rebuilt query reads the chart-wide decision.
+
+    The worker rebuilds one query of a chart; without the stored decision the
+    macros would look at that query alone and scope its range differently from
+    the factory.
+    """
+    query = QueryObject(
+        filters=cast(
+            Any,
+            [
+                {
+                    "col": "created_at",
+                    "op": "TEMPORAL_RANGE",
+                    "val": "Last week",
+                }
+            ],
+        ),
+        time_range=None,
+    )
+    query_context = SimpleNamespace(
+        queries=[query],
+        form_data={"x_axis": "ds"},
+        chart_has_base_axis=True,
+    )
+
+    with current_app.test_request_context():
+        set_query_context_form_data(cast(Any, query_context), 7, "table")
+        assert g.form_data["chart_has_base_axis"] is True
+        assert _chart_x_axis_scoped() is True
+
+    query_context.chart_has_base_axis = False
+    with current_app.test_request_context():
+        set_query_context_form_data(cast(Any, query_context), 7, "table")
+        assert _chart_x_axis_scoped() is False

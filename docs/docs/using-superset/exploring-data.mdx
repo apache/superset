@@ -632,6 +632,40 @@ endpoints resolve to the same timestamp, the picker warns that the range is empt
 you can still apply it. To include a full day, use midnight on that day as the
 start and midnight on the following day as the end.
 
+### Dashboard time ranges and datetime columns
+
+A dashboard time range bounds a chart's time columns: its Time Column, its
+temporal x-axis column (or the one datetime column a Custom SQL x-axis reads)
+and the dataset's main datetime column when the chart has a time filter on it or
+the dataset always filters it. Time filters on other datetime columns keep the
+ranges saved with the chart, in the chart, its time comparison, Drill to Detail,
+Jinja `get_time_filter` and `get_filters` macros and Explore opened from the
+dashboard. When you choose a temporal x-axis that has no time filter, Explore
+offers to add it to the filters list: answering **Yes** adds the filter;
+answering **No**, or closing the prompt, is recorded once you save the chart,
+and a dashboard time range then applies to every time filter of the chart
+instead of adding one on the x-axis. Adding a time filter on that x-axis later
+clears the answer; a time cross-filter from another chart on that column does
+not, and does not change where the range lands. A dashboard Time Column filter
+replaces only the chart's time filter: on a temporal x-axis its x-axis filter (none
+when it has none), otherwise its filter on the chosen column, else its first time
+filter. Charts with no recorded answer, which
+includes every chart saved before this behavior existed, get the dashboard time
+range on their temporal x-axis, with a new filter on it when it has none. A
+chart with no known time column, such as a table, applies the range to every
+time filter. On a Mixed Timeseries chart, each query's filters follow these
+rules with that query's own time filters. A Custom SQL x-axis is read with the
+SQL dialect of the dataset's database, so quoting follows the database:
+`"created_at"` names the column on Postgres but is a string on MySQL or
+BigQuery. An expression that does not parse, uses Jinja or comments, or reads
+more than one datetime column applies the range to every time filter. So does
+one that names a datetime column where the parse finds no column read, such as
+`ds` in `TIMESTAMPDIFF(DAY, created_at, ds)`, which some databases read as a
+column and others as a unit (also when the column is named like a keyword, such
+as `timestamp`, outside a function name or cast type), or one that qualifies a
+column with another name than the dataset's table, such as a field of a struct
+column.
+
 ### Dataset timezone
 
 If a dataset stores its timestamps in UTC but people think about the data in a

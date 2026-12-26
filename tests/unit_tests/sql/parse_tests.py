@@ -51,8 +51,10 @@ from superset.sql.parse import (
     _public_comment_table,
     _token_gaps,
     BaseSQLStatement,
+    ColumnReference,
     count_referenced_tables,
     CTASMethod,
+    ExpressionReferences,
     extract_tables_from_statement,
     find_unmatched_parenthesis,
     folds_unquoted_object_names,
@@ -11604,6 +11606,144 @@ def test_folds_unquoted_object_names(engine: str, expected: bool) -> None:
     ids, a Google Sheets URL), so callers keep their exact-match behavior.
     """
     assert folds_unquoted_object_names(engine) is expected
+
+
+@pytest.mark.parametrize(
+    ("expression", "engine", "columns", "other_names"),
+    [
+        ("created_at", "postgresql", [("created_at", False, "")], []),
+        ('"Created At"', "postgresql", [("Created At", True, "")], []),
+        ("`created_at`", "mysql", [("created_at", True, "")], []),
+        ("[created at]", "mssql", [("created at", True, "")], []),
+        ("t.created_at", "postgresql", [("created_at", False, "t")], []),
+        # each dialect decides what a double-quoted name is
+        (
+            'IF(status = "created_at", 1, 0)',
+            "postgresql",
+            [("status", False, ""), ("created_at", True, "")],
+            [("IF", False)],
+        ),
+        (
+            'IF(status = "created_at", 1, 0)',
+            "mysql",
+            [("status", False, "")],
+            [("IF", False)],
+        ),
+        (
+            'IF(status = "created_at", 1, 0)',
+            "bigquery",
+            [("status", False, "")],
+            [("IF", False)],
+        ),
+        # functions, types, date parts and literals are not columns; the plain
+        # names among them are reported apart
+        (
+            "CAST(DATE_TRUNC('month', created_at) AS date) + INTERVAL 1 DAY",
+            "postgresql",
+            [("created_at", False, "")],
+            [
+                ("AS", False),
+                ("CAST", False),
+                ("DATE_TRUNC", False),
+                ("DAY", False),
+                ("INTERVAL", False),
+            ],
+        ),
+        (
+            "EXTRACT(year FROM created_at) AS y",
+            "postgresql",
+            [("created_at", False, "")],
+            [
+                ("AS", False),
+                ("EXTRACT", False),
+                ("FROM", False),
+                ("y", False),
+                ("year", False),
+            ],
+        ),
+        # a word the tokenizer reads as a keyword may still name a column, but
+        # not as a function name or a cast type
+        (
+            "TIMESTAMPDIFF(DAY, created_at, timestamp)",
+            "postgresql",
+            [("DAY", False, ""), ("created_at", False, "")],
+            [("TIMESTAMPDIFF", False), ("timestamp", False)],
+        ),
+        ("date(created_at)", "postgresql", [("created_at", False, "")], []),
+        ("created_at::timestamp", "postgresql", [("created_at", False, "")], []),
+        ("COUNT(*)", "postgresql", [], [("COUNT", False)]),
+        # a name read as a unit, or an argument dropped, is not a column read
+        (
+            "TIMESTAMPDIFF(DAY, created_at, ds)",
+            "druid",
+            [("DAY", False, ""), ("created_at", False, "")],
+            [("TIMESTAMPDIFF", False), ("ds", False)],
+        ),
+        (
+            "DATEDIFF(day, created_at, ds)",
+            "mysql",
+            [("day", False, ""), ("created_at", False, "")],
+            [("DATEDIFF", False), ("ds", False)],
+        ),
+    ],
+)
+def test_get_expression_column_references(
+    expression: str,
+    engine: str,
+    columns: list[tuple[str, bool, str]],
+    other_names: list[tuple[str, bool]],
+) -> None:
+    """
+    The names one expression references, read in the engine's dialect: each
+    column reference as written, whether it is quoted and its qualifier, and the
+    plain and quoted names the parse does not read as a column.
+    """
+    assert SQLStatement.get_expression_column_references(
+        expression, engine
+    ) == ExpressionReferences(
+        columns=tuple(ColumnReference(*column) for column in columns),
+        other_names=tuple(other_names),
+    )
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        # not one expression on its own
+        "created_at FROM t",
+        "created_at WHERE 1 = 1",
+        "DISTINCT created_at",
+        "created_at, ds",
+        "created_at; DROP TABLE t",
+        "1 UNION SELECT created_at",
+        # a subquery reads another relation's columns
+        "(SELECT MAX(ds) FROM t)",
+        # a lambda's arguments look like columns
+        "TRANSFORM(items, x -> x + 1)",
+        # unparsable
+        "DATE(created_at",
+        "'unterminated",
+        # comments
+        "created_at -- updated_at",
+        "created_at /* updated_at */",
+    ],
+)
+def test_get_expression_column_references_is_none_on_doubt(expression: str) -> None:
+    """
+    Text that is not exactly one expression, reads through a subquery or a lambda,
+    does not parse or has a comment has no answer.
+    """
+    assert SQLStatement.get_expression_column_references(expression, "postgresql") is (
+        None
+    )
+
+
+def test_get_expression_column_references_finds_dialect_comments() -> None:
+    """A comment is found as the dialect reads it: ``#`` starts one on MySQL."""
+    assert (
+        SQLStatement.get_expression_column_references("created_at # ds", "mysql")
+        is None
+    )
 
 
 def test_folds_unquoted_object_names_uninstalled_plugin_dialect(
