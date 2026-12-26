@@ -19,6 +19,7 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+from sqlalchemy.exc import DBAPIError
 
 from superset.commands.sql_lab.execute import ExecuteSqlCommand
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -504,3 +505,29 @@ def test_run_wraps_other_access_check_failures(mock_db: MagicMock) -> None:
 
     assert not isinstance(excinfo.value, QueryIsForbiddenToAccessException)
     sql_json_executor.execute.assert_not_called()
+
+
+@patch("superset.commands.sql_lab.execute.db")
+def test_run_maps_dbapi_errors_to_400(mock_db: MagicMock) -> None:
+    """
+    Regression: a DBAPI-level failure (bad database name, expired trial /
+    suspended warehouse, auth failure, etc.) is caused by the target
+    database or its credentials, not a Superset bug. It used to fall
+    through to the generic ``except Exception`` branch, which wraps it in
+    a ``SqlLabException`` that defaults to HTTP 500 -- noisy, unactionable
+    Sentry alerts for customer-caused errors. It must surface as a 400.
+    """
+    command, sql_json_executor, execution_context = _make_command_with_rendered_sql(
+        "SELECT 1"
+    )
+    execution_context.database.db_engine_spec.get_limit_from_sql.return_value = None
+    execution_context.limit = 1000
+    sql_json_executor.execute.side_effect = DBAPIError(
+        "SELECT 1", {}, Exception("boom")
+    )
+    command._query_dao.find_one_or_none.return_value = None  # type: ignore[attr-defined]
+
+    with pytest.raises(SqlLabException) as excinfo:
+        command.run()
+
+    assert excinfo.value.status == 400

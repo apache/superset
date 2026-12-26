@@ -135,6 +135,16 @@ class ExecuteSqlCommand(BaseCommand):
             # Already a SQL Lab error (such as a template that fails to
             # render), so it keeps its own status and payload.
             raise
+        except SQLAlchemyError as ex:
+            # DBAPI-level failures (auth/connectivity/suspended warehouse, bad
+            # database name, etc.) are caused by the target database or its
+            # credentials, not a Superset bug, so they're a 4xx, not a 500.
+            raise SqlLabException(
+                self._execution_context,
+                SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+                exception=ex,
+                status=400,
+            ) from ex
         except Exception as ex:
             raise SqlLabException(self._execution_context, exception=ex) from ex
 
