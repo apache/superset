@@ -215,6 +215,8 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     focusOnCheckRef,
     rangeTypeRef,
     triggerRef,
+    applyButtonRef,
+    cancelButtonRef,
   } = picker;
 
   useEffect(() => {
@@ -526,6 +528,7 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
           cta
           key="cancel"
           onClick={onHide}
+          ref={cancelButtonRef}
           data-test={DateFilterTestKey.CancelButton}
         >
           {t('Cancel')}
@@ -536,6 +539,7 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
           disabled={limitsOn ? !draftValid : !validTimeRange}
           key="apply"
           onClick={onSave}
+          ref={applyButtonRef}
           data-test={DateFilterTestKey.ApplyButton}
         >
           {t('Apply')}
@@ -578,7 +582,10 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
             DateLabel forwards its ref to an inner span used for measuring
             text truncation, which would otherwise become the popover's
             positioning anchor in React 18. */}
-        <span data-test={DateFilterTestKey.PopoverOverlay}>
+        <span
+          className="time-range-trigger"
+          data-test={DateFilterTestKey.PopoverOverlay}
+        >
           <DateLabel
             name={name}
             aria-labelledby={`filter-name-${props.name}`}

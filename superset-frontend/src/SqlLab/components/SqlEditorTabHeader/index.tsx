@@ -44,6 +44,10 @@ import {
 } from 'src/SqlLab/actions/sqlLab';
 import { QueryEditor, SqlLabRootState } from 'src/SqlLab/types';
 import { Icons, type IconType } from '@superset-ui/core/components/Icons';
+import {
+  SQLLAB_TAB_HEADER_CLASS,
+  SQLLAB_TAB_TITLE_CLASS,
+} from 'src/SqlLab/SqlLabGlobalStyles';
 
 const TabTitleWrapper = styled.div`
   display: flex;
@@ -156,7 +160,10 @@ const SqlEditorTabHeader: FC<Props> = ({ queryEditor }) => {
     return statusColors[state] || theme.colorIcon;
   };
   return (
-    <TabTitleWrapper data-test="sql-editor-tab-header">
+    <TabTitleWrapper
+      className={SQLLAB_TAB_HEADER_CLASS}
+      data-test="sql-editor-tab-header"
+    >
       <MenuDotsDropdown
         ref={dropdownTriggerRef}
         trigger={['click']}
@@ -241,6 +248,7 @@ const SqlEditorTabHeader: FC<Props> = ({ queryEditor }) => {
         }
       />
       <TabTitle
+        className={SQLLAB_TAB_TITLE_CLASS}
         data-test="sql-editor-tab-title"
         onDoubleClick={openRenameModal}
       >

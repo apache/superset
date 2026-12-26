@@ -665,7 +665,11 @@ export default function TimeRangeLimitsAlert({
 
   const { filterId } = problem.kind === 'filter' ? problem : { filterId: '' };
   return (
-    <div ref={wrapperRef} data-test="time-range-limits-alert">
+    <div
+      ref={wrapperRef}
+      className="time-range-limits-alert"
+      data-test="time-range-limits-alert"
+    >
       <Alert
         type="warning"
         banner

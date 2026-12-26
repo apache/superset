@@ -874,7 +874,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
                 buttonStyle="secondary"
                 onClick={handleEnterEditMode}
                 data-test="edit-dashboard-button"
-                className="action-button"
+                className="action-button edit-dashboard-button"
                 css={editButtonStyle}
                 aria-label={t('Edit dashboard')}
               >

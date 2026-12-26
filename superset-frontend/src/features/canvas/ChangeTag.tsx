@@ -28,9 +28,11 @@ import type { DraftChange } from './types';
  */
 export default function ChangeTag({
   kind,
+  className,
   'data-test': dataTest,
 }: {
   kind: DraftChange['kind'];
+  className?: string;
   'data-test'?: string;
 }) {
   const theme = useTheme();
@@ -39,6 +41,7 @@ export default function ChangeTag({
       color={MARKS[kind].color}
       variant="outlined"
       style={{ color: theme.colorText }}
+      className={className}
       data-test={dataTest}
     >
       {MARKS[kind].label()}

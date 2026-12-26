@@ -58,6 +58,7 @@ export const RunQueryButton = ({
       buttonStyle={chartIsStale ? 'primary' : 'secondary'}
       disabled={!!errorMessage}
       aria-describedby={describedBy}
+      className="run-query-button"
       data-test="run-query-button"
     >
       {isNewChart ? t('Create chart') : t('Update chart')}

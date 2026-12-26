@@ -53,7 +53,7 @@ const Label = styled.span`
   white-space: normal;
   line-height: 1.3;
 
-  [data-test='semantic-member-id'] {
+  .semantic-member-id {
     overflow-wrap: anywhere;
   }
 `;
@@ -71,7 +71,9 @@ export function SemanticMemberLabel({
     <Label title={showTitle ? label.fullName : undefined}>
       {showName && <span>{label.name}</span>}
       {label.memberId && (
-        <span data-test="semantic-member-id">{label.memberId}</span>
+        <span className="semantic-member-id" data-test="semantic-member-id">
+          {label.memberId}
+        </span>
       )}
     </Label>
   );
