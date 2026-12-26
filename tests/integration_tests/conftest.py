@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import os
+import time
 from collections.abc import Callable, Iterator
 from textwrap import dedent
 from typing import Any, TYPE_CHECKING
@@ -122,6 +123,148 @@ def get_or_create_user(get_user, create_user) -> ab_models.User:
     return _get_user
 
 
+def wait_for_celery_worker(
+    proc: Any,
+    ping: Callable[[], bool],
+    log_path: str,
+    timeout: float = 60,
+    interval: float = 0.5,
+) -> None:
+    """
+    Block until the spawned Celery worker answers a ping.
+
+    The tests waiting on Celery only poll for a few seconds, so they must not
+    start before the worker consumes its queue. Fails fast, naming the
+    worker's log, when the process exits or never answers.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        if (returncode := proc.poll()) is not None:
+            raise RuntimeError(
+                f"The Celery worker for this xdist worker exited with code "
+                f"{returncode} on startup; see {log_path}."
+            )
+        if ping():
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                f"The Celery worker for this xdist worker did not answer a "
+                f"ping within {timeout:g}s; see {log_path}."
+            )
+        time.sleep(interval)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def xdist_celery_worker() -> Any:
+    """
+    Under pytest-xdist, start a Celery worker per xdist worker.
+
+    The test config routes each xdist worker's tasks to its own queue
+    (``celery_gwN``) and points it at its own SQLite files, so the Celery
+    worker must run with the same ``PYTEST_XDIST_WORKER`` to read and write
+    the same metadata DB. Outside xdist this is a no-op and the externally
+    started worker (CI's ``celery-worker`` step) serves the default queue.
+
+    That routing only applies when ``SUPERSET_XDIST_INTEGRATION=1`` (exported
+    by ``scripts/python_tests.sh`` with ``PYTEST_XDIST_WORKERS``), so without
+    it no worker is started either.
+
+    ``XDIST_CELERY=0`` skips the worker. Tasks are still routed to
+    ``celery_gwN``, which nothing consumes then, so it only suits runs that
+    leave out the tests waiting on Celery.
+    """
+    worker_id = os.environ.get("PYTEST_XDIST_WORKER")
+    if (
+        not worker_id
+        or os.environ.get("SUPERSET_XDIST_INTEGRATION") != "1"
+        or os.environ.get("XDIST_CELERY", "1") == "0"
+    ):
+        yield
+        return
+
+    import atexit
+    import signal
+    import subprocess  # noqa: S404
+    import sys
+    import tempfile
+
+    def _die_with_parent() -> None:
+        # Linux: have the kernel SIGTERM the Celery worker if this xdist
+        # worker dies without reaching fixture teardown (crash, SIGKILL).
+        import ctypes
+
+        pr_set_pdeathsig = 1
+        ctypes.CDLL("libc.so.6", use_errno=True).prctl(pr_set_pdeathsig, signal.SIGTERM)
+
+    # The child builds its app with a bare create_app(), which reads the
+    # config module from SUPERSET_CONFIG and falls back to superset.config.
+    # test_app.py defaults to the integration-test config when that is unset,
+    # so pass the same choice down (and make `tests` importable) to keep the
+    # Celery worker on this xdist worker's DB and broker.
+    repo_root = os.path.dirname(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    )
+    env = {
+        **os.environ,
+        "SUPERSET_CONFIG": os.environ.get(
+            "SUPERSET_CONFIG", "tests.integration_tests.superset_test_config"
+        ),
+        "PYTHONPATH": os.pathsep.join(
+            filter(None, [repo_root, os.environ.get("PYTHONPATH")])
+        ),
+    }
+    log_path = os.path.join(tempfile.gettempdir(), f"celery_{worker_id}.log")
+    with open(log_path, "w") as log_file:
+        proc = subprocess.Popen(  # noqa: S603
+            [
+                sys.executable,
+                "-m",
+                "celery",
+                "--app=superset.tasks.celery_app:app",
+                "worker",
+                "--pool=threads",
+                "--concurrency=2",
+                f"--hostname=celery_{worker_id}@%h",
+                f"--queues=celery_{worker_id}",
+            ],
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            env=env,
+            preexec_fn=_die_with_parent if sys.platform == "linux" else None,  # noqa: PLW1509
+        )
+
+    def _stop() -> None:
+        if proc.poll() is not None:
+            return
+        proc.terminate()
+        try:
+            proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+    # Also stop it on interpreter exit, for runs that end without teardown.
+    atexit.register(_stop)
+
+    from superset.extensions import celery_app
+
+    def _ping() -> bool:
+        replies = celery_app.control.ping(timeout=1) or []
+        return any(
+            node.startswith(f"celery_{worker_id}@")
+            for reply in replies
+            for node in reply
+        )
+
+    try:
+        wait_for_celery_worker(proc, _ping, log_path)
+    except Exception:
+        _stop()
+        raise
+    yield
+    _stop()
+
+
 @pytest.fixture(autouse=True, scope="session")
 def setup_sample_data() -> Any:
     # TODO(john-bodley): Determine a cleaner way of setting up the sample data without
@@ -136,6 +279,14 @@ def setup_sample_data() -> Any:
         from superset.examples.css_templates import load_css_templates
 
         load_css_templates()
+
+        # `superset init` syncs Public to PUBLIC_ROLE_LIKE ("Gamma" in the test
+        # config). Tests expect an empty Public role unless they opt in via the
+        # `public_role_like_gamma` fixture, whose teardown empties it; in a
+        # single-process run some earlier file always did that first. Start
+        # every session (and every xdist worker) from that state explicitly.
+        security_manager.get_public_role().permissions = []
+        db.session.commit()
 
     yield
 
