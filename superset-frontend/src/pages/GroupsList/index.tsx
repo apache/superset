@@ -22,7 +22,11 @@ import { t } from '@apache-superset/core/translation';
 import { useListViewResource } from 'src/views/CRUD/hooks';
 import SubMenu, { SubMenuProps } from 'src/features/home/SubMenu';
 import { ActionsBar, ActionProps } from 'src/components/ListView/ActionsBar';
-import { ListView, ListViewProps } from 'src/components/ListView';
+import {
+  ListView,
+  ListViewProps,
+  type ListViewColumn,
+} from 'src/components/ListView';
 import { type ListViewFilters, ListViewFilterOperator } from 'src/components';
 import { isUserAdmin } from 'src/dashboard/util/permissionUtils';
 import {
@@ -75,6 +79,66 @@ enum ModalType {
   EDIT = 'edit',
 }
 
+type GroupCellProps = {
+  row: { original: GroupObject };
+};
+
+function GroupNameCell({ row: { original } }: GroupCellProps) {
+  return <span>{original.name}</span>;
+}
+
+function GroupLabelCell({ row: { original } }: GroupCellProps) {
+  return <span>{original.label}</span>;
+}
+
+function GroupDescriptionCell({ row: { original } }: GroupCellProps) {
+  return <span>{original.description}</span>;
+}
+
+function GroupRolesCell({ row: { original } }: GroupCellProps) {
+  const roleNames = original.roles?.map(role => role.name).join(', ');
+  return (
+    <Tooltip title={roleNames || t('No roles')}>
+      <span>{roleNames}</span>
+    </Tooltip>
+  );
+}
+
+function GroupUsersCell({ row: { original } }: GroupCellProps) {
+  return <span>{original.users?.map(user => user.username).join(', ')}</span>;
+}
+
+function GroupActionsCell({
+  row: { original },
+  isAdmin,
+  onEdit,
+  onDelete,
+}: GroupCellProps & {
+  isAdmin: boolean;
+  onEdit: (group: GroupObject) => void;
+  onDelete: (group: GroupObject) => void;
+}) {
+  const actions = isAdmin
+    ? [
+        {
+          label: 'group-list-edit-action',
+          tooltip: t('Edit group'),
+          placement: 'bottom',
+          icon: 'EditOutlined',
+          onClick: () => onEdit(original),
+        },
+        {
+          label: 'group-list-delete-action',
+          tooltip: t('Delete group'),
+          placement: 'bottom',
+          icon: 'DeleteOutlined',
+          onClick: () => onDelete(original),
+        },
+      ]
+    : [];
+  return <ActionsBar actions={actions as ActionProps[]} />;
+}
+
 function GroupsList({ user }: GroupsListProps) {
   const { addDangerToast, addSuccessToast } = useToasts();
   const {
@@ -96,8 +160,10 @@ function GroupsList({ user }: GroupsListProps) {
     edit: false,
     add: false,
   });
-  const openModal = (type: ModalType) =>
-    setModalState(prev => ({ ...prev, [type]: true }));
+  const openModal = useCallback(
+    (type: ModalType) => setModalState(prev => ({ ...prev, [type]: true })),
+    [],
+  );
   const closeModal = (type: ModalType) =>
     setModalState(prev => ({ ...prev, [type]: false }));
 
@@ -164,109 +230,71 @@ function GroupsList({ user }: GroupsListProps) {
   };
 
   const initialSort = [{ id: 'name', desc: true }];
-  const columns = useMemo(
+  const renderActionsCell = useCallback(
+    ({ row }: GroupCellProps) => (
+      <GroupActionsCell
+        row={row}
+        isAdmin={isAdmin}
+        onEdit={group => {
+          setCurrentGroup(group);
+          openModal(ModalType.EDIT);
+        }}
+        onDelete={setGroupCurrentlyDeleting}
+      />
+    ),
+    [isAdmin, openModal],
+  );
+  const columns = useMemo<ListViewColumn<GroupObject>[]>(
     () => [
       {
         accessor: 'name',
         id: 'name',
         Header: t('Name'),
-        size: 'xxl',
-        Cell: ({
-          row: {
-            original: { name },
-          },
-        }: any) => <span>{name}</span>,
+        layout: 'title',
+        Cell: GroupNameCell,
       },
       {
         accessor: 'label',
         id: 'label',
         Header: t('Label'),
-        Cell: ({
-          row: {
-            original: { label },
-          },
-        }: any) => <span>{label}</span>,
+        layout: 'text',
+        Cell: GroupLabelCell,
       },
       {
         accessor: 'description',
         id: 'description',
         Header: t('Description'),
-        Cell: ({
-          row: {
-            original: { description },
-          },
-        }: any) => <span>{description}</span>,
+        layout: 'longtext',
+        Cell: GroupDescriptionCell,
         hidden: true,
       },
       {
         accessor: 'roles',
         id: 'roles',
         Header: t('Roles'),
-        Cell: ({
-          row: {
-            original: { roles },
-          },
-        }: any) => (
-          <Tooltip
-            title={
-              roles?.map((role: Role) => role.name).join(', ') || t('No roles')
-            }
-          >
-            <span>{roles?.map((role: Role) => role.name).join(', ')}</span>
-          </Tooltip>
-        ),
+        layout: 'tags',
+        Cell: GroupRolesCell,
         disableSortBy: true,
       },
       {
         accessor: 'users',
         id: 'users',
         Header: t('Users'),
-        Cell: ({
-          row: {
-            original: { users },
-          },
-        }: any) => (
-          <span>{users?.map((user: User) => user.username).join(', ')}</span>
-        ),
+        layout: 'tags',
+        Cell: GroupUsersCell,
         disableSortBy: true,
         hidden: true,
       },
       {
-        Cell: ({ row: { original } }: any) => {
-          const handleEdit = () => {
-            setCurrentGroup(original);
-            openModal(ModalType.EDIT);
-          };
-          const handleDelete = () => setGroupCurrentlyDeleting(original);
-          const actions = isAdmin
-            ? [
-                {
-                  label: 'group-list-edit-action',
-                  tooltip: t('Edit group'),
-                  placement: 'bottom',
-                  icon: 'EditOutlined',
-                  onClick: handleEdit,
-                },
-                {
-                  label: 'group-list-delete-action',
-                  tooltip: t('Delete group'),
-                  placement: 'bottom',
-                  icon: 'DeleteOutlined',
-                  onClick: handleDelete,
-                },
-              ]
-            : [];
-
-          return <ActionsBar actions={actions as ActionProps[]} />;
-        },
+        Cell: renderActionsCell,
         Header: t('Actions'),
         id: 'actions',
         disableSortBy: true,
         hidden: !isAdmin,
-        size: 'xl',
+        layout: 'actions',
       },
     ],
-    [isAdmin],
+    [isAdmin, renderActionsCell],
   );
 
   const subMenuButtons: SubMenuProps['buttons'] = [];
@@ -294,26 +322,14 @@ function GroupsList({ user }: GroupsListProps) {
   const filters: ListViewFilters = useMemo(
     () => [
       {
-        Header: t('Name'),
-        key: 'name',
+        Header: t('Search'),
+        key: 'search',
         id: 'name',
         input: 'search',
-        operator: ListViewFilterOperator.Contains,
+        operator: ListViewFilterOperator.GroupAllText,
         inputName: 'group_list_search',
-      },
-      {
-        Header: t('Label'),
-        key: 'label',
-        id: 'label',
-        input: 'search',
-        operator: ListViewFilterOperator.Contains,
-      },
-      {
-        Header: t('Description'),
-        key: 'description',
-        id: 'description',
-        input: 'search',
-        operator: ListViewFilterOperator.Contains,
+        placeholder: t('Search groups'),
+        toolTipDescription: t('Searches name, label and description'),
       },
       {
         Header: t('Roles'),

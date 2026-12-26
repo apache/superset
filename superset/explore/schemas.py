@@ -102,7 +102,7 @@ class DatasetSchema(Schema):
     main_dttm_col = fields.String(metadata={"description": "The main temporal column."})
     metrics = fields.List(fields.Dict(), metadata={"description": "Dataset metrics."})
     name = fields.String(metadata={"description": "Dataset name."})
-    offset = fields.Integer(metadata={"description": "Dataset offset."})
+    offset = fields.Float(metadata={"description": "Dataset offset."})
     order_by_choices = fields.List(
         fields.List(fields.String()),
         metadata={"description": "List of order by columns."},
@@ -184,6 +184,14 @@ class SliceSchema(Schema):
     )
     slice_id = fields.Integer(metadata={"description": "The slice ID."})
     slice_name = fields.String(metadata={"description": "The slice name."})
+    localized_name = fields.String(
+        dump_only=True,
+        allow_none=True,
+        metadata={
+            "description": "The slice name resolved for the viewer's locale "
+            "(read-only). Falls back to slice_name when no translation applies."
+        },
+    )
     slice_url = fields.String(metadata={"description": "The slice URL."})
 
 
@@ -200,4 +208,14 @@ class ExploreContextSchema(Schema):
     slice = fields.Nested(SliceSchema)
     message = fields.String(
         metadata={"description": "Any message related to the processed request."}
+    )
+    time_range_limits = fields.Dict(
+        allow_none=True,
+        metadata={
+            "description": (
+                "The global and dataset time range limits and the server's "
+                "time zone, or an error object when the limits can't be "
+                "loaded. Only when time range limits are on."
+            )
+        },
     )

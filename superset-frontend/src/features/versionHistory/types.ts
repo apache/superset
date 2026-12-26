@@ -56,7 +56,7 @@ export interface ActivityRecord {
   changed_by: ActivityChangedBy | null;
   kind: string;
   operation: ActivityOperation;
-  path: Array<string | number>;
+  path: Array<string | number> | null;
   from_value: unknown;
   to_value: unknown;
   summary: string;
@@ -273,6 +273,7 @@ export interface ChartNormalizationTrackingState {
 
 export interface VersionHistoryState {
   isPanelOpen: boolean;
+  focusCloseOnOpen?: boolean;
   entityType: VersionedEntityType | null;
   include: ActivityInclude;
   preview: VersionPreviewState | null;
@@ -290,6 +291,18 @@ export interface VersionHistoryState {
    * the one their page shows.
    */
   lastRestoredEntityUuid: string | null;
+  /**
+   * The `ETag` of the entity's live version as of the history panel's last
+   * "Current version" read, with the entity it belongs to. A restore sends
+   * it as `If-Match`.
+   */
+  currentEtag?: { entityUuid: string; etag: string } | null;
+  /**
+   * Bumped when a restore comes back 412, with the entity it was for, so
+   * that entity's history panel reloads its "Current version" and `ETag`.
+   */
+  activityStaleCount?: number;
+  lastStaleEntityUuid?: string | null;
   /** Advisory transitions for the active Explore chart hydration. */
   chartNormalization?: ChartNormalizationTrackingState | null;
 }

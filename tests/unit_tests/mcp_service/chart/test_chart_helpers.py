@@ -364,7 +364,6 @@ def test_build_query_dicts_from_form_data_uses_raw_all_columns(monkeypatch):
     assert queries == [
         {
             "columns": ["state", "city"],
-            "metrics": [],
             "filters": [],
         }
     ]
@@ -1656,7 +1655,6 @@ def test_big_number_trendline_query_preserves_time_filter_and_aggregation(
             [
                 {
                     "columns": ["region", "product"],
-                    "metrics": [],
                     "filters": [],
                 }
             ],
@@ -2187,7 +2185,9 @@ def test_histogram_query_matches_frontend_contract(
     }
     query = build_query_dicts_from_form_data(form_data, 1, "table")[0]
     assert query["columns"] == [*groupby, "value"]
-    assert bool(query["metrics"]) is having
+    # Without HAVING, metrics stay unset so the query does not GROUP BY.
+    assert ("metrics" in query) is having
+    assert bool(query.get("metrics")) is having
     assert query["post_processing"] == [
         {
             "operation": "histogram",

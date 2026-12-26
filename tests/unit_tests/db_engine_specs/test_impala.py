@@ -25,6 +25,9 @@ import pytest
 from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app
 from pytest_mock import MockerFixture
+from sqlalchemy import delete, inspect
+from sqlalchemy.exc import InvalidRequestError
+from sqlalchemy.orm import Session
 
 from superset.constants import QUERY_CANCEL_KEY
 from superset.db_engine_specs.impala import (
@@ -56,6 +59,17 @@ def test_convert_dttm(
     dttm: datetime,  # noqa: F811
 ) -> None:
     assert_convert_dttm(spec, target_type, expected_result, dttm)
+
+
+def test_time_expression_week_grain_starts_on_monday() -> None:
+    """
+    'WW' truncates to the weekday of January 1, so the week start shifts
+    every year; 'D' always truncates to Monday.
+    """
+    from sqlalchemy import column
+
+    expr = spec.get_timestamp_expr(column("ts"), None, "P1W")
+    assert str(expr.compile()) == "TRUNC(ts, 'D')"
 
 
 def test_get_cancel_query_id() -> None:
@@ -506,6 +520,97 @@ def test_stop_while_fetching_cancels_between_result_rpcs(
     assert "fetch" not in vars(operation)
 
 
+@pytest.mark.parametrize("row_deleted", [True, False])
+def test_handle_cursor_cancels_when_query_row_was_deleted(
+    app_context: None, row_deleted: bool
+) -> None:
+    """
+    Removing a running query from SQL Lab stops it, then deletes its row. If the
+    delete lands before the next poll, the missing row is the stop signal. A
+    refresh that fails while the row is still there is not one.
+    """
+    cursor = Mock()
+    cursor.status.return_value = "RUNNING_STATE"
+    cursor.get_log.return_value = ""
+    query = Mock(id=1, extra={}, status=QueryStatus.RUNNING, progress=0)
+
+    with (
+        patch.dict(current_app.config, DB_POLL_INTERVAL_SECONDS={"impala": 0}),
+        patch("superset.db_engine_specs.impala.db") as db,
+    ):
+        db.session.refresh.side_effect = InvalidRequestError("Could not refresh")
+        row = db.session.query.return_value.filter_by.return_value.one_or_none
+        row.return_value = None if row_deleted else (1,)
+        spec.handle_cursor(cursor, query)
+
+    db.session.rollback.assert_called_once_with()
+    assert cursor.cancel_operation.called is row_deleted
+
+
+def test_handle_cursor_cancels_when_row_was_deleted_after_a_progress_commit(
+    app_context: None, session: Session
+) -> None:
+    """
+    Recording progress commits, which expires the query. A row deleted during
+    the sleep that follows must still read as a stop.
+    """
+    Query.metadata.create_all(session.get_bind())
+    database = Database(database_name="impala", sqlalchemy_uri="sqlite://")
+    query = Query(
+        client_id="progress",
+        database=database,
+        sql="SELECT 1",
+        status=QueryStatus.RUNNING,
+        progress=0,
+    )
+    session.add_all([database, query])
+    session.commit()
+    query_id = query.id
+
+    cursor = Mock()
+    # The last status only ends the loop if the deleted row goes unnoticed.
+    cursor.status.side_effect = ["RUNNING_STATE", "RUNNING_STATE", "FINISHED_STATE"]
+    cursor.get_log.return_value = "Query 1:2: 50% Complete (1 out of 2)"
+
+    def delete_row(_: float) -> None:
+        """Another request removes the query while the worker sleeps."""
+        assert inspect(query).expired
+        session.execute(delete(Query).where(Query.id == query_id))
+
+    with patch("superset.db_engine_specs.impala.time.sleep", side_effect=delete_row):
+        spec.handle_cursor(cursor, query)
+
+    cursor.cancel_operation.assert_called_once()
+
+
+def test_deleted_query_row_while_fetching_cancels_between_result_rpcs(
+    app_context: None, impala_errors: None
+) -> None:
+    """A query removed from SQL Lab while its results stream ends its fetch."""
+    operation = _Operation(_streaming_batches())
+    cursor = _StreamingCursor(operation)
+    query = Mock(id=1, extra={}, status=QueryStatus.RUNNING)
+
+    def refresh(refreshed: Mock) -> None:
+        """Another request deletes the row once the first rows have arrived."""
+        if operation.fetches:
+            raise InvalidRequestError("Could not refresh instance")
+
+    with (
+        patch.dict(current_app.config, DB_POLL_INTERVAL_SECONDS={"impala": 0}),
+        patch("superset.db_engine_specs.impala.db") as db,
+    ):
+        db.session.refresh.side_effect = refresh
+        row = db.session.query.return_value.filter_by.return_value.one_or_none
+        row.return_value = None
+        spec.handle_cursor(cursor, query)
+        with pytest.raises(ImpalaFetchStoppedError):
+            spec.fetch_data(cursor)
+
+    assert operation.fetches == 1
+    assert cursor.calls == ["cancel_operation", "close_operation", "close"]
+
+
 def test_watched_fetch_without_stop_reads_every_row(
     app_context: None, impala_errors: None
 ) -> None:
@@ -721,6 +826,26 @@ def test_engines_without_a_sensible_default_offer_none() -> None:
 
     assert BaseEngineSpec.partition_value_transform_default is None
     assert PostgresEngineSpec.partition_value_transform_default is None
+
+
+def test_impala_supports_partition_filter_mapping() -> None:
+    """Impala tables are partition-directory laid out, so the editor offers it."""
+    from superset.db_engine_specs.impala import ImpalaEngineSpec
+
+    assert ImpalaEngineSpec.supports_partition_filter_mapping is True
+
+
+def test_engines_without_partition_directories_do_not_offer_the_mapping() -> None:
+    """
+    Mirroring a filter onto a partition column only prunes work where tables are
+    laid out as partition directories. Elsewhere the dropdown maps to nothing, so
+    an engine only advertises the feature by opting in.
+    """
+    from superset.db_engine_specs.base import BaseEngineSpec
+    from superset.db_engine_specs.postgres import PostgresEngineSpec
+
+    assert BaseEngineSpec.supports_partition_filter_mapping is False
+    assert PostgresEngineSpec.supports_partition_filter_mapping is False
 
 
 @pytest.mark.parametrize(

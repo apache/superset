@@ -17,8 +17,8 @@
 import logging
 import os
 import time
-from collections.abc import Iterator
-from typing import Any, Callable, Optional, Union
+from collections.abc import Callable, Iterator
+from typing import Any, Optional, Union
 from uuid import uuid4
 
 from alembic import op
@@ -57,6 +57,22 @@ DEFAULT_BATCH_SIZE = int(os.environ.get("BATCH_SIZE", 1000))
 def is_mysql() -> bool:
     """Return whether the migration connection uses MySQL or MariaDB."""
     return isinstance(op.get_bind().dialect, MySQLDialect)
+
+
+def mysql_supports_functional_index() -> bool:
+    """
+    Return whether the migration connection can build a functional index.
+
+    Functional key parts such as ``((lower(username)))`` need MySQL 8.0.13 or
+    newer. MySQL 8.0.0-8.0.12 and MariaDB reject that syntax, so migrations
+    that add a functional index should skip it on those servers.
+
+    :returns: True iff the connection is MySQL (not MariaDB) at 8.0.13+
+    """
+    dialect = op.get_bind().dialect
+    if not isinstance(dialect, MySQLDialect) or getattr(dialect, "is_mariadb", False):
+        return False
+    return (dialect.server_version_info or ()) >= (8, 0, 13)
 
 
 def get_table_column(
@@ -108,6 +124,25 @@ def table_has_index(table: str, index: str) -> bool:
 
     try:
         return any(ind["name"] == index for ind in insp.get_indexes(table))
+    except NoSuchTableError:
+        return False
+
+
+def table_has_check_constraint(table: str, constraint: str) -> bool:
+    """
+    Checks if a check constraint exists in a given table.
+
+    :param table: A table name
+    :param constraint: A check constraint name
+    :returns: True if the check constraint exists in the table
+    """
+
+    insp = inspect(op.get_context().bind)
+
+    try:
+        return any(
+            check["name"] == constraint for check in insp.get_check_constraints(table)
+        )
     except NoSuchTableError:
         return False
 

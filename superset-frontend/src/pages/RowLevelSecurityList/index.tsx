@@ -26,10 +26,12 @@ import {
 import {
   ModifiedInfo,
   ListView,
+  type ListViewColumn,
   ListViewFilterOperator as FilterOperator,
   type ListViewProps,
   type ListViewFilters,
   type ListViewFetchDataConfig as FetchDataConfig,
+  ListViewTitleCell,
 } from 'src/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 import withToasts from 'src/components/MessageToasts/withToasts';
@@ -41,6 +43,7 @@ import { useListViewResource } from 'src/views/CRUD/hooks';
 import RowLevelSecurityModal from 'src/features/rls/RowLevelSecurityModal';
 import { RLSObject } from 'src/features/rls/types';
 import type Subject from 'src/types/Subject';
+import type User from 'src/types/User';
 import {
   createErrorHandler,
   createFetchRelated,
@@ -48,6 +51,9 @@ import {
 } from 'src/views/CRUD/utils';
 import { QueryObjectColumns } from 'src/views/CRUD/types';
 import { WIDER_DROPDOWN_WIDTH } from 'src/components/ListView/utils';
+import ViewListExtension from 'src/components/ViewListExtension';
+import { ViewLocations } from 'src/core/viewLocations';
+import { announceIfDeferred } from 'src/core/deferredWrites';
 
 interface RLSProps {
   addDangerToast: (msg: string) => void;
@@ -57,6 +63,115 @@ interface RLSProps {
     firstName: string;
     lastName: string;
   };
+}
+
+type RLSListRow = RLSObject & {
+  changed_on_delta_humanized: string;
+  changed_by?: User;
+};
+
+// Defined at module scope so the cells keep a stable component type across
+// renders; nested definitions would remount the cells on every render
+// (see #45312).
+function RLSNameCell({ row: { original } }: { row: { original: RLSListRow } }) {
+  return (
+    <ListViewTitleCell
+      trailing={
+        // Beside the name rather than in a column of its own: anything
+        // an extension shows here is absent for most rows most of the
+        // time, and an always-empty column costs every reader width.
+        // `trailing` keeps it clear of the title's ellipsis.
+        <ViewListExtension
+          viewId={ViewLocations.listView.rls.nameCell}
+          viewProps={{ assetId: original.id }}
+        />
+      }
+    >
+      {original.name}
+    </ListViewTitleCell>
+  );
+}
+
+function RLSSubjectsCell({
+  row: {
+    original: { subjects: subjectsList },
+  },
+}: {
+  row: { original: { subjects?: Subject[] } };
+}) {
+  return <SubjectPile subjects={subjectsList || []} />;
+}
+
+function RLSModifiedCell({
+  row: {
+    original: { changed_on_delta_humanized: changedOn, changed_by: changedBy },
+  },
+}: {
+  row: { original: RLSListRow };
+}) {
+  return <ModifiedInfo date={changedOn} user={changedBy} />;
+}
+
+function RLSActionsCell({
+  rule,
+  canEdit,
+  canWrite,
+  onEdit,
+  onDelete,
+}: {
+  rule: RLSListRow;
+  canEdit: boolean;
+  canWrite: boolean;
+  onEdit: (rule: RLSListRow) => void;
+  onDelete: (rule: RLSListRow) => void;
+}) {
+  return (
+    <div className="actions">
+      {canEdit && (
+        <ActionButton
+          label={t('Edit')}
+          tooltip={t('Edit')}
+          placement="bottom"
+          icon={<Icons.EditOutlined data-test="edit-alt" iconSize="l" />}
+          onClick={() => onEdit(rule)}
+        />
+      )}
+      {canWrite && (
+        <ConfirmStatusChange
+          title={t('Please confirm')}
+          description={
+            <>
+              {t('Are you sure you want to delete')} <b>{rule.name}</b>
+              <ViewListExtension
+                viewId={ViewLocations.listView.rls.deleteConfirmation}
+                viewProps={{ assetId: rule.id }}
+              />
+            </>
+          }
+          onConfirm={() => onDelete(rule)}
+        >
+          {confirmDelete => (
+            <ActionButton
+              label={t('Delete')}
+              tooltip={t('Delete')}
+              placement="bottom"
+              icon={
+                <Icons.DeleteOutlined
+                  data-test="rls-list-trash-icon"
+                  iconSize="l"
+                />
+              }
+              onClick={confirmDelete}
+            />
+          )}
+        </ConfirmStatusChange>
+      )}
+      <ViewListExtension
+        viewId={ViewLocations.listView.rls.actions}
+        viewProps={{ assetId: rule.id }}
+      />
+    </div>
+  );
 }
 
 function RowLevelSecurityList(props: RLSProps) {
@@ -100,8 +215,10 @@ function RowLevelSecurityList(props: RLSProps) {
       SupersetClient.delete({
         endpoint: `/api/v1/rowlevelsecurity/${id}`,
       }).then(
-        () => {
+        response => {
           refreshData();
+          // Still there. "Deleted" would be the one word that is not true.
+          if (announceIfDeferred(response, addSuccessToast)) return;
           addSuccessToast(t('Deleted %s', name));
         },
         createErrorHandler(errMsg =>
@@ -115,8 +232,9 @@ function RowLevelSecurityList(props: RLSProps) {
     return SupersetClient.delete({
       endpoint: `/api/v1/rowlevelsecurity/?q=${rison.encode(ids)}`,
     }).then(
-      () => {
+      response => {
         refreshData();
+        if (announceIfDeferred(response, addSuccessToast)) return;
         addSuccessToast(t(`Deleted`));
       },
       createErrorHandler(errMsg =>
@@ -135,118 +253,78 @@ function RowLevelSecurityList(props: RLSProps) {
   const canEdit = hasPerm('can_write');
   const canExport = hasPerm('can_export');
 
-  const columns = useMemo(
+  const handleRuleRowDelete = useCallback(
+    (rule: RLSListRow) =>
+      handleRuleDelete(rule, refreshData, addSuccessToast, addDangerToast),
+    [handleRuleDelete, refreshData, addSuccessToast, addDangerToast],
+  );
+
+  // Stable across renders so the actions cell is not recreated (see #45312).
+  const renderActionsCell = useCallback(
+    ({ row: { original } }: { row: { original: RLSListRow } }) => (
+      <RLSActionsCell
+        rule={original}
+        canEdit={canEdit}
+        canWrite={canWrite}
+        onEdit={handleRuleEdit}
+        onDelete={handleRuleRowDelete}
+      />
+    ),
+    [canEdit, canWrite, handleRuleEdit, handleRuleRowDelete],
+  );
+
+  const columns = useMemo<ListViewColumn<RLSObject>[]>(
     () => [
       {
         accessor: 'name',
+        // The accessor stays, so sorting and filtering are unchanged; the cell
+        // renders the same text and makes room beside it for a contributed
+        // view -- a rule held for review has to say so where it is listed.
+        Cell: RLSNameCell,
         Header: t('Name'),
-        size: 'xxl',
+        layout: 'title',
         id: 'name',
       },
       {
         accessor: 'filter_type',
         Header: t('Filter Type'),
-        size: 'lg',
+        layout: 'status',
         id: 'filter_type',
       },
       {
-        Cell: ({
-          row: {
-            original: { subjects: subjectsList },
-          },
-        }: {
-          row: { original: { subjects?: Subject[] } };
-        }) => <SubjectPile subjects={subjectsList || []} />,
+        Cell: RLSSubjectsCell,
         Header: t('Subjects'),
         accessor: 'subjects',
-        size: 'xl',
+        layout: 'people',
         id: 'subjects',
         disableSortBy: true,
       },
       {
         accessor: 'group_key',
         Header: t('Group Key'),
-        size: 'lg',
+        layout: 'text',
         id: 'group_key',
       },
       {
         accessor: 'clause',
         Header: t('Clause'),
-        size: 'xl',
+        layout: 'longtext',
         id: 'clause',
       },
       {
-        Cell: ({
-          row: {
-            original: {
-              changed_on_delta_humanized: changedOn,
-              changed_by: changedBy,
-            },
-          },
-        }: any) => <ModifiedInfo date={changedOn} user={changedBy} />,
+        Cell: RLSModifiedCell,
         Header: t('Last modified'),
         accessor: 'changed_on_delta_humanized',
-        size: 'xl',
+        layout: 'dateRelative',
         id: 'changed_on_delta_humanized',
       },
       {
-        Cell: ({ row: { original } }: any) => {
-          const handleDelete = () =>
-            handleRuleDelete(
-              original,
-              refreshData,
-              addSuccessToast,
-              addDangerToast,
-            );
-          const handleEdit = () => handleRuleEdit(original);
-          return (
-            <div className="actions">
-              {canEdit && (
-                <ActionButton
-                  label={t('Edit')}
-                  tooltip={t('Edit')}
-                  placement="bottom"
-                  icon={
-                    <Icons.EditOutlined data-test="edit-alt" iconSize="l" />
-                  }
-                  onClick={handleEdit}
-                />
-              )}
-              {canWrite && (
-                <ConfirmStatusChange
-                  title={t('Please confirm')}
-                  description={
-                    <>
-                      {t('Are you sure you want to delete')}{' '}
-                      <b>{original.name}</b>
-                    </>
-                  }
-                  onConfirm={handleDelete}
-                >
-                  {confirmDelete => (
-                    <ActionButton
-                      label={t('Delete')}
-                      tooltip={t('Delete')}
-                      placement="bottom"
-                      icon={
-                        <Icons.DeleteOutlined
-                          data-test="rls-list-trash-icon"
-                          iconSize="l"
-                        />
-                      }
-                      onClick={confirmDelete}
-                    />
-                  )}
-                </ConfirmStatusChange>
-              )}
-            </div>
-          );
-        },
+        Cell: renderActionsCell,
         Header: t('Actions'),
         id: 'actions',
         hidden: !canEdit && !canWrite && !canExport,
         disableSortBy: true,
-        size: 'lg',
+        layout: 'actions',
       },
       {
         accessor: QueryObjectColumns.ChangedBy,
@@ -254,16 +332,7 @@ function RowLevelSecurityList(props: RLSProps) {
         id: QueryObjectColumns.ChangedBy,
       },
     ],
-    [
-      canEdit,
-      canWrite,
-      canExport,
-      refreshData,
-      addDangerToast,
-      addSuccessToast,
-      handleRuleDelete,
-      handleRuleEdit,
-    ],
+    [canEdit, canWrite, canExport, renderActionsCell],
   );
 
   const emptyState = {
@@ -279,12 +348,16 @@ function RowLevelSecurityList(props: RLSProps) {
   const filters: ListViewFilters = useMemo(
     () => [
       {
-        Header: t('Name'),
+        Header: t('Search'),
         key: 'search',
         id: 'name',
         input: 'search',
-        operator: FilterOperator.StartsWith,
+        operator: FilterOperator.RlsAllText,
         inputName: 'rls_list_search',
+        placeholder: t('Search rules'),
+        toolTipDescription: t(
+          'Searches name, description, group key and clause',
+        ),
       },
       {
         Header: t('Filter Type'),
@@ -318,13 +391,6 @@ function RowLevelSecurityList(props: RLSProps) {
         optionFilterProps: SUBJECT_OPTION_FILTER_PROPS,
         paginate: true,
         popupStyle: { minWidth: WIDER_DROPDOWN_WIDTH },
-      },
-      {
-        Header: t('Group Key'),
-        key: 'search',
-        id: 'group_key',
-        input: 'search',
-        operator: FilterOperator.StartsWith,
       },
       {
         Header: t('Modified by'),

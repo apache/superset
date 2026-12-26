@@ -23,12 +23,14 @@ from datetime import datetime, timezone
 from typing import Any, cast, TYPE_CHECKING
 from urllib import parse
 
+import humanize
 from flask import current_app as app, has_app_context
 from flask_babel import gettext as __
 from marshmallow import fields, Schema
 from marshmallow.validate import Range
 from sqlalchemy import column, func, types
 from sqlalchemy.engine.url import URL
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.sql.expression import ColumnClause, ColumnElement, Label
 from urllib3.exceptions import NewConnectionError
 
@@ -47,7 +49,7 @@ from superset.db_engine_specs.exceptions import SupersetDBAPIDatabaseError
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.extensions import cache_manager
 from superset.superset_typing import ResultSetColumnType
-from superset.utils.core import GenericDataType
+from superset.utils.core import GenericDataType, get_query_log_comment
 from superset.utils.network import is_hostname_valid, is_port_open
 
 if TYPE_CHECKING:
@@ -159,12 +161,15 @@ class ClickHouseBaseEngineSpec(BaseEngineSpec):
     _time_grain_expressions = {
         None: "{col}",
         "PT1S": "toStartOfSecond(toDateTime64({col}, 3))",
+        "PT5S": "toDateTime(intDiv(toUInt32(toDateTime({col})), 5)*5)",
+        "PT30S": "toDateTime(intDiv(toUInt32(toDateTime({col})), 30)*30)",
         "PT1M": "toStartOfMinute(toDateTime({col}))",
         "PT5M": "toDateTime(intDiv(toUInt32(toDateTime({col})), 300)*300)",
         "PT10M": "toDateTime(intDiv(toUInt32(toDateTime({col})), 600)*600)",
         "PT15M": "toDateTime(intDiv(toUInt32(toDateTime({col})), 900)*900)",
         "PT30M": "toDateTime(intDiv(toUInt32(toDateTime({col})), 1800)*1800)",
         "PT1H": "toStartOfHour(toDateTime({col}))",
+        "PT6H": "toStartOfInterval(toDateTime({col}), INTERVAL 6 HOUR)",
         "P1D": "toStartOfDay(toDateTime({col}))",
         "P1W": "toMonday(toDateTime({col}))",
         "P1M": "toStartOfMonth(toDateTime({col}))",
@@ -313,6 +318,67 @@ class ClickHouseBaseEngineSpec(BaseEngineSpec):
             return f"toDateTime('{formatted_dttm}', 'UTC')"
         return None
 
+    @classmethod
+    def get_allow_cost_estimate(cls, extra: dict[str, Any]) -> bool:
+        """ClickHouse can estimate query cost with EXPLAIN ESTIMATE."""
+        return True
+
+    @classmethod
+    def estimate_statement_cost(
+        cls, database: Database, statement: str, cursor: Any
+    ) -> dict[str, Any]:
+        """
+        Return the parts, rows and marks ClickHouse plans to read.
+
+        ``EXPLAIN ESTIMATE`` does not run the query. It returns one row per
+        MergeTree table with the columns ``database``, ``table``, ``parts``,
+        ``rows`` and ``marks``. Only MergeTree-family tables report an estimate;
+        other table engines return no row, in which case the estimate is unknown
+        rather than zero:
+        https://clickhouse.com/docs/sql-reference/statements/explain
+        """
+        cursor.execute(f"EXPLAIN ESTIMATE {statement}")
+        totals: dict[str, Any] = {
+            "parts_scanned": None,
+            "rows_scanned": None,
+            "marks_scanned": None,
+        }
+        # Columns are read by position: database, table, parts, rows, marks.
+        for row in cursor.fetchall():
+            for index, key in (
+                (2, "parts_scanned"),
+                (3, "rows_scanned"),
+                (4, "marks_scanned"),
+            ):
+                if row[index] is not None:
+                    totals[key] = (totals[key] or 0) + int(row[index])
+        return totals
+
+    @classmethod
+    def query_cost_formatter(
+        cls, raw_cost: list[dict[str, Any]]
+    ) -> list[dict[str, str]]:
+        """
+        Show the read estimate with thousands separators.
+
+        SQL Lab renders every key as a column, so the raw numbers are left out;
+        callers that need them read ``estimate_query_cost()`` before formatting.
+        Every row has the same keys, blank when ClickHouse gave no estimate,
+        since the result is shown as one table.
+        """
+        cost = []
+        for row in raw_cost:
+            formatted = {}
+            for label, key in (
+                (__("Rows scanned"), "rows_scanned"),
+                (__("Parts scanned"), "parts_scanned"),
+                (__("Marks scanned"), "marks_scanned"),
+            ):
+                value = row.get(key)
+                formatted[label] = "" if value is None else humanize.intcomma(value)
+            cost.append(formatted)
+        return cost
+
 
 class ClickHouseEngineSpec(ClickHouseBaseEngineSpec):
     """Engine spec for clickhouse_sqlalchemy connector (legacy)"""
@@ -338,6 +404,8 @@ class ClickHouseEngineSpec(ClickHouseBaseEngineSpec):
         "pypi_packages": ["clickhouse-sqlalchemy"],
         "connection_string": "clickhouse://{username}:{password}@{host}:{port}/{database}",
         "default_port": 8123,
+        "docs_url": "https://clickhouse.com/docs/",
+        "sqlalchemy_docs_url": "https://github.com/xzkostyan/clickhouse-sqlalchemy",
     }
 
     @classmethod
@@ -380,6 +448,14 @@ class ClickHouseEngineSpec(ClickHouseBaseEngineSpec):
             # if the results have a single column, use that
             if len(columns) == 1:
                 return df[columns[0]].tolist()
+        except DBAPIError as ex:
+            # an unreachable database is an expected, transient condition
+            logger.warning(
+                "Unable to fetch function names with `%s`: %s",
+                system_functions_sql,
+                str(ex),
+            )
+            return []
         except Exception as ex:  # pylint: disable=broad-except
             logger.error(
                 "Query `%s` fire error %s. ",
@@ -473,6 +549,9 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
 
     supports_dynamic_schema = True
 
+    # A chart-data run never gets a cancel id; see ``get_cancel_query_id``.
+    cancel_requires_query_row = True
+
     metadata = {
         "description": (
             "ClickHouse is an open-source column-oriented database for real-time "
@@ -482,6 +561,10 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
         "logo": "clickhouse.svg",
         "logo_dark": "clickhouse-dark.svg",
         "homepage_url": "https://clickhouse.com/",
+        "sqlalchemy_docs_url": (
+            "https://clickhouse.com/docs/integrations/connectors/"
+            "data-visualization/superset-and-clickhouse"
+        ),
         "categories": [
             DatabaseCategory.ANALYTICAL_DATABASES,
             DatabaseCategory.OPEN_SOURCE,
@@ -551,7 +634,10 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
             'echo "clickhouse-connect>=1.8.0,<2.0" >> ./docker/requirements-local.txt\n'
             "# Restart the containers after adding the driver."
         ),
-        "docs_url": "https://clickhouse.com/docs/integrations/superset",
+        "docs_url": (
+            "https://clickhouse.com/docs/integrations/connectors/"
+            "data-visualization/superset-and-clickhouse"
+        ),
         "notes": (
             "The SQL playground at sql.clickhouse.com uses the database endpoint "
             "sql-clickhouse.clickhouse.com; the example connects to its uk sample "
@@ -887,7 +973,7 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
 
         cancel_query_id = query.extra.get(QUERY_CANCEL_KEY)
         settings = {"query_id": cancel_query_id} if cancel_query_id else None
-        cls.execute(cursor, sql, query.database, settings=settings)
+        cls.execute(cursor, sql, query.database, settings=settings, sqllab_query=query)
         logger.debug("Query %d: Handling cursor", query.id)
         cls.handle_cursor(cursor, query)
 
@@ -901,10 +987,33 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
     ) -> None:
         if cls.arraysize:
             cursor.arraysize = cls.arraysize
+        settings = kwargs.get("settings")
+        if log_comment := cls.get_log_comment(
+            cursor, database, kwargs.get("sqllab_query")
+        ):
+            settings = {"log_comment": log_comment, **(settings or {})}
         try:
-            cursor.execute(query, settings=kwargs.get("settings"))
+            cursor.execute(query, settings=settings)
         except Exception as ex:
             raise cls.get_dbapi_mapped_exception(ex) from ex
+
+    @classmethod
+    def get_log_comment(
+        cls,
+        cursor: Any,
+        database: Database,
+        query: Query | None = None,
+    ) -> str | None:
+        if not (log_comment := get_query_log_comment(database, query)):
+            return None
+        setting = cursor.client.server_settings.get("log_comment")
+        if setting is not None and setting.readonly:
+            logger.warning(
+                "Skipping log_comment: it is read-only for the user of database %s",
+                database.database_name,
+            )
+            return None
+        return log_comment
 
     # ClickHouse's own enum for the `kill_status` column `KILL QUERY SYNC`
     # returns per matched process (https://clickhouse.com/docs/sql-reference/

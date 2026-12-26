@@ -32,6 +32,9 @@ superset:
 	# Install Superset in editable (development) mode
 	uv pip install -e .
 
+	# Initialize the database
+	superset db upgrade
+
 	# Create an admin user in your metadata database
 	superset fab create-admin \
                     --username admin \
@@ -39,9 +42,6 @@ superset:
                     --lastname Strator \
                     --email admin@superset.io \
                     --password general
-
-	# Initialize the database
-	superset db upgrade
 
 	# Create default roles and permissions
 	superset init
@@ -87,12 +87,12 @@ pre-commit:
 	# setup pre commit dependencies
 	pip install uv
 	uv pip install -r requirements/development.txt
-	pre-commit install
+	prek install
 
 format: py-format js-format
 
 py-format: pre-commit
-	pre-commit run black --all-files
+	prek run ruff-format --all-files
 
 js-format:
 	cd superset-frontend; npm run format

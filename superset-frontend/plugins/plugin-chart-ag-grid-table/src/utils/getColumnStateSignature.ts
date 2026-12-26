@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { stringifyWithBigInt } from '@superset-ui/core';
 import type { ColumnState } from '@superset-ui/core/components/ThemedAgGridReact';
 
 type SortModelEntry = {
@@ -35,7 +36,7 @@ export default function getColumnStateSignature(
   sortModel: SortModelEntry[],
   filterModel: Record<string, unknown>,
 ): string {
-  return JSON.stringify({
+  return stringifyWithBigInt({
     columnOrder: columnState.map(col => col.colId),
     aggregations: columnState.map(col => ({
       colId: col.colId,

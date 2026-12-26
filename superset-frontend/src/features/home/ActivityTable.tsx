@@ -56,6 +56,7 @@ type ActivityObject =
   | SavedQueryObject;
 
 interface ActivityProps {
+  canSqlLab: boolean;
   user: {
     userId: string | number;
   };
@@ -63,6 +64,8 @@ interface ActivityProps {
   setActiveChild: (arg0: string) => void;
   activityData: ActivityData;
   isFetchingActivityData: boolean;
+  /** Bumped by the parent after a delete, so the Edited tab refetches too. */
+  refreshKey?: number;
 }
 
 const Styles = styled.div`
@@ -82,8 +85,19 @@ const isDashboardEntity = (entity: ActivityObject) =>
   ('item_type' in entity && entity.item_type === 'dashboard');
 
 const getEntityTitle = (entity: ActivityObject) => {
-  if ('dashboard_title' in entity) return entity.dashboard_title || UNTITLED;
-  if ('slice_name' in entity) return entity.slice_name || UNTITLED;
+  // Entities from the chart/dashboard APIs carry a locale-resolved name
+  // alongside the canonical one; entities from the activity log arrive with
+  // item_title already resolved.
+  if ('dashboard_title' in entity) {
+    const localized =
+      'localized_title' in entity ? entity.localized_title : undefined;
+    return localized || entity.dashboard_title || UNTITLED;
+  }
+  if ('slice_name' in entity) {
+    const localized =
+      'localized_name' in entity ? entity.localized_name : undefined;
+    return localized || entity.slice_name || UNTITLED;
+  }
   if ('label' in entity) return entity.label || UNTITLED;
   return entity.item_title || UNTITLED;
 };
@@ -128,7 +142,9 @@ export default function ActivityTable({
   setActiveChild,
   activityData,
   user,
+  canSqlLab,
   isFetchingActivityData,
+  refreshKey,
 }: ActivityProps) {
   const [editedCards, setEditedCards] = useState<ActivityData[]>();
   const [isFetchingEditedCards, setIsFetchingEditedCards] = useState(false);
@@ -155,7 +171,7 @@ export default function ActivityTable({
       isMounted = false;
       setIsFetchingEditedCards(false);
     };
-  }, [activeChild, user.userId]);
+  }, [activeChild, user.userId, refreshKey]);
 
   const tabs = [
     {
@@ -198,18 +214,21 @@ export default function ActivityTable({
     activities.map((entity: ActivityObject) => {
       const url = getEntityUrl(entity);
       const lastActionOn = getEntityLastActionOn(entity);
+      const card = (
+        <ListViewCard
+          cover={<></>}
+          url={url}
+          title={getEntityTitle(entity)}
+          description={lastActionOn}
+          avatar={getEntityIcon(entity)}
+          actions={null}
+        />
+      );
+      // Saved queries open in SQL Lab, which this user can't reach.
+      const linkable = canSqlLab || !('sql' in entity);
       return (
         <CardStyles key={url}>
-          <Link to={url}>
-            <ListViewCard
-              cover={<></>}
-              url={url}
-              title={getEntityTitle(entity)}
-              description={lastActionOn}
-              avatar={getEntityIcon(entity)}
-              actions={null}
-            />
-          </Link>
+          {linkable ? <Link to={url}>{card}</Link> : card}
         </CardStyles>
       );
     });
@@ -229,7 +248,11 @@ export default function ActivityTable({
           {renderActivity()}
         </CardContainer>
       ) : (
-        <EmptyState tableName={WelcomeTable.Recents} tab={activeChild} />
+        <EmptyState
+          tableName={WelcomeTable.Recents}
+          tab={activeChild}
+          canSqlLab={canSqlLab}
+        />
       )}
     </Styles>
   );

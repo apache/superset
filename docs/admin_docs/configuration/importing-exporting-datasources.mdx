@@ -31,8 +31,59 @@ Superset's ZIP-based import/export also covers **dashboards**, **charts**, and *
 ```
 
 :::note
-When you export a database connection, the `masked_encrypted_extra` field (used for sensitive connection parameters such as service account JSON, OAuth tokens, and other encrypted credentials) is included in the export. When importing on another instance, these values are decrypted and re-encrypted using the destination instance's `SECRET_KEY`. Ensure the receiving instance has a valid `SECRET_KEY` configured before importing.
+Exports mask a database connection's recognized secret fields. The database password, the SSH
+tunnel password and private key, and the encrypted extra fields that the connection's database
+engine marks as sensitive (for example a service account key or an OAuth2 client secret) are all
+replaced by a mask; those encrypted extra fields are exported in `masked_encrypted_extra`. Other
+encrypted extra values are exported as stored, in `masked_encrypted_extra` next to the masked
+fields, or in `encrypted_extra` when the engine marks none of them as sensitive. Keep secrets in
+the fields the engine recognizes.
+
+When you import a new database connection, Superset asks for these secrets. In the import dialog
+it shows a password field for the database password, for the SSH tunnel credentials and for each
+masked secret in `masked_encrypted_extra`. Through the API, send the masked secrets in the
+`encrypted_extra_secrets` form field, next to `passwords` and the `ssh_tunnel_*` fields: a JSON
+object mapping each database file name to an object of JSONPath and value pairs, for example
+`{"databases/my_db.yaml": {"$.credentials_info.private_key": "<value>"}}`. Each JSONPath names
+one field, using only field names and single list positions (`$.a.b`, `$.a[0].b`): wildcards
+(`*`), descendant steps (`..`), slices (`[0:2]`), unions (`a|b`), steps with several names or
+positions (`a,b`, `[0,1]`), `where` clauses, the `` `this` `` and `` `parent` `` operators and a `$` after the
+start of the path are not accepted, and neither is a field named exactly `*`. If a masked secret
+is not provided, the import fails with a `Must provide value for masked_encrypted_extra field`
+error naming the field.
+
+When the import overwrites an existing connection, Superset reuses the secrets already stored
+for it and asks only for the masked secrets it has no stored value for, or for all of them if
+the import changes the connection (the SQLAlchemy URI or the engine parameters). If the import
+changes the connection, the file has no Secure Extra at all and the stored connection has
+Secure Extra secrets, Superset does not ask: the import fails. Add the Secure Extra for the new
+connection to the file, or update the connection first.
+
+Importing databases requires permission to edit them, and a database import that matches an
+existing connection is refused until you confirm the overwrite. When an existing connection
+comes in as part of a dashboard, chart, dataset, saved query or assets import, and that import
+doesn't overwrite or you can't edit databases, Superset leaves the connection unchanged and
+asks for none of its secrets.
 :::
+
+## Moving a Dataset to Another Database During Import
+
+For ZIP-based imports, enable overwrite and change the dataset's `database_uuid`
+to the target database connection's UUID. Keep the dataset's own `uuid` unchanged.
+Include the target connection's `databases/*.yaml` file in the bundle. With
+overwrite enabled, that file also replaces the target connection's stored
+settings. Alternatively, use a sparse assets import to resolve the target
+connection from the metadata database without bundling its definition.
+
+The import updates the existing dataset in place, so its ID and chart references
+are preserved. This also applies to datasets marked as managed externally.
+
+The importing user must have permission to edit the dataset and access its target
+tables. The import rejects a move if another dataset, including one in the trash,
+already uses the target database, catalog, schema, and table name. Without
+overwrite, an existing active dataset remains unchanged.
+A dataset in the trash is restored and moved even without overwrite, subject to
+the same edit and target-access permissions.
 
 ## Exporting Datasources to YAML
 
@@ -46,6 +97,18 @@ To save your datasources to a ZIP file run:
 
 ```bash
 superset export_datasources -f <filename>
+```
+
+The optional username flag **-u** (`--username`) sets the user the export runs as. It must name an
+existing user and defaults to `admin`. The command exports only datasources that user can access,
+and prints how many it exported and as which user. `superset export_dashboards` takes the same flag,
+with the same rule for dashboards; it also leaves out any dashboard with a chart, or a chart's
+dataset, that user can't access, and logs each one it skips. An annotation layer whose source chart
+that user can't access is left out of the exported chart, with a warning in the log, and the
+dashboard is still exported. Example:
+
+```bash
+superset export_datasources -f <filename> -u 'alice'
 ```
 
 By default, default (null) values will be omitted. Use the -d flag to include them. If you want back
@@ -83,6 +146,17 @@ The optional username flag **-u** sets the user used for the datasource import. 
 superset import_datasources -p <path / filename> -u 'admin'
 ```
 
+## Renaming a Database During Import
+
+When an overwrite import changes an existing database's name, its dataset and chart
+schema and catalog permission strings follow the new name. Existing role grants
+move to the renamed permissions. If a destination database, schema or catalog
+permission already exists, grants are combined without removing roles already
+granted that permission. Case-only renames preserve grants on case-insensitive
+metadata databases. Permissions belonging
+to other databases with overlapping name prefixes are left unchanged, including
+when the original database is deleted.
+
 ## Importing a Directory of Assets
 
 The `import_directory` command imports a directory of exported assets (databases, datasets,
@@ -103,14 +177,171 @@ superset import_directory <path / directory> -u 'admin'
 If the specified user does not exist, the command fails immediately with an error rather than
 importing the assets without an owner.
 
+## Importing from a Different Superset Version
+
+An export made by a different Superset version can contain fields this version does not
+recognise. By default the import fails with a 422 that lists them under the `unknown_fields`
+key of `errors[].extra`, together with any other problems in the bundle (for example, assets
+that already exist and need **overwrite**, or database passwords to provide):
+
+```json
+{
+  "errors": [
+    {
+      "message": "Error importing database: ...",
+      "error_type": "GENERIC_COMMAND_ERROR",
+      "extra": {
+        "databases/examples.yaml": "Database already exists and `overwrite=true` was not passed",
+        "unknown_fields": ["databases/examples.yaml: cluster"],
+        "issue_codes": [...]
+      }
+    }
+  ]
+}
+```
+
+To skip them, check **Ignore unrecognized fields and import the rest** in the import dialog,
+send the form field `ignore_unknown_fields=true` to any `/api/v1/*/import/` endpoint, or pass
+`--ignore-unknown-fields` to the `import_dashboards`, `import_datasources` or
+`import_directory` CLI command. The skipped fields are returned in the `warnings` array of the
+200 response (and printed by the CLI) as `<file>: <field path>`:
+
+```json
+{"message": "OK", "warnings": ["databases/examples.yaml: cluster"]}
+```
+
+Skipped fields are not imported. Check the list to make sure nothing you rely on was dropped.
+
+## Row level security rules in dataset exports
+
+An exported dataset YAML file lists the [row level security](../security/security.mdx#row-level-security)
+rules linked to the dataset, by name, in `rls_filters`. The rules themselves are not exported.
+Chart, dashboard, database and full-asset exports embed the same dataset files, so they carry
+the names too.
+
+```yaml
+table_name: orders
+rls_filters:
+  - finance_department
+```
+
+On import, Superset looks up each name on the target instance and adds the dataset to every
+named rule it isn't linked to yet. The target's definition of the rule is the one that applies.
+An import never creates or changes a rule, and never removes a link, so rules the bundle doesn't
+name stay linked. This also happens when a chart, dashboard or database import reuses a dataset
+that already exists.
+
+- A name that doesn't exist on the target fails the import (HTTP 400, or the 403 below for a
+  user who can't change rules). Create the rules with those names first, or remove the names from `rls_filters`. A rule needs a dataset when it is
+  created; if none of the bundle's datasets exist yet, create the rule with a placeholder dataset,
+  import the bundle, then remove the placeholder from the rule.
+- Adding a link requires `can_write` on Row Level Security (Admin only by default) and access to
+  the dataset and to the rule's other datasets; without it, the import is refused (HTTP 403).
+  Re-importing a dataset that is already linked to every named rule needs neither, as long as
+  you can access the dataset.
+- The import also fails if a named rule is a Regular rule that applies to nobody (no subjects),
+  or if the dataset is already linked to another rule with the same group key that the bundle
+  doesn't name, since rules in one group are ORed.
+
+Superset versions that don't know `rls_filters` reject the whole bundle when any dataset file has
+it. To import into one of them, remove `rls_filters` from the files under `datasets/` first, or
+use [Ignore unrecognized fields](#importing-from-a-different-superset-version) where that version
+supports it, then link the rules by hand before granting access to the imported datasets.
+
+## Exporting and Importing Dashboards
+
+`superset export-dashboards` writes every dashboard to a ZIP file, in the same format as **Export** in
+the UI. Run it as a user who can access all of them (`-u`, `admin` by default), or it fails. Import it
+with the import button on the **Dashboards** list,
+or with:
+
+```bash
+superset import-dashboards -p <file.zip> -u <username>
+```
+
+The `legacy_*` commands below are only for the older export formats (JSON for dashboards, YAML
+for datasources).
+
+To import through the API, `POST` the ZIP as the `formData` field of a multipart request to
+`/api/v1/dashboard/import/`. Form fields such as `passwords` must be valid JSON objects: send
+`{}` or leave the field out, not an empty string. Keep the `databases/` folder in the ZIP: an import
+whose datasets need a database the bundle doesn't include fails.
+
 ## Dashboard Import Overwrite Behavior
 
-When importing a dashboard ZIP with the **overwrite** option enabled, any existing charts that are part of the dashboard are **replaced** rather than duplicated. This applies to:
+When importing a dashboard ZIP with the **overwrite** option enabled, a dashboard whose UUID
+matches one already present in the target instance is replaced by the imported version. The
+charts, datasets and databases it uses are reused as they are when they already exist.
 
-- Charts whose UUID matches a chart already present in the target instance
-- The full chart configuration (query, visualization type, columns, metrics) is replaced by the imported version
+To replace those too, check **Also overwrite all assets (charts, datasets and databases)** in
+the import dialog, send the form field `overwrite_all=true` along with `overwrite=true` to
+`/api/v1/dashboard/import/`, or pass `--overwrite-all` to the `import-dashboards` CLI command
+(which always overwrites dashboards):
 
-If you import without the overwrite flag, existing charts with conflicting UUIDs are left unchanged and the import skips those objects. Use overwrite when you want to push a fully updated dashboard (including chart definitions) from a development or staging environment to production.
+```bash
+superset import-dashboards -p <path / filename> -u 'admin' --overwrite-all
+```
+
+Use this when you want to push a fully updated dashboard (including chart definitions) from a
+development or staging environment to production.
+
+Dashboard exports omit role and viewer assignments. After importing into another instance, use dashboard properties to assign viewers there. With `ENABLE_VIEWERS` enabled, you can also set `viewers` on `PUT /api/v1/dashboard/<id>` using subjects from the destination instance. On Superset 6.0 and 6.1 with `DASHBOARD_RBAC`, the same endpoint accepts `roles` with a list of destination role IDs. Later versions replace `roles` with `viewers` and no longer accept it.
+
+## Promoting dashboards between environments
+
+To move dashboards from one Superset instance to another (for example development, then
+acceptance, then production) from a script, export from the source and import into each target
+with the CLI:
+
+```bash
+# On the source instance
+superset export-dashboards -f dashboards.zip -u admin
+
+# On each target instance
+superset import-dashboards -p dashboards.zip -u admin
+```
+
+`export-dashboards` exports every dashboard the `-u` user can access, with its charts, datasets
+and database connections. `import-dashboards` always overwrites dashboards with the same UUID,
+and reuses charts, datasets and databases that already exist unchanged (see
+[Dashboard Import Overwrite Behavior](#dashboard-import-overwrite-behavior)). Because
+[UUIDs](#uuids-in-api-responses) stay the same across exports and imports, the same dashboard is
+updated on every run.
+
+Each environment usually points at its own database. The first import creates the database
+connection as it was on the source; edit it on the target to point at that environment's
+database. Exports mask secrets and the CLI has no option to supply them, so for a connection
+that needs a password, run that first import through the import dialog or the API, which ask for
+them (see the note at the top of this page). Later imports without `--overwrite-all` leave the
+connection as it is. With `--overwrite-all`, an import that would change the connection is
+refused unless it provides the new credentials.
+
+To copy a whole instance instead, `GET /api/v1/assets/export/` returns every database, dataset,
+chart, dashboard and saved query as one ZIP, and `POST /api/v1/assets/import/` takes it as the
+`bundle` field of a multipart request. That import overwrites existing assets by default,
+database connections included (send `overwrite=false` to make it fail when any asset already
+exists), so it suits instances that share their database connections.
+
+## Charts imported without a saved query context
+
+A chart's data endpoint (`GET /api/v1/chart/<id>/data/`) replays the query context saved with
+the chart. Charts imported from bundles that have none answer it with HTTP 400 "Chart has no
+query context saved" until someone saves them again in Explore. Imports fill in a query context
+where the chart type supports it, but charts imported before that, or from older versions, can
+still lack one. `superset charts backfill-query-context` fills it in for every saved chart that
+has none:
+
+```bash
+# Report what would change without writing anything
+superset charts backfill-query-context --dry-run
+
+# Backfill only some chart types (repeat --viz-type), 200 charts per batch by default
+superset charts backfill-query-context --viz-type table --viz-type pie --batch-size 500
+```
+
+The command prints how many charts it updated, how many it left alone as non-derivable (chart
+types it can't rebuild a query context for, or charts carrying dashboard-context filters), how
+many already had one, and how many failed. Open and save the non-derivable charts in Explore.
 
 ## Charts and dashboards using semantic views
 
@@ -146,8 +377,26 @@ provisioning is outside this workflow.
 
 ## Deleting semantic sources
 
-Deleting a semantic view, multiple views, or a semantic layer returns HTTP 409
-while any affected view is used by a live chart, a live dashboard containing
+A semantic layer cannot be deleted while it contains any semantic view, live or
+archived, the same way a database cannot be deleted while it has datasets. To
+empty a layer through the API, delete its views (with `SOFT_DELETE` on this
+archives them), list its archived views with
+`GET /api/v1/semantic_view/?q=(filters:!((col:semantic_layer_uuid,opr:eq,value:'<layer uuid>'),(col:id,opr:semantic_view_deleted_state,value:only)))`,
+and delete each permanently with `POST /api/v1/semantic_view/<view uuid>/purge`. The delete returns
+HTTP 422 with a message saying how many views remain; delete the views first. The
+database enforces the same rule, so a view added while the layer is being
+deleted makes the delete fail instead of being removed with the layer.
+
+With `SOFT_DELETE` on, deleting a semantic view archives it instead: the view
+can be restored from Recently Archived, and charts, dashboards and filters on
+it show an error until then. Only an active alert or report blocks the
+archive (HTTP 409). `GET /api/v1/semantic_view/<id>/related_objects` lists what
+uses a view, and which alerts and reports block archiving it. Exports keep the
+reference to an archived view; importing such a bundle where the view is
+archived is refused until the view is restored.
+
+With `SOFT_DELETE` off, deleting a semantic view or multiple views returns
+HTTP 409 while any affected view is used by a live chart, a live dashboard containing
 that chart or targeting the view in a native filter or display control, or an
 active alert or report schedule. The response includes `total` dependent assets,
 up to 20 `dependents` the caller may list (each with `type`, `id`, and `name`), and
@@ -184,7 +433,7 @@ UUIDs remain stable across import/export cycles and can be used for cross-enviro
 
 ### From older versions of Superset to current version
 
-When using Superset version 4.x.x to import from an older version (2.x.x or 3.x.x) importing is supported as the command `legacy_import_datasources` and expects a JSON or directory of JSONs. The options are `-r` for recursive and `-u` for specifying a user. Example of legacy import without options:
+When using Superset version 4.x.x to import from an older version (2.x.x or 3.x.x) importing is supported as the command `legacy_import_datasources` and expects a YAML file or a directory of YAML files. The options are `-r` for recursive and `-s`/`--sync` for synchronizing element types. Note that `--sync "metrics,columns"` **deletes** metrics and columns in the database that are not in the YAML. Example of legacy import without options:
 
 ```bash
 superset legacy_import_datasources -p <path or filename>
@@ -229,3 +478,30 @@ databases:
           - column_name: ds
             verbose_name: datetime
 ```
+
+### Troubleshooting imports
+
+A failed dashboard import identifies the affected asset when available and gives
+an action for the failure. Check credentials for authentication errors, database
+and network settings for connection errors, and access grants for permission
+errors. If an import reports a missing driver, ask an administrator to install it
+on the server. Import does not test every connection; a successful import does
+not confirm that its driver is installed or its credentials work.
+Catalog restrictions require a compatible destination connection or catalog.
+
+The import dialog remains available after an error. Correct the reported problem
+and retry, or select a different export. Selecting or removing a file clears
+credentials and overwrite choices from the previous file. Re-export a damaged
+bundle or one with missing asset references from a compatible Superset version.
+Re-exporting does not fix a database
+connection or permission problem. Existing password and other credential prompts
+still appear when the bundle needs secrets.
+
+For an unexpected error, give an administrator the displayed reference and the
+import time. The reference identifies the original server log entry. Driver
+messages, SQL statements, connection strings, and credentials are not included in
+the new import failure messages.
+
+Database, dataset, and saved-query import dialogs also allow retry and show a
+general recovery step. Detailed asset context and log references apply to
+dashboard imports.

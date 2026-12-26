@@ -22,7 +22,7 @@ from marshmallow.exceptions import ValidationError
 
 from superset.commands.base import BaseCommand
 from superset.commands.dataset.importers import v1
-from superset.commands.exceptions import CommandInvalidError
+from superset.commands.exceptions import CommandInvalidError, ImportRefusedError
 from superset.commands.importers.exceptions import IncorrectVersionError
 
 logger = logging.getLogger(__name__)
@@ -51,6 +51,7 @@ class ImportDatasetsCommand(BaseCommand):
         self.contents = contents
         self.args = args
         self.kwargs = kwargs
+        self.warnings: list[str] = []
 
     def run(self) -> None:
         # iterate over all commands until we find a version that can
@@ -59,12 +60,16 @@ class ImportDatasetsCommand(BaseCommand):
             command = version(self.contents, *self.args, **self.kwargs)
             try:
                 command.run()
+                self.warnings = command.warnings
                 return
             except IncorrectVersionError:
                 logger.debug("File not handled by command, skipping")
             except (CommandInvalidError, ValidationError):
                 # found right version, but file is invalid
                 logger.info("Command failed validation")
+                raise
+            except ImportRefusedError:
+                # the bundle itself was refused; the handler logs it as a warning
                 raise
             except Exception:
                 # validation succeeded but something went wrong

@@ -31,6 +31,7 @@ from superset.commands.annotation_layer.annotation.exceptions import (
 from superset.commands.annotation_layer.exceptions import AnnotationLayerNotFoundError
 from superset.commands.base import BaseCommand
 from superset.daos.annotation_layer import AnnotationDAO, AnnotationLayerDAO
+from superset.utils.dates import to_naive_utc
 from superset.utils.decorators import on_error, transaction
 
 logger = logging.getLogger(__name__)
@@ -48,6 +49,12 @@ class CreateAnnotationCommand(BaseCommand):
     def validate(self) -> None:
         exceptions: list[ValidationError] = []
         layer_id: Optional[int] = self._properties.get("layer")
+        # Payload datetimes may be tz-aware; the columns store naive UTC.
+        # Normalize before comparing (and persisting) so a mixed
+        # aware/naive pair cannot raise TypeError.
+        for field in ("start_dttm", "end_dttm"):
+            if self._properties.get(field) is not None:
+                self._properties[field] = to_naive_utc(self._properties[field])
         start_dttm: Optional[datetime] = self._properties.get("start_dttm")
         end_dttm: Optional[datetime] = self._properties.get("end_dttm")
         short_descr = self._properties.get("short_descr", "")

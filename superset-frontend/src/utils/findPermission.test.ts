@@ -67,34 +67,38 @@ test('findPermission for multiple roles', () => {
   expect(findPermission('abc', 'def', { role1: [], role2: [] })).toEqual(false);
 });
 
-test('handles nonexistent roles', () => {
+test('findPermission handles nonexistent roles', () => {
   expect(findPermission('abc', 'def', null)).toEqual(false);
 });
 
-describe('canDownloadData', () => {
-  const csvOnly: UserRoles = { role: [['can_csv', 'Superset']] };
-  const exportOnly: UserRoles = { role: [['can_export_data', 'Superset']] };
-  const both: UserRoles = {
-    role: [
-      ['can_csv', 'Superset'],
-      ['can_export_data', 'Superset'],
-    ],
-  };
-  const neither: UserRoles = { role: [['can_write', 'Chart']] };
+const csvOnly: UserRoles = { role: [['can_csv', 'Superset']] };
+const exportOnly: UserRoles = { role: [['can_export_data', 'Superset']] };
+const both: UserRoles = {
+  role: [
+    ['can_csv', 'Superset'],
+    ['can_export_data', 'Superset'],
+  ],
+};
+const neither: UserRoles = { role: [['can_write', 'Chart']] };
 
-  afterEach(() => {
-    mockIsFeatureEnabled.mockReset();
-  });
+function resetFeatureFlag() {
+  mockIsFeatureEnabled.mockReset();
+}
 
-  test('checks can_csv when GranularExportControls is off', () => {
+test('checks can_csv when GranularExportControls is off', () => {
+  try {
     mockIsFeatureEnabled.mockReturnValue(false);
     expect(canDownloadData(csvOnly)).toEqual(true);
     expect(canDownloadData(exportOnly)).toEqual(false);
     expect(canDownloadData(both)).toEqual(true);
     expect(canDownloadData(neither)).toEqual(false);
-  });
+  } finally {
+    resetFeatureFlag();
+  }
+});
 
-  test('checks can_export_data only when GranularExportControls is on, matching the backend', () => {
+test('checks can_export_data only when GranularExportControls is on, matching the backend', () => {
+  try {
     mockIsFeatureEnabled.mockReturnValue(true);
     expect(canDownloadData(exportOnly)).toEqual(true);
     // no can_csv fallback: a can_csv-only user would 403 at the backend, so
@@ -102,12 +106,18 @@ describe('canDownloadData', () => {
     expect(canDownloadData(csvOnly)).toEqual(false);
     expect(canDownloadData(both)).toEqual(true);
     expect(canDownloadData(neither)).toEqual(false);
-  });
+  } finally {
+    resetFeatureFlag();
+  }
+});
 
-  test('handles nonexistent roles', () => {
+test('canDownloadData handles nonexistent roles', () => {
+  try {
     mockIsFeatureEnabled.mockReturnValue(true);
     expect(canDownloadData(null)).toEqual(false);
     mockIsFeatureEnabled.mockReturnValue(false);
     expect(canDownloadData(undefined)).toEqual(false);
-  });
+  } finally {
+    resetFeatureFlag();
+  }
 });

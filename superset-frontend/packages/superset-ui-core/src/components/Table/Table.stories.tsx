@@ -30,10 +30,11 @@ import {
   TableProps,
 } from './index';
 import { alphabeticalSort, numericalSort } from './sorters';
-import ButtonCell from './cell-renderers/ButtonCell';
-import ActionCell from './cell-renderers/ActionCell';
+import { ButtonCell } from './cell-renderers/ButtonCell';
+import { ActionCell } from './cell-renderers/ActionCell';
 import { exampleMenuOptions } from './cell-renderers/ActionCell/fixtures';
-import NumericCell, {
+import {
+  NumericCell,
   CurrencyCode,
   LocaleCode,
   Style,
@@ -835,7 +836,7 @@ export const HeaderRenderers: StoryFn<typeof Table> = () => {
       width: 200,
     },
     {
-      title: () => (
+      title: (
         <HeaderWithRadioGroup
           headerTitle="Order date"
           groupTitle="Formatting"
@@ -854,7 +855,7 @@ export const HeaderRenderers: StoryFn<typeof Table> = () => {
         orderDateFormatting === 'original' ? value : <TimeCell value={value} />,
     },
     {
-      title: () => (
+      title: (
         <HeaderWithRadioGroup
           headerTitle="Price"
           groupTitle="Currency"

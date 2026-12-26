@@ -29,6 +29,8 @@ from superset.daos.dataset import DatasetDAO
 from superset.sql.parse import Table
 from tests.unit_tests.conftest import with_feature_flags
 
+pytestmark = pytest.mark.usefixtures("sqlite_supports_partition_filter_mapping")
+
 
 def test_validate_update_uniqueness(session: Session) -> None:
     """
@@ -259,7 +261,7 @@ def test_update_dataset_related_metadata_updates_changed_on(
 
     if "columns" in attributes:
         update_columns_mock.assert_called_once_with(
-            item, attributes["columns"], override_columns=False
+            item, attributes["columns"], override_columns=False, database=None
         )
     else:
         update_columns_mock.assert_not_called()
@@ -1168,6 +1170,124 @@ def test_a_transform_on_a_column_added_in_the_same_request_is_cleared(
     assert by_name["region_key"].partition_transform_is_monotonic is False
 
 
+def _renamable_mapping(session: Session, name: str) -> Any:
+    from superset import db
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    database = Database(database_name=f"{name}_db", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(
+        table_name=name, schema="main", database=database, main_dttm_col="event_time"
+    )
+    table.columns = [
+        TableColumn(column_name="event_time"),
+        TableColumn(column_name="dt_part"),
+        TableColumn(column_name="country", partition_value_transform="lower(:value)"),
+    ]
+    table.partition_column = "dt_part"
+    table.partition_mapped_column = "country"
+    db.session.add_all([database, table])
+    db.session.flush()
+    return table
+
+
+@pytest.mark.parametrize("echo", [False, True], ids=["omitted", "echoed"])
+@pytest.mark.parametrize("renamed", ["dt_part", "country"])
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_a_rename_in_place_carries_the_mapping_with_it(
+    session: Session, renamed: str, echo: bool
+) -> None:
+    """
+    The mapping stores column names; the upsert path identifies a column by id
+    and lets the same request rename it. Unfollowed, renaming the partition
+    column dropped the whole mapping, and renaming the mapped column dropped the
+    override -- re-pointing the mapping at `main_dttm_col` and deleting the
+    renamed column's transform.
+
+    Followed whether the request omits the reference or echoes the stored name
+    back, which is what the dataset editor sends on every save.
+    """
+    from superset import db
+
+    table = _renamable_mapping(session, f"rn_{renamed}_{echo}")
+    ids = {c.column_name: c.id for c in table.columns}
+    attributes: dict[str, Any] = {
+        "columns": [
+            {
+                "id": ids[name],
+                "column_name": f"{name}_v2" if name == renamed else name,
+                **(
+                    {"partition_value_transform": "lower(:value)"}
+                    if name == "country"
+                    else {}
+                ),
+            }
+            for name in ("event_time", "dt_part", "country")
+        ]
+    }
+    if echo:
+        attributes["partition_column"] = "dt_part"
+        attributes["partition_mapped_column"] = "country"
+
+    DatasetDAO.update(table, attributes)
+    db.session.flush()
+
+    assert table.partition_column == (
+        "dt_part_v2" if renamed == "dt_part" else "dt_part"
+    )
+    assert table.partition_mapped_column == (
+        "country_v2" if renamed == "country" else "country"
+    )
+    mapped = table.partition_mapped_column
+    assert {c.column_name: c.partition_value_transform for c in table.columns}[
+        mapped
+    ] == "lower(:value)"
+
+
+def test_a_rename_does_not_override_a_reference_the_request_sets(
+    session: Session,
+) -> None:
+    """A request that names a different column has said what it wants."""
+    from superset import db
+
+    table = _renamable_mapping(session, "rn_explicit")
+    ids = {c.column_name: c.id for c in table.columns}
+
+    DatasetDAO.update(
+        table,
+        {
+            "partition_mapped_column": "event_time",
+            "columns": [
+                {"id": ids["event_time"], "column_name": "event_time"},
+                {"id": ids["dt_part"], "column_name": "dt_part"},
+                {"id": ids["country"], "column_name": "country_v2"},
+            ],
+        },
+    )
+    db.session.flush()
+
+    assert table.partition_mapped_column == "event_time"
+
+
+def test_follow_partition_column_renames_skips_override_columns(
+    session: Session,
+) -> None:
+    """`override_columns=true` matches by name, so a rename is another column."""
+    from superset.connectors.sqla.partition_mapping import (
+        follow_partition_column_renames,
+    )
+
+    table = _renamable_mapping(session, "rn_override")
+    ids = {c.column_name: c.id for c in table.columns}
+    attributes = {
+        "override_columns": True,
+        "columns": [{"id": ids["dt_part"], "column_name": "dt_part_v2"}],
+    }
+
+    assert follow_partition_column_renames(table, attributes) is attributes
+
+
 def test_related_objects_include_dashboards_filtering_on_the_dataset(
     session: Session,
 ) -> None:
@@ -1419,3 +1539,142 @@ def test_dashboard_ids_targeting_datasets_excludes_soft_deleted_dashboards(
     db.session.flush()
 
     assert DatasetDAO._dashboard_ids_targeting_datasets([dataset.id]) == [live.id]
+
+
+def _snowflake_with_legacy_row(
+    catalog: str | None, allow_multi_catalog: bool = False
+) -> tuple[Any, Any]:
+    """A Snowflake connection whose default is ``MY_DB`` and a dataset on it."""
+    from superset import db
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+    from superset.utils import json
+
+    SqlaTable.metadata.create_all(db.session.get_bind())
+    database = Database(
+        database_name="snowflake",
+        sqlalchemy_uri="snowflake://user:pass@account/my_db/public",
+        extra=json.dumps({"allow_multi_catalog": allow_multi_catalog}),
+    )
+    db.session.add(database)
+    db.session.flush()
+    dataset = SqlaTable(
+        table_name="orders", schema="PUBLIC", catalog=catalog, database=database
+    )
+    db.session.add(dataset)
+    db.session.flush()
+    return database, dataset
+
+
+@pytest.mark.parametrize("probe", ["MY_DB", "my_db", "My_Db", None])
+def test_validate_uniqueness_matches_legacy_default_catalog_spelling(
+    session: Session, probe: str | None
+) -> None:
+    """
+    A dataset stored under an earlier spelling of the default catalog is the
+    same physical table as one probed under any spelling of it.
+    """
+    database, _ = _snowflake_with_legacy_row("my_db")
+
+    assert DatasetDAO.default_catalog_aliases(database, "MY_DB") == {"MY_DB", "my_db"}
+    assert not DatasetDAO.validate_uniqueness(
+        database, Table("orders", "PUBLIC", probe)
+    )
+
+
+def test_validate_uniqueness_keeps_spellings_distinct_with_multi_catalog(
+    session: Session,
+) -> None:
+    """With multi-catalog enabled another spelling may be a distinct catalog."""
+    database, _ = _snowflake_with_legacy_row("my_db", allow_multi_catalog=True)
+
+    assert DatasetDAO.default_catalog_aliases(database, "MY_DB") == {"MY_DB"}
+    assert DatasetDAO.validate_uniqueness(database, Table("orders", "PUBLIC", "MY_DB"))
+
+
+def test_find_soft_deleted_logical_duplicate_matches_legacy_spelling(
+    session: Session,
+) -> None:
+    """A soft-deleted dataset under an earlier spelling is still a twin."""
+    from superset import db
+
+    database, dataset = _snowflake_with_legacy_row("my_db")
+    dataset.deleted_at = datetime.now()
+    db.session.flush()
+
+    twin = DatasetDAO.find_soft_deleted_logical_duplicate(
+        database, Table("orders", "PUBLIC", "MY_DB")
+    )
+    assert twin is not None
+    assert twin.id == dataset.id
+
+
+def test_validate_update_uniqueness_ignores_legacy_twin_on_unchanged_save(
+    session: Session,
+) -> None:
+    """
+    A legacy twin pair (``my_db`` and ``MY_DB`` rows for one table) predates
+    spelling-aware matching: saving the ``MY_DB`` row without changing its
+    catalog is not blocked by the legacy one. Saving the legacy row stores
+    ``MY_DB`` and is blocked by its twin, as before.
+    """
+    from superset import db
+    from superset.connectors.sqla.models import SqlaTable
+
+    database, legacy = _snowflake_with_legacy_row("my_db")
+    current = SqlaTable(
+        table_name="orders", schema="PUBLIC", catalog="MY_DB", database=database
+    )
+    db.session.add(current)
+    db.session.flush()
+
+    assert DatasetDAO.validate_update_uniqueness(
+        database, Table("orders", "PUBLIC", "MY_DB"), current.id
+    )
+    assert not DatasetDAO.validate_update_uniqueness(
+        database, Table("orders", "PUBLIC", "MY_DB"), legacy.id
+    )
+
+
+def test_validate_update_uniqueness_ignores_soft_deleted_legacy_twin(
+    session: Session,
+) -> None:
+    """An unchanged save is not sent to restore a soft-deleted legacy twin."""
+    from superset import db
+    from superset.connectors.sqla.models import SqlaTable
+
+    database, legacy = _snowflake_with_legacy_row("my_db")
+    legacy.deleted_at = datetime.now()
+    current = SqlaTable(
+        table_name="orders", schema="PUBLIC", catalog="MY_DB", database=database
+    )
+    db.session.add(current)
+    db.session.flush()
+
+    assert DatasetDAO.validate_update_uniqueness(
+        database, Table("orders", "PUBLIC", "MY_DB"), current.id
+    )
+
+
+def test_default_catalog_aliases_skips_engines_that_do_not_fold(
+    session: Session,
+) -> None:
+    """
+    Engines without spelling folding return the default as is, without
+    listing stored catalogs or resolving the default again (which opens a
+    connection on some engines).
+    """
+    from superset import db
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(db.session.get_bind())
+    database = Database(
+        database_name="pg", sqlalchemy_uri="postgresql://user:pass@host/db"
+    )
+    db.session.add(database)
+    db.session.flush()
+
+    with patch.object(Database, "get_default_catalog") as get_default_catalog:
+        assert DatasetDAO.default_catalog_aliases(database, "db") == {"db"}
+    get_default_catalog.assert_not_called()

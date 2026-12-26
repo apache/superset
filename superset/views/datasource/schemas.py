@@ -65,8 +65,8 @@ class ExternalMetadataSchema(Schema):
             catalog_name=data.get("catalog_name"),
             schema_name=data.get("schema_name", ""),
             table_name=data["table_name"],
-            normalize_columns=data["normalize_columns"],
-            always_filter_main_dttm=data["always_filter_main_dttm"],
+            normalize_columns=data.get("normalize_columns"),
+            always_filter_main_dttm=data.get("always_filter_main_dttm"),
         )
 
 
@@ -82,6 +82,15 @@ class SamplesPayloadSchema(Schema):
     extras = fields.Nested(
         ChartDataExtrasSchema,
         metadata={"description": "Extra parameters to add to the query."},
+        allow_none=True,
+    )
+    url_params = fields.Dict(
+        metadata={
+            "description": "URL parameters of the dashboard or Explore view the "
+            "samples are requested from, read by the `url_param()` Jinja macro."
+        },
+        keys=fields.String(),
+        values=fields.String(),
         allow_none=True,
     )
 

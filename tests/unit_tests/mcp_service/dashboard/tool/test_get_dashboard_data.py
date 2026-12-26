@@ -25,6 +25,7 @@ import pytest
 from fastmcp import Client
 from pydantic import ValidationError
 
+from superset.commands.chart.exceptions import ChartDataQueryFailedError
 from superset.mcp_service.app import mcp
 from superset.mcp_service.chart.schemas import (
     BigNumberHeadline,
@@ -35,6 +36,8 @@ from superset.mcp_service.chart.schemas import (
     PerformanceMetadata,
 )
 from superset.utils import json
+from superset.utils.class_utils import _Unset
+from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
 
 TOOL = "get_dashboard_data"
 EXEC = "superset.mcp_service.dashboard.tool.get_dashboard_data.execute_chart_data"
@@ -69,19 +72,16 @@ def _dashboard(
     return dashboard
 
 
-_UNSET = object()
-
-
 def _chart_data(
     chart_id: int,
     name: str,
     viz: str = "table",
     rows: list[dict[str, Any]] | None = None,
     query_results: list[ChartQueryResult] | None = None,
-    total_rows: Any = _UNSET,
+    total_rows: Any = _Unset,
 ) -> ChartData:
     rows = rows if rows is not None else [{"country": "US", "cnt": 10}]
-    resolved_total = len(rows) if total_rows is _UNSET else total_rows
+    resolved_total = len(rows) if total_rows is _Unset else total_rows
     return ChartData(
         query_results=query_results,
         chart_id=chart_id,
@@ -232,6 +232,50 @@ async def test_applies_filters_only_to_scoped_chart(mock_dao, mock_exec, mcp_ser
     assert {call.args[0].limit for call in mock_exec.call_args_list} == {100}
 
 
+@patch(
+    "superset.mcp_service.chart.tool.get_chart_data._get_chart_data",
+    new_callable=AsyncMock,
+)
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_unapplied_filter_keys_are_reported_per_chart(
+    mock_dao, mock_inner, mcp_server
+):
+    """Keys get_chart_data cannot apply must not read as an applied filter."""
+    mock_dao.return_value = _dashboard(6, "D", [_slice(56, "Gender")])
+    mock_inner.return_value = _chart_data(56, "Gender")
+    extra = {"time_compare": "1 year ago", "time_range": "Last week"}
+
+    async with Client(mcp_server) as client:
+        data = await _call(client, {"identifier": 6, "applied_filters": {"56": extra}})
+
+    assert data["charts"][0]["ignored_extra_form_data_keys"] == ["time_compare"]
+
+
+@patch(
+    "superset.mcp_service.chart.tool.get_chart_data._get_chart_data",
+    new_callable=AsyncMock,
+)
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_chart_with_only_unapplied_filter_keys_is_not_filtered(
+    mock_dao, mock_inner, mcp_server
+):
+    mock_dao.return_value = _dashboard(6, "D", [_slice(56, "Gender")])
+    mock_inner.return_value = _chart_data(56, "Gender")
+
+    async with Client(mcp_server) as client:
+        data = await _call(
+            client,
+            {
+                "identifier": 6,
+                "applied_filters": {"56": {"time_compare": "1 year ago"}},
+            },
+        )
+
+    assert data["charts"][0]["filtered"] is False
+
+
 @patch(EXEC, new_callable=AsyncMock)
 @patch(DAO)
 @pytest.mark.asyncio
@@ -257,6 +301,29 @@ async def test_chart_error_is_recorded_not_fatal(mock_dao, mock_exec, mcp_server
 @patch(EXEC, new_callable=AsyncMock)
 @patch(DAO)
 @pytest.mark.asyncio
+async def test_chart_error_type_is_carried_per_chart(mock_dao, mock_exec, mcp_server):
+    """A no-rows chart is told apart from a failed one by its error_type."""
+    mock_dao.return_value = _dashboard(
+        6, "D", [_slice(56, "Empty"), _slice(57, "Denied"), _slice(99, "Age")]
+    )
+    mock_exec.side_effect = [
+        ChartError(error_type="NoData", message="No data available for chart 56"),
+        ChartError(error_type="DatasetNotAccessible", message="no access"),
+        _chart_data(99, "Age"),
+    ]
+
+    async with Client(mcp_server) as client:
+        data = await _call(client, {"identifier": 6})
+
+    by_id = {c["chart_id"]: c for c in data["charts"]}
+    assert by_id[56]["error_type"] == "NoData"
+    assert by_id[57]["error_type"] == "DatasetNotAccessible"
+    assert by_id[99]["error_type"] is None
+
+
+@patch(EXEC, new_callable=AsyncMock)
+@patch(DAO)
+@pytest.mark.asyncio
 async def test_malformed_filter_is_recorded_not_fatal(mock_dao, mock_exec, mcp_server):
     # A non-dict applied_filters value makes GetChartDataRequest raise inside the
     # per-chart loop; the except branch must record it as an error and keep going
@@ -277,6 +344,25 @@ async def test_malformed_filter_is_recorded_not_fatal(mock_dao, mock_exec, mcp_s
     # The malformed chart never reaches execute_chart_data; the other still runs.
     assert {call.args[0].identifier for call in mock_exec.call_args_list} == {99}
     assert by_id[99]["error"] is None
+
+
+@patch(EXEC, new_callable=AsyncMock)
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_malformed_filter_error_carries_the_validation_guidance(
+    mock_dao, mock_exec, mcp_server
+):
+    """The caller must be able to fix an applied_filters entry it got wrong."""
+    mock_dao.return_value = _dashboard(6, "D", [_slice(56, "Gender")])
+    bad = {"filters": [{"col": "country"}]}
+
+    async with Client(mcp_server) as client:
+        data = await _call(client, {"identifier": 6, "applied_filters": {"56": bad}})
+
+    chart = data["charts"][0]
+    assert "filters must be a list of objects" in chart["error"]
+    assert chart["error_type"] == "ValidationError"
+    mock_exec.assert_not_called()
 
 
 @patch(DAO)
@@ -514,15 +600,76 @@ def test_rejects_bool_identifier():
     [
         (100, 100, 100, (None, True)),  # equal-at-cap: the cap, not a real total
         (5, 12, 100, (12, True)),  # known total above returned -> preserved
+        (10, 25, 25, (None, True)),  # above returned but at the cap -> unknown
         (5, 5, 100, (5, False)),  # complete: source equals count
         (100, None, 100, (None, True)),  # capped, unknown total
         (1, None, 100, (1, False)),  # small, no source total
     ],
 )
 def test_completeness(row_count, source_total, limit, expected):
-    from superset.mcp_service.dashboard.tool.get_dashboard_data import _completeness
+    from superset.mcp_service.chart.tool.get_chart_data import _completeness
 
     assert _completeness(row_count, source_total, limit) == expected
+
+
+@pytest.mark.parametrize(
+    "limit,total_rows",
+    [
+        (25, None),  # the rowcount is the capped fetch, not a total
+        (100, 25),  # below the cap the rowcount is the real total
+    ],
+)
+@pytest.mark.parametrize("multi_query", [False, True])
+def test_fallback_rowcount_at_the_cap_is_not_a_total(
+    limit: int, total_rows: int | None, multi_query: bool
+) -> None:
+    """Without sql_rowcount, a rowcount that reaches the limit is only the cap,
+    and the dashboard keeps the chart's cut result truncated."""
+    from superset.mcp_service.chart.tool.get_chart_data import (
+        _with_query_post_processing,
+    )
+    from superset.mcp_service.dashboard.schemas import GetDashboardDataRequest
+    from superset.mcp_service.dashboard.tool.get_dashboard_data import (
+        _summarize_chart_data,
+    )
+
+    rows = [{"country": "US", "cnt": i} for i in range(10)]
+    executed: list[dict[str, Any]] = [{"rowcount": 25, "data": rows}]
+    if multi_query:
+        executed.append({"rowcount": 3, "data": rows[:3]})
+    result = _chart_data(
+        1,
+        "Rows",
+        rows=rows,
+        total_rows=25,
+        query_results=(
+            [
+                ChartQueryResult(
+                    query_index=index,
+                    columns=["country", "cnt"],
+                    data=query["data"],
+                    row_count=len(query["data"]),
+                    total_rows=query["rowcount"],
+                )
+                for index, query in enumerate(executed)
+            ]
+            if multi_query
+            else None
+        ),
+    )
+    context = SimpleNamespace(
+        queries=[
+            SimpleNamespace(row_limit=limit, post_processing=[{"operation": "rename"}])
+            for _ in executed
+        ]
+    )
+    result = _with_query_post_processing(result, context, executed)
+    assert (result.total_rows, result.limit_reached) == (total_rows, True)
+
+    summary = _summarize_chart_data(
+        result, None, GetDashboardDataRequest(identifier=1, fetch_row_limit=limit)
+    )
+    assert (summary.total_rows, summary.truncated) == (total_rows, True)
 
 
 @pytest.mark.parametrize("chart_type", ["histogram", "histogram_v2"])
@@ -861,7 +1008,7 @@ def test_row_preserving_operations_keep_completeness_checks(operation: str) -> N
 
 def test_post_processing_classification_covers_registry() -> None:
     """New registry operations require an explicit audit but default to caution."""
-    from superset.mcp_service.dashboard.tool.get_dashboard_data import (
+    from superset.mcp_service.chart.tool.get_chart_data import (
         _ROW_PRESERVING_OPERATIONS,
     )
     from superset.utils.pandas_postprocessing import OPERATIONS
@@ -869,11 +1016,13 @@ def test_post_processing_classification_covers_registry() -> None:
     assert set(OPERATIONS) == _ROW_PRESERVING_OPERATIONS | {
         "aggregate",
         "boxplot",
+        "first_n_per_group",
         "histogram",
         "pivot",
         "prophet",
         "resample",
         "rolling",
+        "tree_rows",
     }
 
 
@@ -1029,3 +1178,288 @@ def test_multi_query_completeness_uses_each_executed_limit() -> None:
     assert summary.queries[0].truncated is False
     assert summary.queries[1].truncated is True
     assert summary.queries[1].total_rows is None
+
+
+@patch(EXEC, new_callable=AsyncMock)
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_charts_are_checked_against_the_dashboard_time_range_limits(
+    mock_dao, mock_exec, mcp_server
+):
+    """Each chart query names the dashboard, and a chart outside its time range
+    limits reports the limit error."""
+    message = "Range can't be longer than 7 days. This one is 30 days."
+    mock_dao.return_value = _dashboard(6, "FCC Survey", [_slice(56, "Gender")])
+    mock_exec.return_value = ChartError(
+        error=message, error_type="TIME_RANGE_LIMIT_ERROR"
+    )
+
+    async with Client(mcp_server) as client:
+        data = await _call(client, {"identifier": 6})
+
+    assert data["charts"][0]["error"] == message
+    assert mock_exec.call_args.kwargs["limit_dashboard_id"] == 6
+
+
+_LEAK_MARKER = "password=hunter2 host=db.internal"
+
+
+async def _call_with_notifications(
+    mcp_server: object, request: dict[str, Any]
+) -> tuple[dict[str, Any], list[str]]:
+    notifications: list[str] = []
+
+    async def log_handler(message: object) -> None:
+        notifications.append(str(getattr(message, "data", message)))
+
+    async with Client(mcp_server, log_handler=log_handler) as client:
+        data = await _call(client, request)
+    return data, notifications
+
+
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_dashboard_lookup_failure_hides_exception_text(mock_dao, mcp_server):
+    mock_dao.side_effect = RuntimeError(_LEAK_MARKER)
+
+    data, notifications = await _call_with_notifications(mcp_server, {"identifier": 7})
+
+    assert data["error_type"] == "DashboardNotFound"
+    assert _LEAK_MARKER not in json.dumps(data)
+    assert not any(_LEAK_MARKER in text for text in notifications)
+    assert any(
+        "Dashboard not found or inaccessible: An unexpected error occurred" in text
+        for text in notifications
+    )
+
+
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_dashboard_not_found_warning_has_no_exception_text(mock_dao, mcp_server):
+    from superset.commands.dashboard.exceptions import DashboardNotFoundError
+
+    mock_dao.side_effect = DashboardNotFoundError()
+
+    data, notifications = await _call_with_notifications(mcp_server, {"identifier": 7})
+
+    assert data["error_type"] == "DashboardNotFound"
+    assert any(
+        "Dashboard not found or inaccessible: identifier=7" in text
+        for text in notifications
+    )
+
+
+_SANITIZATION_REQUIRED = "superset.utils.error_sanitization.is_sanitization_required"
+
+
+@pytest.mark.parametrize("guest", [False, True])
+@patch(EXEC, new_callable=AsyncMock)
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_chart_failure_hides_exception_text(
+    mock_dao, mock_exec, mcp_server, guest
+):
+    """Text of an exception Superset did not raise reaches no principal."""
+    mock_dao.return_value = _dashboard(
+        6, "D", [_slice(56, "Gender"), _slice(99, "Age")]
+    )
+    mock_exec.side_effect = [RuntimeError(_LEAK_MARKER), _chart_data(99, "Age")]
+
+    with patch(_SANITIZATION_REQUIRED, return_value=guest):
+        data, notifications = await _call_with_notifications(
+            mcp_server, {"identifier": 6}
+        )
+
+    by_id = {c["chart_id"]: c for c in data["charts"]}
+    assert by_id[56]["error"].startswith("Chart data failed: ")
+    if guest:
+        assert str(GENERIC_ERROR_MESSAGE) in by_id[56]["error"]
+    else:
+        assert "logged on the server" in by_id[56]["error"]
+    assert by_id[99]["error"] is None
+    assert _LEAK_MARKER not in json.dumps(data)
+    assert not any(_LEAK_MARKER in text for text in notifications)
+    assert any("chart_id=56" in text for text in notifications)
+
+
+@pytest.mark.parametrize("guest", [False, True])
+@patch(EXEC, new_callable=AsyncMock)
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_chart_query_failure_shows_engine_error_to_signed_in_users_only(
+    mock_dao, mock_exec, mcp_server, guest
+):
+    """A failed chart query reports the engine error to signed-in users.
+
+    Embedded guests get the generic message instead, as from the chart data API.
+    """
+    engine_error = f"column does not exist ({_LEAK_MARKER})"
+    mock_dao.return_value = _dashboard(
+        6, "D", [_slice(56, "Gender"), _slice(99, "Age")]
+    )
+    mock_exec.side_effect = [
+        ChartDataQueryFailedError(engine_error),
+        _chart_data(99, "Age"),
+    ]
+
+    with patch(_SANITIZATION_REQUIRED, return_value=guest):
+        data, notifications = await _call_with_notifications(
+            mcp_server, {"identifier": 6}
+        )
+
+    by_id = {c["chart_id"]: c for c in data["charts"]}
+    chart_error = by_id[56]["error"]
+    chart_notifications = [text for text in notifications if "chart_id=56" in text]
+    assert chart_notifications
+    assert by_id[99]["error"] is None
+    if guest:
+        assert chart_error.startswith(f"Chart data failed: {GENERIC_ERROR_MESSAGE}")
+        assert _LEAK_MARKER not in json.dumps(data)
+        assert not any(_LEAK_MARKER in text for text in notifications)
+    else:
+        assert chart_error.startswith(f"Chart data failed: {engine_error}")
+        assert all(engine_error in text for text in chart_notifications)
+
+
+def _labelled_summary(labels: dict[str, str], rows: list[dict[str, Any]]) -> Any:
+    from superset.mcp_service.dashboard.schemas import GetDashboardDataRequest
+    from superset.mcp_service.dashboard.tool.get_dashboard_data import (
+        _summarize_chart_data,
+    )
+
+    result = _chart_data(1, "Revenue", rows=rows)
+    result._display_labels = labels
+    request = GetDashboardDataRequest(identifier=1, fetch_row_limit=100, sample_rows=5)
+    return _summarize_chart_data(result, None, request)
+
+
+def test_dashboard_data_returns_column_labels() -> None:
+    summary = _labelled_summary(
+        {"country": "Revenue (USD)"}, [{"country": "US", "cnt": 10}]
+    )
+    assert summary.column_labels == {"country": "Revenue (USD)"}
+
+
+def test_dashboard_data_column_labels_only_for_returned_columns() -> None:
+    summary = _labelled_summary(
+        {"country": "Country (verbose)", "not_returned": "Hidden"},
+        [{"country": "US"}],
+    )
+    assert summary.column_labels == {"country": "Country (verbose)"}
+
+
+def test_dashboard_data_no_labels_by_default() -> None:
+    assert _labelled_summary({}, [{"country": "US"}]).column_labels == {}
+
+
+def test_dashboard_data_column_labels_follow_column_order() -> None:
+    from superset.mcp_service.chart.schemas import ChartQueryResult
+    from superset.mcp_service.dashboard.schemas import GetDashboardDataRequest
+    from superset.mcp_service.dashboard.tool.get_dashboard_data import (
+        _summarize_chart_data,
+    )
+
+    columns = [f"col_{i}" for i in range(12, 0, -1)]
+    layer = ChartQueryResult(
+        query_index=0,
+        columns=columns,
+        data=[dict.fromkeys(columns, 1)],
+        row_count=1,
+        total_rows=1,
+    )
+    result = _chart_data(1, "Wide", viz="mixed_timeseries", query_results=[layer])
+    result._display_labels = {c: c.upper() for c in columns}
+    request = GetDashboardDataRequest(identifier=1, fetch_row_limit=100, sample_rows=5)
+    summary = _summarize_chart_data(result, None, request)
+    assert list(summary.column_labels) == columns
+
+
+def test_dashboard_data_column_labels_cover_every_query_layer() -> None:
+    from superset.mcp_service.chart.schemas import ChartQueryResult
+    from superset.mcp_service.dashboard.schemas import GetDashboardDataRequest
+    from superset.mcp_service.dashboard.tool.get_dashboard_data import (
+        _summarize_chart_data,
+    )
+
+    layers = [
+        ChartQueryResult(
+            query_index=index,
+            columns=[column],
+            data=[{column: 1}],
+            row_count=1,
+            total_rows=1,
+        )
+        for index, column in enumerate(["sum__net", "cnt"])
+    ]
+    result = _chart_data(1, "Mixed", viz="mixed_timeseries", query_results=layers)
+    result._display_labels = {"sum__net": "Net Revenue", "cnt": "Orders", "x": "Hidden"}
+    request = GetDashboardDataRequest(identifier=1, fetch_row_limit=100, sample_rows=5)
+    summary = _summarize_chart_data(result, None, request)
+    assert summary.column_labels == {"sum__net": "Net Revenue", "cnt": "Orders"}
+
+
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_dashboard_data_carries_saved_chart_labels_end_to_end(
+    mock_dao: Mock, mcp_server: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import importlib
+
+    import pandas as pd
+
+    from superset.connectors.sqla.models import SqlaTable
+    from tests.unit_tests.mcp_service.chart.query_result_fixtures import (
+        full_producer_command_result,
+    )
+
+    module = importlib.import_module("superset.mcp_service.chart.tool.get_chart_data")
+    command_module = importlib.import_module(
+        "superset.commands.chart.data.get_data_command"
+    )
+    payload = full_producer_command_result(pd.DataFrame({"sum__net": [1, 2]}))
+    chart = SimpleNamespace(
+        id=9,
+        slice_name="Revenue",
+        viz_type="table",
+        datasource_id=1,
+        datasource_type="table",
+        datasource=SqlaTable(),
+        query_context=json.dumps(
+            {"datasource": {"id": 1, "type": "table"}, "queries": []}
+        ),
+        params=None,
+    )
+
+    class _Command:
+        def __init__(self, query_context: Any) -> None: ...
+        def validate(self) -> None: ...
+        def run(self) -> dict[str, Any]:
+            return payload
+
+    monkeypatch.setattr(module, "find_chart_by_identifier", lambda *_a, **_k: chart)
+    monkeypatch.setattr(
+        module,
+        "validate_chart_dataset",
+        lambda *_a, **_k: SimpleNamespace(is_valid=True, warnings=[], error=None),
+    )
+    monkeypatch.setattr(module.guest_scope, "is_guest_read", lambda: False)
+    monkeypatch.setattr(module.guest_scope, "guest_dashboard_id", lambda _c: None)
+    monkeypatch.setattr(
+        "superset.models.dashboard.saved_chart_display_labels",
+        lambda *_a, **_k: {"sum__net": "Net Revenue (USD)"},
+    )
+    monkeypatch.setattr(
+        "superset.charts.schemas.ChartDataQueryContextSchema.load",
+        lambda self, data: SimpleNamespace(form_data={}, queries=[]),
+    )
+    monkeypatch.setattr(
+        "superset.charts.data.form_data.set_query_context_form_data",
+        lambda *_a, **_k: None,
+    )
+    monkeypatch.setattr(command_module, "ChartDataCommand", _Command)
+    mock_dao.return_value = _dashboard(6, "Finance", [_slice(9, "Revenue")])
+
+    async with Client(mcp_server) as client:
+        data = await _call(client, {"identifier": 6})
+
+    assert data["charts"][0]["column_labels"] == {"sum__net": "Net Revenue (USD)"}

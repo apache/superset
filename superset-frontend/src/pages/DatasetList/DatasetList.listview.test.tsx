@@ -216,7 +216,7 @@ test('renders all required column headers', async () => {
 });
 
 test('displays dataset name in Name column', async () => {
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
 
   mockDatasetListEndpoints({ result: [dataset], count: 1 });
 
@@ -228,8 +228,8 @@ test('displays dataset name in Name column', async () => {
 });
 
 test('displays dataset type as Physical or Virtual', async () => {
-  const physicalDataset = mockDatasets[0]; // kind: 'physical'
-  const virtualDataset = mockDatasets[1]; // kind: 'virtual'
+  const [physicalDataset] = mockDatasets; // kind: 'physical'
+  const [, virtualDataset] = mockDatasets; // kind: 'virtual'
 
   mockDatasetListEndpoints({
     result: [physicalDataset, virtualDataset],
@@ -246,7 +246,7 @@ test('displays dataset type as Physical or Virtual', async () => {
 });
 
 test('displays database name in Database column', async () => {
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
 
   mockDatasetListEndpoints({ result: [dataset], count: 1 });
 
@@ -260,7 +260,7 @@ test('displays database name in Database column', async () => {
 });
 
 test('displays schema name in Schema column', async () => {
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
 
   mockDatasetListEndpoints({ result: [dataset], count: 1 });
 
@@ -272,7 +272,7 @@ test('displays schema name in Schema column', async () => {
 });
 
 test('displays last modified date in humanized format', async () => {
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
 
   mockDatasetListEndpoints({ result: [dataset], count: 1 });
 
@@ -302,10 +302,8 @@ test('sorting by Name column updates API call with sort parameter', async () => 
     API_ENDPOINTS.DATASETS,
   ).length;
 
-  // Click Name header to sort
   await userEvent.click(nameHeader);
 
-  // Wait for new API call
   await waitFor(() => {
     const calls = fetchMock.callHistory.calls(API_ENDPOINTS.DATASETS);
     expect(calls.length).toBeGreaterThan(initialCalls);
@@ -377,7 +375,7 @@ test('sorting by Last modified column updates sort parameter', async () => {
 });
 
 test('export button triggers handleResourceExport with dataset ID', async () => {
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
 
   mockDatasetListEndpoints({ result: [dataset], count: 1 });
 
@@ -389,7 +387,7 @@ test('export button triggers handleResourceExport with dataset ID', async () => 
 
   // Find export button in actions column (fail-fast if not found)
   const table = screen.getByTestId('listview-table');
-  const exportButton = await within(table).findByTestId('upload');
+  const exportButton = await within(table).findByTestId('download');
 
   await userEvent.click(exportButton);
 
@@ -403,7 +401,7 @@ test('export button triggers handleResourceExport with dataset ID', async () => 
 });
 
 test('delete button opens modal with dataset details', async () => {
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
 
   setupDeleteMocks(dataset.id);
 
@@ -427,7 +425,7 @@ test('delete button opens modal with dataset details', async () => {
 });
 
 test('delete action successfully deletes dataset and refreshes list', async () => {
-  const datasetToDelete = mockDatasets[0];
+  const [datasetToDelete] = mockDatasets;
   setupDeleteMocks(datasetToDelete.id);
 
   mockDatasetListEndpoints({
@@ -488,7 +486,7 @@ test('delete action successfully deletes dataset and refreshes list', async () =
 });
 
 test('delete action cancel closes modal without deleting', async () => {
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
   setupDeleteMocks(dataset.id);
 
   mockDatasetListEndpoints({ result: [dataset], count: 1 });
@@ -505,7 +503,6 @@ test('delete action cancel closes modal without deleting', async () => {
 
   const modal = await screen.findByRole('dialog');
 
-  // Click Cancel button
   const cancelButton = within(modal).getByRole('button', { name: /cancel/i });
   await userEvent.click(cancelButton);
 
@@ -528,7 +525,7 @@ test('delete action cancel closes modal without deleting', async () => {
 });
 
 test('duplicate action successfully duplicates virtual dataset', async () => {
-  const virtualDataset = mockDatasets[1]; // Virtual dataset (kind: 'virtual')
+  const [, virtualDataset] = mockDatasets; // Virtual dataset (kind: 'virtual')
   setupDuplicateMocks();
 
   mockDatasetListEndpoints({ result: [virtualDataset], count: 1 });
@@ -582,8 +579,8 @@ test('duplicate action successfully duplicates virtual dataset', async () => {
 });
 
 test('duplicate button visible only for virtual datasets', async () => {
-  const physicalDataset = mockDatasets[0]; // kind: 'physical'
-  const virtualDataset = mockDatasets[1]; // kind: 'virtual'
+  const [physicalDataset] = mockDatasets; // kind: 'physical'
+  const [, virtualDataset] = mockDatasets; // kind: 'virtual'
 
   mockDatasetListEndpoints({
     result: [physicalDataset, virtualDataset],
@@ -596,7 +593,6 @@ test('duplicate button visible only for virtual datasets', async () => {
     expect(screen.getByText(physicalDataset.table_name)).toBeInTheDocument();
   });
 
-  // Find both dataset rows
   const physicalRow = screen
     .getByText(physicalDataset.table_name)
     .closest('tr');
@@ -670,7 +666,7 @@ test('selecting all datasets shows correct count in toolbar', async () => {
 
   // Select all checkbox using semantic selector
   // Note: antd renders multiple checkboxes with same aria-label, use first one (table header)
-  const selectAllCheckboxes = screen.getAllByLabelText('Select all');
+  const selectAllCheckboxes = screen.getAllByLabelText('Select current page');
   await userEvent.click(selectAllCheckboxes[0]);
 
   // Should show selected count in toolbar (use data-test for reliability)
@@ -855,7 +851,6 @@ test('certified badge appears for certified datasets', async () => {
     expect(screen.getByText(certifiedDataset.table_name)).toBeInTheDocument();
   });
 
-  // Find the dataset row
   const row = screen.getByText(certifiedDataset.table_name).closest('tr');
   expect(row).toBeInTheDocument();
 
@@ -885,7 +880,6 @@ test('warning icon appears for datasets with warnings', async () => {
     expect(screen.getByText(datasetWithWarning.table_name)).toBeInTheDocument();
   });
 
-  // Find the dataset row
   const row = screen.getByText(datasetWithWarning.table_name).closest('tr');
   expect(row).toBeInTheDocument();
 
@@ -915,7 +909,6 @@ test('info tooltip appears for datasets with descriptions', async () => {
     ).toBeInTheDocument();
   });
 
-  // Find the dataset row
   const row = screen.getByText(datasetWithDescription.table_name).closest('tr');
   expect(row).toBeInTheDocument();
 
@@ -925,7 +918,7 @@ test('info tooltip appears for datasets with descriptions', async () => {
 });
 
 test('dataset name links to Explore page', async () => {
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
 
   mockDatasetListEndpoints({ result: [dataset], count: 1 });
 
@@ -945,7 +938,7 @@ test('dataset name links to Explore page', async () => {
 });
 
 test('physical dataset shows delete, export, and edit actions (no duplicate)', async () => {
-  const physicalDataset = mockDatasets[0]; // kind: 'physical'
+  const [physicalDataset] = mockDatasets; // kind: 'physical'
 
   mockDatasetListEndpoints({
     result: [physicalDataset],
@@ -963,7 +956,7 @@ test('physical dataset shows delete, export, and edit actions (no duplicate)', a
 
   // Physical datasets should have: delete, export, edit
   const deleteButton = within(row!).getByTestId('delete');
-  const exportButton = within(row!).getByTestId('upload');
+  const exportButton = within(row!).getByTestId('download');
   const editButton = within(row!).getByTestId('edit');
 
   expect(deleteButton).toBeInTheDocument();
@@ -976,7 +969,7 @@ test('physical dataset shows delete, export, and edit actions (no duplicate)', a
 });
 
 test('virtual dataset shows delete, export, edit, and duplicate actions', async () => {
-  const virtualDataset = mockDatasets[1]; // kind: 'virtual'
+  const [, virtualDataset] = mockDatasets; // kind: 'virtual'
 
   mockDatasetListEndpoints({ result: [virtualDataset], count: 1 });
 
@@ -991,7 +984,7 @@ test('virtual dataset shows delete, export, edit, and duplicate actions', async 
 
   // Virtual datasets should have: delete, export, edit, duplicate
   const deleteButton = within(row!).getByTestId('delete');
-  const exportButton = within(row!).getByTestId('upload');
+  const exportButton = within(row!).getByTestId('download');
   const editButton = within(row!).getByTestId('edit');
   const duplicateButton = within(row!).getByTestId('copy');
 
@@ -1042,7 +1035,6 @@ test('edit action is disabled for non-editor', async () => {
   const editIcon = within(row!).getByTestId('edit');
   const editButton = editIcon.closest('button');
 
-  // Should be disabled
   expect(editButton).toHaveAttribute('aria-disabled', 'true');
 });
 
@@ -1063,7 +1055,7 @@ test('all action buttons are clickable and enabled for admin user', async () => 
 
   // Get icons and their parent button elements
   const deleteIcon = within(row!).getByTestId('delete');
-  const exportIcon = within(row!).getByTestId('upload');
+  const exportIcon = within(row!).getByTestId('download');
   const editIcon = within(row!).getByTestId('edit');
   const duplicateIcon = within(row!).getByTestId('copy');
 
@@ -1187,7 +1179,7 @@ test('legacy dashboard default URLs use the registered client route', async () =
 // The tests correctly verify current behavior: API call made, modal prevented.
 
 test('delete action gracefully handles 403 forbidden error', async () => {
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
 
   setupErrorTestScenario({
     dataset,
@@ -1223,7 +1215,7 @@ test('delete action gracefully handles 403 forbidden error', async () => {
 });
 
 test('delete action gracefully handles 500 internal server error', async () => {
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
 
   setupErrorTestScenario({
     dataset,
@@ -1366,7 +1358,7 @@ test('duplicate action shows error toast on 500 internal server error', async ()
 // This test is inherently slow due to userEvent.type() typing DELETE character-by-character
 // 30s timeout to handle CI variability
 test('sort order persists after deleting a dataset', async () => {
-  const datasetToDelete = mockDatasets[0];
+  const [datasetToDelete] = mockDatasets;
   setupDeleteMocks(datasetToDelete.id);
 
   renderDatasetList(mockAdminUser, {
@@ -1388,7 +1380,6 @@ test('sort order persists after deleting a dataset', async () => {
     API_ENDPOINTS.DATASETS,
   ).length;
 
-  // Click Name header to sort
   await userEvent.click(nameHeader);
 
   // Wait for new API call with sort parameter
@@ -1403,7 +1394,7 @@ test('sort order persists after deleting a dataset', async () => {
   expect(sortedUrl).toMatch(/order_column|sort/);
 
   // Delete a dataset - get delete button from first row only
-  const firstRow = screen.getAllByRole('row')[1];
+  const [, firstRow] = screen.getAllByRole('row');
   const deleteButton = within(firstRow).getByTestId('delete');
   await userEvent.click(deleteButton);
 
@@ -1521,7 +1512,6 @@ test('bulk selection clears when filter changes', async () => {
   // Apply a filter using selectPillOption helper (compact pill UI)
   await selectPillOption('Virtual', 'Type');
 
-  // Wait for filter API call to complete
   await waitFor(() => {
     const calls = fetchMock.callHistory.calls(API_ENDPOINTS.DATASETS);
     expect(calls.length).toBeGreaterThan(beforeFilterCallCount);
@@ -1567,7 +1557,6 @@ test('type filter API call includes correct filter parameter', async () => {
   // Apply Type filter using compact pill UI
   await selectPillOption('Virtual', 'Type');
 
-  // Wait for filter API call to complete
   await waitFor(() => {
     const calls = fetchMock.callHistory.calls(API_ENDPOINTS.DATASETS);
     expect(calls.length).toBeGreaterThan(callsBeforeFilter);
@@ -1610,7 +1599,6 @@ test('type filter persists after duplicating a dataset', async () => {
   // Apply Type filter using compact pill UI
   await selectPillOption('Virtual', 'Type');
 
-  // Wait for filter API call to complete
   await waitFor(() => {
     const calls = fetchMock.callHistory.calls(API_ENDPOINTS.DATASETS);
     expect(calls.length).toBeGreaterThan(callsBeforeFilter);
@@ -1701,7 +1689,7 @@ test('type filter persists after duplicating a dataset', async () => {
 // Error Path Tests - Missing coverage for error handling flows
 
 test('edit action shows error toast when dataset fetch fails', async () => {
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
   // Make the dataset editable by admin so the edit button is enabled.
   const editableDataset = {
     ...dataset,
@@ -1710,7 +1698,6 @@ test('edit action shows error toast when dataset fetch fails', async () => {
 
   mockDatasetListEndpoints({ result: [editableDataset], count: 1 });
 
-  // Mock SupersetClient.get to fail for the specific dataset endpoint
   jest.spyOn(SupersetClient, 'get').mockImplementation(async request => {
     if (request.endpoint?.includes(`/api/v1/dataset/${dataset.id}`)) {
       throw buildSupersetClientError({
@@ -1736,7 +1723,6 @@ test('edit action shows error toast when dataset fetch fails', async () => {
 
   await userEvent.click(editButton);
 
-  // Wait for error toast
   await waitFor(() => {
     expect(mockAddDangerToast).toHaveBeenCalledWith(
       expect.stringMatching(/error.*fetching dataset/i),
@@ -1770,7 +1756,6 @@ test('bulk export error shows toast and clears loading state', async () => {
   });
   await userEvent.click(bulkSelectButton);
 
-  // Wait for bulk select controls
   await screen.findByTestId('bulk-select-controls');
 
   // Wait for table checkboxes to render (findAllByRole is faster than waitFor with getAll)
@@ -1799,7 +1784,6 @@ test('bulk export error shows toast and clears loading state', async () => {
   expect(exportButton).toBeTruthy();
   await userEvent.click(exportButton);
 
-  // Wait for error toast
   await waitFor(() => {
     expect(mockAddDangerToast).toHaveBeenCalledWith(
       expect.stringMatching(/issue exporting.*selected datasets/i),
@@ -1809,7 +1793,6 @@ test('bulk export error shows toast and clears loading state', async () => {
   // Verify loading state was cleared (preparingExport = false)
   expect(screen.queryByRole('status')).not.toBeInTheDocument();
 
-  // Verify export was called
   expect(mockHandleResourceExport).toHaveBeenCalled();
 }, 30000);
 
@@ -1842,7 +1825,6 @@ test('bulk delete error shows toast without refreshing list', async () => {
   const bulkSelectButton = screen.getByRole('button', { name: /bulk select/i });
   await userEvent.click(bulkSelectButton);
 
-  // Wait for bulk select controls
   const bulkSelectControls = await screen.findByTestId('bulk-select-controls');
 
   // Wait for table checkboxes to render (findAllByRole is faster than waitFor with getAll)
@@ -1882,14 +1864,12 @@ test('bulk delete error shows toast without refreshing list', async () => {
   await waitFor(() => expect(confirmButton).toBeEnabled());
   await userEvent.click(confirmButton!);
 
-  // Wait for error toast
   await waitFor(() => {
     expect(mockAddDangerToast).toHaveBeenCalledWith(
       expect.stringMatching(/issue deleting.*selected datasets/i),
     );
   });
 
-  // Verify success toast was NOT called
   expect(mockAddSuccessToast).not.toHaveBeenCalled();
 
   // Verify original dataset still in list
@@ -2086,7 +2066,7 @@ test('bulk select shows mixed count for virtual and physical selection', async (
 // Delete Modal Related Objects Tests
 
 test('delete modal shows affected dashboards with overflow for >10 items', async () => {
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
 
   // Create mock with more than 10 dashboards
   const manyDashboards = Array.from({ length: 15 }, (_, i) => ({
@@ -2111,7 +2091,6 @@ test('delete modal shows affected dashboards with overflow for >10 items', async
   const deleteButton = await within(table).findByTestId('delete');
   await userEvent.click(deleteButton);
 
-  // Wait for modal
   const modal = await screen.findByRole('dialog');
 
   // Verify "Affected Dashboards" header
@@ -2129,7 +2108,7 @@ test('delete modal shows affected dashboards with overflow for >10 items', async
 });
 
 test('delete modal hides affected dashboards section when count is zero', async () => {
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
 
   mockDatasetListEndpoints({ result: [dataset], count: 1 });
 
@@ -2148,7 +2127,6 @@ test('delete modal hides affected dashboards section when count is zero', async 
   const deleteButton = await within(table).findByTestId('delete');
   await userEvent.click(deleteButton);
 
-  // Wait for modal
   const modal = await screen.findByRole('dialog');
 
   // Verify "Affected Dashboards" header is NOT present
@@ -2161,7 +2139,7 @@ test('delete modal hides affected dashboards section when count is zero', async 
 });
 
 test('delete modal shows affected charts with overflow for >10 items', async () => {
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
 
   // Create mock with more than 10 charts
   const manyCharts = Array.from({ length: 12 }, (_, i) => ({
@@ -2186,7 +2164,6 @@ test('delete modal shows affected charts with overflow for >10 items', async () 
   const deleteButton = await within(table).findByTestId('delete');
   await userEvent.click(deleteButton);
 
-  // Wait for modal
   const modal = await screen.findByRole('dialog');
 
   // Verify "Affected Charts" header

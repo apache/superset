@@ -574,7 +574,6 @@ def generate_example_from_schema(  # noqa: C901
     if schema_type == "object":
         properties = schema.get("properties", {})
         if not properties:
-            # Check for additionalProperties
             if schema.get("additionalProperties"):
                 return {"key": "value"}
             return {}
@@ -601,7 +600,6 @@ def generate_example_from_schema(  # noqa: C901
         return []
 
     elif schema_type == "string":
-        # Check for enum
         if "enum" in schema:
             return schema["enum"][0]
         # Check for format

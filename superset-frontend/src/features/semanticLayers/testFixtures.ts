@@ -28,7 +28,7 @@ export const largeMetricEnum = Array.from(
 
 /**
  * An `{type: 'array', items: {enum: [...]}}` field schema at the guaranteed
- * acceptance scale (spec sc-107832 SC-001), shaped like the runtime schemas
+ * acceptance scale, shaped like the runtime schemas
  * semantic-layer extensions return (see tests/unit_tests/semantic_layers/
  * api_test.py).
  */

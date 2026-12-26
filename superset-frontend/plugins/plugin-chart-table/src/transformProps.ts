@@ -31,6 +31,7 @@ import {
   getTimeFormatter,
   getTimeFormatterForGranularity,
   isAdhocColumn,
+  isPhysicalColumn,
   resolveDetectedCurrency,
   NumberFormats,
   QueryMode,
@@ -45,6 +46,7 @@ import {
   ConditionalFormattingConfig,
   getColorFormatters,
   ColorSchemeEnum,
+  getBasicColorStyle,
   normalizeColumnConfigKeys,
   getKnownColumnConfigKeys,
   resolveHeaderGroups,
@@ -530,6 +532,7 @@ const transformProps = (
     hooks: {
       onAddFilter: onChangeFilter,
       setDataMask = () => {},
+      onChartStateChange,
       onContextMenu,
     },
     emitCrossFilters,
@@ -585,32 +588,7 @@ const transformProps = (
   const calculateBasicStyle = (
     percentDifferenceNum: number,
     colorOption: ColorSchemeEnum,
-  ) => {
-    if (percentDifferenceNum === 0) {
-      return {
-        arrow: '',
-        arrowColor: '',
-        // eslint-disable-next-line theme-colors/no-literal-colors
-        backgroundColor: 'rgba(0,0,0,0.2)',
-      };
-    }
-    const isPositive = percentDifferenceNum > 0;
-    const arrow = isPositive ? '↑' : '↓';
-    const arrowColor =
-      colorOption === ColorSchemeEnum.Green
-        ? isPositive
-          ? ColorSchemeEnum.Green
-          : ColorSchemeEnum.Red
-        : isPositive
-          ? ColorSchemeEnum.Red
-          : ColorSchemeEnum.Green;
-    const backgroundColor =
-      colorOption === ColorSchemeEnum.Green
-        ? `rgba(${isPositive ? '0,150,0' : '150,0,0'},0.2)`
-        : `rgba(${isPositive ? '150,0,0' : '0,150,0'},0.2)`;
-
-    return { arrow, arrowColor, backgroundColor };
-  };
+  ) => getBasicColorStyle(percentDifferenceNum, colorOption, theme);
 
   const nonCustomNorInheritShifts = ensureIsArray(formData.time_compare).filter(
     (shift: string) => shift !== 'custom' && shift !== 'inherit',
@@ -718,6 +696,21 @@ const transformProps = (
   };
 
   const timeGrain = extractTimegrain(formData);
+  const timeGrainColumns =
+    queryMode !== QueryMode.Raw &&
+    !(queryMode == null && formData.all_columns?.length) &&
+    timeGrain
+      ? Object.entries(formData.temporal_columns_lookup ?? {})
+          .filter(
+            ([column, enabled]) =>
+              enabled &&
+              ensureIsArray(formData.groupby).some(
+                groupByColumn =>
+                  isPhysicalColumn(groupByColumn) && groupByColumn === column,
+              ),
+          )
+          .map(([column]) => column)
+      : [];
 
   const comparisonSuffix = isUsingTimeComparison
     ? ensureIsArray(timeOffsets)[0]
@@ -842,6 +835,8 @@ const transformProps = (
       ? serverPaginationData
       : defaultServerPaginationData,
     setDataMask,
+    chartState: serverPaginationData?.chartState,
+    onChartStateChange,
     alignPositiveNegative,
     colorPositiveNegative,
     showCellBars,
@@ -864,6 +859,7 @@ const transformProps = (
     onChangeFilter,
     columnColorFormatters,
     timeGrain,
+    timeGrainColumns,
     allowRearrangeColumns,
     allowRenderHtml,
     onContextMenu,

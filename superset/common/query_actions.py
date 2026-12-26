@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import copy
 import time
-from typing import Any, Callable, TYPE_CHECKING
+from collections.abc import Callable
+from typing import Any, TYPE_CHECKING
 
 from flask_babel import _
 
@@ -34,6 +35,7 @@ from superset.explorables.base import Explorable
 from superset.utils.core import (
     extract_column_dtype,
     extract_dataframe_dtypes,
+    extract_display_labels,
     ExtraFiltersReasonType,
     get_column_name,
     get_time_filter_status,
@@ -234,6 +236,9 @@ def _materialize_full_payload(
         payload["colnames"] = list(df.columns)
         payload["indexnames"] = list(df.index)
         payload["coltypes"] = extract_dataframe_dtypes(df, datasource)
+        payload["collabels"] = extract_display_labels(
+            payload.get("label_map") or {}, payload["colnames"], datasource
+        )
         payload["data"] = query_context.get_data(df, payload["coltypes"])
         payload["result_format"] = query_context.result_format
         payload["detected_currency"] = _detect_currency(
@@ -258,6 +263,7 @@ def _materialize_full_payload(
         return {
             "data": payload.get("data"),
             "colnames": payload.get("colnames"),
+            "collabels": payload.get("collabels"),
             "coltypes": payload.get("coltypes"),
             "rowcount": payload.get("rowcount"),
             "sql_rowcount": payload.get("sql_rowcount"),
@@ -276,6 +282,7 @@ def _prepare_samples_query(
     query_obj.is_timeseries = False
     query_obj.orderby = []
     query_obj.metrics = None
+    query_obj.is_window_totals = False
     query_obj.post_processing = []
     # Mark the query as system-authored sampling so query generation may apply
     # the engine's bounded-read override (physical datasets only). The shallow
@@ -314,6 +321,7 @@ def _prepare_drill_detail_query(
     query_obj = copy.copy(query_obj)
     query_obj.is_timeseries = False
     query_obj.metrics = None
+    query_obj.is_window_totals = False
     query_obj.post_processing = []
     qry_obj_cols = []
     for o in datasource.columns:

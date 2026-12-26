@@ -147,6 +147,49 @@ def test_memoized_func_skip_cache_pops_cache_timeout(mocker: MockerFixture) -> N
     mock_config.__getitem__.assert_not_called()
 
 
+def test_memoized_func_cache_set_backend_error(mocker: MockerFixture) -> None:
+    """
+    A cache backend failure (eg, a Redis timeout) on ``set`` must not surface to
+    the caller: the decorated function's result is still returned, uncached.
+    """
+    from superset.utils.cache import memoized_func
+
+    _patch_config(mocker)
+    cache = mocker.MagicMock()
+    cache.get.return_value = None
+    cache.set.side_effect = TimeoutError("Timeout reading from socket")
+
+    decorator = memoized_func("db:{self.id}:schema:{schema}:table_list", cache)
+    decorated = decorator(lambda self, schema: 42)
+
+    self = mocker.MagicMock()
+    self.id = 1
+
+    result = decorated(self, "public")
+    assert result == 42
+
+
+def test_memoized_func_cache_get_backend_error(mocker: MockerFixture) -> None:
+    """
+    A cache backend failure (eg, a Redis timeout) on ``get`` must not surface to
+    the caller: the decorator falls back to calling the decorated function.
+    """
+    from superset.utils.cache import memoized_func
+
+    _patch_config(mocker)
+    cache = mocker.MagicMock()
+    cache.get.side_effect = TimeoutError("Timeout reading from socket")
+
+    decorator = memoized_func("db:{self.id}:schema:{schema}:table_list", cache)
+    decorated = decorator(lambda self, schema: 42)
+
+    self = mocker.MagicMock()
+    self.id = 1
+
+    result = decorated(self, "public")
+    assert result == 42
+
+
 def _make_cache_instance(mocker: MockerFixture) -> MagicMock:
     """A cache instance whose ``.cache`` is not a ``NullCache``."""
     cache_instance = mocker.MagicMock()
@@ -457,3 +500,33 @@ def test_set_and_log_cache_times_only_backend_writes(mocker: MockerFixture) -> N
     failing.set.side_effect = RuntimeError("backend down")
     assert set_and_log_cache(failing, "k", {"df": "small"}, timer_key="t.set") is False
     assert [call.args[0] for call in timing.call_args_list] == ["t.set"]
+
+
+def test_effective_cache_timeout() -> None:
+    from superset.utils.cache import effective_cache_timeout
+
+    config = {
+        "DATA_CACHE_CONFIG": {"CACHE_DEFAULT_TIMEOUT": 600},
+        "CACHE_DEFAULT_TIMEOUT": 86400,
+    }
+    chart = MagicMock(cache_timeout=None)
+    datasource = MagicMock(cache_timeout=None)
+
+    assert effective_cache_timeout(chart, datasource, config) == (
+        600,
+        "DATA_CACHE_CONFIG",
+    )
+    assert effective_cache_timeout(
+        chart, datasource, {"DATA_CACHE_CONFIG": {}, "CACHE_DEFAULT_TIMEOUT": 86400}
+    ) == (86400, "CACHE_DEFAULT_TIMEOUT")
+    # The public property, which already falls back to the database's timeout.
+    datasource.cache_timeout = 0
+    assert effective_cache_timeout(chart, datasource, config) == (
+        0,
+        "dataset",
+    )
+    chart.cache_timeout = 60
+    assert effective_cache_timeout(chart, datasource, config) == (
+        60,
+        "chart",
+    )

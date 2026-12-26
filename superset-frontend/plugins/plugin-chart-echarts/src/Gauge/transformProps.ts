@@ -49,6 +49,7 @@ import { OpacityEnum } from '../constants';
 import { getDefaultTooltip } from '../utils/tooltip';
 import { Refs } from '../types';
 import { getColtypesMapping } from '../utils/series';
+import { getMetricValue, resolveBound } from '../utils/metricBounds';
 
 export const getIntervalBoundsAndColors = (
   intervals: string,
@@ -57,6 +58,7 @@ export const getIntervalBoundsAndColors = (
   colorFn: CategoricalColorScale,
   min: number,
   max: number,
+  relative = false,
 ): Array<[number, string]> => {
   let intervalBoundsNonNormalized;
   try {
@@ -65,8 +67,10 @@ export const getIntervalBoundsAndColors = (
     intervalBoundsNonNormalized = [] as number[];
   }
 
-  const intervalBounds = intervalBoundsNonNormalized.map(
-    bound => (bound - min) / (max - min),
+  // ECharts expects bounds as fractions of the axis; relative bounds are
+  // already percentages of it
+  const intervalBounds = intervalBoundsNonNormalized.map(bound =>
+    relative ? bound / 100 : (bound - min) / (max - min),
   );
 
   // New-style: `interval_colors` holds real hex/rgb colors chosen through
@@ -114,6 +118,39 @@ export const getIntervalBoundsAndColors = (
   });
 };
 
+const CENTER_Y_PERCENT = 55;
+
+const parseAngle = (angle: number | string | null | undefined): number => {
+  if (angle == null || (typeof angle === 'string' && angle.trim() === '')) {
+    return NaN;
+  }
+  return Number(angle);
+};
+
+const getMaxDownwardFactor = (
+  startAngle: number | string | null | undefined,
+  endAngle: number | string | null | undefined,
+): number => {
+  const start = parseAngle(startAngle);
+  const end = parseAngle(endAngle);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) {
+    return 1;
+  }
+  // ECharts Gauge sweeps clockwise by default from startAngle down to effectiveEnd.
+  const effectiveEnd =
+    end <= start ? end : end - 360 * (Math.floor((end - start) / 360) + 1);
+  const crossesBottom =
+    Math.ceil((effectiveEnd - 270) / 360) <= Math.floor((start - 270) / 360);
+  if (crossesBottom) {
+    return 1;
+  }
+  return Math.max(
+    0,
+    -Math.sin((start * Math.PI) / 180),
+    -Math.sin((end * Math.PI) / 180),
+  );
+};
+
 const calculateAxisLineWidth = (
   data: DataRecord[],
   fontSize: number,
@@ -153,6 +190,8 @@ export default function transformProps(
     metric,
     minVal,
     maxVal,
+    minMetric,
+    maxMetric,
     colorScheme,
     fontSize,
     numberFormat,
@@ -161,6 +200,7 @@ export default function transformProps(
     showProgress,
     overlap,
     roundCap,
+    showAxisLabel = true,
     showAxisTick,
     showSplitLine,
     splitNumber,
@@ -169,6 +209,7 @@ export default function transformProps(
     showPointer,
     intervals,
     intervalColorIndices,
+    intervalsRelative,
     intervalColors,
     valueFormatter,
     sliceId,
@@ -263,20 +304,32 @@ export default function transformProps(
 
   const { setDataMask = () => {}, onContextMenu } = hooks;
 
-  const isValidNumber = (
-    val: number | null | undefined | string,
-  ): val is number => {
-    if (val == null || val === '') return false;
-    const num = typeof val === 'string' ? Number(val) : val;
-    return !Number.isNaN(num) && Number.isFinite(num);
+  // All gauges share one axis, so grouped rows collapse to the widest
+  // bounds: the smallest min and the largest max across groups.
+  const boundFromRows = (
+    boundMetric: EchartsGaugeFormData['maxMetric'],
+    pick: (...values: number[]) => number,
+  ) => {
+    const values = data
+      .map(row => getMetricValue(row, boundMetric))
+      .filter((value): value is number => value !== undefined);
+    return values.length ? pick(...values) : undefined;
   };
 
-  const min = isValidNumber(minVal)
-    ? Number(minVal)
-    : calculateMin(transformedData);
-  const max = isValidNumber(maxVal)
-    ? Number(maxVal)
-    : calculateMax(transformedData);
+  const min = resolveBound({
+    fromMetric: boundFromRows(minMetric, Math.min),
+    fixed: minVal,
+    fallback: () => calculateMin(transformedData),
+  });
+  let max = resolveBound({
+    fromMetric: boundFromRows(maxMetric, Math.max),
+    fixed: maxVal,
+    fallback: () => calculateMax(transformedData),
+  });
+  if ((minMetric || maxMetric) && max <= min) {
+    // e.g. a target metric of 0; keep a usable axis instead of a blank gauge
+    max = min + (Math.abs(min) || 1);
+  }
   const axisLabels = range(min, max, (max - min) / splitNumber);
   const axisLabelLength = Math.max(
     ...axisLabels.map(label => numberFormatter(label).length).concat([1]),
@@ -288,6 +341,7 @@ export default function transformProps(
     colorFn,
     min,
     max,
+    intervalsRelative,
   );
   const splitLineDistance =
     axisLineWidth + splitLineLength + OFFSETS.ticksFromLine;
@@ -325,7 +379,9 @@ export default function transformProps(
       color: gaugeSeriesOptions.axisLine?.lineStyle?.color,
     },
   };
+  const isAxisLabelVisible = showAxisLabel !== false;
   const axisLabel = {
+    show: isAxisLabelVisible,
     distance: -axisLabelDistance,
     fontSize,
     formatter: numberFormatter,
@@ -370,6 +426,27 @@ export default function transformProps(
     };
   }
 
+  const halfMinDimension = Math.min(width, height) / 2;
+  let radius: number;
+  if (isAxisLabelVisible) {
+    radius = halfMinDimension - axisLabelDistance - axisTickDistance;
+  } else {
+    // Only reserve radial margin for external axis decorations that remain visible.
+    let outerMargin = OFFSETS.ticksFromLine;
+    if (showSplitLine) {
+      outerMargin += splitLineLength;
+    } else if (showAxisTick) {
+      outerMargin += axisTickLength;
+    }
+    const bottomClearance = height * ((100 - CENTER_Y_PERCENT) / 100);
+    const maxDownwardFactor = getMaxDownwardFactor(startAngle, endAngle);
+    const availableRadius =
+      maxDownwardFactor > 0
+        ? Math.min(halfMinDimension, bottomClearance / maxDownwardFactor)
+        : halfMinDimension;
+    radius = Math.max(0, availableRadius - outerMargin);
+  }
+
   const series: GaugeSeriesOption[] = [
     {
       type: 'gauge',
@@ -387,9 +464,8 @@ export default function transformProps(
       pointer,
       detail,
       tooltip,
-      radius:
-        Math.min(width, height) / 2 - axisLabelDistance - axisTickDistance,
-      center: ['50%', '55%'],
+      radius,
+      center: ['50%', `${CENTER_Y_PERCENT}%`],
       data: transformedData,
     },
   ];

@@ -30,6 +30,7 @@ rather than rendering plausible but unfiltered data.
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from collections.abc import Iterable
 from operator import itemgetter
@@ -52,6 +53,7 @@ from superset_core.semantic_layers.transport import ProviderTransport
 from superset_core.semantic_layers.types import (
     AggregationType,
     Dimension,
+    DimensionSelection,
     Filter,
     FilterValues,
     Metric,
@@ -97,7 +99,16 @@ ROWS: tuple[dict[str, Any], ...] = (
 )
 
 SUPPORTED_OPERATORS: frozenset[Operator] = frozenset(
-    {Operator.EQUALS, Operator.NOT_EQUALS, Operator.IN, Operator.NOT_IN}
+    {
+        Operator.EQUALS,
+        Operator.NOT_EQUALS,
+        Operator.IN,
+        Operator.NOT_IN,
+        Operator.IS_NULL,
+        Operator.IS_NOT_NULL,
+        Operator.NOT_LIKE,
+        Operator.NOT_ILIKE,
+    }
 )
 
 
@@ -108,33 +119,62 @@ class StubConfiguration(BaseModel):
 
 
 def _validate_filter(filter_: Filter) -> None:
-    if filter_.type != PredicateType.WHERE or not isinstance(filter_.column, Dimension):
+    if filter_.type != PredicateType.WHERE or not isinstance(
+        filter_.column, DimensionSelection
+    ):
         raise SemanticQueryRejectedError(SemanticQueryErrorCode.UNSUPPORTED_QUERY)
     if filter_.operator not in SUPPORTED_OPERATORS:
         raise SemanticQueryRejectedError(SemanticQueryErrorCode.UNSUPPORTED_QUERY)
+    if filter_.operator in {Operator.NOT_LIKE, Operator.NOT_ILIKE} and not isinstance(
+        filter_.value, str
+    ):
+        raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_FILTER)
 
 
 def _matches(row: dict[str, Any], filter_: Filter) -> bool:
-    assert isinstance(filter_.column, Dimension)
-    actual: Any = row[filter_.column.id]
+    assert isinstance(filter_.column, DimensionSelection)
+    actual: Any = row[filter_.column.dimension.id]
+    if filter_.operator == Operator.IS_NULL:
+        return actual is None
+    if filter_.operator == Operator.IS_NOT_NULL:
+        return actual is not None
     values: frozenset[FilterValues] = (
         frozenset(filter_.value)
         if isinstance(filter_.value, (frozenset, tuple))
         else frozenset({filter_.value})
     )
+    if filter_.operator in {Operator.IN, Operator.NOT_IN} and not values:
+        return filter_.operator == Operator.NOT_IN
+    # SQL leaves exclude NULL; a normalized OR group's IS_NULL leaf restores it.
+    if actual is None:
+        return False
+    if filter_.operator in {Operator.NOT_LIKE, Operator.NOT_ILIKE}:
+        assert isinstance(filter_.value, str)
+        pattern: str = re.escape(filter_.value).replace("%", ".*").replace("_", ".")
+        flags: re.RegexFlag = re.DOTALL
+        if filter_.operator == Operator.NOT_ILIKE:
+            flags |= re.IGNORECASE
+        return re.fullmatch(pattern, actual, flags) is None
     if filter_.operator in {Operator.EQUALS, Operator.IN}:
         return actual in values
     return actual not in values
 
 
 def _filtered_rows(filters: Iterable[Filter | OrFilter] | None) -> list[dict[str, Any]]:
-    predicates: list[Filter] = []
+    groups: list[tuple[Filter, ...]] = []
     for filter_ in filters or ():
-        if isinstance(filter_, OrFilter):
-            raise SemanticQueryRejectedError(SemanticQueryErrorCode.UNSUPPORTED_QUERY)
-        _validate_filter(filter_)
-        predicates.append(filter_)
-    return [row for row in ROWS if all(_matches(row, f) for f in predicates)]
+        leaves: tuple[Filter, ...] = (
+            tuple(filter_.filters) if isinstance(filter_, OrFilter) else (filter_,)
+        )
+        leaf: Filter
+        for leaf in leaves:
+            _validate_filter(leaf)
+        groups.append(leaves)
+    return [
+        row
+        for row in ROWS
+        if all(any(_matches(row, leaf) for leaf in group) for group in groups)
+    ]
 
 
 def _aggregate(metric: Metric, rows: list[dict[str, Any]]) -> int:
@@ -161,14 +201,14 @@ class StubOrdersView(SemanticView):
 
     def get_values(
         self,
-        dimension: Dimension,
+        dimension: DimensionSelection,
         filters: set[Filter] | None = None,
     ) -> SemanticResult:
         values: list[Any] = sorted(
-            {row[dimension.id] for row in _filtered_rows(filters)}
+            {row[dimension.dimension.id] for row in _filtered_rows(filters)}
         )
         return SemanticResult(
-            requests=[SemanticRequest("stub", f"values of {dimension.id}")],
+            requests=[SemanticRequest("stub", f"values of {dimension.dimension.id}")],
             results=pa.table({dimension.name: pa.array(values, dimension.type)}),
         )
 
@@ -178,7 +218,7 @@ class StubOrdersView(SemanticView):
 
         groups: dict[tuple[Any, ...], list[dict[str, Any]]] = defaultdict(list)
         for row in _filtered_rows(query.filters):
-            groups[tuple(row[d.id] for d in query.dimensions)].append(row)
+            groups[tuple(row[d.dimension.id] for d in query.dimensions)].append(row)
         if not query.dimensions and not groups:
             groups[()] = []  # an aggregate-only query always returns one row
 
@@ -192,7 +232,7 @@ class StubOrdersView(SemanticView):
         # Deterministic output: requested order first, then dimension values.
         records.sort(key=lambda r: tuple(r[d.name] for d in query.dimensions))
         for element, direction in reversed(query.order or []):
-            if not isinstance(element, (Dimension, Metric)):
+            if not isinstance(element, (DimensionSelection, Metric)):
                 raise ValueError("The E2E stub does not support adhoc ordering")
             records.sort(
                 key=itemgetter(element.name),
@@ -221,14 +261,14 @@ class StubOrdersView(SemanticView):
     def get_compatible_metrics(
         self,
         selected_metrics: set[Metric],
-        selected_dimensions: set[Dimension],
+        selected_dimensions: set[DimensionSelection],
     ) -> set[Metric]:
         return self.get_metrics()
 
     def get_compatible_dimensions(
         self,
         selected_metrics: set[Metric],
-        selected_dimensions: set[Dimension],
+        selected_dimensions: set[DimensionSelection],
     ) -> set[Dimension]:
         return self.get_dimensions()
 

@@ -40,6 +40,8 @@ import {
   getClientErrorObject,
   getExtensionsRegistry,
   selectClientErrorMessage,
+  isFeatureEnabled,
+  FeatureFlag,
   SupersetClient,
 } from '@superset-ui/core';
 import { styled, useTheme, css } from '@apache-superset/core/theme';
@@ -53,6 +55,7 @@ import {
   useMemo,
   useRef,
   useState,
+  ReactNode,
   RefObject,
   memo,
 } from 'react';
@@ -97,6 +100,8 @@ import { SingleValueType } from 'src/filters/components/Range/SingleValueType';
 import { RangeDisplayMode } from 'src/filters/components/Range/types';
 import {
   getFormData,
+  FILTERS_WITH_ADHOC_FILTERS,
+  limitsUnavailableMessage,
   mergeExtraFormData,
 } from 'src/dashboard/components/nativeFilters/utils';
 import { DatasetSelectLabel } from 'src/features/datasets/DatasetSelectLabel';
@@ -110,7 +115,22 @@ import {
   FilterRemoval,
   NativeFiltersForm,
 } from '../types';
+import type { DashboardTimeRangeLimitsState } from '../useDashboardTimeRangeLimits';
 import { CollapsibleControl } from './CollapsibleControl';
+import {
+  isUnboundedRangeError,
+  useDefaultTimeRangeCheck,
+  useFilterLimitsStatus,
+  usePreFilterTimeRangeCheck,
+  usePreviewHoldEffects,
+  usePreviewRequests,
+  useScopedTimeRangeLimits,
+} from './useFilterTimeRangeLimits';
+import {
+  DefaultLimitsAlert,
+  LimitsUnavailableAlert,
+  PreviewAfterSaveAlert,
+} from './TimeRangeLimitsAlerts';
 import { partitionedTimeRangeColumn } from './partitionedTimeRange';
 import { ColumnSelect, getDatasourceKey } from './ColumnSelect';
 import DatasetSelect from './DatasetSelect';
@@ -285,15 +305,30 @@ export interface FiltersConfigFormProps {
   setErroredFilters: (f: (filters: string[]) => string[]) => void;
   validateDependencies: () => void;
   getDependencySuggestion: (filterId: string) => string;
+  timeRangeLimits?: DashboardTimeRangeLimitsState;
 }
-
-const FILTERS_WITH_ADHOC_FILTERS = ['filter_select', 'filter_range'];
 
 const getOptionDataTest = (
   prefix: string,
   value: string | number | undefined,
 ) =>
   `${prefix}-${String(value ?? 'undefined').replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+
+type TypeOption = { label?: ReactNode; value?: string | number };
+
+const renderCustomizationTypeOption = (option: TypeOption) => (
+  <span
+    data-test={getOptionDataTest('customization-type-option', option.value)}
+  >
+    {option.label || option.value}
+  </span>
+);
+
+const renderFilterTypeOption = (option: TypeOption) => (
+  <span data-test={getOptionDataTest('filter-type-option', option.value)}>
+    {option.label || option.value}
+  </span>
+);
 
 // TODO: Rename the filter plugins and remove this mapping
 const FILTER_TYPE_NAME_MAPPING = {
@@ -327,6 +362,7 @@ const FiltersConfigForm = (
     validateDependencies,
     getDependencySuggestion,
     isActive,
+    timeRangeLimits,
   }: FiltersConfigFormProps,
   ref: RefObject<FiltersConfigFormHandle>,
 ) => {
@@ -341,6 +377,9 @@ const FiltersConfigForm = (
   const dashboardId = useSelector<RootState, number>(
     state => state.dashboardInfo.id,
   );
+  const customTimePresets = useSelector<RootState, string[] | undefined>(
+    state => state.dashboardInfo?.metadata?.custom_time_presets,
+  );
   const asyncModeOverride = useAsyncModeOverride();
   const { addDangerToast } = useToasts();
   const [undoFormValues, setUndoFormValues] = useState<Record<
@@ -348,6 +387,13 @@ const FiltersConfigForm = (
     any
   > | null>(null);
   const forceUpdate = useForceUpdate(isActive);
+  const preview = usePreviewRequests({
+    limitsFlag: isFeatureEnabled(FeatureFlag.TimeRangeLimits),
+    form,
+    filterId,
+    setError,
+    forceUpdate,
+  });
   const [datasetDetails, setDatasetDetails] = useState<Record<string, any>>();
   const defaultFormFilter = useMemo(() => ({}), []);
   const filters = form.getFieldValue('filters');
@@ -437,6 +483,25 @@ const FiltersConfigForm = (
       ? customizationToEdit?.filterType
       : filterToEdit?.filterType || 'filter_select');
 
+  const scopedTimeRangeLimits = useScopedTimeRangeLimits(
+    timeRangeLimits,
+    formFilter?.scope ?? filterToEdit?.scope,
+  );
+  const limitsStatus = useFilterLimitsStatus({
+    timeRangeLimits: scopedTimeRangeLimits,
+    isChartCustomization,
+    itemTypeField,
+    defaultValue: formFilter?.defaultDataMask?.filterState?.value,
+  });
+  const {
+    limitsFlag,
+    limitsLoading,
+    limitsFailed,
+    optionQueryHeld,
+    optionQueryHeldRef,
+    defaultRequiredByLimits,
+  } = limitsStatus;
+
   const hasDataset =
     // @ts-expect-error
     !!nativeFilterAndCustomizationItems[itemTypeField]?.value?.datasourceCount;
@@ -493,7 +558,7 @@ const FiltersConfigForm = (
       isDynamicGroupBy &&
       defaultBinding?.type === DatasourceType.SemanticView
     ) {
-      const dataset = ordinaryDatasets[0];
+      const [dataset] = ordinaryDatasets;
       return dataset
         ? { id: dataset.id, type: DatasourceType.Table }
         : undefined;
@@ -526,7 +591,11 @@ const FiltersConfigForm = (
     [],
   );
 
-  const { controlItems = {}, mainControlItems = {} } = formFilter
+  const {
+    controlItems = {},
+    mainControlItems = {},
+    defaultControlValues = {},
+  } = formFilter
     ? getControlItemsMap({
         expanded,
         datasetId,
@@ -602,6 +671,11 @@ const FiltersConfigForm = (
         forceUpdate();
         return;
       }
+      if (optionQueryHeldRef.current) {
+        preview.wasHeld.current = true;
+        forceUpdate();
+        return;
+      }
       const formData = getFormData({
         datasetId,
         datasourceType,
@@ -609,8 +683,10 @@ const FiltersConfigForm = (
         groupby: formFilter?.column,
         ...formFilter,
         filterType: itemTypeField,
+        ...(limitsFlag && filterToEdit ? { id: filterId } : {}),
       });
       formData.extra_form_data = dependenciesDefaultValues;
+      const { signal, isStale } = preview.start();
 
       setNativeFilterFieldValuesWrapper({
         defaultValueQueriesData: null,
@@ -619,13 +695,23 @@ const FiltersConfigForm = (
       // Manual semantic ranges need no provider bounds, including defaults.
       const query = isSemanticRange(formData)
         ? Promise.resolve([{ data: [{}] }])
-        : requestChartDataResolved({
-            formData,
-            force,
-            requestParams: { async_mode_override: asyncModeOverride },
-          });
+        : requestChartDataResolved(
+            {
+              formData,
+              force,
+              requestParams: {
+                async_mode_override: asyncModeOverride,
+                ...(signal && { signal }),
+              },
+            },
+            signal,
+          );
       query
         .then(queriesResponse => {
+          if (isStale()) {
+            return;
+          }
+          preview.setNeedsSave(false);
           setNativeFilterFieldValuesWrapper({
             defaultValueQueriesData:
               queriesResponse as ChartDataResponseResult[],
@@ -633,6 +719,17 @@ const FiltersConfigForm = (
         })
         .catch((error: Response) => {
           getClientErrorObject(error).then(clientErrorObject => {
+            if (isStale()) {
+              return;
+            }
+            if (
+              limitsFlag &&
+              isUnboundedRangeError(clientErrorObject.errors?.[0])
+            ) {
+              preview.needsSaveError(clientErrorObject);
+              return;
+            }
+            preview.setNeedsSave(false);
             setErrorWrapper(clientErrorObject);
           });
         });
@@ -648,12 +745,35 @@ const FiltersConfigForm = (
       formFilter,
       hasDataset,
       dependenciesText,
+      limitsFlag,
+      filterToEdit,
     ],
   );
 
   // TODO: refreshHandler changes itself because of the dependencies. Needs refactor.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => refreshHandler(), [dependenciesText]);
+  useEffect(() => {
+    // With limits, a preview sent before the form has its type is never
+    // exempt, so it waits for the full call below.
+    if (limitsFlag) {
+      if (!formFilter?.filterType) {
+        return;
+      }
+      preview.fullPreviewSent.current = true;
+    }
+    refreshHandler();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dependenciesText]);
+
+  usePreviewHoldEffects({
+    preview,
+    limitsFlag,
+    optionQueryHeld,
+    filterType: formFilter?.filterType,
+    hasDataset,
+    datasetId,
+    refreshHandler,
+    setError,
+  });
 
   const newFormData = getFormData({
     datasetId,
@@ -675,12 +795,96 @@ const FiltersConfigForm = (
     formFilter.semantic_selection_version !==
       (filterToEdit ?? customizationToEdit)?.targets?.[0]
         ?.semantic_selection_version;
+  // A control must not be saved against a versioned semantic view without the
+  // view's current selection version. This applies only when the editor
+  // changed the control in this session: a new control, a changed type,
+  // datasource or column, or a version that no longer matches the saved one (a
+  // datasource change clears it, even if the editor then returns to the saved
+  // binding). An untouched saved control is left to load as it always has, so
+  // opening it never blocks unrelated saves.
+  const initialTarget = (filterToEdit ?? customizationToEdit)?.targets?.[0];
+  const bindingEdited =
+    !initialTarget ||
+    // A type change clears the column and starts new member selections.
+    itemTypeField !== (filterToEdit ?? customizationToEdit)?.filterType ||
+    initialTarget.datasetId !== datasetId ||
+    (initialTarget.datasourceType || DatasourceType.Table) !== datasourceType ||
+    // Only a different chosen column counts. The column select clears a saved
+    // column the view no longer offers; an empty column is not a new selection
+    // (and a control that needs one is held by its required rule).
+    (formFilter?.column != null &&
+      formFilter.column !== initialTarget.column?.name) ||
+    (formFilter?.semantic_selection_version ?? undefined) !==
+      (initialTarget.semantic_selection_version ?? undefined);
+  const selectionVersionStale =
+    !!datasetDetails?.semantic_selection_version &&
+    formFilter?.semantic_selection_version !==
+      datasetDetails.semantic_selection_version;
+  // Until the view's structure loads, its version is unknown, so an edited
+  // binding waits rather than saving without one.
+  const selectionVersionBlocksSave =
+    !isRemoved &&
+    hasDataset &&
+    datasourceType === DatasourceType.SemanticView &&
+    bindingEdited &&
+    (!datasetDetails || selectionVersionStale);
+  // A save attempt leaves the rejection on the hidden field, and the modal keeps
+  // Save disabled while any field of this control has an error. Once Start, a
+  // datasource change or the saved column lifts the block, clear that error and
+  // re-enable Save unless another field of this control still has one.
+  useEffect(() => {
+    const versionPath: ['filters', string, 'semantic_selection_version'] = [
+      'filters',
+      filterId,
+      'semantic_selection_version',
+    ];
+    if (selectionVersionBlocksSave || !form.getFieldError(versionPath).length) {
+      return;
+    }
+    form.setFields([{ name: versionPath, errors: [] }]);
+    const otherErrors = form
+      .getFieldsError()
+      .some(field => field.name[1] === filterId && field.errors.length > 0);
+    if (!otherErrors) {
+      setErroredFilters(prev => prev.filter(id => id !== filterId));
+    }
+  }, [selectionVersionBlocksSave, filterId, form, setErroredFilters]);
+
   const [hasDefaultValue, isRequired, defaultValueTooltip, setHasDefaultValue] =
     useDefaultValue(
       formFilter,
       selectionsReset ? undefined : filterToEdit,
       selectionsReset ? undefined : customizationToEdit,
+      defaultRequiredByLimits,
     );
+
+  const {
+    defaultCheck,
+    defaultValueMessage,
+    defaultValueHelp,
+    pickerLimits,
+    rejectLimitsFailed,
+    validateDefaultTimeRange,
+  } = useDefaultTimeRangeCheck({
+    status: limitsStatus,
+    form,
+    filterId,
+    setErroredFilters,
+  });
+  if (pickerLimits) {
+    newFormData.timeRangeLimits = pickerLimits;
+  }
+  const {
+    preFilterPickerLimits,
+    preFilterTimeRangeHelp,
+    validatePreFilterTimeRange,
+  } = usePreFilterTimeRangeCheck({
+    status: limitsStatus,
+    form,
+    filterId,
+    datasetId,
+    datasourceType,
+  });
 
   const showDataset =
     !datasetId || datasetDetails || formFilter?.dataset?.label;
@@ -1195,6 +1399,15 @@ const FiltersConfigForm = (
     }
   }, [formValues, filterId, form, isRemoved, undoFormValues]);
 
+  const showPreviewAlert =
+    preview.needsSave &&
+    (!hasDefaultValue ||
+      isValidFilterValue(
+        formFilter?.defaultDataMask?.filterState?.value,
+        formFilter?.filterType === 'filter_range',
+      ));
+  const slotError = showPreviewAlert ? undefined : error;
+
   if (isRemoved) {
     return <RemovedFilter onClick={() => restoreFilter(filterId)} />;
   }
@@ -1256,66 +1469,82 @@ const FiltersConfigForm = (
               <FormItem
                 hidden
                 name={['filters', filterId, 'semantic_selection_version']}
+                rules={[
+                  {
+                    validator: () =>
+                      selectionVersionBlocksSave
+                        ? Promise.reject(
+                            new Error(
+                              t('Choose current semantic filter fields'),
+                            ),
+                          )
+                        : Promise.resolve(),
+                  },
+                ]}
                 initialValue={
                   (filterToEdit ?? customizationToEdit)?.targets?.[0]
                     ?.semantic_selection_version
                 }
               />
-              {datasetDetails?.semantic_selection_version &&
-                formFilter?.semantic_selection_version !==
-                  datasetDetails.semantic_selection_version && (
-                  <Alert
-                    type="warning"
-                    styles={{
-                      root: { flexWrap: 'wrap', rowGap: theme.sizeUnit * 2 },
-                      section: { flex: '1 1 0%', minWidth: 0 },
-                      actions: {
-                        marginInlineStart: 0,
-                        minWidth: 0,
-                        maxWidth: '100%',
-                        flexBasis: '100%',
-                        order: 1,
-                      },
-                    }}
-                    message={t('Choose current semantic filter fields')}
-                    description={t(
-                      'Start field selection using current member IDs. This clears any existing field selections, pre-filters, sorting, defaults and dependencies. Saved display titles cannot be recovered automatically.',
-                    )}
-                    action={
-                      <StartFieldSelectionButton
-                        onClick={() => {
-                          setNativeFilterFieldValues(form, filterId, {
-                            semantic_selection_version:
-                              datasetDetails.semantic_selection_version,
-                            column: undefined,
-                            adhoc_filters: [],
-                            time_range: undefined,
-                            time_grains: [],
-                            preFilter: false,
-                            preFilterTimegrain: false,
-                            granularity_sqla: undefined,
-                            sortMetric: null,
-                            defaultDataMask: {},
-                            dependencies: [],
-                            defaultValue: undefined,
-                            controlValues:
-                              itemTypeField === 'filter_select'
-                                ? {
-                                    operatorType:
-                                      SelectFilterOperatorType.Exact,
-                                  }
-                                : {},
-                          });
-                          setHasDefaultValue(false);
-                          forceUpdate();
-                          formChanged();
-                        }}
-                      >
-                        {t('Start field selection')}
-                      </StartFieldSelectionButton>
-                    }
-                  />
-                )}
+              {selectionVersionStale && (
+                <Alert
+                  type="warning"
+                  styles={{
+                    root: { flexWrap: 'wrap', rowGap: theme.sizeUnit * 2 },
+                    section: { flex: '1 1 0%', minWidth: 0 },
+                    actions: {
+                      marginInlineStart: 0,
+                      minWidth: 0,
+                      maxWidth: '100%',
+                      flexBasis: '100%',
+                      order: 1,
+                    },
+                  }}
+                  message={t('Choose current semantic filter fields')}
+                  description={
+                    <>
+                      {selectionVersionBlocksSave && (
+                        <>
+                          {t(
+                            'This filter cannot be saved until you start field selection.',
+                          )}{' '}
+                        </>
+                      )}
+                      {t(
+                        'Start field selection using current member IDs. This clears any existing field selections, pre-filters, sorting, defaults and dependencies. Saved display titles cannot be recovered automatically.',
+                      )}
+                    </>
+                  }
+                  action={
+                    <StartFieldSelectionButton
+                      onClick={() => {
+                        setNativeFilterFieldValues(form, filterId, {
+                          semantic_selection_version:
+                            datasetDetails.semantic_selection_version,
+                          column: undefined,
+                          adhoc_filters: [],
+                          time_range: undefined,
+                          time_grains: [],
+                          preFilter: false,
+                          preFilterTimegrain: false,
+                          granularity_sqla: undefined,
+                          sortMetric: null,
+                          defaultDataMask: {},
+                          dependencies: [],
+                          defaultValue: undefined,
+                          // Plugin defaults, not blanks, for the mounted controls.
+                          controlValues: defaultControlValues,
+                        });
+                        setHasDefaultValue(false);
+                        forceUpdate();
+                        formChanged();
+                      }}
+                    >
+                      {t('Start field selection')}
+                    </StartFieldSelectionButton>
+                  }
+                />
+              )}
               <StyledSettings>
                 <StyledContainer>
                   <StyledFormItem
@@ -1380,16 +1609,7 @@ const FiltersConfigForm = (
                               label: name || pluginKey,
                             };
                           })}
-                        optionRender={option => (
-                          <span
-                            data-test={getOptionDataTest(
-                              'customization-type-option',
-                              option.value,
-                            )}
-                          >
-                            {option.label || option.value}
-                          </span>
-                        )}
+                        optionRender={renderCustomizationTypeOption}
                         onChange={value => {
                           setNativeFilterFieldValues(form, filterId, {
                             filterType: value,
@@ -1464,22 +1684,16 @@ const FiltersConfigForm = (
                             disabled: isDisabled,
                           };
                         })}
-                        optionRender={option => (
-                          <span
-                            data-test={getOptionDataTest(
-                              'filter-type-option',
-                              option.value,
-                            )}
-                          >
-                            {option.label || option.value}
-                          </span>
-                        )}
+                        optionRender={renderFilterTypeOption}
                         onChange={value => {
                           setNativeFilterFieldValues(form, filterId, {
                             filterType: value,
                             defaultDataMask: null,
                             column: null,
                           });
+                          if (limitsFlag) {
+                            preview.reset();
+                          }
                           forceUpdate();
                           formChanged();
                         }}
@@ -1492,6 +1706,22 @@ const FiltersConfigForm = (
                     {t(`Dashboard time range filters apply to temporal columns defined in
           the filter section of each chart. Add temporal columns to the chart
           filters to have this dashboard filter impact those charts.`)}
+                  </FilterTypeInfo>
+                )}
+                {formFilter?.filterType === 'filter_time' &&
+                  limitsStatus.checkDefaultTimeRange &&
+                  defaultCheck?.status === 'checked' && (
+                    <StyledRowContainer vertical>
+                      <DefaultLimitsAlert
+                        check={defaultCheck}
+                        onEditProperties={timeRangeLimits?.editProperties}
+                      />
+                    </StyledRowContainer>
+                  )}
+                {((formFilter?.filterType === 'filter_time' && limitsFailed) ||
+                  optionQueryHeld) && (
+                  <FilterTypeInfo expanded={expanded}>
+                    <LimitsUnavailableAlert onRetry={timeRangeLimits?.retry} />
                   </FilterTypeInfo>
                 )}
                 {hasDataset && (
@@ -1578,6 +1808,9 @@ const FiltersConfigForm = (
                                     }
                                   : {}),
                               });
+                              if (limitsFlag) {
+                                preview.reset();
+                              }
                             }
                             forceUpdate();
                             formChanged();
@@ -1840,10 +2073,21 @@ const FiltersConfigForm = (
                                             {
                                               validator: preFilterValidator,
                                             },
+                                            {
+                                              validator:
+                                                validatePreFilterTimeRange,
+                                            },
                                           ]}
+                                          help={preFilterTimeRangeHelp}
                                         >
                                           <DateFilterComponent
                                             name="time_range"
+                                            timeRangeLimits={
+                                              preFilterPickerLimits
+                                            }
+                                            customTimePresets={
+                                              customTimePresets
+                                            }
                                             onChange={timeRange => {
                                               setNativeFilterFieldValues(
                                                 form,
@@ -2358,12 +2602,20 @@ const FiltersConfigForm = (
                           >
                             <CollapsibleControl
                               checked={hasDefaultValue}
-                              disabled={isRequired || defaultToFirstItem}
+                              disabled={
+                                isRequired ||
+                                defaultToFirstItem ||
+                                defaultRequiredByLimits
+                              }
                               initialValue={hasDefaultValue}
                               title={
                                 isChartCustomization
                                   ? t('Display control has default value')
-                                  : t('Filter has default value')
+                                  : defaultRequiredByLimits
+                                    ? t(
+                                        'Filter has default value (required while time range limits are on)',
+                                      )
+                                    : t('Filter has default value')
                               }
                               tooltip={defaultValueTooltip}
                               onChange={value => {
@@ -2411,9 +2663,13 @@ const FiltersConfigForm = (
                                     </StyledLabel>
                                   }
                                   required={hasDefaultValue}
+                                  help={defaultValueHelp}
                                   rules={[
                                     {
                                       validator: () => {
+                                        if (limitsFailed) {
+                                          return rejectLimitsFailed();
+                                        }
                                         // For range filters, check if at least one of the values in the array is non-null
                                         const value =
                                           formFilter?.defaultDataMask
@@ -2428,6 +2684,13 @@ const FiltersConfigForm = (
                                             value,
                                             isRangeFilter,
                                           );
+
+                                        if (
+                                          hasValidValue &&
+                                          limitsStatus.checkDefaultTimeRange
+                                        ) {
+                                          return validateDefaultTimeRange();
+                                        }
 
                                         if (hasValidValue) {
                                           const formValidationFields =
@@ -2472,15 +2735,23 @@ const FiltersConfigForm = (
                                     },
                                   ]}
                                 >
-                                  {error || showDefaultValue ? (
+                                  {optionQueryHeld ? (
                                     <DefaultValueContainer>
-                                      {error ? (
+                                      <BasicErrorAlert
+                                        title={t('Cannot load filter')}
+                                        body={limitsUnavailableMessage()}
+                                        level="error"
+                                      />
+                                    </DefaultValueContainer>
+                                  ) : slotError || showDefaultValue ? (
+                                    <DefaultValueContainer>
+                                      {slotError ? (
                                         <ErrorMessageWithStackTrace
-                                          error={error.errors?.[0]}
+                                          error={slotError.errors?.[0]}
                                           fallback={
                                             <BasicErrorAlert
                                               title={t('Cannot load filter')}
-                                              body={error.error}
+                                              body={slotError.error}
                                               level="error"
                                             />
                                           }
@@ -2519,6 +2790,8 @@ const FiltersConfigForm = (
                                           form={form}
                                           formData={newFormData}
                                           enableNoResults={enableNoResults}
+                                          limitsLoading={limitsLoading}
+                                          validateMessage={defaultValueMessage}
                                         />
                                       )}
                                       {hasDataset && datasetId && (
@@ -2552,6 +2825,7 @@ const FiltersConfigForm = (
                               )}
                             </CollapsibleControl>
                           </FormItem>
+                          {showPreviewAlert && <PreviewAfterSaveAlert />}
                           {Object.keys(controlItems)
                             .sort(
                               (a, b) =>

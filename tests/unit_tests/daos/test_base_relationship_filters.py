@@ -26,12 +26,17 @@ The behavior now: detect the relationship attribute and dispatch to
 for both scalar columns and m2m relationships.
 """
 
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from flask_appbuilder import Model
+from sqlalchemy.orm import Session
 
 from superset.daos.base import BaseDAO, ColumnOperator, ColumnOperatorEnum
+from superset.models.helpers import skip_visibility_filter
 from superset.models.slice import Slice
+from tests.unit_tests.conftest import with_feature_flags
 
 
 class _SliceDAO(BaseDAO[Slice]):
@@ -244,3 +249,46 @@ class TestRelationshipFilterDiscovery:
         # Other relationships on Slice must not leak into discovery.
         assert "editors" not in filterable
         assert "tags" not in filterable
+
+
+@with_feature_flags(SOFT_DELETE=True)
+def test_relationship_filters_ignore_soft_deleted_related_rows(
+    session: Session,
+) -> None:
+    """A link to a trashed row doesn't count, unless the caller bypasses the
+    soft-delete filter for the related model."""
+    from superset.daos.dashboard import DashboardDAO
+    from superset.models.dashboard import Dashboard
+
+    Model.metadata.create_all(session.get_bind())
+    live = Slice(slice_name="live", datasource_id=1, datasource_type="table")
+    trashed = Slice(slice_name="trashed", datasource_id=1, datasource_type="table")
+    trashed.soft_delete()
+    session.add_all(
+        [
+            Dashboard(dashboard_title="Live chart", slices=[live]),
+            Dashboard(dashboard_title="Trashed chart", slices=[trashed]),
+        ]
+    )
+    session.flush()
+
+    def titles(operator: ColumnOperatorEnum, value: Any = None) -> list[str]:
+        query = DashboardDAO.apply_column_operators(
+            session.query(Dashboard),
+            [ColumnOperator(col="slices", opr=operator, value=value)],
+        )
+        return sorted(dashboard.dashboard_title for dashboard in query)
+
+    assert titles(ColumnOperatorEnum.is_not_null) == ["Live chart"]
+    assert titles(ColumnOperatorEnum.is_null) == ["Trashed chart"]
+    assert titles(ColumnOperatorEnum.eq, trashed.id) == []
+    assert titles(ColumnOperatorEnum.nin, [trashed.id]) == [
+        "Live chart",
+        "Trashed chart",
+    ]
+    with skip_visibility_filter(session, Slice):
+        assert titles(ColumnOperatorEnum.eq, trashed.id) == ["Trashed chart"]
+        assert titles(ColumnOperatorEnum.is_not_null) == [
+            "Live chart",
+            "Trashed chart",
+        ]

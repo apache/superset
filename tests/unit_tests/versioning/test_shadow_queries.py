@@ -14,9 +14,9 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""Unit tests for the change-record shadow queries (sc-120007).
+"""Unit tests for the change-record shadow queries.
 
-``_dashboard_slice_uuids_at_tx`` takes a dashboard's precomputed attachment
+``_dashboard_slice_uuids_at_txs`` takes a dashboard's precomputed attachment
 windows (from :func:`chart_attachment_windows_for_dashboard`, which pairs the
 ``dashboard_slices_version`` INSERT/DELETE rows into ``[attach, detach)``
 intervals) and keeps only the charts whose window contains the target tx. The
@@ -28,15 +28,17 @@ restore/impact in #44010.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
 from sqlalchemy.dialects import sqlite
 
 from superset.versioning.activity.kinds import ENTITY_ID_CHUNK_SIZE, Window
 from superset.versioning.changes.shadow_queries import (
     _dashboard_child_records_for_tx_from_shadows,
-    _dashboard_slice_uuids_at_tx,
+    _dashboard_slice_uuids_at_txs,
 )
 
 # Chart ids in the small fixtures; distinguishes them from the other binds
@@ -47,30 +49,40 @@ _CHART_IDS = {101, 202, 303}
 
 
 class _EchoResult:
-    def __init__(self, ids: set[int]) -> None:
-        self._ids = ids
+    def __init__(self, rows: list[tuple[Any, ...]]) -> None:
+        self._rows = rows
 
-    def all(self) -> list[tuple[str]]:
-        return [(f"uuid-{i}",) for i in sorted(self._ids)]
+    def all(self) -> list[tuple[Any, ...]]:
+        return self._rows
 
 
 def _session_echoing_queried_ids(
-    captured: list[Any], id_predicate: Any = None
+    captured: list[Any], id_predicate: Any = None, null_ids: set[int] | None = None
 ) -> MagicMock:
-    """Build a session whose execute() echoes back one uuid row per queried id.
-
-    Each returned row is ``uuid-<id>`` for every chart id actually bound into
-    the statement's ``IN`` clause, so the result reflects the real filter.
-    """
+    """Echo the actual bounded chart-id query; supply separate date/live rows."""
     predicate = id_predicate or (lambda v: v in _CHART_IDS)
 
     def _execute(stmt: Any) -> _EchoResult:
-        captured.append(stmt)
         compiled = stmt.compile(
             dialect=sqlite.dialect(), compile_kwargs={"render_postcompile": True}
         )
-        queried = {v for v in compiled.params.values() if predicate(v)}
-        return _EchoResult(queried)
+        ids = {v for v in compiled.params.values() if predicate(v)}
+        table = stmt.get_final_froms()[0].name
+        if table == "slices_version":
+            captured.append(stmt)
+            return _EchoResult(
+                [
+                    (i, None if i in (null_ids or set()) else f"uuid-{i}", 1, None, 0)
+                    for i in sorted(ids)
+                ]
+            )
+        if table == "slices":
+            return _EchoResult(
+                [(i, f"uuid-{i}", datetime(2026, 1, 1)) for i in sorted(ids)]
+            )
+        return _EchoResult(
+            [(v, datetime(2026, 1, 2)) for v in compiled.params.values()]
+        )
 
     session = MagicMock()
     session.connection.return_value.execute.side_effect = _execute
@@ -82,7 +94,7 @@ def test_dashboard_slice_uuids_excludes_chart_detached_before_tx(
 ) -> None:
     """A chart removed before the target tx is not resolved as a member.
 
-    sc-120007: a chart attached@1 and removed@5 (window ``[1, 5)``) is NOT a
+    A chart attached@1 and removed@5 (window ``[1, 5)``) is NOT a
     member at tx=10, while a still-attached chart (open-ended window) is — so
     only the live chart is resolved. The never-closed association-shadow row
     would pass a naive validity filter; the ``window.contains(tx)`` resolution
@@ -92,7 +104,7 @@ def test_dashboard_slice_uuids_excludes_chart_detached_before_tx(
     captured: list[Any] = []
     session = _session_echoing_queried_ids(captured)
 
-    result = _dashboard_slice_uuids_at_tx(session, attached, tx=10)
+    result = _dashboard_slice_uuids_at_txs(session, attached, txs=(10,))[10]
 
     assert result == ["uuid-202"]
     assert captured, "expected a slices_version uuid query"
@@ -103,7 +115,7 @@ def test_dashboard_slice_uuids_excludes_chart_detached_before_tx(
     assert 202 in bind_values, "still-attached chart must be resolved"
     assert 101 not in bind_values, (
         "a chart removed before the target tx must not be resolved as a member "
-        "(sc-120007: never-closed association shadow must not over-report)"
+        "(never-closed association shadow must not over-report)"
     )
 
 
@@ -117,7 +129,7 @@ def test_dashboard_slice_uuids_empty_when_nothing_attached_at_tx(
     attached = [(101, Window(1, 5)), (202, Window(2, 6))]  # both closed before 10
     session = MagicMock()
 
-    result = _dashboard_slice_uuids_at_tx(session, attached, tx=10)
+    result = _dashboard_slice_uuids_at_txs(session, attached, txs=(10,))[10]
 
     assert result == []
     session.connection.return_value.execute.assert_not_called()
@@ -134,25 +146,24 @@ def test_dashboard_slice_uuids_includes_chart_reattached_before_tx(
     captured: list[Any] = []
     session = _session_echoing_queried_ids(captured)
 
-    result = _dashboard_slice_uuids_at_tx(session, attached, tx=10)
+    result = _dashboard_slice_uuids_at_txs(session, attached, txs=(10,))[10]
 
     assert result == ["uuid-101"]
 
 
-def test_dashboard_slice_uuids_drops_null_uuid_rows(app_context: None) -> None:
+def test_dashboard_slice_uuids_drops_null_uuid_rows(
+    app_context: None, caplog: pytest.LogCaptureFixture
+) -> None:
     """A content-shadow row with a NULL uuid is filtered out, not emitted."""
-    attached = [(202, Window(1, None))]
-
-    class _NullThenReal:
-        def all(self) -> list[tuple[Any]]:
-            return [(None,), ("uuid-202",)]
-
-    session = MagicMock()
-    session.connection.return_value.execute.return_value = _NullThenReal()
-
-    result = _dashboard_slice_uuids_at_tx(session, attached, tx=10)
-
-    assert result == ["uuid-202"]
+    attached = [(101, Window(1, None)), (202, Window(1, None))]
+    session = _session_echoing_queried_ids([], null_ids={101})
+    with caplog.at_level("DEBUG", logger="superset.versioning.changes.identity"):
+        assert _dashboard_slice_uuids_at_txs(session, attached, txs=(10,))[10] == [
+            "uuid-202"
+        ]
+    assert (
+        "Unresolved chart identity: chart_id=101 attachment_tx=1 tx=10" in caplog.text
+    )
 
 
 def test_dashboard_slice_uuids_chunks_wide_membership_under_bind_floor(
@@ -160,7 +171,7 @@ def test_dashboard_slice_uuids_chunks_wide_membership_under_bind_floor(
 ) -> None:
     """A wide dashboard's membership IN is chunked to stay under the bind floor.
 
-    sc-120007 MEDIUM: with more than ``ENTITY_ID_CHUNK_SIZE`` attached charts a
+    With more than ``ENTITY_ID_CHUNK_SIZE`` attached charts a
     single IN would exceed SQLite's ~999 bind-variable floor. The read chunks
     the id set; assert multiple statements are issued, each compiles to well
     under 999 binds, and every id is resolved across the chunks. Dropping the
@@ -172,7 +183,7 @@ def test_dashboard_slice_uuids_chunks_wide_membership_under_bind_floor(
     captured: list[Any] = []
     session = _session_echoing_queried_ids(captured, id_predicate=lambda v: v >= 1000)
 
-    result = _dashboard_slice_uuids_at_tx(session, attached, tx=10)
+    result = _dashboard_slice_uuids_at_txs(session, attached, txs=(10,))[10]
 
     assert sorted(result) == sorted(f"uuid-{i}" for i in ids)
     assert len(captured) >= 2, "wide membership must be split across statements"
@@ -183,12 +194,28 @@ def test_dashboard_slice_uuids_chunks_wide_membership_under_bind_floor(
         assert len(compiled.params) < 999, "each statement must stay under the floor"
 
 
+def test_dashboard_pre_post_membership_reads_identity_history_once(
+    app_context: None,
+) -> None:
+    """Share evidence across pre/post, including charts present on only one side."""
+    attached = [(101, Window(1, 5)), (202, Window(1, None)), (303, Window(5, None))]
+    captured: list[Any] = []
+    session = _session_echoing_queried_ids(captured)
+
+    assert _dashboard_slice_uuids_at_txs(session, attached, (4, 5)) == {
+        4: ["uuid-101", "uuid-202"],
+        5: ["uuid-202", "uuid-303"],
+    }
+    assert len(captured) == 1
+    assert session.connection.return_value.execute.call_count == 3
+
+
 def test_child_records_threads_committing_session_into_membership(
     app_context: None,
 ) -> None:
     """The membership read runs on the committing session, not global db.session.
 
-    sc-120007 HIGH regression guard: ``_dashboard_child_records_for_tx_from_shadows``
+    Regression guard: ``_dashboard_child_records_for_tx_from_shadows``
     runs during commit finalization, when the current transaction's association
     rows are flushed-but-not-committed and visible only on the committing
     connection. It must pass that session to ``chart_attachment_windows_for_dashboard``;

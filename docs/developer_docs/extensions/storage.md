@@ -30,6 +30,8 @@ Each extension receives its own isolated storage namespace. When Superset loads 
 
 Storage is always accessed through the extension context via `getContext()`. This binding to the context is what ties every operation to the current extension's namespace.
 
+The frontend accessors for Tiers 2 and 3 are backed by host REST routes under `/api/v1/extensions/<publisher>/<name>/storage/`. Those routes take the extension from the URL, so what they serve is limited to what is safe for any signed-in user to request directly: their own user-scoped entries, and only those shared entries the extension's backend has marked for the frontend (see [Shared Storage from the Frontend](#shared-storage-from-the-frontend)).
+
 ## Storage Tiers
 
 | Tier | Storage Type      | Context Property                           | Use Case                               |
@@ -140,19 +142,19 @@ ctx = get_context()
 
 # Store job progress with a 5-minute TTL
 ctx.storage.ephemeral.set(
-    'job_progress', {'pct': 42, 'status': 'running'}, EphemeralSetOptions(ttl=300)
+    "job_progress", {"pct": 42, "status": "running"}, EphemeralSetOptions(ttl=300)
 )
 
 # Retrieve
-progress = ctx.storage.ephemeral.get('job_progress')
+progress = ctx.storage.ephemeral.get("job_progress")
 
 # Remove
-ctx.storage.ephemeral.remove('job_progress')
+ctx.storage.ephemeral.remove("job_progress")
 ```
 
 ### Shared State
 
-For data that needs to be visible to all users:
+For data that needs to be visible to all users. Shared entries are backend-only by default: the frontend accessor reaches an entry only when the extension's backend marked it with `frontend_access` when writing it. See [Shared Storage from the Frontend](#shared-storage-from-the-frontend).
 
 ```typescript
 import { extensions } from '@apache-superset/core';
@@ -174,9 +176,9 @@ from superset_core.extensions.storage.ephemeral import EphemeralSetOptions
 ctx = get_context()
 
 ctx.storage.ephemeral.shared.set(
-    'shared_result', {'data': [1, 2, 3]}, EphemeralSetOptions(ttl=3600)
+    "shared_result", {"data": [1, 2, 3]}, EphemeralSetOptions(ttl=3600)
 )
-result = ctx.storage.ephemeral.shared.get('shared_result')
+result = ctx.storage.ephemeral.shared.get("shared_result")
 ```
 
 ### When to Use Tier 2
@@ -193,6 +195,9 @@ result = ctx.storage.ephemeral.shared.get('shared_result')
 - Subject to cache eviction under memory pressure
 - TTL-based expiration (data disappears after timeout)
 - TTL is required on every `set` call
+- Each value is limited to `EXTENSIONS_EPHEMERAL_STORAGE.MAX_VALUE_SIZE` bytes once encoded (default 100 KB)
+- The frontend can create at most `EXTENSIONS_EPHEMERAL_STORAGE.MAX_REST_SHARED_KEYS` shared keys per extension (default 1000). The limit is best-effort: the count is kept in the same cache, so it starts over if the cache evicts it. A frontend `shared.set()` on a key that doesn't exist yet past that limit is rejected with an HTTP 413. Updating an existing key is never refused, and user-scoped keys and backend writes don't count against it. A key counts until its TTL runs out, even if the cache evicts it earlier, unless the frontend removes it with `shared.remove()`, the backend removes it with `ctx.storage.ephemeral.shared.remove()`, or the backend overwrites it with `.set()` while it is still stored. A request that can't get the storage lock after retrying gets an HTTP 503.
+- The shared key limit is per extension, not per caller. Any user with permission to write through the storage REST API can create shared keys under any loaded extension, so one caller can use up another extension's limit, and that extension's frontend then gets the 413 until keys expire or are removed.
 
 ## Tier 3: Persistent State
 
@@ -225,18 +230,18 @@ from superset_core.extensions.context import get_context
 ctx = get_context()
 
 # Store a saved SQL snippet
-ctx.storage.persistent.set('snippet:top_customers', {'sql': 'SELECT ...'})
+ctx.storage.persistent.set("snippet:top_customers", {"sql": "SELECT ..."})
 
 # Retrieve
-snippet = ctx.storage.persistent.get('snippet:top_customers')
+snippet = ctx.storage.persistent.get("snippet:top_customers")
 
 # Remove
-ctx.storage.persistent.remove('snippet:top_customers')
+ctx.storage.persistent.remove("snippet:top_customers")
 ```
 
 ### Shared State
 
-For data that should be visible to all users of the extension:
+For data that should be visible to all users of the extension. As with Tier 2, the frontend accessor is limited by each entry's `frontend_access`; the backend accessor always works.
 
 ```typescript
 import { extensions } from '@apache-superset/core';
@@ -252,8 +257,8 @@ from superset_core.extensions.context import get_context
 
 ctx = get_context()
 
-ctx.storage.persistent.shared.set('global_config', {'version': 2})
-config = ctx.storage.persistent.shared.get('global_config')
+ctx.storage.persistent.shared.set("global_config", {"version": 2})
+config = ctx.storage.persistent.shared.get("global_config")
 ```
 
 ### Listing Entries
@@ -324,7 +329,9 @@ from superset_core.extensions.storage.dao import ExtensionStorageDAO
 entries = ExtensionStorageDAO.filter_by(resource_type="my-resource-type")
 
 # Bulk-delete rows for resources that no longer exist
-orphaned = [e for e in entries if e.resource_uuid not in my_extension_live_resource_ids()]
+orphaned = [
+    e for e in entries if e.resource_uuid not in my_extension_live_resource_ids()
+]
 ExtensionStorageDAO.delete(orphaned)
 ```
 
@@ -343,6 +350,49 @@ ExtensionStorageDAO.delete(orphaned)
 - Subject to the per-extension quota configured via `EXTENSIONS_PERSISTENT_STORAGE.QUOTA_PER_EXTENSION` (see [Quotas](#quotas))
 - Requires a database migration when first deployed
 
+## Shared Storage from the Frontend
+
+Backend code reaches its extension's shared scope (`ctx.storage.ephemeral.shared`, `ctx.storage.persistent.shared`) through the extension context, so no other extension can name it. The frontend `.shared` accessors instead go through the host's storage REST routes, which any signed-in user holding the `ExtensionStorageRestApi` permissions can call directly with any `<publisher>/<name>` in the URL. So shared storage is backend-only by default, and the frontend reaches an entry only when the extension's backend marks it frontend-readable or frontend-writable when it writes it.
+
+Each shared entry carries `frontend_access`, set with `PersistentSetOptions` or `EphemeralSetOptions`:
+
+| `frontend_access`  | Entry over REST (`?shared=true`)                           |
+| ------------------ | ---------------------------------------------------------- |
+| `"none"` (default) | Treated as missing: not listed, `get` returns nothing      |
+| `"read"`           | `get` and `list` served; `set` and `remove` refused (403)  |
+| `"readwrite"`      | `get`, `list`, `set` and `remove` all served               |
+
+```python
+from superset_core.extensions.context import get_context
+from superset_core.extensions.storage.ephemeral import EphemeralSetOptions
+from superset_core.extensions.storage.persistent import PersistentSetOptions
+
+ctx = get_context()
+
+# Frontend-readable.
+ctx.storage.persistent.shared.set(
+    "display_config", {"theme": "dark"}, PersistentSetOptions(frontend_access="read")
+)
+# Backend-only: the REST routes act as if the key did not exist.
+ctx.storage.persistent.shared.set("internal_state", {"cursor": 42})
+ctx.storage.ephemeral.shared.set(
+    "live_status", "ok", EphemeralSetOptions(ttl=60, frontend_access="read")
+)
+```
+
+**Entries marked `"read"` or `"readwrite"` can be read, or also changed, by any user who holds the generic extension storage permissions** (`ExtensionStorageRestApi`, which `superset init` grants to Gamma and Alpha), not only by users of your extension. That permission is the only check on these routes: there is no per-extension permission or manifest setting for them yet. Data that should be gated by your extension's own permissions should stay backend-only and be served through your extension's own API, which checks those permissions.
+
+`encrypt=True` only covers the value at rest. A Tier 3 entry written with `encrypt=True` and `frontend_access="read"` (or `"readwrite"`) is decrypted before a REST `get` returns it, so those users get the plain value.
+
+Only the backend sets or widens an entry's access; every backend `set` replaces it. Over REST:
+
+- `get` and `list` see only entries the frontend may read. `list` leaves the others out of both the page and the count, and `get` and `remove` on such an entry answer as for a missing key.
+- `set` on a new key stores it as `"readwrite"`, or as `"read"` if the request body's `frontendAccess` asks for that. `"none"` can't be set over REST (400); only the backend sets it. `set` on an existing key keeps its level or narrows it to `"read"`, never widens it, and is refused (403) on an entry the frontend may read but not change. On an entry the frontend may not read, `set` answers as it would for a missing key and leaves the entry as it is. A key the frontend created first goes back to the backend as soon as the backend writes it.
+- Access belongs to the current entry, not to the key name. Any shared key that does not exist right now, including one the backend wrote earlier that has since expired, been evicted or been removed, can be created over REST. So a value the backend reads from shared storage may have come from the frontend; validate it before acting on it, and keep data whose origin matters in the extension's own tables or behind its own API.
+- `remove` is refused (403) on an entry the frontend may read but not change.
+
+Rows stored before this setting existed count as `"none"`. User-scoped storage is not affected by any of this: the REST routes always serve the calling user's own entries, and ignore `frontendAccess` in a user-scoped `set`.
+
 ## Working with Binary Data
 
 Tiers 2 and 3 accept a `codec` option describing how `value` is encoded — `"json"` (the default) for JSON-native values, or `"binary"` for raw bytes. `list()` and `get()` report which codec an entry was written with via `entry.codec`.
@@ -357,12 +407,12 @@ from superset_core.extensions.storage.persistent import PersistentSetOptions
 
 ctx = get_context()
 
-with open('logo.png', 'rb') as f:
+with open("logo.png", "rb") as f:
     png_bytes = f.read()
 
-ctx.storage.persistent.set('logo', png_bytes, PersistentSetOptions(codec='binary'))
+ctx.storage.persistent.set("logo", png_bytes, PersistentSetOptions(codec="binary"))
 
-stored = ctx.storage.persistent.get('logo')  # raw bytes back, unchanged
+stored = ctx.storage.persistent.get("logo")  # raw bytes back, unchanged
 ```
 
 ### Frontend
@@ -409,6 +459,7 @@ This ensures:
 
 - Extensions cannot accidentally access each other's data
 - Users cannot see other users' data (by default)
+- Shared entries stay with the extension's backend unless the backend marks them with `frontend_access`
 - Clean prefix-based deletion on uninstall
 
 ## Configuration
@@ -424,10 +475,14 @@ EXTENSIONS_EPHEMERAL_STORAGE = {
     "CACHE_REDIS_URL": "redis://localhost:6379/2",
     "MAX_TTL": 604800,  # 7 days maximum TTL
     "MAX_VALUE_SIZE": 100 * 1024,  # 100 KB maximum per stored value
+    # Shared keys each extension may create over the REST API (None: no limit)
+    "MAX_REST_SHARED_KEYS": 1000,
 }
 ```
 
 For development, the default `SupersetMetastoreCache` stores data in the metadata database.
+
+Each extension's count of REST-created shared keys is a single cache entry, `superset-ext:<extension id>:rest-shared-index`, read and rewritten in full on each counted write. At the default limit it is about 90 KB; on memcached, whose default item size limit is 1 MB, keep `MAX_REST_SHARED_KEYS` well under about 11,000. To reset an extension's count, delete that cache entry (for example with `cache_manager.extension_ephemeral_state_cache.delete(...)` from `superset shell`), or set `MAX_REST_SHARED_KEYS` to `None`, which drops the entry the next time the frontend writes a shared key that is new or that it created (an update of a backend-created key leaves it). Keys created before a reset are counted again the next time the frontend updates them.
 
 ### Tier 3: Persistent Storage
 
@@ -448,8 +503,8 @@ from superset_core.extensions.storage.persistent import PersistentSetOptions
 
 ctx = get_context()
 
-ctx.storage.persistent.set('api_token', 'sk-...', PersistentSetOptions(encrypt=True))
-token = ctx.storage.persistent.get('api_token')
+ctx.storage.persistent.set("api_token", "sk-...", PersistentSetOptions(encrypt=True))
+token = ctx.storage.persistent.get("api_token")
 ```
 
 Encryption reuses Superset's existing `EncryptedType` (from `sqlalchemy-utils`) rather than a separate mechanism — the same infrastructure used for database connection credentials. The key is not configured directly: user-scoped values are encrypted with a key derived per-user via HMAC-SHA256 from the deployment's `SECRET_KEY`, so ciphertext for one user cannot be decrypted as another's; shared/global values (written via `.shared`) use `SECRET_KEY` directly. The encryption engine (AES-CBC by default) can be changed for the whole deployment via the existing `SQLALCHEMY_ENCRYPTED_FIELD_ENGINE` config, the same setting that controls encryption for database credentials elsewhere in Superset — there is no separate key list or rotation mechanism specific to extension storage. When `SECRET_KEY` is rotated, extension storage rows are re-encrypted by the existing `SecretsMigrator` tooling alongside database credentials, with no extension-specific steps required.

@@ -15,26 +15,22 @@
 # specific language governing permissions and limitations
 # under the License.
 
-import json  # noqa: TID251
+import json
 import re
-import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
 import tomli_w
-
 from superset_core.extensions.constants import (
     DISPLAY_NAME_PATTERN,
     PUBLISHER_PATTERN,
+    RESERVED_PUBLISHERS,
     TECHNICAL_NAME_PATTERN,
 )
+
 from superset_extensions_cli.exceptions import ExtensionNameError
 from superset_extensions_cli.types import ExtensionNames
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
 
 # Python reserved keywords to avoid in package names
 PYTHON_KEYWORDS = {
@@ -232,6 +228,17 @@ def validate_publisher(publisher: str) -> None:
     if not PUBLISHER_REGEX.match(publisher):
         raise ExtensionNameError(
             "Publisher must start with a letter and contain only lowercase letters, numbers, and hyphens (e.g., 'my-org')"
+        )
+
+    # Said here as well as in the manifest schema, because this is where the
+    # author types the name. An extension's REST endpoints are served under
+    # /extensions/, alongside Superset's own /extensions/list/ and
+    # /extensions/pages/<id>, so a publisher named for one of those would have
+    # its API shadowed by whichever rule Flask matched first.
+    if publisher in RESERVED_PUBLISHERS:
+        raise ExtensionNameError(
+            f"Publisher '{publisher}' is reserved by Superset, which serves "
+            f"/extensions/{publisher}/ itself; choose another publisher"
         )
 
 

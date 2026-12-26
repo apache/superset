@@ -268,6 +268,17 @@ export interface SupersetSpecificTokens {
   resultsGridHeaderFontSize?: number;
   resultsGridBorderRadius?: number;
   resultsGridNoStriping?: boolean;
+
+  /**
+   * Login page customization tokens.
+   * `loginPageBackgroundOverlayColor` accepts any CSS color and defaults to
+   * the theme's `colorBgMask`; `loginPageBackgroundBlur` accepts any CSS
+   * length (e.g. '4px') and defaults to no blur.
+   */
+  loginPageBackgroundImageUrl?: string;
+  loginFormBrandLogoUrl?: string;
+  loginPageBackgroundOverlayColor?: string;
+  loginPageBackgroundBlur?: string;
 }
 
 /**
@@ -535,7 +546,12 @@ export interface ThemeContextType {
   setTheme: (config: AnyThemeConfig) => void;
   setThemeMode: (newMode: ThemeMode) => void;
   resetTheme: () => void;
-  setTemporaryTheme: (config: AnyThemeConfig, themeId?: number | null) => void;
+  /** Returns false when the theme was refused, e.g. a dark theme on a
+   * deployment where dark mode is turned off. */
+  setTemporaryTheme: (
+    config: AnyThemeConfig,
+    themeId?: number | null,
+  ) => boolean;
   clearLocalOverrides: () => void;
   getCurrentCrudThemeId: () => string | null;
   hasDevOverride: () => boolean;

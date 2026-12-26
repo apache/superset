@@ -373,9 +373,13 @@ export function undoLayoutAction(): (
   getState: GetState,
 ) => void {
   return (dispatch: AppDispatch, getState: GetState) => {
+    const previousLayout = getState().dashboardLayout.present;
     dispatch(UndoActionCreators.undo());
 
     const { dashboardLayout, dashboardState } = getState();
+
+    // A no-op Undo must not clear unsaved properties or CSS edits.
+    if (dashboardLayout.present === previousLayout) return;
 
     if (
       dashboardLayout.past.length === 0 &&

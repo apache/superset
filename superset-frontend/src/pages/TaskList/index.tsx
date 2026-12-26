@@ -37,6 +37,7 @@ import {
 import {
   CreatedInfo,
   ListView,
+  type ListViewColumn,
   ListViewFilterOperator as FilterOperator,
   type ListViewFilters,
 } from 'src/components';
@@ -87,6 +88,329 @@ interface TaskListProps {
     firstName: string;
     lastName: string;
   };
+}
+
+// Defined at module scope so the cells keep a stable component type across
+// renders; nested definitions would remount the cells on every render
+// (see #45312).
+function TaskNameCell({
+  row: {
+    original: { task_name, task_key, uuid },
+  },
+}: TaskCellProps) {
+  // Display preference: task_name > task_key
+  const displayText = task_name || task_key;
+
+  // Build tooltip with all identifiers
+  const tooltipLines = [];
+  if (task_name) tooltipLines.push(`Name: ${task_name}`);
+  tooltipLines.push(`Key: ${task_key}`);
+  tooltipLines.push(`UUID: ${uuid}`);
+  const tooltipText = tooltipLines.join('\n');
+
+  return (
+    <Tooltip
+      title={<span style={{ whiteSpace: 'pre-line' }}>{tooltipText}</span>}
+      placement="top"
+    >
+      <span>{displayText}</span>
+    </Tooltip>
+  );
+}
+
+function TaskStatusCell({
+  row: {
+    original: { status, properties, duration_seconds },
+  },
+}: TaskCellProps) {
+  return (
+    <TaskStatusIcon
+      status={status as TaskStatus}
+      progressPercent={properties?.progress_percent}
+      progressCurrent={properties?.progress_current}
+      progressTotal={properties?.progress_total}
+      durationSeconds={duration_seconds}
+      errorMessage={properties?.error_message}
+      exceptionType={properties?.private?.framework?.exception_type}
+    />
+  );
+}
+
+function TaskScopeCell({
+  row: {
+    original: { scope },
+  },
+}: TaskCellProps) {
+  const scopeConfig: Record<
+    TaskScope,
+    { label: string; type: 'default' | 'info' | 'warning' }
+  > = {
+    [TaskScope.Private]: { label: t('Private'), type: 'default' },
+    [TaskScope.Shared]: { label: t('Shared'), type: 'info' },
+    [TaskScope.System]: { label: t('System'), type: 'warning' },
+  };
+
+  const config = scopeConfig[scope as TaskScope] || {
+    label: scope,
+    type: 'default' as const,
+  };
+
+  return <Label type={config.type}>{config.label}</Label>;
+}
+
+function TaskSubscribersCell({
+  row: {
+    original: { subscriber_count, subscribers },
+  },
+}: TaskCellProps) {
+  if (!subscribers || subscriber_count === 0) {
+    return '-';
+  }
+
+  // Convert subscribers to SubjectPile format. Authenticated users show
+  // their name initials; embedded guests (no profile) show their
+  // anonymized G1/G2 label under a synthetic negative id (there is no
+  // user_id to key on, and negatives can't collide with real user ids).
+  const subjects = subscribers.map((sub: TaskSubscriber, index: number) =>
+    sub.is_guest
+      ? {
+          id: -(index + 1),
+          label: sub.label ?? t('Guest'),
+          type: 1,
+        }
+      : {
+          id: sub.user_id as number,
+          label: `${sub.first_name ?? ''} ${sub.last_name ?? ''}`.trim(),
+          type: 1,
+        },
+  );
+
+  return <SubjectPile subjects={subjects} maxCount={3} />;
+}
+
+function TaskCreatedCell({
+  row: {
+    original: { created_on_delta_humanized: createdOn, created_by: createdBy },
+  },
+}: TaskCellProps) {
+  return <CreatedInfo date={createdOn ?? ''} user={createdBy ?? undefined} />;
+}
+
+function TaskDurationCell({
+  row: {
+    original: { duration_seconds, status },
+  },
+  locale,
+  realtimeEnabled,
+}: TaskCellProps & { locale?: string; realtimeEnabled: boolean }) {
+  return (
+    <LiveDuration
+      durationSeconds={duration_seconds}
+      locale={locale}
+      live={
+        realtimeEnabled &&
+        (status === TaskStatus.InProgress || status === TaskStatus.Aborting)
+      }
+    />
+  );
+}
+
+function TaskDetailsCell({
+  row: {
+    original: { payload, properties, status, depends_on, required_by },
+  },
+  setHighlightedDeps,
+}: TaskCellProps & {
+  setHighlightedDeps: (deps: Set<string>) => void;
+}) {
+  const theme = useTheme();
+  const hasPayload = payload && Object.keys(payload).length > 0;
+  // Internal (debug-only) state; the API includes `private` only in debug
+  // mode, and seeds empty framework/task namespaces, so check for content.
+  const taskPrivate = properties?.private;
+  const hasPrivate =
+    !!taskPrivate &&
+    (Object.keys(taskPrivate.framework ?? {}).length > 0 ||
+      Object.keys(taskPrivate.task ?? {}).length > 0);
+  const hasStackTrace = !!taskPrivate?.framework?.stack_trace;
+  const hasDependsOn = !!depends_on && depends_on.length > 0;
+  const hasRequiredBy = !!required_by && required_by.length > 0;
+  const dedupeCount = properties?.dedupe_count ?? 0;
+
+  // Show warning if timeout is set but no abort handler during execution
+  // Only show for IN_PROGRESS (abort handler registers at runtime, not during PENDING)
+  const hasTimeoutWithoutHandler =
+    status === TaskStatus.InProgress &&
+    properties?.timeout &&
+    !properties?.is_abortable;
+
+  if (
+    !hasPayload &&
+    !hasPrivate &&
+    !hasStackTrace &&
+    !hasTimeoutWithoutHandler &&
+    !hasDependsOn &&
+    !hasRequiredBy &&
+    !dedupeCount
+  ) {
+    return null;
+  }
+
+  // "Waiting on N" surfaces the block-and-wait gate: a PENDING task
+  // parked until its unmet (non-SUCCESS) prerequisites finish. Folded
+  // into the dependency icon (warning color + popover title).
+  const unmet = hasDependsOn
+    ? depends_on.filter(dep => dep.status !== TaskStatus.Success).length
+    : 0;
+  const waitingOn = status === TaskStatus.Pending && unmet > 0 ? unmet : 0;
+
+  return (
+    <Flex gap={theme.sizeUnit * 2}>
+      {hasTimeoutWithoutHandler && (
+        <Tooltip
+          title={t(
+            'Timeout configured (%s seconds) but no abort handler defined. ' +
+              'Task will continue running past the timeout.',
+            properties.timeout,
+          )}
+          placement="top"
+        >
+          <span>
+            <Icons.WarningOutlined
+              iconSize="l"
+              iconColor={theme.colorWarningText}
+            />
+          </span>
+        </Tooltip>
+      )}
+      {(hasPayload || hasPrivate) && (
+        <TaskPayloadPopover payload={payload} taskPrivate={taskPrivate} />
+      )}
+      {hasStackTrace && taskPrivate?.framework?.stack_trace && (
+        <TaskStackTracePopover stackTrace={taskPrivate.framework.stack_trace} />
+      )}
+      {(hasDependsOn || hasRequiredBy) && (
+        <TaskDependenciesPopover
+          dependsOn={depends_on ?? []}
+          requiredBy={required_by ?? []}
+          waitingOn={waitingOn}
+          onHoverChange={hovering =>
+            setHighlightedDeps(
+              hovering
+                ? new Set(
+                    [...(depends_on ?? []), ...(required_by ?? [])].map(
+                      dep => dep.uuid,
+                    ),
+                  )
+                : new Set(),
+            )
+          }
+        />
+      )}
+      {dedupeCount > 0 && (
+        <Tooltip
+          title={tn(
+            'Reused by 1 other submission',
+            'Reused by %s other submissions',
+            dedupeCount,
+            dedupeCount,
+          )}
+          placement="top"
+        >
+          {/* Wrap in a span: Tooltip needs a ref-able DOM node, and the
+              Flex wrapper is a function component that does not forward
+              refs (mirrors the warning Tooltip above). */}
+          <span>
+            <Flex component="span" align="center" gap={theme.sizeUnit}>
+              <Icons.PlusOutlined iconSize="l" />
+              {dedupeCount}
+            </Flex>
+          </span>
+        </Tooltip>
+      )}
+    </Flex>
+  );
+}
+
+function TaskActionsCell({
+  row: { original },
+  userId,
+  onCancel,
+}: TaskCellProps & {
+  userId: string | number;
+  onCancel: (task: Task) => void;
+}) {
+  const theme = useTheme();
+  // Unified Cancel button logic:
+  // - Show Cancel for any active task that the user can cancel
+  // - The backend handles the smart behavior (unsubscribe vs abort)
+  const isRunning = original.status === TaskStatus.InProgress;
+  // Task is not cancellable if running without abort handler
+  // Use !== true to catch false, undefined, and null
+  const isRunningButNotCancellable =
+    isRunning && !original.properties?.is_abortable;
+
+  const isSharedTask = original.scope === TaskScope.Shared;
+  const userIsSubscribed = original.subscribers?.some(
+    (sub: TaskSubscriber) => sub.user_id === userId,
+  );
+
+  // Check if task is in a non-active state (completed or aborting)
+  const isNonActiveStatus = [
+    TaskStatus.Success,
+    TaskStatus.Failure,
+    TaskStatus.Aborted,
+    TaskStatus.Aborting,
+    TaskStatus.TimedOut,
+  ].includes(original.status as TaskStatus);
+
+  // Show disabled button for running tasks without abort handler
+  // (only for non-shared tasks or when user is the only subscriber)
+  const showDisabledCancel =
+    isRunningButNotCancellable &&
+    !isNonActiveStatus &&
+    (!isSharedTask || (original.subscriber_count || 0) <= 1);
+
+  // Show Cancel button when:
+  // 1. Task can be aborted (pending, or in-progress with handler), OR
+  // 2. User is subscribed to a shared task (can always unsubscribe)
+  // But NOT when disabled cancel is shown (mutually exclusive)
+  const canCancelTask =
+    !showDisabledCancel &&
+    ((canAbortTask(original) && !isTaskAborting(original)) ||
+      (isSharedTask && userIsSubscribed && !isNonActiveStatus));
+
+  if (!canCancelTask && !showDisabledCancel) {
+    return null;
+  }
+
+  return (
+    <Flex gap={theme.sizeUnit * 2}>
+      {showDisabledCancel && (
+        <Tooltip
+          id="cancel-disabled-tooltip"
+          title={t('Cancellation not available due to missing abort handler')}
+          placement="bottom"
+        >
+          <span className="action-button" style={{ cursor: 'not-allowed' }}>
+            <Icons.StopOutlined
+              iconSize="l"
+              iconColor={theme.colorTextDisabled}
+            />
+          </span>
+        </Tooltip>
+      )}
+      {canCancelTask && (
+        <ActionButton
+          label={t('Cancel')}
+          tooltip={t('Cancel')}
+          placement="bottom"
+          icon={<Icons.StopOutlined iconSize="l" />}
+          onClick={() => onCancel(original)}
+        />
+      )}
+    </Flex>
+  );
 }
 
 function TaskList({ addDangerToast, addSuccessToast, user }: TaskListProps) {
@@ -272,150 +596,79 @@ function TaskList({ addDangerToast, addSuccessToast, user }: TaskListProps) {
     setForceCancel(false);
   }, []);
 
-  const columns = useMemo(
+  const renderDurationCell = useCallback(
+    (props: TaskCellProps) => (
+      <TaskDurationCell
+        {...props}
+        locale={locale}
+        realtimeEnabled={realtimeEnabled}
+      />
+    ),
+    [locale, realtimeEnabled],
+  );
+
+  // Rendered as JSX (not called as a plain function) so the cell's
+  // useTheme hook runs in its own component.
+  const renderDetailsCell = useCallback(
+    (props: TaskCellProps) => (
+      <TaskDetailsCell {...props} setHighlightedDeps={setHighlightedDeps} />
+    ),
+    [],
+  );
+
+  const renderActionsCell = useCallback(
+    (props: TaskCellProps) => (
+      <TaskActionsCell
+        {...props}
+        userId={user.userId}
+        onCancel={openCancelModal}
+      />
+    ),
+    [user.userId, openCancelModal],
+  );
+
+  const columns = useMemo<ListViewColumn<Task>[]>(
     () => [
       {
-        Cell: ({
-          row: {
-            original: { task_name, task_key, uuid },
-          },
-        }: TaskCellProps) => {
-          // Display preference: task_name > task_key
-          const displayText = task_name || task_key;
-          const truncated =
-            displayText.length > 30
-              ? `${displayText.slice(0, 30)}...`
-              : displayText;
-
-          // Build tooltip with all identifiers
-          const tooltipLines = [];
-          if (task_name) tooltipLines.push(`Name: ${task_name}`);
-          tooltipLines.push(`Key: ${task_key}`);
-          tooltipLines.push(`UUID: ${uuid}`);
-          const tooltipText = tooltipLines.join('\n');
-
-          return (
-            <Tooltip
-              title={
-                <span style={{ whiteSpace: 'pre-line' }}>{tooltipText}</span>
-              }
-              placement="top"
-            >
-              <span>{truncated}</span>
-            </Tooltip>
-          );
-        },
+        Cell: TaskNameCell,
         accessor: 'task_name',
         Header: t('Task'),
-        size: 'xl',
+        layout: 'title',
         id: 'task_name',
       },
       {
-        Cell: ({
-          row: {
-            original: { status, properties, duration_seconds },
-          },
-        }: TaskCellProps) => (
-          <TaskStatusIcon
-            status={status as TaskStatus}
-            progressPercent={properties?.progress_percent}
-            progressCurrent={properties?.progress_current}
-            progressTotal={properties?.progress_total}
-            durationSeconds={duration_seconds}
-            errorMessage={properties?.error_message}
-            exceptionType={properties?.private?.framework?.exception_type}
-          />
-        ),
+        Cell: TaskStatusCell,
         accessor: 'status',
         Header: t('Status'),
-        size: 'xs',
+        layout: 'statusIcon',
         id: 'status',
       },
       {
         accessor: 'task_type',
         Header: t('Type'),
-        size: 'md',
+        layout: 'text',
         id: 'task_type',
       },
       {
-        Cell: ({
-          row: {
-            original: { scope },
-          },
-        }: TaskCellProps) => {
-          const scopeConfig: Record<
-            TaskScope,
-            { label: string; type: 'default' | 'info' | 'warning' }
-          > = {
-            [TaskScope.Private]: { label: t('Private'), type: 'default' },
-            [TaskScope.Shared]: { label: t('Shared'), type: 'info' },
-            [TaskScope.System]: { label: t('System'), type: 'warning' },
-          };
-
-          const config = scopeConfig[scope as TaskScope] || {
-            label: scope,
-            type: 'default' as const,
-          };
-
-          return <Label type={config.type}>{config.label}</Label>;
-        },
+        Cell: TaskScopeCell,
         accessor: 'scope',
         Header: t('Scope'),
-        size: 'sm',
+        layout: 'status',
         id: 'scope',
       },
       {
-        Cell: ({
-          row: {
-            original: { subscriber_count, subscribers },
-          },
-        }: TaskCellProps) => {
-          if (!subscribers || subscriber_count === 0) {
-            return '-';
-          }
-
-          // Convert subscribers to SubjectPile format. Authenticated users show
-          // their name initials; embedded guests (no profile) show their
-          // anonymized G1/G2 label under a synthetic negative id (there is no
-          // user_id to key on, and negatives can't collide with real user ids).
-          const subjects = subscribers.map(
-            (sub: TaskSubscriber, index: number) =>
-              sub.is_guest
-                ? {
-                    id: -(index + 1),
-                    label: sub.label ?? t('Guest'),
-                    type: 1,
-                  }
-                : {
-                    id: sub.user_id as number,
-                    label:
-                      `${sub.first_name ?? ''} ${sub.last_name ?? ''}`.trim(),
-                    type: 1,
-                  },
-          );
-
-          return <SubjectPile subjects={subjects} maxCount={3} />;
-        },
+        Cell: TaskSubscribersCell,
         accessor: 'subscriber_count',
         Header: t('Subscribers'),
-        size: 'md',
+        layout: 'people',
         id: 'subscribers',
         disableSortBy: true,
       },
       {
-        Cell: ({
-          row: {
-            original: {
-              created_on_delta_humanized: createdOn,
-              created_by: createdBy,
-            },
-          },
-        }: TaskCellProps) => (
-          <CreatedInfo date={createdOn ?? ''} user={createdBy ?? undefined} />
-        ),
+        Cell: TaskCreatedCell,
         Header: t('Created'),
         accessor: 'created_on',
-        size: 'xl',
+        layout: 'dateRelative',
         id: 'created_on',
       },
       {
@@ -425,237 +678,30 @@ function TaskList({ addDangerToast, addSuccessToast, user }: TaskListProps) {
         hidden: true,
       },
       {
-        Cell: ({
-          row: {
-            original: { duration_seconds, status },
-          },
-        }: TaskCellProps) => (
-          <LiveDuration
-            durationSeconds={duration_seconds}
-            locale={locale}
-            live={
-              realtimeEnabled &&
-              (status === TaskStatus.InProgress ||
-                status === TaskStatus.Aborting)
-            }
-          />
-        ),
+        Cell: renderDurationCell,
         accessor: 'duration_seconds',
         Header: t('Duration'),
-        size: 'sm',
+        layout: 'count',
         id: 'duration_seconds',
         disableSortBy: true,
       },
       {
-        Cell: ({
-          row: {
-            original: { payload, properties, status, depends_on, required_by },
-          },
-        }: TaskCellProps) => {
-          const hasPayload = payload && Object.keys(payload).length > 0;
-          // Internal (debug-only) state; the API includes `private` only in debug
-          // mode, and seeds empty framework/task namespaces, so check for content.
-          const taskPrivate = properties?.private;
-          const hasPrivate =
-            !!taskPrivate &&
-            (Object.keys(taskPrivate.framework ?? {}).length > 0 ||
-              Object.keys(taskPrivate.task ?? {}).length > 0);
-          const hasStackTrace = !!taskPrivate?.framework?.stack_trace;
-          const hasDependsOn = !!depends_on && depends_on.length > 0;
-          const hasRequiredBy = !!required_by && required_by.length > 0;
-          const dedupeCount = properties?.dedupe_count ?? 0;
-
-          // Show warning if timeout is set but no abort handler during execution
-          // Only show for IN_PROGRESS (abort handler registers at runtime, not during PENDING)
-          const hasTimeoutWithoutHandler =
-            status === TaskStatus.InProgress &&
-            properties?.timeout &&
-            !properties?.is_abortable;
-
-          if (
-            !hasPayload &&
-            !hasPrivate &&
-            !hasStackTrace &&
-            !hasTimeoutWithoutHandler &&
-            !hasDependsOn &&
-            !hasRequiredBy &&
-            !dedupeCount
-          ) {
-            return null;
-          }
-
-          // "Waiting on N" surfaces the block-and-wait gate: a PENDING task
-          // parked until its unmet (non-SUCCESS) prerequisites finish. Folded
-          // into the dependency icon (warning color + popover title).
-          const unmet = hasDependsOn
-            ? depends_on.filter(dep => dep.status !== TaskStatus.Success).length
-            : 0;
-          const waitingOn =
-            status === TaskStatus.Pending && unmet > 0 ? unmet : 0;
-
-          return (
-            <Flex gap={theme.sizeUnit * 2}>
-              {hasTimeoutWithoutHandler && (
-                <Tooltip
-                  title={t(
-                    'Timeout configured (%s seconds) but no abort handler defined. ' +
-                      'Task will continue running past the timeout.',
-                    properties.timeout,
-                  )}
-                  placement="top"
-                >
-                  <span>
-                    <Icons.WarningOutlined
-                      iconSize="l"
-                      iconColor={theme.colorWarningText}
-                    />
-                  </span>
-                </Tooltip>
-              )}
-              {(hasPayload || hasPrivate) && (
-                <TaskPayloadPopover
-                  payload={payload}
-                  taskPrivate={taskPrivate}
-                />
-              )}
-              {hasStackTrace && taskPrivate?.framework?.stack_trace && (
-                <TaskStackTracePopover
-                  stackTrace={taskPrivate.framework.stack_trace}
-                />
-              )}
-              {(hasDependsOn || hasRequiredBy) && (
-                <TaskDependenciesPopover
-                  dependsOn={depends_on ?? []}
-                  requiredBy={required_by ?? []}
-                  waitingOn={waitingOn}
-                  onHoverChange={hovering =>
-                    setHighlightedDeps(
-                      hovering
-                        ? new Set(
-                            [...(depends_on ?? []), ...(required_by ?? [])].map(
-                              dep => dep.uuid,
-                            ),
-                          )
-                        : new Set(),
-                    )
-                  }
-                />
-              )}
-              {dedupeCount > 0 && (
-                <Tooltip
-                  title={tn(
-                    'Reused by 1 other submission',
-                    'Reused by %s other submissions',
-                    dedupeCount,
-                    dedupeCount,
-                  )}
-                  placement="top"
-                >
-                  {/* Wrap in a span: Tooltip needs a ref-able DOM node, and the
-                      Flex wrapper is a function component that does not forward
-                      refs (mirrors the warning Tooltip above). */}
-                  <span>
-                    <Flex component="span" align="center" gap={theme.sizeUnit}>
-                      <Icons.PlusOutlined iconSize="l" />
-                      {dedupeCount}
-                    </Flex>
-                  </span>
-                </Tooltip>
-              )}
-            </Flex>
-          );
-        },
+        Cell: renderDetailsCell,
         accessor: 'payload',
         Header: t('Details'),
-        size: 'sm',
+        layout: 'statusIcons',
         id: 'payload',
         disableSortBy: true,
       },
       {
-        Cell: ({ row: { original } }: TaskCellProps) => {
-          // Unified Cancel button logic:
-          // - Show Cancel for any active task that the user can cancel
-          // - The backend handles the smart behavior (unsubscribe vs abort)
-          const isRunning = original.status === TaskStatus.InProgress;
-          // Task is not cancellable if running without abort handler
-          // Use !== true to catch false, undefined, and null
-          const isRunningButNotCancellable =
-            isRunning && !original.properties?.is_abortable;
-
-          const isSharedTask = original.scope === TaskScope.Shared;
-          const userIsSubscribed = original.subscribers?.some(
-            (sub: TaskSubscriber) => sub.user_id === user.userId,
-          );
-
-          // Check if task is in a non-active state (completed or aborting)
-          const isNonActiveStatus = [
-            TaskStatus.Success,
-            TaskStatus.Failure,
-            TaskStatus.Aborted,
-            TaskStatus.Aborting,
-            TaskStatus.TimedOut,
-          ].includes(original.status as TaskStatus);
-
-          // Show disabled button for running tasks without abort handler
-          // (only for non-shared tasks or when user is the only subscriber)
-          const showDisabledCancel =
-            isRunningButNotCancellable &&
-            !isNonActiveStatus &&
-            (!isSharedTask || (original.subscriber_count || 0) <= 1);
-
-          // Show Cancel button when:
-          // 1. Task can be aborted (pending, or in-progress with handler), OR
-          // 2. User is subscribed to a shared task (can always unsubscribe)
-          // But NOT when disabled cancel is shown (mutually exclusive)
-          const canCancelTask =
-            !showDisabledCancel &&
-            ((canAbortTask(original) && !isTaskAborting(original)) ||
-              (isSharedTask && userIsSubscribed && !isNonActiveStatus));
-
-          if (!canCancelTask && !showDisabledCancel) {
-            return null;
-          }
-
-          return (
-            <Flex gap={theme.sizeUnit * 2}>
-              {showDisabledCancel && (
-                <Tooltip
-                  id="cancel-disabled-tooltip"
-                  title={t(
-                    'Cancellation not available due to missing abort handler',
-                  )}
-                  placement="bottom"
-                >
-                  <span
-                    className="action-button"
-                    style={{ cursor: 'not-allowed' }}
-                  >
-                    <Icons.StopOutlined
-                      iconSize="l"
-                      iconColor={theme.colorTextDisabled}
-                    />
-                  </span>
-                </Tooltip>
-              )}
-              {canCancelTask && (
-                <ActionButton
-                  label={t('Cancel')}
-                  tooltip={t('Cancel')}
-                  placement="bottom"
-                  icon={<Icons.StopOutlined iconSize="l" />}
-                  onClick={() => openCancelModal(original)}
-                />
-              )}
-            </Flex>
-          );
-        },
+        Cell: renderActionsCell,
         Header: t('Actions'),
         id: 'actions',
-        size: 'sm',
+        layout: 'actions',
         disableSortBy: true,
       },
     ],
-    [user.userId, theme, locale, openCancelModal, realtimeEnabled],
+    [renderDurationCell, renderDetailsCell, renderActionsCell],
   );
 
   const filters: ListViewFilters = useMemo(

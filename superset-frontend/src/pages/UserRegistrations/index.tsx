@@ -17,7 +17,7 @@
  * under the License.
  */
 
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { SupersetClient } from '@superset-ui/core';
 import { useListViewResource } from 'src/views/CRUD/hooks';
@@ -26,6 +26,7 @@ import {
   ListViewFilters,
   ListViewFilterOperator,
   ListView,
+  type ListViewColumn,
 } from 'src/components';
 import { DeleteModal } from '@superset-ui/core/components';
 import { ActionProps, ActionsBar } from 'src/components/ListView/ActionsBar';
@@ -41,6 +42,30 @@ export type UserRegistration = {
   email: string;
   registration_date: string;
 };
+
+// Defined at module scope so the actions cell keeps a stable component type
+// across renders; a nested definition would remount the cell on every render
+// (see #45312).
+function UserRegistrationActionsCell({
+  registration,
+  onDelete,
+}: {
+  registration: UserRegistration;
+  onDelete: (registration: UserRegistration) => void;
+}) {
+  const actions = [
+    {
+      label: 'registrations-list-delete-action',
+      tooltip: t('Delete user registration'),
+      placement: 'bottom',
+      icon: 'DeleteOutlined',
+      onClick: () => {
+        onDelete(registration);
+      },
+    },
+  ];
+  return <ActionsBar actions={actions as ActionProps[]} />;
+}
 
 export default function UserRegistrations() {
   const { addSuccessToast, addDangerToast } = useToasts();
@@ -83,58 +108,61 @@ export default function UserRegistrations() {
 
   const initialSort = [{ id: 'registration_date', desc: true }];
 
-  const columns = useMemo(
+  // Stable across renders so the actions cell is not recreated (see #45312).
+  const renderActionsCell = useCallback(
+    ({ row: { original } }: any) => (
+      <UserRegistrationActionsCell
+        registration={original}
+        onDelete={setUserRegistrationCurrentlyDeleting}
+      />
+    ),
+    [],
+  );
+
+  const columns = useMemo<ListViewColumn<UserRegistration>[]>(
     () => [
       {
         accessor: 'username',
         id: 'username',
         Header: t('Username'),
+        layout: 'title',
         Cell: ({ row: { original } }: any) => original.username,
       },
       {
         accessor: 'first_name',
         id: 'first_name',
         Header: t('First name'),
+        layout: 'text',
         Cell: ({ row: { original } }: any) => original.first_name,
       },
       {
         accessor: 'last_name',
         id: 'last_name',
         Header: t('Last name'),
+        layout: 'text',
         Cell: ({ row: { original } }: any) => original.last_name,
       },
       {
         accessor: 'email',
         id: 'email',
         Header: t('Email'),
+        layout: 'text',
         Cell: ({ row: { original } }: any) => original.email,
       },
       {
         accessor: 'registration_date',
         id: 'registration_date',
         Header: t('Registration date'),
+        layout: 'timestamp',
         Cell: ({ row: { original } }: any) => original.registration_date,
       },
       {
         id: 'actions',
         Header: t('Actions'),
-        Cell: ({ row: { original } }: any) => {
-          const actions = [
-            {
-              label: 'registrations-list-delete-action',
-              tooltip: t('Delete user registration'),
-              placement: 'bottom',
-              icon: 'DeleteOutlined',
-              onClick: () => {
-                setUserRegistrationCurrentlyDeleting(original);
-              },
-            },
-          ];
-          return <ActionsBar actions={actions as ActionProps[]} />;
-        },
+        Cell: renderActionsCell,
         hidden: false,
         disableSortBy: true,
-        size: 'xl',
+        layout: 'actions',
       },
     ],
     [],
@@ -143,32 +171,15 @@ export default function UserRegistrations() {
   const filters: ListViewFilters = useMemo(
     () => [
       {
-        Header: t('Username'),
-        key: 'username',
+        Header: t('Search'),
+        key: 'search',
         id: 'username',
         input: 'search',
-        operator: ListViewFilterOperator.Contains,
-      },
-      {
-        Header: t('First name'),
-        key: 'first_name',
-        id: 'first_name',
-        input: 'search',
-        operator: ListViewFilterOperator.Contains,
-      },
-      {
-        Header: t('Last name'),
-        key: 'last_name',
-        id: 'last_name',
-        input: 'search',
-        operator: ListViewFilterOperator.Contains,
-      },
-      {
-        Header: t('Email'),
-        key: 'email',
-        id: 'email',
-        input: 'search',
-        operator: ListViewFilterOperator.Contains,
+        operator: ListViewFilterOperator.UserRegistrationAllText,
+        placeholder: t('Search'),
+        toolTipDescription: t(
+          'Searches username, first name, last name and email',
+        ),
       },
       {
         Header: t('Registration date'),

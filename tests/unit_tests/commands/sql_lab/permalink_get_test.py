@@ -23,7 +23,10 @@ from pytest_mock import MockerFixture
 
 from superset.commands.sql_lab.permalink.get import GetSqlLabPermalinkCommand
 from superset.key_value.exceptions import KeyValueParseKeyError
-from superset.sqllab.permalink.exceptions import SqlLabPermalinkGetFailedError
+from superset.sqllab.permalink.exceptions import (
+    SqlLabPermalinkGetFailedError,
+    SqlLabPermalinkInvalidKeyError,
+)
 
 
 def test_legacy_kv_keys_are_not_special_cased(mocker: MockerFixture) -> None:
@@ -85,3 +88,16 @@ def test_get_command_has_no_legacy_kv_branch() -> None:
 
     assert not hasattr(get_module, "db")
     assert not hasattr(get_module, "models")
+
+
+def test_invalid_key_raises_invalid_key_error(mocker: MockerFixture) -> None:
+    mocker.patch.object(
+        GetSqlLabPermalinkCommand,
+        "salt",
+        new_callable=PropertyMock,
+        return_value="salt",
+    )
+
+    with pytest.raises(SqlLabPermalinkInvalidKeyError) as excinfo:
+        GetSqlLabPermalinkCommand("undefined").run()
+    assert excinfo.value.status == 404

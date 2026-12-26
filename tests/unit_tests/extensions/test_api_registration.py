@@ -30,6 +30,7 @@ from pytest_mock import MockerFixture
 from werkzeug.test import TestResponse
 
 from superset import security_manager
+from superset.extensions.context import use_context
 
 BOOT_ON: dict[str, Any] = {"FEATURE_FLAGS": {"ENABLE_EXTENSIONS": True}}
 BOOT_OFF: dict[str, Any] = {"FEATURE_FLAGS": {"ENABLE_EXTENSIONS": False}}
@@ -212,3 +213,81 @@ def test_superset_base_preserves_extension_permissions(
     assert api.allow_browser_login is True
     assert api.csrf_exempt is False
     assert isinstance(api, BaseSupersetApi)
+
+
+@pytest.mark.parametrize("app", [BOOT_ON], indirect=True)
+def test_registering_an_extension_api_records_its_resource(app: Any) -> None:
+    """The wiring, driven through a real `@api` registration.
+
+    Asserted end to end rather than by calling the registrar directly,
+    because two earlier attempts at this guard were wired to something
+    nothing calls -- the recording existed and never ran, and unit tests
+    that invoked it by hand passed the whole time. Deleting the call in
+    `api_impl` has to turn this red.
+    """
+    import superset_core.rest_api.decorators as core_rest_api
+
+    from superset.extensions import permissions
+    from superset.views.base_api import BaseSupersetApi
+    from tests.unit_tests.extensions.storage.conftest import create_context
+
+    before = set(permissions._extension_resources)  # noqa: SLF001
+    try:
+        permissions.clear_extension_resources()
+        ctx = create_context()
+
+        with app.app_context(), use_context(ctx):
+
+            @core_rest_api.api(id="thing", name="Thing")
+            class AcmeThingApi(BaseSupersetApi):  # pylint: disable=unused-variable
+                resource_name = "thing"
+                class_permission_name = "AcmeThing"
+
+        assert permissions.is_extension_resource("AcmeThing") is True
+    finally:
+        permissions.clear_extension_resources()
+        permissions._extension_resources.update(before)  # noqa: SLF001
+
+
+@pytest.mark.parametrize("app", [BOOT_ON], indirect=True)
+def test_every_storage_route_goes_through_the_scope_check(app: Any) -> None:
+    """Each route that reaches extension storage is wrapped by
+    `storage_route`, which resolves the extension and scope and hands each
+    shared entry's access check to the DAOs.
+
+    Walks the app's URL map rather than a list kept by hand, so a route added
+    to `ExtensionStorageRestApi` without the wrapper, or another API exposing
+    `/storage/` under the extensions prefix, turns this red.
+    """
+    from superset.extensions.storage.api import STORAGE_ROUTE_ACCESS_ATTR
+
+    routes: dict[str, set[str]] = {}
+    for rule in app.url_map.iter_rules():
+        api_name = rule.endpoint.split(".")[0]
+        if api_name != "ExtensionStorageRestApi" and not (
+            rule.rule.startswith("/api/v1/extensions/") and "/storage" in rule.rule
+        ):
+            continue
+        assert api_name == "ExtensionStorageRestApi", (
+            f"{rule.endpoint} ({rule.rule}) exposes extension storage outside "
+            "ExtensionStorageRestApi"
+        )
+        view = app.view_functions[rule.endpoint]
+        access = getattr(view, STORAGE_ROUTE_ACCESS_ATTR, None)
+        methods = (rule.methods or set()) - {"HEAD", "OPTIONS"}
+        expected = "read" if methods == {"GET"} else "write"
+        assert access == expected, (
+            f"{rule.endpoint} ({sorted(methods)} {rule.rule}) is not wrapped by "
+            f"storage_route(write={expected == 'write'})"
+        )
+        routes.setdefault(rule.endpoint.split(".", 1)[1], set()).update(methods)
+
+    assert routes == {
+        "get_ephemeral": {"GET"},
+        "set_ephemeral": {"PUT"},
+        "delete_ephemeral": {"DELETE"},
+        "list_persistent": {"GET"},
+        "get_persistent": {"GET"},
+        "set_persistent": {"PUT"},
+        "delete_persistent": {"DELETE"},
+    }

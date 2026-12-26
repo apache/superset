@@ -45,14 +45,12 @@ Configuration:
 """
 
 import logging
+from collections.abc import Callable, Coroutine, Generator
 from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from typing import (
     Any,
-    Callable,
     cast,
-    Coroutine,
-    Generator,
     TYPE_CHECKING,
     TypeAlias,
     TypeVar,
@@ -78,6 +76,7 @@ from superset.mcp_service.session_scope import _mcp_session_token
 from superset.mcp_service.utils.error_sanitization import (
     sanitize_for_log as _sanitize_for_log,
 )
+from superset.mcp_service.utils.tool_errors import MCPValidationError
 from superset.security.api_key_scopes import (
     get_resource_scope,
     METHOD_PERMISSION_SCOPE_ACTION,
@@ -104,6 +103,12 @@ logger = logging.getLogger(__name__)
 # audit logging can attribute the call to the right user.
 _mcp_user_id_var: ContextVar[int | None] = ContextVar("mcp_user_id", default=None)
 
+# Whether the call resolved to an embedded guest. The error middleware renders
+# the response outside the tool's app context, where ``g.user`` no longer
+# holds the guest, so this survives the pop like ``_mcp_user_id_var`` and lets
+# the response follow the same redaction rule as the tool's own messages.
+_mcp_guest_var: ContextVar[bool | None] = ContextVar("mcp_guest", default=None)
+
 # An MCP request resolves to a real DB ``User`` or, for embedded guests, a
 # ``GuestUser`` (an AnonymousUserMixin, not a ``User`` subclass). Both are valid
 # authenticated principals for tool execution.
@@ -119,14 +124,8 @@ METHOD_PERMISSION_ATTR = "_method_permission_name"
 _warned_permissionless_tools: set[str] = set()
 
 
-class MCPNoAuthSourceError(ValueError):
-    """Raised when no authentication source is configured for MCP.
-
-    Inherits from ``ValueError`` so callers can catch ``ValueError`` broadly
-    and then use ``isinstance(exc, MCPNoAuthSourceError)`` to distinguish
-    "no auth configured at all" (safe to fail open) from other value errors
-    (fail closed).
-    """
+class MCPNoAuthSourceError(MCPValidationError):
+    """Raised when no authentication source is configured for MCP."""
 
 
 # Maps a tool's method permission to the OAuth-style token scope it requires.
@@ -185,11 +184,16 @@ def _get_token_scopes() -> set[str] | None:
     if access_token is None:
         return None
 
-    scopes = getattr(access_token, "scopes", None)
-    if not scopes:
+    scopes_from_token = getattr(access_token, "scopes", None)
+    if not scopes_from_token:
         # Token present but no scopes advertised: do NOT enforce scope checks.
         return None
-    return {str(s) for s in scopes}
+    ignored_scopes = current_app.config.get("MCP_IGNORED_SCOPES", {})
+    scopes = {str(s) for s in scopes_from_token if str(s) not in ignored_scopes}
+    if not scopes:
+        # Token where all scopes advertised are ignored: do NOT enforce scope checks.
+        return None
+    return scopes
 
 
 def _token_scope_allows(
@@ -527,6 +531,16 @@ def check_tool_permission(  # noqa: C901
         return False
 
 
+def is_tool_visible_without_user(tool: Any) -> bool:
+    """Protected tools can require authentication even without an RBAC class."""
+    func = getattr(tool, "fn", None)
+    return (
+        callable(func)
+        and not getattr(func, "_mcp_auth_protected", False)
+        and not getattr(func, CLASS_PERMISSION_ATTR, None)
+    )
+
+
 def is_tool_visible_to_current_user(tool: Any) -> bool:
     """Return whether the current user can see a tool in tools/list.
 
@@ -631,7 +645,7 @@ def _reverify_guest_bearer(access_token: Any) -> dict[str, Any]:
         parsed = None
     if parsed is None:
         logger.warning("Guest-marked token is not a valid guest token; rejecting")
-        raise ValueError("Guest-marked token is not a valid guest token")
+        raise MCPValidationError("Guest-marked token is not a valid guest token")
     return parsed
 
 
@@ -706,7 +720,7 @@ def _resolve_user_from_jwt_context(app: Any) -> MCPUser | None:  # noqa: C901
             # attempt, not an absent one. Returning None here would let the
             # request degrade to weaker auth sources (API key,
             # MCP_DEV_USERNAME, or a middleware-set g.user).
-            raise ValueError(
+            raise MCPValidationError(
                 "Guest-marked token presented but embedded guest auth is not enabled"
             )
         guest_claims = _reverify_guest_bearer(access_token)
@@ -753,7 +767,7 @@ def _resolve_user_from_jwt_context(app: Any) -> MCPUser | None:  # noqa: C901
     if not username:
         # Fail closed: JWT is present but identity cannot be determined.
         # Do NOT fall through to weaker auth sources.
-        raise ValueError(
+        raise MCPValidationError(
             "JWT context present but no username could be extracted from claims"
         )
 
@@ -767,7 +781,7 @@ def _resolve_user_from_jwt_context(app: Any) -> MCPUser | None:  # noqa: C901
         # Avoid echoing the JWT-extracted username in the exception message
         # (CodeQL py/clear-text-logging-sensitive-data).
         logger.debug("JWT-authenticated user not found in database (identity from JWT)")
-        raise ValueError(
+        raise MCPValidationError(
             "JWT authenticated user not found in Superset database. "
             "Ensure the user exists before granting MCP access."
         )
@@ -922,7 +936,7 @@ def get_user_from_request() -> MCPUser:
     if username := current_app.config.get("MCP_DEV_USERNAME"):
         user = load_user_with_relationships(username)
         if not user:
-            raise ValueError(
+            raise MCPValidationError(
                 f"User '{username}' not found. "
                 f"Please create admin user with: superset fab create-admin"
             )
@@ -1036,7 +1050,7 @@ def _assert_user_active(user: MCPUser | None) -> None:
     if user is None:
         return
     if not getattr(user, "is_active", getattr(user, "active", True)):
-        raise ValueError(
+        raise MCPValidationError(
             f"Account for user '{getattr(user, 'username', user)}' is disabled."
         )
 
@@ -1123,6 +1137,7 @@ def _setup_user_context() -> MCPUser | None:
     # (e.g. sequential calls sharing one asyncio task) so a failed/
     # unauthenticated lookup below doesn't inherit a stale value.
     _mcp_user_id_var.set(None)
+    _mcp_guest_var.set(None)
 
     user = _resolve_user_with_retry()
     if user is None:
@@ -1136,8 +1151,11 @@ def _setup_user_context() -> MCPUser | None:
         _mcp_user_id_var.set(user_id)
     from superset.mcp_service.worker import _active_call
 
+    is_guest = isinstance(user, GuestUser)
+    _mcp_guest_var.set(is_guest)
     if call := _active_call.get():
         call.user_id = _mcp_user_id_var.get()
+        call.is_guest = is_guest
     return user
 
 

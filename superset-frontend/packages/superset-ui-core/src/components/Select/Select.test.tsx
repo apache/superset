@@ -27,6 +27,7 @@ import {
   within,
 } from '@superset-ui/core/spec';
 import { formatNumber } from '@superset-ui/core';
+import { supersetTheme } from '@apache-superset/core/theme';
 import { Constants } from '@superset-ui/core/components';
 import { Select } from '.';
 
@@ -341,7 +342,7 @@ test('order of selected values is preserved until dropdown is closed', async () 
 });
 
 test('searches for label or value', async () => {
-  const option = OPTIONS[11];
+  const [, , , , , , , , , , , option] = OPTIONS;
   render(<Select {...defaultProps} />);
   const search = option.value;
   await type(search.toString());
@@ -434,6 +435,43 @@ test('removes duplicated values', async () => {
   expect(values[1]).toHaveTextContent('b');
   expect(values[2]).toHaveTextContent('c');
   expect(values[3]).toHaveTextContent('d');
+});
+
+test('retains all typed values in multiple mode with allowNewOptions', async () => {
+  // 2 predefined options + 3 typed values puts the selection count at
+  // eligible + 1, which must not be read as "Select all" mode and collapse
+  // one extra tag behind an undercounted "+ 1 ..." placeholder.
+  render(
+    <Select
+      {...defaultProps}
+      mode="multiple"
+      allowNewOptions
+      maxTagCount={2}
+      options={OPTIONS.slice(0, 2)}
+    />,
+  );
+  const typedValues = ['v1', 'v2', 'v3'];
+  for (const typedValue of typedValues) {
+    // eslint-disable-next-line no-await-in-loop
+    await type(typedValue);
+    // The new option is created by the debounced search handler, so wait for
+    // it to appear before confirming it with Enter.
+    // eslint-disable-next-line no-await-in-loop
+    await findSelectOption(typedValue);
+    // userEvent's `{enter}` has no keyCode, which rc-select's option list
+    // needs; the keyUp releases rc-select's Enter lock for the next value.
+    fireEvent.keyDown(getSelect(), {
+      key: 'Enter',
+      code: 'Enter',
+      keyCode: 13,
+    });
+    fireEvent.keyUp(getSelect(), { key: 'Enter', code: 'Enter', keyCode: 13 });
+  }
+  const values = await findAllSelectValues();
+  expect(values.length).toBe(3);
+  expect(values[0]).toHaveTextContent('v1');
+  expect(values[1]).toHaveTextContent('v2');
+  expect(values[2]).toHaveTextContent('+ 1 ...');
 });
 
 test('typing an unquoted comma splits the value into a chip', async () => {
@@ -1132,7 +1170,7 @@ test('do not count unselected disabled options in "Select all"', async () => {
 });
 
 test('"Select all" does not count null-valued options', async () => {
-  // A falsy-valued option (e.g. <NULL>, value: null) is skipped by
+  // A nullish-valued option (e.g. <NULL>, value: null) is skipped by
   // handleSelectAll, so it must not be counted in the "Select all" badge or
   // the count overstates the selection. Regression test for #40228. Uses a
   // local options array to stay isolated from tests that mutate OPTIONS.
@@ -1158,6 +1196,75 @@ test('"Select all" does not count null-valued options', async () => {
   const values = await findAllSelectValues();
   expect(values.length).toBe(1);
   expect(values[0]).toHaveTextContent(`+ ${localOptions.length} ...`);
+});
+
+test('"Select all" counts and selects falsy non-nullish values while skipping null', async () => {
+  const onChange = jest.fn();
+  const localOptions = [
+    { label: '0', value: 0 },
+    { label: 'Empty', value: '' },
+    { label: '1', value: 1 },
+    NULL_OPTION,
+  ];
+  render(
+    <Select
+      {...defaultProps}
+      options={localOptions}
+      mode="multiple"
+      onChange={onChange}
+    />,
+  );
+  await open();
+  const selectAll = await screen.findByText(selectAllButtonText(3));
+  await userEvent.click(selectAll);
+  await waitFor(() => expect(onChange).toHaveBeenCalled());
+  expect(onChange.mock.calls.at(-1)?.[0]).toEqual([0, '', 1]);
+  expect(await screen.findByText(deselectAllButtonText(3))).toBeInTheDocument();
+});
+
+test('"Select all" counts an already-selected disabled option with value 0', async () => {
+  const onChange = jest.fn();
+  const localOptions = [
+    { label: 'Zero', value: 0, disabled: true },
+    { label: 'One', value: 1 },
+    { label: 'Two', value: 2 },
+  ];
+  render(
+    <Select
+      {...defaultProps}
+      options={localOptions}
+      mode="multiple"
+      value={[0]}
+      onChange={onChange}
+    />,
+  );
+  await open();
+  const selectAll = await screen.findByText(selectAllButtonText(3));
+  await userEvent.click(selectAll);
+  await waitFor(() => expect(onChange).toHaveBeenCalled());
+  expect(onChange.mock.calls.at(-1)?.[0]).toEqual([0, 1, 2]);
+});
+
+test('stableSelectAll renders and selects option with value 0 when only 2 options exist', async () => {
+  const onChange = jest.fn();
+  const localOptions = [
+    { label: '0', value: 0 },
+    { label: '1', value: 1 },
+  ];
+  render(
+    <Select
+      {...defaultProps}
+      options={localOptions}
+      mode="multiple"
+      stableSelectAll
+      onChange={onChange}
+    />,
+  );
+  await open();
+  const selectAll = await screen.findByText(selectAllButtonText(2));
+  await userEvent.click(selectAll);
+  await waitFor(() => expect(onChange).toHaveBeenCalled());
+  expect(onChange.mock.calls.at(-1)?.[0]).toEqual([0, 1]);
 });
 
 test('"Deselect all" counts all selected options', async () => {
@@ -1449,7 +1556,7 @@ test('stableSelectAll "Clear" count matches the action for a selected <NULL> val
   jest.useFakeTimers({ advanceTimers: true });
   try {
     const onChange = jest.fn();
-    // The <NULL> option carries a falsy value, which "Select all" skips but
+    // The <NULL> option carries a null value, which "Select all" skips but
     // "Clear" (like the un-gated path) still removes. Pre-select <NULL> and
     // Banana (3); "Ap" hides both. The Clear count must equal what Clear
     // removes — otherwise the label overstates the action.
@@ -1860,6 +1967,180 @@ test('does not fire onChange if the same value is selected in single mode', asyn
   expect(onChange).toHaveBeenCalledTimes(1);
 });
 
+test('does not fire onChange when pasting unmatched text in single mode', async () => {
+  const onChange = jest.fn();
+  render(<Select {...defaultProps} onChange={onChange} />);
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => 'NonExistentOption',
+    },
+  });
+  fireEvent(input, paste);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(getElementByClassName('.ant-select-content-has-value')).toBeNull();
+});
+
+test('does not fire onChange when pasting unmatched text with an existing selection in single mode', async () => {
+  const onChange = jest.fn();
+  render(<Select {...defaultProps} value={OPTIONS[0]} onChange={onChange} />);
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => 'NonExistentOption',
+    },
+  });
+  fireEvent(input, paste);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test('does not fire onChange when pasting the already-selected value in single mode', async () => {
+  const onChange = jest.fn();
+  render(<Select {...defaultProps} value={OPTIONS[0]} onChange={onChange} />);
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => OPTIONS[0].label,
+    },
+  });
+  fireEvent(input, paste);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test('does not fire onChange when pasting unmatched text in multiple mode', async () => {
+  const onChange = jest.fn();
+  render(<Select {...defaultProps} mode="multiple" onChange={onChange} />);
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => 'NonExistentA,NonExistentB',
+    },
+  });
+  fireEvent(input, paste);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(getElementsByClassName('.ant-select-selection-item')).toHaveLength(0);
+});
+
+test('does not fire onChange when pasting only already-selected values in multiple mode', async () => {
+  const onChange = jest.fn();
+  render(
+    <Select
+      {...defaultProps}
+      mode="multiple"
+      value={[OPTIONS[0]]}
+      onChange={onChange}
+    />,
+  );
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => OPTIONS[0].label,
+    },
+  });
+  fireEvent(input, paste);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test('fires onChange when pasting an option with numeric value 0 in single mode', async () => {
+  const onChange = jest.fn();
+  render(
+    <Select
+      {...defaultProps}
+      labelInValue={false}
+      options={[
+        { label: 'Zero', value: 0 },
+        { label: 'One', value: 1 },
+      ]}
+      onChange={onChange}
+    />,
+  );
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => 'Zero',
+    },
+  });
+  fireEvent(input, paste);
+  await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+  expect(onChange).toHaveBeenCalledWith(
+    0,
+    expect.objectContaining({ value: 0 }),
+  );
+});
+
+test('fires onChange when pasting the null option into an empty single select', async () => {
+  const onChange = jest.fn();
+  render(
+    <Select
+      {...defaultProps}
+      options={[OPTIONS[0], NULL_OPTION]}
+      onChange={onChange}
+    />,
+  );
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => NULL_OPTION.label,
+    },
+  });
+  fireEvent(input, paste);
+  await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+  expect(onChange).toHaveBeenCalledWith(
+    expect.objectContaining({ label: NULL_OPTION.label, value: null }),
+    expect.anything(),
+  );
+});
+
+test('fires onChange when pasting an option into a null-valued single select', async () => {
+  const onChange = jest.fn();
+  render(<Select {...defaultProps} value={null} onChange={onChange} />);
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => OPTIONS[0].label,
+    },
+  });
+  fireEvent(input, paste);
+  await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+  expect(onChange).toHaveBeenCalledWith(
+    expect.objectContaining({ value: OPTIONS[0].value }),
+    expect.anything(),
+  );
+});
+
+test('fires onChange when pasting values in multiple mode with labelInValue false', async () => {
+  const onChange = jest.fn();
+  render(
+    <Select
+      {...defaultProps}
+      labelInValue={false}
+      mode="multiple"
+      onChange={onChange}
+    />,
+  );
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => `${OPTIONS[0].label},${OPTIONS[1].label}`,
+    },
+  });
+  fireEvent(input, paste);
+  await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+  expect(onChange).toHaveBeenCalledWith(
+    [OPTIONS[0].value, OPTIONS[1].value],
+    expect.anything(),
+  );
+});
+
 // Reference for the bug this tests: https://github.com/apache/superset/pull/33043#issuecomment-2809419640
 test('typing and deleting the last character for a new option displays correctly', async () => {
   jest.useFakeTimers({ advanceTimers: true });
@@ -1883,117 +2164,115 @@ test('typing and deleting the last character for a new option displays correctly
   jest.useRealTimers();
 });
 
-describe('grouped options search', () => {
-  const GROUPED_OPTIONS = [
+const GROUPED_OPTIONS = [
+  {
+    label: 'Male',
+    options: OPTIONS.filter(option => option.gender === 'Male'),
+  },
+  {
+    label: 'Female',
+    options: OPTIONS.filter(option => option.gender === 'Female'),
+  },
+];
+
+test('grouped options search searches within grouped options and shows matching groups', async () => {
+  render(<Select {...defaultProps} options={GROUPED_OPTIONS} />);
+  await open();
+
+  await type('John');
+
+  expect(await findSelectOption('John')).toBeInTheDocument();
+  expect(await findSelectOption('Johnny')).toBeInTheDocument();
+  expect(screen.queryByText('Female')).not.toBeInTheDocument();
+  expect(screen.queryByText('Olivia')).not.toBeInTheDocument();
+  expect(screen.getByText('Male')).toBeInTheDocument();
+  expect(screen.queryByText('Female')).not.toBeInTheDocument();
+});
+
+test('grouped options search shows multiple groups when search matches both', async () => {
+  render(<Select {...defaultProps} options={GROUPED_OPTIONS} />);
+  await open();
+
+  await type('er');
+
+  expect(screen.getByText('Male')).toBeInTheDocument();
+  expect(screen.getByText('Female')).toBeInTheDocument();
+  expect(await findSelectOption('Oliver')).toBeInTheDocument();
+  expect(await findSelectOption('Cher')).toBeInTheDocument();
+  expect(await findSelectOption('Her')).toBeInTheDocument();
+});
+
+test('grouped options search handles case-insensitive search in grouped options', async () => {
+  render(<Select {...defaultProps} options={GROUPED_OPTIONS} />);
+  await open();
+
+  await type('EMMA');
+
+  expect(await findSelectOption('Emma')).toBeInTheDocument();
+  expect(screen.getByText('Female')).toBeInTheDocument();
+  expect(screen.queryByText('Male')).not.toBeInTheDocument();
+});
+
+test('grouped options search shows no options when search matches nothing in any group', async () => {
+  render(<Select {...defaultProps} options={GROUPED_OPTIONS} />);
+  await open();
+
+  await type('xyz123');
+
+  expect(screen.queryByText('Male')).not.toBeInTheDocument();
+  expect(screen.queryByText('Female')).not.toBeInTheDocument();
+  expect(
+    screen.getByText(NO_DATA, { selector: '.ant-empty-description' }),
+  ).toBeInTheDocument();
+});
+
+test('grouped options search works in multiple selection mode with grouped options', async () => {
+  render(
+    <Select {...defaultProps} options={GROUPED_OPTIONS} mode="multiple" />,
+  );
+  await open();
+
+  await type('John');
+
+  await userEvent.click(await findSelectOption('John'));
+
+  // Clear search and search for female name
+  await clearTypedText();
+  await type('Emma');
+  await userEvent.click(await findSelectOption('Emma'));
+
+  // Both should be selected
+  const values = await findAllSelectValues();
+  expect(values).toHaveLength(2);
+  expect(values[0]).toHaveTextContent('John');
+  expect(values[1]).toHaveTextContent('Emma');
+});
+
+test('grouped options search preserves group structure when not searching', async () => {
+  render(<Select {...defaultProps} options={GROUPED_OPTIONS} />);
+  await open();
+
+  expect(screen.getByText('Male')).toBeInTheDocument();
+  expect(screen.getByText('Female')).toBeInTheDocument();
+  expect(await findSelectOption('John')).toBeInTheDocument();
+  expect(await findSelectOption('Emma')).toBeInTheDocument();
+});
+
+test('grouped options search handles empty groups gracefully', async () => {
+  const optionsWithEmptyGroup = [
+    ...GROUPED_OPTIONS,
     {
-      label: 'Male',
-      options: OPTIONS.filter(option => option.gender === 'Male'),
-    },
-    {
-      label: 'Female',
-      options: OPTIONS.filter(option => option.gender === 'Female'),
+      label: 'Empty Group',
+      options: [],
     },
   ];
 
-  test('searches within grouped options and shows matching groups', async () => {
-    render(<Select {...defaultProps} options={GROUPED_OPTIONS} />);
-    await open();
+  render(<Select {...defaultProps} options={optionsWithEmptyGroup} />);
+  await open();
 
-    await type('John');
-
-    expect(await findSelectOption('John')).toBeInTheDocument();
-    expect(await findSelectOption('Johnny')).toBeInTheDocument();
-    expect(screen.queryByText('Female')).not.toBeInTheDocument();
-    expect(screen.queryByText('Olivia')).not.toBeInTheDocument();
-    expect(screen.getByText('Male')).toBeInTheDocument();
-    expect(screen.queryByText('Female')).not.toBeInTheDocument();
-  });
-
-  test('shows multiple groups when search matches both', async () => {
-    render(<Select {...defaultProps} options={GROUPED_OPTIONS} />);
-    await open();
-
-    await type('er');
-
-    expect(screen.getByText('Male')).toBeInTheDocument();
-    expect(screen.getByText('Female')).toBeInTheDocument();
-    expect(await findSelectOption('Oliver')).toBeInTheDocument();
-    expect(await findSelectOption('Cher')).toBeInTheDocument();
-    expect(await findSelectOption('Her')).toBeInTheDocument();
-  });
-
-  test('handles case-insensitive search in grouped options', async () => {
-    render(<Select {...defaultProps} options={GROUPED_OPTIONS} />);
-    await open();
-
-    await type('EMMA');
-
-    expect(await findSelectOption('Emma')).toBeInTheDocument();
-    expect(screen.getByText('Female')).toBeInTheDocument();
-    expect(screen.queryByText('Male')).not.toBeInTheDocument();
-  });
-
-  test('shows no options when search matches nothing in any group', async () => {
-    render(<Select {...defaultProps} options={GROUPED_OPTIONS} />);
-    await open();
-
-    await type('xyz123');
-
-    expect(screen.queryByText('Male')).not.toBeInTheDocument();
-    expect(screen.queryByText('Female')).not.toBeInTheDocument();
-    expect(
-      screen.getByText(NO_DATA, { selector: '.ant-empty-description' }),
-    ).toBeInTheDocument();
-  });
-
-  test('works in multiple selection mode with grouped options', async () => {
-    render(
-      <Select {...defaultProps} options={GROUPED_OPTIONS} mode="multiple" />,
-    );
-    await open();
-
-    await type('John');
-
-    await userEvent.click(await findSelectOption('John'));
-
-    // Clear search and search for female name
-    await clearTypedText();
-    await type('Emma');
-    await userEvent.click(await findSelectOption('Emma'));
-
-    // Both should be selected
-    const values = await findAllSelectValues();
-    expect(values).toHaveLength(2);
-    expect(values[0]).toHaveTextContent('John');
-    expect(values[1]).toHaveTextContent('Emma');
-  });
-
-  test('preserves group structure when not searching', async () => {
-    render(<Select {...defaultProps} options={GROUPED_OPTIONS} />);
-    await open();
-
-    expect(screen.getByText('Male')).toBeInTheDocument();
-    expect(screen.getByText('Female')).toBeInTheDocument();
-    expect(await findSelectOption('John')).toBeInTheDocument();
-    expect(await findSelectOption('Emma')).toBeInTheDocument();
-  });
-
-  test('handles empty groups gracefully', async () => {
-    const optionsWithEmptyGroup = [
-      ...GROUPED_OPTIONS,
-      {
-        label: 'Empty Group',
-        options: [],
-      },
-    ];
-
-    render(<Select {...defaultProps} options={optionsWithEmptyGroup} />);
-    await open();
-
-    await type('John');
-    expect(await findSelectOption('John')).toBeInTheDocument();
-    expect(screen.queryByText('Empty Group')).not.toBeInTheDocument();
-  });
+  await type('John');
+  expect(await findSelectOption('John')).toBeInTheDocument();
+  expect(screen.queryByText('Empty Group')).not.toBeInTheDocument();
 });
 
 test('cancels pending debounce on unmount', async () => {
@@ -2032,3 +2311,27 @@ test('renders the option label directly in the option content without a Space wr
  - Requests the correct page and page size
  - Sets the page to zero when a new search is made
  */
+
+test('Select border uses colorTextTertiary for non-text contrast', () => {
+  const { container } = render(<Select {...defaultProps} />);
+  const root = container.querySelector('.ant-select') as Element;
+  expect(getComputedStyle(root).getPropertyValue('--ant-color-border')).toBe(
+    supersetTheme.colorTextTertiary,
+  );
+});
+
+test('counts the hidden tags in the overflow tag with responsive maxTagCount', () => {
+  // jsdom can't measure widths, so rc-overflow never lays the tags out; its
+  // hidden measuring rest node is handed every value after the first as omitted.
+  render(
+    <Select
+      {...defaultProps}
+      value={[OPTIONS[0], OPTIONS[1], OPTIONS[2], OPTIONS[3], OPTIONS[4]]}
+      mode="multiple"
+      maxTagCount="responsive"
+    />,
+  );
+  expect(
+    getElementByClassName('.ant-select-content-item-rest'),
+  ).toHaveTextContent('+ 4 ...');
+});

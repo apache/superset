@@ -76,6 +76,7 @@ The tables below (generated via `python superset/db_engine_specs/lib.py`) summar
 | Aurora PostgreSQL (Data API) | 94 | Supported | Partial | Supported | Partial | Partial | Partial |
 | CockroachDB | 94 | Supported | Partial | Supported | Partial | Partial | Partial |
 | RisingWave | 94 | Supported | Partial | Supported | Partial | Partial | Partial |
+| ClickHouse | 85 | Supported | Partial | Supported | Partial | Partial | Partial |
 | Google BigQuery | 83 | Supported | Partial | Supported | Partial | Partial | Partial |
 | Apache Doris | 79 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | Snowflake | 72 | Supported | Partial | Supported | Partial | Partial | Not supported |
@@ -83,25 +84,23 @@ The tables below (generated via `python superset/db_engine_specs/lib.py`) summar
 | Databricks (legacy) | 70 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | StarRocks | 69 | Supported | Partial | Supported | Partial | Partial | Partial |
 | SingleStore | 68 | Supported | Partial | Supported | Not supported | Partial | Not supported |
-| ClickHouse Connect (Superset) | 62 | Supported | Partial | Supported | Partial | Partial | Not supported |
+| ClickHouse (sqlalchemy) | 65 | Supported | Partial | Supported | Partial | Partial | Partial |
 | Google Sheets | 61 | Supported | Partial | Supported | Supported | Partial | Partial |
 | Aurora MySQL (Data API) | 59 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | MariaDB | 59 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | MySQL | 59 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | OceanBase | 59 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | MotherDuck | 58 | Supported | Partial | Supported | Not supported | Partial | Not supported |
+| Amazon Redshift | 54 | Supported | Partial | Supported | Partial | Partial | Partial |
 | KustoSQL | 54 | Supported | Partial | Supported | Partial | Partial | Not supported |
-| ClickHouse | 52 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | Databend | 51 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | Apache Drill | 50 | Supported | Partial | Supported | Partial | Partial | Partial |
 | Apache Druid | 47 | Partial | Partial | Supported | Partial | Partial | Not supported |
-| Amazon Redshift | 44 | Supported | Partial | Supported | Partial | Partial | Not supported |
 | Azure Synapse | 44 | Partial | Partial | Supported | Partial | Partial | Not supported |
 | Microsoft SQL Server | 44 | Partial | Partial | Supported | Partial | Partial | Not supported |
 | SQLite | 41 | Supported | Partial | Supported | Supported | Not supported | Not supported |
 | Shillelagh | 41 | Supported | Partial | Supported | Supported | Not supported | Not supported |
 | KustoKQL | 40 | Supported | Partial | Partial | Partial | Partial | Not supported |
-| Ascend | 38 | Supported | Partial | Supported | Not supported | Partial | Not supported |
 | DuckDB | 38 | Supported | Partial | Supported | Not supported | Partial | Not supported |
 | IBM Db2 | 38 | Supported | Partial | Supported | Not supported | Partial | Not supported |
 | IBM Db2 for i | 38 | Supported | Partial | Supported | Not supported | Partial | Not supported |
@@ -149,12 +148,11 @@ The tables below (generated via `python superset/db_engine_specs/lib.py`) summar
 | Apache Pinot | superset.db_engine_specs.pinot | FORCE_LIMIT | True | None |
 | Apache Solr | superset.db_engine_specs.solr | FORCE_LIMIT | True | None |
 | Apache Spark SQL | superset.db_engine_specs.spark | FORCE_LIMIT | True | 767 |
-| Ascend | superset.db_engine_specs.ascend | FORCE_LIMIT | True | None |
 | Aurora MySQL (Data API) | superset.db_engine_specs.aurora | FORCE_LIMIT | True | 64 |
 | Aurora PostgreSQL (Data API) | superset.db_engine_specs.aurora | FORCE_LIMIT | True | 63 |
 | Azure Synapse | superset.db_engine_specs.mssql | FORCE_LIMIT | True | 128 |
 | ClickHouse | superset.db_engine_specs.clickhouse | FORCE_LIMIT | True | None |
-| ClickHouse Connect (Superset) | superset.db_engine_specs.clickhouse | FORCE_LIMIT | True | None |
+| ClickHouse (sqlalchemy) | superset.db_engine_specs.clickhouse | FORCE_LIMIT | True | None |
 | CockroachDB | superset.db_engine_specs.cockroachdb | FORCE_LIMIT | True | 63 |
 | Couchbase | superset.db_engine_specs.couchbase | FORCE_LIMIT | True | None |
 | CrateDB | superset.db_engine_specs.crate | FORCE_LIMIT | True | None |
@@ -219,12 +217,11 @@ The tables below (generated via `python superset/db_engine_specs/lib.py`) summar
 | Apache Pinot | False | False | False | False | True | True | True | False | False | True | False |
 | Apache Solr | False | False | True | True | True | True | True | False | False | True | False |
 | Apache Spark SQL | True | True | True | True | True | True | True | False | False | False | False |
-| Ascend | True | True | True | True | True | True | True | False | False | True | False |
 | Aurora MySQL (Data API) | True | True | True | True | True | True | True | False | False | True | False |
 | Aurora PostgreSQL (Data API) | True | True | True | True | True | True | True | False | False | True | False |
 | Azure Synapse | True | True | True | True | False | True | True | False | False | True | False |
 | ClickHouse | True | True | True | True | True | True | True | True | False | True | False |
-| ClickHouse Connect (Superset) | True | True | True | True | True | True | True | True | False | True | False |
+| ClickHouse (sqlalchemy) | True | True | True | True | True | True | True | True | False | True | False |
 | CockroachDB | True | True | True | True | True | True | True | False | False | True | False |
 | Couchbase | False | False | True | True | True | True | True | False | False | True | False |
 | CrateDB | True | True | True | True | True | True | True | False | False | True | False |
@@ -289,12 +286,11 @@ The tables below (generated via `python superset/db_engine_specs/lib.py`) summar
 | Apache Pinot | True | True | True | True | True | True | True | True |
 | Apache Solr | False | False | False | False | False | False | False | False |
 | Apache Spark SQL | True | True | True | True | True | True | True | True |
-| Ascend | True | True | True | True | True | True | True | True |
 | Aurora MySQL (Data API) | True | True | True | True | True | True | True | True |
 | Aurora PostgreSQL (Data API) | True | True | True | True | True | True | True | True |
 | Azure Synapse | True | True | True | True | True | True | True | True |
 | ClickHouse | True | True | True | True | True | True | True | True |
-| ClickHouse Connect (Superset) | True | True | True | True | True | True | True | True |
+| ClickHouse (sqlalchemy) | True | True | True | True | True | True | True | True |
 | CockroachDB | True | True | True | True | True | True | True | True |
 | Couchbase | True | True | True | True | False | True | True | True |
 | CrateDB | True | True | True | True | True | True | True | True |
@@ -359,12 +355,11 @@ The tables below (generated via `python superset/db_engine_specs/lib.py`) summar
 | Apache Pinot | False | False | True | True | True | True | False | False | False | False | False | False | False |
 | Apache Solr | False | False | False | False | False | False | False | False | False | False | False | False | False |
 | Apache Spark SQL | False | False | False | False | False | False | False | False | True | False | True | False | False |
-| Ascend | False | False | False | False | False | False | False | False | False | False | False | False | False |
 | Aurora MySQL (Data API) | False | False | False | False | False | False | False | False | False | True | False | False | False |
 | Aurora PostgreSQL (Data API) | True | True | True | True | True | True | False | False | False | False | False | False | False |
 | Azure Synapse | False | False | True | True | True | True | False | False | True | True | False | False | False |
-| ClickHouse | False | False | True | True | True | True | False | False | False | False | False | False | False |
-| ClickHouse Connect (Superset) | False | False | True | True | True | True | False | False | False | False | False | False | False |
+| ClickHouse | True | True | True | True | True | True | False | True | False | False | False | False | False |
+| ClickHouse (sqlalchemy) | True | True | True | True | True | True | False | True | False | False | False | False | False |
 | CockroachDB | True | True | True | True | True | True | False | False | False | False | False | False | False |
 | Couchbase | False | False | False | False | False | False | False | False | False | False | False | False | False |
 | CrateDB | False | False | False | False | False | False | False | False | False | False | False | False | False |
@@ -432,12 +427,11 @@ Integration with platform features and metadata handling.
 | Apache Pinot | False | False | False | True | False | False | False | True | False | False | False | False | False | False |
 | Apache Solr | False | False | False | True | False | False | False | True | False | False | False | False | False | False |
 | Apache Spark SQL | False | True | True | True | True | True | True | True | True | True | False | True | False | False |
-| Ascend | False | False | False | True | False | False | False | True | False | True | False | False | False | False |
 | Aurora MySQL (Data API) | False | True | False | True | True | False | False | True | False | True | False | False | False | False |
 | Aurora PostgreSQL (Data API) | False | True | False | True | True | True | True | True | False | True | False | False | False | False |
 | Azure Synapse | False | True | False | True | False | False | False | True | False | False | False | False | False | False |
-| ClickHouse | False | True | True | False | False | False | False | True | False | False | False | False | True | False |
-| ClickHouse Connect (Superset) | False | True | True | False | True | False | False | True | False | False | False | False | True | False |
+| ClickHouse | False | True | True | False | True | False | False | True | False | True | False | False | True | False |
+| ClickHouse (sqlalchemy) | False | True | True | False | False | False | False | True | False | False | False | False | True | False |
 | CockroachDB | False | True | False | True | True | True | True | True | False | True | False | False | False | False |
 | Couchbase | False | False | False | True | False | False | False | True | False | False | False | False | False | False |
 | CrateDB | False | False | False | True | False | False | False | True | False | False | False | False | False | False |
@@ -492,7 +486,7 @@ Integration with platform features and metadata handling.
 | --- | --- | --- | --- | --- |
 | Amazon Athena | False | False | False | False |
 | Amazon DynamoDB | False | False | False | False |
-| Amazon Redshift | False | False | False | False |
+| Amazon Redshift | False | False | True | False |
 | Apache Doris | False | False | False | False |
 | Apache Drill | True | False | False | False |
 | Apache Druid | False | False | False | False |
@@ -502,12 +496,11 @@ Integration with platform features and metadata handling.
 | Apache Pinot | False | False | False | False |
 | Apache Solr | False | False | False | False |
 | Apache Spark SQL | True | True | True | False |
-| Ascend | False | False | False | False |
 | Aurora MySQL (Data API) | False | False | False | False |
 | Aurora PostgreSQL (Data API) | False | False | True | False |
 | Azure Synapse | False | False | False | False |
-| ClickHouse | False | False | False | False |
-| ClickHouse Connect (Superset) | False | False | False | False |
+| ClickHouse | False | False | True | False |
+| ClickHouse (sqlalchemy) | False | False | True | False |
 | CockroachDB | False | False | True | False |
 | Couchbase | False | False | False | False |
 | CrateDB | False | False | False | False |
@@ -572,6 +565,7 @@ Adding a new database to Superset involves creating a DB engine spec file with a
 ```python
 from superset.db_engine_specs.base import BaseEngineSpec, DatabaseCategory
 
+
 class MyDatabaseEngineSpec(BaseEngineSpec):
     engine = "mydatabase"
     engine_name = "My Database"
@@ -582,7 +576,6 @@ class MyDatabaseEngineSpec(BaseEngineSpec):
         "category": DatabaseCategory.TRADITIONAL_RDBMS,
         "pypi_packages": ["my-database-driver"],
         "connection_string": "mydatabase://{username}:{password}@{host}:{port}/{database}",
-
         # Recommended fields
         "logo": "mydatabase.svg",
         "homepage_url": "https://mydatabase.example.com/",
@@ -595,6 +588,7 @@ class MyDatabaseEngineSpec(BaseEngineSpec):
 ```python
 from superset.db_engine_specs.base import BaseEngineSpec, DatabaseCategory
 
+
 class MyDatabaseEngineSpec(BaseEngineSpec):
     engine = "mydatabase"
     engine_name = "My Database"
@@ -605,13 +599,11 @@ class MyDatabaseEngineSpec(BaseEngineSpec):
         "category": DatabaseCategory.TRADITIONAL_RDBMS,
         "pypi_packages": ["my-database-driver"],
         "connection_string": "mydatabase://{username}:{password}@{host}:{port}/{database}",
-
         # Recommended fields
         "logo": "mydatabase.svg",  # Logo file in docs/static/img/databases/
         "logo_dark": "mydatabase-dark.svg",  # Optional variant for dark theme
         "homepage_url": "https://mydatabase.example.com/",
         "default_port": 5432,
-
         # Optional fields
         "docs_url": "https://mydatabase.example.com/docs",
         "notes": "Any special notes about configuration or usage.",
@@ -697,6 +689,7 @@ If your database is PostgreSQL-compatible, inherit from `PostgresBaseEngineSpec`
 
 ```python
 from superset.db_engine_specs.postgres import PostgresBaseEngineSpec
+
 
 class MyPostgresCompatibleEngineSpec(PostgresBaseEngineSpec):
     engine = "mydb"
@@ -985,7 +978,7 @@ _default_column_type_mappings: tuple[ColumnTypeMapping, ...] = (
         types.Boolean(),
         GenericDataType.BOOLEAN,
     ),
-    ...
+    ...,
 )
 ```
 
@@ -993,6 +986,7 @@ But you might want to implement more specific types in the DB engine spec, or co
 
 ```python
 from sqlalchemy.dialects.mssql.base import SMALLDATETIME
+
 
 class MssqlEngineSpec(BaseEngineSpec):
     ...
@@ -1057,7 +1051,6 @@ from superset.constants import PASSWORD_MASK
 
 
 class BigQueryEngineSpec(BaseEngineSpec):
-
     @classmethod
     def mask_encrypted_extra(cls, encrypted_extra: str | None) -> str | None:
         if encrypted_extra is None:
@@ -1076,11 +1069,7 @@ class BigQueryEngineSpec(BaseEngineSpec):
         return json.dumps(config)
 
     @classmethod
-    def unmask_encrypted_extra(
-        cls,
-        old: str | None,
-        new: str | None
-    ) -> str | None:
+    def unmask_encrypted_extra(cls, old: str | None, new: str | None) -> str | None:
         if old is None or new is None:
             return new
 
@@ -1122,7 +1111,6 @@ For example, the Google Sheets DB engine spec implements this via the `get_url_f
 
 ```python
 class GSheetsEngineSpec(ShillelaghEngineSpec):
-
     @classmethod
     def get_url_for_impersonation(
         cls,
@@ -1151,14 +1139,15 @@ Note that this API is still experimental and evolving quickly, subject to breaki
 
 ```python
 class BaseEngineSpec:
-
     supports_oauth2 = True
     oauth2_exception = OAuth2RedirectError
 
-    oauth2_scope = " ".join([
-        "https://example.org/scope1",
-        "https://example.org/scope2",
-    ])
+    oauth2_scope = " ".join(
+        [
+            "https://example.org/scope1",
+            "https://example.org/scope2",
+        ]
+    )
     oauth2_authorization_request_uri = "https://example.org/authorize"
     oauth2_token_request_uri = "https://example.org/token"
 ```
@@ -1218,7 +1207,6 @@ from superset.db_engine_specs.exceptions import SupersetDBAPIDatabaseError
 
 
 class ClickHouseEngineSpec(ClickHouseBaseEngineSpec):
-
     @classmethod
     def get_dbapi_exception_mapping(cls) -> dict[type[Exception], type[Exception]]:
         return {NewConnectionError: SupersetDBAPIDatabaseError}

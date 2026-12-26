@@ -33,8 +33,10 @@ import FilterDivider from './FilterControls/FilterDivider';
 export const useFilterControlFactory = (
   dataMaskSelected: DataMaskStateWithId,
   onFilterSelectionChange: (filter: Filter, dataMask: DataMask) => void,
-  clearAllTriggers?: Record<string, boolean>,
+  clearAllTriggers?: Record<string, boolean | DataMask>,
   onClearAllComplete?: (filterId: string) => void,
+  cascadeReinitTriggers?: Record<string, number>,
+  onCascadeReinitComplete?: (filterId: string) => void,
 ) => {
   const filters = useFilters();
   const filterValues = useMemo(
@@ -77,6 +79,8 @@ export const useFilterControlFactory = (
           overflow={overflow}
           clearAllTrigger={clearAllTriggers?.[filter.id]}
           onClearAllComplete={() => onClearAllComplete?.(filter.id)}
+          cascadeReinitTrigger={cascadeReinitTriggers?.[filter.id]}
+          onCascadeReinitComplete={() => onCascadeReinitComplete?.(filter.id)}
         />
       );
     },
@@ -86,6 +90,8 @@ export const useFilterControlFactory = (
       onFilterSelectionChange,
       clearAllTriggers,
       onClearAllComplete,
+      cascadeReinitTriggers,
+      onCascadeReinitComplete,
     ],
   );
 

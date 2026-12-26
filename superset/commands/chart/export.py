@@ -18,7 +18,8 @@
 
 import logging
 from collections.abc import Iterator
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 import yaml
 
@@ -35,7 +36,9 @@ from superset.connectors.sqla.models import SqlaTable
 from superset.daos.dataset import DatasetDAO
 from superset.models.annotations import AnnotationLayer
 from superset.models.slice import Slice
+from superset.models.helpers import skip_visibility_filter
 from superset.semantic_layers.import_export import export_view_reference
+from superset.semantic_layers.models import SemanticView
 from superset.tags.models import TagType
 from superset.utils.dict_import_export import (
     EXPORT_VERSION,
@@ -109,8 +112,14 @@ class ExportChartsCommand(ExportModelsCommand):
 
         payload["version"] = EXPORT_VERSION
         if model.datasource_type == "semantic_view":
-            if model.semantic_view:
-                payload["datasource_ref"] = export_view_reference(model.semantic_view)
+            # An archived view still exists and keeps its identity, so the
+            # chart's reference is exported; the relationship hides it.
+            view: SemanticView | None = model.semantic_view
+            if view is None and model.datasource_id is not None:
+                with skip_visibility_filter(db.session, SemanticView):
+                    view = db.session.get(SemanticView, model.datasource_id)
+            if view:
+                payload["datasource_ref"] = export_view_reference(view)
         elif dataset := find_chart_dataset(model):
             payload["dataset_uuid"] = str(dataset.uuid)
 

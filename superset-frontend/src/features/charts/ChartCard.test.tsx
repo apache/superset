@@ -109,6 +109,13 @@ test('renders the chart title', () => {
   expect(screen.getByText('Sample Chart')).toBeInTheDocument();
 });
 
+test('shows the download icon in the chart export menu item', async () => {
+  renderCard(createMemoryHistory());
+  fireEvent.click(screen.getByTestId('chart-card-menu'));
+  const exportButton = await screen.findByTestId('chart-list-export-option');
+  expect(within(exportButton).getByTestId('download')).toBeInTheDocument();
+});
+
 test.each([true, false])(
   'keyboard reaches permission hints before opening the menu (soft delete=%s)',
   async enabled => {

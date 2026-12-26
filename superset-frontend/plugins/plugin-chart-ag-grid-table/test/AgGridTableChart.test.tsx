@@ -196,10 +196,17 @@ test('AgGridTableChart reorders header groups without a chart refresh', async ()
       ),
     });
 
+  // ag-grid 37 keeps header group elements in place and moves them with
+  // `left`, so DOM order no longer reflects what the user sees. Read the
+  // labels in column (aria-colindex) order instead.
   const groupLabels = (): string[] =>
-    Array.from(document.querySelectorAll('.ag-header-group-cell')).map(
-      cell => cell.textContent ?? '',
-    );
+    Array.from(document.querySelectorAll('.ag-header-group-cell'))
+      .sort(
+        (a, b) =>
+          Number(a.getAttribute('aria-colindex')) -
+          Number(b.getAttribute('aria-colindex')),
+      )
+      .map(cell => cell.textContent ?? '');
 
   const { rerender } = render(renderChart([namesGroup, metricsGroup]));
 
@@ -289,7 +296,10 @@ test('AgGridTableChart renders with server pagination', async () => {
   });
 
   expect(screen.getByText('Page Size:')).toBeInTheDocument();
-  expect(screen.getByText('Page')).toBeInTheDocument();
+  // ag-grid 37 renders "Page [input] of N" as one phrase, not a separate "Page" node.
+  expect(
+    document.querySelector('.ag-paging-description')?.textContent,
+  ).toContain('Page');
 
   const paginationEl = screen.getByText('Page Size:').closest('div')!;
   const paginationText = paginationEl.textContent;
@@ -329,10 +339,69 @@ test('AgGridTableChart renders with search enabled', async () => {
   const searchContainer = document.querySelector('.search-container');
   expect(searchContainer).toBeInTheDocument();
 
-  const searchInput = screen.getByPlaceholderText('Search');
+  const searchInput = screen.getByPlaceholderText('3 records...');
   expect(searchInput).toBeInTheDocument();
   expect(searchInput).toHaveAttribute('type', 'text');
   expect(searchInput).toHaveAttribute('id', 'filter-text-box');
+  expect(searchInput).toHaveAccessibleName('Search 3 records');
+});
+
+test('AgGridTableChart search box uses the singular form for one record', async () => {
+  const props = transformProps({
+    ...testData.basic,
+    rawFormData: { ...testData.basic.rawFormData, include_search: true },
+    queriesData: [
+      {
+        ...testData.basic.queriesData[0],
+        data: [testData.basic.queriesData[0].data[0]],
+      },
+    ],
+  });
+  props.includeSearch = true;
+
+  render(
+    ProviderWrapper({
+      children: (
+        <AgGridTableChart
+          {...props}
+          setDataMask={mockSetDataMask}
+          slice_id={1}
+        />
+      ),
+    }),
+  );
+
+  const searchInput = await screen.findByPlaceholderText('1 record...');
+  expect(searchInput).toHaveAccessibleName('Search 1 record');
+});
+
+test('AgGridTableChart search box counts every record under server pagination', async () => {
+  const props = transformProps({
+    ...testData.basic,
+    rawFormData: {
+      ...testData.basic.rawFormData,
+      include_search: true,
+      server_pagination: true,
+    },
+  });
+  props.includeSearch = true;
+
+  render(
+    ProviderWrapper({
+      children: (
+        <AgGridTableChart
+          {...props}
+          serverPagination
+          rowCount={1234}
+          setDataMask={mockSetDataMask}
+          slice_id={1}
+        />
+      ),
+    }),
+  );
+
+  const searchInput = await screen.findByPlaceholderText('1234 records...');
+  expect(searchInput).toHaveAccessibleName('Search 1234 records');
 });
 
 test('AgGridTableChart hides Search by dropdown if includeSearch is false', async () => {
@@ -1279,8 +1348,8 @@ test('AgGridTableChart emits column state with aggFunc through the debounced sav
     timeout: 5000,
   });
 
-  const savedState =
-    onChartStateChange.mock.calls[onChartStateChange.mock.calls.length - 1][0];
+  const [savedState] =
+    onChartStateChange.mock.calls[onChartStateChange.mock.calls.length - 1];
   const savedColumn = (savedState.columnState as ColumnState[]).find(
     col => col.colId === 'sum__num',
   );

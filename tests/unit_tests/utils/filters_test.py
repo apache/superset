@@ -67,7 +67,7 @@ def test_get_dataset_access_filters(mocker: MockerFixture) -> None:
 def test_get_dataset_access_filters_extra_clauses(mocker: MockerFixture) -> None:
     """Named ``extra_access_clauses`` are OR-ed into the filter (the seam the
     dashboard and chart list filters use for the semantic-layer grant
-    clause, SC-119500)."""
+    clause)."""
     # pylint: disable=import-outside-toplevel
     from sqlalchemy import column
 
@@ -397,9 +397,11 @@ def test_is_excluded_by_extra_access_matches_the_filter(
         current_app.config,
         {
             "EXTRA_ACCESS_QUERY_EXCLUSIONS": {
-                "charts": lambda _uid: db.session.query(Slice.id)
-                .filter(Slice.id == excluded.id)
-                .subquery()
+                "charts": lambda _uid: (
+                    db.session.query(Slice.id)
+                    .filter(Slice.id == excluded.id)
+                    .subquery()
+                )
             }
         },
     )

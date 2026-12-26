@@ -17,7 +17,7 @@
  * under the License.
  */
 
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { SupersetClient } from '@superset-ui/core';
 import { useListViewResource } from 'src/views/CRUD/hooks';
@@ -29,6 +29,7 @@ import SubMenu, { SubMenuProps } from 'src/features/home/SubMenu';
 import { ConfirmStatusChange, DeleteModal } from '@superset-ui/core/components';
 import {
   ListView,
+  type ListViewColumn,
   ListViewFilterOperator as FilterOperator,
   ListViewActionsBar,
   type ListViewProps,
@@ -73,6 +74,61 @@ enum ModalType {
   DUPLICATE = 'duplicate',
 }
 
+// Defined at module scope so the cells keep a stable component type across
+// renders; nested definitions would remount the cells on every render
+// (see #45312).
+function RoleNameCell({
+  row: {
+    original: { name },
+  },
+}: {
+  row: { original: RoleObject };
+}) {
+  return <span>{name}</span>;
+}
+
+function RoleActionsCell({
+  role,
+  isAdmin,
+  onEdit,
+  onDuplicate,
+  onDelete,
+}: {
+  role: RoleObject;
+  isAdmin: boolean;
+  onEdit: (role: RoleObject) => void;
+  onDuplicate: (role: RoleObject) => void;
+  onDelete: (role: RoleObject) => void;
+}) {
+  const actions = isAdmin
+    ? [
+        {
+          label: 'role-list-edit-action',
+          tooltip: t('Edit role'),
+          placement: 'bottom',
+          icon: 'EditOutlined',
+          onClick: () => onEdit(role),
+        },
+        {
+          label: 'role-list-duplicate-action',
+          tooltip: t('Duplicate role'),
+          placement: 'bottom',
+          icon: 'CopyOutlined',
+          onClick: () => onDuplicate(role),
+        },
+        {
+          label: 'role-list-delete-action',
+          tooltip: t('Delete role'),
+          placement: 'bottom',
+          icon: 'DeleteOutlined',
+          onClick: () => onDelete(role),
+        },
+      ]
+    : [];
+
+  return <ListViewActionsBar actions={actions as ListViewActionProps[]} />;
+}
+
 function RolesList({ addDangerToast, addSuccessToast, user }: RolesListProps) {
   const {
     state: {
@@ -95,8 +151,10 @@ function RolesList({ addDangerToast, addSuccessToast, user }: RolesListProps) {
     add: false,
     duplicate: false,
   });
-  const openModal = (type: ModalType) =>
-    setModalState(prev => ({ ...prev, [type]: true }));
+  const openModal = useCallback(
+    (type: ModalType) => setModalState(prev => ({ ...prev, [type]: true })),
+    [],
+  );
   const closeModal = (type: ModalType) =>
     setModalState(prev => ({ ...prev, [type]: false }));
 
@@ -145,23 +203,50 @@ function RolesList({ addDangerToast, addSuccessToast, user }: RolesListProps) {
   };
 
   const initialSort = [{ id: 'name', desc: true }];
-  const columns = useMemo(
+
+  const handleEditRole = useCallback(
+    (role: RoleObject) => {
+      setCurrentRole(role);
+      openModal(ModalType.EDIT);
+    },
+    [openModal],
+  );
+  const handleDuplicateRole = useCallback(
+    (role: RoleObject) => {
+      setCurrentRole(role);
+      openModal(ModalType.DUPLICATE);
+    },
+    [openModal],
+  );
+
+  // Stable across renders so the actions cell is not recreated (see #45312).
+  const renderActionsCell = useCallback(
+    ({ row: { original } }: { row: { original: RoleObject } }) => (
+      <RoleActionsCell
+        role={original}
+        isAdmin={isAdmin}
+        onEdit={handleEditRole}
+        onDuplicate={handleDuplicateRole}
+        onDelete={setRoleCurrentlyDeleting}
+      />
+    ),
+    [isAdmin, handleEditRole, handleDuplicateRole],
+  );
+
+  const columns = useMemo<ListViewColumn<RoleObject>[]>(
     () => [
       {
         accessor: 'name',
         id: 'name',
         Header: t('Name'),
-        size: 'xxl',
-        Cell: ({
-          row: {
-            original: { name },
-          },
-        }: any) => <span>{name}</span>,
+        layout: 'title',
+        Cell: RoleNameCell,
       },
       {
         accessor: 'user_ids',
         id: 'user_ids',
         Header: t('Users'),
+        layout: 'tags',
         hidden: true,
         Cell: ({ row: { original } }: any) => original.user_ids.join(', '),
       },
@@ -169,6 +254,7 @@ function RolesList({ addDangerToast, addSuccessToast, user }: RolesListProps) {
         accessor: 'group_ids',
         id: 'group_ids',
         Header: t('Groups'),
+        layout: 'tags',
         hidden: true,
         Cell: ({ row: { original } }: any) => original.group_ids.join(', '),
       },
@@ -176,60 +262,21 @@ function RolesList({ addDangerToast, addSuccessToast, user }: RolesListProps) {
         accessor: 'permission_ids',
         id: 'permission_ids',
         Header: t('Permissions'),
+        layout: 'tags',
         hidden: true,
         Cell: ({ row: { original } }: any) =>
           original.permission_ids.join(', '),
       },
       {
-        Cell: ({ row: { original } }: any) => {
-          const handleEdit = () => {
-            setCurrentRole(original);
-            openModal(ModalType.EDIT);
-          };
-          const handleDelete = () => setRoleCurrentlyDeleting(original);
-          const handleDuplicate = () => {
-            setCurrentRole(original);
-            openModal(ModalType.DUPLICATE);
-          };
-
-          const actions = isAdmin
-            ? [
-                {
-                  label: 'role-list-edit-action',
-                  tooltip: t('Edit role'),
-                  placement: 'bottom',
-                  icon: 'EditOutlined',
-                  onClick: handleEdit,
-                },
-                {
-                  label: 'role-list-duplicate-action',
-                  tooltip: t('Duplicate role'),
-                  placement: 'bottom',
-                  icon: 'CopyOutlined',
-                  onClick: handleDuplicate,
-                },
-                {
-                  label: 'role-list-delete-action',
-                  tooltip: t('Delete role'),
-                  placement: 'bottom',
-                  icon: 'DeleteOutlined',
-                  onClick: handleDelete,
-                },
-              ]
-            : [];
-
-          return (
-            <ListViewActionsBar actions={actions as ListViewActionProps[]} />
-          );
-        },
+        Cell: renderActionsCell,
         Header: t('Actions'),
         id: 'actions',
         disableSortBy: true,
         hidden: !isAdmin,
-        size: 'xl',
+        layout: 'actions',
       },
     ],
-    [isAdmin],
+    [isAdmin, renderActionsCell],
   );
 
   const subMenuButtons: SubMenuProps['buttons'] = [];

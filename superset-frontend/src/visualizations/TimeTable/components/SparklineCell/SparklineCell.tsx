@@ -132,8 +132,8 @@ const SparklineCell = ({
   }, [showYAxis, numberFormat, min, max]);
 
   const innerWidth = width - margin.left - margin.right;
-  const xAccessor = (d: { x: number; y: number }) => d.x;
-  const yAccessor = (d: { x: number; y: number }) => d.y;
+  const xAccessor = (d: { x: number; y: number | null }) => d.x;
+  const yAccessor = (d: { x: number; y: number | null }) => d.y;
 
   const chartSeriesMap: Record<
     SparkType,
@@ -208,7 +208,10 @@ const SparklineCell = ({
               return null;
             }
 
-            const value = data[idx] ?? 0;
+            const value = data[idx];
+            if (value === null || value === undefined) {
+              return null;
+            }
             const timeValue = entries[idx]?.time;
 
             return (
@@ -231,7 +234,10 @@ const SparklineCell = ({
                   <div
                     css={() => ({
                       color: theme.colorTextSecondary,
-                      fontSize: '12px',
+                      // Use em so secondary timestamp scales with the
+                      // surrounding cell font-size when users adjust
+                      // browser default text size (WCAG 1.4.4).
+                      fontSize: '0.85em',
                     })}
                   >
                     {formatTime(

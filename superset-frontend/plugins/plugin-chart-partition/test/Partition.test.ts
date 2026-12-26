@@ -16,7 +16,88 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import Partition from '../src/Partition';
+import { hierarchy } from 'd3-hierarchy';
+import Partition, {
+  compareSortKeys,
+  formatNodeName,
+  init,
+  NULL_STRING,
+  PartitionDataNode,
+  PartitionNode,
+} from '../src/Partition';
+import transformData from '../src/transformData';
+
+// Mirrors the uneven-branching repro from #43727: category "B" has no
+// sub_subcategory (terminates one level shallower than "A"), which used to
+// be enough to throw off the shared "previous node" traversal heuristic.
+function buildUnevenTree(): PartitionDataNode {
+  return {
+    name: 'Metric',
+    val: 4,
+    children: [
+      {
+        name: 'B',
+        val: 2,
+        children: [{ name: 'B1', val: 2 }],
+      },
+      {
+        name: 'A',
+        val: 2,
+        children: [
+          {
+            name: 'A1',
+            val: 2,
+            children: [
+              { name: 'A1a', val: 1 },
+              { name: 'A1b', val: 1 },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function buildInitializedNodes(data: PartitionDataNode): PartitionNode[] {
+  const root = hierarchy<PartitionDataNode>(data) as unknown as PartitionNode;
+  // Populate the name/weight/sum fields init() relies on, the same way
+  // Icicle's drawVis does before calling init(). Without this, every
+  // node's `name` stays undefined and byName lookups below collapse to a
+  // single key.
+  root.eachAfter(n => {
+    n.name = Array.isArray(n.data.name)
+      ? n.data.name[n.data.name.length - 1]
+      : n.data.name;
+    n.weight = n.data.val ?? 0;
+  });
+  root.eachAfter(n => {
+    n.sum = n.children ? n.children.reduce((a, v) => a + v.weight, 0) || 1 : 1;
+  });
+
+  return init(root);
+}
+
+test('keeps every node within its own parent band, even when a sibling branch terminates early', () => {
+  const nodes = buildInitializedNodes(buildUnevenTree());
+
+  nodes.forEach(n => {
+    if (!n.parent) return;
+    expect(n.x).toBeGreaterThanOrEqual(n.parent.x - 1e-9);
+    expect(n.x + n.dx).toBeLessThanOrEqual(n.parent.x + n.parent.dx + 1e-9);
+  });
+});
+
+test('positions descendants of the deeper branch relative to their true ancestors', () => {
+  const nodes = buildInitializedNodes(buildUnevenTree());
+  const byName = Object.fromEntries(nodes.map(n => [n.name, n]));
+
+  // Before the fix, A1a/A1b were reset to x=0 (B's band) instead of being
+  // positioned within A1's band, because the first node reached at depth 3
+  // belonged to A -- the branch that kept going -- not to B, the first
+  // branch visited in breadth-first order.
+  expect(byName.A1a.x).toBeCloseTo(byName.A1.x);
+  expect(byName.A1b.x).toBeCloseTo(byName.A1.x + byName.A1a.dx);
+});
 
 const CHART_WIDTH = 400;
 const CHART_HEIGHT = 300;
@@ -126,4 +207,220 @@ test('clamps the tooltip to the chart origin when it is wider than the chart', (
   const tooltip = hoverAt(CHART_WIDTH / 2, 100);
 
   expect(parseFloat(tooltip.style.left)).toBe(0);
+});
+
+test.each([
+  { value: null, expected: NULL_STRING },
+  { value: undefined, expected: NULL_STRING },
+  { value: 'alpha', expected: 'alpha' },
+  { value: 0, expected: '0' },
+  { value: false, expected: 'false' },
+  { value: '', expected: '' },
+])('formatNodeName($value) returns $expected', ({ value, expected }) => {
+  expect(formatNodeName(value)).toBe(expected);
+});
+
+// SQL NULL dimension values (#43547) must get a visible <NULL> label on the
+// chart and in the tooltip, at every grouping level.
+const nullDimensionData = transformData(
+  [
+    { category: 'alpha', sub: 'x', value: 30 },
+    { category: null, sub: 'y', value: 50 },
+    { category: 'beta', sub: null, value: 20 },
+  ],
+  { groupbyLabels: ['category', 'sub'], metricLabels: ['value'] },
+);
+
+function renderNullDimensionChart(useRichTooltip: boolean): SVGGElement[] {
+  Partition(container, {
+    ...props,
+    data: nullDimensionData,
+    levels: ['category', 'sub'],
+    metrics: ['value'],
+    useRichTooltip,
+  });
+  return Array.from(container.querySelectorAll<SVGGElement>('svg g'));
+}
+
+function hoverGroup(group: SVGGElement): HTMLElement {
+  group.dispatchEvent(
+    new MouseEvent('mousemove', { bubbles: true, clientX: 50, clientY: 100 }),
+  );
+  return container.querySelector('.partition-tooltip') as HTMLElement;
+}
+
+test('labels a NULL dimension value as <NULL> on the chart', () => {
+  const labels = renderNullDimensionChart(false).map(
+    group => group.querySelector('text')?.textContent,
+  );
+
+  expect(labels).toContain(`${NULL_STRING}: 50`);
+  expect(labels).toContain(`${NULL_STRING}: 20`);
+  expect(labels.some(label => label?.startsWith('null'))).toBe(false);
+});
+
+test('shows a NULL dimension value as <NULL> in the tooltip', () => {
+  const nullGroup = renderNullDimensionChart(false).find(
+    group => group.querySelector('text')?.textContent === `${NULL_STRING}: 50`,
+  );
+  if (!nullGroup) throw new Error('expected a <NULL> node');
+
+  const tooltip = hoverGroup(nullGroup);
+
+  expect(tooltip.querySelector('tbody')?.textContent).toContain(NULL_STRING);
+});
+
+test('shows NULL ancestors as <NULL> in the rich tooltip', () => {
+  const leaf = renderNullDimensionChart(true).find(
+    group => group.querySelector('text')?.textContent === 'y: 50',
+  );
+  if (!leaf) throw new Error('expected the y leaf node');
+
+  const cells = Array.from(hoverGroup(leaf).querySelectorAll('td')).map(
+    cell => cell.textContent,
+  );
+
+  expect(cells).toEqual(expect.arrayContaining([NULL_STRING, 'y']));
+});
+
+test('renders dimension names as text in the tooltip', () => {
+  Partition(container, {
+    ...props,
+    data: [
+      {
+        name: 'sum__num',
+        val: 100,
+        children: [{ name: '<b>boy</b> & co', val: 100 }],
+      },
+    ],
+  });
+  const groups = Array.from(container.querySelectorAll<SVGGElement>('svg g'));
+  const tooltip = hoverGroup(groups[1]);
+
+  expect(tooltip.querySelector('b')).toBeNull();
+  expect(tooltip.querySelector('tbody')?.textContent).toContain(
+    '<b>boy</b> & co',
+  );
+});
+
+test('breaks equal-weight ties between numeric groups in numeric order', () => {
+  Partition(container, {
+    ...props,
+    data: [
+      {
+        name: 'sum__num',
+        val: 100,
+        // Numeric dimension values arrive as numbers in the chart data.
+        children: [
+          { name: 2, val: 50 },
+          { name: 10, val: 50 },
+        ],
+      },
+    ],
+  });
+  const labels = Array.from(container.querySelectorAll('svg g text')).map(
+    text => text.textContent,
+  );
+
+  // Ties sort by the raw value, descending: 10 before 2, not "2" before "10".
+  expect(labels.slice(1)).toEqual(['10: 50', '2: 50']);
+});
+
+test.each([
+  { a: 2, b: 10, sign: -1 },
+  { a: 'b', b: 'a', sign: 1 },
+  { a: 'x', b: 'x', sign: 0 },
+  { a: null, b: 0, sign: -1 },
+  { a: 'a', b: undefined, sign: 1 },
+  { a: null, b: undefined, sign: 0 },
+  // BIGINT columns arrive as native bigint, alone or next to numbers.
+  { a: 9007199254740993n, b: 10000000000000000n, sign: -1 },
+  { a: 10n, b: 2, sign: 1 },
+  { a: 2, b: 10n, sign: -1 },
+  { a: 1, b: 1n, sign: 0 },
+  // Beyond Number.MAX_SAFE_INTEGER: no rounding through Number().
+  { a: 9007199254740993n, b: 9007199254740992, sign: 1 },
+  { a: null, b: 1n, sign: -1 },
+])('compareSortKeys($a, $b) has sign $sign', ({ a, b, sign }) => {
+  expect(Math.sign(compareSortKeys(a, b))).toBe(sign);
+});
+
+test('keeps the numerically larger BIGINT group when the partition limit prunes a tie', () => {
+  Partition(container, {
+    ...props,
+    partitionLimit: 1,
+    data: [
+      {
+        name: 'sum__num',
+        val: 100,
+        // As strings these sort the other way round ("9..." > "1...").
+        children: [
+          { name: 9007199254740993n, val: 50 },
+          { name: 10000000000000000n, val: 50 },
+        ],
+      },
+    ],
+  });
+  const labels = Array.from(container.querySelectorAll('svg g text')).map(
+    text => text.textContent,
+  );
+
+  expect(labels.slice(1)).toEqual(['10000000000000000: 50']);
+});
+
+// A NULL timestamp on a time series must still get the <NULL> label
+// rather than timeFormat(null)'s "null". The tree is built by hand, in the
+// metric -> date -> group shape transformData gives a time series, so the
+// test doesn't depend on whether transformData keeps NULL-timestamp rows.
+const NULL_DATE_TS = Date.UTC(2020, 0, 1);
+const nullDateData: PartitionDataNode[] = [
+  {
+    name: 'value',
+    val: 30,
+    children: [
+      {
+        name: null,
+        val: 10,
+        children: [{ name: [null, 'boy'], val: 10 }],
+      },
+      {
+        name: NULL_DATE_TS,
+        val: 20,
+        children: [{ name: [NULL_DATE_TS, 'girl'], val: 20 }],
+      },
+    ],
+  },
+];
+
+function renderNullDateChart(): SVGGElement[] {
+  Partition(container, {
+    ...props,
+    data: nullDateData,
+    levels: ['gender'],
+    metrics: ['value'],
+    timeSeriesOption: 'time_series',
+  });
+  return Array.from(container.querySelectorAll<SVGGElement>('svg g'));
+}
+
+test('labels a NULL date as <NULL> on a time series chart', () => {
+  const labels = renderNullDateChart().map(
+    group => group.querySelector('text')?.textContent,
+  );
+
+  expect(labels).toContain(`${NULL_STRING}: 10`);
+  expect(labels).toContain('2020-01-01: 20');
+  expect(labels.some(label => label?.startsWith('null'))).toBe(false);
+});
+
+test('shows a NULL date as <NULL> in the time series tooltip', () => {
+  const nullDate = renderNullDateChart().find(
+    group => group.querySelector('text')?.textContent === `${NULL_STRING}: 10`,
+  );
+  if (!nullDate) throw new Error('expected a <NULL> date node');
+
+  const body = hoverGroup(nullDate).querySelector('tbody')?.textContent;
+
+  expect(body).toContain(NULL_STRING);
+  expect(body).not.toContain('null');
 });

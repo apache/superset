@@ -25,7 +25,10 @@ from flask import current_app
 
 from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.utils.decorators import transaction
-from superset.utils.pandas import detect_datetime_format
+from superset.utils.pandas import (
+    AmbiguousDatetimeFormatError,
+    detect_datetime_format,
+)
 
 if TYPE_CHECKING:
     from superset.models.core import Database
@@ -62,6 +65,8 @@ class DatetimeFormatDetector:
         :param dataset: The dataset containing the column
         :param column: The column to detect format for
         :return: Detected format string or None if detection fails
+        :raises AmbiguousDatetimeFormatError: If the sample fits both a month-first
+            and a day-first format
         """
         if not column.is_temporal:
             logger.debug(
@@ -137,7 +142,9 @@ class DatetimeFormatDetector:
             try:
                 df = database.run_with_sampling_read_limit_retry(
                     sql,
-                    lambda query_sql: database.get_df(query_sql, dataset.schema),
+                    lambda query_sql: database.get_df(
+                        query_sql, dataset.catalog, dataset.schema
+                    ),
                 )
             except Exception as ex:
                 logger.warning(
@@ -156,9 +163,13 @@ class DatetimeFormatDetector:
                 )
                 return None
 
-            # Detect format using existing utility
+            # Detect format using existing utility. The stored format also applies
+            # to rows outside this sample, so one that could be either month-first
+            # or day-first is left for each query to detect from its own rows.
             series = df[column.column_name]
-            detected_format = detect_datetime_format(series, self.sample_size)
+            detected_format = detect_datetime_format(
+                series, self.sample_size, allow_ambiguous=False
+            )
 
             if detected_format:
                 logger.info(
@@ -176,6 +187,9 @@ class DatetimeFormatDetector:
 
             return detected_format
 
+        except AmbiguousDatetimeFormatError:
+            # Unlike a failure, this says something about a stored format
+            raise
         except Exception as ex:
             # Database query failures (including a read limit still refusing
             # the sample after the bounded-read retry) are caught and logged
@@ -221,7 +235,21 @@ class DatetimeFormatDetector:
                 continue
 
             # Detect and store format
-            detected_format = self.detect_column_format(dataset, column)
+            try:
+                detected_format = self.detect_column_format(dataset, column)
+            except AmbiguousDatetimeFormatError as ex:
+                # A stored month-first format may have been a guess, so clear it.
+                # A day-first one was only stored when month-first didn't fit.
+                if column.datetime_format not in ex.formats[1:]:
+                    column.datetime_format = None
+                logger.info(
+                    "Column %s.%s fits both month-first and day-first formats",
+                    dataset.table_name,
+                    column.column_name,
+                )
+                results[column.column_name] = column.datetime_format
+                continue
+
             if detected_format:
                 column.datetime_format = detected_format
                 results[column.column_name] = detected_format

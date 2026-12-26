@@ -30,6 +30,24 @@ import { forceLoadAllCharts, restoreVirtualization } from './downloadUtils';
 
 const IMAGE_DOWNLOAD_QUALITY = 0.95;
 const PNG_SCALE = 2; // Higher quality for PNG
+
+/**
+ * Filter out CSS variables (--*) during style inlining to prevent memory explosion
+ * on large DOMs (e.g. Pivot Tables with Ant Design v6 theme variables).
+ * dom-to-image-more invokes filterStyles with (sourceElement, propertyName) or (propertyName).
+ */
+export const filterCssVariables = (
+  targetOrProp: Element | string,
+  maybeProp?: string,
+) => {
+  const propName =
+    typeof targetOrProp === 'string'
+      ? targetOrProp
+      : typeof maybeProp === 'string'
+        ? maybeProp
+        : '';
+  return !propName.startsWith('--');
+};
 // ECharts canvas charts (e.g. sunburst) bake their pixel detail into the on-screen backing
 // store (CSS size × devicePixelRatio). Copying that 1:1 and then letting the PNG path upscale
 // it via transform: scale(PNG_SCALE) only stretches the bitmap, producing a blurry export. To
@@ -66,9 +84,10 @@ const triggerDownload = (
   dataUrl: string,
   description: string,
   isPng: boolean,
+  filename?: string,
 ) => {
   const link = document.createElement('a');
-  link.download = `${generateFileStem(description)}.${isPng ? 'png' : 'jpg'}`;
+  link.download = `${filename || generateFileStem(description)}.${isPng ? 'png' : 'jpg'}`;
   link.href = dataUrl;
   link.click();
 };
@@ -344,7 +363,7 @@ const preserveCanvasContent = (
   });
 };
 
-const createEnhancedClone = (
+export const createEnhancedClone = (
   originalElement: Element,
   theme?: SupersetTheme,
   getInstanceByDom?: EChartsGetInstanceByDom,
@@ -382,6 +401,8 @@ export type ImageFormat = 'jpeg' | 'png';
 export interface DownloadImageOptions {
   format?: ImageFormat;
   backgroundType?: BackgroundType;
+  // Used as-is (extension appended) instead of the generated name-and-date stem.
+  filename?: string;
 }
 
 // Polls until scrollHeight is stable for minStablePolls consecutive intervals or maxMs elapses.
@@ -436,7 +457,7 @@ export default function downloadAsImageOptimized(
   addWarningToast?: (message: string) => void,
   addInfoToast?: (message: string) => void,
 ) {
-  const { format = 'jpeg', backgroundType = 'solid' } = options;
+  const { format = 'jpeg', backgroundType = 'solid', filename } = options;
 
   return async (event: SyntheticEvent) => {
     const elementToPrint = isExactSelector
@@ -568,6 +589,7 @@ export default function downloadAsImageOptimized(
         const agImageOptions = {
           bgcolor,
           filter,
+          filterStyles: filterCssVariables,
           quality: IMAGE_DOWNLOAD_QUALITY,
           height: imageHeight * scale,
           width: originalWidth * scale,
@@ -611,7 +633,7 @@ export default function downloadAsImageOptimized(
             : await domToImage.toJpeg(agRootWrapper, agImageOptions);
         }
 
-        triggerDownload(dataUrl, description, isPng);
+        triggerDownload(dataUrl, description, isPng, filename);
       } catch (error) {
         console.error('Creating image failed', error);
         addWarningToast?.(IMAGE_DOWNLOAD_FAILED_MESSAGE);
@@ -705,6 +727,7 @@ export default function downloadAsImageOptimized(
           ),
           description,
           isPng,
+          filename,
         );
         return;
       }
@@ -720,6 +743,7 @@ export default function downloadAsImageOptimized(
       const imageOptions = {
         bgcolor,
         filter,
+        filterStyles: filterCssVariables,
         quality: IMAGE_DOWNLOAD_QUALITY,
         height: clone.scrollHeight * scale,
         width: clone.scrollWidth * scale,
@@ -741,7 +765,7 @@ export default function downloadAsImageOptimized(
       cleanup();
       cleanup = null;
 
-      triggerDownload(dataUrl, description, isPng);
+      triggerDownload(dataUrl, description, isPng, filename);
     } catch (error) {
       console.error('Creating image failed', error);
       addWarningToast?.(IMAGE_DOWNLOAD_FAILED_MESSAGE);

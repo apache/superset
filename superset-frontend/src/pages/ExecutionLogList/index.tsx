@@ -23,10 +23,10 @@ import {
   extendedDayjs as dayjs,
   fDuration,
 } from '@superset-ui/core/utils/dates';
-import { useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Label, Tooltip } from '@superset-ui/core/components';
-import { ListView } from 'src/components';
+import { ListView, type ListViewColumn } from 'src/components';
 import SubMenu from 'src/features/home/SubMenu';
 import withToasts from 'src/components/MessageToasts/withToasts';
 import AlertStatusIcon from 'src/features/alerts/components/AlertStatusIcon';
@@ -38,6 +38,47 @@ import { AlertObject, LogObject } from 'src/features/alerts/types';
 import { AnnotationObject } from 'src/features/annotations/types';
 
 const PAGE_SIZE = 25;
+
+// Defined at module scope so the cells keep a stable component type across
+// renders; nested definitions would remount the cells on every render
+// (see #45312).
+function ExecutionLogStateCell({
+  state,
+  isReportEnabled,
+}: {
+  state: string;
+  isReportEnabled: boolean;
+}) {
+  return <AlertStatusIcon state={state} isReportEnabled={isReportEnabled} />;
+}
+
+function ExecutionLogDurationCell({
+  row: {
+    original: { start_dttm: startDttm, end_dttm: endDttm },
+  },
+}: {
+  row: { original: LogObject };
+}) {
+  return (
+    <Label monospace>
+      {fDuration(new Date(startDttm).getTime(), new Date(endDttm).getTime())}
+    </Label>
+  );
+}
+
+function ExecutionLogErrorCell({
+  row: {
+    original: { error_message = '' },
+  },
+}: {
+  row: { original: LogObject };
+}) {
+  return (
+    <Tooltip title={error_message} placement="topLeft">
+      <span>{error_message}</span>
+    </Tooltip>
+  );
+}
 
 const StyledHeader = styled.div`
   ${({ theme }) => css`
@@ -90,20 +131,28 @@ function ExecutionLog({
     }
   }, [alertId]);
 
+  // Stable across renders so the state cell is not recreated (see #45312).
+  const renderStateCell = useCallback(
+    ({
+      row: {
+        original: { state },
+      },
+    }: {
+      row: { original: LogObject };
+    }) => (
+      <ExecutionLogStateCell state={state} isReportEnabled={isReportEnabled} />
+    ),
+    [isReportEnabled],
+  );
+
   const initialSort = [{ id: 'start_dttm', desc: true }];
-  const columns = useMemo(
+  const columns = useMemo<ListViewColumn<LogObject>[]>(
     () => [
       {
-        Cell: ({
-          row: {
-            original: { state },
-          },
-        }: any) => (
-          <AlertStatusIcon state={state} isReportEnabled={isReportEnabled} />
-        ),
+        Cell: renderStateCell,
         accessor: 'state',
         Header: t('State'),
-        size: 'xs',
+        layout: 'statusIcon',
         disableSortBy: true,
         id: 'state',
       },
@@ -115,7 +164,7 @@ function ExecutionLog({
         }: any) => (executionId ? executionId.slice(0, 6) : 'none'),
         accessor: 'uuid',
         Header: t('Execution ID'),
-        size: 'xs',
+        layout: 'text',
         disableSortBy: true,
         id: 'uuid',
       },
@@ -129,6 +178,7 @@ function ExecutionLog({
         accessor: 'scheduled_dttm',
         Header: t('Scheduled at (UTC)'),
         id: 'scheduled_dttm',
+        layout: 'timestamp',
       },
       {
         Cell: ({
@@ -141,47 +191,30 @@ function ExecutionLog({
         Header: t('Start at (UTC)'),
         accessor: 'start_dttm',
         id: 'start_dttm',
+        layout: 'timestamp',
       },
       {
-        Cell: ({
-          row: {
-            original: { start_dttm: startDttm, end_dttm: endDttm },
-          },
-        }: {
-          row: { original: AnnotationObject };
-        }) => (
-          <Label monospace>
-            {fDuration(
-              new Date(startDttm).getTime(),
-              new Date(endDttm).getTime(),
-            )}
-          </Label>
-        ),
+        Cell: ExecutionLogDurationCell,
         Header: t('Duration'),
         disableSortBy: true,
         id: 'duration',
+        layout: 'timer',
       },
       {
         accessor: 'value',
         Header: t('Value'),
         id: 'value',
+        layout: 'count',
       },
       {
         accessor: 'error_message',
         Header: t('Error message'),
-        Cell: ({
-          row: {
-            original: { error_message = '' },
-          },
-        }: any) => (
-          <Tooltip title={error_message} placement="topLeft">
-            <span>{error_message}</span>
-          </Tooltip>
-        ),
+        Cell: ExecutionLogErrorCell,
         id: 'error_message',
+        layout: 'longtext',
       },
     ],
-    [isReportEnabled],
+    [renderStateCell],
   );
   const path = `/${isReportEnabled ? 'report' : 'alert'}/list/`;
   const ALERT_TEXT = t('Alert');
@@ -205,6 +238,13 @@ function ExecutionLog({
             <span>
               <Link to={path}>{t('Back to all')}</Link>
             </span>
+            {!isReportEnabled && (
+              <span>
+                <Link to={`/alert/${alertId}/log/history/`}>
+                  {t('Alert History Chart')}
+                </Link>
+              </span>
+            )}
           </StyledHeader>
         }
       />

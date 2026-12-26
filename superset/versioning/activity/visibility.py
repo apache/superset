@@ -34,10 +34,9 @@ latency on dashboard-scope responses with many related entities
 for the same entity set — not "may the requester READ this?" but "may
 they EDIT it?" — so the activity decorator can withhold change detail
 (editor identity, field diffs) for related entities the requester can
-only read (sc-120470, extending the sc-120001 edit gate to related
-records). It batch-loads the live rows with ``editors`` eager-loaded
-and delegates the predicate itself to
-``security_manager.is_editor``: the guest deny, the admin grant and the
+only read (extending the edit gate to related records). It batch-loads
+the live rows with ``editors`` eager-loaded and delegates the predicate
+itself to ``security_manager.is_editor``: the guest deny, the admin grant and the
 subject-id rules live there and must not be duplicated here, where they
 would silently drift. Resolution failures and unwired kinds deny.
 
@@ -212,6 +211,7 @@ def _resolve_visibility(
     from flask_appbuilder.models.sqla.interface import SQLAInterface
 
     from superset.charts.filters import ChartFilter
+    from superset.constants import SKIP_VISIBILITY_FILTER_CLASSES
     from superset.dashboards.filters import DashboardAccessFilter
     from superset.views.base import DatasourceFilter
 
@@ -253,6 +253,12 @@ def _resolve_visibility(
             continue
         model_cls = load_live_model(NAME_COLUMN[api_kind][0])
         access_filter = access_filter_classes[api_kind]("id", SQLAInterface(model_cls))
+        # Archived related rows still use their resource's normal read policy.
+        visibility_options = (
+            {SKIP_VISIBILITY_FILTER_CLASSES: {model_cls}}
+            if api_kind in {"Slice", "SqlaTable"}
+            else {}
+        )
 
         # Chunk the candidate ids to stay under SQLite's bind-variable floor
         # (a dashboard built from a large chart library can exceed it).
@@ -266,6 +272,7 @@ def _resolve_visibility(
             live_ids.update(
                 row[0]
                 for row in db.session.query(model_cls.id)
+                .execution_options(**visibility_options)
                 .filter(model_cls.id.in_(chunk))
                 .all()
             )
@@ -275,7 +282,9 @@ def _resolve_visibility(
             visible_ids.update(
                 row[0]
                 for row in access_filter.apply(
-                    db.session.query(model_cls.id).filter(model_cls.id.in_(chunk)),
+                    db.session.query(model_cls.id)
+                    .execution_options(**visibility_options)
+                    .filter(model_cls.id.in_(chunk)),
                     value=None,
                 ).all()
             )

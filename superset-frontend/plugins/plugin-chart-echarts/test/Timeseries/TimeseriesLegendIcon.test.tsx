@@ -267,6 +267,9 @@ test('TimeseriesLegend draws one icon per item and none for row breaks', () => {
         onToggle={jest.fn()}
         orientation={LegendOrientation.Top}
         showSelectors={false}
+        highlightMode={false}
+        onHighlightToggle={jest.fn()}
+        showHighlight={false}
       />
     </ThemeProvider>,
   );
@@ -307,6 +310,9 @@ test('TimeseriesLegend labels use the colours the ECharts legend theme uses', ()
         onToggle={jest.fn()}
         orientation={LegendOrientation.Top}
         showSelectors={false}
+        highlightMode={false}
+        onHighlightToggle={jest.fn()}
+        showHighlight={false}
       />
     </ThemeProvider>,
   );

@@ -35,6 +35,7 @@ DELETE
 ECharts
 EMAIL_REPORTS_CTA
 GROUP BY
+Handlebars
 NOT GROUPED BY
 OVERWRITE
 TEMPORAL_RANGE
@@ -45,12 +46,10 @@ bolt
 crontab
 error_message
 pivoted_xlsx
-schema1,schema2
 sql
 step-after
 step-before
 superset.example.com
-your-project-1234-a1
 deck.gl Geojson
 dttm
 p1

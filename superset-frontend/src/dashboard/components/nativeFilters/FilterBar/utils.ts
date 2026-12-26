@@ -17,20 +17,39 @@
  * under the License.
  */
 
+import { t } from '@apache-superset/core/translation';
 import {
+  DataMask,
   DataMaskStateWithId,
+  DataMaskWithId,
   ExtraFormData,
   Filter,
   FilterState,
   NativeFilterTarget,
+  type TimeRangeLimits,
 } from '@superset-ui/core';
-import { isEqual } from 'lodash-es';
-import { useSelector } from 'react-redux';
+import { isEqual, omit } from 'lodash-es';
+import { shallowEqual, useSelector } from 'react-redux';
 import { createSelector } from '@reduxjs/toolkit';
 import { areObjectsEqual } from 'src/reduxUtils';
 import { testWithId } from 'src/utils/testUtils';
+import { isEmptyFilterValue } from 'src/dataMask/utils';
 import { RootState } from 'src/dashboard/types';
 import { withChartDisplayLabels } from 'src/dashboard/util/withChartDisplayLabels';
+import {
+  chartHoldMode,
+  type ChartHoldMode,
+} from 'src/dashboard/actions/timeRangeLimits';
+import type { ChartHoldStatus } from 'src/dashboard/reducers/timeRangeLimits';
+import {
+  dashboardFilterLimits,
+  describeFailure,
+  hasLimits,
+  tableDatasetId,
+  type ChartRangeFailure,
+  type LimitCheck,
+  type LimitFailure,
+} from 'src/utils/timeRangeLimits';
 import { FilterElement } from './FilterControls/types';
 
 export const getOnlyExtraFormData = (
@@ -57,10 +76,8 @@ export const checkIsMissingRequiredValue = (
 
   if (!isRequired) return false;
 
-  const value = filterState?.value;
-
   // TODO: this property should be unhardcoded
-  return value === null || value === undefined;
+  return isEmptyFilterValue(filterState?.value, filter.filterType);
 };
 
 export const checkIsValidateError = (dataMask: DataMaskStateWithId) => {
@@ -68,14 +85,61 @@ export const checkIsValidateError = (dataMask: DataMaskStateWithId) => {
   return values.every(value => value.filterState?.validateStatus !== 'error');
 };
 
-export const checkIsApplyDisabled = (
+/**
+ * The required filters that are holding Apply back because they have no value.
+ *
+ * For filters that may have been auto-applied (e.g. requiredFirst filters),
+ * both the selected and the applied state are checked, to avoid false
+ * positives while the filter bar is still initializing.
+ */
+export const getMissingRequiredFilters = (
+  dataMaskSelected: DataMaskStateWithId,
+  dataMaskApplied: DataMaskStateWithId,
+  filters: Filter[],
+) =>
+  filters.filter(filter => {
+    const selectedDataMask = dataMaskSelected?.[filter?.id];
+    const selectedState = selectedDataMask?.filterState;
+    const appliedState = dataMaskApplied?.[filter?.id]?.filterState;
+
+    // If filter has value in selected state, it's not missing
+    if (!isEmptyFilterValue(selectedState?.value, filter.filterType)) {
+      return false;
+    }
+
+    // If filter is not in selected state at all (not initialized yet),
+    // check if it was auto-applied and has value in applied state
+    // This handles the case where auto-applied filters haven't synced to selected yet
+    if (!selectedDataMask) {
+      if (!isEmptyFilterValue(appliedState?.value, filter.filterType)) {
+        return false; // Not missing, it's auto-applied
+      }
+    }
+
+    // Otherwise, check if it's actually a required filter with missing value
+    // This includes cases where user explicitly cleared the value
+    // (selectedDataMask exists but value is undefined)
+    return checkIsMissingRequiredValue(filter, selectedState);
+  });
+
+/**
+ * Whether Apply is blocked by the filters, and which required filters are
+ * blocking it.
+ *
+ * Both answers come from one pass so they cannot disagree: the set of filters
+ * whose required values are checked depends on where the pending changes are,
+ * and a caller that wants to name the blockers has to use the same set.
+ *
+ * `missingRequiredFilters` is empty when there is nothing staged to apply,
+ * since "these filters need a value before the changes can be applied" would
+ * then describe changes that do not exist.
+ */
+export const getApplyState = (
   dataMaskSelected: DataMaskStateWithId,
   dataMaskApplied: DataMaskStateWithId,
   filtersInScope: Filter[],
   allFilters?: Filter[],
-) => {
-  if (!checkIsValidateError(dataMaskSelected)) return true;
-
+): { isDisabled: boolean; missingRequiredFilters: Filter[] } => {
   const selectedExtraFormData = getOnlyExtraFormData(dataMaskSelected);
   const appliedExtraFormData = getOnlyExtraFormData(dataMaskApplied);
 
@@ -87,9 +151,6 @@ export const checkIsApplyDisabled = (
     appliedExtraFormData,
     { ignoreUndefined: true },
   );
-
-  // If no changes at all, Apply should be disabled
-  if (dataEqual) return true;
 
   // Determine which filters to validate for required values
   const inScopeFilterIds = new Set(filtersInScope.map(f => f.id));
@@ -117,35 +178,34 @@ export const checkIsApplyDisabled = (
     ? allFilters
     : filtersInScope;
 
-  // Check if any required filter is missing a value
-  // For filters that may have been auto-applied (e.g., requiredFirst filters),
-  // check both selected and applied states to avoid false positives during initialization
-  const hasMissingRequiredFilter = filtersToValidateRequired.some(filter => {
-    const selectedDataMask = dataMaskSelected?.[filter?.id];
-    const selectedState = selectedDataMask?.filterState;
-    const appliedState = dataMaskApplied?.[filter?.id]?.filterState;
-
-    // If filter has value in selected state, it's not missing
-    if (selectedState?.value !== null && selectedState?.value !== undefined) {
-      return false;
-    }
-
-    // If filter is not in selected state at all (not initialized yet),
-    // check if it was auto-applied and has value in applied state
-    // This handles the case where auto-applied filters haven't synced to selected yet
-    if (!selectedDataMask) {
-      if (appliedState?.value !== null && appliedState?.value !== undefined) {
-        return false; // Not missing, it's auto-applied
-      }
-    }
-
-    // Otherwise, check if it's actually a required filter with missing value
-    // This includes cases where user explicitly cleared the value (selectedDataMask exists but value is undefined)
-    return checkIsMissingRequiredValue(filter, selectedState);
-  });
-
-  return hasMissingRequiredFilter;
+  // Check if any required filter is missing a value. The error that comes with
+  // it is drawn on the control, which may be folded away under "More filters",
+  // so Apply is the only place left to say which filter it belongs to.
+  const missingRequiredFilters = dataEqual
+    ? []
+    : getMissingRequiredFilters(
+        dataMaskSelected,
+        dataMaskApplied,
+        filtersToValidateRequired,
+      );
+  return {
+    isDisabled:
+      // If no changes at all, Apply should be disabled
+      dataEqual ||
+      !checkIsValidateError(dataMaskSelected) ||
+      missingRequiredFilters.length > 0,
+    missingRequiredFilters,
+  };
 };
+
+export const checkIsApplyDisabled = (
+  dataMaskSelected: DataMaskStateWithId,
+  dataMaskApplied: DataMaskStateWithId,
+  filtersInScope: Filter[],
+  allFilters?: Filter[],
+) =>
+  getApplyState(dataMaskSelected, dataMaskApplied, filtersInScope, allFilters)
+    .isDisabled;
 
 const chartsVerboseMapSelector = createSelector(
   [
@@ -177,10 +237,16 @@ const hasFilterValue = (value: unknown): boolean =>
 
 /**
  * Determines which filters should be applied when the Apply button is clicked.
+ *
+ * Out-of-scope filters are applied only when they hold a value, so an
+ * uninitialized control on another tab cannot wipe its applied selection.
+ * `forceApplyIds` overrides that for filters whose cleared value is
+ * intentional, such as descendants cleared by a parent filter change.
  */
 export const getFiltersToApply = (
   dataMaskSelected: DataMaskStateWithId,
   inScopeFilterIds: Set<string>,
+  forceApplyIds: ReadonlySet<string> = new Set(),
 ): string[] =>
   Object.entries(dataMaskSelected)
     .filter(([filterId, dataMask]) => {
@@ -190,7 +256,7 @@ export const getFiltersToApply = (
       const hasValue = hasFilterValue(dataMask.filterState?.value);
 
       // Apply if in-scope OR if out-of-scope with a value
-      return isInScope || hasValue;
+      return isInScope || hasValue || forceApplyIds.has(filterId);
     })
     .map(([filterId]) => filterId);
 
@@ -227,6 +293,11 @@ export const getAppliedFilterLogPayload = (
     ];
   });
 
+// Only `true` marks a filter as required first. Stored dashboard metadata can
+// hold other values (e.g. `{}`), which must not count as enabled.
+export const isRequiredFirst = (filter: Pick<Filter, 'requiredFirst'>) =>
+  filter.requiredFirst === true;
+
 export const FILTER_BAR_TEST_ID = 'filter-bar';
 export const getFilterBarTestId = testWithId(FILTER_BAR_TEST_ID);
 
@@ -234,7 +305,7 @@ export const getFilterBarTestId = testWithId(FILTER_BAR_TEST_ID);
  * Reduce a chart-customization target to just its datasource binding, dropping
  * the selected column(s) on a "clear all". The datasourceType MUST survive the
  * clear: dropping it would silently rebind a semantic view to the regular
- * dataset that shares its numeric id on the next resolution (sc-111089). Absent
+ * dataset that shares its numeric id on the next resolution. Absent
  * type is omitted rather than emitted as undefined, matching a regular dataset.
  */
 export const clearedCustomizationTarget = (
@@ -243,3 +314,227 @@ export const clearedCustomizationTarget = (
   datasetId: target?.datasetId,
   ...(target?.datasourceType ? { datasourceType: target.datasourceType } : {}),
 });
+/** A filter value the time range limits found invalid; never stored in Redux. */
+export type LimitFlags = {
+  limitInvalid?: boolean;
+  validateMessage?: string;
+};
+
+/**
+ * The data mask without the time range limit flags, for Redux and the links
+ * built from it. Without the flags it is returned as is.
+ */
+export const stripLimitFlags = <T extends DataMask>(dataMask: T): T =>
+  dataMask.filterState && 'limitInvalid' in dataMask.filterState
+    ? {
+        ...dataMask,
+        filterState: omit(dataMask.filterState, [
+          'limitInvalid',
+          'validateMessage',
+          'validateStatus',
+        ]),
+      }
+    : dataMask;
+
+/**
+ * The applied mask for the bar's selection, keeping the selected limit flags
+ * while both hold the same value: Redux never stores them, so syncing a value
+ * the bar applied on its own would otherwise drop its error.
+ */
+export const keepLimitFlags = (
+  selected: DataMaskWithId | undefined,
+  applied: DataMaskWithId,
+): DataMaskWithId =>
+  selected?.filterState?.limitInvalid &&
+  isEqual(selected.filterState.value, applied.filterState?.value)
+    ? {
+        ...applied,
+        filterState: {
+          ...applied.filterState,
+          limitInvalid: true,
+          validateMessage: selected.filterState.validateMessage,
+          validateStatus: 'error',
+        },
+      }
+    : applied;
+
+/**
+ * A failure as the filter shows it: "Longer than 90 days" style text for the
+ * span, the picker's text for any other rule.
+ */
+export const limitFailureMessage = (failure: LimitFailure): string =>
+  failure.reason === 'MAX_SPAN_EXCEEDED' && failure.limit
+    ? t('Longer than %(limit)s', { limit: failure.limit.text })
+    : describeFailure(failure, true);
+
+/** The filter's message for a checked value, `undefined` when it passes. */
+export const limitCheckMessage = (check: LimitCheck): string | undefined => {
+  if (check.status === 'error') {
+    return check.message;
+  }
+  if (check.status === 'unavailable') {
+    return t('Time range could not be checked.');
+  }
+  const [failure] = check.failures;
+  return failure ? limitFailureMessage(failure) : undefined;
+};
+
+export const selectTimeRangeLimitsMode = (state: RootState) =>
+  chartHoldMode(state.timeRangeLimits);
+
+export const useTimeRangeLimitsMode = () =>
+  useSelector<RootState, ChartHoldMode>(selectTimeRangeLimitsMode);
+
+/**
+ * Value and Numerical range filters send no option query while the time range
+ * limits failed, or while a Retry after a failure loads them. The first
+ * load of a page is not held.
+ */
+export const selectOptionQueryHeld = (state: RootState) => {
+  const mode = chartHoldMode(state.timeRangeLimits);
+  return (
+    mode === 'failed' ||
+    (mode === 'loading' && !!state.timeRangeLimits.failedBefore)
+  );
+};
+
+export const useOptionQueryHeld = () =>
+  useSelector<RootState, boolean>(selectOptionQueryHeld);
+
+/** Each dashboard chart's table dataset id, `null` for any other datasource. */
+export const selectChartDatasetIds = (
+  state: RootState,
+): Record<number, number | null> =>
+  Object.fromEntries(
+    Object.entries(state.charts ?? {}).map(([chartId, chart]) => [
+      chartId,
+      tableDatasetId(chart?.form_data?.datasource),
+    ]),
+  );
+
+/**
+ * The chart dataset ids, kept equal across chart actions that change no
+ * chart's datasource.
+ */
+export const useChartDatasetIds = () =>
+  useSelector(selectChartDatasetIds, shallowEqual);
+
+/**
+ * The datasets of the tables behind `chartIds`, the datasets that judge a
+ * Time Range filter with that scope; `null` (every dataset) when the scope
+ * isn't known.
+ */
+export const scopeDatasetIds = (
+  datasetIds: Record<number, number | null>,
+  chartIds: number[] | undefined,
+): Set<number | null> | null =>
+  chartIds
+    ? new Set(chartIds.map(chartId => datasetIds[chartId] ?? null))
+    : null;
+
+/**
+ * The limits a Time Range filter's picker checks against: the global policy,
+ * the datasets of the charts in its scope that set a policy, the dashboard
+ * policy. `undefined` unless the limits are on. A reload of the same
+ * dashboard's limits keeps the last loaded ones, so an open picker isn't
+ * re-rendered without them; Apply filters stays blocked while it runs.
+ */
+export const selectFilterTimeRangeLimits = (
+  state: RootState,
+  chartsInScope: number[] | undefined,
+): TimeRangeLimits | undefined => {
+  const { payload, dashboardId } = state.timeRangeLimits ?? {};
+  const mode = selectTimeRangeLimitsMode(state);
+  const reloading =
+    mode === 'loading' &&
+    chartHoldMode({ ...state.timeRangeLimits, status: 'loaded' }) === 'on';
+  if ((mode !== 'on' && !reloading) || !payload) {
+    return undefined;
+  }
+  return dashboardFilterLimits(
+    payload,
+    dashboardId ?? undefined,
+    scopeDatasetIds(selectChartDatasetIds(state), chartsInScope),
+  );
+};
+
+/**
+ * The ids of the Time Range filters "Clear all" keeps: the ones whose own
+ * limits set a rule, or every one while the limits are loading or failed.
+ */
+export const selectTimeFiltersKeptOnClear = (
+  state: RootState,
+  filters: { id: string; filterType?: string; chartsInScope?: number[] }[],
+): string[] => {
+  if (selectTimeRangeLimitsMode(state) === 'off') {
+    return [];
+  }
+  return filters
+    .filter(({ filterType, chartsInScope }) => {
+      if (filterType !== 'filter_time') {
+        return false;
+      }
+      const limits = selectFilterTimeRangeLimits(state, chartsInScope);
+      return !limits || hasLimits(limits.levels);
+    })
+    .map(({ id }) => id);
+};
+
+export const useFilterTimeRangeLimits = (
+  filterType: string,
+  chartsInScope: number[] | undefined,
+) =>
+  useSelector<RootState, TimeRangeLimits | undefined>(
+    state =>
+      filterType === 'filter_time'
+        ? selectFilterTimeRangeLimits(state, chartsInScope)
+        : undefined,
+    isEqual,
+  );
+
+const MARKED_HOLDS: ChartHoldStatus[] = ['invalid', 'unbounded', 'rejected'];
+
+const fromFilter = (failure: ChartRangeFailure) =>
+  !!failure.range.source?.some(
+    ({ kind }) => kind === 'time_range' || kind === 'granularity',
+  );
+
+/** A time range filter a held chart's check found invalid. */
+export type ServerMark = { value: string; failure: ChartRangeFailure };
+
+/**
+ * The Time Range filters the held charts name as the source of a failing
+ * range, for their applied value only.
+ */
+export const selectServerMarks = (
+  state: RootState,
+): Record<string, ServerMark> => {
+  const marks: Record<string, ServerMark> = {};
+  if (selectTimeRangeLimitsMode(state) !== 'on') {
+    return marks;
+  }
+  Object.values(state.timeRangeLimits.charts).forEach(hold => {
+    const filterId = hold.attribution?.filterId;
+    const value = hold.attribution?.filterValue;
+    const failure =
+      hold.failures?.find(fromFilter) ?? hold.failures?.[0] ?? undefined;
+    if (
+      !MARKED_HOLDS.includes(hold.status) ||
+      !filterId ||
+      !value ||
+      !failure ||
+      marks[filterId] ||
+      state.dataMask[filterId]?.extraFormData?.time_range !== value
+    ) {
+      return;
+    }
+    marks[filterId] = { value, failure };
+  });
+  return marks;
+};
+
+export const useServerMarks = () =>
+  useSelector<RootState, Record<string, ServerMark>>(
+    selectServerMarks,
+    isEqual,
+  );

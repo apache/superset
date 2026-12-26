@@ -16,23 +16,30 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import configureStore from 'redux-mock-store';
+import createMockStore from 'redux-mock-store';
+import type { QueryFormData } from '@superset-ui/core';
 import thunk from 'redux-thunk';
 import { bindActionCreators } from 'redux';
+import { act } from 'react';
 
 import {
   fireEvent,
   render,
+  userEvent,
   waitFor,
   within,
 } from 'spec/helpers/testing-library';
 import fetchMock from 'fetch-mock';
+import RealAsyncSelect from '@superset-ui/core/components/Select/AsyncSelect';
 import type {
   SelectValue,
   SelectOptionsPagePromise,
 } from '@superset-ui/core/components/Select';
 
 import * as saveModalActions from 'src/explore/actions/saveModalActions';
+import { hydrateExplore } from 'src/explore/actions/hydrateExplore';
+import { exploreInitialData } from 'src/explore/fixtures';
+import type { ExplorePageState } from 'src/explore/types';
 import SaveModal, {
   createRedirectParams,
   addChartToDashboard,
@@ -96,7 +103,7 @@ jest.mock('@superset-ui/core/components/TreeSelect', () => ({
 }));
 
 const middlewares = [thunk];
-const mockStore = configureStore(middlewares);
+const mockStore = createMockStore(middlewares);
 const initialState = {
   chart: {},
   saveModal: {
@@ -157,6 +164,7 @@ const queryStore = mockStore({
 
 const fetchChartEndpoint = `glob:*/api/v1/chart/${1}*`;
 const fetchDashboardEndpoint = `glob:*/api/v1/dashboard/*`;
+const recentDashboardKey = 'save_chart_recent_dashboard';
 
 const registerDefaultRoutes = () => {
   fetchMock.get(fetchChartEndpoint, { id: 1, dashboards: [1] });
@@ -176,6 +184,7 @@ afterEach(() => {
   fetchMock.removeRoutes();
   fetchMock.clearHistory();
   mockLoadDashboards = undefined;
+  sessionStorage.removeItem(recentDashboardKey);
 });
 
 const setup = (
@@ -214,6 +223,85 @@ test('renders the right footer buttons', () => {
       name: 'Save',
     }),
   ).toBeInTheDocument();
+});
+
+test('requires a non-blank chart name for both save actions', () => {
+  const { getByRole, getByTestId } = setup({}, queryStore);
+  fireEvent.click(getByRole('radio', { name: 'Save as...' }));
+  fireEvent.change(getByTestId('mock-async-select'), {
+    target: { value: 'New dashboard' },
+  });
+  const chartName = getByTestId('new-chart-name');
+  const save = getByRole('button', { name: 'Save' });
+  const saveAndGo = getByRole('button', { name: 'Save & go to dashboard' });
+
+  fireEvent.change(chartName, { target: { value: ' \u00A0\uFEFF' } });
+  expect(chartName).toHaveAttribute('aria-invalid', 'true');
+  expect(chartName).toHaveAccessibleDescription('Chart name is required');
+  expect(save).toBeDisabled();
+  expect(saveAndGo).toBeDisabled();
+
+  fireEvent.change(chartName, { target: { value: '  Chart name  ' } });
+  expect(save).toBeEnabled();
+  expect(saveAndGo).toBeEnabled();
+});
+
+test('requires a non-blank name for a pasted new dashboard', async () => {
+  const selectModule = jest.requireMock<
+    typeof import('@superset-ui/core/components/Select')
+  >('@superset-ui/core/components/Select');
+  const dashboardSelectMock = jest
+    .spyOn(selectModule, 'AsyncSelect')
+    .mockImplementation(props => <RealAsyncSelect {...props} />);
+
+  try {
+    fetchMock.removeRoutes();
+    fetchMock.get('glob:*/api/v1/dashboard/?q=*', {
+      result: [{ id: 1, dashboard_title: 'Existing dashboard' }],
+      count: 1,
+    });
+
+    const { getByRole, findByRole, getByTestId, getByLabelText, queryByText } =
+      setup({}, queryStore);
+    fireEvent.change(getByTestId('new-chart-name'), {
+      target: { value: 'Chart name' },
+    });
+    const dashboardSelect = getByRole('combobox', {
+      name: 'Select a dashboard',
+    });
+    const save = getByRole('button', { name: 'Save' });
+    const saveAndGo = getByRole('button', { name: 'Save & go to dashboard' });
+    expect(save).toBeEnabled();
+
+    await userEvent.click(dashboardSelect);
+    await findByRole('option', { name: 'Existing dashboard' });
+    fireEvent.paste(dashboardSelect, {
+      clipboardData: { getData: () => ' \u00A0\uFEFF' },
+    });
+    await waitFor(() =>
+      expect(dashboardSelect).toHaveAccessibleDescription(
+        'You must pick a name for the new dashboard',
+      ),
+    );
+    expect(dashboardSelect).toHaveAttribute('aria-invalid', 'true');
+    expect(
+      queryByText('A new dashboard will be created.'),
+    ).not.toBeInTheDocument();
+    expect(save).toBeDisabled();
+    expect(saveAndGo).toBeDisabled();
+
+    await userEvent.click(getByLabelText('close-circle'));
+    expect(save).toBeEnabled();
+    expect(saveAndGo).toBeDisabled();
+
+    fireEvent.paste(dashboardSelect, {
+      clipboardData: { getData: () => 'New dashboard' },
+    });
+    await waitFor(() => expect(saveAndGo).toBeEnabled());
+    expect(save).toBeEnabled();
+  } finally {
+    dashboardSelectMock.mockRestore();
+  }
 });
 
 test('initializes chart name from current Explore slice name', () => {
@@ -350,6 +438,94 @@ test('does not preselect an externally managed dashboard on mount', async () => 
   expect(
     fetchMock.callHistory.calls(`glob:*/api/v1/dashboard/${dashboardId}/tabs`),
   ).toHaveLength(0);
+});
+
+test.each([
+  { hasDashboard: false, manualSelection: '', expected: '' },
+  { hasDashboard: true, manualSelection: '', expected: 'Current dashboard' },
+  {
+    hasDashboard: true,
+    manualSelection: 'New dashboard',
+    expected: 'New dashboard',
+  },
+])(
+  'recovers from a deleted recent dashboard with selection "$expected"',
+  async ({ hasDashboard, manualSelection, expected }) => {
+    const addDangerToast = jest.fn();
+    sessionStorage.setItem(recentDashboardKey, '25');
+    fetchMock.removeRoutes();
+    let finishLookup = () => {};
+    const pendingLookup = new Promise<void>(resolve => {
+      finishLookup = resolve;
+    });
+    fetchMock.get('glob:*/api/v1/dashboard/25', async () => {
+      await pendingLookup;
+      return 404;
+    });
+    fetchMock.get('glob:*/api/v1/dashboard/42', {
+      result: {
+        id: 42,
+        dashboard_title: 'Current dashboard',
+        editors: [{ id: 1 }],
+      },
+    });
+    fetchMock.get('glob:*/api/v1/dashboard/42/tabs', {
+      result: { tab_tree: [] },
+    });
+    const { getByRole, getByTestId } = setup(
+      { ...defaultProps, addDangerToast, sliceName: 'title' },
+      mockStore({
+        ...initialState,
+        user: {
+          ...initialState.user,
+          username: 'dashboard-editor',
+          permissions: {},
+          roles: { Alpha: [['can_write', 'Dashboard']] },
+        },
+        explore: {
+          ...initialState.explore,
+          datasource: { type: 'table' },
+          metadata: {
+            dashboards: hasDashboard
+              ? [{ id: 42, dashboard_title: 'Current dashboard' }]
+              : [],
+          },
+        },
+      }),
+    );
+
+    if (manualSelection) {
+      fireEvent.change(getByTestId('mock-async-select'), {
+        target: { value: manualSelection },
+      });
+    }
+
+    await act(async () => {
+      finishLookup();
+      await fetchMock.callHistory.flush(true);
+    });
+
+    expect(sessionStorage.getItem(recentDashboardKey)).toBeNull();
+    expect(getByTestId('mock-async-select')).toHaveValue(expected);
+    expect(addDangerToast).not.toHaveBeenCalled();
+    expect(getByRole('button', { name: 'Save' })).toBeEnabled();
+  },
+);
+
+test('reports server errors while loading the recent dashboard', async () => {
+  const addDangerToast = jest.fn();
+  sessionStorage.setItem(recentDashboardKey, '25');
+  fetchMock.removeRoutes();
+  fetchMock.get('glob:*/api/v1/dashboard/25', 500);
+
+  setup({ ...defaultProps, addDangerToast });
+
+  await waitFor(() =>
+    expect(addDangerToast).toHaveBeenCalledWith(
+      'An error occurred while loading dashboard information.',
+    ),
+  );
+  expect(sessionStorage.getItem(recentDashboardKey)).toBe('25');
 });
 
 test('loadDashboards includes is_managed_externally filter', async () => {
@@ -777,7 +953,7 @@ test('addChartToDashboard successfully adds chart to existing row with space', a
       body: expect.stringContaining('position_json'),
     });
 
-    const putCall = SupersetClient.put.mock.calls[0][0];
+    const [[putCall]] = SupersetClient.put.mock.calls;
     const body = JSON.parse(putCall.body);
     const updatedPositionJson = JSON.parse(body.position_json);
 
@@ -962,3 +1138,134 @@ test.each([
     }
   },
 );
+
+test.each([
+  ['Save (Overwrite)', 7],
+  ['Save as...', 7],
+  ['Save (Overwrite)', null],
+  ['Save as...', null],
+] as const)(
+  '%s saves report context only with source dashboard %s',
+  async (mode, dashboardId) => {
+    sessionStorage.clear();
+    let formData = {} as QueryFormData;
+    const getState = () => ({ explore: { form_data: formData } });
+    fetchMock.put('glob:*/api/v1/chart/1', { id: 1, result: {} });
+    fetchMock.post('glob:*/api/v1/chart/', { id: 2, result: {} });
+    const { getByRole, getByTestId } = setup(
+      {
+        ...defaultProps,
+        dashboardId,
+        sliceName: 'Source chart',
+        actions: {
+          setFormData: (data: QueryFormData) => {
+            formData = data;
+          },
+          updateSlice: (
+            ...args: Parameters<typeof saveModalActions.updateSlice>
+          ) => saveModalActions.updateSlice(...args)(jest.fn(), getState),
+          createSlice: (
+            ...args: Parameters<typeof saveModalActions.createSlice>
+          ) => saveModalActions.createSlice(...args)(jest.fn(), getState),
+          getSliceDashboards: jest.fn().mockResolvedValue([8]),
+          saveSliceFailed: jest.fn(),
+        },
+      },
+      mockStore({
+        ...initialState,
+        explore: { ...initialState.explore, datasource: { type: 'table' } },
+      }),
+    );
+    fireEvent.click(getByRole('radio', { name: mode }));
+    if (mode === 'Save as...') {
+      fireEvent.change(getByTestId('new-chart-name'), {
+        target: { value: 'Dashboard context copy' },
+      });
+    }
+    fireEvent.click(getByRole('button', { name: 'Save' }));
+    const endpoint =
+      mode === 'Save as...' ? 'glob:*/api/v1/chart/' : 'glob:*/api/v1/chart/1';
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls(endpoint)).toHaveLength(1),
+    );
+    const payload = JSON.parse(
+      String(fetchMock.callHistory.calls(endpoint)[0].options.body),
+    );
+    expect(JSON.parse(payload.params)).not.toHaveProperty('dashboardId');
+    const context = JSON.parse(payload.query_context);
+    expect(context.form_data.dashboardId).toBe(dashboardId ?? undefined);
+  },
+);
+
+test('reopening a saved report context without a dashboard does not select or add its source', async () => {
+  sessionStorage.clear();
+  window.history.pushState({}, '', '/explore/?slice_id=1');
+  const saved = await saveModalActions.getSlicePayload(
+    'Copy on another dashboard',
+    { ...exploreInitialData.form_data, dashboardId: 7 },
+    [8],
+    [],
+  );
+  const persisted = JSON.parse(saved.params ?? '{}') as QueryFormData;
+  const dispatch = jest.fn();
+  hydrateExplore({ ...exploreInitialData, form_data: persisted })(
+    dispatch,
+    () =>
+      ({
+        user: {},
+        charts: {},
+        datasources: {},
+        common: { conf: {} },
+        explore: {},
+      }) as ExplorePageState,
+  );
+  const hydrated = dispatch.mock.calls[0][0].data.explore;
+  let formData = persisted;
+  fetchMock.put('glob:*/api/v1/chart/1', { id: 1, result: {} });
+  const { getByRole, getByTestId } = setup(
+    {
+      ...defaultProps,
+      sliceName: 'Copy on another dashboard',
+      form_data: hydrated.form_data,
+      dashboardId: hydrated.form_data.dashboardId ?? null,
+      actions: {
+        setFormData: (data: QueryFormData) => {
+          formData = data;
+        },
+        getSliceDashboards: jest.fn().mockResolvedValue([8]),
+        updateSlice: (
+          ...args: Parameters<typeof saveModalActions.updateSlice>
+        ) =>
+          saveModalActions.updateSlice(...args)(jest.fn(), () => ({
+            explore: { form_data: formData },
+          })),
+        saveSliceFailed: jest.fn(),
+      },
+    },
+    mockStore({
+      ...initialState,
+      explore: { ...initialState.explore, datasource: { type: 'table' } },
+    }),
+  );
+  expect(getByTestId('mock-async-select')).toHaveValue('');
+  expect(hydrated.form_data).not.toHaveProperty('dashboardId');
+  fireEvent.click(getByRole('button', { name: 'Save' }));
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls('glob:*/api/v1/chart/1')).toHaveLength(
+      1,
+    ),
+  );
+  const payload = JSON.parse(
+    String(
+      fetchMock.callHistory.calls('glob:*/api/v1/chart/1')[0].options.body,
+    ),
+  );
+  expect(payload.dashboards).toEqual([8]);
+  expect(JSON.parse(payload.params)).not.toHaveProperty('dashboardId');
+  expect(JSON.parse(payload.query_context).form_data).not.toHaveProperty(
+    'dashboardId',
+  );
+  expect(fetchMock.callHistory.calls('glob:*/api/v1/dashboard/7')).toHaveLength(
+    0,
+  );
+});

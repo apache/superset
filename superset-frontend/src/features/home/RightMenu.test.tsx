@@ -26,6 +26,7 @@ import {
 import * as reactRedux from 'react-redux';
 import fetchMock from 'fetch-mock';
 import {
+  act,
   render,
   screen,
   userEvent,
@@ -33,6 +34,7 @@ import {
 } from 'spec/helpers/testing-library';
 import { isFeatureEnabled, FeatureFlag, CACHE_KEY } from '@superset-ui/core';
 import { isEmbedded } from 'src/dashboard/util/isEmbedded';
+import { views, ViewLocations } from 'src/core';
 import * as getBootstrapData from 'src/utils/getBootstrapData';
 import RightMenu from './RightMenu';
 import { GlobalMenuDataOptions, RightMenuProps } from './types';
@@ -61,7 +63,31 @@ jest.mock('react-redux', () => ({
 jest.mock('antd', () => mockAntdWithDesktopBreakpoint());
 
 jest.mock('src/features/databases/DatabaseModal', () => {
-  const DatabaseModal = () => <span />;
+  const DatabaseModal = ({
+    show,
+    kind,
+    canConnectDatabase,
+    canConnectSemanticLayer,
+    onSemanticLayerChange,
+  }: {
+    show: boolean;
+    kind?: string;
+    canConnectDatabase?: boolean;
+    canConnectSemanticLayer?: boolean;
+    onSemanticLayerChange?: () => void;
+  }) =>
+    show ? (
+      <span
+        data-test="database-modal"
+        data-kind={kind}
+        data-databases={String(canConnectDatabase)}
+        data-semantic-layers={String(canConnectSemanticLayer)}
+      >
+        <button type="button" onClick={onSemanticLayerChange}>
+          layer connected
+        </button>
+      </span>
+    ) : null;
   DatabaseModal.displayName = 'DatabaseModal';
   return DatabaseModal;
 });
@@ -210,7 +236,10 @@ afterEach(() => fetchMock.clearHistory().removeRoutes());
 // times RightMenu (re-)renders — e.g. from async DB-permission effects or
 // the mobile drawer's click-triggered re-render — instead of relying on
 // tests to predict and pre-queue an exact render count.
-const resetUseSelectorMock = () => {
+const resetUseSelectorMock = (
+  extraPermissions: string[][] = [],
+  canWriteDatabase = true,
+) => {
   const mockState = {
     user: {
       createdOn: '2021-04-27T18:12:38.952304',
@@ -222,9 +251,10 @@ const resetUseSelectorMock = () => {
       roles: {
         Admin: [
           ['can_upload', 'Database'], // So we can upload data (CSV, Excel, Columnar)
-          ['can_write', 'Database'], // So we can write DBs
+          ...(canWriteDatabase ? [['can_write', 'Database']] : []), // So we can write DBs
           ['can_write', 'Dataset'], // So we can write Datasets
           ['can_write', 'Chart'], // So we can write Datasets
+          ...extraPermissions,
         ],
       },
       userId: 1,
@@ -323,6 +353,145 @@ test('If more than just examples DB exist we must show the Create dataset option
   await userEvent.hover(dataMenu);
   expect(await screen.findByText('Create dataset')).toBeInTheDocument();
   expect(screen.queryByText('Connect database')).not.toBeInTheDocument();
+});
+
+const openDataMenu = async () => {
+  await userEvent.hover(screen.getByTestId('new-dropdown-icon'));
+  await userEvent.hover(await screen.findByText(dropdownItems[0].label));
+};
+
+const renderMenu = () =>
+  render(<RightMenu {...createProps()} />, {
+    useRedux: true,
+    useQueryParams: true,
+    useRouter: true,
+    useTheme: true,
+  });
+
+test('with semantic layers on, "+ > Data > Connect data" opens the shared picker', async () => {
+  mockIsFeatureEnabled.mockImplementation(
+    flag => flag === ('SEMANTIC_LAYERS' as FeatureFlag),
+  );
+  resetUseSelectorMock([
+    ['can_read', 'Database'],
+    ['can_read', 'SemanticLayer'],
+    ['can_write', 'SemanticLayer'],
+  ]);
+  renderMenu();
+  await openDataMenu();
+  await userEvent.click(await screen.findByText('Connect data'));
+  expect(screen.queryByText('Connect database')).not.toBeInTheDocument();
+  const modal = await screen.findByTestId('database-modal');
+  expect(modal).toHaveAttribute('data-kind', 'connection');
+  expect(modal).toHaveAttribute('data-databases', 'true');
+  expect(modal).toHaveAttribute('data-semantic-layers', 'true');
+});
+
+test('database write without database read offers only semantic layers, like the list page', async () => {
+  mockIsFeatureEnabled.mockImplementation(
+    flag => flag === ('SEMANTIC_LAYERS' as FeatureFlag),
+  );
+  resetUseSelectorMock([
+    ['can_read', 'SemanticLayer'],
+    ['can_write', 'SemanticLayer'],
+  ]);
+  renderMenu();
+  await openDataMenu();
+  await userEvent.click(await screen.findByText('Connect data'));
+  const modal = await screen.findByTestId('database-modal');
+  expect(modal).toHaveAttribute('data-databases', 'false');
+  expect(modal).toHaveAttribute('data-semantic-layers', 'true');
+});
+
+test('a semantic-layer-only writer gets "Connect data" with only semantic layers', async () => {
+  mockIsFeatureEnabled.mockImplementation(
+    flag => flag === ('SEMANTIC_LAYERS' as FeatureFlag),
+  );
+  resetUseSelectorMock(
+    [
+      ['can_read', 'SemanticLayer'],
+      ['can_write', 'SemanticLayer'],
+    ],
+    false,
+  );
+  renderMenu();
+  await openDataMenu();
+  await userEvent.click(await screen.findByText('Connect data'));
+  const modal = await screen.findByTestId('database-modal');
+  expect(modal).toHaveAttribute('data-databases', 'false');
+  expect(modal).toHaveAttribute('data-semantic-layers', 'true');
+});
+
+test('a semantic layer connected from the navbar refreshes the Data connections list', async () => {
+  mockIsFeatureEnabled.mockImplementation(
+    flag => flag === ('SEMANTIC_LAYERS' as FeatureFlag),
+  );
+  resetUseSelectorMock([
+    ['can_read', 'SemanticLayer'],
+    ['can_write', 'SemanticLayer'],
+  ]);
+  renderMenu();
+  await openDataMenu();
+  await userEvent.click(await screen.findByText('Connect data'));
+  await userEvent.click(await screen.findByText('layer connected'));
+  await waitFor(() =>
+    expect(window.location.search).toContain('databaseAdded=1'),
+  );
+});
+
+test('"Connect data" stays available once databases exist, for semantic layers', async () => {
+  mockIsFeatureEnabled.mockImplementation(
+    flag => flag === ('SEMANTIC_LAYERS' as FeatureFlag),
+  );
+  fetchMock.modifyRoute(getDatabaseWithNameFilterMockUrl, {
+    response: { result: [...mockNonExamplesDB], count: 2 },
+  });
+  resetUseSelectorMock([
+    ['can_read', 'SemanticLayer'],
+    ['can_write', 'SemanticLayer'],
+  ]);
+  renderMenu();
+  await openDataMenu();
+  expect(await screen.findByText('Create dataset')).toBeInTheDocument();
+  expect(screen.getByText('Connect data')).toBeInTheDocument();
+});
+
+test('with semantic layers on but no semantic layer write access, the item still connects a database', async () => {
+  mockIsFeatureEnabled.mockImplementation(
+    flag => flag === ('SEMANTIC_LAYERS' as FeatureFlag),
+  );
+  resetUseSelectorMock([['can_read', 'Database']]);
+  renderMenu();
+  await openDataMenu();
+  await userEvent.click(await screen.findByText('Connect database'));
+  expect(screen.queryByText('Connect data')).not.toBeInTheDocument();
+  expect(await screen.findByTestId('database-modal')).toHaveAttribute(
+    'data-semantic-layers',
+    'false',
+  );
+});
+
+test('with semantic layers on, database write without database read gets no "Connect database"', async () => {
+  mockIsFeatureEnabled.mockImplementation(
+    flag => flag === ('SEMANTIC_LAYERS' as FeatureFlag),
+  );
+  resetUseSelectorMock();
+  renderMenu();
+  await openDataMenu();
+  expect(await screen.findByText('Upload CSV to database')).toBeInTheDocument();
+  expect(screen.queryByText('Connect database')).not.toBeInTheDocument();
+  expect(screen.queryByText('Connect data')).not.toBeInTheDocument();
+});
+
+test('with semantic layers off, semantic layer writers see no "Connect data"', async () => {
+  resetUseSelectorMock([
+    ['can_read', 'SemanticLayer'],
+    ['can_write', 'SemanticLayer'],
+  ]);
+  renderMenu();
+  await openDataMenu();
+  expect(await screen.findByText('Connect database')).toBeInTheDocument();
+  expect(screen.queryByText('Connect data')).not.toBeInTheDocument();
 });
 
 test('If there is a DB with allow_file_upload set as True the option should be enabled', async () => {
@@ -424,6 +593,7 @@ test('Logs out and clears local storage item redux', async () => {
 
   // Set items in local and session storage to test if they get cleared
   localStorage.setItem('redux', JSON.stringify({ test: 'test' }));
+  localStorage.setItem('dashboard__native_filters__1__2', '{}');
   sessionStorage.setItem('login_attempted', 'true');
   expect(localStorage.getItem('redux')).not.toBeNull();
   expect(sessionStorage.getItem('login_attempted')).not.toBeNull();
@@ -446,6 +616,8 @@ test('Logs out and clears local storage item redux', async () => {
       expect(localStorage.getItem('redux')).toBeNull();
       expect(sessionStorage.getItem('login_attempted')).toBeNull();
     });
+    // Saved dashboard filter selections don't outlive the session.
+    expect(localStorage.getItem('dashboard__native_filters__1__2')).toBeNull();
     // The namespaced Cache API store is purged on logout.
     expect(deleteMock).toHaveBeenCalledWith(CACHE_KEY);
   } finally {
@@ -586,22 +758,17 @@ test('Logout link href is single-prefixed under subdirectory deployment', async 
   }
 });
 
-// eslint-disable-next-line no-restricted-globals -- TODO: Migrate from describe blocks
-describe('mobile consumption mode', () => {
-  let restoreMatchMedia: () => void;
+function setupMobileConsumptionMode() {
+  const restoreMatchMedia = mockMobileMatchMedia();
+  mockIsFeatureEnabled.mockImplementation(
+    (flag: FeatureFlag) => flag === FeatureFlag.MobileConsumptionMode,
+  );
+  return restoreMatchMedia;
+}
 
-  beforeEach(() => {
-    restoreMatchMedia = mockMobileMatchMedia();
-    mockIsFeatureEnabled.mockImplementation(
-      (flag: FeatureFlag) => flag === FeatureFlag.MobileConsumptionMode,
-    );
-  });
-
-  afterEach(() => {
-    restoreMatchMedia();
-  });
-
-  test('renders a hamburger menu instead of the desktop nav, and opens a drawer on click', async () => {
+test('renders a hamburger menu instead of the desktop nav, and opens a drawer on click', async () => {
+  const restoreMatchMedia = setupMobileConsumptionMode();
+  try {
     const mockedProps = createProps();
     resetUseSelectorMock();
     render(<RightMenu {...mockedProps} />, {
@@ -618,7 +785,9 @@ describe('mobile consumption mode', () => {
     await userEvent.click(hamburger);
 
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
-  });
+  } finally {
+    restoreMatchMedia();
+  }
 });
 
 test.each([
@@ -695,4 +864,166 @@ test('archive fallback respects the application root', async () => {
   } finally {
     rootSpy.mockRestore();
   }
+});
+
+test('a contributed Settings item that runs a command runs it when clicked', async () => {
+  // A render-level test on purpose. The data transform in `Menu.tsx` sets
+  // `onClick` on this child, and for a while this menu built only
+  // `{key, label}` from it -- so the item rendered as `href=""`, which
+  // reloads the page and never runs the command. A transform-level test
+  // cannot see that, because the transform was right.
+  const ran = jest.fn();
+  const mockedProps = createProps();
+  resetUseSelectorMock();
+
+  render(
+    <RightMenu
+      {...mockedProps}
+      settings={[
+        {
+          label: 'Manage',
+          name: 'Manage',
+          childs: [
+            {
+              label: 'Run the thing',
+              name: 'extension:acme.tools.run',
+              onClick: ran,
+            },
+          ],
+        },
+      ]}
+    />,
+    { useRedux: true, useRouter: true, useQueryParams: true, useTheme: true },
+  );
+
+  await userEvent.hover(await screen.findByText(/Settings/i));
+  const item = await screen.findByText('Run the thing');
+  // No address: an anchor here would be the bug this test exists for.
+  expect(item.closest('a')).toBeNull();
+
+  await userEvent.click(item);
+  await waitFor(() => expect(ran).toHaveBeenCalledTimes(1));
+});
+
+test('a contributed Settings item that opens a page still renders as a link', async () => {
+  // The other half: a page must keep a real `href` so middle-click and
+  // open-in-new-tab work.
+  const mockedProps = createProps();
+  resetUseSelectorMock();
+
+  render(
+    <RightMenu
+      {...mockedProps}
+      settings={[
+        {
+          label: 'Manage',
+          name: 'Manage',
+          childs: [
+            {
+              label: 'Review queue',
+              name: 'extension:acme.tools.queue',
+              url: '/extensions/pages/acme.tools.queue',
+            },
+          ],
+        },
+      ]}
+    />,
+    { useRedux: true, useRouter: true, useQueryParams: true, useTheme: true },
+  );
+
+  await userEvent.hover(await screen.findByText(/Settings/i));
+  const item = await screen.findByText('Review queue');
+  expect(item.closest('a')).not.toBeNull();
+});
+
+test("a host Settings entry's Font Awesome class name never renders as text", async () => {
+  // The same defect as the navbar's, one file over. Superset's own Settings
+  // entries carry FA class names from FAB -- `fa-puzzle-piece`, `fa-css3`,
+  // `fa-palette`, `fa-clock-o` in `initialization` -- and this dropdown is
+  // built by `buildSettingsMenuItems` here, not by `Menu.tsx`'s
+  // `buildMenuItem`. Guarding only one of the two is how it shipped twice.
+  const mockedProps = createProps();
+  resetUseSelectorMock();
+
+  render(
+    <RightMenu
+      {...mockedProps}
+      settings={[
+        {
+          label: 'Manage',
+          name: 'Manage',
+          childs: [
+            {
+              label: 'CSS Templates',
+              name: 'CSS Templates',
+              icon: 'fa-css3',
+              url: '/csstemplatemodelview/list/',
+            },
+          ],
+        },
+      ]}
+    />,
+    { useRedux: true, useRouter: true, useQueryParams: true, useTheme: true },
+  );
+
+  await userEvent.hover(await screen.findByText(/Settings/i));
+  const item = await screen.findByText('CSS Templates');
+  const group = item.closest('.ant-menu-item-group') ?? item.parentElement;
+  expect(group?.textContent ?? '').not.toMatch(/fa-/);
+});
+
+const disposables: Array<{ dispose: () => void }> = [];
+
+afterEach(() => {
+  disposables.forEach(d => d.dispose());
+  disposables.length = 0;
+});
+
+const renderRightMenu = () => {
+  resetUseSelectorMock();
+  render(<RightMenu {...createProps()} />, {
+    useRedux: true,
+    useQueryParams: true,
+    useRouter: true,
+    useTheme: true,
+  });
+};
+
+test('contributes nothing to the navigation bar by default', async () => {
+  renderRightMenu();
+
+  expect(await screen.findByText('Settings')).toBeInTheDocument();
+  expect(screen.queryByText('Contributed control')).not.toBeInTheDocument();
+});
+
+test('renders a view registered at navbar.right', async () => {
+  disposables.push(
+    views.registerView(
+      { id: 'acme.reviews.navbar', name: 'Reviews' },
+      ViewLocations.navbar.right,
+      () => <span>Contributed control</span>,
+    ),
+  );
+
+  renderRightMenu();
+
+  expect(await screen.findByText('Contributed control')).toBeInTheDocument();
+});
+
+test('a view registered after the first render still appears', async () => {
+  renderRightMenu();
+  expect(await screen.findByText('Settings')).toBeInTheDocument();
+  expect(screen.queryByText('Contributed control')).not.toBeInTheDocument();
+
+  act(() => {
+    disposables.push(
+      views.registerView(
+        { id: 'acme.reviews.navbar', name: 'Reviews' },
+        ViewLocations.navbar.right,
+        () => <span>Contributed control</span>,
+      ),
+    );
+  });
+
+  expect(await screen.findByText('Contributed control')).toBeInTheDocument();
 });

@@ -51,6 +51,7 @@ def _query_obj() -> MagicMock:
     query_obj.to_dttm = None
     query_obj.annotation_layers = []
     query_obj.filter = []
+    query_obj.is_window_totals = False
     return query_obj
 
 
@@ -607,3 +608,45 @@ def test_query_timers_emitted_when_acquisition_raises(
         "chart_data.query.total",
     } <= timers
     assert "chart_data.query.payload_assembly" not in timers
+
+
+def test_cache_outcome_tags_existing_metric_names() -> None:
+    with (
+        patch("superset.common.query_context_processor.emit_incr") as incr,
+        patch("superset.common.query_context_processor.emit_timing") as timing,
+    ):
+        QueryContextProcessor._emit_cache_outcome(
+            bypassed=False,
+            hit=True,
+            cache_resolution_ns=1_000_000,
+            tags={"chart_id": "3"},
+        )
+    timing.assert_called_once_with("chart_data.cache.get", 1.0, {"chart_id": "3"})
+    incr.assert_called_once_with("chart_data.cache.hit", {"chart_id": "3"})
+
+
+@patch("superset.common.query_context_processor.QueryCacheManager")
+def test_processor_passes_tags_once_into_metrics(cache_manager: MagicMock) -> None:
+    cache_manager.get.return_value = _cache(True)
+    processor: QueryContextProcessor = _processor()
+    tags = {"chart_id": "3"}
+    with (
+        patch.object(processor, "_metric_tags", return_value=tags) as metric_tags,
+        patch.object(processor, "query_cache_key", return_value="key"),
+        patch.object(processor, "get_cache_timeout", return_value=300),
+        patch.object(processor, "get_query_result", return_value=MagicMock()),
+        patch.object(processor, "get_annotation_data", return_value={}),
+        patch.object(QueryContextProcessor, "_emit_cache_outcome") as outcome,
+        patch.object(QueryContextProcessor, "_emit_acquisition_metrics") as acq,
+    ):
+        processor.get_df_payload_result(_query_obj())
+
+    metric_tags.assert_called_once()
+    assert outcome.call_args.kwargs["tags"] is tags
+    assert acq.call_args.args[2] is tags
+
+
+def test_metric_tags_skips_slice_lookup_when_flag_off(app_context: None) -> None:
+    processor: QueryContextProcessor = _processor()
+    processor._query_context = MagicMock(spec=[])  # any slice_ access would raise
+    assert processor._metric_tags() is None

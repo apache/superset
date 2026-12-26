@@ -20,8 +20,10 @@ import {
   AppSection,
   Behavior,
   ChartProps,
+  DataMask,
   DataRecord,
   FilterState,
+  JsonObject,
   QueryFormData,
   ChartDataResponseResult,
 } from '@superset-ui/core';
@@ -46,10 +48,11 @@ export interface PluginFilterSelectCustomizeProps {
   creatable: boolean;
   multiSelect: boolean;
   defaultToFirstItem: boolean;
+  autoSelectSingleValue?: boolean;
   searchAllOptions: boolean;
   sortAscending?: boolean;
   sortMetric?: string;
-  operatorType?: SelectFilterOperatorType;
+  operatorType?: SelectFilterOperatorType | null;
 }
 
 export type PluginFilterSelectQueryFormData = QueryFormData &
@@ -62,6 +65,7 @@ export interface PluginFilterSelectChartProps extends ChartProps {
 
 export type PluginFilterSelectProps = PluginFilterStylesProps & {
   coltypeMap: Record<string, GenericDataType>;
+  appliedOwnState?: JsonObject;
   data: DataRecord[];
   behaviors: Behavior[];
   appSection: AppSection;
@@ -73,8 +77,12 @@ export type PluginFilterSelectProps = PluginFilterStylesProps & {
   inputRef?: RefObject<any>;
   filterBarOrientation?: FilterBarOrientation;
   isOverflowingFilterBar?: boolean;
+  restoredDataMask?: DataMask;
   clearAllTrigger?: Record<string, boolean>;
+  cascadeReinitPending?: number;
+  cascadeReinitTrigger?: number;
   onClearAllComplete?: (filterId: string) => void;
+  onCascadeReinitComplete?: (filterId: string) => void;
 } & PluginFilterHooks;
 
 export const DEFAULT_FORM_DATA: PluginFilterSelectCustomizeProps = {
@@ -82,6 +90,7 @@ export const DEFAULT_FORM_DATA: PluginFilterSelectCustomizeProps = {
   enableEmptyFilter: false,
   inverseSelection: false,
   defaultToFirstItem: false,
+  autoSelectSingleValue: false,
   creatable: true,
   multiSelect: true,
   searchAllOptions: false,
