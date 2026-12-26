@@ -18,7 +18,7 @@
  */
 
 import { t } from '@apache-superset/core/translation';
-import { JsonValue, TimeGranularity } from '@superset-ui/core';
+import { JsonValue, NULL_LABEL, TimeGranularity } from '@superset-ui/core';
 import { ReactNode } from 'react';
 import {
   HighlightFormData,
@@ -28,8 +28,7 @@ import {
   TitleFormData,
 } from './types';
 
-// eslint-disable-next-line import/prefer-default-export
-export const NULL_STRING = '<NULL>';
+export const NULL_STRING = NULL_LABEL;
 
 /**
  * Display text for an empty string. Matches `optionLabel` in
