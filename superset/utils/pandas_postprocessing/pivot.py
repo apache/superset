@@ -385,7 +385,7 @@ def pivot(  # pylint: disable=too-many-arguments  # noqa: C901
             )
         percent_mode = show_values_as
 
-    if columns and column_fill_value:
+    if columns and column_fill_value is not None:
         for col in columns:
             _fill_dimension_column(df, col, column_fill_value)
 
