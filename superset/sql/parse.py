@@ -1940,6 +1940,13 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # table locks that hold until released or the session ends.
             "LOCK",
             "UNLOCK",
+            # Redshift/Athena `UNLOAD (...) TO 's3://...'` writes query results
+            # to object storage, the counterpart of `COPY ... TO`.
+            "UNLOAD",
+            # Teradata `COLLECT STATISTICS` / `COLLECT STATS` writes optimizer
+            # statistics, like ANALYZE. (Teradata `COMMENT` is handled in
+            # is_mutating(), since one of its forms is a read.)
+            "COLLECT",
             # NOTE: `SHOW` is intentionally NOT included. It is a read (mutates
             # nothing), so classifying it as mutating would be wrong for every
             # is_mutating()/has_mutation() consumer (the commit decision, the
@@ -1948,6 +1955,14 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # `SHOW server_version` belongs in a denylist (DISALLOWED_SQL_FUNCTIONS
             # already blocks version()/pg_read_file), not in the mutation check.
         }
+    )
+
+    # A string literal, or an AS/IS clause, in the body of an unparsed COMMENT.
+    _COMMENT_WRITE_RE = re.compile(r"'|\b(?:AS|IS)\b", re.IGNORECASE)
+    # Double-quoted identifiers and comments, removed first so their contents
+    # can't match.
+    _COMMENT_IGNORED_TEXT_RE = re.compile(
+        r'"(?:[^"]|"")*"|/\*.*?\*/|--[^\n]*', re.DOTALL
     )
 
     # Stage file-management heads: ``PUT``/``GET`` move files between the host
@@ -3099,6 +3114,20 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             if (
                 self._dialect in self._SET_RESET_MUTATING_DIALECTS
                 and command_name in self._SET_RESET_COMMAND_NAMES
+            ):
+                return True
+
+            # Unparsed COMMENT (Teradata `COMMENT [ON] <object> [AS|IS] 'text'`)
+            # writes the catalog, like COMMENT ON. Teradata's `COMMENT <object>`
+            # with no text reads the comment back, so only a body carrying text
+            # or an AS/IS clause counts as a write.
+            # Matched on the leading keyword, like the check above.
+            if command_name.partition(" ")[0] == "COMMENT" and (
+                self._COMMENT_WRITE_RE.search(
+                    self._COMMENT_IGNORED_TEXT_RE.sub(
+                        "", str(self._parsed.expression or "")
+                    )
+                )
             ):
                 return True
 
