@@ -46,7 +46,7 @@ def _calculated_flag() -> ColumnElement:
     # Expanded nested source fields can have a quoted path such as "meta"."id".
     quoted_path = literal('"') + func.replace(TableColumn.column_name, ".", '"."') + '"'
     expression = func.coalesce(TableColumn.expression, "")
-    for char in ("\t", "\n", "\r"):
+    for char in ("\t", "\n", "\r", "\v", "\f"):
         expression = func.replace(expression, char, "")
     return and_(func.trim(expression) != "", TableColumn.expression != quoted_path)
 

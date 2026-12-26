@@ -155,6 +155,7 @@ def catalog(session, monkeypatch):
             for n in [1, 2]
         ],
     )
+    expressions = {1: "secret_fn(price)", 2: " \n\t ", 3: "\v", 4: "\f", 5: " \v \f "}
     session.execute(
         tables[TableColumn].insert(),
         [
@@ -162,7 +163,7 @@ def catalog(session, monkeypatch):
                 "id": n,
                 "table_id": 1,
                 "column_name": f"column{n:03}",
-                "expression": {1: "secret_fn(price)", 2: " \n\t "}.get(n),
+                "expression": expressions.get(n),
                 "verbose_name": None,
                 "description": "literal_%" if n == 3 else "description",
                 "type": "VARCHAR",
@@ -255,7 +256,9 @@ def test_member_pages_use_sql_limit_and_reauthorize(catalog):
     assert len(first.items) == 25
     assert first.next_page == 2
     assert first.has_more
-    assert [item.is_calculated for item in first.items[:3]] == [True, False, False]
+    assert first.items[0].is_calculated is True
+    for item in first.items[1:]:
+        assert item.is_calculated is False, item.column_name
     assert "secret_fn" not in first.model_dump_json()
     assert "expression" not in first.items[0].model_dump()
     assert [item.column_name for item in first.items] == [
