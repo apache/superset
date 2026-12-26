@@ -49,6 +49,35 @@ CTAS_SCHEMA_NAME = "sqllab_test_db"
 ADMIN_SCHEMA_NAME = "admin_database"
 
 
+# Test files that can't run under pytest-xdist yet on PostgreSQL.
+# scripts/python_tests.sh runs everything else in parallel (one metadata
+# database and Celery worker per xdist worker), then these in a plain pass
+# against the base database. Paths are relative to tests/integration_tests/.
+# Each entry says why; fixing the reason and removing the entry is how this
+# list shrinks. The SQLite run doesn't use this list.
+SERIAL_TEST_FILES: dict[str, str] = {
+    # Hardcoded ids: they rely on a dataset an earlier file happened to create
+    # first in a serial run, and fail when another file lands on the worker
+    # first (charts/api_tests.py's create/update tests get "Datasource does
+    # not exist", test_fetch_datasource_metadata, the `*_with_groups_dar`
+    # view-menu tests, test_create_api_invalid_subject_failure).
+    "charts/api_tests.py": "hardcoded dataset id 1",
+    "core_tests.py": "hardcoded dataset id",
+    # Expects the examples and main databases in id order.
+    "queries/saved_queries/api_tests.py": "hardcoded database ids",
+    "security_tests.py": "hardcoded dataset id",
+    "security/row_level_security_tests.py": "hardcoded dataset id",
+}
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    root = os.path.dirname(os.path.abspath(__file__))
+    for item in items:
+        path = os.path.relpath(str(item.path), root)
+        if path in SERIAL_TEST_FILES:
+            item.add_marker(pytest.mark.serial)
+
+
 @pytest.fixture
 def app_context():
     with app.app_context() as ctx:
@@ -123,6 +152,89 @@ def get_or_create_user(get_user, create_user) -> ab_models.User:
 
 
 @pytest.fixture(autouse=True, scope="session")
+def xdist_celery_worker() -> Any:
+    """
+    Under pytest-xdist, start a Celery worker per xdist worker.
+
+    The test config routes each xdist worker's tasks to its own queue
+    (``celery_gwN``) and points it at its own SQLite files, so the Celery
+    worker must run with the same ``PYTEST_XDIST_WORKER`` to read and write
+    the same metadata DB. Outside xdist this is a no-op and the externally
+    started worker (CI's ``celery-worker`` step) serves the default queue.
+    """
+    worker_id = os.environ.get("PYTEST_XDIST_WORKER")
+    if not worker_id or os.environ.get("XDIST_CELERY", "1") == "0":
+        yield
+        return
+
+    import atexit
+    import signal
+    import subprocess  # noqa: S404
+    import sys
+    import tempfile
+
+    def _die_with_parent() -> None:
+        # Linux: have the kernel SIGTERM the Celery worker if this xdist
+        # worker dies without reaching fixture teardown (crash, SIGKILL).
+        import ctypes
+
+        pr_set_pdeathsig = 1
+        ctypes.CDLL("libc.so.6", use_errno=True).prctl(pr_set_pdeathsig, signal.SIGTERM)
+
+    # The child builds its app with a bare create_app(), which reads the
+    # config module from SUPERSET_CONFIG and falls back to superset.config.
+    # test_app.py defaults to the integration-test config when that is unset,
+    # so pass the same choice down (and make `tests` importable) to keep the
+    # Celery worker on this xdist worker's DB and broker.
+    repo_root = os.path.dirname(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    )
+    env = {
+        **os.environ,
+        "SUPERSET_CONFIG": os.environ.get(
+            "SUPERSET_CONFIG", "tests.integration_tests.superset_test_config"
+        ),
+        "PYTHONPATH": os.pathsep.join(
+            filter(None, [repo_root, os.environ.get("PYTHONPATH")])
+        ),
+    }
+    log_path = os.path.join(tempfile.gettempdir(), f"celery_{worker_id}.log")
+    with open(log_path, "w") as log_file:
+        proc = subprocess.Popen(  # noqa: S603
+            [
+                sys.executable,
+                "-m",
+                "celery",
+                "--app=superset.tasks.celery_app:app",
+                "worker",
+                "--pool=threads",
+                "--concurrency=2",
+                f"--hostname=celery_{worker_id}@%h",
+                f"--queues=celery_{worker_id}",
+            ],
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            env=env,
+            preexec_fn=_die_with_parent if sys.platform == "linux" else None,  # noqa: PLW1509
+        )
+
+    def _stop() -> None:
+        if proc.poll() is not None:
+            return
+        proc.terminate()
+        try:
+            proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+    # Also stop it on interpreter exit, for runs that end without teardown.
+    atexit.register(_stop)
+    yield
+    _stop()
+
+
+@pytest.fixture(autouse=True, scope="session")
 def setup_sample_data() -> Any:
     # TODO(john-bodley): Determine a cleaner way of setting up the sample data without
     # relying on `tests.integration_tests.test_app.app` leveraging an `app` fixture
@@ -136,6 +248,14 @@ def setup_sample_data() -> Any:
         from superset.examples.css_templates import load_css_templates
 
         load_css_templates()
+
+        # `superset init` syncs Public to PUBLIC_ROLE_LIKE ("Gamma" in the test
+        # config). Tests expect an empty Public role unless they opt in via the
+        # `public_role_like_gamma` fixture, whose teardown empties it; in a
+        # single-process run some earlier file always did that first. Start
+        # every session (and every xdist worker) from that state explicitly.
+        security_manager.get_public_role().permissions = []
+        db.session.commit()
 
     yield
 

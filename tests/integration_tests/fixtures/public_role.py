@@ -50,11 +50,16 @@ def _public_role_like(role_name: str) -> Iterator[None]:
 @pytest.fixture
 def public_role_like_gamma(app_context: AppContext) -> Iterator[None]:
     """Give Public Gamma permissions, then clear the shared test role."""
+    original_value = app.config["PUBLIC_ROLE_LIKE"]
     app.config["PUBLIC_ROLE_LIKE"] = "Gamma"
     security_manager.sync_role_definitions()
 
     yield
 
+    # Restore the setting too: left at "Gamma", any later
+    # sync_role_definitions() in the process hands Public those permissions
+    # again, and anonymous requests in unrelated tests start succeeding.
+    app.config["PUBLIC_ROLE_LIKE"] = original_value
     security_manager.get_public_role().permissions = []
     db.session.commit()
 
@@ -69,11 +74,16 @@ def public_role_like_gamma_scoped(app_context: AppContext) -> Iterator[None]:
 @pytest.fixture
 def public_role_like_test_role(app_context: AppContext) -> Iterator[None]:
     """Give Public TestRole permissions, then clear the shared test role."""
+    original_value = app.config["PUBLIC_ROLE_LIKE"]
     app.config["PUBLIC_ROLE_LIKE"] = "TestRole"
     security_manager.sync_role_definitions()
 
     yield
 
+    # Restore the setting too: left at "TestRole", any later
+    # sync_role_definitions() in the process hands Public those permissions
+    # again, and anonymous requests in unrelated tests start succeeding.
+    app.config["PUBLIC_ROLE_LIKE"] = original_value
     security_manager.get_public_role().permissions = []
     db.session.commit()
 
