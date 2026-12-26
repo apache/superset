@@ -26,10 +26,20 @@ import re
 import time
 import traceback
 from abc import abstractmethod
+from contextlib import closing, contextmanager
 from contextvars import copy_context
 from decimal import Decimal
 from numbers import Real
-from typing import Any, Callable, Generator, Iterable, Iterator, TypeVar
+from typing import (
+    Any,
+    Callable,
+    Generator,
+    Iterable,
+    Iterator,
+    NamedTuple,
+    Sequence,
+    TypeVar,
+)
 
 from flask import current_app as app, g
 from flask.globals import _cv_app, _cv_request
@@ -41,12 +51,27 @@ from werkzeug.local import LocalProxy
 from superset import db
 from superset.commands.base import BaseCommand
 from superset.errors import SupersetError, SupersetErrorType
+from superset.tasks.query_cancel import (
+    cancel_chart_query,
+    capture_cancel_query_id,
+)
 from superset.utils.csv import escape_value, format_decimal
 from superset.utils.error_sanitization import sanitize_superset_error
 
 logger = logging.getLogger(__name__)
 
+
+class _RunningQuery(NamedTuple):
+    """What cancelling the export's in-flight query needs."""
+
+    database: Any
+    cancel_query_id: str
+    catalog: str | None
+    schema: str | None
+
+
 _T = TypeVar("_T")
+_Y = TypeVar("_Y")
 
 # Substrings of DBAPI error messages that indicate the failure is caused by
 # the database account's own state (billing, suspension), not a Superset or
@@ -98,6 +123,27 @@ def _reload_if_detached(instance: _T) -> _T:
         # back to the connection's own credentials.
         raise RuntimeError(f"{state.class_.__name__} {state.identity} no longer exists")
     return reloaded
+
+
+def _reload_on_this_session(instance: _T) -> _T:
+    """Return ``instance`` loaded again on the calling context's own session.
+
+    Unconditional, unlike ``_reload_if_detached``: an instance that is still
+    attached stays bound to the session that loaded it, so reading an attribute
+    that session has expired lazily loads it *through that session*. The
+    export's cancel runs on the task's timer thread while the export is still
+    using its own session on another, and a ``Session`` is not safe to use from
+    two threads at once.
+
+    Falls back to ``instance`` when there is nothing to load it by, or when the
+    row is gone: the cancel is best effort, and a database that was deleted
+    mid-export has nothing left to cancel against.
+    """
+    state = inspect(instance, raiseerr=False)
+    if not isinstance(state, InstanceState) or state.identity is None:
+        return instance
+    reloaded = db.session.get(state.class_, state.identity)
+    return instance if reloaded is None else reloaded
 
 
 def _reload_detached_acting_user() -> None:
@@ -203,14 +249,40 @@ class BaseStreamingCSVExportCommand(BaseCommand):
     - _get_row_limit(): Return optional row limit for the export
     """
 
-    def __init__(self, chunk_size: int = 1000):
+    def __init__(
+        self,
+        chunk_size: int = 1000,
+        *,
+        progress_callback: Callable[[int, int], None] | None = None,
+        raise_on_error: bool = False,
+        cancellable: bool = False,
+    ):
         """
         Initialize the streaming export command.
 
         Args:
             chunk_size: Number of rows to fetch per database query (default: 1000)
+            progress_callback: Called with (rows, bytes) written so far every
+                time a chunk is flushed, and once more when the export
+                finishes. A consumer that keeps the file (rather than
+                streaming it to a browser) needs the counts for its own
+                bookkeeping, and the stream itself carries no row count.
+            raise_on_error: Let a failure mid-stream propagate instead of
+                yielding the ``__STREAM_ERROR__`` marker the browser-facing
+                path relies on. A consumer that writes the chunks to a file
+                must not store a truncated export as a complete one, so it
+                asks for the exception.
+            cancellable: Capture an engine cancel handle so the caller can
+                stop the query from outside. Costs a session-id round trip
+                before the statement, so it is asked for only by a caller
+                that can act on it -- the export task, on its time limit.
         """
         self._chunk_size = chunk_size
+        self._progress_callback = progress_callback
+        self._raise_on_error = raise_on_error
+        self._cancellable = cancellable
+        # Set while a statement is in flight, for cancel_running_query().
+        self._running_query: _RunningQuery | None = None
 
     @abstractmethod
     def _get_sql_and_database(self) -> tuple[str, Any, str | None, str | None]:
@@ -329,34 +401,50 @@ class BaseStreamingCSVExportCommand(BaseCommand):
         row_count = 0
         flush_threshold = 65536  # 64KB
 
-        while rows := result_proxy.fetchmany(self._chunk_size):
-            for row in rows:
-                # Apply limit if specified
-                if limit is not None and row_count >= limit:
-                    break
+        for row in self._iterate_rows(result_proxy, limit):
+            csv_writer.writerow(self._format_row_values(row, decimal_separator))
+            row_count += 1
 
-                # Format values with custom decimal separator if needed
-                formatted_row = self._format_row_values(row, decimal_separator)
-                csv_writer.writerow(formatted_row)
-                row_count += 1
-
-                # Check buffer size and flush if needed
-                current_size = buffer.tell()
-                if current_size >= flush_threshold:
-                    data = buffer.getvalue()
-                    data_bytes = len(data.encode("utf-8"))
-                    yield data, row_count, data_bytes
-                    buffer.seek(0)
-                    buffer.truncate()
-
-            # Break outer loop if limit reached
-            if limit is not None and row_count >= limit:
-                break
+            # Check buffer size and flush if needed
+            current_size = buffer.tell()
+            if current_size >= flush_threshold:
+                data = buffer.getvalue()
+                data_bytes = len(data.encode("utf-8"))
+                yield data, row_count, data_bytes
+                buffer.seek(0)
+                buffer.truncate()
 
         # Flush remaining buffer
         if remaining_data := buffer.getvalue():
             data_bytes = len(remaining_data.encode("utf-8"))
             yield remaining_data, row_count, data_bytes
+
+    def _iterate_rows(
+        self,
+        result_proxy: Any,
+        limit: int | None,
+    ) -> Generator[tuple[Any, ...], None, None]:
+        """
+        Fetch rows in batches from the cursor and yield them as they came.
+
+        The one place rows are read, so no consumer can disagree about
+        batching or where a row cap applies. Values are deliberately left
+        alone: turning a ``Decimal`` into text and rewriting a decimal
+        separator is right for CSV and wrong for a spreadsheet cell, so each
+        consumer applies its own rendering.
+
+        Args:
+            result_proxy: SQLAlchemy result proxy
+            limit: Maximum number of rows to yield, or None for unlimited
+        """
+        row_count = 0
+        while rows := result_proxy.fetchmany(self._chunk_size):
+            for row in rows:
+                # Apply limit if specified
+                if limit is not None and row_count >= limit:
+                    return
+                yield row
+                row_count += 1
 
     def _execute_query_and_stream(
         self,
@@ -386,6 +474,64 @@ class BaseStreamingCSVExportCommand(BaseCommand):
         delimiter = csv_export_config.get("sep", ",")
         decimal_separator = csv_export_config.get("decimal", ".")
 
+        with self._open_result(sql, database, catalog, schema) as (
+            columns,
+            result_proxy,
+        ):
+            # Use StringIO with csv.writer for proper escaping
+            # Apply delimiter from CSV_EXPORT config
+            buffer = io.StringIO()
+            csv_writer = csv.writer(
+                buffer, delimiter=delimiter, quoting=csv.QUOTE_MINIMAL
+            )
+
+            # Write CSV header
+            header_data, header_bytes = self._write_csv_header(
+                columns, csv_writer, buffer
+            )
+            total_bytes += header_bytes
+            yield header_data
+
+            # Process rows and yield chunks
+            row_count = 0
+            for data_chunk, rows_processed, chunk_bytes in self._process_rows(
+                result_proxy, csv_writer, buffer, limit, decimal_separator
+            ):
+                total_bytes += chunk_bytes
+                row_count = rows_processed
+                yield data_chunk
+                if self._progress_callback:
+                    self._progress_callback(row_count, total_bytes)
+
+            if self._progress_callback:
+                # Fires even for an empty result set, so a consumer
+                # never has to tell "no rows" from "never ran".
+                self._progress_callback(row_count, total_bytes)
+
+            # Log completion
+            total_time = time.time() - start_time
+            total_mb = total_bytes / (1024 * 1024)
+            logger.info(
+                "Streaming CSV completed: %s rows, %.1fMB in %.2fs",
+                f"{row_count:,}",
+                total_mb,
+                total_time,
+            )
+
+    @contextmanager
+    def _open_result(
+        self,
+        sql: str,
+        database: Any,
+        catalog: str | None = None,
+        schema: str | None = None,
+    ) -> Iterator[tuple[list[str], Any]]:
+        """Execute ``sql`` and yield its ``(column names, result proxy)``.
+
+        Shared by every shape of streaming export -- CSV chunks for a browser,
+        rows for a spreadsheet writer -- so none of the connection handling
+        below can drift between them.
+        """
         with db.session() as session:
             # Load the database again rather than merging it, see
             # _reload_if_detached.
@@ -416,44 +562,154 @@ class BaseStreamingCSVExportCommand(BaseCommand):
                 # rows stream.
                 session.commit()  # pylint: disable=consider-using-transaction
                 with engine.connect() as connection:
+                    # Read before the export runs, on a cursor of its own.
+                    # ``get_cancel_query_id`` *executes* a statement on the
+                    # cursor it is handed (``SELECT CONNECTION_ID()`` on
+                    # MySQL, ``pg_backend_pid()`` on Postgres), so reading it
+                    # from the streaming cursor would replace the rows the
+                    # export is there to fetch.
+                    cancel_query_id = self._cancel_handle(merged_database, connection)
+                    if self._cancellable:
+                        # The commit above expired the Database, so reading its
+                        # engine spec just now opened a metadata transaction of
+                        # its own -- and nothing else would close it before the
+                        # export ends an hour later, holding its lock on ``dbs``
+                        # against a migration for all of it. Only a cancellable
+                        # export reads the spec, so only it has one to close.
+                        session.commit()  # pylint: disable=consider-using-transaction
+                    # Published before the statement is submitted and left
+                    # until it finishes, so a caller that runs out of time can
+                    # cancel it whatever the export was doing: still waiting on
+                    # the warehouse, reading rows, or suspended while the
+                    # writer works. An exception inside the generator reaches
+                    # only the second of those, and a soft limit's signal does
+                    # not reach the first at all -- the worker is inside the
+                    # driver, where no Python handler runs -- which is why
+                    # ``export_full_data`` also cancels from a thread of its
+                    # own.
+                    self._running_query = (
+                        _RunningQuery(merged_database, cancel_query_id, catalog, schema)
+                        if cancel_query_id is not None
+                        else None
+                    )
                     result_proxy = connection.execution_options(
                         stream_results=True, no_parameters=True
                     ).exec_driver_sql(mutated_sql)
+                    yield list(result_proxy.keys()), result_proxy
+                    # Cleared only on a clean finish. A soft limit raised while
+                    # executing or fetching unwinds this frame, closing the
+                    # generators, before the task's handler calls
+                    # ``cancel_running_query`` -- a ``finally`` here would have
+                    # dropped the handle it needs.
+                    self._running_query = None
 
-                    columns = list(result_proxy.keys())
+    def cancel_running_query(self) -> bool:
+        """Stop the export's query on the warehouse, if one is still running.
 
-                    # Use StringIO with csv.writer for proper escaping
-                    # Apply delimiter from CSV_EXPORT config
-                    buffer = io.StringIO()
-                    csv_writer = csv.writer(
-                        buffer, delimiter=delimiter, quoting=csv.QUOTE_MINIMAL
-                    )
+        Closing the connection as the stack unwinds does not stop the query on
+        every engine, so an export abandoned part-way can leave it running for
+        as long as the warehouse allows. Called by whoever gave up -- the task
+        on its soft time limit -- because the export itself may be suspended
+        inside the writer when that happens.
+        """
+        running = self._running_query
+        if running is None:
+            return False
+        # Loaded again on the caller's own session: by the time whoever gave up
+        # gets here the export's session may be gone (detached and expired, so
+        # every attribute the cancel reads would raise) or may still be open on
+        # another thread, which is worse -- a lazy load from here would use that
+        # session concurrently with the export itself.
+        database = _reload_on_this_session(running.database)
+        return cancel_chart_query(
+            database,
+            running.cancel_query_id,
+            catalog=running.catalog,
+            schema=running.schema,
+        )
 
-                    # Write CSV header
-                    header_data, header_bytes = self._write_csv_header(
-                        columns, csv_writer, buffer
-                    )
-                    total_bytes += header_bytes
-                    yield header_data
+    def _cancel_handle(self, database: Any, connection: Any) -> str | None:
+        """An engine cancel handle for the session the export will run in.
 
-                    # Process rows and yield chunks
-                    row_count = 0
-                    for data_chunk, rows_processed, chunk_bytes in self._process_rows(
-                        result_proxy, csv_writer, buffer, limit, decimal_separator
-                    ):
-                        total_bytes += chunk_bytes
-                        row_count = rows_processed
-                        yield data_chunk
+        Taken on a scratch cursor of the connection, before the export's own
+        statement is submitted: the handle identifies the session (MySQL's
+        connection id, Postgres's backend pid), so a cursor of the same
+        connection answers for the query that runs next.
 
-                    # Log completion
-                    total_time = time.time() - start_time
-                    total_mb = total_bytes / (1024 * 1024)
-                    logger.info(
-                        "Streaming CSV completed: %s rows, %.1fMB in %.2fs",
-                        f"{row_count:,}",
-                        total_mb,
-                        total_time,
-                    )
+        Engines that only know the id once a statement has run
+        (``has_query_id_before_execute`` False) are left non-cancellable
+        rather than read afterwards, which would discard the export's rows.
+        Best effort otherwise: an engine that raises trying leaves the export
+        non-cancellable rather than failing it.
+        """
+        if not self._cancellable:
+            # Nobody is in a position to use it, and reading one costs a
+            # round trip on every export, the uncapped flag off included.
+            return None
+        if not database.db_engine_spec.has_query_id_before_execute:
+            return None
+        try:
+            with closing(connection.connection.cursor()) as cursor:
+                return capture_cancel_query_id(database, cursor)
+        except Exception:  # pylint: disable=broad-except
+            logger.warning(
+                "Could not capture a cancel handle for the export query",
+                exc_info=True,
+            )
+            return None
+
+    def _execute_query_and_stream_rows(
+        self,
+        sql: str,
+        database: Any,
+        limit: int | None,
+        catalog: str | None = None,
+        schema: str | None = None,
+    ) -> Generator[Sequence[Any], None, None]:
+        """Execute the query and yield the header, then one list per data row.
+
+        The cursor's own values, before the CSV path renders them as text: a
+        spreadsheet writer needs cells rather than characters, and a
+        ``Decimal`` written as "-12.50" or a float rewritten with a comma
+        decimal separator lands in the workbook as text rather than a number.
+        """
+        start_time = time.time()
+
+        with self._open_result(sql, database, catalog, schema) as (
+            columns,
+            result_proxy,
+        ):
+            yield columns
+            row_count = 0
+            for row in self._iterate_rows(result_proxy, limit):
+                yield row
+                row_count += 1
+                if self._progress_callback:
+                    self._progress_callback(row_count, 0)
+
+            if self._progress_callback:
+                # Fires even for an empty result set, so a consumer never has
+                # to tell "no rows" from "never ran".
+                self._progress_callback(row_count, 0)
+
+            logger.info(
+                "Streaming rows completed: %s rows in %.2fs",
+                f"{row_count:,}",
+                time.time() - start_time,
+            )
+
+    def _handle_stream_error(self, error: Exception, database: Any) -> str:
+        """Report a failure that happened mid-stream.
+
+        By then the response headers are long gone, so the browser-facing path
+        detects a failed export from a marker in the body. A consumer that
+        writes the chunks to a file instead gets the exception: it must not
+        keep a truncated export as a complete one.
+        """
+        message = _classify_stream_error(error, database)
+        if self._raise_on_error:
+            raise error
+        return f"__STREAM_ERROR__:{message}\n"
 
     def run(self) -> Callable[[], Iterator[str]]:
         """
@@ -481,42 +737,74 @@ class BaseStreamingCSVExportCommand(BaseCommand):
                     sql, database, limit, catalog, schema
                 )
             except Exception as e:
-                yield f"__STREAM_ERROR__:{_classify_stream_error(e, database)}\n"
+                yield self._handle_stream_error(e, database)
 
-        def stream() -> Iterator[str]:
-            """
-            Return the CSV iterator, bound to the current request if any.
+        return self._bound(csv_generator)
 
-            The export runs inside the request it belongs to, as the buffered
-            export does, not merely inside an app context. Code on the
-            connection path depends on it: Snowflake only uses the user's
-            OAuth2 token inside a request, the OAuth2 redirect URI may be
-            built from it, and the query source passed to
-            DB_CONNECTION_MUTATOR is read from it.
+    def run_rows(self) -> Callable[[], Iterator[Sequence[Any]]]:
+        """
+        Execute the export as rows rather than CSV text.
 
-            The request's contexts are recorded here and pushed again only
-            while the body is iterated, as ``flask.stream_with_context`` does
-            from Flask 3.1.2. Pushing them up front, as older releases do,
-            leaves them on the worker thread when the response never reaches
-            the server (e.g. an ``after_request`` hook fails), and later
-            requests on that thread would inherit this one's ``g`` and user.
-            """
+        Returns:
+            A callable that returns an iterator yielding the header row first
+            and then one list per data row, bound to the current request the
+            same way :meth:`run` binds its chunks.
+
+        Unlike :meth:`run` this never swallows a failure into the stream:
+        there is no marker row a consumer could tell apart from data, so the
+        exception propagates and ``raise_on_error`` does not apply.
+        """
+        # Load all needed data while session is still active
+        # to avoid DetachedInstanceError
+        sql, database, catalog, schema = self._get_sql_and_database()
+        limit = self._get_row_limit()
+
+        def row_generator() -> Generator[Sequence[Any], None, None]:
+            _reload_detached_acting_user()
+            yield from self._execute_query_and_stream_rows(
+                sql, database, limit, catalog, schema
+            )
+
+        return self._bound(row_generator)
+
+    def _bound(
+        self, make_generator: Callable[[], Generator[_Y, None, None]]
+    ) -> Callable[[], Iterator[_Y]]:
+        """
+        Wrap a generator factory so it runs bound to the current request, if any.
+
+        The export runs inside the request it belongs to, as the buffered
+        export does, not merely inside an app context. Code on the
+        connection path depends on it: Snowflake only uses the user's
+        OAuth2 token inside a request, the OAuth2 redirect URI may be
+        built from it, and the query source passed to
+        DB_CONNECTION_MUTATOR is read from it.
+
+        The request's contexts are recorded here and pushed again only
+        while the body is iterated, as ``flask.stream_with_context`` does
+        from Flask 3.1.2. Pushing them up front, as older releases do,
+        leaves them on the worker thread when the response never reaches
+        the server (e.g. an ``after_request`` hook fails), and later
+        requests on that thread would inherit this one's ``g`` and user.
+        """
+
+        def stream() -> Iterator[_Y]:
             request_context = _cv_request.get(None)
             if request_context is None:
-                return csv_generator()
+                return make_generator()
             app_context = _cv_app.get()
 
-            def in_request() -> Generator[str, None, None]:
+            def in_request() -> Generator[_Y, None, None]:
                 if _cv_request.get(None) is request_context:
                     # Pulled while the request is still being handled: its
                     # contexts are already active, and pushing them again here
                     # would leave a token Flask's own pop can't reset.
-                    yield from csv_generator()
+                    yield from make_generator()
                     return
                 with app_context, request_context:
-                    yield from csv_generator()
+                    yield from make_generator()
 
-            def csv_generator_in_request() -> Generator[str, None, None]:
+            def generator_in_request() -> Generator[_Y, None, None]:
                 # Step the export in a contextvars Context of its own, so the
                 # request's contexts are only ever pushed there, never on the
                 # worker thread: a body the server abandons mid-stream (e.g.
@@ -535,6 +823,6 @@ class BaseStreamingCSVExportCommand(BaseCommand):
                 finally:
                     context.run(inner.close)
 
-            return csv_generator_in_request()
+            return generator_in_request()
 
         return stream
