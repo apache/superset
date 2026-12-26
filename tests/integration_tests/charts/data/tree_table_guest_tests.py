@@ -196,7 +196,7 @@ class TestTreeTableGuestChartData(SupersetTestCase):
             self.chart_c,
         ]
         db.session.commit()
-        self.embedded = EmbeddedDashboardDAO.upsert(self.dash, [])
+        self.embedded = EmbeddedDashboardDAO.upsert_for_dashboard(self.dash, [])
         db.session.commit()
         with self.app.test_request_context():
             self.token = security_manager.create_guest_access_token(

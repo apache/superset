@@ -303,7 +303,7 @@ class TestDashboardSoftDelete(SupersetTestCase):
 
         dashboard = self._create_dashboard("embedded_soft_delete_test")
         dashboard_id = dashboard.id
-        embedded = EmbeddedDashboardDAO.upsert(dashboard, [])
+        embedded = EmbeddedDashboardDAO.upsert_for_dashboard(dashboard, [])
         db.session.flush()
         embedded_uuid = str(embedded.uuid)
         self.login(ADMIN_USERNAME)

@@ -16,15 +16,17 @@
 # under the License.
 
 """
-Unit tests for BaseDAO functionality using mocks and no database operations.
+Unit tests for BaseDAO functionality. Most use mocks and no database; the
+``upsert`` tests at the end run against an in-memory SQLite session.
 """
 
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
-from sqlalchemy import Boolean, Column, Integer, String
+from sqlalchemy import Boolean, Column, Integer, String, UniqueConstraint
 from sqlalchemy.exc import OperationalError, SQLAlchemyError, StatementError
-from sqlalchemy.orm import declarative_base
+from sqlalchemy.orm import declarative_base, Session
+from sqlalchemy.orm.exc import MultipleResultsFound
 from superset_core.common.models import CoreModel
 
 from superset.daos.base import BaseDAO, ColumnOperatorEnum
@@ -564,3 +566,172 @@ def test_like_operators_escape_wildcards_in_value() -> None:
     clause = ColumnOperatorEnum.ct.apply(WildcardValueModel.name, "100%_done")
     sql = str(clause.compile(compile_kwargs={"literal_binds": True}))
     assert "100\\%\\_done" in sql
+
+
+# =============================================================================
+# upsert - these tests run against an in-memory SQLite session
+# =============================================================================
+
+UpsertBase = declarative_base()
+
+
+class UpsertModel(UpsertBase):  # type: ignore
+    """A table with an id and a (namespace, name) natural key."""
+
+    __tablename__ = "upsert_model"
+    __table_args__ = (UniqueConstraint("namespace", "name"),)
+    id = Column(Integer, primary_key=True)
+    namespace = Column(String(50), nullable=False)
+    name = Column(String(50), nullable=False)
+    value = Column(String(50))
+
+
+class UpsertModelDAO(BaseDAO[UpsertModel]):
+    """A DAO with the default ``upsert``."""
+
+
+NATURAL_KEY = ["namespace", "name"]
+
+
+@pytest.fixture
+def upsert_session(session: Session) -> Session:
+    """The in-memory session, with the ``upsert_model`` table created."""
+    UpsertBase.metadata.create_all(session.get_bind())
+    return session
+
+
+def _stored(session: Session, value: str = "old") -> UpsertModel:
+    """Flush a row for the ``app``/``key`` natural key."""
+    row = UpsertModel(namespace="app", name="key", value=value)
+    session.add(row)
+    session.flush()
+    return row
+
+
+def test_upsert_creates_a_missing_row(upsert_session: Session) -> None:
+    row = UpsertModelDAO.upsert(
+        attributes={"namespace": "app", "name": "key", "value": "new"},
+        lookup_columns=NATURAL_KEY,
+    )
+
+    assert row in upsert_session.new
+    upsert_session.flush()
+    assert upsert_session.query(UpsertModel).one().value == "new"
+
+
+def test_upsert_updates_the_row_matching_lookup_columns(
+    upsert_session: Session,
+) -> None:
+    stored = _stored(upsert_session)
+
+    row = UpsertModelDAO.upsert(
+        attributes={"namespace": "app", "name": "key", "value": "new"},
+        lookup_columns=NATURAL_KEY,
+    )
+
+    assert row is stored
+    assert row.value == "new"
+    assert upsert_session.query(UpsertModel).count() == 1
+
+
+def test_upsert_updates_the_row_matching_the_id(upsert_session: Session) -> None:
+    stored = _stored(upsert_session)
+
+    row = UpsertModelDAO.upsert(attributes={"id": stored.id, "value": "new"})
+
+    assert row is stored
+    assert row.value == "new"
+
+
+def test_upsert_creates_without_a_lookup_when_there_is_no_id(
+    upsert_session: Session,
+) -> None:
+    with patch.object(UpsertModelDAO, "find_one_or_none") as find:
+        row = UpsertModelDAO.upsert(attributes={"namespace": "app", "name": "key"})
+
+    find.assert_not_called()
+    assert row in upsert_session.new
+
+
+def test_upsert_twice_before_a_flush_gives_one_row(upsert_session: Session) -> None:
+    """The lookup autoflushes the pending row, so the second call updates it."""
+    attributes = {"namespace": "app", "name": "key"}
+    first = UpsertModelDAO.upsert(
+        attributes={**attributes, "value": "one"}, lookup_columns=NATURAL_KEY
+    )
+    second = UpsertModelDAO.upsert(
+        attributes={**attributes, "value": "two"}, lookup_columns=NATURAL_KEY
+    )
+
+    assert second is first
+    assert upsert_session.query(UpsertModel).one().value == "two"
+
+
+def test_upsert_hands_the_stored_row_to_update(upsert_session: Session) -> None:
+    """A subclass's ``update`` (``DatabaseDAO``'s, say) reads the stored row."""
+    stored = _stored(upsert_session)
+
+    with patch.object(UpsertModelDAO, "update", wraps=UpsertModelDAO.update) as update:
+        UpsertModelDAO.upsert(
+            {"namespace": "app", "name": "key", "value": "new"},
+            lookup_columns=NATURAL_KEY,
+        )
+
+    assert update.call_args.args[0] is stored
+
+
+@pytest.mark.parametrize("lookup_columns", ["name", []])
+def test_upsert_rejects_empty_or_string_lookup_columns(
+    upsert_session: Session, lookup_columns: list[str] | str
+) -> None:
+    with pytest.raises(ValueError, match="non-empty list"):
+        UpsertModelDAO.upsert(
+            attributes={"namespace": "app", "name": "key"},
+            lookup_columns=lookup_columns,
+        )
+
+    assert not upsert_session.new
+
+
+def test_upsert_raises_when_several_rows_match(upsert_session: Session) -> None:
+    _stored(upsert_session)
+    upsert_session.add(UpsertModel(namespace="app", name="other", value="old"))
+    upsert_session.flush()
+
+    with pytest.raises(MultipleResultsFound):
+        UpsertModelDAO.upsert(attributes={"value": "old"}, lookup_columns=["value"])
+
+
+def test_upsert_requires_every_lookup_value(upsert_session: Session) -> None:
+    with pytest.raises(ValueError, match="name"):
+        UpsertModelDAO.upsert(
+            attributes={"namespace": "app"}, lookup_columns=NATURAL_KEY
+        )
+
+    assert not upsert_session.new
+
+
+def test_upsert_skips_the_base_filter(upsert_session: Session) -> None:
+    stored = _stored(upsert_session)
+
+    with patch.object(UpsertModelDAO, "base_filter") as base_filter:
+        row = UpsertModelDAO.upsert(attributes={"id": stored.id, "value": "new"})
+
+    base_filter.assert_not_called()
+    assert row is stored
+
+
+def test_upsert_does_not_commit(upsert_session: Session) -> None:
+    _stored(upsert_session)
+
+    with patch.object(upsert_session, "commit") as commit:
+        UpsertModelDAO.upsert(
+            attributes={"namespace": "app", "name": "key", "value": "new"},
+            lookup_columns=NATURAL_KEY,
+        )
+        UpsertModelDAO.upsert(
+            attributes={"namespace": "app", "name": "other"},
+            lookup_columns=NATURAL_KEY,
+        )
+
+    commit.assert_not_called()

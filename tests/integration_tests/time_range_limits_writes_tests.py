@@ -1363,7 +1363,7 @@ class TestLimitsApi(LimitsTestCase):
 
         bad = {**span_policy(7), "max_span": {"quantity": 2, "time_grain": "P1W-old"}}
         dashboard = self.dashboard(bad)
-        embedded = EmbeddedDashboardDAO.upsert(dashboard, [])
+        embedded = EmbeddedDashboardDAO.upsert_for_dashboard(dashboard, [])
         db.session.commit()
         dashboard_id = dashboard.id
         token = security_manager.create_guest_access_token(
@@ -1469,8 +1469,8 @@ class TestLimitsApi(LimitsTestCase):
             db.session.commit()
             self.track(chart)
             target.slices.append(chart)
-        embedded = EmbeddedDashboardDAO.upsert(dashboard, [])
-        EmbeddedDashboardDAO.upsert(other, [])
+        embedded = EmbeddedDashboardDAO.upsert_for_dashboard(dashboard, [])
+        EmbeddedDashboardDAO.upsert_for_dashboard(other, [])
         db.session.commit()
         dashboard_id, other_id = dashboard.id, other.id
         table_ids = [table.id for table in tables]

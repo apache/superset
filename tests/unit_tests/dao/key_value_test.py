@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import pickle
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 from unittest.mock import patch
 from uuid import UUID
 
@@ -408,6 +408,122 @@ def test_upsert_missing_entry(
     entry = KeyValueDAO.get_entry(resource=RESOURCE, key=ID_KEY)
     assert entry is not None
     assert JSON_CODEC.decode(entry.value) == NEW_VALUE
+
+
+def test_upsert_missing_entry_sets_only_created_fields(
+    app_context: AppContext,
+    admin_user: User,  # noqa: F811
+    after_each: None,  # noqa: F811
+) -> None:
+    from superset.daos.key_value import KeyValueDAO
+
+    expires_on = datetime.now() + timedelta(days=1)
+    with override_user(admin_user):
+        entry = KeyValueDAO.upsert_entry(
+            resource=RESOURCE,
+            key=UUID_KEY,
+            value=NEW_VALUE,
+            codec=JSON_CODEC,
+            expires_on=expires_on,
+        )
+    db.session.flush()
+    assert entry.uuid == UUID_KEY
+    assert entry.resource == RESOURCE.value
+    assert entry.expires_on == expires_on
+    assert entry.created_on is not None
+    assert entry.created_by_fk == admin_user.id
+    assert entry.changed_on is None
+    assert entry.changed_by_fk is None
+
+
+def test_upsert_existing_entry_keeps_created_fields(
+    app_context: AppContext,
+    key_value_entry: KeyValueEntry,
+    admin_user: User,  # noqa: F811
+    after_each: None,  # noqa: F811
+) -> None:
+    from superset.daos.key_value import KeyValueDAO
+
+    created_on = datetime(2024, 1, 1)
+    key_value_entry.created_on = created_on
+    key_value_entry.expires_on = datetime.now() - timedelta(days=1)
+    db.session.flush()
+
+    with override_user(admin_user):
+        entry = KeyValueDAO.upsert_entry(
+            resource=RESOURCE,
+            key=ID_KEY,
+            value=NEW_VALUE,
+            codec=JSON_CODEC,
+        )
+    db.session.flush()
+    assert entry is key_value_entry
+    assert entry.created_on == created_on
+    assert entry.created_by_fk is None
+    assert entry.changed_on is not None
+    assert entry.changed_by_fk == admin_user.id
+    # an expired entry is overwritten, and its expiry replaced
+    assert entry.expires_on is None
+    assert JSON_CODEC.decode(entry.value) == NEW_VALUE
+
+
+def test_upsert_missing_entry_unencodable_value(
+    app_context: AppContext,
+    after_each: None,  # noqa: F811
+) -> None:
+    from superset.daos.key_value import KeyValueDAO
+
+    with pytest.raises(KeyValueCreateFailedError):
+        KeyValueDAO.upsert_entry(
+            resource=RESOURCE,
+            key=ID_KEY,
+            value=PICKLE_VALUE,
+            codec=JSON_CODEC,
+        )
+    assert not db.session.new
+    assert KeyValueDAO.get_entry(resource=RESOURCE, key=ID_KEY) is None
+
+
+def test_upsert_missing_entry_codec_queries_the_session(
+    app_context: AppContext,
+    after_each: None,  # noqa: F811
+) -> None:
+    """No half-built entry is pending while the codec runs, so a query is safe."""
+    from superset.daos.key_value import KeyValueDAO
+    from superset.key_value.models import KeyValueEntry
+
+    class QueryingCodec(JsonKeyValueCodec):
+        def encode(self, value: Any) -> bytes:
+            db.session.query(KeyValueEntry).count()
+            return super().encode(value)
+
+    entry = KeyValueDAO.upsert_entry(
+        resource=RESOURCE,
+        key=ID_KEY,
+        value=NEW_VALUE,
+        codec=QueryingCodec(),
+    )
+    db.session.flush()
+    assert JSON_CODEC.decode(entry.value) == NEW_VALUE
+
+
+def test_upsert_existing_entry_unencodable_value(
+    app_context: AppContext,
+    key_value_entry: KeyValueEntry,
+    after_each: None,  # noqa: F811
+) -> None:
+    from superset.daos.key_value import KeyValueDAO
+    from superset.key_value.exceptions import KeyValueCodecEncodeException
+
+    with pytest.raises(KeyValueCodecEncodeException):
+        KeyValueDAO.upsert_entry(
+            resource=RESOURCE,
+            key=ID_KEY,
+            value=PICKLE_VALUE,
+            codec=JSON_CODEC,
+        )
+    assert JSON_CODEC.decode(key_value_entry.value) == JSON_VALUE
+    assert key_value_entry.changed_on is None
 
 
 def test_delete_id_entry(

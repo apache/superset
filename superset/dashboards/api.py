@@ -3920,7 +3920,7 @@ class DashboardRestApi(
         try:
             body = self.embedded_config_schema.load(request.json)
 
-            embedded = EmbeddedDashboardDAO.upsert(
+            embedded = EmbeddedDashboardDAO.upsert_for_dashboard(
                 dashboard,
                 body["allowed_domains"],
             )

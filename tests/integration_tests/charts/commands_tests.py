@@ -789,7 +789,7 @@ class TestChartsUpdateCommand(SupersetTestCase):
         # dashboard is already embedded: only a row this test inserted may be
         # deleted below.
         dashboard_was_embedded = bool(dashboard.embedded)
-        embedded = EmbeddedDashboardDAO.upsert(dashboard, [])
+        embedded = EmbeddedDashboardDAO.upsert_for_dashboard(dashboard, [])
         db.session.flush()  # the uuid is only populated on flush
         embedded_uuid = embedded.uuid
 
