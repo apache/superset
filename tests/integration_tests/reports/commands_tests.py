@@ -4150,7 +4150,7 @@ def test_failed_report_notifies_authors_in_editor_team(
 
     with pytest.raises(ReportScheduleScreenshotFailedError):
         AsyncExecuteReportScheduleCommand(
-            TEST_ID, report_schedule.id, datetime.utcnow()
+            TEST_ID, report_schedule.id, naive_utcnow()
         ).run()
 
     assert _failure_notice_targets(email_mock) == [
@@ -4171,11 +4171,33 @@ def test_failure_notice_skips_authors_who_left_editor_team(
     people["modifier"].active = False
     db.session.commit()
 
-    BaseReportState(report_schedule, datetime.utcnow(), uuid4()).send_error(
+    BaseReportState(report_schedule, naive_utcnow(), uuid4()).send_error(
         "report", "boom"
     )
 
     email_mock.assert_not_called()
+
+
+@patch("superset.reports.notifications.email.send_email_smtp")
+def test_failure_notice_skips_inactive_direct_editor_beside_editor_team(
+    email_mock: Mock,
+    report_edited_by_a_team: tuple[ReportSchedule, dict[str, User]],
+) -> None:
+    """A deactivated user gets nothing, even when they are an editor themselves."""
+    report_schedule, people = report_edited_by_a_team
+    for name in ("modifier", "bystander"):
+        report_schedule.editors.append(get_or_create_user_subject(people[name].id))
+    people["modifier"].active = False
+    db.session.commit()
+
+    BaseReportState(report_schedule, naive_utcnow(), uuid4()).send_error(
+        "report", "boom"
+    )
+
+    assert _failure_notice_targets(email_mock) == [
+        "bystander@team.org",
+        "creator@team.org",
+    ]
 
 
 @patch("superset.reports.notifications.email.send_email_smtp")
@@ -4188,9 +4210,9 @@ def test_retry_notice_reaches_authors_in_editor_team(
     report_schedule.editors.append(get_or_create_user_subject(people["creator"].id))
     db.session.commit()
 
-    BaseReportState(
-        report_schedule, datetime.utcnow(), uuid4()
-    ).send_retry_notification(1, 3, "boom")
+    BaseReportState(report_schedule, naive_utcnow(), uuid4()).send_retry_notification(
+        1, 3, "boom"
+    )
 
     assert _failure_notice_targets(email_mock) == [
         "creator@team.org",

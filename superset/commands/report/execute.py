@@ -2531,11 +2531,13 @@ class BaseReportState:
 
         A group or role editor can have any number of members, so it doesn't fan out
         to all of them: only the schedule's creator and last modifier are notified,
-        as long as they still belong to it.
+        as long as they still belong to it. Deactivated users are always skipped.
         """
         editors = self._report_schedule.editors
         users = {
-            s.user.id: s.user for s in editors if s.type == SubjectType.USER and s.user
+            s.user.id: s.user
+            for s in editors
+            if s.type == SubjectType.USER and s.user and s.user.is_active
         }
         shared_editor_ids = {s.id for s in editors if s.type != SubjectType.USER}
         if shared_editor_ids:

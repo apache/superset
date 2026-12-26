@@ -139,7 +139,7 @@ def report(
     from superset.subjects.models import Subject
     from superset.subjects.types import SubjectType
 
-    editor = User(id=1, email=EDITOR, first_name="O", last_name="W")
+    editor = User(id=1, email=EDITOR, first_name="O", last_name="W", active=True)
     return ReportSchedule(
         id=1,
         name="Weekly",
