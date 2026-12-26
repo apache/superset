@@ -190,12 +190,11 @@ export default function withAsyncVerification({
               setIsLoading(false);
             }
             if (!quiet && addWarningToast) {
+              const reason =
+                (typeof err === 'string' ? err : err.message) ||
+                t('[unknown error]');
               addWarningToast(
-                t(
-                  'Failed to verify select options: %s',
-                  (typeof err === 'string' ? err : err.message) ||
-                    t('[unknown error]'),
-                ),
+                t('Failed to verify select options: %s', reason),
                 { noDuplicate: true },
               );
             }
