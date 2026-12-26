@@ -175,17 +175,27 @@ def set_query_stopped(query: Query, end_time: float) -> bool:
     return True
 
 
-def commit_query_unless_stopped(query: Query, keep_success: bool = False) -> bool:
+def commit_query_unless_stopped(
+    query: Query, keep_success: bool = False, keep_ended: bool = False
+) -> bool:
     """Atomically guard execution metadata writes against a concurrent stop.
 
     :param keep_success: Also keep a recorded success, e.g. one whose commit
         applied but raised before acknowledging it
+    :param keep_ended: Also keep any other recorded outcome (a success, a
+        failure or a timeout)
     :returns: False, with the recorded row reloaded, if the write was declined
     """
     with db.session.no_autoflush:
         guards = [Query.id == query.id, Query.status != QueryStatus.STOPPED]
         if keep_success:
             guards.append(Query.status != QueryStatus.SUCCESS)
+        if keep_ended:
+            guards.append(
+                ~Query.status.in_(
+                    [QueryStatus.SUCCESS, QueryStatus.FAILED, QueryStatus.TIMED_OUT]
+                )
+            )
         # The conditional write acquires the row's write lock until commit.
         # A separate status read cannot protect the subsequent ORM flush.
         updated = (
