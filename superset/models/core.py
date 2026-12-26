@@ -102,7 +102,10 @@ from superset.constants import (
     LRU_CACHE_MAX_SIZE,
     PASSWORD_MASK,
 )
-from superset.databases.error_provenance import mark_database_engine_error
+from superset.databases.error_provenance import (
+    is_database_engine_error,
+    mark_database_engine_error,
+)
 from superset.databases.utils import make_url_safe
 from superset.db_engine_specs.base import BaseEngineSpec, MetricType, TimeGrain
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -648,13 +651,23 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                 str(ex),
             )
         except Exception as ex:  # pylint: disable=broad-except
-            # function_names property is used in bulk APIs and should not hard crash
-            # more info in: https://github.com/apache/superset/issues/9678
-            logger.error(
-                "Failed to fetch database function names with error: %s",
-                str(ex),
-                exc_info=True,
-            )
+            if is_database_engine_error(ex):
+                # driver raised outside SQLAlchemy's DBAPIError wrapping (e.g.
+                # trino.exceptions.HttpError), but still marked by the engine's
+                # `handle_error` listener as an unreachable database
+                logger.warning(
+                    "Unable to fetch database function names: %s",
+                    str(ex),
+                )
+            else:
+                # function_names property is used in bulk APIs and should not
+                # hard crash; more info in:
+                # https://github.com/apache/superset/issues/9678
+                logger.error(
+                    "Failed to fetch database function names with error: %s",
+                    str(ex),
+                    exc_info=True,
+                )
         return []
 
     @property
