@@ -25,6 +25,7 @@ import pytest
 from superset.jinja_context import RESERVED_TEMPLATE_PARAM_NAMES
 from superset.models.helpers import (
     json_to_dict,
+    parse_template_params,
     template_params_equivalent,
     template_params_for_access_check,
 )
@@ -100,17 +101,7 @@ def test_template_params_for_access_check_drops_reserved_names() -> None:
         (r'{"p": "x,\t]"}', {"p": "x,\t]"}),
         (r'{"p": "x, \u0022}"}', {"p": 'x, "}'}),
         (r'{"p": "x, \u005d"}', {"p": "x, ]"}),
-        # Trailing commas outside strings are still tolerated, including
-        # when a string value itself contains the same sequence.
-        ('{"a": 1, }', {"a": 1}),
-        ('{"a": [1, 2, ], }', {"a": [1, 2]}),
-        ('{"a": {"b": [1, {"c": 2, }, ], }, }', {"a": {"b": [1, {"c": 2}]}}),
-        ('{"p": "x, }", }', {"p": "x, }"}),
-        ('{"p": ["x, ]", ], }', {"p": ["x, ]"]}),
-        (r'{"p": "a \", }", }', {"p": 'a ", }'}),
-        ('{"a": 1,\n\t}', {"a": 1}),
-        ('{"a": 1,}', {"a": 1}),
-        ('{"a": [1,2,]}', {"a": [1, 2]}),
+        # An empty value reads as no params.
         ("", {}),
     ],
 )
@@ -130,6 +121,39 @@ def test_json_to_dict_preserves_string_values(
         "{'a': 1, }",
     ],
 )
-def test_json_to_dict_still_rejects_invalid_json(json_str: str) -> None:
+def test_json_to_dict_rejects_invalid_json(json_str: str) -> None:
     with pytest.raises(JSONDecodeError):
         json_to_dict(json_str)
+
+
+TRAILING_COMMA_JSON = [
+    '{"a": 1, }',
+    '{"a": 1,}',
+    '{"a": 1,\n\t}',
+    '{"a": [1, 2, ], }',
+    '{"a": [1,2,]}',
+    '{"a": {"b": [1, {"c": 2, }, ], }, }',
+    '{"p": "x, }", }',
+    '{"p": ["x, ]", ], }',
+    r'{"p": "a \", }", }',
+]
+
+
+@pytest.mark.parametrize("json_str", TRAILING_COMMA_JSON)
+def test_json_to_dict_rejects_trailing_commas(json_str: str) -> None:
+    """
+    Trailing commas are not valid JSON and are no longer stripped before
+    parsing, so they raise like any other invalid value.
+    """
+    with pytest.raises(JSONDecodeError):
+        json_to_dict(json_str)
+
+
+@pytest.mark.parametrize("json_str", TRAILING_COMMA_JSON)
+def test_parse_template_params_rejects_trailing_commas(json_str: str) -> None:
+    """
+    The write paths catch ``ValueError`` from ``parse_template_params`` to
+    report invalid template params, which covers ``JSONDecodeError``.
+    """
+    with pytest.raises(ValueError):  # noqa: PT011
+        parse_template_params(json_str)

@@ -1771,10 +1771,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
     def update_time_range_limits(
         dashboard: Dashboard, policy: dict[str, Any] | None
     ) -> None:
-        try:
-            metadata = dashboard.params_dict
-        except (TypeError, ValueError):
-            metadata = {}
+        metadata = dashboard.params_dict
         if not isinstance(metadata, dict):
             metadata = {}
         if policy is None:
