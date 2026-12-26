@@ -383,6 +383,71 @@ def test_exec_post_processing_resample_drops_legacy_fill_range_option():
     )
 
 
+def test_exec_post_processing_tree_rows_date_vs_timestamp_columns() -> None:
+    """
+    `QueryObject` distinguishes plain DATE columns from TIMESTAMP columns
+    using datasource metadata even when values are strings or midnight timestamps.
+    """
+    datasource = SqlaTable(
+        table_name="events",
+        database=Database(sqlalchemy_uri="sqlite://"),
+        columns=[
+            TableColumn(column_name="d", type="DATE", is_dttm=True),
+            TableColumn(column_name="ts", type="TIMESTAMP", is_dttm=True),
+        ],
+    )
+    bounds = [["2026-11-08T00:00:00-05:00", "2026-11-09T00:00:00-05:00"]]
+
+    df_date = pd.DataFrame(
+        {
+            "parent": ["p1", "p1"],
+            "step": ["nov8", "nov9"],
+            "d": ["2026-11-08", "2026-11-09"],
+        }
+    )
+    date_levels = [
+        {"id_column": "parent", "columns": ["parent"]},
+        {"id_column": "step", "columns": ["step", "d"], "time_column": "d"},
+    ]
+    date_query = QueryObject(
+        datasource=datasource,
+        row_limit=100,
+        post_processing=[
+            {
+                "operation": "tree_rows",
+                "options": {"levels": date_levels, "bounds": bounds},
+            }
+        ],
+    )
+    assert date_query.exec_post_processing(df_date)["step"].tolist() == ["nov8"]
+    # Resolved metadata stays ephemeral so cache keys / stored options stay clean.
+    assert "is_date" not in date_query.post_processing[0]["options"]["levels"][1]
+
+    # Midnight timestamp values on a TIMESTAMP column still follow UTC instants.
+    df_ts = pd.DataFrame(
+        {
+            "parent": ["p1", "p1"],
+            "step": ["nov8_midnight", "nov9_midnight"],
+            "ts": ["2026-11-08 00:00:00", "2026-11-09 00:00:00"],
+        }
+    )
+    ts_levels = [
+        {"id_column": "parent", "columns": ["parent"]},
+        {"id_column": "step", "columns": ["step", "ts"], "time_column": "ts"},
+    ]
+    ts_query = QueryObject(
+        datasource=datasource,
+        row_limit=100,
+        post_processing=[
+            {
+                "operation": "tree_rows",
+                "options": {"levels": ts_levels, "bounds": bounds},
+            }
+        ],
+    )
+    assert ts_query.exec_post_processing(df_ts)["step"].tolist() == ["nov9_midnight"]
+
+
 def test_cache_key_consistent_for_query_object():
     """
     When the same query is object is used, the

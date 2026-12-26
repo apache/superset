@@ -923,6 +923,8 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
                 options = post_process.get("options", {})
                 if operation == "resample":
                     options = self._resolve_resample_options(options, df)
+                elif operation == "tree_rows":
+                    options = self._resolve_tree_rows_options(options)
                 df = self._exec_operation(func, operation, is_builtin, df, options)
             return df
 
@@ -1014,6 +1016,51 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         )
         is_calendar = getattr(self.datasource, "is_calendar_date_column", None)
         return bool(callable(is_calendar) and is_calendar(time_col))
+
+    def _is_tree_date_column(self, column: Any, is_calendar: Any) -> bool:
+        """Return whether tree-level metadata describes a plain calendar DATE."""
+        if column is None:
+            return False
+        if callable(is_calendar):
+            return bool(is_calendar(column))
+        column_type = getattr(column, "type", None)
+        if not isinstance(column_type, str):
+            return False
+        normalized = column_type.strip().lower()
+        return (
+            normalized == "date"
+            or normalized.startswith("date32")
+            or normalized.startswith("date64")
+        )
+
+    def _resolve_tree_rows_options(self, options: dict[str, Any]) -> dict[str, Any]:
+        """Annotate tree levels whose ``time_column`` is a calendar DATE column."""
+        if self.datasource is None:
+            return options
+        levels = options.get("levels")
+        if not isinstance(levels, list):
+            return options
+
+        is_calendar = getattr(self.datasource, "is_calendar_date_column", None)
+        columns_by_name = {col.column_name: col for col in self.datasource.columns}
+        resolved_levels: list[Any] = []
+        changed = False
+        for level in levels:
+            if (
+                isinstance(level, dict)
+                and "is_date" not in level
+                and (time_column := level.get("time_column"))
+                and self._is_tree_date_column(
+                    columns_by_name.get(time_column), is_calendar
+                )
+            ):
+                resolved_levels.append({**level, "is_date": True})
+                changed = True
+            else:
+                resolved_levels.append(level)
+        if not changed:
+            return options
+        return {**options, "levels": resolved_levels}
 
     def _resample_display_bound(
         self, bound: datetime | None, df: DataFrame
