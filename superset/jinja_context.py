@@ -76,6 +76,24 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# The message for a template whose expressions or blocks are nested too deeply
+# to be parsed or compiled.
+TEMPLATE_NESTED_TOO_DEEPLY = "The template is nested too deeply to be processed"
+
+
+def template_nested_too_deeply_message(ex: BaseException) -> str:
+    """
+    The message for a template nested too deeply to be parsed or compiled.
+
+    It names the type of the exception the nesting raised, in the format of
+    the other template error messages, so a caller that reports the message
+    still shows which limit the template ran into.
+
+    :param ex: The exception raised while parsing or compiling the template
+    """
+    return f"Jinja2 template error ({type(ex).__name__}): {TEMPLATE_NESTED_TOO_DEEPLY}"
+
+
 # No-value operators other than IS NULL / IS NOT NULL, in both spellings
 # the adhoc ("IS TRUE") and native ("IS_TRUE") filter formats use.
 # ``get_filters`` returns them so templates can inspect and remove them,
@@ -1409,6 +1427,42 @@ class BaseTemplateProcessor:
             )
 
             raise SupersetSyntaxErrorException([error]) from ex
+        except (RecursionError, SyntaxError) as ex:
+            # Expressions nested too deeply for the parser (``RecursionError``)
+            # or blocks nested too deeply for the Python code jinja generates
+            # from the template (``SyntaxError``: Python's limits on
+            # indentation levels and on nested blocks). These are the
+            # template's doing; any other ``SyntaxError`` in generated code is
+            # the engine's.
+            if isinstance(ex, SyntaxError) and not str(ex.msg).startswith("too many"):
+                logger.error(
+                    "Jinja2 template server error",
+                    extra={
+                        "error_message": str(ex),
+                        "template_snippet": sql[:200] if sql else None,
+                        "template_length": len(sql) if sql else 0,
+                        "error_type": "SERVER_TEMPLATE_ERROR",
+                        "exception_type": type(ex).__name__,
+                    },
+                    exc_info=True,
+                )
+                raise SupersetTemplateEngineException(
+                    f"Internal Jinja2 template error ({type(ex).__name__}): {ex}"
+                ) from ex
+            logger.warning(
+                "Jinja2 template client error",
+                extra={
+                    "error_message": str(ex),
+                    "template_snippet": sql[:200] if sql else None,
+                    "template_length": len(sql) if sql else 0,
+                    "error_type": "CLIENT_TEMPLATE_ERROR",
+                    "exception_type": type(ex).__name__,
+                },
+                exc_info=False,
+            )
+            raise SupersetTemplateException(
+                template_nested_too_deeply_message(ex)
+            ) from ex
         except Exception as ex:
             error_msg = str(ex)
             exception_type = type(ex).__name__

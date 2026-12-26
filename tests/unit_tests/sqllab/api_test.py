@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import codecs
+import logging
 import re
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -506,6 +507,7 @@ def _post_execute_with_template(
     client: Any,
     sql: str,
     sqlalchemy_uri: str = "sqlite://",
+    access_validator: Any = None,
 ) -> tuple[Any, MagicMock]:
     """Post ``sql`` through a real template render; nothing is run."""
     from superset.commands.sql_lab.execute import ExecuteSqlCommand
@@ -532,7 +534,7 @@ def _post_execute_with_template(
         execution_context=execution_context,
         query_dao=query_dao,
         database_dao=MagicMock(),
-        access_validator=MagicMock(),
+        access_validator=access_validator or MagicMock(),
         sql_query_render=SqlQueryRenderImpl(get_template_processor),
         sql_json_executor=sql_json_executor,
         execution_context_convertor=MagicMock(),
@@ -748,3 +750,228 @@ def test_render_falls_back_to_the_raw_sql_for_an_undefined_template_function(
     rendered = SqlQueryRenderImpl(get_template_processor).render(execution_context)
 
     assert rendered == "SELECT * FROM {{ ref('orders') }}"
+
+
+def test_execute_answers_a_missing_dataset_with_400(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    ``dataset()`` given the id of a dataset that does not exist is a 400 that
+    carries the macro's message, not a 500. Nothing runs.
+    """
+    mocker.patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=None)
+
+    response, sql_json_executor = _post_execute_with_template(
+        mocker, client, "SELECT * FROM {{ dataset(99999) }}"
+    )
+
+    assert response.status_code == 400
+    error = response.json["errors"][0]
+    assert error["error_type"] == SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR
+    assert "Dataset 99999 not found!" in error["message"]
+    assert "double braces" not in error["message"]
+    sql_json_executor.execute.assert_not_called()
+
+
+def test_execute_answers_an_ambiguous_dataset_name_with_400(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    ``get_dataset_id()`` given a name that more than one dataset has is a 400
+    that carries the macro's message, like a name no dataset has. Nothing runs.
+    """
+    from sqlalchemy.orm.exc import MultipleResultsFound
+
+    mocker.patch(
+        "superset.daos.dataset.DatasetDAO.get_table_by_catalog_schema_and_name",
+        side_effect=MultipleResultsFound(),
+    )
+
+    response, sql_json_executor = _post_execute_with_template(
+        mocker, client, "SELECT {{ get_dataset_id('orders') }}"
+    )
+
+    assert response.status_code == 400
+    error = response.json["errors"][0]
+    assert error["error_type"] == SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR
+    assert "Multiple datasets named 'orders' match the criteria" in error["message"]
+    assert "double braces" not in error["message"]
+    sql_json_executor.execute.assert_not_called()
+
+
+DEEPLY_NESTED_TEMPLATES = {
+    # Too deep for the template parser (``RecursionError``), first in the scan
+    # for partition macros and then in the compile step.
+    "parentheses": "SELECT {{ " + "(" * 200 + "1" + ")" * 200 + " }}",
+    "macro calls": "SELECT {{ " + "abs(" * 200 + "1" + ")" * 200 + " }}",
+    "lists": "SELECT {{ " + "[" * 200 + "1" + "]" * 200 + " }}",
+    # Too deep for the Python code generated from the template: its limit on
+    # indentation levels, and its limit on nested blocks.
+    "if blocks": "SELECT 1 " + "{% if true %}" * 200 + "x" + "{% endif %}" * 200,
+    "for blocks": "SELECT 1 " + "{% for i in [1] %}" * 60 + "x" + "{% endfor %}" * 60,
+}
+
+
+@pytest.mark.parametrize(
+    "sql",
+    DEEPLY_NESTED_TEMPLATES.values(),
+    ids=DEEPLY_NESTED_TEMPLATES.keys(),
+)
+def test_execute_answers_a_template_nested_too_deeply_with_400(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    sql: str,
+) -> None:
+    """A template nested too deeply to process is a 400, not a 500."""
+    response, sql_json_executor = _post_execute_with_template(mocker, client, sql)
+
+    assert response.status_code == 400
+    error = response.json["errors"][0]
+    assert error["error_type"] == SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR
+    assert "The template is nested too deeply to be processed" in error["message"]
+    sql_json_executor.execute.assert_not_called()
+
+
+def test_execute_keeps_another_syntax_error_in_generated_code_at_500(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """
+    Only Python's nesting limits are the template's doing. Any other
+    ``SyntaxError`` in the code generated from a template is the engine's, and
+    it is logged as a server error with its traceback.
+    """
+    mocker.patch(
+        "jinja2.Environment.from_string",
+        side_effect=SyntaxError("invalid syntax"),
+    )
+
+    with caplog.at_level(logging.WARNING, logger="superset.jinja_context"):
+        response, sql_json_executor = _post_execute_with_template(
+            mocker, client, "SELECT 1"
+        )
+
+    assert response.status_code == 500
+    assert response.json["errors"][0]["message"].startswith(
+        "Internal Jinja2 template error (SyntaxError)"
+    )
+    sql_json_executor.execute.assert_not_called()
+    records = [
+        record for record in caplog.records if record.name == "superset.jinja_context"
+    ]
+    assert len(records) == 1
+    record = records[0]
+    assert record.levelno == logging.ERROR
+    assert record.getMessage() == "Jinja2 template server error"
+    assert record.error_type == "SERVER_TEMPLATE_ERROR"
+    assert record.exception_type == "SyntaxError"
+    assert record.exc_info is not None
+    assert record.exc_info[0] is SyntaxError
+
+
+def _post_execute_checked_by_the_real_validator(
+    mocker: MockerFixture, client: Any, sql: str
+) -> tuple[Any, MagicMock]:
+    """
+    Post ``sql`` as a user without access to the whole database, with the real
+    access validator, so the check before the render reads the template.
+    """
+    from superset import security_manager
+    from superset.jinja_context import JinjaTemplateProcessor
+    from superset.sqllab.validators import CanAccessQueryValidatorImpl
+
+    mocker.patch.object(security_manager, "can_access_database", return_value=False)
+    mocker.patch.object(
+        security_manager, "can_access_all_datasources", return_value=False
+    )
+    validator = CanAccessQueryValidatorImpl()
+    validate = mocker.spy(validator, "validate")
+    process_template = mocker.spy(JinjaTemplateProcessor, "process_template")
+
+    response, sql_json_executor = _post_execute_with_template(
+        mocker, client, sql, access_validator=validator
+    )
+
+    validate.assert_called_once()
+    assert validate.call_args.kwargs == {"rendered_sql": ""}
+    process_template.assert_not_called()
+    return response, sql_json_executor
+
+
+@pytest.mark.parametrize(
+    "sql, message",
+    [
+        (
+            DEEPLY_NESTED_TEMPLATES["parentheses"],
+            "Jinja2 template error (RecursionError): "
+            "The template is nested too deeply to be processed",
+        ),
+        ("SELECT {{ 1 + }}", "malformed template parameters"),
+    ],
+    ids=["nested too deeply", "syntax error"],
+)
+def test_execute_checks_access_for_a_template_the_scan_cannot_parse(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    sql: str,
+    message: str,
+) -> None:
+    """
+    A template the scan for partition macros cannot parse still goes through
+    the access check before the render. The check cannot parse it either, so
+    the query stops there with a 400: nothing renders and nothing runs.
+    """
+    response, sql_json_executor = _post_execute_checked_by_the_real_validator(
+        mocker, client, sql
+    )
+
+    assert response.status_code == 400
+    error = response.json["errors"][0]
+    assert error["error_type"] == SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR
+    assert message in error["message"]
+    sql_json_executor.execute.assert_not_called()
+
+
+def test_execute_keeps_a_refusal_for_a_template_the_scan_cannot_parse(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    The access check runs for a template the scan cannot parse, and when it
+    refuses the query the refusal is the answer, not the template error.
+    """
+    from superset.errors import ErrorLevel, SupersetError
+    from superset.exceptions import SupersetSecurityException
+    from superset.jinja_context import JinjaTemplateProcessor
+
+    access_validator = MagicMock()
+    access_validator.validate.side_effect = SupersetSecurityException(
+        SupersetError(
+            error_type=SupersetErrorType.TABLE_SECURITY_ACCESS_ERROR,
+            message="You need access to the following tables: secret_payroll",
+            level=ErrorLevel.WARNING,
+        )
+    )
+    process_template = mocker.spy(JinjaTemplateProcessor, "process_template")
+
+    response, sql_json_executor = _post_execute_with_template(
+        mocker,
+        client,
+        DEEPLY_NESTED_TEMPLATES["parentheses"],
+        access_validator=access_validator,
+    )
+
+    assert response.status_code == 403
+    access_validator.validate.assert_called_once()
+    assert access_validator.validate.call_args.kwargs == {"rendered_sql": ""}
+    process_template.assert_not_called()
+    sql_json_executor.execute.assert_not_called()
