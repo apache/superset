@@ -277,6 +277,7 @@ class TestQueryApi(SupersetTestCase):
             "changed_on",
             "database",
             "end_time",
+            "error_message",
             "executed_sql",
             "id",
             "rows",
