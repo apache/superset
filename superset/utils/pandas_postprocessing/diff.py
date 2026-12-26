@@ -46,5 +46,9 @@ def diff(
     :raises InvalidPostProcessingError: If the request in incorrect
     """
     df_diff = df[columns.keys()]
+    # Object integers subtract exactly without unsigned wrap or uint64 rounding.
+    unsigned_columns = df_diff.select_dtypes(include="unsignedinteger").columns
+    if len(unsigned_columns):
+        df_diff = df_diff.astype(dict.fromkeys(unsigned_columns, object))
     df_diff = df_diff.diff(periods=periods, axis=axis)
     return _append_columns(df, df_diff, columns)
