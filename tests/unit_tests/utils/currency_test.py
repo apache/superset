@@ -330,3 +330,37 @@ def test_has_auto_currency_in_column_config_handles_no_currency_format() -> None
     result = has_auto_currency_in_column_config(form_data)
 
     assert result is False
+
+
+@pytest.mark.parametrize(
+    "values,expected",
+    [
+        (["USD", "USD", ""], "USD"),
+        (["USD", "USD "], "USD"),
+        (["usd", " USD ", ""], "USD"),
+        (["USD", None, "  "], "USD"),
+        ([""], None),
+        (["  ", "\t"], None),
+        (["US DOLLAR"], None),
+        ([840], None),
+        (["USD", "EUR", ""], None),
+    ],
+)
+def test_detect_currency_from_df_skips_blank_and_invalid_codes(
+    values: list[object], expected: str | None
+) -> None:
+    """Blank or malformed codes must not mask a single real currency."""
+    df = pd.DataFrame({"currency_code": values})
+
+    assert detect_currency_from_df(df, "currency_code") == expected
+
+
+def test_detect_currency_skips_blank_codes(
+    mock_datasource: MagicMock,
+    mock_query_result: MagicMock,
+) -> None:
+    """The query-backed detector applies the same blank-code handling."""
+    mock_query_result.df = pd.DataFrame({"currency_code": ["EUR", "", " eur "]})
+    mock_datasource.query.return_value = mock_query_result
+
+    assert detect_currency(mock_datasource) == "EUR"

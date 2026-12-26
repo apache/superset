@@ -23,6 +23,7 @@ from datetime import datetime
 from typing import Any, TYPE_CHECKING
 
 from superset.common.db_query_status import QueryStatus
+from superset.utils.number_format import normalize_currency
 
 if TYPE_CHECKING:
     from superset.explorables.base import Explorable
@@ -30,6 +31,24 @@ if TYPE_CHECKING:
     from superset.utils.core import QueryObjectFilterClause
 
 logger = logging.getLogger(__name__)
+
+
+def _single_currency(values: Any) -> str | None:
+    """
+    Return the one valid currency code among ``values``, else ``None``.
+
+    ``normalize_currency`` decides what counts as a valid code, so blank,
+    non-string and otherwise malformed values are skipped rather than
+    counted as a second currency. Without this, a single row with an
+    empty currency code disables AUTO formatting for the whole chart even
+    when every other row agrees on one currency.
+    """
+    currencies = {
+        normalized
+        for value in values
+        if (normalized := normalize_currency(value)) is not None
+    }
+    return currencies.pop() if len(currencies) == 1 else None
 
 
 def has_auto_currency_in_column_config(form_data: dict[str, Any] | None) -> bool:
@@ -79,12 +98,7 @@ def detect_currency_from_df(
     if currency_column not in df.columns:
         return None
 
-    unique_currencies = df[currency_column].dropna().astype(str).str.upper().unique()
-
-    if len(unique_currencies) == 1:
-        return str(unique_currencies[0])
-
-    return None
+    return _single_currency(df[currency_column].dropna().unique())
 
 
 def detect_currency(
@@ -142,14 +156,7 @@ def detect_currency(
         if currency_column not in result.df.columns:
             return None
 
-        unique_currencies = (
-            result.df[currency_column].dropna().astype(str).str.upper().unique()
-        )
-
-        if len(unique_currencies) == 1:
-            return str(unique_currencies[0])
-
-        return None
+        return _single_currency(result.df[currency_column].dropna().unique())
 
     except Exception:  # pylint: disable=broad-except
         logger.warning(
