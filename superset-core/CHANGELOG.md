@@ -104,6 +104,13 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   value. With `x-hidden` as well, `Widget.get_control_schema(for_mcp=True)`
   leaves the control out, so agents never send it; give such a control a
   default, which a widget an agent adds then takes.
+- Extension persistent storage: `server_only` on `PersistentSetOptions` and
+  `PersistentListOptions`, and `get(key, *, server_only=False)` and
+  `remove(key, *, server_only=False)`. A server-only entry is a separate scope that
+  the storage REST API never reads, writes or deletes; it is not the same entry as a
+  regular one under the same key. `list` with `server_only=True` returns only
+  server-only entries, and `ExtensionStorageEntry` gains a `server_only` field that
+  the host sets.
 
 ### Compatibility
 
@@ -119,6 +126,11 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 - The conformance kit's row-count, declared-grain and selection identity
   checks run on the fixtures providers already supply, so a provider that
   passed the kit before can fail them. See `UPDATING.md`.
+- Extension persistent storage `server_only` needs a host that supports it.
+  With an older `apache-superset-core`, passing `server_only` raises
+  `TypeError`. With a newer `apache-superset-core` on an older host, `set()`
+  ignores the option and writes a regular entry and `list()` returns regular
+  entries, while `get()` and `remove()` raise `TypeError`.
 - Breaking semantic-layer contract: `Dimension.grain` is removed. Each catalog
   `Dimension` is one member per `name` that declares its supported `grains`,
   whether native operands are allowed (`allows_default_grain`) and the
