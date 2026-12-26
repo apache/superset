@@ -79,6 +79,8 @@ from superset.daos.exceptions import DatasourceNotFound
 from superset.databases.error_provenance import is_database_engine_error
 from superset.errors import SupersetErrorType
 from superset.exceptions import (
+    AcquireDistributedLockFailedException,
+    LockAlreadyHeldException,
     QueryObjectValidationError,
     SemanticViewGuestRLSUnsupportedError,
     SupersetSecurityException,
@@ -177,7 +179,9 @@ class ChartDataRestApi(ChartRestApi):
             raise ex
         return self._metadata_db_unavailable_response(ex)
 
-    def _task_create_failed_response(self, ex: TaskCreateFailedError) -> Response:
+    def _task_create_failed_response(
+        self, ex: TaskCreateFailedError | AcquireDistributedLockFailedException
+    ) -> Response:
         """
         Map a failed async task creation to the 503 when a metadata-DB
         ``OperationalError`` caused it.
@@ -185,10 +189,19 @@ class ChartDataRestApi(ChartRestApi):
         ``SubmitTaskCommand`` runs the Task lookup and insert in its own
         transaction, which re-raises any SQLAlchemy error as
         ``TaskCreateFailedError``, so a timeout there never reaches the
-        ``OperationalError`` handler. Any other cause propagates unchanged.
+        ``OperationalError`` handler. It takes the task lock first, and without
+        a coordination backend that lock lives in the metadata DB's key-value
+        table, where a timeout is re-raised as
+        ``AcquireDistributedLockFailedException``. Any other cause propagates
+        unchanged, as do a Redis lock failure and ``LockAlreadyHeldException``
+        (lock contention, not an outage).
         """
         cause = ex.__cause__
-        if isinstance(cause, OperationalError) and not is_database_engine_error(cause):
+        if (
+            not isinstance(ex, LockAlreadyHeldException)
+            and isinstance(cause, OperationalError)
+            and not is_database_engine_error(cause)
+        ):
             return self._metadata_db_unavailable_response(cause)
         raise ex
 
@@ -424,7 +437,7 @@ class ChartDataRestApi(ChartRestApi):
             )
         except OperationalError as ex:
             return self._execution_operational_error_response(ex)
-        except TaskCreateFailedError as ex:
+        except (TaskCreateFailedError, AcquireDistributedLockFailedException) as ex:
             return self._task_create_failed_response(ex)
 
     @expose("/data", methods=("POST",))
@@ -567,7 +580,7 @@ class ChartDataRestApi(ChartRestApi):
             )
         except OperationalError as ex:
             return self._execution_operational_error_response(ex)
-        except TaskCreateFailedError as ex:
+        except (TaskCreateFailedError, AcquireDistributedLockFailedException) as ex:
             return self._task_create_failed_response(ex)
 
     @expose("/data/stop", methods=("POST",))
