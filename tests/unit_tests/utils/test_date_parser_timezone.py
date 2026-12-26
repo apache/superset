@@ -302,6 +302,53 @@ def test_a_shift_moves_days_on_the_clock_and_hours_as_elapsed_time(
     )
 
 
+@pytest.mark.parametrize(
+    "now,time_range,expected",
+    [
+        # From 01:40 to the second 01:10, which is earlier on the clock.
+        ("2026-11-01T06:10", "30 minutes ago : now", ["10-31 05:40", "10-31 06:10"]),
+        # From the first 01:15 to the second, which are equal on the clock.
+        ("2026-11-01T06:15", "Last 1 hour", ["10-31 05:15", "10-31 06:15"]),
+        # A range of a day or more, or one that ends later, keeps its clock times.
+        (
+            "2026-11-01T06:10",
+            "2026-10-30T01:10:00 : now",
+            ["10-29 05:10", "10-31 05:10"],
+        ),
+        ("2026-11-01T20:00", "today : now", ["10-31 04:00", "10-31 19:00"]),
+        ("2026-03-08T19:00", "today : now", ["03-07 05:00", "03-07 20:00"]),
+    ],
+)
+def test_a_shift_by_a_day_from_a_day_of_23_or_25_hours(
+    now: str, time_range: str, expected: list[str]
+) -> None:
+    assert _bounds_at(now, time_range=time_range, time_shift="1 day ago") == expected
+
+
+@pytest.mark.parametrize(
+    "shift,day",
+    [
+        ({"time_shift": "1 week ago"}, "10-25"),
+        ({"time_shift": "1 month ago"}, "10-01"),
+        ({"instant_time_comparison_range": "w"}, "10-25"),
+        ({"instant_time_comparison_range": "m"}, "10-01"),
+    ],
+)
+def test_a_longer_shift_from_a_repeated_hour(shift: dict[str, str], day: str) -> None:
+    time_range = "30 minutes ago : now"
+    assert _bounds_at("2026-11-01T06:10", time_range=time_range, **shift) == [
+        f"{day} 05:40",
+        f"{day} 06:10",
+    ]
+
+
+def test_a_shift_that_names_a_time_does_not_keep_the_length() -> None:
+    since, until = _bounds_at(
+        "2026-11-01T06:10", time_range="30 minutes ago : now", time_shift="yesterday"
+    )
+    assert since == until
+
+
 @pytest.mark.parametrize("since", ["1 hour ago", "1 hr ago", "an hour ago"])
 def test_a_phrase_for_a_bound_is_elapsed_time_too(since: str) -> None:
     spring = _bounds_at("2026-03-08T07:30", time_range=f"{since} : now")

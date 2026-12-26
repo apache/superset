@@ -48,7 +48,7 @@ if (typeof document !== 'undefined') {
   );
 }
 
-export const GlobalStylesOverrides = () => (
+const GlobalStylesOverrides = () => (
   <Global
     styles={css`
       html,
@@ -76,7 +76,6 @@ export const globalTypes = {
   theme: {
     name: 'Theme',
     description: 'Global theme for components',
-    defaultValue: 'superset',
     toolbar: {
       icon: 'paintbrush',
       items: Object.keys(exampleThemes),
@@ -128,25 +127,7 @@ export const parameters = {
     ],
     default: 'Medium',
   },
-  options: {
-    storySort: {
-      order: [
-        'Superset Frontend',
-        ['Controls', 'Display', 'Feedback', 'Input', '*'],
-        ['Overview', 'Examples', '*'],
-        'Design System',
-        [
-          'Introduction',
-          'Foundations',
-          'Components',
-          ['Overview', 'Examples', '*'],
-          'Patterns',
-          '*',
-        ],
-        ['Overview', 'Examples', '*'],
-        '*',
-      ],
-    },
-  },
   controls: { expanded: true, sort: 'alpha', disableSaveFromUI: true },
 };
+
+export const initialGlobals = { theme: 'superset' };
