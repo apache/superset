@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { JsonObject } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import Tabs from '@superset-ui/core/components/Tabs';
 import {
@@ -31,12 +32,21 @@ import {
   isTabLayoutItem,
   TabLayoutItem,
 } from './types';
-import ControlForm, { ControlFormItem, ControlFormRow } from './ControlForm';
+import ControlForm, {
+  ControlFormItem,
+  ControlFormRow,
+  useControlFormStore,
+} from './ControlForm';
 
 export type ColumnConfigPopoverProps = {
   column: ColumnConfigInfo;
   configFormLayout: ColumnConfigFormLayout;
   onChange: (value: ColumnConfig) => void;
+  /**
+   * Resolved chart-level values for the fields a column can override. A field
+   * without a per-column value shows this instead of its static default.
+   */
+  inheritedValues?: JsonObject;
   width?: number | string;
   height?: number | string;
 };
@@ -45,7 +55,12 @@ export default function ColumnConfigPopover({
   column,
   configFormLayout,
   onChange,
+  inheritedValues,
 }: ColumnConfigPopoverProps) {
+  // Every tab edits the same column config, so the tabs share one store of
+  // pending edits: a write from one tab then carries the edits still waiting
+  // to flush in another, instead of overwriting them with a stale snapshot.
+  const store = useControlFormStore(column.config, onChange);
   const renderRow = (row: ColumnConfigFormItem[], i: number) => (
     <ControlFormRow key={i}>
       {row.map(meta => {
@@ -61,6 +76,9 @@ export default function ColumnConfigPopover({
             ? SHARED_COLUMN_CONFIG_PROPS[key as SharedColumnConfigProp]
             : undefined),
           ...override,
+          ...(inheritedValues?.[key] !== undefined
+            ? { defaultValue: inheritedValues[key] }
+            : undefined),
         } as ControlFormItemDefaultSpec;
         return <ControlFormItem key={key} name={key} {...props} />;
       })}
@@ -79,7 +97,7 @@ export default function ColumnConfigPopover({
         key: i.toString(),
         label: item.tab,
         children: (
-          <ControlForm onChange={onChange} value={column.config}>
+          <ControlForm onChange={onChange} value={column.config} store={store}>
             {item.children.map(
               (row: ColumnConfigFormItem[], rowIndex: number) =>
                 renderRow(row, rowIndex),
@@ -91,7 +109,7 @@ export default function ColumnConfigPopover({
     return <Tabs items={tabItems} />;
   }
   return (
-    <ControlForm onChange={onChange} value={column.config}>
+    <ControlForm onChange={onChange} value={column.config} store={store}>
       {(layout as ColumnConfigFormItem[][]).map(
         (row: ColumnConfigFormItem[], i: number) => renderRow(row, i),
       )}
