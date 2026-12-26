@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-24 01:41-0300\n"
 "PO-Revision-Date: 2026-03-31 02:00-0700\n"
 "Last-Translator: Maazin Ahamed\n"
 "Language: ta\n"
@@ -1742,6 +1742,11 @@ msgid ""
 msgstr ""
 "புள்ளியின் ஆரத்திற்குப் பயன்படுத்தப்படும் பெருக்கி. அனைத்துப் "
 "புள்ளிகளையும் சீராக அளவிட இதைப் பயன்படுத்தவும்."
+
+msgid ""
+"A new canvas is created with the same charts, filters and layout. This "
+"dashboard is not changed."
+msgstr ""
 
 msgid "A new chart and dashboard will be created."
 msgstr "ஒரு புதிய சார்ட் மற்றும் டேஷ்போர்டு உருவாக்கப்படும்."
@@ -4072,6 +4077,12 @@ msgstr ""
 msgid "Bar orientation"
 msgstr "பார் திசையமைப்பு (Bar orientation)"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "அடிமானம் (Base)"
 
@@ -4694,6 +4705,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -6358,6 +6372,9 @@ msgstr "தொடரவும்"
 msgid "Continuous"
 msgstr "தொடர்ச்சியான (Continuous)"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "வரையறைகள் (Contours)"
 
@@ -6769,6 +6786,12 @@ msgstr ""
 
 msgid "Create and explore dataset"
 msgstr "தரவுத்தொகுப்பை உருவாக்கி ஆராயுங்கள்"
+
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
 
 msgid "Create chart"
 msgstr "சார்ட்டை உருவாக்கு"
@@ -7663,9 +7686,6 @@ msgstr "தரவு மூலம் (Datasource)"
 
 msgid "Date Time Format"
 msgstr "தேதி நேர வடிவம்"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -10119,6 +10139,12 @@ msgstr ""
 "'%(extension_id)s' நீட்சி அதன் %(quota)d பைட்டுகள் நிலையான சேமிப்பக "
 "ஒதுக்கீட்டை மீறியுள்ளது."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "நீட்டிப்புகள் (Extensions)"
 
@@ -10308,6 +10334,9 @@ msgstr "சார்ட் தரவை ஏற்றுவதில் தோல
 #, fuzzy, python-format
 msgid "Failed to load columns for %s %s"
 msgstr "%s %s க்கான நெடுவரிசைகளை ஏற்ற முடியவில்லை"
+
+msgid "Failed to load dashboard properties"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -10849,8 +10878,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "பட்டியலில் உள்ள மிகச்சிறிய மதிப்பிற்கான எழுத்து அளவு"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -13296,6 +13325,9 @@ msgstr ""
 "அவற்றின் சரிபார்ப்புப் பாதுகாப்புகளைத் தக்கவைத்துக்கொள்ளும் வகையில் "
 "குறிக்கிறது."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -15158,6 +15190,9 @@ msgstr "புதிய விளக்கப்படமாகத் திற"
 msgid "Open as new dashboard"
 msgstr "புதிய டாஷ்போர்டாகத் திற"
 
+msgid "Open canvas"
+msgstr ""
+
 #, fuzzy
 msgid "Open chart in new tab"
 msgstr "SQL லேப்பை புதிய தாவலில் திற"
@@ -15609,6 +15644,9 @@ msgid ""
 "Partitions whose height to parent height proportions are below this value"
 " are pruned"
 msgstr "சிறிய பகுதிகள் நீக்கப்படுகின்றன."
+
+msgid "Parts scanned"
+msgstr ""
 
 msgid "Password"
 msgstr "கடவுச்சொல்"
@@ -17606,6 +17644,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "ஒரு பக்கத்திற்கான வரிசைகள், 0 என்றால் பக்கமாக்கல் (pagination) இல்லை"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -19854,9 +19895,6 @@ msgstr "ஏதோ தவறு நடந்துவிட்டது. தய�
 msgid "Sorry there was an error fetching database information: %s"
 msgstr "மன்னிக்கவும், தரவுத்தளத் தகவலைப் பெறுவதில் பிழை ஏற்பட்டது: %s"
 
-msgid "Sorry there was an error fetching saved charts: "
-msgstr "மன்னிக்கவும், சேமிக்கப்பட்ட சார்ட்டுகளைப் பெறுவதில் பிழை ஏற்பட்டது: "
-
 msgid "Sorry, An error occurred"
 msgstr "மன்னிக்கவும், ஒரு பிழை ஏற்பட்டது"
 
@@ -21103,6 +21141,17 @@ msgid ""
 msgstr ""
 
 msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+msgid "The canvas could not be created."
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid ""
+"The canvas is ready. These parts of the dashboard have no canvas "
+"equivalent and were left out:"
 msgstr ""
 
 msgid ""
@@ -27525,6 +27574,9 @@ msgstr ""
 "நீங்கள் கட்டுப்பாட்டு பலகத்தில் மதிப்புகளைப் புதுப்பித்துள்ளீர்கள், ஆனால்"
 " சார்ட் தானாகப் புதுப்பிக்கப்படவில்லை."
 
+msgid "You will lose all changes since your last save. This cannot be undone."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, ru, sl, sr, sr_Latn, zh]
 #, fuzzy, python-format
@@ -27549,6 +27601,12 @@ msgid ""
 "You've changed datasets. Any controls with data (columns, metrics) that "
 "match this new dataset have been retained."
 msgstr "நீங்கள் தரவுத்தொகுப்புகளை மாற்றிவிட்டீர்கள்."
+
+msgid ""
+"Your Snowflake trial has expired and your warehouses are suspended. The "
+"Snowflake account owner needs to add billing information in the Snowflake"
+" web UI to re-enable access."
+msgstr ""
 
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr ""

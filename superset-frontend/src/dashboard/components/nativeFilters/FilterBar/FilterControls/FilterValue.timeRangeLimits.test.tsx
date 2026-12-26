@@ -27,7 +27,12 @@ import {
   userEvent,
 } from 'spec/helpers/testing-library';
 import reducerIndex from 'spec/helpers/reducerIndex';
-import type { RootState } from 'src/dashboard/types';
+import type { DashboardInfo } from 'src/dashboard/types';
+import {
+  useDashboardInfoStore,
+  useDashboardStateStore,
+} from 'src/dashboard/stores';
+import { useDataMaskStore } from 'src/dataMask/useDataMaskStore';
 import {
   RangeFilterPlugin,
   SelectFilterPlugin,
@@ -40,7 +45,6 @@ import {
   TIME_RANGE_LIMITS_LOADED,
   TIME_RANGE_LIMITS_LOADING,
 } from 'src/dashboard/actions/timeRangeLimits';
-import { ON_FILTERS_REFRESH } from 'src/dashboard/actions/dashboardState';
 import type { ChartRange } from 'src/utils/timeRangeLimits';
 import FilterValue from './FilterValue';
 import FilterControl from './FilterControl';
@@ -106,12 +110,19 @@ const valueMask = (value: string, filterState = {}): DataMask => ({
 });
 
 function storeOf(limits: Record<string, unknown>, applied = 'Last year') {
+  useDashboardInfoStore.setState({
+    dashboardInfo: { id: 9, metadata: {} } as unknown as DashboardInfo,
+  });
+  useDashboardStateStore.setState({
+    isRefreshing: false,
+    isFiltersRefreshing: false,
+  });
+  useDataMaskStore.setState({
+    dataMask: { [FILTER_ID]: { id: FILTER_ID, ...valueMask(applied) } },
+  });
   return createStore(
     {
-      dashboardInfo: { id: 9, metadata: {} },
-      dashboardState: { isRefreshing: false, isFiltersRefreshing: false },
       charts: { 1: { id: 1, form_data: { datasource: '7__table' } } },
-      dataMask: { [FILTER_ID]: { id: FILTER_ID, ...valueMask(applied) } },
       timeRangeLimits: {
         status: 'loaded',
         dashboardId: 9,
@@ -307,9 +318,9 @@ test('a chart check marks the applied value; picking another value clears it', a
   await waitFor(() =>
     expect(screen.queryByText('Longer than 90 days')).not.toBeInTheDocument(),
   );
-  expect(
-    (store.getState() as unknown as RootState).dataMask[FILTER_ID].filterState,
-  ).toEqual({ value: 'Last month' });
+  expect(useDataMaskStore.getState().dataMask[FILTER_ID].filterState).toEqual({
+    value: 'Last month',
+  });
 });
 
 test('flag off: the time range filter renders at once and is not busy', async () => {
@@ -373,6 +384,9 @@ const pending = () => {
 const signalOf = (call: number): AbortSignal =>
   mockedRequest.mock.calls[call][0].requestParams.signal;
 
+const refreshFilters = () =>
+  useDashboardStateStore.getState().setIsFiltersRefreshing(true);
+
 function renderOption(
   limits: Record<string, unknown>,
   filterType = 'filter_select',
@@ -380,7 +394,7 @@ function renderOption(
 ) {
   const store = storeOf(limits);
   if (refreshing) {
-    store.dispatch({ type: ON_FILTERS_REFRESH });
+    refreshFilters();
   }
   render(
     <FilterValue
@@ -415,8 +429,8 @@ const failedAction = (request: number) => ({
   request,
 });
 
-const isFiltersRefreshing = (store: ReturnType<typeof storeOf>) =>
-  (store.getState() as unknown as RootState).dashboardState.isFiltersRefreshing;
+const isFiltersRefreshing = () =>
+  useDashboardStateStore.getState().isFiltersRefreshing;
 
 const FAILED = { status: 'failed', payload: null, failedBefore: true };
 
@@ -543,9 +557,9 @@ test('a filter that loaded, then failed, then recovered sends no new query and g
 
 test('a dashboard refresh while held ends the filters refresh with no query', async () => {
   mockedRequest.mockImplementation(answer);
-  const store = renderOption(FAILED, 'filter_select', true);
+  renderOption(FAILED, 'filter_select', true);
 
-  await waitFor(() => expect(isFiltersRefreshing(store)).toBe(false));
+  await waitFor(() => expect(isFiltersRefreshing()).toBe(false));
   expect(mockedRequest).not.toHaveBeenCalled();
 });
 
@@ -557,10 +571,12 @@ test('a filter with data, refreshed while held, sends no query on recovery', asy
     expect(screen.queryByText('Loading filter values')).not.toBeInTheDocument(),
   );
 
-  dispatchAll(store, loading(2), failedAction(2), {
-    type: ON_FILTERS_REFRESH,
+  act(() => {
+    store.dispatch(loading(2));
+    store.dispatch(failedAction(2));
+    refreshFilters();
   });
-  await waitFor(() => expect(isFiltersRefreshing(store)).toBe(false));
+  await waitFor(() => expect(isFiltersRefreshing()).toBe(false));
 
   dispatchAll(store, loading(3), loadedAction(3));
   await waitFor(() =>

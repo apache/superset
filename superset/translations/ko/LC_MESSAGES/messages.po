@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-24 01:41-0300\n"
 "PO-Revision-Date: 2019-02-02 22:28+0900\n"
 "Last-Translator: \n"
 "Language: ko\n"
@@ -1487,6 +1487,11 @@ msgid ""
 "A multiplier applied to the point radius. Use this to uniformly scale all"
 " points."
 msgstr "포인트 반지름에 곱하는 배율입니다. 모든 포인트의 크기를 같은 비율로 조정할 때 사용하세요."
+
+msgid ""
+"A new canvas is created with the same charts, filters and layout. This "
+"dashboard is not changed."
+msgstr ""
 
 msgid "A new chart and dashboard will be created."
 msgstr "새 차트와 대시보드가 생성됩니다."
@@ -3474,6 +3479,12 @@ msgstr "막대 차트는 메트릭을 일련의 막대로 보여 줍니다."
 msgid "Bar orientation"
 msgstr "막대 방향"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "기본"
 
@@ -4045,6 +4056,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -5451,6 +5465,9 @@ msgstr "계속"
 msgid "Continuous"
 msgstr "연속"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "등고선"
 
@@ -5784,6 +5801,12 @@ msgstr "새 태그를 만들어 차트나 대시보드 같은 기존 항목에 �
 
 msgid "Create and explore dataset"
 msgstr "데이터셋 만들기 및 탐색"
+
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
 
 msgid "Create chart"
 msgstr "차트 만들기"
@@ -6587,9 +6610,6 @@ msgstr "데이터 소스"
 
 msgid "Date Time Format"
 msgstr "날짜 및 시간 형식"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -8712,6 +8732,12 @@ msgid ""
 " %(quota)d bytes."
 msgstr "확장 기능 '%(extension_id)s'이(가) 영구 저장소 할당량 %(quota)d바이트를 초과했습니다."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "확장 기능"
 
@@ -8865,6 +8891,9 @@ msgstr "차트 데이터를 불러오지 못했습니다."
 #, python-format
 msgid "Failed to load columns for %s %s"
 msgstr "%s %s의 열을 불러오지 못했습니다"
+
+msgid "Failed to load dashboard properties"
+msgstr ""
 
 msgid "Failed to load datasource metadata"
 msgstr "데이터 소스 메타데이터를 불러오지 못했습니다"
@@ -9319,8 +9348,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "목록에서 가장 작은 값의 글꼴 크기"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -11476,6 +11505,9 @@ msgid ""
 " their validation guards."
 msgstr "MCP 지리 계약으로 만든 차트임을 표시해 차트 편집 화면이 해당 차트의 유효성 검사를 유지하도록 합니다."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -13087,6 +13119,9 @@ msgstr "새 차트로 열기"
 msgid "Open as new dashboard"
 msgstr "새 대시보드로 열기"
 
+msgid "Open canvas"
+msgstr ""
+
 msgid "Open chart in new tab"
 msgstr "새 탭에서 차트 열기"
 
@@ -13491,6 +13526,9 @@ msgid ""
 "Partitions whose height to parent height proportions are below this value"
 " are pruned"
 msgstr "부모 높이 대비 높이 비율이 이 값 미만인 파티션은 제거됩니다"
+
+msgid "Parts scanned"
+msgstr ""
 
 msgid "Password"
 msgstr "비밀번호"
@@ -15227,6 +15265,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "페이지당 행 수(0이면 페이지를 나누지 않음)"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -17129,9 +17170,6 @@ msgstr "문제가 발생했습니다. 나중에 다시 시도해 주세요."
 msgid "Sorry there was an error fetching database information: %s"
 msgstr "데이터베이스 정보를 가져오는 중 오류가 발생했습니다: %s"
 
-msgid "Sorry there was an error fetching saved charts: "
-msgstr "저장된 차트를 가져오는 중 오류가 발생했습니다: "
-
 msgid "Sorry, An error occurred"
 msgstr "죄송합니다. 오류가 발생했습니다"
 
@@ -18225,6 +18263,17 @@ msgid ""
 msgstr ""
 
 msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+msgid "The canvas could not be created."
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid ""
+"The canvas is ready. These parts of the dashboard have no canvas "
+"equivalent and were left out:"
 msgstr ""
 
 msgid ""
@@ -23692,6 +23741,9 @@ msgid ""
 "button or"
 msgstr "컨트롤 패널의 값을 업데이트했지만 차트가 자동으로 업데이트되지 않았습니다. \"차트 업데이트\" 버튼을 클릭하여 쿼리를 실행하거나"
 
+msgid "You will lose all changes since your last save. This cannot be undone."
+msgstr ""
+
 #, python-format
 msgid ""
 "You'll be removed from this task. It will continue running for %s other "
@@ -23712,6 +23764,12 @@ msgid ""
 "You've changed datasets. Any controls with data (columns, metrics) that "
 "match this new dataset have been retained."
 msgstr "데이터셋을 변경했습니다. 새 데이터셋과 일치하는 데이터(열, 메트릭)가 있는 컨트롤은 그대로 유지했습니다."
+
+msgid ""
+"Your Snowflake trial has expired and your warehouses are suspended. The "
+"Snowflake account owner needs to add billing information in the Snowflake"
+" web UI to re-enable access."
+msgstr ""
 
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr ""

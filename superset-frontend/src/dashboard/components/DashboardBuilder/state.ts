@@ -16,12 +16,17 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useSelector, useDispatch } from 'react-redux';
+import { useSelector } from 'react-redux';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { isAutoSelectSingleValueEnabled } from 'src/filters/components/Select/autoSelect';
 import { URL_PARAMS } from 'src/constants';
 import { getUrlParam } from 'src/utils/urlUtils';
 import { RootState } from 'src/dashboard/types';
+import {
+  useNativeFiltersBarOpen,
+  setNativeFiltersBarOpen,
+  useCanEditDashboard,
+} from 'src/dashboard/stores';
 import {
   isFeatureEnabled,
   FeatureFlag,
@@ -33,10 +38,9 @@ import {
   useNativeFiltersDataMask,
 } from '../nativeFilters/FilterBar/state';
 import {
-  useChartCustomizationFromRedux,
+  useChartCustomizations,
   useSelectFiltersInScope,
 } from '../nativeFilters/state';
-import { toggleNativeFiltersBar } from '../../actions/dashboardState';
 
 export interface UseNativeFiltersResult {
   showDashboard: boolean;
@@ -48,19 +52,13 @@ export interface UseNativeFiltersResult {
 }
 
 export const useNativeFilters = (): UseNativeFiltersResult => {
-  const dispatch = useDispatch();
-
   const [isInitialized, setIsInitialized] = useState(false);
 
   const showNativeFilters = useSelector<RootState, boolean>(
     () => getUrlParam(URL_PARAMS.showFilters) ?? true,
   );
-  const canEdit = useSelector<RootState, boolean>(
-    ({ dashboardInfo }) => dashboardInfo.dash_edit_perm,
-  );
-  const dashboardFiltersOpen = useSelector<RootState, boolean>(
-    state => state.dashboardState.nativeFiltersBarOpen ?? false,
-  );
+  const canEdit = useCanEditDashboard();
+  const dashboardFiltersOpen = useNativeFiltersBarOpen() ?? false;
 
   const filters = useFilters();
   const filterValues = useMemo(
@@ -69,7 +67,7 @@ export const useNativeFilters = (): UseNativeFiltersResult => {
   );
   const [filtersInScope] = useSelectFiltersInScope(filterValues);
   const expandFilters = getUrlParam(URL_PARAMS.expandFilters);
-  const chartCustomizations = useChartCustomizationFromRedux();
+  const chartCustomizations = useChartCustomizations();
 
   const nativeFiltersEnabled =
     showNativeFilters &&
@@ -141,9 +139,9 @@ export const useNativeFilters = (): UseNativeFiltersResult => {
   const toggleDashboardFiltersOpen = useCallback(
     (visible?: boolean) => {
       const newState = visible ?? !dashboardFiltersOpen;
-      dispatch(toggleNativeFiltersBar(newState));
+      setNativeFiltersBarOpen(newState);
     },
-    [dispatch, dashboardFiltersOpen],
+    [dashboardFiltersOpen],
   );
 
   useEffect(() => {
@@ -155,12 +153,11 @@ export const useNativeFilters = (): UseNativeFiltersResult => {
         chartCustomizations.length === 0 &&
         nativeFiltersEnabled)
     ) {
-      dispatch(toggleNativeFiltersBar(false));
+      setNativeFiltersBarOpen(false);
     } else {
-      dispatch(toggleNativeFiltersBar(true));
+      setNativeFiltersBarOpen(true);
     }
   }, [
-    dispatch,
     filterValues.length,
     chartCustomizations.length,
     expandFilters,

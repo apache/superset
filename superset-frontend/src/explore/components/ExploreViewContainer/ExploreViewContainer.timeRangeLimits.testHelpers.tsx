@@ -40,6 +40,7 @@ import {
   waitFor,
 } from 'spec/helpers/testing-library';
 import reducerIndex from 'spec/helpers/reducerIndex';
+import { clearDataMaskState } from 'src/dataMask/actions';
 import {
   checkBound,
   checkLimit,
@@ -458,6 +459,7 @@ export const mockRoutes = (
 };
 
 export function resetServer() {
+  clearDataMaskState();
   server.answer = LAST_WEEK;
   server.dashboardId = null;
   server.datasetId = 1;

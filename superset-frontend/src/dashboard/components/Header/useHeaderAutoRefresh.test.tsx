@@ -18,21 +18,23 @@
  */
 import { renderHook, act } from '@testing-library/react';
 import { Provider } from 'react-redux';
-import { combineReducers, createStore } from 'redux';
+import { createStore } from 'redux';
 import { ReactNode } from 'react';
 import {
   LOG_ACTIONS_FORCE_REFRESH_DASHBOARD,
   LOG_ACTIONS_PERIODIC_RENDER_DASHBOARD,
 } from 'src/logger/LogUtils';
-import dashboardStateReducer from 'src/dashboard/reducers/dashboardState';
-import {
-  onRefresh,
-  onFiltersRefresh,
-} from 'src/dashboard/actions/dashboardState';
+import { onRefresh } from 'src/dashboard/actions/dashboardState';
 import { refreshChart } from 'src/components/Chart/chartAction';
-import { setAutoRefreshPausedByTab } from 'src/dashboard/actions/autoRefresh';
+import {
+  useDashboardInfoStore,
+  useDashboardLayoutStore,
+  useDashboardStateStore,
+} from 'src/dashboard/stores';
+import { setAutoRefreshPausedByTab } from 'src/dashboard/stores/dashboardState/actions';
 import { selectEffectiveRefreshStatus } from 'src/dashboard/hooks/useRealTimeDashboard';
 import { AutoRefreshStatus } from 'src/dashboard/types/autoRefresh';
+import type { DashboardInfo, DashboardLayout } from 'src/dashboard/types';
 import { useHeaderAutoRefresh } from './useHeaderAutoRefresh';
 
 jest.mock('src/components/Chart/chartAction', () => ({
@@ -87,11 +89,29 @@ jest.mock('src/dashboard/hooks/useAutoRefreshTabPause', () => ({
     mockUseAutoRefreshTabPause(...args),
 }));
 
+const initialDashboardState = useDashboardStateStore.getState();
+
+const seedDashboardInfo = (conf: Record<string, unknown> = {}) =>
+  useDashboardInfoStore.setState({
+    dashboardInfo: {
+      metadata: {},
+      common: { conf },
+    } as unknown as DashboardInfo,
+  });
+
+beforeEach(() => {
+  useDashboardStateStore.setState(initialDashboardState, true);
+  useDashboardLayoutStore.setState({ layout: {} });
+  seedDashboardInfo();
+});
+
 afterEach(() => {
   jest.useRealTimers();
   mockIsPaused = false;
   mockUseRealDashboardState = false;
 });
+
+type LayoutComponents = Record<string, LayoutComponent>;
 
 type LayoutComponent = {
   id: string;
@@ -155,10 +175,7 @@ const buildLayout = (
   return layout;
 };
 
-const createWrapper = (
-  conf: Record<string, unknown> = {},
-  state: Record<string, unknown> = {},
-) => {
+const createWrapper = () => {
   const store = createStore(() => ({
     charts: {
       1: { latestQueryFormData: { datasource: '1__table' } },
@@ -167,10 +184,6 @@ const createWrapper = (
       3: { latestQueryFormData: {} },
       4: { latestQueryFormData: { datasource: '4__table' } },
     },
-    dashboardInfo: {
-      common: { conf },
-    },
-    ...state,
   }));
   return ({ children }: { children: ReactNode }) => (
     <Provider store={store}>{children}</Provider>
@@ -180,7 +193,7 @@ const createWrapper = (
 const renderHeaderAutoRefresh = (
   conf: Record<string, unknown> = {},
   overrides = {},
-  state: Record<string, unknown> = {},
+  state: { layout?: LayoutComponents; activeTabs?: string[] } = {},
 ) => {
   const props = {
     chartIds: [1, 2],
@@ -193,8 +206,17 @@ const renderHeaderAutoRefresh = (
     logEvent: jest.fn(),
     ...overrides,
   };
+  seedDashboardInfo(conf);
+  if (state.layout) {
+    useDashboardLayoutStore.setState({
+      layout: state.layout as unknown as DashboardLayout,
+    });
+  }
+  if (state.activeTabs) {
+    useDashboardStateStore.setState({ activeTabs: state.activeTabs });
+  }
   const { result } = renderHook(() => useHeaderAutoRefresh(props), {
-    wrapper: createWrapper(conf, state),
+    wrapper: createWrapper(),
   });
   return { result, props };
 };
@@ -321,7 +343,6 @@ const buildChartsState = (loadingChartIds: number[]) => ({
     1: chartWithQuery(1, loadingChartIds.includes(1)),
     2: chartWithQuery(2, loadingChartIds.includes(2)),
   },
-  dashboardInfo: {},
 });
 
 const createChartsStore = (loadingChartIds: number[]) =>
@@ -401,9 +422,9 @@ test('a periodic tick refreshes a chart that has been loading for longer than th
         chartUpdateEndTime: null,
       },
     },
-    dashboardInfo: { common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 60 } } },
-    dashboardState: { refreshFrequency: 10 },
   }));
+  seedDashboardInfo({ SUPERSET_WEBSERVER_TIMEOUT: 60 });
+  useDashboardStateStore.setState({ refreshFrequency: 10 });
   const onRefresh = jest.fn().mockResolvedValue(undefined);
   renderHook(
     () =>
@@ -464,7 +485,6 @@ test('a chart skipped during the stagger is dropped from the auto-refresh round'
         chartAlert: 'filter query failed',
       },
     },
-    dashboardInfo: {},
   }));
   const onRefresh = jest.fn(
     (
@@ -610,20 +630,12 @@ const renderPausedWithEveryChartLoading = (pause: {
   autoRefreshPausedByTab: boolean;
 }) => {
   mockUseRealDashboardState = true;
-  const store = createStore(
-    combineReducers({
-      dashboardState: dashboardStateReducer,
-      charts: (state = buildChartsState([1, 2]).charts) => state,
-      dashboardInfo: (state = {}) => state,
-    }),
-    {
-      dashboardState: {
-        refreshFrequency: 10,
-        autoRefreshStatus: AutoRefreshStatus.Paused,
-        ...pause,
-      },
-    },
-  );
+  const store = createChartsStore([1, 2]);
+  useDashboardStateStore.setState({
+    refreshFrequency: 10,
+    autoRefreshStatus: AutoRefreshStatus.Paused,
+    ...pause,
+  });
   mockUseAutoRefreshTabPause.mockClear();
   const onRefresh = jest.fn().mockResolvedValue(undefined);
   const { result } = renderHook(
@@ -644,25 +656,13 @@ const renderPausedWithEveryChartLoading = (pause: {
       ),
     },
   );
-  const effectiveStatus = () => {
-    const {
-      refreshFrequency,
-      autoRefreshPaused,
-      autoRefreshPausedByTab,
-      autoRefreshStatus,
-      refreshErrorCount,
-    } = store.getState().dashboardState;
-    return selectEffectiveRefreshStatus({
-      dashboardState: {
-        refreshFrequency,
-        autoRefreshPaused,
-        autoRefreshPausedByTab,
-        autoRefreshStatus,
-        refreshErrorCount,
-      },
+  const effectiveStatus = () =>
+    selectEffectiveRefreshStatus({
+      dashboardState: useDashboardStateStore.getState() as Parameters<
+        typeof selectEffectiveRefreshStatus
+      >[0]['dashboardState'],
     });
-  };
-  return { result, store, onRefresh, effectiveStatus };
+  return { result, onRefresh, effectiveStatus };
 };
 
 test('resuming while every chart is loading clears the paused status', async () => {
@@ -681,16 +681,15 @@ test('resuming while every chart is loading clears the paused status', async () 
 });
 
 test('coming back to the browser tab while every chart is loading clears the paused status', async () => {
-  const { store, onRefresh, effectiveStatus } =
-    renderPausedWithEveryChartLoading({
-      autoRefreshPaused: false,
-      autoRefreshPausedByTab: true,
-    });
+  const { onRefresh, effectiveStatus } = renderPausedWithEveryChartLoading({
+    autoRefreshPaused: false,
+    autoRefreshPausedByTab: true,
+  });
   const [[{ onRefresh: handleTabVisibilityRefresh }]] =
     mockUseAutoRefreshTabPause.mock.calls;
 
   await act(async () => {
-    store.dispatch(setAutoRefreshPausedByTab(false));
+    setAutoRefreshPausedByTab(false);
     await handleTabVisibilityRefresh();
   });
 
@@ -709,7 +708,6 @@ test.each([
       typeof action === 'function'
         ? action(dispatch, () => ({
             charts: {},
-            dashboardInfo: { metadata: { stagger_refresh: false } },
           }))
         : action,
     );
@@ -731,7 +729,10 @@ test.each([
       });
 
       expect(refreshChart).toHaveBeenCalledWith(1, force, 100);
-      expect(dispatch).toHaveBeenCalledWith(onFiltersRefresh(force));
+      expect(useDashboardStateStore.getState()).toMatchObject({
+        isFiltersRefreshing: true,
+        isFiltersRefreshForced: force,
+      });
     } finally {
       jest.useRealTimers();
     }
@@ -759,8 +760,8 @@ test('forceRefresh refreshes only charts on the active tab', async () => {
     {},
     { chartIds: [1, 2, 4] },
     {
-      dashboardLayout: { present: layout },
-      dashboardState: { activeTabs: ['TAB_A'] },
+      layout,
+      activeTabs: ['TAB_A'],
     },
   );
 
@@ -783,8 +784,8 @@ test('forceRefresh refreshes every chart on a dashboard without tabs', async () 
     {},
     { chartIds: [1, 2, 4] },
     {
-      dashboardLayout: { present: layout },
-      dashboardState: { activeTabs: [] },
+      layout,
+      activeTabs: [],
     },
   );
 
@@ -818,8 +819,8 @@ test('forceRefresh still refreshes a chart shared by the active and a hidden tab
     {},
     { chartIds: [1, 2, 4] },
     {
-      dashboardLayout: { present: layout },
-      dashboardState: { activeTabs: ['TAB_A'] },
+      layout,
+      activeTabs: ['TAB_A'],
     },
   );
 
@@ -838,8 +839,8 @@ test('forceRefresh refreshes a chart that is not under any tab', async () => {
     {},
     { chartIds: [1, 2, 4] },
     {
-      dashboardLayout: { present: layout },
-      dashboardState: { activeTabs: ['TAB_A'] },
+      layout,
+      activeTabs: ['TAB_A'],
     },
   );
 
@@ -901,8 +902,8 @@ test('forceRefresh skips charts on a hidden nested tab', async () => {
     {},
     { chartIds: [1, 2, 4] },
     {
-      dashboardLayout: { present: layout },
-      dashboardState: { activeTabs: ['TAB_A', 'TAB_A1'] },
+      layout,
+      activeTabs: ['TAB_A', 'TAB_A1'],
     },
   );
 
@@ -925,8 +926,8 @@ test('forceRefresh refreshes charts on the active nested tab', async () => {
     {},
     { chartIds: [1, 2, 4] },
     {
-      dashboardLayout: { present: layout },
-      dashboardState: { activeTabs: ['TAB_A', 'TAB_A2'] },
+      layout,
+      activeTabs: ['TAB_A', 'TAB_A2'],
     },
   );
 

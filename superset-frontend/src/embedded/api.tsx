@@ -19,7 +19,14 @@
 import { DataMaskStateWithId, JsonObject } from '@superset-ui/core';
 import { logging } from '@apache-superset/core/utils';
 import getBootstrapData from 'src/utils/getBootstrapData';
-import { batch } from 'react-redux';
+import {
+  useDashboardStateStore,
+  useDashboardSlicesStore,
+  useDashboardInfoStore,
+  useDashboardLayoutStore,
+  useNativeFiltersStore,
+} from 'src/dashboard/stores';
+import { useDataMaskStore } from 'src/dataMask/useDataMaskStore';
 import { store } from '../views/store';
 import {
   DASHBOARD_GRID_CLASS,
@@ -38,7 +45,6 @@ import {
   LoadTrackerInput,
   summarizeLoadState,
 } from './loadTracker';
-import { updateDataMask } from '../dataMask/actions';
 import { releaseFilterKeyPublish } from '../dashboard/util/sharedFilterStateHold';
 import { getNativeFilterLoadErrors } from '../dashboard/util/nativeFilterLoadErrors';
 import { URL_PARAMS } from '../constants';
@@ -63,7 +69,8 @@ type EmbeddedSupersetApi = {
   setDataMask: ({ dataMask }: { dataMask: DataMaskStateWithId }) => void;
 };
 
-const isDashboardHydrated = () => Boolean(store?.getState()?.dashboardInfo?.id);
+const isDashboardHydrated = () =>
+  Boolean(useDashboardInfoStore.getState().dashboardInfo?.id);
 
 // Hosts size the iframe from this value, so it has to describe the content and
 // not the frame the host already set. Lift the fill-the-frame constraints, read,
@@ -123,15 +130,13 @@ const getDashboardPermalink = async ({
 }: {
   anchor: string;
 }): Promise<string> => {
-  const state = store?.getState();
-  const { dashboardId, dataMask, activeTabs, chartStates, sliceEntities } = {
-    dashboardId:
-      state?.dashboardInfo?.id || bootstrapData?.embedded!.dashboard_id,
-    dataMask: state?.dataMask,
-    activeTabs: state.dashboardState?.activeTabs,
-    chartStates: state.dashboardState?.chartStates,
-    sliceEntities: state?.sliceEntities?.slices,
-  };
+  const dashboardStateStore = useDashboardStateStore.getState();
+  const dashboardId =
+    useDashboardInfoStore.getState().dashboardInfo?.id ||
+    bootstrapData?.embedded!.dashboard_id;
+  const { dataMask } = useDataMaskStore.getState();
+  const { activeTabs, chartStates } = dashboardStateStore;
+  const sliceEntities = useDashboardSlicesStore.getState().slices;
 
   const includeChartState =
     hasStatefulCharts(sliceEntities) &&
@@ -150,9 +155,9 @@ const getDashboardPermalink = async ({
   return url;
 };
 
-const getActiveTabs = () => store?.getState()?.dashboardState?.activeTabs || [];
+const getActiveTabs = () => useDashboardStateStore.getState().activeTabs || [];
 
-const getDataMask = () => store?.getState()?.dataMask || {};
+const getDataMask = () => useDataMaskStore.getState().dataMask || {};
 
 const applyDataMask = (dataMask: DataMaskStateWithId) => {
   // The dashboard's own data mask holds an entry for every native filter and
@@ -174,10 +179,8 @@ const applyDataMask = (dataMask: DataMaskStateWithId) => {
   }
 
   releaseFilterKeyPublish();
-  batch(() => {
-    applicable.forEach(([filterId, mask]) => {
-      store?.dispatch(updateDataMask(filterId, mask));
-    });
+  applicable.forEach(([filterId, mask]) => {
+    useDataMaskStore.getState().updateDataMask(filterId, mask);
   });
 };
 
@@ -195,7 +198,7 @@ const setDataMask = ({ dataMask }: { dataMask: DataMaskStateWithId }) => {
   }
 
   queuedDataMask = { ...queuedDataMask, ...dataMask };
-  unsubscribeFromHydration ??= store?.subscribe(() => {
+  unsubscribeFromHydration ??= useDashboardInfoStore.subscribe(() => {
     if (!isDashboardHydrated()) return;
     unsubscribeFromHydration?.();
     unsubscribeFromHydration = undefined;
@@ -206,7 +209,7 @@ const setDataMask = ({ dataMask }: { dataMask: DataMaskStateWithId }) => {
 };
 
 const getChartStates = () =>
-  store?.getState()?.dashboardState?.chartStates || {};
+  useDashboardStateStore.getState().chartStates || {};
 
 // The dashboard failing to load (e.g. a 403 for the guest token) is kept
 // out of the store, so it is remembered here for the load tracker. Setting
@@ -243,17 +246,27 @@ export const subscribeDashboardLoadFailed = (listener: () => void) => {
 };
 
 /**
- * The store state plus what the load tracker needs from outside the store:
+ * What the load tracker reads from the stores, plus what it needs from outside them:
  * the dashboard failure flag, whether the filter bar is turned off (the same
  * `show_filters` check that decides whether the dashboard mounts it) and the
  * native filters whose query failed.
  */
-export const getLoadTrackerInput = (): LoadTrackerInput => ({
-  ...store.getState(),
-  dashboardLoadFailed,
-  filterBarHidden: getUrlParam(URL_PARAMS.showFilters) === false,
-  failedNativeFilterIds: getNativeFilterLoadErrors(),
-});
+export const getLoadTrackerInput = (): LoadTrackerInput => {
+  const { activeTabs, directPathToChild } = useDashboardStateStore.getState();
+  return {
+    charts: store.getState().charts,
+    layout: useDashboardLayoutStore.getState().layout,
+    activeTabs,
+    directPathToChild,
+    dashboardId: useDashboardInfoStore.getState().dashboardInfo?.id,
+    slices: useDashboardSlicesStore.getState().slices,
+    filters: useNativeFiltersStore.getState().filters,
+    dataMask: useDataMaskStore.getState().dataMask,
+    dashboardLoadFailed,
+    filterBarHidden: getUrlParam(URL_PARAMS.showFilters) === false,
+    failedNativeFilterIds: getNativeFilterLoadErrors(),
+  };
+};
 
 // Works whether or not the emitLoadEvents setting is on, so hosts can also
 // call it to check that this Superset version supports load events.

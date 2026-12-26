@@ -17,12 +17,12 @@
  * under the License.
  */
 import { configureStore } from '@reduxjs/toolkit';
-import { useSelector } from 'react-redux';
-import { JsonObject, DataMask, VizType, QueryMode } from '@superset-ui/core';
+import { JsonObject, VizType, QueryMode } from '@superset-ui/core';
 import { act, render } from 'spec/helpers/testing-library';
 import reducerIndex from 'spec/helpers/reducerIndex';
 import { chart } from 'src/components/Chart/chartReducer';
 import { updateDataMask } from 'src/dataMask/actions';
+import { useDataMaskStore } from 'src/dataMask/useDataMaskStore';
 import { registerChartStateConverter } from 'src/dashboard/util/chartStateConverter';
 import { convertAgGridStateToOwnState } from '../../../../plugins/plugin-chart-ag-grid-table/src/stateConversion';
 import buildTreeQuery from '../../../../plugins/plugin-chart-ag-grid-table/src/TreeTable/buildQuery';
@@ -90,10 +90,7 @@ test.each([QueryMode.Aggregate, QueryMode.Raw])(
         }),
     });
     function Harness() {
-      const ownState = useSelector(
-        (state: { dataMask: Record<string, DataMask> }) =>
-          state.dataMask[1]?.ownState,
-      );
+      const ownState = useDataMaskStore(state => state.dataMask[1]?.ownState);
       return (
         <ExploreChartPanel
           can_overwrite={false}
@@ -129,15 +126,13 @@ test.each([QueryMode.Aggregate, QueryMode.Raw])(
     });
     expect(store.getState().explore.chartStates?.[1].state).toEqual({});
     act(() => {
-      store.dispatch(
-        updateDataMask(1, {
-          ownState: {
-            pageSize: 20,
-            currentPage: 0,
-            sortBy: [{ id: 'value', key: 'value', desc: true }],
-          },
-        }),
-      );
+      updateDataMask(1, {
+        ownState: {
+          pageSize: 20,
+          currentPage: 0,
+          sortBy: [{ id: 'value', key: 'value', desc: true }],
+        },
+      });
     });
     const [query] = buildTreeQuery(treeFormData, {
       ownState: captured.ownState,

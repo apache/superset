@@ -33,6 +33,12 @@ import {
   openTimeRangeFilterOfChart,
 } from 'src/dashboard/actions/timeRangeLimits';
 import type { RootState } from 'src/dashboard/types';
+import {
+  useChartConfiguration,
+  useFilterEntries,
+  useSliceIds,
+} from 'src/dashboard/stores';
+import { useDataMask } from 'src/dataMask/hooks';
 import type { ChartState } from 'src/explore/types';
 
 export type HeldView = 'loading' | 'waiting' | null;
@@ -61,8 +67,28 @@ export default function useChartTimeRangeHold({
   const chartHold = useSelector(
     (state: RootState) => state.timeRangeLimits?.charts[chartId],
   );
-  const openFilterId = useSelector((state: RootState) =>
-    holdMode === 'off' ? null : openTimeRangeFilterOfChart(chartId, state),
+  const chartConfiguration = useChartConfiguration();
+  const nativeFilters = useFilterEntries();
+  const dataMask = useDataMask();
+  const allSliceIds = useSliceIds();
+  const openFilterId = useMemo(
+    () =>
+      holdMode === 'off'
+        ? null
+        : openTimeRangeFilterOfChart(chartId, {
+            chartConfiguration,
+            nativeFilters,
+            dataMask,
+            allSliceIds,
+          }),
+    [
+      holdMode,
+      chartId,
+      chartConfiguration,
+      nativeFilters,
+      dataMask,
+      allSliceIds,
+    ],
   );
   const signature = useMemo(
     () => (holdMode === 'off' ? '' : chartSignature(formData)),

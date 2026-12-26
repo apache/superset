@@ -77,6 +77,8 @@ export const DynamicEditableTitle = memo(
     title,
     placeholder,
     onSave,
+    onChange,
+    onEditingChange,
     canEdit,
     label,
     maxLength = DYNAMIC_EDITABLE_TITLE_MAX_LENGTH,
@@ -167,7 +169,8 @@ export const DynamicEditableTitle = memo(
         return;
       }
       setIsEditing(true);
-    }, [canEdit, isEditing]);
+      onEditingChange?.(true);
+    }, [canEdit, isEditing, onEditingChange]);
 
     const handleBlur = useCallback(() => {
       if (!canEdit) {
@@ -188,7 +191,8 @@ export const DynamicEditableTitle = memo(
       }
       dirtyRef.current = false;
       setIsEditing(false);
-    }, [canEdit, currentTitle, onSave, title]);
+      onEditingChange?.(false);
+    }, [canEdit, currentTitle, onSave, title, onEditingChange]);
 
     const handleChange = useCallback(
       (ev: ChangeEvent<HTMLInputElement>) => {
@@ -202,11 +206,16 @@ export const DynamicEditableTitle = memo(
         // controlled input would revert to the previous value.
         if (!isEditing) {
           setIsEditing(true);
+          onEditingChange?.(true);
         }
         dirtyRef.current = true;
-        setCurrentTitle(ev.target.value.slice(0, maxLength));
+        const nextTitle = ev.target.value.slice(0, maxLength);
+        setCurrentTitle(nextTitle);
+        // Notify the parent on every keystroke so it can flag unsaved changes
+        // immediately (before blur/commit).
+        onChange?.(nextTitle);
       },
-      [canEdit, isEditing, maxLength],
+      [canEdit, isEditing, maxLength, onChange, onEditingChange],
     );
 
     const handleKeyPress = useCallback(

@@ -17,20 +17,12 @@
  * under the License.
  */
 import { useCallback, useMemo, useState } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
-import type { AppDispatch } from 'src/views/store';
 import { t } from '@apache-superset/core/translation';
-import {
-  DataMaskStateWithId,
-  isDefined,
-  NativeFilterScope,
-} from '@superset-ui/core';
+import { isDefined, NativeFilterScope } from '@superset-ui/core';
 import { Modal } from '@superset-ui/core/components';
 import {
   ChartConfiguration,
-  RootState,
   isCrossFilterScopeGlobal,
-  GlobalChartCrossFilterConfig,
   GLOBAL_SCOPE_POINTER,
   ChartCrossFiltersConfig,
 } from 'src/dashboard/types';
@@ -38,16 +30,24 @@ import {
   createChartLayoutItemMap,
   getChartIdsInFilterScope,
 } from 'src/dashboard/util/getChartIdsInFilterScope';
+import {
+  useChartConfiguration,
+  useGlobalChartConfiguration,
+} from 'src/dashboard/stores';
 import { useChartIds } from 'src/dashboard/util/charts/useChartIds';
-import { saveChartConfiguration } from 'src/dashboard/actions/dashboardInfo';
 import { hasCrossFilterTargets } from 'src/dashboard/util/crossFilters';
 import { updateDataMask } from 'src/dataMask/actions';
+import { useDataMask } from 'src/dataMask/hooks';
 import { releaseFilterKeyPublish } from 'src/dashboard/util/sharedFilterStateHold';
+import { useSaveChartConfiguration } from 'src/dashboard/queries';
 import { DEFAULT_CROSS_FILTER_SCOPING } from 'src/dashboard/constants';
 import { useChartLayoutItems } from 'src/dashboard/util/useChartLayoutItems';
 import { ModalTitleWithIcon } from 'src/components/ModalTitleWithIcon';
 import { ScopingModalContent } from './ScopingModalContent';
 import { NEW_CHART_SCOPING_ID } from './constants';
+
+// Stable reference so the Zustand selector doesn't return a fresh object.
+const EMPTY_CHART_CONFIG: ChartConfiguration = {};
 
 const getUpdatedGloballyScopedChartsInScope = (
   configs: ChartConfiguration,
@@ -91,7 +91,7 @@ export const ScopingModal = ({
   isVisible,
   closeModal,
 }: ScopingModalProps) => {
-  const dispatch = useDispatch<AppDispatch>();
+  const { mutate: saveChartConfiguration } = useSaveChartConfiguration();
   const chartLayoutItems = useChartLayoutItems();
   const chartLayoutItemMap = useMemo(
     () => createChartLayoutItemMap(chartLayoutItems),
@@ -99,12 +99,9 @@ export const ScopingModal = ({
   );
   const chartIds = useChartIds();
   const [currentChartId, setCurrentChartId] = useState(initialChartId);
-  const initialChartConfig = useSelector<RootState, ChartConfiguration>(
-    state => state.dashboardInfo.metadata?.chart_configuration || {},
-  );
-  const dataMask = useSelector<RootState, DataMaskStateWithId>(
-    state => state.dataMask,
-  );
+  const chartConfig = useChartConfiguration();
+  const initialChartConfig = chartConfig || EMPTY_CHART_CONFIG;
+  const dataMask = useDataMask();
   const defaultGlobalChartConfig = useMemo(
     () => ({
       scope: DEFAULT_CROSS_FILTER_SCOPING,
@@ -113,14 +110,9 @@ export const ScopingModal = ({
     [chartIds],
   );
 
-  const initialGlobalChartConfig = useSelector<
-    RootState,
-    GlobalChartCrossFilterConfig
-  >(
-    state =>
-      state.dashboardInfo.metadata?.global_chart_configuration ||
-      defaultGlobalChartConfig,
-  );
+  const storedGlobalChartConfig = useGlobalChartConfiguration();
+  const initialGlobalChartConfig =
+    storedGlobalChartConfig || defaultGlobalChartConfig;
 
   const getInitialChartConfig = () => {
     if (
@@ -157,12 +149,10 @@ export const ScopingModal = ({
     if (savedChartConfigs[NEW_CHART_SCOPING_ID]) {
       delete savedChartConfigs[NEW_CHART_SCOPING_ID];
     }
-    dispatch(
-      saveChartConfiguration({
-        chartConfiguration: savedChartConfigs,
-        globalChartConfiguration: globalChartConfig,
-      }),
-    );
+    saveChartConfiguration({
+      chartConfiguration: savedChartConfigs,
+      globalChartConfiguration: globalChartConfig,
+    });
     // A cross-filter applied by a chart left without targets would filter
     // nothing, so clear it the same way the filter bar removes one.
     Object.values(savedChartConfigs).forEach(({ id }) => {
@@ -172,16 +162,20 @@ export const ScopingModal = ({
         !hasCrossFilterTargets(savedChartConfigs, chartId)
       ) {
         releaseFilterKeyPublish();
-        dispatch(
-          updateDataMask(chartId, {
-            extraFormData: { filters: [] },
-            filterState: { value: null, selectedValues: null },
-          }),
-        );
+        updateDataMask(chartId, {
+          extraFormData: { filters: [] },
+          filterState: { value: null, selectedValues: null },
+        });
       }
     });
     closeModal();
-  }, [chartConfigs, closeModal, dataMask, dispatch, globalChartConfig]);
+  }, [
+    chartConfigs,
+    closeModal,
+    dataMask,
+    saveChartConfiguration,
+    globalChartConfig,
+  ]);
 
   const handleScopeUpdate = useCallback(
     ({ scope }: { scope: NativeFilterScope }) => {

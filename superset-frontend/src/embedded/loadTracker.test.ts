@@ -95,9 +95,10 @@ function makeState({
   names?: Record<number, string>;
 }): LoadTrackerInput {
   return {
-    dashboardInfo: { id: hydrated ? 10 : undefined },
-    dashboardLayout: { past: [], present: layout, future: [] },
-    dashboardState: { activeTabs, directPathToChild },
+    dashboardId: hydrated ? 10 : undefined,
+    layout,
+    activeTabs,
+    directPathToChild: directPathToChild ?? [],
     charts: Object.fromEntries(
       Object.entries(charts).map(([id, { status, alert, start }]) => [
         id,
@@ -109,11 +110,11 @@ function makeState({
         },
       ]),
     ),
-    sliceEntities: {
-      slices: Object.fromEntries(
-        Object.entries(names).map(([id, name]) => [id, { slice_name: name }]),
-      ),
-    },
+    slices: Object.fromEntries(
+      Object.entries(names).map(([id, name]) => [id, { slice_name: name }]),
+    ),
+    filters: {},
+    dataMask: {},
   } as unknown as LoadTrackerInput;
 }
 
@@ -239,13 +240,11 @@ const withFilter = (
 ): LoadTrackerInput =>
   ({
     ...state,
-    nativeFilters: {
-      filters: {
-        'NATIVE_FILTER-1': {
-          id: 'NATIVE_FILTER-1',
-          type: 'NATIVE_FILTER',
-          filterType,
-        },
+    filters: {
+      'NATIVE_FILTER-1': {
+        id: 'NATIVE_FILTER-1',
+        type: 'NATIVE_FILTER',
+        filterType,
       },
     },
     dataMask: {
@@ -305,7 +304,7 @@ test('summarizeLoadState waits for a defaultToFirstItem filter to pick its value
   const loaded = makeState({ charts: { 1: { status: 'success' } } });
   const firstItem = (value: unknown, extraFormData = {}) => {
     const state = withFilter(loaded, value, extraFormData);
-    Object.assign(state.nativeFilters.filters['NATIVE_FILTER-1'], {
+    Object.assign(state.filters['NATIVE_FILTER-1'], {
       controlValues: { defaultToFirstItem: true },
     });
     return state;
@@ -357,7 +356,7 @@ test('summarizeLoadState is failed when a filter the dashboard waits on fails', 
   const loaded = makeState({ charts: { 1: { status: 'success' } } });
   const requiredFirst = (value: unknown) => {
     const state = withFilter(loaded, value);
-    Object.assign(state.nativeFilters.filters['NATIVE_FILTER-1'], {
+    Object.assign(state.filters['NATIVE_FILTER-1'], {
       requiredFirst: true,
       filterType: 'filter_select',
     });
@@ -380,7 +379,7 @@ test('summarizeLoadState does not wait for a filter scoped only to hidden charts
   });
   const scopedTo = (chartsInScope: number[]) => {
     const state = withFilter(loaded, ['CA']);
-    Object.assign(state.nativeFilters.filters['NATIVE_FILTER-1'], {
+    Object.assign(state.filters['NATIVE_FILTER-1'], {
       chartsInScope,
     });
     return state;
@@ -395,7 +394,7 @@ test('summarizeLoadState is failed when the filter bar is off and a requiredFirs
     makeState({ charts: { 1: { status: 'success' } } }),
     undefined,
   );
-  Object.assign(state.nativeFilters.filters['NATIVE_FILTER-1'], {
+  Object.assign(state.filters['NATIVE_FILTER-1'], {
     requiredFirst: true,
     filterType: 'filter_select',
   });
@@ -479,12 +478,10 @@ test('summarizeLoadState ignores a divider in the native filters', () => {
   const loaded = makeState({ charts: { 1: { status: 'success' } } });
   const state = {
     ...loaded,
-    nativeFilters: {
-      filters: {
-        'NATIVE_FILTER_DIVIDER-1': {
-          id: 'NATIVE_FILTER_DIVIDER-1',
-          type: 'DIVIDER',
-        },
+    filters: {
+      'NATIVE_FILTER_DIVIDER-1': {
+        id: 'NATIVE_FILTER_DIVIDER-1',
+        type: 'DIVIDER',
       },
     },
     dataMask: {
@@ -502,11 +499,9 @@ test('summarizeLoadState waits while any one of several filters is pending', () 
   const loaded = makeState({ charts: { 1: { status: 'success' } } });
   const state = {
     ...loaded,
-    nativeFilters: {
-      filters: {
-        'NATIVE_FILTER-1': { id: 'NATIVE_FILTER-1', type: 'NATIVE_FILTER' },
-        'NATIVE_FILTER-2': { id: 'NATIVE_FILTER-2', type: 'NATIVE_FILTER' },
-      },
+    filters: {
+      'NATIVE_FILTER-1': { id: 'NATIVE_FILTER-1', type: 'NATIVE_FILTER' },
+      'NATIVE_FILTER-2': { id: 'NATIVE_FILTER-2', type: 'NATIVE_FILTER' },
     },
     dataMask: {
       // Applied
@@ -724,7 +719,7 @@ test('advanceTracker prefers the layout name and falls back to defaults', () => 
 });
 
 test('advanceTracker uses the layout sliceName when slice metadata is missing', () => {
-  // No sliceEntities entry for chart 1, but the layout still has its name.
+  // No slices entry for chart 1, but the layout still has its name.
   const layout = toLayout([
     chart(1, ['ROOT_ID'], { sliceName: 'From layout' }),
   ]);

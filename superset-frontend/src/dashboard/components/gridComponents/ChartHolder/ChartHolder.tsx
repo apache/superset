@@ -20,9 +20,13 @@ import { useState, useMemo, useCallback, useEffect, useRef, memo } from 'react';
 
 import { ResizeCallback, ResizeStartCallback } from 're-resizable';
 import cx from 'classnames';
-import { useSelector } from 'react-redux';
 import { css, useTheme } from '@apache-superset/core/theme';
-import { DynamicTitleConfig, LayoutItem, RootState } from 'src/dashboard/types';
+import { DynamicTitleConfig, LayoutItem } from 'src/dashboard/types';
+import {
+  useDirectPathToChild,
+  useDirectPathLastUpdated,
+  useSlices,
+} from 'src/dashboard/stores';
 import AnchorLink from 'src/dashboard/components/AnchorLink';
 import Chart from 'src/dashboard/components/gridComponents/Chart';
 import DeleteComponentButton from 'src/dashboard/components/DeleteComponentButton';
@@ -138,11 +142,9 @@ const ChartHolder = ({
     component.meta.sliceNameOverride,
     component.meta.sliceName,
   );
-  const localizedName = useSelector((state: RootState) =>
-    chartId === undefined
-      ? undefined
-      : state.sliceEntities?.slices?.[chartId]?.localized_name,
-  );
+  const slices = useSlices();
+  const localizedName =
+    chartId === undefined ? undefined : slices[chartId]?.localized_name;
   // Chart localizes only a title equal to the chart name, which a dynamic title
   // never is, so {{chart_title}} uses the localized name when nothing overrides it.
   const dynamicBaseTitle =
@@ -180,12 +182,8 @@ const ChartHolder = ({
   }, [isMobile]);
 
   const focusHighlightStyles = useFilterFocusHighlightStyles(chartId ?? 0);
-  const directPathToChild = useSelector(
-    (state: RootState) => state.dashboardState.directPathToChild,
-  );
-  const directPathLastUpdated = useSelector(
-    (state: RootState) => state.dashboardState.directPathLastUpdated ?? 0,
-  );
+  const directPathToChild = useDirectPathToChild();
+  const directPathLastUpdated = useDirectPathLastUpdated() ?? 0;
 
   const [extraControls, setExtraControls] = useState<Record<string, unknown>>(
     {},

@@ -69,7 +69,7 @@ import {
   UserWithPermissionsAndRoles,
   MenuObjectChildProps,
 } from 'src/types/bootstrapTypes';
-import { RootState } from 'src/dashboard/types';
+import { useDashboardInfoStore } from 'src/dashboard/stores';
 import DatabaseModal from 'src/features/databases/DatabaseModal';
 import { canConnectSemanticLayers } from 'src/features/semanticLayers/label';
 import UploadDataModal from 'src/features/databases/UploadDataModel';
@@ -147,9 +147,7 @@ const RightMenu = ({
   const user = useSelector<any, UserWithPermissionsAndRoles>(
     state => state.user,
   );
-  const dashboardId = useSelector<RootState, number | undefined>(
-    state => state.dashboardInfo?.id,
-  );
+  const dashboardId = useDashboardInfoStore(s => s.dashboardInfo?.id);
   const userValues = user || {};
   const { roles } = userValues;
   const {

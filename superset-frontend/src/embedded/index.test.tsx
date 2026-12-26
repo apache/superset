@@ -19,6 +19,7 @@
 // Mark this file as a module so its top-level declarations stay file-scoped
 // (the file has no imports; modules are loaded via require() inside tests).
 import { TextEncoder } from 'util';
+import type { DashboardStoresSeed } from 'spec/helpers/seedDashboardStores';
 import { CHART_TYPE } from 'src/dashboard/util/componentTypes';
 
 Object.assign(global, { TextEncoder });
@@ -102,10 +103,10 @@ jest.mock('@superset-ui/switchboard', () => ({
 const mockSetupClient = jest.fn();
 jest.mock('src/setup/setupClient', () => mockSetupClient, { virtual: true });
 
-// The store's state is swapped per test; `mockSubscribe` keeps the listeners
-// so a test can play a store update.
+// The Redux state (charts) is swapped per test; `mockSubscribe` keeps the
+// listeners so a test can play a Redux update.
 const mockStoreState: { current: Record<string, unknown> } = {
-  current: { dataMask: {} },
+  current: { charts: {} },
 };
 const mockUnsubscribe = jest.fn();
 const mockSubscribe = jest.fn((_listener: () => void) => mockUnsubscribe);
@@ -148,13 +149,10 @@ const mockLoadFailed = { current: false };
 const mockLoadFailedListeners = new Set<() => void>();
 jest.mock('./api', () => ({
   embeddedApi: { getDashboardLoadState: mockGetDashboardLoadState },
+  // The real input builder, so the tracker reads the same stores as the app.
   getLoadTrackerInput: () => ({
-    ...mockStoreState.current,
+    ...jest.requireActual('./api').getLoadTrackerInput(),
     dashboardLoadFailed: mockLoadFailed.current,
-    // The real module, from the same registry as the page under test.
-    failedNativeFilterIds: jest
-      .requireActual('src/dashboard/util/nativeFilterLoadErrors')
-      .getNativeFilterLoadErrors(),
   }),
   markDashboardLoadFailed: () => {
     if (mockLoadFailed.current) return;
@@ -237,7 +235,7 @@ beforeEach(() => {
   mockGetMeWithRole.mockReset();
   mockGetMeWithRole.mockResolvedValue({ result: { roles: {} } });
   mockUiConfig.emitLoadEvents = false;
-  mockStoreState.current = { dataMask: {} };
+  mockStoreState.current = { charts: {} };
   mockLoadFailed.current = false;
   mockLoadFailedListeners.clear();
   mockErrorBoundaryProps.current = undefined;
@@ -554,7 +552,17 @@ const failedDashboardState = {
   sliceEntities: { slices: {} },
 };
 
-// Plays a store update to every listener the page subscribed.
+// Charts stay in Redux; the rest of what the tracker reads is in the Zustand
+// stores, required after jest.resetModules() to get the page's instances.
+function seedState({
+  charts,
+  ...stores
+}: DashboardStoresSeed & { charts: object }) {
+  mockStoreState.current = { charts };
+  require('spec/helpers/seedDashboardStores').default(stores);
+}
+
+// Plays a Redux update to every listener the page subscribed.
 function notifyStore() {
   mockSubscribe.mock.calls.forEach(([listener]) => listener());
 }
@@ -586,8 +594,15 @@ test('sends load status changes and chart failures when emitLoadEvents is on', a
   ]);
 
   mockEmit.mockClear();
-  mockStoreState.current = failedDashboardState;
+  // Same order as hydrateDashboard: the Zustand stores, the Redux charts,
+  // then dashboardInfo last.
+  const { charts, dashboardInfo, ...stores } = failedDashboardState;
+  require('spec/helpers/seedDashboardStores').default(stores);
+  mockStoreState.current = { charts };
   notifyStore();
+  require('src/dashboard/stores').useDashboardInfoStore.setState({
+    dashboardInfo,
+  });
 
   expect(mockEmit.mock.calls).toEqual([
     [
@@ -603,18 +618,16 @@ test('sends load status changes and chart failures when emitLoadEvents is on', a
 
 test('ignores store changes that do not touch the slices the tracker reads', async () => {
   mockUiConfig.emitLoadEvents = true;
-  mockStoreState.current = failedDashboardState;
+  seedState(failedDashboardState);
   await renderEmbeddedPage();
   // Same module registry as the page, so this is the spy the page calls.
   const { advanceTracker } = require('./loadTracker');
   advanceTracker.mockClear();
 
   // Only edit mode changes; every slice the tracker reads is the same object.
-  mockStoreState.current = {
-    ...failedDashboardState,
-    dashboardState: { ...failedDashboardState.dashboardState, editMode: true },
-  };
-  notifyStore();
+  require('src/dashboard/stores').useDashboardStateStore.setState({
+    editMode: true,
+  });
 
   expect(advanceTracker).not.toHaveBeenCalled();
 });
@@ -622,21 +635,58 @@ test('ignores store changes that do not touch the slices the tracker reads', asy
 // Each slice the tracker reads must, on its own, be enough to run it again:
 // a chart finishing changes only `charts`, a tab switch only `activeTabs`.
 test.each([
-  ['charts', { charts: { ...failedDashboardState.charts } }],
-  ['layout', { dashboardLayout: { ...failedDashboardState.dashboardLayout } }],
-  ['open tabs', { dashboardState: { activeTabs: ['TAB-1'] } }],
-  ['dashboard id', { dashboardInfo: { id: 11 } }],
-  ['native filters', { nativeFilters: { filters: {} } }],
-  ['data mask', { dataMask: { 'NATIVE_FILTER-1': {} } }],
-])('runs the tracker when only the %s change', async (_slice, changedSlice) => {
+  [
+    'charts',
+    () => {
+      mockStoreState.current = { charts: { ...failedDashboardState.charts } };
+      notifyStore();
+    },
+  ],
+  [
+    'layout',
+    () => {
+      const { useDashboardLayoutStore } = require('src/dashboard/stores');
+      useDashboardLayoutStore.setState({
+        layout: { ...useDashboardLayoutStore.getState().layout },
+      });
+    },
+  ],
+  [
+    'open tabs',
+    () =>
+      require('src/dashboard/stores').useDashboardStateStore.setState({
+        activeTabs: ['TAB-1'],
+      }),
+  ],
+  [
+    'dashboard id',
+    () =>
+      require('src/dashboard/stores').useDashboardInfoStore.setState({
+        dashboardInfo: { id: 11 },
+      }),
+  ],
+  [
+    'native filters',
+    () =>
+      require('src/dashboard/stores').useNativeFiltersStore.setState({
+        filters: {},
+      }),
+  ],
+  [
+    'data mask',
+    () =>
+      require('src/dataMask/useDataMaskStore').useDataMaskStore.setState({
+        dataMask: { 'NATIVE_FILTER-1': {} },
+      }),
+  ],
+])('runs the tracker when only the %s change', async (_slice, changeSlice) => {
   mockUiConfig.emitLoadEvents = true;
-  mockStoreState.current = failedDashboardState;
+  seedState(failedDashboardState);
   await renderEmbeddedPage();
   const { advanceTracker } = require('./loadTracker');
   advanceTracker.mockClear();
 
-  mockStoreState.current = { ...failedDashboardState, ...changedSlice };
-  notifyStore();
+  changeSlice();
 
   expect(advanceTracker).toHaveBeenCalledTimes(1);
 });
@@ -644,7 +694,7 @@ test.each([
 test('sends ready once a pending filter fails to load its query', async () => {
   mockUiConfig.emitLoadEvents = true;
   // Chart 1 loaded, but a default filter value has not been applied yet.
-  mockStoreState.current = {
+  seedState({
     ...failedDashboardState,
     charts: { 1: { id: 1, chartStatus: 'success' } },
     nativeFilters: {
@@ -659,7 +709,7 @@ test('sends ready once a pending filter fails to load its query', async () => {
         extraFormData: {},
       },
     },
-  };
+  });
   await renderEmbeddedPage();
   expect(mockEmit).toHaveBeenLastCalledWith(
     'observeDashboardLoad',
@@ -745,6 +795,12 @@ test('stops listening to the store and load failures when the page is removed', 
 
   expect(mockUnsubscribe).toHaveBeenCalledTimes(1);
   expect(mockLoadFailedListeners.size).toBe(0);
+  const { advanceTracker } = require('./loadTracker');
+  advanceTracker.mockClear();
+  require('src/dashboard/stores').useDashboardStateStore.setState({
+    activeTabs: ['TAB-1'],
+  });
+  expect(advanceTracker).not.toHaveBeenCalled();
 });
 
 // Hosts call this to read the load state, and a failed call is how they tell

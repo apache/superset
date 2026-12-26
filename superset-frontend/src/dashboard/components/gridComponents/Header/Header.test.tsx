@@ -26,8 +26,9 @@ import {
   DASHBOARD_GRID_TYPE,
 } from 'src/dashboard/util/componentTypes';
 
-import { getMockStore, mockStoreWithTabs } from 'spec/fixtures/mockStore';
+import { mockStoreWithTabs } from 'spec/fixtures/mockStore';
 import mockDashboardInfo from 'spec/fixtures/mockDashboardInfo';
+import seedDashboardStores from 'spec/helpers/seedDashboardStores';
 import Header from './Header';
 
 interface HeaderTestProps {
@@ -70,12 +71,9 @@ const props: HeaderTestProps = {
   updateComponents: jest.fn(),
 };
 
-function setup(
-  overrideProps: Partial<HeaderTestProps> = {},
-  store = mockStoreWithTabs,
-) {
+function setup(overrideProps: Partial<HeaderTestProps> = {}) {
   return render(
-    <Provider store={store}>
+    <Provider store={mockStoreWithTabs}>
       {/* @ts-expect-error react-dnd types not updated for React 18 */}
       <DndProvider backend={HTML5Backend}>
         <Header {...(props as HeaderTestProps)} {...overrideProps} />
@@ -171,22 +169,18 @@ test('should not render the AnchorLink in embedded mode', () => {
 });
 
 test('should show the copy-permalink button with the share permission', () => {
-  setup(
-    {},
-    getMockStore({
-      dashboardInfo: { ...mockDashboardInfo, dash_share_perm: true },
-    }),
-  );
+  seedDashboardStores({
+    dashboardInfo: { ...mockDashboardInfo, dash_share_perm: true },
+  });
+  setup();
   expect(screen.getByRole('button', { name: 'Copy URL' })).toBeInTheDocument();
 });
 
 test('should hide the copy-permalink button without the share permission', () => {
-  setup(
-    {},
-    getMockStore({
-      dashboardInfo: { ...mockDashboardInfo, dash_share_perm: false },
-    }),
-  );
+  seedDashboardStores({
+    dashboardInfo: { ...mockDashboardInfo, dash_share_perm: false },
+  });
+  setup();
   expect(screen.getByTestId('anchor-link')).toBeInTheDocument();
   expect(
     screen.queryByRole('button', { name: 'Copy URL' }),

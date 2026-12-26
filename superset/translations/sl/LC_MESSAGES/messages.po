@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  Superset\n"
 "Report-Msgid-Bugs-To: dkrat7 @github.com\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-24 01:41-0300\n"
 "PO-Revision-Date: 2026-07-29 16:16+0200\n"
 "Last-Translator: lapor-kris <lapor-kris@github.com>\n"
 "Language: sl_SI\n"
@@ -1784,6 +1784,11 @@ msgid ""
 msgstr ""
 "Množitelj, uporabljen za polmer točke. Uporabite to za enotno skaliranje "
 "vseh točk."
+
+msgid ""
+"A new canvas is created with the same charts, filters and layout. This "
+"dashboard is not changed."
+msgstr ""
 
 msgid "A new chart and dashboard will be created."
 msgstr "Ustvarjena bosta nov grafikon in nadzorna plošča."
@@ -4067,6 +4072,12 @@ msgstr "Stolpčni grafikoni se uporabljajo za prikaz mer z nizi stolpcev."
 msgid "Bar orientation"
 msgstr "Orientacija stolpcev"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "Osnoven"
 
@@ -4698,6 +4709,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -6323,6 +6337,9 @@ msgstr "Nadaljuj"
 msgid "Continuous"
 msgstr "Zvezno"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "Plastnice"
 
@@ -6730,6 +6747,12 @@ msgstr ""
 
 msgid "Create and explore dataset"
 msgstr "Ustvarite in raziščite podatkovni niz"
+
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
 
 msgid "Create chart"
 msgstr "Ustvarite grafikon"
@@ -7614,9 +7637,6 @@ msgstr "Viri podatkov"
 
 msgid "Date Time Format"
 msgstr "Oblika zapisa za Datum-Čas"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -10078,6 +10098,12 @@ msgstr ""
 "Razširitev '%(extension_id)s' je presegla svojo kvoto trajnega "
 "shranjevanja %(quota)d bajtov."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "Razširitve"
 
@@ -10259,6 +10285,9 @@ msgstr "Neuspešno nalaganje podatkov grafikona."
 #, python-format
 msgid "Failed to load columns for %s %s"
 msgstr "Nalaganje stolpcev za %s %s ni uspelo"
+
+msgid "Failed to load dashboard properties"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -10814,8 +10843,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Velikost pisave za najmanjšo vrednost na seznamu"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -13273,6 +13302,9 @@ msgstr ""
 "Označuje grafikone, ustvarjene prek geografske pogodbe MCP, da Explore "
 "ohrani njihova preverjanja veljavnosti."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -15147,6 +15179,9 @@ msgstr "Odpri kot nov grafikon"
 msgid "Open as new dashboard"
 msgstr "Odpri kot novo nadzorno ploščo"
 
+msgid "Open canvas"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 msgid "Open chart in new tab"
 msgstr "Odpri grafikon v novem zavihku"
@@ -15620,6 +15655,9 @@ msgid ""
 msgstr ""
 "Particije z nižjim razmerjem med njihovo višino in dolžino starša so "
 "zanemarjene"
+
+msgid "Parts scanned"
+msgstr ""
 
 msgid "Password"
 msgstr "Geslo"
@@ -17616,6 +17654,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "Vrstic na stran (0 pomeni brez številčenja strani)"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -19835,9 +19876,6 @@ msgstr "Nekaj je šlo narobe. Poskusite znova pozneje."
 msgid "Sorry there was an error fetching database information: %s"
 msgstr "Pri pridobivanju informacij o podatkovni bazi je prišlo do napake: %s"
 
-msgid "Sorry there was an error fetching saved charts: "
-msgstr "Prišlo je do napake pri pridobivanju shranjenih grafikonov: "
-
 msgid "Sorry, An error occurred"
 msgstr "Prišlo je do napake"
 
@@ -21067,6 +21105,17 @@ msgid ""
 msgstr ""
 
 msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+msgid "The canvas could not be created."
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid ""
+"The canvas is ready. These parts of the dashboard have no canvas "
+"equivalent and were left out:"
 msgstr ""
 
 msgid ""
@@ -27530,6 +27579,9 @@ msgstr ""
 "samodejno posodobil. Zaženite poizvedbo z gumbom \"Posodobi grafikon\" "
 "ali"
 
+msgid "You will lose all changes since your last save. This cannot be undone."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, python-format
@@ -27556,6 +27608,12 @@ msgid ""
 msgstr ""
 "Spremenili ste podatkovne sete. Vsi kontrolniki nad podatki (stolpci, "
 "mere), ki se ujemajo z novim podatkovnim setom, se bodo ohranili."
+
+msgid ""
+"Your Snowflake trial has expired and your warehouses are suspended. The "
+"Snowflake account owner needs to add billing information in the Snowflake"
+" web UI to re-enable access."
+msgstr ""
 
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr "Vaš račun je aktiviran. Lahko se prijavite s svojimi poverilnicami."

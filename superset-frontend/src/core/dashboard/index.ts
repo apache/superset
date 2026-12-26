@@ -17,7 +17,7 @@
  * under the License.
  */
 import { dashboard as dashboardApi } from '@apache-superset/core';
-import { store } from 'src/views/store';
+import { useDashboardStateStore } from 'src/dashboard/stores';
 import { Disposable } from '../models';
 
 /**
@@ -52,7 +52,7 @@ export const registerDashboardSaveHandle = (handle: () => void): Disposable => {
 };
 
 const unsavedChanges = (): boolean =>
-  !!store.getState().dashboardState?.hasUnsavedChanges;
+  !!useDashboardStateStore.getState().hasUnsavedChanges;
 
 const hasUnsavedChanges: typeof dashboardApi.hasUnsavedChanges = () =>
   unsavedChanges();
@@ -66,7 +66,7 @@ const onDidChangeUnsavedChanges: typeof dashboardApi.onDidChangeUnsavedChanges =
   (listener, thisArgs?: any) => {
     const boundListener = thisArgs ? listener.bind(thisArgs) : listener;
     let previous = unsavedChanges();
-    const unsubscribe = store.subscribe(() => {
+    const unsubscribe = useDashboardStateStore.subscribe(() => {
       const current = unsavedChanges();
       if (current !== previous) {
         previous = current;

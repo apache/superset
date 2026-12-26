@@ -17,10 +17,10 @@
  * under the License.
  */
 import { ReactNode } from 'react';
-import { Provider } from 'react-redux';
 import { BrowserRouter, useHistory } from 'react-router-dom';
-import { configureStore } from '@reduxjs/toolkit';
 import { act, render } from '@testing-library/react';
+import seedDashboardStores from 'spec/helpers/seedDashboardStores';
+import { useDashboardStateStore } from 'src/dashboard/stores/dashboardState/useDashboardStateStore';
 import { applicationRoot } from 'src/utils/getBootstrapData';
 import useSyncActiveTabsToUrl, {
   parseActiveTabsParam,
@@ -80,41 +80,26 @@ const layout = {
 
 const setup = (initial: Partial<TabsState> = {}, enabled = true) => {
   let history!: ReturnType<typeof useHistory>;
-  const store = configureStore({
-    reducer: (
-      state: {
-        dashboardState: TabsState;
-        dashboardLayout: { present: typeof layout };
-      } = {
-        dashboardState: { activeTabs: [], editMode: false, ...initial },
-        dashboardLayout: { present: layout },
-      },
-      action: { type: string; payload?: Partial<TabsState> },
-    ) =>
-      action.type === 'SET'
-        ? {
-            ...state,
-            dashboardState: { ...state.dashboardState, ...action.payload },
-          }
-        : state,
+  seedDashboardStores({
+    dashboardState: { activeTabs: [], editMode: false, ...initial },
+    dashboardLayout: { present: layout },
   });
   const wrapper = ({ children }: { children?: ReactNode }) => (
-    <Provider store={store}>
-      <BrowserRouter basename={applicationRoot()}>{children}</BrowserRouter>
-    </Provider>
+    <BrowserRouter basename={applicationRoot()}>{children}</BrowserRouter>
   );
   const TestComponent = () => {
     history = useHistory();
     useSyncActiveTabsToUrl(enabled);
     return null;
   };
-  render(<TestComponent />, { wrapper });
+  const { unmount } = render(<TestComponent />, { wrapper });
   return {
+    unmount,
     getHistory: () => history,
     navigate: (path: string) => act(() => history.push(path)),
     update: (payload: Partial<TabsState>) =>
       act(() => {
-        store.dispatch({ type: 'SET', payload });
+        useDashboardStateStore.setState(payload);
       }),
   };
 };
@@ -180,8 +165,9 @@ test('keeps the other params and the hash', () => {
 });
 
 test('does not touch the URL in edit mode or before hydration', () => {
-  setup({ activeTabs: ['TAB-first'], editMode: true });
+  const { unmount } = setup({ activeTabs: ['TAB-first'], editMode: true });
   expect(window.location.search).toBe('');
+  unmount();
 
   setup({ activeTabs: ['TAB-first'] }, false);
   expect(window.location.search).toBe('');

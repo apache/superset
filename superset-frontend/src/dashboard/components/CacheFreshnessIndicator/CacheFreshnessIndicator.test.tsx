@@ -17,6 +17,7 @@
  * under the License.
  */
 import { render, screen, userEvent } from 'spec/helpers/testing-library';
+import { useDashboardStateStore } from 'src/dashboard/stores';
 import { CacheFreshnessIndicator } from '.';
 
 // cached_dttm is UTC. Newer cache entries end in +00:00; entries written by
@@ -48,11 +49,13 @@ const setup = (
     userCanEdit = false,
     sliceIds = Object.keys(charts).map(Number),
   }: { userCanEdit?: boolean; sliceIds?: number[] } = {},
-) =>
-  render(<CacheFreshnessIndicator userCanEdit={userCanEdit} />, {
+) => {
+  useDashboardStateStore.setState({ sliceIds });
+  return render(<CacheFreshnessIndicator userCanEdit={userCanEdit} />, {
     useRedux: true,
-    initialState: { dashboardState: { sliceIds }, charts },
+    initialState: { charts },
   });
+};
 
 const indicator = () => screen.queryByTestId('cache-freshness-indicator');
 

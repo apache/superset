@@ -22,7 +22,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-24 01:41-0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: ro\n"
@@ -1807,6 +1807,11 @@ msgid ""
 msgstr ""
 "Un multiplicator aplicat razei punctului. Folosiți aceasta pentru a scala"
 " uniform toate punctele."
+
+msgid ""
+"A new canvas is created with the same charts, filters and layout. This "
+"dashboard is not changed."
+msgstr ""
 
 msgid "A new chart and dashboard will be created."
 msgstr "Un grafic și un panou de control vor fi create."
@@ -4227,6 +4232,12 @@ msgstr ""
 msgid "Bar orientation"
 msgstr "Orientare bară"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "Bază"
 
@@ -4869,6 +4880,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -6569,6 +6583,9 @@ msgstr "Continuă"
 msgid "Continuous"
 msgstr "Continuu"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "Contururi"
 
@@ -6983,6 +7000,12 @@ msgstr ""
 
 msgid "Create and explore dataset"
 msgstr "Creează și explorează set de date"
+
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
 
 msgid "Create chart"
 msgstr "Creează grafic"
@@ -7933,9 +7956,6 @@ msgstr "Surse de date"
 
 msgid "Date Time Format"
 msgstr "Format Dată Timp"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -10539,6 +10559,12 @@ msgstr ""
 "Extensia '%(extension_id)s' a depășit cota de stocare persistentă de "
 "%(quota)d octeți."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "Extensii"
 
@@ -10738,6 +10764,9 @@ msgstr "Eșuat la încărcarea datelor graficului."
 #, fuzzy, python-format
 msgid "Failed to load columns for %s %s"
 msgstr "Încărcarea coloanelor pentru %s %s a eșuat"
+
+msgid "Failed to load dashboard properties"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -11311,8 +11340,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Dimensiune font pentru cea mai mică valoare din listă"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -13910,6 +13939,9 @@ msgstr ""
 "Marchează graficele create prin contractul geografic MCP, astfel încât "
 "Explore să păstreze verificările lor de validare."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -15848,6 +15880,9 @@ msgstr "Deschide ca grafic nou"
 msgid "Open as new dashboard"
 msgstr "Deschide ca dashboard nou"
 
+msgid "Open canvas"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid "Open chart in new tab"
@@ -16335,6 +16370,9 @@ msgid ""
 msgstr ""
 "Partițiile ale căror proporții de înălțime față de înălțimea părinte sunt"
 " sub această valoare sunt tăiate"
+
+msgid "Parts scanned"
+msgstr ""
 
 msgid "Password"
 msgstr "Parolă"
@@ -18435,6 +18473,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "Rânduri pe pagină, 0 înseamnă fără paginare"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -20848,9 +20889,6 @@ msgstr ""
 "Ne pare rău, a apărut o eroare la preluarea informațiilor despre baza de "
 "date: %s"
 
-msgid "Sorry there was an error fetching saved charts: "
-msgstr "Ne pare rău, a apărut o eroare la preluarea graficelor salvate: "
-
 msgid "Sorry, An error occurred"
 msgstr "Ne pare rău, a apărut o eroare"
 
@@ -22169,6 +22207,17 @@ msgid ""
 msgstr ""
 
 msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+msgid "The canvas could not be created."
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid ""
+"The canvas is ready. These parts of the dashboard have no canvas "
+"equivalent and were left out:"
 msgstr ""
 
 msgid ""
@@ -28938,6 +28987,9 @@ msgstr ""
 "actualizat automat. Rulați interogarea făcând clic pe butonul "
 "\"Actualizează grafic\" sau"
 
+msgid "You will lose all changes since your last save. This cannot be undone."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, ja, sr,
 # sr_Latn]
 #, fuzzy, python-format
@@ -28964,6 +29016,12 @@ msgid ""
 msgstr ""
 "Ați schimbat setul de date. Orice controale cu date (coloane, indicatori)"
 " care se potrivesc cu acest nou set de date au fost păstrate."
+
+msgid ""
+"Your Snowflake trial has expired and your warehouses are suspended. The "
+"Snowflake account owner needs to add billing information in the Snowflake"
+" web UI to re-enable access."
+msgstr ""
 
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr ""
