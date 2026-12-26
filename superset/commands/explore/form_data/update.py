@@ -53,9 +53,17 @@ class UpdateFormDataCommand(BaseCommand, ABC):
             datasource_type = self._cmd_params.datasource_type
             key = self._cmd_params.key
             form_data = self._cmd_params.form_data
-            check_access(datasource_id, chart_id, datasource_type)
             state: TemporaryExploreState = cache_manager.explore_form_data_cache.get(
                 key
+            )
+            dashboard_id = self._cmd_params.dashboard_id
+            if dashboard_id is None and state:
+                dashboard_id = state.get("dashboard_id")
+            check_access(
+                datasource_id,
+                chart_id,
+                datasource_type,
+                dashboard_id=dashboard_id,
             )
             owner = get_user_id()
             if state and form_data:
@@ -78,6 +86,7 @@ class UpdateFormDataCommand(BaseCommand, ABC):
                     "datasource_type": DatasourceType(datasource_type),
                     "chart_id": chart_id,
                     "form_data": form_data,
+                    "dashboard_id": dashboard_id,
                 }
                 cache_manager.explore_form_data_cache.set(key, new_state)
             return key

@@ -26,3 +26,4 @@ class TemporaryExploreState(TypedDict):
     chart_id: Optional[int]
     form_data: str
     duplicate_preview: NotRequired[dict[str, Any]]
+    dashboard_id: NotRequired[Optional[int]]

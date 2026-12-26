@@ -1137,9 +1137,10 @@ assists people when migrating to a new version.
 - With `ENABLE_VIEWERS` and `VIEWER_PROMISCUOUS_MODE` on, the dashboard grant
   follows the legacy `DASHBOARD_RBAC` model: only the listed viewers of a
   published dashboard read its charts and datasets without dataset permissions,
-  and only while viewing that dashboard (its chart data, `/charts`, `/datasets`
-  and drill). Dashboard editors who aren't also listed viewers no longer get the
-  grant and need regular access to the data; add them as viewers to restore it.
+  and only while viewing that dashboard (its chart data, `/charts`, `/datasets`,
+  drill, and Explore opened from that dashboard for one of its charts).
+  Dashboard editors who aren't also listed viewers no longer get the grant
+  and need regular access to the data; add them as viewers to restore it.
   The chart grant follows the same rule: only a chart's listed viewers load its
   data without dataset permissions, and its editors need regular access.
   Copying a dashboard, with or without duplicating its charts, now requires

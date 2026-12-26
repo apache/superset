@@ -19,12 +19,13 @@ import dataclasses
 import logging
 from abc import ABC
 from datetime import datetime
-from typing import Any, cast, Optional, TYPE_CHECKING
+from typing import Any, cast, Optional
 
 from flask import request
 from flask_babel import lazy_gettext as _
 from sqlalchemy.exc import SQLAlchemyError
 
+from superset import db
 from superset.commands.base import BaseCommand
 from superset.commands.explore.form_data.get import GetFormDataCommand
 from superset.commands.explore.form_data.parameters import (
@@ -39,7 +40,9 @@ from superset.daos.exceptions import DatasourceNotFound
 from superset.exceptions import SupersetException
 from superset.explore.exceptions import WrongEndpointError
 from superset.explore.permalink.exceptions import ExplorePermalinkGetFailedError
+from superset.explore.utils import dashboard_bound_dashboard
 from superset.extensions import feature_flag_manager, security_manager
+from superset.models.slice import Slice
 from superset.models.sql_lab import Query
 from superset.superset_typing import ExplorableData
 from superset.time_range_limits.policy import (
@@ -55,14 +58,13 @@ from superset.views.utils import (
     sanitize_datasource_data,
 )
 
-if TYPE_CHECKING:
-    from superset.models.slice import Slice
-
 logger = logging.getLogger(__name__)
 
 
 def _authorize_datasource(
-    datasource: "BaseDatasource | Query", slc: Optional["Slice"]
+    datasource: "BaseDatasource | Query",
+    slc: Optional["Slice"],
+    dashboard_id: Optional[int] = None,
 ) -> None:
     """
     Raise if the current user cannot access the resource being explored.
@@ -71,9 +73,12 @@ def _authorize_datasource(
     routing below is testable without a request context.
     """
     if slc:
-        security_manager.raise_for_access(chart=slc)
-        # Chart access covers only the chart's own datasource. The request's
-        # form_data can name a different one, which then needs its own check.
+        if dashboard_bound_dashboard(slc, dashboard_id) is None:
+            security_manager.raise_for_access(chart=slc)
+        # Chart access — standalone, or through the dashboard's viewer
+        # grant on a bound load — covers only the chart's own datasource.
+        # The request's form_data can name a different one, which then
+        # needs its own check.
         if (slc.datasource_id, slc.datasource_type) == (
             datasource.id,
             datasource.type,
@@ -122,6 +127,7 @@ class GetExploreCommand(BaseCommand, ABC):
         self._datasource_id = params.datasource_id
         self._datasource_type = params.datasource_type
         self._slice_id = params.slice_id
+        self._dashboard_id = params.dashboard_id
 
     # pylint: disable=too-many-locals,too-many-branches,too-many-statements
     def run(self) -> Optional[dict[str, Any]]:  # noqa: C901
@@ -139,9 +145,22 @@ class GetExploreCommand(BaseCommand, ABC):
                 initial_form_data["url_params"] = dict(url_params)
             permalink_chart_state = state.get("chartState")
         elif self._form_data_key:
-            parameters = FormDataCommandParameters(key=self._form_data_key)
+            parameters = FormDataCommandParameters(
+                key=self._form_data_key, dashboard_id=self._dashboard_id
+            )
             value = GetFormDataCommand(parameters).run()
             initial_form_data = json.loads(value) if value else {}
+
+        if self._dashboard_id is None:
+            # A reload from a form_data_key alone (the URL lost its
+            # dashboard_id) still carries the binding the session was
+            # stored under. It is only a claim: the bound check below
+            # re-evaluates the grant for the current user.
+            stored_dashboard_id = initial_form_data.get("dashboardId")
+            if isinstance(stored_dashboard_id, int) and not isinstance(
+                stored_dashboard_id, bool
+            ):
+                self._dashboard_id = stored_dashboard_id
 
         message = None
 
@@ -166,6 +185,27 @@ class GetExploreCommand(BaseCommand, ABC):
             use_slice_data=True,
             initial_form_data=initial_form_data,
         )
+        if slc is None and self._dashboard_id is not None:
+            # ``get_form_data`` drops a chart the caller cannot access on
+            # its own. A load bound to a dashboard can still be covered
+            # by the dashboard's viewer grant, so retry the slice load
+            # with that binding before giving up on the chart.
+            # Prefer the slice ``get_form_data`` tried: it reads
+            # ``form_data["slice_id"]`` before the ``slice_id`` param, so
+            # retrying the param could pick a different chart than the
+            # one ``get_form_data`` dropped.
+            bound_slice_id = form_data.get("slice_id") or self._slice_id
+            if isinstance(bound_slice_id, int) and not isinstance(bound_slice_id, bool):
+                bound_slc = (
+                    db.session.query(Slice).filter_by(id=bound_slice_id).one_or_none()
+                )
+                if bound_slc and dashboard_bound_dashboard(
+                    bound_slc, self._dashboard_id
+                ):
+                    slice_form_data = bound_slc.form_data.copy()
+                    slice_form_data.update(form_data)
+                    form_data = slice_form_data
+                    slc = bound_slc
         try:
             self._datasource_id, self._datasource_type = get_datasource_info(
                 self._datasource_id, self._datasource_type, form_data
@@ -187,7 +227,7 @@ class GetExploreCommand(BaseCommand, ABC):
 
         if datasource:
             datasource_name = datasource.name
-            _authorize_datasource(datasource, slc)
+            _authorize_datasource(datasource, slc, self._dashboard_id)
 
         viz_type = form_data.get("viz_type")
         if (
@@ -213,9 +253,35 @@ class GetExploreCommand(BaseCommand, ABC):
             "metrics": [],
             "database": {"id": 0, "backend": ""},
         }
+        # A load that needed the dashboard's viewer grant gets the same
+        # trimmed dataset shape the dashboard's own /datasets endpoint
+        # serves: only the columns and metrics this chart uses, rather
+        # than the full datasource definition a standalone Explore load
+        # returns. The grant covers this chart on its own datasource, so
+        # trimming applies only to that pairing — and only when the
+        # caller could not already open the chart on their own.
+        bound_dashboard = (
+            dashboard_bound_dashboard(slc, self._dashboard_id)
+            if slc and not security_manager.can_access_chart(slc)
+            else None
+        )
         try:
             if datasource:
-                datasource_data = datasource.data
+                data_for_slices = getattr(datasource, "data_for_slices", None)
+                if (
+                    bound_dashboard is not None
+                    and slc is not None
+                    and (slc.datasource_id, slc.datasource_type)
+                    == (datasource.id, datasource.type)
+                    and callable(data_for_slices)
+                ):
+                    datasource_data = data_for_slices([slc])
+                    if isinstance(datasource_data.get("column_names"), set):
+                        datasource_data["column_names"] = sorted(
+                            datasource_data["column_names"]
+                        )
+                else:
+                    datasource_data = datasource.data
         except SupersetException as ex:
             message = ex.message
         except SQLAlchemyError:
@@ -248,9 +314,14 @@ class GetExploreCommand(BaseCommand, ABC):
                 "created_on_humanized": slc.created_on_humanized,
                 "changed_on_humanized": slc.changed_on_humanized,
                 "editors": [editor.label for editor in slc.editors],
+                # On a bound load, list only the dashboards the viewer
+                # can open; the grant does not entitle them to learn
+                # about every other dashboard containing this chart.
                 "dashboards": [
                     {"id": dashboard.id, "dashboard_title": dashboard.dashboard_title}
                     for dashboard in slc.dashboards
+                    if bound_dashboard is None
+                    or security_manager.can_access_dashboard(dashboard)
                 ],
             }
             if slc.created_by:

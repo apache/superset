@@ -1807,7 +1807,7 @@ def test_previous_form_data_uses_existing_explore_access_gate(allowed: bool) -> 
         result = update_chart_preview_module._get_previous_form_data("cached-key")
 
     cache_manager.explore_form_data_cache.get.assert_called_once_with("cached-key")
-    check_access.assert_called_once_with(7, 12, DatasourceType.TABLE)
+    check_access.assert_called_once_with(7, 12, DatasourceType.TABLE, dashboard_id=None)
     assert result == (
         {"viz_type": "gantt_chart", "category": "task"} if allowed else None
     )
