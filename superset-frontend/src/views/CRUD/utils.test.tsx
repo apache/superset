@@ -29,6 +29,7 @@ import {
   handleDashboardDelete,
   getAlreadyExists,
   getEncryptedExtraFieldsNeeded,
+  getFilteredChartsandDashboards,
   getFilterValues,
   getPasswordsNeeded,
   getSSHPasswordsNeeded,
@@ -754,6 +755,26 @@ test('getFilterValues', () => {
       expectedValue,
     );
   });
+});
+
+test('getFilteredChartsandDashboards shows the reason and returns no items on failure', async () => {
+  const getSpy = jest.spyOn(SupersetClient, 'get').mockRejectedValue(
+    new Response(JSON.stringify({ message: 'Access is denied' }), {
+      status: 403,
+    }),
+  );
+  const addDangerToast = jest.fn();
+  try {
+    await expect(
+      getFilteredChartsandDashboards(addDangerToast, []),
+    ).resolves.toEqual({ other: [] });
+    expect(addDangerToast).toHaveBeenCalledTimes(1);
+    expect(addDangerToast).toHaveBeenCalledWith(
+      'There was an error fetching the filtered charts and dashboards: Access is denied',
+    );
+  } finally {
+    getSpy.mockRestore();
+  }
 });
 
 test('handleChartDelete surfaces the blocking alert/report names from a 422', async () => {

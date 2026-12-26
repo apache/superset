@@ -29,6 +29,7 @@ import thunk from 'redux-thunk';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryParamProvider } from 'use-query-params';
 import { ReactRouter5Adapter } from 'use-query-params/adapters/react-router-5';
+import { ADD_TOAST } from 'src/components/MessageToasts/actions';
 import { UserInfo } from 'src/pages/UserInfo';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
 import getBootstrapData from 'src/utils/getBootstrapData';
@@ -122,6 +123,27 @@ test('calls the /me endpoint on mount', async () => {
   await waitFor(() => {
     expect(fetchMock.callHistory.called(meEndpoint)).toBe(true);
   });
+});
+
+test('shows the reason when the user info fails to load', async () => {
+  fetchMock.clearHistory().removeRoutes();
+  fetchMock.get(meEndpoint, {
+    status: 403,
+    body: { message: 'Access is denied' },
+  });
+  store.clearActions();
+  await renderPage();
+
+  await waitFor(() =>
+    expect(store.getActions()).toContainEqual(
+      expect.objectContaining({
+        type: ADD_TOAST,
+        payload: expect.objectContaining({
+          text: 'Failed to fetch user info: Access is denied',
+        }),
+      }),
+    ),
+  );
 });
 
 test('opens the reset password modal on button click with DB authentication', async () => {
