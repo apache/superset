@@ -1,0 +1,20 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+
+    // Directory Overrides: Parent config paths are relative to frontend root,
+    // but packages need paths relative to their own directory.
+    // As a built-in extension this package may only reach the public
+    // extension API (@apache-superset/core), so no other workspace is mapped.
+    "outDir": "lib",
+    "rootDir": "src",
+    "declarationDir": "lib",
+    "paths": {
+      "@apache-superset/core": ["../superset-core/src"],
+      "@apache-superset/core/*": ["../superset-core/src/*"]
+    }
+  },
+  "include": ["src/**/*"],
+  "exclude": ["src/**/*.test.*", "src/**/*.stories.*"],
+  "references": [{ "path": "../superset-core" }]
+}

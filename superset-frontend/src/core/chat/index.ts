@@ -21,11 +21,13 @@
  * @fileoverview Host implementation of the `chat` contribution type.
  *
  * Extensions register via the public `chat.registerChat()` and the host owns
- * mounting, open/close state, and the display mode. Only the last-registered
- * chat is active at a time.
+ * mounting, open/close state, and the display mode. One chat is active at a
+ * time: the one an extension registered last, or else the built-in chat the
+ * host registered with `registerDefaultChat`.
  *
  * The public namespace (`chat`) is exposed to extensions on `window.superset`.
- * `useChat` is host-internal and NOT part of the public `@apache-superset/core` API.
+ * `useChat` and `registerDefaultChat` are host-internal and NOT part of the
+ * public `@apache-superset/core` API.
  */
 
 import { useSyncExternalStore } from 'react';
@@ -62,6 +64,13 @@ const getSnapshot = () =>
  */
 export const useChat = () =>
   useSyncExternalStore(provider.subscribe, getSnapshot);
+
+/**
+ * Host-internal. Registers a built-in chat in the default tier: it is active
+ * whenever no extension has registered a chat through `chat.registerChat`.
+ */
+export const registerDefaultChat: typeof chatApi.registerChat =
+  provider.registerDefaultChat.bind(provider);
 
 export const chat: typeof chatApi = {
   registerChat: provider.registerChat.bind(provider),

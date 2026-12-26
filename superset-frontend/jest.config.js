@@ -59,7 +59,9 @@ export default {
     '^@superset-ui/([^/]+)/(.*)$':
       '<rootDir>/node_modules/@superset-ui/$1/src/$2',
     '^@superset-ui/([^/]+)$': '<rootDir>/node_modules/@superset-ui/$1/src',
-    // mapping @apache-superset/core to local package
+    // mapping built-in extension packages and @apache-superset/core to source
+    '^@apache-superset/chat-assistant$':
+      '<rootDir>/packages/superset-chat-assistant/src',
     '^@apache-superset/core$': '<rootDir>/packages/superset-core/src',
     '^@apache-superset/core/(.*)$': '<rootDir>/packages/superset-core/src/$1',
   },

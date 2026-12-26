@@ -90,6 +90,7 @@
     "validate-release": "../RELEASING/validate_this_release.sh"
   },
   "dependencies": {
+    "@apache-superset/chat-assistant": "file:packages/superset-chat-assistant",
     "@apache-superset/core": "file:packages/superset-core",
     "@braintree/sanitize-url": "^7.1.2",
     "@deck.gl/aggregation-layers": "~9.4.0",

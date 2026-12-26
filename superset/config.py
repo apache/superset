@@ -3515,6 +3515,52 @@ TALISMAN_DEV_CONFIG = {
     "session_cookie_secure": False,
 }
 
+# ---------------------------------------------------
+# Built-in chat assistant (experimental)
+# ---------------------------------------------------
+# A minimal chat panel that uses Superset through its MCP service, as the
+# logged-in user. By default the model runs in the user's browser (WebLLM on
+# WebGPU): no API keys, and prompts and data never leave the browser. It can
+# also use an OpenAI-compatible chat-completions endpoint that you run.
+# Needs the MCP service routed to the same origin (``mcp_url``) and MCP JWT
+# auth (``MCP_AUTH_ENABLED`` with ``MCP_JWT_AUDIENCE`` and a signing key).
+# See "Chat assistant" in the docs. These settings would move to per-extension
+# settings once Superset has them.
+BUILTIN_CHAT_ASSISTANT: dict[str, Any] = {
+    "enabled": False,
+    # "webllm": a model in the user's browser (WebGPU).
+    # "endpoint": an OpenAI-compatible endpoint (``endpoint_url``).
+    "provider": "webllm",
+    # WebLLM model id. Any id from WebLLM's prebuilt list, or your own with
+    # ``webllm_model_url`` and ``webllm_model_lib_url``.
+    "webllm_model": "Qwen3-4B-q4f16_1-MLC",
+    # Self-hosted weights (a folder laid out like the model's repository; files
+    # are fetched from ``<url>/resolve/main/``) and model library (.wasm).
+    # None uses WebLLM's default hosts.
+    "webllm_model_url": None,
+    "webllm_model_lib_url": None,
+    # OpenAI-compatible base URL, e.g. "http://localhost:11434/v1", and the
+    # model name it expects. Also used when the browser has no WebGPU.
+    "endpoint_url": None,
+    "endpoint_model": None,
+    # Same-origin route that the deployment forwards to the MCP service.
+    "mcp_url": "/mcp",
+    # Ask the user before each write tool runs. Off by default: writes run
+    # as the user and land in an unsaved canvas draft. Publishing a draft
+    # asks first regardless, unless the user plainly asked to publish.
+    "confirm_writes": False,
+    # Lifetime of the MCP tokens minted for the chat, in seconds (60-900).
+    "mcp_token_ttl": 600,
+    # Add the Content-Security-Policy sources the chat needs (model and
+    # endpoint hosts in connect-src, 'wasm-unsafe-eval' in script-src) to the
+    # Talisman policy when the assistant is enabled.
+    "extend_csp": True,
+}
+# Optional RS256 private key (PEM) for minting the chat's MCP tokens, so the
+# MCP service only needs the public key (``MCP_JWT_PUBLIC_KEY``). When unset,
+# tokens are signed HS256 with ``MCP_JWT_SECRET``.
+BUILTIN_CHAT_ASSISTANT_MCP_JWT_PRIVATE_KEY: str | None = None
+
 #
 # Flask session cookie options
 #
