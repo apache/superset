@@ -15,11 +15,16 @@
 # specific language governing permissions and limitations
 # under the License.
 from typing import Any, cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, patch, PropertyMock
 
 import pandas as pd
 import pyarrow as pa
 import pytest
+from superset_core.semantic_layers.errors import SemanticViewConfigurationError
+from superset_core.semantic_layers.transport import (
+    ProviderRequestError,
+    ProviderRequestFailure,
+)
 from superset_core.semantic_layers.types import Metric
 
 from superset.common import query_actions
@@ -421,6 +426,7 @@ def test_get_query_falls_back_when_datasource_has_no_extended_form() -> None:
         ([None], pa.int64(), False, True),
         ([None], pa.float64(), False, True),
         ([None], pa.decimal128(10, 2), False, True),
+        ([None], pa.duration("us"), False, True),
         ([0], pa.int64(), False, False),
         ([None, None], pa.int64(), False, False),
         ([], pa.int64(), False, False),
@@ -554,3 +560,55 @@ def test_null_guidance_metadata_fault_does_not_discard_successful_result() -> No
             query_actions._semantic_null_metric_warning(datasource, query, frame)
             is None
         )
+
+
+@pytest.mark.parametrize("reported_cache_status", ["HIT", "MISS"])
+@pytest.mark.parametrize("configuration_error", [False, True])
+def test_null_guidance_provider_refusal_preserves_successful_payload(
+    reported_cache_status: str, configuration_error: bool
+) -> None:
+    """Advisory metadata refusals retain already-acquired NULL rows."""
+    from superset.semantic_layers.models import SemanticView
+
+    datasource: SemanticView = SemanticView()
+    provider: MagicMock = MagicMock()
+    provider.get_metrics.side_effect = (
+        SemanticViewConfigurationError()
+        if configuration_error
+        else ProviderRequestError(ProviderRequestFailure.UNREACHABLE)
+    )
+    query: QueryObject = QueryObject(metrics=["revenue"])
+    frame: pd.DataFrame = pd.DataFrame({"revenue": [None]})
+    context: MagicMock = MagicMock()
+    context.get_data.return_value = [{"revenue": None}]
+    payload: dict[str, Any] = {
+        "df": frame,
+        "status": QueryStatus.SUCCESS,
+        "rowcount": 1,
+        "semantic_cache_status": reported_cache_status,
+        "warning": "Existing warning",
+        "applied_filter_columns": [],
+        "rejected_filter_columns": [],
+    }
+    with (
+        patch.object(
+            SemanticView,
+            "implementation",
+            new_callable=PropertyMock,
+            return_value=provider,
+        ),
+        patch.object(query_actions, "_get_datasource", return_value=datasource),
+        patch.object(query_actions, "_detect_currency", return_value=None),
+        patch.object(query_actions, "_filter_status", return_value={}),
+        patch.object(query_actions, "extract_dataframe_dtypes", return_value=[0]),
+        patch.object(query_actions, "extract_display_labels", return_value={}),
+    ):
+        result: dict[str, Any] = query_actions._materialize_full_payload(
+            context, query, payload
+        )
+    provider.get_metrics.assert_called_once_with()
+    assert result["data"] == [{"revenue": None}]
+    assert result["rowcount"] == 1
+    assert result["status"] == QueryStatus.SUCCESS
+    assert result["semantic_cache_status"] == reported_cache_status
+    assert result["warning"] == "Existing warning"

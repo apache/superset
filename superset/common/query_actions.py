@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import copy
 import time
-from typing import Any, Callable, TYPE_CHECKING
+from collections.abc import Callable
+from typing import Any, TYPE_CHECKING
 
 import pandas as pd
 from flask_babel import _
@@ -244,8 +245,8 @@ def _semantic_null_metric_warning(
     try:
         if datasource.has_only_numeric_metrics(query_obj.metric_names):
             return _("No numeric metric values returned for this range.")
-    except SemanticLayerExecutionError:
-        # Discovery logs the classified fault; advisory guidance must not discard data.
+    except (QueryObjectValidationError, SemanticLayerExecutionError):
+        # Advisory metadata failures must not discard already-acquired data.
         return None
     return None
 

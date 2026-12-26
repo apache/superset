@@ -112,6 +112,23 @@ beforeAll(() => {
     configurable: true,
     get: () => WIDTH,
   });
+  // As wide as clientWidth says: jsdom's zero box would put every drop off
+  // the canvas, where letting go writes nothing.
+  Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
+    configurable: true,
+    value: () =>
+      ({
+        x: 0,
+        y: 0,
+        left: 0,
+        top: 0,
+        right: WIDTH,
+        bottom: 0,
+        width: WIDTH,
+        height: 0,
+        toJSON: () => ({}),
+      }) as DOMRect,
+  });
   HTMLElement.prototype.setPointerCapture = jest.fn();
   HTMLElement.prototype.releasePointerCapture = jest.fn();
 });

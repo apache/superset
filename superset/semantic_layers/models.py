@@ -653,9 +653,7 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
         numeric_names: set[str] = {
             metric.name
             for metric in self._provider_metrics()
-            if pa.types.is_integer(metric.type)
-            or pa.types.is_floating(metric.type)
-            or pa.types.is_decimal(metric.type)
+            if get_column_type(metric.type) == GenericDataType.NUMERIC
         }
         return bool(names) and set(names) <= numeric_names
 

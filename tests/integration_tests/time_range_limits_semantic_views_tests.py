@@ -35,6 +35,7 @@ from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.reports.models import ReportSchedule, ReportScheduleType
 from superset.semantic_layers.models import SemanticLayer, SemanticView
+from superset.tasks.utils import naive_utcnow
 from superset.time_range_limits.policy import FEATURE_FLAG
 from superset.utils import json
 from tests.fixtures.time_range_semantic_views import TimedOrdersView, X_AXIS
@@ -202,7 +203,7 @@ def report_state(chart: Slice) -> BaseReportState:
         chart_id=chart.id,
         extra_json="{}",
     )
-    return BaseReportState(schedule, datetime.utcnow(), uuid.uuid4())
+    return BaseReportState(schedule, naive_utcnow(), uuid.uuid4())
 
 
 @with_feature_flags(**FLAGS)

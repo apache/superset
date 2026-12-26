@@ -9170,3 +9170,45 @@ def test_processing_time_offsets_date_range_does_not_drop_secondary_temporal_fil
             "val": "2026-07-01 : 2026-08-01",
         },
     ]
+
+
+@pytest.mark.parametrize(
+    "filter_columns, expected_reads",
+    [([], 0), ([""], 0), (["a", "b", "a", "missing"], 1)],
+)
+def test_get_sqla_query_reads_column_names_at_most_once(
+    database: Database,
+    mocker: MockerFixture,
+    filter_columns: list[str],
+    expected_reads: int,
+) -> None:
+    """
+    ``column_names`` is rebuilt on each access, so filters must not re-read it.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="a"), TableColumn(column_name="b")],
+    )
+    column_names = mocker.patch.object(
+        SqlaTable,
+        "column_names",
+        new_callable=mocker.PropertyMock,
+        return_value=["a", "b"],
+    )
+
+    result = table.get_sqla_query(
+        columns=["a"],
+        filter=[{"col": col, "op": "==", "val": "1"} for col in filter_columns],
+        is_timeseries=False,
+    )
+
+    assert column_names.call_count == expected_reads
+    known = [col for col in filter_columns if col in ("a", "b")]
+    assert result.applied_filter_columns == known
+    assert result.rejected_filter_columns == [
+        col for col in filter_columns if col == "missing"
+    ]

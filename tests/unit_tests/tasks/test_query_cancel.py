@@ -23,7 +23,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import ANY, call, MagicMock, patch
 from uuid import UUID
 
@@ -34,10 +34,15 @@ from superset.common.chart_data import ChartDataResultFormat, ChartDataResultTyp
 from superset.common.query_context import QueryContext
 from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+from superset.db_engine_specs.base import BaseEngineSpec
+from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+from superset.db_engine_specs.databricks import DatabricksPythonConnectorEngineSpec
 from superset.db_engine_specs.impala import ImpalaEngineSpec
+from superset.db_engine_specs.ocient import OcientEngineSpec
 from superset.db_engine_specs.postgres import PostgresEngineSpec
 from superset.db_engine_specs.sqlite import SqliteEngineSpec
 from superset.models.core import Database
+from superset.models.sql_lab import Query
 from superset.superset_typing import AdhocColumn
 from superset.tasks.context import TaskContext
 from superset.tasks.query_cancel import (
@@ -1718,3 +1723,379 @@ def test_engine_with_an_id_only_after_execute_is_unchanged(
     assert get_cancel_query_id.spy_return is None
     assert ctx._abort_handlers == []
     assert writes == []
+
+
+@pytest.mark.parametrize(
+    ("sqlalchemy_uri", "dashboard_render", "cancellable"),
+    [
+        ("postgresql://user@host/db", True, True),
+        ("sqlite://", True, False),
+        ("clickhousedb://user@host/db", True, False),
+        # Explore keeps its Stop checkpoints on every engine.
+        ("sqlite://", False, True),
+        ("clickhousedb://user@host/db", False, True),
+    ],
+)
+def test_chart_query_cancel_bookkeeping_only_for_engines_that_cancel(
+    sqlalchemy_uri: str, dashboard_render: bool, cancellable: bool
+) -> None:
+    """A dashboard chart run registers a cancel entry only when its engine can cancel.
+
+    Dashboard chart renders send a ``client_id`` on every engine; one that
+    can't cancel a running query must not pay a registry read or write for it.
+    """
+    from superset.common.query_context_factory import QueryContextFactory
+    from superset.tasks.query_cancel import (
+        cancellable_chart_query,
+        chart_query_cancel_requested,
+        chart_query_run,
+    )
+
+    database = Database(id=5, database_name="test", sqlalchemy_uri=sqlalchemy_uri)
+    dataset = SqlaTable(
+        id=1,
+        table_name="events",
+        database=database,
+        columns=[TableColumn(column_name="country", type="VARCHAR")],
+    )
+    with patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource",
+        return_value=dataset,
+    ):
+        context = QueryContextFactory(dashboard_render=dashboard_render).create(
+            datasource={"id": 1, "type": "table"},
+            queries=[{"columns": ["country"]}],
+            client_id="client-1",
+        )
+
+    cache = MagicMock(wraps=_FakeCache())
+    published: list[object] = []
+    with _registry_env(1, cache):
+        with patch(
+            "superset.tasks.query_cancel.capture_cancel_query_id",
+            return_value="engine-1",
+        ):
+            with chart_query_run(context.client_id):
+                chart_query_cancel_requested(context.client_id)
+                with cancellable_chart_query(context.client_id, database):
+                    notify_cursor(MagicMock(), database)
+                    published.append(cache.get("chart-query-cancel:1:client-1"))
+
+    if cancellable:
+        assert context.client_id == "client-1"
+        assert published == [{"database_id": 5, "cancel_query_id": "engine-1"}]
+    else:
+        assert context.client_id is None
+        assert published == [None]
+        # Only the assertion's own lookup above reached the registry.
+        assert cache.method_calls == [call.get("chart-query-cancel:1:client-1")]
+
+
+def test_supports_chart_query_cancel() -> None:
+    """Engines count as cancellable when both halves of the cancel contract work.
+
+    That takes a ``cancel_query`` and a ``get_cancel_query_id`` that identifies a
+    run without a SQL Lab ``Query`` row.
+    """
+    from superset.tasks.query_cancel import supports_chart_query_cancel
+
+    class CancelWithoutIdSpec(BaseEngineSpec):
+        @classmethod
+        def cancel_query(cls, cursor: Any, query: Any, cancel_query_id: str) -> bool:
+            return True
+
+    assert supports_chart_query_cancel(None) is False
+    for spec, expected in (
+        (PostgresEngineSpec, True),
+        (ImpalaEngineSpec, True),
+        # Depends on the connection (SEA or Thrift), which the spec can't tell.
+        (DatabricksPythonConnectorEngineSpec, True),
+        (SqliteEngineSpec, False),
+        (ClickHouseConnectEngineSpec, False),
+        (OcientEngineSpec, False),
+        (CancelWithoutIdSpec, False),
+    ):
+        database = MagicMock()
+        database.db_engine_spec = spec
+        assert supports_chart_query_cancel(database) is expected, spec.__name__
+
+
+@pytest.mark.parametrize("spec", [ClickHouseConnectEngineSpec, OcientEngineSpec])
+def test_engines_needing_a_query_row_cannot_cancel_a_chart_query(
+    spec: type[BaseEngineSpec],
+) -> None:
+    """Pins why these specs set ``cancel_requires_query_row``.
+
+    A chart-data run has no ``Query`` row, so ClickHouse yields no cancel id and
+    Ocient, whose id is a placeholder, finds no query to cancel.
+    """
+    database = MagicMock()
+    database.db_engine_spec = spec
+
+    assert spec.cancel_requires_query_row is True
+    if (cancel_query_id := capture_cancel_query_id(database, MagicMock())) is not None:
+        # The stand-in cancel_chart_query hands to every engine.
+        query = cast(Query, _CancellationQuery(database))
+        assert spec.cancel_query(MagicMock(), query, cancel_query_id) is False
+
+
+@pytest.mark.parametrize(
+    ("dashboard_render", "registry_calls"),
+    [
+        # A dashboard render only publishes the handle and drops it again.
+        (True, ["set", "delete"]),
+        # Explore also checks for a Stop before and after the statement and when
+        # the handle goes up, and clears the recorded intent at the end.
+        (False, ["get", "set", "get", "get", "delete", "get", "delete"]),
+    ],
+)
+def test_registry_calls_per_chart_data_run(
+    mocker: MockerFixture,
+    tmp_path: Any,
+    dashboard_render: bool,
+    registry_calls: list[str],
+) -> None:
+    """A dashboard chart's cancel bookkeeping costs two registry round trips.
+
+    The registry is the metadata database by default, so every call is a query
+    of its own, paid once per chart on every dashboard load. Dashboard runs are
+    only ever stopped by leaving the page, so they skip the Stop checkpoints
+    that Explore's button needs and keep just the handle a leave cancels.
+    """
+    from superset.common.query_context_factory import QueryContextFactory
+
+    _, query_object = _time_comparison(str(tmp_path / "sales.db"))
+    table = query_object.datasource
+    mocker.patch(
+        "superset.common.query_context_processor.security_manager.get_rls_cache_key",
+        return_value=[],
+    )
+    mocker.patch(
+        "superset.common.utils.query_cache_manager.set_and_log_cache",
+        return_value=True,
+    )
+    mocker.patch(
+        "superset.common.query_context_factory.supports_chart_query_cancel",
+        return_value=True,
+    )
+    mocker.patch.object(
+        SqliteEngineSpec, "get_cancel_query_id", return_value="engine-1"
+    )
+    mocker.patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=table
+    )
+    context = QueryContextFactory(dashboard_render=dashboard_render).create(
+        datasource={"id": 1, "type": "table"},
+        queries=[{"columns": ["ds"], "metrics": ["sum_revenue"]}],
+        force=True,
+        client_id="client-1",
+    )
+
+    store = _FakeCache()
+    cache = MagicMock(wraps=store)
+    with _registry_env(1, cache):
+        result = context.get_payload_result()
+
+    assert result.queries[0].payload["status"] == "success"
+    assert [name for name, _, _ in cache.method_calls] == registry_calls
+    assert store.store == {}
+
+
+_SALES_BY_MONTH: dict[str, Any] = {
+    "columns": [
+        {
+            "label": "ds",
+            "sqlExpression": "ds",
+            "columnType": "BASE_AXIS",
+            "timeGrain": "P1M",
+            "isColumnReference": True,
+        }
+    ],
+    "metrics": ["sum_revenue"],
+    "granularity": "ds",
+    "time_range": "2025-01-01 : 2026-01-01",
+    "extras": {"time_grain_sqla": "P1M"},
+}
+
+
+@pytest.mark.parametrize("dashboard_render", [True, False])
+@pytest.mark.parametrize(
+    ("queries", "leave_during_fetch", "fetches_run"),
+    [
+        # The shifted query, after the chart's own.
+        ([{**_SALES_BY_MONTH, "time_offsets": ["1 year ago"]}], 2, 2),
+        # The contribution totals, before the chart's own query.
+        (
+            [
+                {
+                    **_SALES_BY_MONTH,
+                    "post_processing": [
+                        {
+                            "operation": "contribution",
+                            "options": {
+                                "columns": ["sum_revenue"],
+                                "rename_columns": ["%sum_revenue"],
+                            },
+                        }
+                    ],
+                },
+                {**_SALES_BY_MONTH, "columns": [], "extras": {}},
+            ],
+            1,
+            1,
+        ),
+    ],
+    ids=["time-comparison", "contribution-totals"],
+)
+def test_leaving_during_a_secondary_statement_caches_nothing(
+    mocker: MockerFixture,
+    tmp_path: Any,
+    queries: list[dict[str, Any]],
+    leave_during_fetch: int,
+    fetches_run: int,
+    dashboard_render: bool,
+) -> None:
+    """A run cancelled in a statement feeding the chart's query is not cached.
+
+    A cancelled time-offset or totals query yields an empty frame that reads as
+    "no data", so without a check after it the chart would be cached as a success
+    with its shifted series or its percentages missing.
+    """
+    from superset.common.query_context_factory import QueryContextFactory
+    from superset.tasks.query_cancel import cancel_chart_query_for_user
+
+    _, query_object = _time_comparison(str(tmp_path / "sales.db"))
+    table = query_object.datasource
+    mocker.patch(
+        "superset.common.query_context_processor.security_manager.get_rls_cache_key",
+        return_value=[],
+    )
+    cached = mocker.patch(
+        "superset.common.utils.query_cache_manager.set_and_log_cache",
+        return_value=True,
+    )
+    mocker.patch(
+        "superset.common.query_context_factory.supports_chart_query_cancel",
+        return_value=True,
+    )
+    mocker.patch.object(
+        SqliteEngineSpec, "get_cancel_query_id", return_value="engine-1"
+    )
+    mocker.patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=table
+    )
+    mocker.patch(
+        "superset.daos.database.DatabaseDAO.find_by_id", return_value=MagicMock()
+    )
+    cancel = mocker.patch(
+        "superset.tasks.query_cancel.cancel_chart_query", return_value=True
+    )
+    fetch_data = SqliteEngineSpec.fetch_data
+    fetches: list[int] = []
+
+    def fetch_and_leave(cursor: Any, limit: int | None = None) -> list[Any]:
+        fetches.append(1)
+        if len(fetches) == leave_during_fetch:
+            assert cancel_chart_query_for_user("client-1") is True
+            raise sqlite3.OperationalError("canceling statement due to user request")
+        return fetch_data(cursor, limit)
+
+    mocker.patch.object(SqliteEngineSpec, "fetch_data", side_effect=fetch_and_leave)
+    context = QueryContextFactory(dashboard_render=dashboard_render).create(
+        datasource={"id": 1, "type": "table"},
+        queries=copy.deepcopy(queries),
+        force=True,
+        client_id="client-1",
+    )
+
+    with _registry_env(1, _FakeCache()):
+        result = context.get_payload_result()
+
+    cancel.assert_called_once()
+    assert len(fetches) == fetches_run
+    for query in result.queries:
+        assert query.payload["status"] == "failed"
+        assert query.payload["error"] == "Query was stopped"
+    cached.assert_not_called()
+
+
+def test_a_failed_handle_delete_is_retried_when_the_scope_ends() -> None:
+    """A handle whose delete failed is dropped by the scope's final discard.
+
+    Otherwise it would name a pooled session until it expires.
+    """
+    from superset.tasks.query_cancel import cancellable_chart_query
+
+    cache = _FakeCache()
+    database = MagicMock()
+    database.id = 5
+    database.db_engine_spec = PostgresEngineSpec
+    cursor = MagicMock()
+    registry = MagicMock(wraps=cache)
+    delete = cache.delete
+    registry.delete.side_effect = [ConnectionError("registry down"), None]
+
+    with _registry_env(1, registry):
+        with patch(
+            "superset.tasks.query_cancel.capture_cancel_query_id",
+            return_value="engine-1",
+        ):
+            with cancellable_chart_query("client-1", database):
+                with tracked_cursor(cursor, database):
+                    pass
+                assert registry.delete.call_count == 1
+                assert "chart-query-cancel:1:client-1" in cache.store
+                registry.delete.side_effect = delete
+
+    assert registry.delete.call_count == 2
+    assert cache.store == {}
+
+
+def test_leaving_a_dashboard_still_cancels_its_running_query() -> None:
+    """A dashboard run skips the Stop checks but keeps the handle a leave cancels.
+
+    The statement already executing is killed through its published handle,
+    and the handle is gone once the cursor ends, so a late leave can't cancel
+    whatever the pooled session runs next.
+    """
+    from superset.tasks.query_cancel import (
+        cancel_chart_query_for_user,
+        cancellable_chart_query,
+        chart_query_run,
+    )
+
+    cache = _FakeCache()
+    database = MagicMock()
+    database.id = 5
+    database.db_engine_spec = PostgresEngineSpec
+    cursor = MagicMock()
+    owner = MagicMock()
+
+    with _registry_env(1, cache):
+        with (
+            patch(
+                "superset.tasks.query_cancel.capture_cancel_query_id",
+                return_value="engine-1",
+            ),
+            patch("superset.daos.database.DatabaseDAO.find_by_id", return_value=owner),
+            patch(
+                "superset.tasks.query_cancel.cancel_chart_query", return_value=True
+            ) as cancel,
+        ):
+            with chart_query_run("client-1", honor_stop_intent=False):
+                with cancellable_chart_query(
+                    "client-1", database, honor_stop_intent=False
+                ):
+                    with tracked_cursor(cursor, database):
+                        notify_cursor(cursor, database, CursorPhase.SUBMITTING)
+                        # The viewer leaves while the statement executes.
+                        assert cancel_chart_query_for_user("client-1") is True
+                        cancel.assert_called_once_with(owner, "engine-1")
+                        notify_cursor(cursor, database, CursorPhase.SUBMITTED)
+                    # Once the cursor is over there is nothing left to cancel.
+                    cancel.reset_mock()
+                    assert cancel_chart_query_for_user("client-1") is False
+                    cancel.assert_not_called()
+
+    assert cancel.call_count == 0
+    assert "chart-query-cancel:1:client-1" not in cache.store

@@ -44,7 +44,6 @@ export default {
     xTicksLayout: {
       control: 'select',
       options: ['auto', 'flat', '45°', '90°', 'staggered'],
-      defaultValue: '45°', // Default value here
     },
   },
 };
