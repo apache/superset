@@ -664,7 +664,17 @@ def offset_query(
 @pytest.mark.parametrize("time_shift", [None, "1 month ago"])
 @pytest.mark.parametrize(
     "offset",
-    ["1 year ago", "1 year later", "inherit", "2026-01-01", "2025-01-01 : 2025-03-31"],
+    [
+        "1 year ago",
+        "1 year later",
+        "inherit",
+        "2026-01-01",
+        # A custom start after the range start: the comparison window is
+        # the future period starting on that date, and the SQL must query
+        # that window rather than its mirror image in the past.
+        "2026-12-01",
+        "2025-01-01 : 2025-03-31",
+    ],
 )
 def test_time_offset_ranges_cover_the_sql(
     mocker: MockerFixture,
@@ -717,9 +727,15 @@ def test_one_year_later_checks_the_helper_and_the_reshift(dataset: Any) -> None:
         ]
     )
 
+    # The helper range and the rewritten-filter range are the same future
+    # window. The rewrite used to flip "later" into the past, so the SQL
+    # queried the mirrored 2025 window while the comparison claimed 2027;
+    # enforcement checked both because both were really queried. Now only
+    # the future window is queried, so only it is checked (against the
+    # look-forward and span limits, not look-back).
     assert ranges_of(context)[1:] == [
         (datetime(2027, 7, 23), datetime(2027, 10, 21), "1 year later"),
-        (datetime(2025, 7, 23), datetime(2025, 10, 21), "1 year later"),
+        (datetime(2027, 7, 23), datetime(2027, 10, 21), "1 year later"),
     ]
 
 
@@ -781,7 +797,13 @@ def test_time_comparison_within_the_longest_range_passes(
             policy(max_look_forward=(0, "P1D")),
             "MAX_LOOK_FORWARD_EXCEEDED",
         ),
-        ("1 year later", policy(max_look_back=(13, "P1M")), "MAX_LOOK_BACK_EXCEEDED"),
+        # A custom start after the range start is checked against its own
+        # future window's end, so a zero look-forward limit refuses it.
+        (
+            "2026-12-01",
+            policy(max_look_forward=(0, "P1D")),
+            "MAX_LOOK_FORWARD_EXCEEDED",
+        ),
         (
             "2024-01-01 : 2024-02-01",
             policy(max_look_back=(13, "P1M")),
@@ -804,6 +826,21 @@ def test_time_comparison_breaking_the_limits_is_named(
     assert excinfo.value.error.extra["reason_code"] == reason
     assert excinfo.value.error.extra["time_offset"] == offset
     assert excinfo.value.error.message.startswith(f'Time comparison "{offset}": ')
+
+
+@freeze_time(NOW)
+@with_feature_flags(**FLAG_ON, DATE_RANGE_TIMESHIFTS_ENABLED=True)
+@pytest.mark.parametrize("offset", ["1 year later", "2026-12-01"])
+def test_future_time_comparison_is_not_checked_against_a_mirrored_past(
+    mocker: MockerFixture, dataset: Any, offset: str
+) -> None:
+    # No past window is queried for a future comparison, so a look-back
+    # limit that the mirrored past window would have broken must not
+    # refuse it; the future window itself is covered by the look-forward
+    # cases above.
+    set_limits(mocker, policy(max_look_back=(13, "P1M")))
+
+    check(offset_context(offset))
 
 
 @freeze_time(NOW)
