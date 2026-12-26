@@ -29,6 +29,12 @@ github:
   pull_requests:
     del_branch_on_merge: true
     allow_update_branch: true
+    creation_cap:
+      enabled: true
+      # maximum number of open PRs a user without write access may have (1-1000)
+      max_open_pull_requests: 5
+      # count draft pull requests toward the cap as well
+      include_drafts: true
   description: "Apache Superset is a Data Visualization and Data Exploration Platform"
   homepage: https://superset.apache.org/
   labels:
