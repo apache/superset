@@ -506,9 +506,7 @@ class ChartRestApi(BaseSupersetModelRestApi):
             # Expected when a user tries to delete a chart that's still
             # referenced by an alert/report; not a code bug, so don't log
             # it as an error.
-            logger.info(
-                "Refused to delete chart %s: still used by alerts/reports", pk
-            )
+            logger.info("Refused to delete chart %s: still used by alerts/reports", pk)
             return self.response_422(message=str(ex))
         except ChartDeleteFailedError as ex:
             logger.error(
