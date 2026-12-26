@@ -61,7 +61,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Dict, TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from superset.mcp_service.chart.schemas import DataColumn
@@ -110,7 +110,7 @@ class OmittedFieldsBuilder:
     """
 
     def __init__(self) -> None:
-        self._fields: Dict[str, str] = {}
+        self._fields: dict[str, str] = {}
 
     def add_raw_field(
         self,
@@ -167,7 +167,7 @@ class OmittedFieldsBuilder:
             )
         return self
 
-    def build(self) -> Dict[str, str]:
+    def build(self) -> dict[str, str]:
         """Return the omission metadata dict."""
         return dict(self._fields)
 
