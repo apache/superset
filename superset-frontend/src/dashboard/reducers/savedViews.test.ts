@@ -75,6 +75,29 @@ test('removing the active view returns to the dashboard default', () => {
   expect(removed.views.map(item => item.id)).toEqual(['b']);
 });
 
+test('removing the active view clears its applied selections', () => {
+  const selections = { NATIVE_FILTER_1: { filterState: { value: ['EMEA'] } } };
+  const active = savedViewsReducer(loaded, {
+    type: SAVED_VIEW_ACTIVATED,
+    dashboardId: 1,
+    viewId: 'a',
+    selections,
+  });
+  expect(active.activeSelections).toEqual(selections);
+  const removedOther = savedViewsReducer(active, {
+    type: SAVED_VIEW_REMOVED,
+    dashboardId: 1,
+    viewId: 'b',
+  });
+  expect(removedOther.activeSelections).toEqual(selections);
+  const removed = savedViewsReducer(active, {
+    type: SAVED_VIEW_REMOVED,
+    dashboardId: 1,
+    viewId: 'a',
+  });
+  expect(removed.activeSelections).toBeNull();
+});
+
 test('another dashboard starts from a clean state', () => {
   const active = savedViewsReducer(loaded, {
     type: SAVED_VIEW_ACTIVATED,
