@@ -184,7 +184,16 @@ def test_resolver_counts_grants_on_a_dotted_database_name(
     "permission", ["datasource_access", "schema_access", "catalog_access"]
 )
 @pytest.mark.parametrize(
-    "database_name", ["warehouse", "warehouse [prod].eu", "warehouse [prod].[eu]"]
+    "database_name",
+    [
+        "warehouse",
+        "warehouse [prod].eu",
+        "warehouse [prod].[eu]",
+        "q]",
+        "a[b",
+        "warehouse [prod].[eu",
+        "warehouse [prod].eu]",
+    ],
 )
 def test_resolver_preserves_bracket_dot_database_name(
     as_caller: None, session: Session, permission: str, database_name: str

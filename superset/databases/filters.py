@@ -23,7 +23,7 @@ from sqlalchemy.orm import Query
 from sqlalchemy.sql.expression import cast
 from sqlalchemy.sql.sqltypes import JSON
 
-from superset import security_manager
+from superset import db, security_manager
 from superset.models.core import Database
 from superset.views.base import BaseFilter
 
@@ -32,24 +32,25 @@ def can_access_databases(view_menu_name: str) -> set[str]:
     """
     Return names of databases available in `view_menu_name`.
     """
+    permissions = security_manager.user_view_menu_names(view_menu_name)
+    if not permissions:
+        return set()
+
+    # Permission components are not escaped, so brackets inside names cannot be
+    # parsed by balancing them. Match registered names, longest first, to avoid
+    # granting a shorter database name that is a prefix of the intended one.
+    names = sorted(
+        (name for (name,) in db.session.query(Database.database_name).all()),
+        key=len,
+        reverse=True,
+    )
+    separator = "].(id:" if view_menu_name == "database_access" else "].["
     database_names: set[str] = set()
-    for vm in security_manager.user_view_menu_names(view_menu_name):
-        if not vm.startswith("["):
-            continue
-        # Inner brackets belong to the name, even when followed by a dot.
-        depth = 0
-        for index, character in enumerate(vm):
-            if character == "[":
-                depth += 1
-            elif character == "]":
-                depth -= 1
-                if depth == 0:
-                    separator = (
-                        "].(id:" if view_menu_name == "database_access" else "].["
-                    )
-                    if vm.startswith(separator, index):
-                        database_names.add(vm[1:index])
-                    break
+    for permission in permissions:
+        for name in names:
+            if permission.startswith(f"[{name}{separator}"):
+                database_names.add(name)
+                break
     return database_names
 
 
