@@ -491,3 +491,15 @@ def test_saved_view_write_instructions_match_permissions() -> None:
         )
         assert "requires write access" in line
         assert "read access;" not in line
+
+
+@pytest.mark.asyncio
+async def test_apply_saved_view_description_keeps_unconfirmed_values(
+    mcp_server: object,
+) -> None:
+    """Only values confirmed gone are skipped; unconfirmed ones stay applied."""
+    async with Client(mcp_server) as client:
+        tools = {tool.name: tool for tool in await client.list_tools()}
+    description = " ".join((tools["apply_saved_view"].description or "").split())
+    assert "the server confirms no longer exist" in description
+    assert "a value whose absence cannot be confirmed is kept" in description

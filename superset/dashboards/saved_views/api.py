@@ -357,8 +357,10 @@ class DashboardSavedViewRestApi(BaseSupersetApi):
           summary: Get a saved view's selections as they apply to the dashboard now
           description: >-
             Selections of filters removed from the dashboard are skipped, and
-            select filter values that no longer exist are dropped. The skipped
-            entries name what was left out; nothing is replaced.
+            select filter values the server confirms no longer exist in the
+            filter's column are dropped; a value whose absence cannot be
+            confirmed is kept. The skipped entries name what was left out;
+            nothing is replaced.
           parameters:
           - in: path
             schema:

@@ -75,8 +75,10 @@ async def apply_saved_view(
     Returns a permalink that opens the dashboard with the view, and (unless
     include_data is false) the charts' data with the view applied, exactly
     as the dashboard shows it: filters the view does not cover keep their
-    default. Saved selections of removed filters, and select values that no
-    longer exist, are skipped and listed in `skipped`; the rest is applied.
+    default. Saved selections of removed filters, and select values the
+    server confirms no longer exist in the filter's column, are skipped and
+    listed in `skipped`; a value whose absence cannot be confirmed is kept
+    and applied, as is the rest of the view.
     Charts run with the caller's own permissions and row level security.
     """
     await ctx.info(

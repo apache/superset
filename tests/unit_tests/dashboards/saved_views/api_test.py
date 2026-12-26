@@ -46,3 +46,16 @@ def test_resolved_refreshes_missing_values_only_when_asked(
 
     assert response.status_code == 200
     assert command.call_args.kwargs == {"refresh_missing": refresh_missing}
+
+
+def test_resolved_description_keeps_unconfirmed_values() -> None:
+    """The OpenAPI text must not promise every missing value is dropped."""
+    import yaml
+
+    from superset.dashboards.saved_views.api import DashboardSavedViewRestApi
+
+    docstring = DashboardSavedViewRestApi.get.__doc__ or ""
+    spec = yaml.safe_load(docstring.split("---", 1)[1])
+    description = " ".join(spec["get"]["description"].split())
+    assert "the server confirms no longer exist" in description
+    assert "a value whose absence cannot be confirmed is kept" in description

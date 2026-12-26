@@ -25344,7 +25344,7 @@
     },
     "/api/v1/dashboard/{id_or_slug}/saved_views/{view_id}/resolved": {
       "get": {
-        "description": "Selections of filters removed from the dashboard are skipped, and select filter values that no longer exist are dropped. The skipped entries name what was left out; nothing is replaced.",
+        "description": "Selections of filters removed from the dashboard are skipped, and select filter values the server confirms no longer exist in the filter's column are dropped; a value whose absence cannot be confirmed is kept. The skipped entries name what was left out; nothing is replaced.",
         "parameters": [
           {
             "description": "The dashboard ID or slug",
