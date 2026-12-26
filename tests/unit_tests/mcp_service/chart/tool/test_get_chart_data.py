@@ -8278,3 +8278,55 @@ def test_exclusive_end_warning_at_max_date() -> None:
     from superset.mcp_service.common.result_evidence import exclusive_end_warning
 
     assert exclusive_end_warning("9999-12-01 : 9999-12-31") is None
+
+
+@pytest.mark.asyncio
+async def test_csv_size_cut_preserves_chart_data_schema(
+    mcp_server: Any, mock_auth: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Real CSV exports keep schema-valid, accurate evidence after the guard."""
+    import csv
+    from io import StringIO
+
+    from superset.mcp_service.utils.response_size_utils import (
+        get_response_size_bytes,
+        truncate_query_result,
+    )
+
+    class Command:
+        def __init__(self, _context: Any) -> None:
+            """Accept the query context used by the real tool."""
+
+        def validate(self) -> None:
+            """Allow this isolated query fixture."""
+
+        def run(self) -> dict[str, Any]:
+            """Return fewer rows than the query cap, with large multiline cells."""
+            return chart_data_command_result(
+                [{"value": '雪, "quoted"\n' * 200} for _ in range(20)],
+                columns=["value"],
+                coltypes=[GenericDataType.STRING],
+            )
+
+    _patch_unsaved_get_data(monkeypatch, Command)
+    async with Client(mcp_server) as client:
+        result = await client.call_tool(
+            "get_chart_data",
+            {"request": {"form_data_key": "csv-export", "format": "csv", "limit": 100}},
+        )
+    wire = result.structured_content.get("result", result.structured_content)
+    assert wire["truncated"] is False
+    bounded, cut, _ = truncate_query_result(wire, 15000, "get_chart_data")
+    assert cut
+    assert isinstance(bounded, dict)
+    validated = ChartData.model_validate(bounded)
+    assert validated.truncated is True
+    assert validated.csv_data is not None
+    assert (
+        validated.row_count == len(list(csv.reader(StringIO(validated.csv_data)))) - 1
+    )
+    assert validated.row_count < 20
+    assert validated.total_rows == 20
+    assert validated.row_limit == wire["row_limit"]
+    assert validated.limit_reached is False
+    assert get_response_size_bytes(bounded) <= 15000

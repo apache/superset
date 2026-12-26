@@ -1489,6 +1489,54 @@ def _truncate_chart_query_results(
     return data["_truncation_notes"]
 
 
+def _truncate_csv_field(
+    data: dict[str, Any], max_bytes: int, advice: str
+) -> list[str] | None:
+    """Keep complete CSV records and measure their completeness metadata."""
+    import csv
+    from io import StringIO
+
+    value = data.get("csv_data")
+    if not isinstance(value, str) or not value:
+        return None
+
+    source = StringIO(value, newline="")
+    reader = csv.reader(source, strict=True)
+    next(reader, None)
+    # String offsets, unlike newline counts, preserve quoted multiline cells.
+    ends = [source.tell()]
+    for _row in reader:
+        ends.append(source.tell())
+    original_count = len(ends) - 1
+    if not original_count:
+        return None
+
+    def apply_cap(kept: int) -> None:
+        """Include the final counts and notes in each size measurement."""
+        data["csv_data"] = value[: ends[kept]]
+        data["truncated"] = True
+        data["row_count"] = kept
+        data["summary"] = f"{kept} rows returned (size truncated)."
+        data["_response_truncated"] = True
+        data["_truncation_notes"] = [
+            f"CSV content truncated: {kept} of {original_count} rows returned "
+            f"(limit ~{max_bytes:,} bytes). {advice}"
+        ]
+
+    # The caller has already measured an oversized response. Keep the known
+    # total and the engine's row-limit evidence; this cut is a byte limit.
+    lo, hi = 0, original_count - 1
+    while lo < hi:
+        kept = (lo + hi + 1) // 2
+        apply_cap(kept)
+        if get_response_size_bytes(data) <= max_bytes:
+            lo = kept
+        else:
+            hi = kept - 1
+    apply_cap(lo)
+    return data["_truncation_notes"]
+
+
 def _truncate_named_string_field(
     data: dict[str, Any],
     field: str,
@@ -1500,15 +1548,14 @@ def _truncate_named_string_field(
     """Try to bisect a scalar string field down to fit the limit.
 
     Used when there are no rows to trim and the payload lives in one named
-    string field instead — a CSV export's ``csv_data``, or a rendered-SQL
-    tool's ``sql`` field. Preserves as much of the field as fits rather than
-    cutting it to a fixed length, so a response that is only marginally over
+    string field instead, such as a rendered-SQL tool's ``sql`` field. Preserves
+    as much of the field as fits rather than cutting it to a fixed length, so
+    a response that is only marginally over
     budget keeps nearly all of its content.
 
     Args:
         label: Human-readable name for the field used in the note text
-            (defaults to ``field`` itself, e.g. ``"CSV content"`` reads
-            better than ``"Field 'csv_data'"``).
+            (defaults to ``field`` itself).
         suffix_marker: In-band marker appended to the kept prefix. Needed
             for fields whose truncated form is still *syntactically valid*
             and so could be acted on unnoticed -- a SQL statement cut before
@@ -1612,14 +1659,7 @@ def truncate_query_result(
             query_dataset=tool_name == "query_dataset",
         )
     if notes is None:
-        notes = _truncate_named_string_field(
-            data,
-            "csv_data",
-            max_bytes,
-            advice,
-            label="CSV content",
-            suffix_marker=_STRING_FIELD_TRUNCATION_MARKERS.get("csv_data", ""),
-        )
+        notes = _truncate_csv_field(data, max_bytes, advice)
 
     return data, notes is not None, notes or []
 

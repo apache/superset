@@ -428,6 +428,14 @@ Use consistent response structures:
 {"status": "error", "error": "Clear error message", "timestamp": "2024-01-01T00:00:00Z"}
 ```
 
+For `get_chart_data` CSV exports, the response size guard removes whole CSV
+records, including records with quoted multiline cells. A size cut sets
+`truncated: true` and updates `row_count` to the number of retained data records
+(excluding the header). `total_rows` retains the known matching total, or null
+when unknown. `row_limit` and `limit_reached` still describe the query's row cap,
+not the response byte budget; `_truncation_notes` identifies the size cut. If the
+header and metadata cannot fit, the guard returns a size-limit error instead.
+
 ### Documentation
 
 Write clear descriptions and docstrings:

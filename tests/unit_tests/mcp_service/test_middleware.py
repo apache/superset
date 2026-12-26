@@ -889,7 +889,7 @@ class TestResponseSizeGuardMiddleware:
     @pytest.mark.asyncio
     async def test_truncates_get_chart_data_csv_export(self) -> None:
         """CSV exports (data=[], payload in csv_data) should be truncated too."""
-        middleware = ResponseSizeGuardMiddleware(max_bytes=500)
+        middleware = ResponseSizeGuardMiddleware(max_bytes=700)
 
         context = MagicMock()
         context.message.name = "get_chart_data"
@@ -901,7 +901,11 @@ class TestResponseSizeGuardMiddleware:
             "chart_type": "table",
             "columns": [],
             "data": [],
-            "row_count": 200,
+            "row_count": 2000,
+            "total_rows": 2000,
+            "truncated": False,
+            "row_limit": 10000,
+            "limit_reached": False,
             "summary": "",
             "csv_data": "col_0,col_1\n" + ("value,value\n" * 2000),
             "format": "csv",
@@ -917,6 +921,13 @@ class TestResponseSizeGuardMiddleware:
         assert isinstance(result, dict)
         assert result["_response_truncated"] is True
         assert len(result["csv_data"]) < len(large_response["csv_data"])
+
+        assert result["truncated"] is True
+        assert result["row_count"] == len(result["csv_data"].splitlines()) - 1
+        assert result["total_rows"] == 2000
+        assert result["row_limit"] == 10000
+        assert result["limit_reached"] is False
+        assert get_response_size_bytes(result) <= 700
 
     @pytest.mark.asyncio
     async def test_data_query_blocks_when_metadata_exceeds_limit(self) -> None:
