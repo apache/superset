@@ -29,6 +29,7 @@ import {
 import fetchMock from 'fetch-mock';
 import { SupersetClient } from '@superset-ui/core';
 import { Constants } from '@superset-ui/core/components';
+import { getErrorMessageComponentRegistry } from 'src/components/ErrorMessage';
 import mockDatasource from 'spec/fixtures/mockDatasource';
 import React from 'react';
 import DatasourceModalComponent, { buildExtraJsonObject } from '.';
@@ -392,6 +393,102 @@ test('shows a conflict dialog instead of a generic error on 412', async () => {
     expect(conflictElements.length).toBeGreaterThan(0);
     expect(screen.queryByText('Error saving dataset')).not.toBeInTheDocument();
   } finally {
+    putSpy.mockRestore();
+  }
+});
+
+test('a save whose column refresh failed says it saved and can be saved again', async () => {
+  // The update commits before the column refresh runs. The 422 says so, and
+  // carries the ETag of the version the update wrote.
+  const putSpy = jest.spyOn(SupersetClient, 'put').mockRejectedValueOnce(
+    new Response(
+      JSON.stringify({
+        message:
+          'The dataset was saved, but its columns could not be refreshed ' +
+          'from its SQL: no such column: no_such_col',
+        saved: true,
+      }),
+      { status: 422, headers: { ETag: '"v2"' } },
+    ),
+  );
+  const onHide = jest.fn();
+  cleanup();
+  renderAndWait({ ...mockedProps, onHide, etag: '"v1"' } as typeof mockedProps);
+
+  try {
+    fireEvent.click(screen.getByTestId('datasource-modal-save'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+    expect(
+      (await screen.findAllByText('Dataset saved, columns not refreshed'))
+        .length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText(/no such column: no_such_col/).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText('Error saving dataset')).not.toBeInTheDocument();
+    // The editor stays open so the SQL can be fixed.
+    expect(onHide).not.toHaveBeenCalled();
+
+    // Saving again sends the saved version's ETag, not the one the modal
+    // opened with, so it isn't refused as a stale tab.
+    putSpy.mockClear();
+    fireEvent.click(screen.getByTestId('datasource-modal-save'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(putSpy).toHaveBeenCalledTimes(1));
+    expect(putSpy.mock.calls[0][0].headers).toEqual({ 'If-Match': '"v2"' });
+  } finally {
+    putSpy.mockRestore();
+  }
+});
+
+test('a saved edit whose refresh failed for another reason is not a failed save', async () => {
+  // Failures other than the dataset's SQL keep the SIP-40 error body, with
+  // `saved` and the saved version's ETag added.
+  const putSpy = jest.spyOn(SupersetClient, 'put').mockRejectedValueOnce(
+    new Response(
+      JSON.stringify({
+        errors: [
+          {
+            message: 'unable to open database file',
+            error_type: 'GENERIC_DB_ENGINE_ERROR',
+            level: 'error',
+            extra: {},
+          },
+        ],
+        saved: true,
+      }),
+      { status: 400, headers: { ETag: '"v2"' } },
+    ),
+  );
+  // Some errors, such as an OAuth2 redirect, need their own component.
+  const registry = getErrorMessageComponentRegistry();
+  registry.registerValue('GENERIC_DB_ENGINE_ERROR', ({ error }) => (
+    <div>Custom: {error.message}</div>
+  ));
+  cleanup();
+  renderAndWait({ ...mockedProps, etag: '"v1"' } as typeof mockedProps);
+
+  try {
+    fireEvent.click(screen.getByTestId('datasource-modal-save'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+    expect(
+      (await screen.findAllByText('Dataset saved, columns not refreshed'))
+        .length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText('Custom: unable to open database file').length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText('Error saving dataset')).not.toBeInTheDocument();
+
+    putSpy.mockClear();
+    fireEvent.click(screen.getByTestId('datasource-modal-save'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(putSpy).toHaveBeenCalledTimes(1));
+    expect(putSpy.mock.calls[0][0].headers).toEqual({ 'If-Match': '"v2"' });
+  } finally {
+    registry.remove('GENERIC_DB_ENGINE_ERROR');
     putSpy.mockRestore();
   }
 });

@@ -266,7 +266,19 @@ assists people when migrating to a new version.
   `DataError` (#47356), or a driver error the database's engine spec maps to an
   unknown column, table, schema or object or a syntax error, such as SQLite's
   `no such column` (#47987). The 422 body carries the driver's message.
-  Connection and other server-side failures still return 500.
+  Connection and other server-side failures while running the dataset's SQL
+  still return 500. A failure to read a physical table's metadata (for example
+  a SQLite database file that can't be opened) returns 422 "Dataset could not
+  be updated.", as it did before.
+- `PUT /api/v1/dataset/<pk>?override_columns=true` saves the update before it
+  refreshes the columns. When that refresh fails on the dataset's own SQL, the
+  response is now the same 422 `/refresh` returns, instead of 400, and when it
+  fails to read the table's metadata it is still 422. Both say the dataset was
+  saved but its columns were not refreshed, carry `"saved": true`, and send
+  the saved version's `ETag`, which a client can use as `If-Match` on its next
+  save. Any other refresh failure, such as a connection failure, keeps its
+  previous status and message, and its response also carries `"saved": true`
+  and that `ETag`.
 - Strict table-name matching (SQL Lab, alert/report SQL, MCP `execute_sql` and
   the Superset meta database) now considers only physical datasets. A role
   whose only grant on a table is `datasource_access` on a virtual (SQL-backed)
