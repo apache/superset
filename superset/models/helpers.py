@@ -2571,9 +2571,23 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             return self.schema
         if not hasattr(self, "_denylist_default_schema"):
             catalog = self.catalog or self.database.get_default_catalog()
-            self._denylist_default_schema = self.database.resolve_query_default_schema(
-                sql, self.schema, catalog
-            )
+            try:
+                self._denylist_default_schema = (
+                    self.database.resolve_query_default_schema(
+                        sql, self.schema, catalog
+                    )
+                )
+            except TemplateError as ex:
+                logger.warning(
+                    "Invalid Jinja template while resolving default schema: %s",
+                    ex.message,
+                )
+                raise QueryObjectValidationError(
+                    _(
+                        "Error in jinja template: %(msg)s",
+                        msg=ex.message,
+                    )
+                ) from ex
         schema = self._denylist_default_schema
         if (
             schema

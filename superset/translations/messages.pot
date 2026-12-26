@@ -7599,6 +7599,10 @@ msgstr ""
 msgid "Error in jinja expression in metric expression: %(msg)s"
 msgstr ""
 
+#, python-format
+msgid "Error in jinja template: %(msg)s"
+msgstr ""
+
 msgid "Error loading chart datasources. Filters may not work correctly."
 msgstr ""
 
