@@ -19,9 +19,10 @@ import copy
 import logging
 import re
 import uuid
+from collections.abc import Iterable, Iterator
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from typing import Any, Iterable, Iterator
+from typing import Any
 
 import marshmallow
 import pytest

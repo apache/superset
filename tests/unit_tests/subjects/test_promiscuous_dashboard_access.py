@@ -26,9 +26,10 @@ can't become lasting access to a chart or datasource.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import contextmanager
 from types import SimpleNamespace
-from typing import Any, Iterator
+from typing import Any
 
 import pytest
 from flask import current_app, g

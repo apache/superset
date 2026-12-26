@@ -20,7 +20,8 @@ from __future__ import annotations
 import contextlib
 import logging
 import re
-from typing import Any, Callable, TYPE_CHECKING
+from collections.abc import Callable
+from typing import Any, TYPE_CHECKING
 from urllib.parse import urljoin, urlparse
 
 from flask import current_app as app, Flask, g, request, Response, session
