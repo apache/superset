@@ -59,6 +59,9 @@ outputs:
   db-engines:
     description: Whether files the Presto/Hive legs exercise were changed
     value: ${{ steps.change-detector.outputs.db-engines }}
+  db-backends:
+    description: Whether files the MySQL/SQLite integration legs guard were changed
+    value: ${{ steps.change-detector.outputs.db-backends }}
   languages:
     description: >-
       JSON array of CodeQL languages touched, classified by file extension
