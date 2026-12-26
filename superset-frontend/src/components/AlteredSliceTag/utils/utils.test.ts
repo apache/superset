@@ -281,6 +281,22 @@ test('formats unary filter', () => {
   expect(formattedValue).toEqual(expected);
 });
 
+test.each([0, false])('shows a filter value of %s', comparator => {
+  const filters = [{ subject: 'a', operator: '==', comparator }];
+
+  expect(formatValueHandler(filters, 'adhoc_filters', controlsMap)).toBe(
+    `a == ${comparator}`,
+  );
+});
+
+test.each([undefined, null, ''])('omits a filter value of %p', comparator => {
+  const filters = [{ subject: 'a', operator: 'IS NULL', comparator }];
+
+  expect(formatValueHandler(filters, 'adhoc_filters', controlsMap)).toBe(
+    'a IS NULL',
+  );
+});
+
 test('returns formatted rows for diffs', () => {
   const diffs = {
     metric: { before: [{ label: 'old' }], after: [{ label: 'new' }] },

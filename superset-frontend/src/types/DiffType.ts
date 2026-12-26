@@ -17,7 +17,7 @@
  * under the License.
  */
 export type FilterItemType = {
-  comparator?: string | string[];
+  comparator?: string | string[] | number | boolean | null;
   subject: string;
   operator: string;
   label?: string;
