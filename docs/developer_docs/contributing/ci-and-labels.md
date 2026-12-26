@@ -110,7 +110,7 @@ Most test workflows start with a `changes` job that runs [`scripts/change_detect
 A required check that never reports blocks a merge forever, so each required test has a stable context that reports whether or not the tests ran:
 
 - `unit-tests-required`, `test-postgres-required`, `test-mysql` and `test-sqlite` are plain jobs. When the change detector skips them, GitHub counts the skipped job as passing. If the `changes` job itself fails, they run anyway rather than pass unseen.
-- `test-postgres-presto` and `test-postgres-hive` are plain jobs too, but on PRs they run only when the `db-engines` group changed. They have no guard for a failed `changes` job, so if it fails they are skipped and count as passing.
+- `test-postgres-presto` and `test-postgres-hive` are plain jobs too, but on PRs they run only when the `db-engines` group changed. If the `changes` job itself fails, they run anyway rather than pass unseen.
 - `frontend-tests-required` and `playwright-tests-required` are small gate jobs that check the result of a matrix job. They pass when the matrix passed or was skipped, and fail otherwise. `playwright-tests-required` also fails if the change detector didn't succeed, so a broken detector can't turn into a green check.
 
 Draft PRs skip the gate jobs along with the tests they check. Marking the PR ready for review starts a full run.
