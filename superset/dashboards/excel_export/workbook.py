@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import copy
 import logging
+from datetime import datetime, timezone
 from typing import Any
 
 from celery.exceptions import SoftTimeLimitExceeded
@@ -308,6 +309,28 @@ def _write_chart(  # pylint: disable=too-many-arguments
     return None
 
 
+def _write_export_summary_sheet(
+    writer: StreamingXlsxWriter, errored: dict[str, list[str]]
+) -> None:
+    """Append an Export Summary sheet with timestamp, links, and skipped charts."""
+    lines: list[str] = [
+        f"Exported at (UTC): "
+        f"{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}",
+    ]
+    if writer.sheet_count == 0:
+        lines.append("No chart data could be exported.")
+    elif errored:
+        lines.append("Charts that could not be exported:")
+    # Same per-reason notes as the email; some sessions only see this sheet.
+    for note, labels in email.errored_groups(errored):
+        lines.extend(["", str(note), *labels])
+    writer.add_summary_sheet(
+        "Export Summary",
+        lines,
+        sheet_links=writer.sheets or None,
+    )
+
+
 def build_workbook(  # pylint: disable=too-many-arguments
     path: str,
     dashboard: Any,
@@ -373,19 +396,13 @@ def build_workbook(  # pylint: disable=too-many-arguments
                 )
                 errored.setdefault(email.ERROR_GENERAL, []).append(label)
 
-        # The workbook itself carries the skipped-charts list: direct downloads
-        # and sessions with no email (guests, Public role) have no other way to
-        # learn that part of the requested workbook was omitted.
-        if writer.sheet_count == 0 or errored:
-            lines = [
-                "No chart data could be exported."
-                if writer.sheet_count == 0
-                else "Charts that could not be exported:"
-            ]
-            # Same per-reason notes as the email; some sessions only see this sheet.
-            for note, labels in email.errored_groups(errored):
-                lines.extend(["", str(note), *labels])
-            writer.add_summary_sheet("Export Summary", lines)
+        # The workbook itself carries the summary/skipped-charts sheet: direct
+        # downloads and sessions with no email (guests, Public role) have no other
+        # way to learn that part of the requested workbook was omitted, and
+        # multi-chart workbooks benefit from a table of contents mapping truncated
+        # tab names back to full chart titles.
+        if writer.sheet_count > 1 or writer.sheet_count == 0 or errored:
+            _write_export_summary_sheet(writer, errored)
     finally:
         writer.close()
     return errored

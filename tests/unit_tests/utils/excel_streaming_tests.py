@@ -382,3 +382,57 @@ def test_add_image_sheet_dedupes_and_composes_with_data_sheets(
     # The image sheet name is de-duplicated against the existing data sheet.
     assert list(sheets.keys()) == ["10 - Chart", "10 - Chart~2"]
     assert _read_media(path) == ["xl/media/image1.png"]
+
+
+def test_add_summary_sheet_with_sheet_links(tmp_path: Path) -> None:
+    path = str(tmp_path / "summary.xlsx")
+    writer = StreamingXlsxWriter(path)
+    writer.add_sheet("Quarterly Revenue: Men's Clothing", ["a"], [[1], [2]])
+    writer.add_image_sheet("Chart Image", _PNG_1x1)
+    writer.add_summary_sheet(
+        "Export Summary",
+        ["Exported at (UTC): 2026-12-15 00:00:00 UTC"],
+        sheet_links=writer.sheets,
+    )
+    writer.close()
+
+    sheets = _read_workbook(path)
+    assert "Export Summary" in sheets
+    # The table of contents makes the sheet three columns wide, so every row
+    # read back is padded to three cells.
+    assert sheets["Export Summary"] == [
+        ["Exported at (UTC): 2026-12-15 00:00:00 UTC", None, None],
+        [None, None, None],
+        ["Chart", "Sheet", "Rows"],
+        [
+            "Quarterly Revenue: Men's Clothing",
+            "Quarterly Revenue_ Men's Clothi",
+            2,
+        ],
+        ["Chart Image", "Chart Image", "image"],
+    ]
+
+    # Each title links to its sheet, with the apostrophe in the name doubled.
+    openpyxl = pytest.importorskip("openpyxl")
+    workbook = openpyxl.load_workbook(path)
+    summary = workbook["Export Summary"]
+    assert summary["A4"].hyperlink.location == "'Quarterly Revenue_ Men''s Clothi'!A1"
+    assert summary["A5"].hyperlink.location == "'Chart Image'!A1"
+    workbook.close()
+
+
+def test_add_summary_sheet_strips_control_chars_from_link_display(
+    tmp_path: Path,
+) -> None:
+    path = str(tmp_path / "control_chars.xlsx")
+    title = "10 - " + "A" * 40 + " tail\x0bmore"
+    writer = StreamingXlsxWriter(path)
+    writer.add_sheet(title, ["a"], [[1]])
+    writer.add_summary_sheet("Export Summary", [], sheet_links=writer.sheets)
+    writer.close()
+
+    openpyxl = pytest.importorskip("openpyxl")
+    workbook = openpyxl.load_workbook(path)
+    summary = workbook["Export Summary"]
+    assert summary["A2"].value == "10 - " + "A" * 40 + " tailmore"
+    workbook.close()
