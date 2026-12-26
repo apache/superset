@@ -40,7 +40,9 @@
       // Using /ui path matches the established pattern used throughout the Superset codebase
       "@apache-superset/core/components": ["./src/types/apache-superset-core"],
       "@site/*": ["./*"],
-      "*": ["./src/*", "./node_modules/*"]
+      // Don't add "./node_modules/*" here: it resolves packages that keep their
+      // types in @types (such as react) to their untyped JavaScript instead.
+      "*": ["./src/*"]
     }
   },
   "include": ["./src/**/*.ts", "./src/**/*.tsx", "./src/**/*.d.ts"],
