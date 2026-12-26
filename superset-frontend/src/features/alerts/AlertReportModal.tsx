@@ -124,6 +124,7 @@ import { AlertReportCronScheduler } from './components/AlertReportCronScheduler'
 import { NotificationMethod } from './components/NotificationMethod';
 import {
   getNotificationMethodOptions,
+  supportsSftpRecipients,
   supportsTeamsRecipients,
 } from './notificationMethods';
 import { buildErrorTooltipMessage } from './buildErrorTooltipMessage';
@@ -774,12 +775,22 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     attachmentsEnabledForAlerts,
     reportFormat,
   );
+  const sftpAvailable = configuredNotificationMethods.includes(
+    NotificationMethodOption.Sftp,
+  );
+  const sftpSupported = supportsSftpRecipients(
+    isReport,
+    contentType === ContentType.Chart,
+    reportFormat,
+  );
   const allowedNotificationMethods = useMemo(
     () =>
       configuredNotificationMethods.filter(
-        method => method !== NotificationMethodOption.Teams || teamsSupported,
+        method =>
+          (method !== NotificationMethodOption.Teams || teamsSupported) &&
+          (method !== NotificationMethodOption.Sftp || sftpSupported),
       ),
-    [configuredNotificationMethods, teamsSupported],
+    [configuredNotificationMethods, teamsSupported, sftpSupported],
   );
   const [previousAttachmentFormat, setPreviousAttachmentFormat] = useState(
     DEFAULT_NOTIFICATION_FORMAT,
@@ -1084,12 +1095,13 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
 
   const updateNotificationSetting = (
     index: number,
-    setting: NotificationSetting,
+    changes: Partial<NotificationSetting>,
   ) => {
-    const settings: NotificationSetting[] = [...notificationSettings];
-    settings[index] = setting;
-
-    setNotificationSettings(settings);
+    setNotificationSettings(settings =>
+      settings.map((setting, idx) =>
+        idx === index ? { ...setting, ...changes } : setting,
+      ),
+    );
   };
   const removeNotificationSetting = (index: number) => {
     setNotificationSettings(
@@ -1140,12 +1152,13 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
         recipients.push({
           recipient_config_json: {
             target: setting.recipients,
-            ...(setting.method === NotificationMethodOption.Teams
-              ? {}
-              : {
-                  ccTarget: setting.cc,
-                  bccTarget: setting.bcc,
-                }),
+            ...(setting.method === NotificationMethodOption.Sftp &&
+              setting.path && { path: setting.path }),
+            ...(setting.method !== NotificationMethodOption.Teams &&
+              setting.method !== NotificationMethodOption.Sftp && {
+                ccTarget: setting.cc,
+                bccTarget: setting.bcc,
+              }),
           },
           type: setting.method,
         });
@@ -1996,6 +2009,9 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     const hasTeamsRecipients = notificationSettings.some(
       setting => setting.method === NotificationMethodOption.Teams,
     );
+    const sftpSettings = notificationSettings.filter(
+      setting => setting.method === NotificationMethodOption.Sftp,
+    );
     // Match the backend's delivery-change check so unavailable integrations do
     // not prevent pausing or editing metadata on an existing alert.
     const normalizeRecipients = (
@@ -2017,7 +2033,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                     value !== undefined &&
                     !(
                       type !== NotificationMethodOption.Teams &&
-                      ['ccTarget', 'bccTarget'].includes(key) &&
+                      ['ccTarget', 'bccTarget', 'path'].includes(key) &&
                       value === ''
                     ),
                 )
@@ -2027,7 +2043,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
           .sort(),
       );
     const deliveryUnchanged =
-      hasTeamsRecipients &&
+      (hasTeamsRecipients || sftpSettings.length > 0) &&
       isEditMode &&
       resource &&
       !(currentAlert?.active && !resource.active) &&
@@ -2045,6 +2061,15 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
             !setting.recipients,
         ));
     if (invalidTeamsRecipients) return false;
+    if (
+      sftpSettings.some(
+        setting =>
+          !setting.recipients ||
+          (!deliveryUnchanged && (!sftpSupported || !sftpAvailable)),
+      )
+    ) {
+      return false;
+    }
 
     let hasInfo = false;
 
@@ -2432,6 +2457,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
           options: allowedNotificationMethods,
           cc: config.ccTarget || '',
           bcc: config.bccTarget || '',
+          path: config.path || '',
         };
       });
 
@@ -2521,6 +2547,8 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     reportFormat,
     teamsSupported,
     teamsIntegrationAvailable,
+    sftpSupported,
+    sftpAvailable,
     nativeFilterData,
     notificationSettings,
     conditionNotNull,
@@ -3495,6 +3523,8 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                         }}
                         teamsSupported={teamsSupported}
                         teamsIntegrationAvailable={teamsIntegrationAvailable}
+                        sftpSupported={sftpSupported}
+                        sftpAvailable={sftpAvailable}
                         index={i}
                         onUpdate={updateNotificationSetting}
                         onRemove={removeNotificationSetting}

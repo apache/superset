@@ -2010,6 +2010,7 @@ class BaseReportState:
             header_data=header_data,
             slack_retry_deadline=self._get_slack_retry_deadline(),
             include_cta=include_cta,
+            scheduled_dttm=self._scheduled_dttm,
         )
 
     def _send_notification(
@@ -2651,6 +2652,13 @@ class BaseReportState:
             ),
         )
 
+    def _get_notice_recipients(self) -> list[ReportRecipients]:
+        return [
+            recipient
+            for recipient in self._report_schedule.recipients
+            if recipient.type != ReportRecipientType.SFTP
+        ]
+
     def send_retry_notification(
         self, attempt: int, max_attempts: int, error_message: str
     ) -> None:
@@ -2684,7 +2692,7 @@ class BaseReportState:
                     exc_info=True,
                 )
             else:
-                recipients.extend(self._report_schedule.recipients)
+                recipients.extend(self._get_notice_recipients())
 
         if not recipients:
             return
@@ -2722,7 +2730,7 @@ class BaseReportState:
             retry_max_attempts=max_attempts,
             include_cta=self._report_schedule.include_cta is not False and bool(url),
         )
-        self._send(notification_content, self._report_schedule.recipients)
+        self._send(notification_content, self._get_notice_recipients())
 
     def _handle_retry_or_error(  # noqa: C901
         self, error_message: str, original_exception: Exception

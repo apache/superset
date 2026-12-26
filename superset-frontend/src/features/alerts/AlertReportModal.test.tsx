@@ -5350,6 +5350,161 @@ test('A blank Teams destination blocks saving alongside a valid Email recipient'
   }
 });
 
+const sftpReport = (id: number, overrides = {}) => ({
+  result: {
+    ...generateMockPayload(false),
+    id,
+    type: 'Report',
+    active: true,
+    report_format: 'CSV',
+    recipients: [
+      {
+        id: 1,
+        type: 'SFTP',
+        recipient_config_json: '{"target":"finance","path":"daily"}',
+      },
+    ],
+    ...overrides,
+  },
+});
+
+const mockSftp = (id: number, report: object, servers: object[]) => {
+  fetchMock.get(`glob:*/api/v1/report/${id}`, report, { name: 'sftp-report' });
+  fetchMock.put(
+    `glob:*/api/v1/report/${id}`,
+    { id, result: {} },
+    { name: 'sftp-save' },
+  );
+  fetchMock.get(
+    'glob:*/api/v1/report/sftp_servers/',
+    { result: servers },
+    { name: 'sftp-servers' },
+  );
+  render(
+    <AlertReportModal
+      {...generateMockedProps(true, true, false)}
+      alert={{ ...validAlert, id }}
+    />,
+    { useRedux: true, initialState: { user: adminUser } },
+  );
+};
+
+const removeSftpMocks = () =>
+  ['sftp-report', 'sftp-save', 'sftp-servers'].forEach(name =>
+    fetchMock.removeRoute(name),
+  );
+
+test('a report can be sent to an SFTP server and folder', async () => {
+  mockNotificationMethods = ['Email', 'SFTP'];
+  mockSftp(
+    111,
+    sftpReport(111, { recipients: generateMockPayload().recipients }),
+    [{ key: 'finance', label: 'Finance drop' }],
+  );
+  try {
+    const save = screen.getByRole('button', { name: /save/i });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(screen.getByTestId('notification-method-panel'));
+    await userEvent.click(
+      screen.getByRole('combobox', { name: /^Delivery method/ }),
+    );
+    await userEvent.click(
+      await screen.findByText('SFTP', {
+        selector: '.ant-select-item-option-content',
+      }),
+    );
+    const server = await screen.findByRole('combobox', { name: /SFTP server/ });
+    await waitFor(() => expect(save).toBeDisabled());
+    await userEvent.click(server);
+    await userEvent.click(await screen.findByText('Finance drop'));
+    await userEvent.type(
+      screen.getByRole('textbox', { name: 'Folder' }),
+      'daily',
+    );
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(save);
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls('sftp-save')).toHaveLength(1),
+    );
+    const [call] = fetchMock.callHistory.calls('sftp-save');
+    expect(JSON.parse(call.options.body as string)).toMatchObject({
+      report_format: 'CSV',
+      recipients: [
+        {
+          type: 'SFTP',
+          recipient_config_json: { target: 'finance', path: 'daily' },
+        },
+      ],
+    });
+  } finally {
+    removeSftpMocks();
+  }
+});
+
+test('an SFTP report without a folder stores only the server', async () => {
+  mockNotificationMethods = ['Email', 'SFTP'];
+  mockSftp(112, sftpReport(112), [{ key: 'finance', label: 'Finance drop' }]);
+  try {
+    await userEvent.click(screen.getByTestId('notification-method-panel'));
+    const folder = await screen.findByRole('textbox', { name: 'Folder' });
+    expect(folder).toHaveValue('daily');
+    await userEvent.clear(folder);
+    const save = screen.getByRole('button', { name: /save/i });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(save);
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls('sftp-save')).toHaveLength(1),
+    );
+    const [call] = fetchMock.callHistory.calls('sftp-save');
+    expect(JSON.parse(call.options.body as string).recipients).toEqual([
+      { type: 'SFTP', recipient_config_json: { target: 'finance' } },
+    ]);
+  } finally {
+    removeSftpMocks();
+  }
+});
+
+test('an SFTP report cannot switch to the text format', async () => {
+  mockNotificationMethods = ['Email', 'SFTP'];
+  mockSftp(113, sftpReport(113), [{ key: 'finance', label: 'Finance drop' }]);
+  try {
+    const save = screen.getByRole('button', { name: /save/i });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(screen.getByTestId('contents-panel'));
+    await userEvent.click(
+      screen.getByRole('combobox', { name: /Select format/ }),
+    );
+    await userEvent.click(await screen.findByText('Send as text'));
+    await waitFor(() => expect(save).toBeDisabled());
+    await userEvent.click(screen.getByTestId('notification-method-panel'));
+    expect(
+      await screen.findByText(/SFTP delivery requires a report in PNG/),
+    ).toBeInTheDocument();
+  } finally {
+    removeSftpMocks();
+  }
+});
+
+test('a removed SFTP server only blocks delivery changes', async () => {
+  mockNotificationMethods = ['Email'];
+  mockSftp(114, sftpReport(114), []);
+  try {
+    const save = screen.getByRole('button', { name: /save/i });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(screen.getByTestId('notification-method-panel'));
+    expect(
+      await screen.findByText(/SFTP delivery is not configured/),
+    ).toBeInTheDocument();
+    await userEvent.type(
+      screen.getByRole('textbox', { name: 'Folder' }),
+      '/new',
+    );
+    await waitFor(() => expect(save).toBeDisabled());
+  } finally {
+    removeSftpMocks();
+  }
+});
+
 test('save validation errors remain readable in the form', async () => {
   fetchMock.get(
     'glob:*/api/v1/report/101',

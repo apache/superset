@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from copy import deepcopy
+from datetime import datetime
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import call, MagicMock
@@ -453,6 +454,7 @@ def test_teams_none_alert_reuses_execution_and_logs_without_screenshot(
     state = execute.ReportSuccessState.__new__(execute.ReportSuccessState)
     state._report_schedule = schedule
     state._execution_id = uuid4()
+    state._scheduled_dttm = datetime(2026, 1, 1)
     policy = MagicMock(return_value=global_attachments)
     monkeypatch.setattr(execute, "alerts_attach_reports_enabled", policy)
     monkeypatch.setattr(state, "is_in_grace_period", lambda: False)
