@@ -2647,24 +2647,32 @@ def test_query_context_modified_pivot_dataset_time_grain_still_rejected(
 
 
 @pytest.mark.parametrize(
-    ("extra_columns", "expected"),
+    ("saved", "extra_columns", "expected"),
     [
-        ([], False),
-        (["secret"], True),
-        ([{"label": "my_q1_column", "sqlExpression": "secret"}], True),
+        ({}, [], False),
+        ({}, ["secret"], True),
+        ({}, [{"label": "my_q1_column", "sqlExpression": "secret"}], True),
+        # The controls keep their mappings when the chart stops using them.
+        ({"stats_input": "calculated"}, [], True),
+        ({"viz_type": "table"}, [], True),
     ],
 )
 def test_query_context_modified_box_plot_statistics_without_stored_query(
     mocker: MockerFixture,
+    saved: dict[str, str],
     extra_columns: list[AdhocColumn | str],
     expected: bool,
 ) -> None:
     """
     A precomputed Box Plot stores each statistic column under its own control.
     With no saved query context, a guest may request those columns, but not a
-    column the chart does not store, even one that reuses a saved name.
+    column the chart does not store, even one that reuses a saved name. The
+    saved chart decides the mode, whatever the request says.
     """
-    stat_columns = {name: f"my_{name}" for name in _BOX_PLOT_STAT_CONTROLS}
+    stat_columns: dict[str, Any] = {
+        name: f"my_{name}" for name in _BOX_PLOT_STAT_CONTROLS
+    }
+    stat_columns["mean_column"] = {"label": "mean", "sqlExpression": "a / b"}
     params = {
         "viz_type": "box_plot",
         "stats_input": "precomputed",
@@ -2673,9 +2681,9 @@ def test_query_context_modified_box_plot_statistics_without_stored_query(
     }
     query_context = mocker.MagicMock()
     query_context.slice_.id = 42
-    query_context.slice_.viz_type = "box_plot"
+    query_context.slice_.viz_type = saved.get("viz_type", "box_plot")
     query_context.slice_.query_context = None
-    query_context.slice_.params_dict = params
+    query_context.slice_.params_dict = {**params, **saved}
     query_context.form_data = {"slice_id": 42, **params}
     query_context.queries = [
         QueryObject(
@@ -2685,6 +2693,11 @@ def test_query_context_modified_box_plot_statistics_without_stored_query(
     ]
     query_context.result_type = None
     assert query_context_modified(query_context) is expected
+
+    names, _ = SupersetSecurityManager.guest_queryable_chart_members(
+        query_context.slice_
+    )
+    assert ("my_q1_column" in names) is not bool(saved)
 
 
 def test_query_context_modified_novel_values_still_tampered(
