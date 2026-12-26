@@ -17,7 +17,7 @@
 """add_sql_filters
 
 Revision ID: c9e4a7b1d2f3
-Revises: 1072de5ed955
+Revises: 2b6281b2a760
 Create Date: 2026-08-16 17:20:00.000000
 
 """
@@ -38,7 +38,7 @@ from superset.utils.core import MediumText
 
 # revision identifiers, used by Alembic.
 revision = "c9e4a7b1d2f3"
-down_revision = "1072de5ed955"
+down_revision = "2b6281b2a760"
 
 TABLE_NAME = "sql_filters"
 
