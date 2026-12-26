@@ -16,6 +16,7 @@
 # under the License.
 """Real-session checks for the optional certified-update precondition."""
 
+import gc
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, Mock
@@ -25,8 +26,12 @@ import sqlalchemy as sa
 from flask import g
 from pytest_mock import MockerFixture
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.util import identity_key
 
-from superset.commands.chart.exceptions import ChartUpdateFailedError
+from superset.commands.chart.exceptions import (
+    ChartNotFoundError,
+    ChartUpdateFailedError,
+)
 from superset.commands.chart.update import ChartUpdateBasis, UpdateChartCommand
 from superset.models.slice import Slice
 
@@ -96,7 +101,9 @@ def test_stale_certified_update_does_not_overwrite(
             expected_basis=basis,
         )
         mocker.patch.object(
-            command, "validate", side_effect=lambda: setattr(command, "_model", chart)
+            command,
+            "_validated_model_and_properties",
+            return_value=(chart, command._properties.copy()),
         )
         with app.app_context():
             g.user = None
@@ -213,6 +220,44 @@ def test_basis_fence_is_a_noop(
     finally:
         session.close()
         engine.dispose()
+
+
+def test_run_keeps_the_fenced_chart_loaded(
+    app: Any, tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """The fenced chart stays in the session until the command loads it again.
+
+    The session only holds weak references, so without a strong one the next load
+    could read an older snapshot than the locking read did.
+    """
+    engine: sa.engine.Engine = sa.create_engine(f"sqlite:///{tmp_path / 'held.db'}")
+    Slice.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.execute(
+            Slice.__table__.insert().values(
+                id=123, slice_name="Original", datasource_type="table", viz_type="table"
+            )
+        )
+        session.commit()
+        basis: ChartUpdateBasis = ChartUpdateBasis.from_chart(session.get(Slice, 123))
+        session.expunge_all()
+        mocker.patch("superset.commands.chart.update.db", Mock(session=session))
+        mocker.patch("superset.db", Mock(session=session))
+        held: list[bool] = []
+
+        def find_by_id(chart_id: int) -> None:
+            """Record whether the fenced chart is still loaded."""
+            gc.collect()
+            held.append(identity_key(Slice, chart_id) in session.identity_map)
+
+        mocker.patch(
+            "superset.commands.chart.update.ChartDAO.find_by_id",
+            side_effect=find_by_id,
+        )
+        with app.app_context(), pytest.raises(ChartNotFoundError):
+            UpdateChartCommand(123, {}, expected_basis=basis).run()
+        assert held == [True]
+    engine.dispose()
 
 
 @pytest.mark.parametrize("wal", [False, True])

@@ -121,9 +121,9 @@ def test_create_chart_accepts_table_datasource(mocker: MockerFixture) -> None:
             "viz_type": "table",
         }
     )
-    cmd.validate()
+    properties = cmd._validated_properties()
 
-    assert cmd._properties["datasource_name"] == "my_table"
+    assert properties["datasource_name"] == "my_table"
 
 
 def test_create_chart_accepts_semantic_view_datasource(
@@ -150,9 +150,9 @@ def test_create_chart_accepts_semantic_view_datasource(
             "viz_type": "table",
         }
     )
-    cmd.validate()
+    properties = cmd._validated_properties()
 
-    assert cmd._properties["datasource_name"] == "my_semantic_view"
+    assert properties["datasource_name"] == "my_semantic_view"
     get_datasource_by_id.assert_called_once_with(11, "semantic_view")
 
 
@@ -234,8 +234,8 @@ def test_semantic_create_query_context_keeps_type_identity(
     payload["datasource_type"] = "semantic_view"
     command: CreateChartCommand = CreateChartCommand(payload)
     if context_type == "semantic_view":
-        command.validate()
-        assert command._properties["datasource_name"] == "semantic name"
+        properties = command._validated_properties()
+        assert properties["datasource_name"] == "semantic name"
     else:
         error: pytest.ExceptionInfo[ChartInvalidError]
         with pytest.raises(ChartInvalidError) as error:

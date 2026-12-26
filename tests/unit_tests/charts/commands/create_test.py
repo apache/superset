@@ -125,7 +125,9 @@ def test_create_binds_context_before_hook(
         },
         bind_query_context=bind,
     )
-    mocker.patch.object(command, "validate")
+    mocker.patch.object(
+        command, "_validated_properties", return_value=command._properties.copy()
+    )
     seen: list[dict[str, Any]] = []
 
     def after_create(chart: Slice, asset_type: str) -> None:
@@ -173,7 +175,9 @@ def test_create_keeps_malformed_query_context(
         },
         bind_query_context=True,
     )
-    mocker.patch.object(command, "validate")
+    mocker.patch.object(
+        command, "_validated_properties", return_value=command._properties.copy()
+    )
     created = command.run()
     assert created.id is not None
     assert created.query_context == "{not json"
@@ -203,7 +207,9 @@ def test_context_binding_failure_rolls_back_creation(
         },
         bind_query_context=True,
     )
-    mocker.patch.object(command, "validate")
+    mocker.patch.object(
+        command, "_validated_properties", return_value=command._properties.copy()
+    )
     mocker.patch(
         "superset.commands.chart.query_context_builder.bind_slice_id",
         side_effect=SQLAlchemyError("invalid context"),
