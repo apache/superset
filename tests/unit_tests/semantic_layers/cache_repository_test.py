@@ -468,6 +468,28 @@ def test_backend_false_write_is_a_typed_store_failure() -> None:
         )
 
 
+def test_invalidate_removes_the_stored_entry() -> None:
+    backend: _Backend = _Backend()
+    repository: SemanticCacheRepository = SemanticCacheRepository(
+        backend, _Coordinator(), clock=lambda: 10.0
+    )
+    meta = build_view_meta()
+    query: SemanticQuery = build_semantic_query()
+    repository.store(meta, query, build_semantic_result())
+    assert repository.lookup(meta, query, ContainmentCapabilities()).candidates
+
+    assert repository.invalidate(meta, query)
+
+    lookup_result: SemanticCacheLookupResult = repository.lookup(
+        meta, query, ContainmentCapabilities()
+    )
+    assert not lookup_result.candidates
+    assert not lookup_result.missing_value_keys
+    assert not any(isinstance(v, CachedValue) for v in backend.values.values())
+    # Invalidating an absent entry is a no-op.
+    assert repository.invalidate(meta, query)
+
+
 def test_lookup_skips_missing_value_and_prunes_its_exact_descriptor() -> None:
     backend: _Backend = _Backend()
     coordinator: _Coordinator = _Coordinator()

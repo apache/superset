@@ -2224,6 +2224,40 @@ Parent and child snapshots are rebuilt in the save transaction after a captured
 edit. If that rebuild fails, the save fails and must be rolled back, so an
 incomplete snapshot is not exposed as restorable history.
 
+### `DATA_CACHE_MAX_VALUE_SIZE` now defaults to 10 MB (breaking)
+
+`DATA_CACHE_MAX_VALUE_SIZE` limits the serialized size of a single value written
+to the data cache. It defaults to `10 * 1024 * 1024` (10 MB) instead of `None`.
+Values larger than the limit are not stored in the cache, and any older cached
+copy stored under the same key is removed, so stale data is not shown. The
+request still returns its data, and the value is recomputed from the datasource
+the next time it is requested. This includes the follow-up request a chart sends
+after a background (async) query finishes: that request recomputes the result
+instead of reading it from the cache, so an oversized async chart runs its query
+twice. That recompute happens inside the web request itself, so a very slow, very
+large query is subject to the web server's request timeout. For an async chart
+that shows contributions (percent of total), if the totals result is too large to
+cache, the follow-up request computes the totals and the chart in the same way.
+Deployments with `GLOBAL_ASYNC_QUERIES` enabled should note that a result over the
+limit is recomputed synchronously on the follow-up request, subject to the web
+server's request timeout; if that is a concern for your largest charts, raise
+`DATA_CACHE_MAX_VALUE_SIZE`.
+
+The limit applies to the writers that go through the size check: chart results,
+SQL query results from the SQL executor, filter dropdown column values, and
+compatible metrics/dimensions. The semantic-layer containment cache
+(`SEMANTIC_LAYER_CONTAINMENT_CACHE`) reads the same setting but enforces it with its
+own Arrow-size check and `store_skipped` counter; on a forced refresh whose result
+exceeds the limit it also drops the entry it previously held for that query. The
+Presto/Trino engine spec's metadata caches (`get_function_names` and
+`latest_partition`) write through `cache_manager.data_cache.memoize()` and are not
+subject to the limit; their values are small. Each skipped write logs a WARNING
+naming the key and byte size and increments the `skip_cache_value_too_large` statsd
+counter (the semantic cache uses its own counter). The limit keeps a
+few very large results from filling the cache backend (e.g. Redis) and pushing out
+many smaller entries. To keep the previous unlimited behavior, set
+`DATA_CACHE_MAX_VALUE_SIZE = None`; to cache larger results, raise the limit.
+
 ### Guest token RLS rules without a dataset apply inside sub-queries
 
 A guest token RLS rule with no `dataset` key applies to every dataset. Such

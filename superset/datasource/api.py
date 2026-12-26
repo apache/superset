@@ -85,6 +85,7 @@ from superset.time_range_limits.policy import (
     TimeRangeLimitsUnavailableError,
 )
 from superset.utils import json
+from superset.utils.cache import is_null_cache, skip_oversized_cache_value
 from superset.utils.cache_keys import add_impersonation_cache_key_if_needed
 from superset.utils.core import (
     apply_max_row_limit,
@@ -102,6 +103,20 @@ from superset.utils.hashing import hash_from_dict
 from superset.views.base_api import BaseSupersetApi, protect_read, statsd_metrics
 
 logger = logging.getLogger(__name__)
+
+
+def _set_data_cache(cache_key: str, value: Any, timeout: int) -> None:
+    """Write ``value`` to the data cache unless it exceeds
+    ``DATA_CACHE_MAX_VALUE_SIZE``. An oversized value is left uncached, so the next
+    request misses and recomputes it from the datasource; any older value under
+    the key is removed so it is not served instead. With caching disabled
+    (``NullCache``) nothing is written and the size check is skipped, so the value
+    is never serialized."""
+    data_cache = cache_manager.data_cache
+    if is_null_cache(data_cache):
+        return
+    if not skip_oversized_cache_value(data_cache, cache_key, value):
+        data_cache.set(cache_key, value, timeout=timeout)
 
 
 def _connection_failure_cause(ex: BaseException) -> OperationalError | None:
@@ -286,7 +301,7 @@ def get_cached_column_values(
     # entry per keystroke for the full default timeout.
     timeout = min(timeout, SEARCH_CACHE_TIMEOUT) if search else timeout
     if timeout != CACHE_DISABLED_TIMEOUT:
-        cache_manager.data_cache.set(cache_key, payload, timeout=timeout)
+        _set_data_cache(cache_key, payload, timeout)
     logger.debug("column-values cache MISS: uid=%s col=%s", datasource.uid, column_name)
     return payload, False
 
@@ -1117,7 +1132,7 @@ class DatasourceRestApi(BaseSupersetApi):
                 "valid_for_ms": valid_for_ms,
             }
             if timeout != CACHE_DISABLED_TIMEOUT and valid_for_ms > 0:
-                cache_manager.data_cache.set(
+                _set_data_cache(
                     cache_key,
                     {
                         **result,
@@ -1129,7 +1144,7 @@ class DatasourceRestApi(BaseSupersetApi):
                     timeout=min(timeout, max(1, valid_for_ms // 1000)),
                 )
         elif timeout != CACHE_DISABLED_TIMEOUT:
-            cache_manager.data_cache.set(cache_key, result, timeout=timeout)
+            _set_data_cache(cache_key, result, timeout)
 
         return self.response(200, result=result)
 

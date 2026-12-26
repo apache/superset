@@ -806,7 +806,9 @@ DISTRIBUTED_COORDINATION_CONFIG = {
 Containment follows the same cache timeout the ordinary result cache resolves for
 a request (custom, then chart, then dataset), so a chart-level timeout of `-1`
 bypasses containment entirely, and honors `DATA_CACHE_MAX_VALUE_SIZE`: a result
-larger than that many bytes is served but not stored. The bounded defaults are
+larger than that many bytes is served but not stored (a forced refresh
+that is too large also removes the entry it previously held for that query, so
+the next ordinary load does not serve the superseded value). The bounded defaults are
 `SEMANTIC_CACHE_COORDINATION_WAIT_SECONDS = 1.0` and
 `SEMANTIC_CACHE_COORDINATION_LEASE_SECONDS = 30`. A missing or unsuitable backend
 and missing or invalid coordination each disable only containment, log a fixed
