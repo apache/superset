@@ -97,6 +97,7 @@ def isolated_filesystem(tmp_path):
 
 ```python
 from click.testing import CliRunner
+
 runner = CliRunner()
 result = runner.invoke(app, ["init"], input="...")
 ```
@@ -105,6 +106,7 @@ result = runner.invoke(app, ["init"], input="...")
 
 ```python
 from tests.utils import assert_file_structure, assert_directory_structure
+
 assert_file_structure(extension_path, expected_files)
 ```
 
@@ -112,6 +114,7 @@ assert_file_structure(extension_path, expected_files)
 
 ```python
 from tests.utils import assert_json_content
+
 assert_json_content(json_path, {"name": "expected_value"})
 ```
 
