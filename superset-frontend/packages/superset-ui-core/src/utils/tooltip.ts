@@ -18,6 +18,7 @@
  */
 import { t } from '@apache-superset/core/translation';
 import { sanitizeHtml } from './html';
+import { splitGraphemes } from './splitGraphemes';
 
 export type TooltipTruncationMode = 'off' | 'end' | 'start' | 'middle';
 
@@ -49,19 +50,26 @@ export function truncateLabel(
   text: string,
   mode: TooltipTruncationMode = 'end',
 ): string {
-  if (
-    (mode !== 'start' && mode !== 'middle') ||
-    text.length <= TRUNCATION_MAX_CHARS
-  ) {
+  if (mode !== 'start' && mode !== 'middle') {
     return text;
   }
-  const budget = TRUNCATION_MAX_CHARS - 1;
-  if (mode === 'start') {
-    return `…${text.slice(-budget)}`;
+
+  const chars = splitGraphemes(text);
+
+  if (chars.length <= TRUNCATION_MAX_CHARS) {
+    return text;
   }
+
+  const budget = TRUNCATION_MAX_CHARS - 1;
+
+  if (mode === 'start') {
+    return `…${chars.slice(-budget).join('')}`;
+  }
+
   const head = Math.ceil(budget / 2);
   const tail = Math.floor(budget / 2);
-  return `${text.slice(0, head)}…${text.slice(-tail)}`;
+
+  return `${chars.slice(0, head).join('')}…${chars.slice(-tail).join('')}`;
 }
 
 function getTruncationStyle(mode: TooltipTruncationMode): string {
