@@ -7972,6 +7972,9 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                     ),
                 )
             )
+            # Keep each table's filters in the same order however many tables
+            # are fetched together
+            .order_by(RLSFilterTables.c.table_id, RowLevelSecurityFilter.id)
             .all()
         )
 

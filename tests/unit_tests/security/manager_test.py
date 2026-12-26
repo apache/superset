@@ -6429,6 +6429,7 @@ def test_prefetch_rls_filters_populates_cache(
     mock_query = mocker.MagicMock()
     mock_query.join.return_value = mock_query
     mock_query.filter.return_value = mock_query
+    mock_query.order_by.return_value = mock_query
     mock_query.all.return_value = [
         (1, 100, "group_a", "id > 0"),  # table_id=1
         (1, 101, None, "active = 1"),  # table_id=1
