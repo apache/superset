@@ -50,6 +50,7 @@ export interface PluginFilterSelectCustomizeProps {
   defaultToFirstItem: boolean;
   autoSelectSingleValue?: boolean;
   searchAllOptions: boolean;
+  hideWhenEmpty?: boolean;
   sortAscending?: boolean;
   sortMetric?: string;
   operatorType?: SelectFilterOperatorType | null;
@@ -94,6 +95,7 @@ export const DEFAULT_FORM_DATA: PluginFilterSelectCustomizeProps = {
   creatable: true,
   multiSelect: true,
   searchAllOptions: false,
+  hideWhenEmpty: false,
   sortAscending: true,
   operatorType: SelectFilterOperatorType.Exact,
 };

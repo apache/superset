@@ -33,6 +33,7 @@ const {
   defaultToFirstItem,
   autoSelectSingleValue,
   searchAllOptions,
+  hideWhenEmpty,
   sortAscending,
   operatorType,
 } = DEFAULT_FORM_DATA;
@@ -174,6 +175,9 @@ const config: ControlPanelConfig = {
               label: () => t('Filter value is required'),
               default: enableEmptyFilter,
               renderTrigger: true,
+              disabledByControls: ['hideWhenEmpty'],
+              disabledTooltip: () =>
+                t('Not available with "Hide filter when it has no values".'),
               description: () =>
                 t('User must select a value before applying the filter'),
             },
@@ -190,6 +194,9 @@ const config: ControlPanelConfig = {
               affectsDataMask: true,
               renderTrigger: true,
               requiredFirst: true,
+              disabledByControls: ['hideWhenEmpty'],
+              disabledTooltip: () =>
+                t('Not available with "Hide filter when it has no values".'),
               description: () =>
                 t(
                   "When using this option, default value can't be set. Using this option may impact the load times for your dashboard.",
@@ -248,6 +255,31 @@ const config: ControlPanelConfig = {
                   'By default, each filter loads at most 1000 choices at the initial page load. ' +
                     'Check this box if you have more than 1000 filter values and want to enable dynamically ' +
                     'searching that loads filter values as users type (may add stress to your database).',
+                ),
+            },
+          },
+        ],
+        [
+          {
+            name: 'hideWhenEmpty',
+            config: {
+              type: 'CheckboxControl',
+              label: () => t('Hide filter when it has no values'),
+              default: hideWhenEmpty,
+              renderTrigger: true,
+              // A hidden filter must not filter anything, so this option
+              // cannot be combined with anything that sets a value on its own.
+              disabledByControls: ['enableEmptyFilter', 'defaultToFirstItem'],
+              disabledByDefaultValue: true,
+              disabledTooltip: () =>
+                t(
+                  'Not available with a default value, "Filter value is required" or "Select first filter value by default".',
+                ),
+              description: () =>
+                t(
+                  'Leave this filter out of the filter bar when its options query returns no values ' +
+                    'for the current user, for example because of row level security. ' +
+                    'The filter shows again as soon as it has values.',
                 ),
             },
           },

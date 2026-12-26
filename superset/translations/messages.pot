@@ -8934,6 +8934,9 @@ msgstr ""
 msgid "Hide empty columns"
 msgstr ""
 
+msgid "Hide filter when it has no values"
+msgstr ""
+
 msgid "Hide layer"
 msgstr ""
 
@@ -9925,6 +9928,9 @@ msgid "Leave empty, or keep every column selected, to let viewers group by any g
 msgstr ""
 
 msgid "Leave on the deployment default unless you need to force asynchronous loading on or off for this dashboard."
+msgstr ""
+
+msgid "Leave this filter out of the filter bar when its options query returns no values for the current user, for example because of row level security. The filter shows again as soon as it has values."
 msgstr ""
 
 msgid "Left"
@@ -11612,7 +11618,13 @@ msgstr ""
 msgid "Not available while editing. Save or discard your changes to export."
 msgstr ""
 
+msgid "Not available with \"Hide filter when it has no values\"."
+msgstr ""
+
 msgid "Not available with \"Inverse selection\" or \"Select first filter value by default\"."
+msgstr ""
+
+msgid "Not available with a default value, \"Filter value is required\" or \"Select first filter value by default\"."
 msgstr ""
 
 msgid "Not available yet"

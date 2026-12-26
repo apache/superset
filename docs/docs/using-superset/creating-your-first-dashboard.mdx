@@ -295,6 +295,29 @@ to clear the default. Unrelated updates preserve the setting.
 Filter-value discovery reports `parent_unresolved` until an enabled automatic
 parent without an explicit value has settled.
 
+### Hiding a Value filter that has no values
+
+A dashboard shared by several groups of viewers can have a **Value** filter that
+only some of them can use, for example when row-level security or a Jinja
+template scopes its dataset to the viewer. Turn on **Hide filter when it has no
+values** in the filter's settings to leave the filter out of the filter bar when
+its options come back empty for the current viewer. It is off by default.
+
+- The filter reuses the options it already loads; no extra query is sent. It
+  loads its options even while it is out of view, so it is hidden before the
+  viewer scrolls to it or opens **More filters**.
+- It shows while its options load, and stays visible with its message if they
+  fail to load or are held back.
+- It stays loaded while hidden, so it shows again as soon as it has values, for
+  example after a parent filter changes. A search typed into the filter never
+  hides it.
+- A hidden filter must not filter the data, so the option is not available
+  together with a default value, **Filter value is required** or **Select first
+  filter value by default**. A filter that still has a value of its own, such as
+  one restored from a shared link, is never hidden.
+- The filter bar is not shown while the dashboard is edited, and the filter is
+  always listed in the filter settings.
+
 ### Matching text in a Value filter
 
 A **Value** filter on a text column can match part of a value instead of picking

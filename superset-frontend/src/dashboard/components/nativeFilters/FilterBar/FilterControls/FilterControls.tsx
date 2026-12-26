@@ -82,6 +82,7 @@ import {
 } from '../../utils';
 import FilterControl from './FilterControl';
 import FilterDivider from './FilterDivider';
+import { excludeEmptyHiddenFilters } from './utils';
 
 function addDataMaskToCustomization(
   customization: ChartCustomization,
@@ -195,6 +196,29 @@ const FilterControls: FC<FilterControlsProps> = ({
       }),
     [chartIds, chartLayoutItems, dataMask, verboseMaps],
   );
+  // Filters with "Hide filter when it has no values" whose options came
+  // back empty. Their controls stay mounted (and keep loading) so they show
+  // again as soon as they have values, e.g. after a parent filter changes.
+  const [emptyFilterIds, setEmptyFilterIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const handleOptionsEmptyChange = useCallback(
+    (filterId: string, isEmpty: boolean) => {
+      setEmptyFilterIds(prev => {
+        if (prev.has(filterId) === isEmpty) {
+          return prev;
+        }
+        const next = new Set(prev);
+        if (isEmpty) {
+          next.add(filterId);
+        } else {
+          next.delete(filterId);
+        }
+        return next;
+      });
+    },
+    [],
+  );
   const { filterControlFactory, filtersWithValues } = useFilterControlFactory(
     dataMaskSelected,
     onFilterSelectionChange,
@@ -202,6 +226,11 @@ const FilterControls: FC<FilterControlsProps> = ({
     onClearAllComplete,
     cascadeReinitTriggers,
     onCascadeReinitComplete,
+    handleOptionsEmptyChange,
+  );
+  const visibleFiltersWithValues = useMemo(
+    () => excludeEmptyHiddenFilters(filtersWithValues, emptyFilterIds),
+    [filtersWithValues, emptyFilterIds],
   );
   const portalNodes = useMemo(
     () =>
@@ -213,8 +242,9 @@ const FilterControls: FC<FilterControlsProps> = ({
 
   const filterIds = new Set(filtersWithValues.map(item => item.id));
 
-  const [filtersInScope, filtersOutOfScope] =
-    useSelectFiltersInScope(filtersWithValues);
+  const [filtersInScope, filtersOutOfScope] = useSelectFiltersInScope(
+    visibleFiltersWithValues,
+  );
 
   const filteredChartCustomizationValues = useMemo(
     () =>
@@ -233,7 +263,8 @@ const FilterControls: FC<FilterControlsProps> = ({
   );
 
   const dashboardHasTabs = useDashboardHasTabs();
-  const showCollapsePanel = dashboardHasTabs && filtersWithValues.length > 0;
+  const showCollapsePanel =
+    dashboardHasTabs && visibleFiltersWithValues.length > 0;
   const showCustomizationCollapsePanel =
     dashboardHasTabs && filteredChartCustomizationValues.length > 0;
 

@@ -37,6 +37,7 @@ export const useFilterControlFactory = (
   onClearAllComplete?: (filterId: string) => void,
   cascadeReinitTriggers?: Record<string, number>,
   onCascadeReinitComplete?: (filterId: string) => void,
+  onOptionsEmptyChange?: (filterId: string, isEmpty: boolean) => void,
 ) => {
   const filters = useFilters();
   const filterValues = useMemo(
@@ -81,6 +82,7 @@ export const useFilterControlFactory = (
           onClearAllComplete={() => onClearAllComplete?.(filter.id)}
           cascadeReinitTrigger={cascadeReinitTriggers?.[filter.id]}
           onCascadeReinitComplete={() => onCascadeReinitComplete?.(filter.id)}
+          onOptionsEmptyChange={onOptionsEmptyChange}
         />
       );
     },
@@ -92,6 +94,7 @@ export const useFilterControlFactory = (
       onClearAllComplete,
       cascadeReinitTriggers,
       onCascadeReinitComplete,
+      onOptionsEmptyChange,
     ],
   );
 

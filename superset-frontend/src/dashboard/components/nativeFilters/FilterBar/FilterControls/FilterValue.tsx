@@ -72,7 +72,11 @@ import { RESPONSIVE_WIDTH } from 'src/filters/components/common';
 import isSemanticRange from 'src/filters/components/Range/isSemanticRange';
 import { getSelectExtraFormData } from 'src/filters/utils';
 import { isAutoSelectSingleValueEnabled } from 'src/filters/components/Select/autoSelect';
-import { dispatchHoverAction, dispatchFocusAction } from './utils';
+import {
+  dispatchHoverAction,
+  dispatchFocusAction,
+  isHideWhenEmptyEnabled,
+} from './utils';
 import { FilterControlProps } from './types';
 import {
   getFormData,
@@ -206,6 +210,7 @@ const FilterValue: FC<FilterValueProps> = ({
   onClearAllComplete,
   cascadeReinitTrigger,
   onCascadeReinitComplete,
+  onOptionsEmptyChange,
 }) => {
   const theme = useTheme() as SupersetTheme;
   const { id, targets, filterType } = filter;
@@ -312,8 +317,17 @@ const FilterValue: FC<FilterValueProps> = ({
     !isCustomization &&
     hasSelection(filter.dataMask?.filterState?.value, filter.filterType) &&
     !hasClauses(filter.dataMask?.extraFormData);
+  // A filter that hides itself when it has no values loads even when
+  // off-screen, so whether it has values is known before it is shown.
+  const hidesWhenEmpty =
+    !isCustomization &&
+    isHideWhenEmptyEnabled(filter.filterType, filter.controlValues);
   const [inViewFirstTime, setInViewFirstTime] = useState(
-    inView || isRequiredFirst || initializesDescendants || awaitsOwnClauses,
+    inView ||
+      isRequiredFirst ||
+      initializesDescendants ||
+      awaitsOwnClauses ||
+      hidesWhenEmpty,
   );
   const [parentClausesWaitExpired, setParentClausesWaitExpired] =
     useState(false);
@@ -422,7 +436,11 @@ const FilterValue: FC<FilterValueProps> = ({
   useEffect(() => {
     if (
       !inViewFirstTime &&
-      (inView || isRequiredFirst || initializesDescendants || awaitsOwnClauses)
+      (inView ||
+        isRequiredFirst ||
+        initializesDescendants ||
+        awaitsOwnClauses ||
+        hidesWhenEmpty)
     ) {
       setInViewFirstTime(true);
     }
@@ -433,6 +451,7 @@ const FilterValue: FC<FilterValueProps> = ({
     isRequiredFirst,
     initializesDescendants,
     awaitsOwnClauses,
+    hidesWhenEmpty,
   ]);
 
   // A filter whose query failed shows an error instead of its control, so
@@ -839,6 +858,37 @@ const FilterValue: FC<FilterValueProps> = ({
   // search, so a response to a request without one is always on its way, and
   // the latch waits for that one.
   const loadedWithoutSearch = !loadedFor?.ownState?.search;
+
+  // For "Hide filter when it has no values": whether the options for the
+  // current inputs came back empty. Only settled results count: while options
+  // load or reload, or while a search narrows them, nothing is reported and
+  // the filter keeps its last state. A failed or held load reports "not
+  // empty" so the filter shows what it is waiting for or why it failed.
+  let optionsEmpty: boolean | undefined;
+  if (hidesWhenEmpty) {
+    if (error || held) {
+      optionsEmpty = false;
+    } else if (
+      loadedFor &&
+      dataMatchesRequest &&
+      loadedWithoutSearch &&
+      !isRefreshing
+    ) {
+      optionsEmpty = !state[0]?.data?.length;
+    }
+  }
+  useEffect(() => {
+    if (optionsEmpty !== undefined) {
+      onOptionsEmptyChange?.(id, optionsEmpty);
+    }
+  }, [id, optionsEmpty, onOptionsEmptyChange]);
+  // Turning the option off, or removing the filter, drops its last result.
+  useEffect(() => {
+    if (!hidesWhenEmpty) {
+      return undefined;
+    }
+    return () => onOptionsEmptyChange?.(id, false);
+  }, [id, hidesWhenEmpty, onOptionsEmptyChange]);
   // Carries the round through rather than collapsing it to a boolean, so a
   // plugin keys its work on which re-initialization it is answering.
   const resolvedCascadeReinitTrigger =

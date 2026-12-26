@@ -60,6 +60,8 @@ export interface ControlItemsProps {
   filterToEdit?: Filter;
   customizationToEdit?: ChartCustomization;
   formFilter?: NativeFiltersFormItem;
+  /** Whether "Filter has default value" is checked in the form. */
+  hasDefaultValue?: boolean;
   removed?: boolean;
 }
 
@@ -80,6 +82,7 @@ export default function getControlItemsMap({
   filterToEdit,
   customizationToEdit,
   formFilter,
+  hasDefaultValue,
   removed,
 }: ControlItemsProps) {
   const controlPanelRegistry = getChartControlPanelRegistry();
@@ -183,14 +186,40 @@ export default function getControlItemsMap({
         customizationToEdit?.controlValues?.[controlItem.name] ??
         controlItem?.config?.default;
       // A control can be greyed out while one of the controls it names in
-      // `disabledByControls` is checked in the form.
+      // `disabledByControls` is checked in the form, or, with
+      // `disabledByDefaultValue`, while the filter has a default value.
       const disablingControls: string[] =
         controlItem.config.disabledByControls ?? [];
-      const isDisabledByControls = disablingControls.some(
+      const savedDefaultValue = ensureIsArray(
+        filterToEdit?.defaultDataMask?.filterState?.value,
+      );
+      // The checkbox is off for a falsy scalar default such as 0, which the API
+      // and imports accept, so the value itself is checked as well.
+      const hasDefault =
+        hasDefaultValue ||
+        ensureIsArray(
+          (formFilter && 'defaultDataMask' in formFilter
+            ? formFilter.defaultDataMask
+            : filterToEdit?.defaultDataMask
+          )?.filterState?.value,
+        ).length > 0;
+      const blockedByDefaultValue =
+        !!controlItem.config.disabledByDefaultValue && hasDefault;
+      const blockedByControls = disablingControls.some(
         name =>
           formFilter?.controlValues?.[name] ??
           filterToEdit?.controlValues?.[name],
       );
+      // A conflicting combination that was saved some other way (for example
+      // through the API) leaves the saved control enabled, so it can be
+      // undone here instead of locking every control involved.
+      const isSavedConflict =
+        !!filterToEdit?.controlValues?.[controlItem.name] &&
+        (disablingControls.some(name => filterToEdit?.controlValues?.[name]) ||
+          (!!controlItem.config.disabledByDefaultValue &&
+            savedDefaultValue.length > 0));
+      const isDisabledByControls =
+        !isSavedConflict && (blockedByControls || blockedByDefaultValue);
       const isControlDisabled =
         (controlItem.config.affectsDataMask && disabled) ||
         isDisabledByControls;
