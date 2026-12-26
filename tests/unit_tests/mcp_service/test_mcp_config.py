@@ -340,6 +340,28 @@ def test_reject_invalid_analytics_timeout(value: object) -> None:
             load({"MCP_ANALYTICS_TIMEOUT_SECONDS": value})
 
 
+@pytest.mark.parametrize("embedded", [True, False], ids=["embedded", "standalone"])
+def test_invalid_analytics_timeout_fails_at_startup(embedded: bool) -> None:
+    from runpy import run_path
+
+    from flask import Flask
+
+    from superset.extensions import appbuilder
+    from superset.mcp_service import flask_singleton
+
+    app = Flask(__name__)
+    app.config["MCP_ANALYTICS_TIMEOUT_SECONDS"] = 0
+    with (
+        app.app_context(),
+        patch.object(appbuilder, "_session", object() if embedded else None),
+        patch("superset.app.create_app", return_value=app) as create_app,
+        patch("superset.mcp_service.chart.registry.configure"),
+        pytest.raises(ValueError, match="MCP_ANALYTICS_TIMEOUT_SECONDS"),
+    ):
+        run_path(flask_singleton.__file__)
+    assert create_app.call_count == (0 if embedded else 1)
+
+
 def test_get_mcp_config_structured_output_is_opt_in() -> None:
     """Text-only results remain the default for bridge compatibility."""
     from superset.mcp_service.mcp_config import get_mcp_config

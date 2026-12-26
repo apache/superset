@@ -131,6 +131,7 @@ MCP_ANALYTICS_TIMEOUT_SECONDS = 90
 Clients cannot override this deadline. The `cache_timeout` parameter only
 controls cache lifetime. Nested calls share the outer call's deadline. A longer
 timeout can keep warehouse worker slots occupied for longer.
+Impala enforces its own `SQLLAB_TIMEOUT` in `fetch_data()`, so it can time out earlier.
 
 The deadline covers the complete tool call, including composed queries.
 A timeout error includes the call ID. Superset requests warehouse cancellation

@@ -1455,11 +1455,11 @@ def mcp_auth_hook(  # noqa: C901
         result = inner_wrapper(*args, **kwargs)
         return await result if is_async else result
 
-    from superset.mcp_service.worker import METADATA_ONLY_TOOLS
+    from superset.mcp_service.worker import ANALYTICS_READ_TOOLS, METADATA_ONLY_TOOLS
 
     metadata_only = tool_name in METADATA_ONLY_TOOLS
     # Match the full registered name so extension tools keep their own timeouts.
-    analytics_read = tool_name in {"query_dataset", "get_chart_data"}
+    analytics_read = tool_name in ANALYTICS_READ_TOOLS
 
     @functools.wraps(tool_func)
     async def worker_wrapper(*args: Any, **kwargs: Any) -> Any:
