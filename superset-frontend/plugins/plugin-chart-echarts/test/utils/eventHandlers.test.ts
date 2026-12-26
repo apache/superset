@@ -23,11 +23,10 @@ import {
 } from '../../src/types';
 import { allEventHandlers } from '../../src/utils/eventHandlers';
 
-function buildProps(
-  overrides: Partial<
-    BaseTransformedProps<QueryFormData> & CrossFilterTransformedProps
-  >,
-): BaseTransformedProps<QueryFormData> & CrossFilterTransformedProps {
+type EventHandlerProps = BaseTransformedProps<QueryFormData> &
+  CrossFilterTransformedProps<string[] | string[][]>;
+
+function buildProps(overrides: Partial<EventHandlerProps>): EventHandlerProps {
   return {
     formData: {} as QueryFormData,
     height: 400,
@@ -38,11 +37,11 @@ function buildProps(
     setDataMask: jest.fn(),
     emitCrossFilters: true,
     groupby: [],
-    labelMap: {},
+    labelMap: {} as Record<string, string[] | string[][]>,
     selectedValues: {},
     coltypeMapping: {},
     ...overrides,
-  } as BaseTransformedProps<QueryFormData> & CrossFilterTransformedProps;
+  } as EventHandlerProps;
 }
 
 test('cross-filter emits dimension value, not metric label, for single-metric chart', () => {
@@ -181,19 +180,41 @@ test('cross-filter does nothing when emitCrossFilters is false', () => {
   expect(setDataMask).not.toHaveBeenCalled();
 });
 
-test('cross-filter does nothing when name is missing from labelMap', () => {
+test('cross-filter does not emit when pie Total pseudo-element is clicked (name not in labelMap)', () => {
   const setDataMask = jest.fn();
   const props = buildProps({
-    groupby: ['topics'],
+    groupby: ['category'],
     labelMap: {
-      cancellations: ['cancellations'],
+      Electronics: ['Electronics'],
+      Clothing: ['Clothing'],
     },
     selectedValues: {},
     setDataMask,
   });
 
   const handlers = allEventHandlers(props);
-  // e.g. Pie "Other" category is not present in labelMap
+  // "Total" is a graphic text element rendered by showTotal; it is never a
+  // labelMap key, so clicking it must not emit any cross-filter.
+  handlers.click({ name: 'Total' });
+
+  expect(setDataMask).not.toHaveBeenCalled();
+});
+
+test('cross-filter does not emit for a name missing from labelMap', () => {
+  const setDataMask = jest.fn();
+  const props = buildProps({
+    groupby: ['category'],
+    labelMap: {
+      Electronics: ['Electronics'],
+      Clothing: ['Clothing'],
+    },
+    selectedValues: {},
+    setDataMask,
+  });
+
+  const handlers = allEventHandlers(props);
+  // A click on a name with no labelMap entry (here "Other" without its
+  // aggregated-slice key) must not emit any cross-filter.
   handlers.click({ name: 'Other' });
 
   expect(setDataMask).not.toHaveBeenCalled();
@@ -240,6 +261,188 @@ test('cross-filter still deselects a previously selected value that is missing f
         filters: [],
       },
     }),
+  );
+});
+
+test('cross-filter emits aggregated rows when pie Other slice is clicked with isOther flag', () => {
+  const setDataMask = jest.fn();
+  const props = buildProps({
+    groupby: ['category'],
+    labelMap: {
+      Electronics: ['Electronics'],
+      Clothing: ['Clothing'],
+      // The aggregated "Other" slice is stored under the __other__ prefix
+      // to avoid colliding with any real data row named "Other".
+      __other__Other: [['SmallA'], ['SmallB']],
+    },
+    selectedValues: {},
+    setDataMask,
+  });
+
+  const handlers = allEventHandlers(props);
+  // Simulate ECharts click event on the aggregated Other slice.
+  // The pie chart attaches the slice's labelMap key as data.selectionKey.
+  handlers.click({
+    name: 'Other',
+    data: { isOther: true, selectionKey: '__other__Other' },
+  });
+
+  expect(setDataMask).toHaveBeenCalledWith(
+    expect.objectContaining({
+      extraFormData: {
+        filters: [
+          {
+            col: 'category',
+            op: 'IN',
+            val: ['SmallA', 'SmallB'],
+          },
+        ],
+      },
+    }),
+  );
+});
+
+test('cross-filter emits correct filter for real data row named "Other" (no selectionKey)', () => {
+  const setDataMask = jest.fn();
+  const props = buildProps({
+    groupby: ['category'],
+    labelMap: {
+      // A real data row whose category value is literally "Other"
+      Other: ['Other'],
+      // The aggregated slice is stored separately under the __other__ prefix
+      __other__Other: [['SmallA'], ['SmallB']],
+    },
+    selectedValues: {},
+    setDataMask,
+  });
+
+  const handlers = allEventHandlers(props);
+  // Clicking a real "Other" row — no selectionKey, so it uses the plain name.
+  handlers.click({ name: 'Other' });
+
+  expect(setDataMask).toHaveBeenCalledWith(
+    expect.objectContaining({
+      extraFormData: {
+        filters: [
+          {
+            col: 'category',
+            op: 'IN',
+            val: ['Other'],
+          },
+        ],
+      },
+    }),
+  );
+});
+
+test('cross-filter does not emit when isOther slice has no labelMap entry', () => {
+  const setDataMask = jest.fn();
+  const props = buildProps({
+    groupby: ['category'],
+    labelMap: {
+      Electronics: ['Electronics'],
+      // __other__Other is NOT in labelMap — no rows were aggregated
+    },
+    selectedValues: {},
+    setDataMask,
+  });
+
+  const handlers = allEventHandlers(props);
+  handlers.click({
+    name: 'Other',
+    data: { isOther: true, selectionKey: '__other__Other' },
+  });
+
+  expect(setDataMask).not.toHaveBeenCalled();
+});
+
+test('cross-filter does not emit for an aggregated slice with multiple groupby columns', () => {
+  // Independent per-column IN filters would also match (US, B) and (CA, A),
+  // which can be visible slices of their own.
+  const setDataMask = jest.fn();
+  const onContextMenu = jest.fn();
+  const props = buildProps({
+    groupby: ['country', 'category'],
+    labelMap: {
+      'US, B': ['US', 'B'],
+      __other__Other: [
+        ['US', 'A'],
+        ['CA', 'B'],
+      ],
+    },
+    selectedValues: {},
+    setDataMask,
+    onContextMenu,
+  });
+  const data = { isOther: true, selectionKey: '__other__Other' };
+
+  const handlers = allEventHandlers(props);
+  handlers.click({ name: 'Other', data });
+  handlers.contextmenu({
+    name: 'Other',
+    data,
+    event: {
+      stop: jest.fn(),
+      event: { clientX: 1, clientY: 2 } as unknown as PointerEvent,
+    },
+  });
+
+  expect(setDataMask).not.toHaveBeenCalled();
+  expect(onContextMenu).toHaveBeenCalledWith(1, 2, {
+    drillToDetail: [],
+    crossFilter: undefined,
+    drillBy: undefined,
+  });
+});
+
+test.each([[['category']], [['country', 'category']]])(
+  'cross-filter deselects an aggregated slice grouped by %j',
+  groupby => {
+    const setDataMask = jest.fn();
+    const props = buildProps({
+      groupby,
+      labelMap: { __other__Other: [groupby.map(() => 'SmallA')] },
+      selectedValues: { 0: '__other__Other' },
+      setDataMask,
+    });
+
+    allEventHandlers(props).click({
+      name: 'Other',
+      data: { isOther: true, selectionKey: '__other__Other' },
+    });
+
+    expect(setDataMask).toHaveBeenCalledWith({
+      extraFormData: { filters: [] },
+      filterState: { value: null, selectedValues: null },
+    });
+  },
+);
+
+test('context menu on an aggregated slice offers no Drill By', () => {
+  const onContextMenu = jest.fn();
+  const props = buildProps({
+    groupby: ['category'],
+    labelMap: {
+      Electronics: ['Electronics'],
+      __other__Other: [['SmallA'], ['SmallB']],
+    },
+    selectedValues: {},
+    onContextMenu,
+  });
+
+  allEventHandlers(props).contextmenu({
+    name: 'Other',
+    data: { isOther: true, selectionKey: '__other__Other' },
+    event: {
+      stop: jest.fn(),
+      event: { clientX: 1, clientY: 2 } as unknown as PointerEvent,
+    },
+  });
+
+  expect(onContextMenu).toHaveBeenCalledWith(
+    1,
+    2,
+    expect.objectContaining({ drillToDetail: [], drillBy: undefined }),
   );
 });
 

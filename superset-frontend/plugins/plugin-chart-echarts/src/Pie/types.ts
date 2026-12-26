@@ -106,14 +106,16 @@ export const DEFAULT_FORM_DATA: EchartsPieFormData = {
 export type PieChartTransformedProps =
   BaseTransformedProps<EchartsPieFormData> &
     ContextMenuTransformedProps &
-    CrossFilterTransformedProps;
+    CrossFilterTransformedProps<string[] | string[][]>;
 
 export interface PieChartDataItem {
   name: string;
-  value: number;
+  value: number | null;
   itemStyle: {
     color: string;
     opacity: number;
   };
   isOther?: boolean;
+  /** Key of the slice in `labelMap` and `filterState.selectedValues`. */
+  selectionKey: string;
 }

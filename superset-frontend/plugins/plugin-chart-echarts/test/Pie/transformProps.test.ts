@@ -22,7 +22,7 @@ import {
   SqlaFormData,
 } from '@superset-ui/core';
 import { supersetTheme } from '@apache-superset/core/theme';
-import { t } from '@apache-superset/core/translation';
+import { configure, t } from '@apache-superset/core/translation';
 import type { PieSeriesOption } from 'echarts/charts';
 import type { LegendComponentOption } from 'echarts/components';
 import type {
@@ -36,6 +36,8 @@ import transformProps, {
 } from '../../src/Pie/transformProps';
 import { EchartsPieChartProps, PieChartDataItem } from '../../src/Pie/types';
 import { LegendOrientation, LegendType } from '../../src/types';
+import { OpacityEnum } from '../../src/constants';
+import { allEventHandlers } from '../../src/utils/eventHandlers';
 import { measureTextWidth } from '../../src/utils/series';
 
 const getGraphic = (transformed: ReturnType<typeof transformProps>) =>
@@ -572,6 +574,166 @@ test('legend sorting sort legend by data', () => {
     'C foo, C bar',
     'B foo, B bar',
     'E foo, E bar',
+  ]);
+});
+
+const getOtherCollisionProps = (selectedValues?: string[]) => {
+  const setDataMask = jest.fn();
+  const transformed = transformProps(
+    new ChartProps({
+      formData: {
+        colorScheme: 'bnbColors',
+        datasource: '3__table',
+        granularity_sqla: 'ds',
+        metric: 'metric',
+        groupby: ['category'],
+        viz_type: 'pie',
+        threshold_for_other: 10,
+      } as SqlaFormData,
+      width: 800,
+      height: 600,
+      emitCrossFilters: true,
+      hooks: { setDataMask },
+      filterState: selectedValues ? { selectedValues } : {},
+      queriesData: [
+        {
+          data: [
+            // Real categories spelled like keys of the aggregated slice
+            ['__other__Other', 40],
+            ['__other____other__Other', 30],
+            ['Other', 20],
+            ['SmallA', 5],
+            ['SmallB', 5],
+          ].map(([category, metric]) => ({
+            category,
+            metric,
+            metric__contribution: Number(metric) / 100,
+          })),
+        },
+      ],
+      theme: supersetTheme,
+    }) as EchartsPieChartProps,
+  );
+  const [{ data }] = transformed.echartOptions.series as {
+    data: PieChartDataItem[];
+  }[];
+  return { transformed, data, setDataMask };
+};
+
+test.each([
+  [0, ['__other__Other']],
+  [1, ['__other____other__Other']],
+  [2, ['Other']],
+  [3, ['SmallA', 'SmallB']],
+])(
+  'pie slice %i keeps its own cross-filter identity next to the Other slice',
+  (sliceIndex, expectedCategories) => {
+    const { transformed, data, setDataMask } = getOtherCollisionProps();
+    const slice = data[sliceIndex];
+    allEventHandlers(transformed).click({ name: slice.name, data: slice });
+
+    expect(setDataMask).toHaveBeenCalledTimes(1);
+    const [[{ extraFormData, filterState }]] = setDataMask.mock.calls;
+    expect(extraFormData.filters).toEqual([
+      { col: 'category', op: 'IN', val: expectedCategories },
+    ]);
+
+    // Feeding the emitted state back in restores exactly the clicked slice
+    const restored = getOtherCollisionProps(filterState.selectedValues);
+    expect(Object.keys(restored.transformed.selectedValues)).toEqual([
+      String(sliceIndex),
+    ]);
+    expect(restored.data.map(({ itemStyle }) => itemStyle.opacity)).toEqual(
+      data.map((_, index) =>
+        index === sliceIndex
+          ? OpacityEnum.NonTransparent
+          : OpacityEnum.SemiTransparent,
+      ),
+    );
+
+    // Clicking the restored slice again clears the cross-filter
+    allEventHandlers(restored.transformed).click({
+      name: slice.name,
+      data: restored.data[sliceIndex],
+    });
+    expect(restored.setDataMask).toHaveBeenCalledWith({
+      extraFormData: { filters: [] },
+      filterState: { value: null, selectedValues: null },
+    });
+  },
+);
+
+test('a saved Other selection still highlights under a translated label', () => {
+  const { transformed, data, setDataMask } = getOtherCollisionProps();
+  const otherIndex = data.findIndex(({ isOther }) => isOther);
+  allEventHandlers(transformed).click({
+    name: data[otherIndex].name,
+    data: data[otherIndex],
+  });
+  const [[{ filterState }]] = setDataMask.mock.calls;
+
+  configure({
+    languagePack: {
+      domain: 'superset',
+      locale_data: {
+        superset: {
+          '': {
+            domain: 'superset',
+            lang: 'fr',
+            plural_forms: 'nplurals=2; plural=(n != 1)',
+          },
+          Other: ['Autre'],
+        },
+      },
+    },
+  });
+  try {
+    const restored = getOtherCollisionProps(filterState.selectedValues);
+    expect(restored.data[otherIndex].name).toBe('Autre');
+    expect(Object.keys(restored.transformed.selectedValues)).toEqual([
+      String(otherIndex),
+    ]);
+    expect(restored.data[otherIndex].itemStyle.opacity).toBe(
+      OpacityEnum.NonTransparent,
+    );
+  } finally {
+    configure();
+  }
+});
+
+test('keeps a NULL metric as NULL while converting numeric strings', () => {
+  const transformed = transformProps(
+    new ChartProps({
+      formData: {
+        colorScheme: 'bnbColors',
+        datasource: '3__table',
+        granularity_sqla: 'ds',
+        metric: 'metric',
+        groupby: ['category'],
+        viz_type: 'pie',
+      } as SqlaFormData,
+      width: 800,
+      height: 600,
+      queriesData: [
+        {
+          data: [
+            { category: 'A', metric: '7' },
+            { category: 'B', metric: null },
+            { category: 'C', metric: 3 },
+          ],
+        },
+      ],
+      theme: supersetTheme,
+    }) as EchartsPieChartProps,
+  );
+  const [{ data }] = transformed.echartOptions.series as {
+    data: PieChartDataItem[];
+  }[];
+
+  expect(data.map(({ name, value }) => [name, value])).toEqual([
+    ['A', 7],
+    ['B', null],
+    ['C', 3],
   ]);
 });
 

@@ -20,3 +20,19 @@ import { CONTRIBUTION_SUFFIX } from './constants';
 
 export const getContributionLabel = (metricLabel: string) =>
   `${metricLabel}${CONTRIBUTION_SUFFIX}`;
+
+const OTHER_KEY_PREFIX = '__other__';
+
+/**
+ * Identity of a pie slice in `labelMap` and in the persisted
+ * `filterState.selectedValues`.
+ *
+ * The aggregated "Other" slice is prefixed to set it apart from a category
+ * named "Other". A category label that itself starts with the prefix has the
+ * prefix doubled, so no category can produce the aggregated slice's key. All
+ * remaining labels are their own key.
+ */
+export const getSliceKey = (name: string, isOther = false): string =>
+  isOther || name.startsWith(OTHER_KEY_PREFIX)
+    ? `${OTHER_KEY_PREFIX}${name}`
+    : name;

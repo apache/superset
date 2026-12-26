@@ -56,7 +56,7 @@ import { defaultGrid } from '../defaults';
 import { convertInteger } from '../utils/convertInteger';
 import { getDefaultTooltip } from '../utils/tooltip';
 import { LegendOrientation, Refs } from '../types';
-import { getContributionLabel } from './utils';
+import { getContributionLabel, getSliceKey } from './utils';
 import { applyLabelOverflow } from './labelOverflow';
 
 // Upper bound for a single legend item's text, so one long name can't take a
@@ -373,6 +373,8 @@ export default function transformProps(
       return false;
     });
     const otherName = t('Other');
+    // Keyed on the untranslated word, so a saved selection survives a locale change
+    const otherKey = getSliceKey('Other', true);
     otherTooltipData.push([
       t('Total'),
       numberFormatter(otherSum),
@@ -386,27 +388,37 @@ export default function transformProps(
           color: theme.colorText,
           opacity:
             filterState.selectedValues &&
-            !filterState.selectedValues.includes(otherName)
+            !filterState.selectedValues.includes(otherKey)
               ? OpacityEnum.SemiTransparent
               : OpacityEnum.NonTransparent,
         },
         isOther: true,
+        selectionKey: otherKey,
       };
     }
   }
 
-  const labelMap = data.reduce((acc: Record<string, string[]>, datum) => {
-    const label = extractGroupbyLabel({
-      datum,
-      groupby: groupbyLabels,
-      coltypeMapping,
-      timeFormatter: getTimeFormatter(dateFormat),
-    });
-    return {
-      ...acc,
-      [label]: groupbyLabels.map(col => datum[col] as string),
-    };
-  }, {});
+  const labelMap = data.reduce(
+    (acc: Record<string, string[] | string[][]>, datum) => {
+      const label = extractGroupbyLabel({
+        datum,
+        groupby: groupbyLabels,
+        coltypeMapping,
+        timeFormatter: getTimeFormatter(dateFormat),
+      });
+      return {
+        ...acc,
+        [getSliceKey(label)]: groupbyLabels.map(col => datum[col] as string),
+      };
+    },
+    {},
+  );
+
+  if (otherDatum && otherRows.length > 0) {
+    labelMap[otherDatum.selectionKey] = otherRows.map(row =>
+      groupbyLabels.map(col => row[col] as string),
+    );
+  }
 
   const {
     setDataMask = () => {},
@@ -421,7 +433,7 @@ export default function transformProps(
   const isSliceVisible = (name: string) => legendState?.[name] !== false;
   let totalValue = 0;
 
-  const transformedData: PieSeriesOption[] = data.map(datum => {
+  const transformedData: PieChartDataItem[] = data.map(datum => {
     const name = extractGroupbyLabel({
       datum,
       groupby: groupbyLabels,
@@ -429,8 +441,10 @@ export default function transformProps(
       timeFormatter: getTimeFormatter(dateFormat),
     });
 
+    const selectionKey = getSliceKey(name);
     const isFiltered =
-      filterState.selectedValues && !filterState.selectedValues.includes(name);
+      filterState.selectedValues &&
+      !filterState.selectedValues.includes(selectionKey);
     const value = datum[metricLabel];
 
     if (
@@ -441,8 +455,12 @@ export default function transformProps(
     }
 
     return {
-      value,
+      // Number() coerces the value at runtime (datum[metricLabel] may be a
+      // string when the backend serialises numeric columns as text). NULL
+      // stays NULL rather than becoming 0.
+      value: value === null || value === undefined ? null : Number(value),
       name,
+      selectionKey,
       itemStyle: {
         color: colorFn(name, sliceId),
         opacity: isFiltered
@@ -461,7 +479,7 @@ export default function transformProps(
   const selectedValues = (filterState.selectedValues || []).reduce(
     (acc: Record<string, number>, selectedValue: string) => {
       const index = transformedData.findIndex(
-        ({ name }) => name === selectedValue,
+        ({ selectionKey }) => selectionKey === selectedValue,
       );
       return {
         ...acc,
@@ -682,7 +700,8 @@ export default function transformProps(
           backgroundColor: theme.colorBgContainer,
         },
       },
-      data: transformedData,
+      // ECharts draws a null value as missing data, but its types leave null out.
+      data: transformedData as PieSeriesOption['data'],
     },
   ];
 
