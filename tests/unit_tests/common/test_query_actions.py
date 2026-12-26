@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
@@ -34,6 +35,7 @@ from superset.common.query_actions import (
     get_query_results_with_timing,
 )
 from superset.common.query_object import QueryObject
+from superset.connectors.sqla.models import BaseDatasource
 from superset.exceptions import QueryObjectValidationError
 from superset.utils.core import QueryObjectFilterClause
 
@@ -106,6 +108,57 @@ def test_prepare_samples_query_marks_query_as_system_sampling() -> None:
     assert prepared.extras.get("system_sampling") is True
     assert "system_sampling" not in query_obj.extras
     assert query_obj.extras is original_extras
+
+
+@pytest.mark.parametrize("timed", [False, True])
+@pytest.mark.parametrize("query_datasource", [False, True])
+@pytest.mark.parametrize("force_cached", [False, True])
+def test_samples_refuse_unsupported_datasource_before_acquisition(
+    timed: bool, query_datasource: bool, force_cached: bool
+) -> None:
+    """Both result dispatchers refuse samples before cache or provider work."""
+    datasource: SimpleNamespace = SimpleNamespace(supports_samples=False, columns=[])
+    context: MagicMock = MagicMock()
+    context.datasource = (
+        SimpleNamespace(supports_samples=True) if query_datasource else datasource
+    )
+    query: QueryObject = QueryObject(columns=["region"], metrics=["count"])
+    if query_datasource:
+        query.datasource = cast(BaseDatasource, datasource)
+    acquire: MagicMock
+    with patch(
+        "superset.common.query_actions._get_full_with_timing",
+        return_value=({}, QueryAcquisitionTiming(0, 0, 0, 0), 0),
+    ) as acquire:
+        with pytest.raises(
+            QueryObjectValidationError,
+            match=r"^Samples are not available for this datasource type\.$",
+        ):
+            (get_query_results_with_timing if timed else get_query_results)(
+                ChartDataResultType.SAMPLES, context, query, force_cached
+            )
+        acquire.assert_not_called()
+    assert query.columns == ["region"]
+    assert query.metrics == ["count"]
+    assert "system_sampling" not in query.extras
+
+
+@pytest.mark.parametrize("explicit_support", [False, True])
+def test_samples_keep_supported_and_legacy_datasources(explicit_support: bool) -> None:
+    """The optional capability preserves samples for existing dataset classes."""
+    datasource: SimpleNamespace = SimpleNamespace(columns=[{"column_name": "region"}])
+    if explicit_support:
+        datasource.supports_samples = True
+    context: MagicMock = MagicMock(datasource=datasource)
+    query: QueryObject = QueryObject(columns=[], metrics=["count"])
+
+    prepared: QueryObject = _prepare_samples_query(context, query)
+
+    assert prepared.columns == ["region"]
+    assert prepared.metrics is None
+    assert prepared.extras["system_sampling"] is True
+    assert query.columns == []
+    assert query.metrics == ["count"]
 
 
 def test_timed_dataframe_result_uses_sidecar_and_continuous_total() -> None:
