@@ -2767,6 +2767,11 @@ SQL datasets and external semantic views. Use names returned by discovery,
 not display labels or provider IDs. `get_table` also validates filter names
 before running a query.
 
+`get_dataset_info` includes `is_calculated` in its default column fields and
+in discovery column pages. Use calculated fields by name in `query_dataset`.
+The flag does not expose the SQL expression. An explicit `column_fields` list
+still selects only the requested fields and `column_name`.
+
 `list_datasets` searches table name, **description**, schema, and SQL using
 escaped, case-insensitive substring matching. Write descriptions with business
 terminology to make differently named datasets discoverable. A complete UUID

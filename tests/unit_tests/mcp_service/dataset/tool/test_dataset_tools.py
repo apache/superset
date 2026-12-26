@@ -1152,6 +1152,34 @@ async def test_invalid_filter_column_raises(mcp_server):
             )
 
 
+@pytest.mark.asyncio
+async def test_column_origin_without_exposing_sql() -> None:
+    """Default metadata identifies calculations without exposing their SQL."""
+    dataset = create_mock_dataset(
+        columns=[
+            SimpleNamespace(column_name="price", expression=None),
+            SimpleNamespace(column_name="meta.id", expression='"meta"."id"'),
+            SimpleNamespace(column_name="cost", expression="secret_fn(price)"),
+        ]
+    )
+    with patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset):
+        async with Client(mcp) as client:
+            result = await client.call_tool(
+                "get_dataset_info", {"request": {"identifier": 1}}
+            )
+            tool = await mcp.get_tool("get_dataset_info")
+    data = json.loads(result.content[0].text)
+    assert [c["is_calculated"] for c in data["columns"]] == [False, False, True]
+    assert all("expression" not in c for c in data["columns"])
+    assert "secret_fn" not in str(result)
+    assert tool is not None
+    assert tool.output_schema is not None
+    validate(instance=result.structured_content, schema=tool.output_schema)
+    for column in data["columns"]:
+        del column["is_calculated"]
+    validate(instance=data, schema=tool.output_schema)
+
+
 def test_database_name_filter_accepted():
     """Test that database_name is accepted as a valid filter column.
 
