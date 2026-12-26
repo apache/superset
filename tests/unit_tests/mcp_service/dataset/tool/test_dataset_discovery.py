@@ -116,6 +116,7 @@ def catalog(session, monkeypatch):
             "verbose_name",
             "description",
             "d3format",
+            "currency",
         ],
     }
     tables = {}
@@ -461,3 +462,24 @@ def test_blank_metric_discovery_search_is_absent(
     )
     assert len(result.items) == 30
     assert not any("LIKE" in statement.upper() for statement in statements)
+
+
+@pytest.mark.parametrize(
+    "currency", [None, {}, {"symbol": "EUR", "symbolPosition": "suffix"}]
+)
+def test_metric_discovery_projects_currency(catalog, session, currency) -> None:
+    """Paged SQL reads expose currency only when a symbol exists."""
+    metrics = Table("sql_metrics", MetaData(), autoload_with=session.connection())
+    session.execute(metrics.update().where(metrics.c.id == 1).values(currency=currency))
+    result = discover_dataset(
+        GetDatasetInfoRequest(
+            identifier=1, discovery={"section": "metrics", "page_size": 1}
+        )
+    )
+    data = result.model_dump(mode="json")
+    assert data["items"][0]["d3format"] == ".2f"
+    if currency:
+        assert data["items"][0]["currency"] == currency
+    else:
+        assert "currency" not in data["items"][0]
+    assert data["has_more"] is True
