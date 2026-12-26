@@ -46,31 +46,33 @@ class UpdateAnnotationCommand(BaseCommand):
         self._model_id = model_id
         self._properties = data.copy()
         self._layer_id = layer_id
-        self._model: Optional[Annotation] = None
 
     @transaction(on_error=partial(on_error, reraise=AnnotationUpdateFailedError))
     def run(self) -> Model:
-        self.validate()
-        assert self._model
-        return AnnotationDAO.update(self._model, self._properties)
+        model, properties = self._validate()
+        return AnnotationDAO.update(model, properties)
 
     def validate(self) -> None:
+        self._validate()
+
+    def _validate(self) -> tuple[Annotation, dict[str, Any]]:
         exceptions: list[ValidationError] = []
-        layer_id: Optional[int] = self._properties.get("layer")
-        short_descr: str = self._properties.get("short_descr", "")
+        properties = self._properties.copy()
+        layer_id: Optional[int] = properties.get("layer")
+        short_descr: str = properties.get("short_descr", "")
 
         # Validate/populate model exists
-        self._model = AnnotationDAO.find_by_id(self._model_id)
-        if not self._model:
+        model = AnnotationDAO.find_by_id(self._model_id)
+        if not model:
             raise AnnotationNotFoundError()
-        if self._layer_id is not None and self._model.layer_id != self._layer_id:
+        if self._layer_id is not None and model.layer_id != self._layer_id:
             raise AnnotationNotFoundError()
         # Validate/populate layer exists
         if layer_id:
             annotation_layer = AnnotationLayerDAO.find_by_id(layer_id)
             if not annotation_layer:
                 raise AnnotationLayerNotFoundError()
-            self._properties["layer"] = annotation_layer
+            properties["layer"] = annotation_layer
 
             # Validate short descr uniqueness on this layer
             if not AnnotationDAO.validate_update_uniqueness(
@@ -80,7 +82,7 @@ class UpdateAnnotationCommand(BaseCommand):
             ):
                 exceptions.append(AnnotationUniquenessValidationError())
         else:
-            self._properties["layer"] = self._model.layer
+            properties["layer"] = model.layer
 
         # Validate date time sanity against the effective range, so a
         # partial update cannot invert the stored start/end dates. Only
@@ -91,21 +93,20 @@ class UpdateAnnotationCommand(BaseCommand):
         # comparing (and persisting) so the comparison cannot raise
         # TypeError.
         for field in ("start_dttm", "end_dttm"):
-            if self._properties.get(field) is not None:
-                self._properties[field] = to_naive_utc(self._properties[field])
+            if properties.get(field) is not None:
+                properties[field] = to_naive_utc(properties[field])
         start_dttm: Optional[datetime] = (
-            self._properties.get("start_dttm") or self._model.start_dttm
+            properties.get("start_dttm") or model.start_dttm
         )
-        end_dttm: Optional[datetime] = (
-            self._properties.get("end_dttm") or self._model.end_dttm
-        )
+        end_dttm: Optional[datetime] = properties.get("end_dttm") or model.end_dttm
 
         dates_changed = any(
-            self._properties.get(field) is not None
-            for field in ("start_dttm", "end_dttm")
+            properties.get(field) is not None for field in ("start_dttm", "end_dttm")
         )
         if dates_changed and start_dttm and end_dttm and end_dttm < start_dttm:
             exceptions.append(AnnotationDatesValidationError())
 
         if exceptions:
             raise AnnotationInvalidError(exceptions=exceptions)
+
+        return model, properties

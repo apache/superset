@@ -43,21 +43,25 @@ class CreateAnnotationCommand(BaseCommand):
 
     @transaction(on_error=partial(on_error, reraise=AnnotationCreateFailedError))
     def run(self) -> Model:
-        self.validate()
-        return AnnotationDAO.create(attributes=self._properties)
+        properties = self._validate()
+        return AnnotationDAO.create(attributes=properties)
 
     def validate(self) -> None:
+        self._validate()
+
+    def _validate(self) -> dict[str, Any]:
         exceptions: list[ValidationError] = []
-        layer_id: Optional[int] = self._properties.get("layer")
+        properties = self._properties.copy()
+        layer_id: Optional[int] = properties.get("layer")
         # Payload datetimes may be tz-aware; the columns store naive UTC.
         # Normalize before comparing (and persisting) so a mixed
         # aware/naive pair cannot raise TypeError.
         for field in ("start_dttm", "end_dttm"):
-            if self._properties.get(field) is not None:
-                self._properties[field] = to_naive_utc(self._properties[field])
-        start_dttm: Optional[datetime] = self._properties.get("start_dttm")
-        end_dttm: Optional[datetime] = self._properties.get("end_dttm")
-        short_descr = self._properties.get("short_descr", "")
+            if properties.get(field) is not None:
+                properties[field] = to_naive_utc(properties[field])
+        start_dttm: Optional[datetime] = properties.get("start_dttm")
+        end_dttm: Optional[datetime] = properties.get("end_dttm")
+        short_descr = properties.get("short_descr", "")
 
         # Validate/populate model exists
         if not layer_id and not isinstance(layer_id, int):
@@ -65,7 +69,7 @@ class CreateAnnotationCommand(BaseCommand):
         annotation_layer = AnnotationLayerDAO.find_by_id(layer_id)
         if not annotation_layer:
             raise AnnotationLayerNotFoundError()
-        self._properties["layer"] = annotation_layer
+        properties["layer"] = annotation_layer
 
         # Validate short descr uniqueness on this layer
         if not AnnotationDAO.validate_update_uniqueness(layer_id, short_descr):
@@ -77,3 +81,5 @@ class CreateAnnotationCommand(BaseCommand):
 
         if exceptions:
             raise AnnotationInvalidError(exceptions=exceptions)
+
+        return properties
