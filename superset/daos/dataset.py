@@ -18,11 +18,12 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any
 
 from sqlalchemy import or_, select
 from sqlalchemy.exc import NoSuchTableError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, Query
+from sqlalchemy.sql.elements import ColumnElement
 
 from superset.connectors.sqla.models import (
     RLSFilterTables,
@@ -71,7 +72,23 @@ PARTITION_MAPPING_ATTRIBUTES = frozenset(
 DATASET_CUSTOM_FIELDS: dict[str, list[str]] = {
     "database_name": ["eq", "like", "ilike"],
     "editor": ["eq", "in"],
+    "certified": ["eq"],
 }
+
+
+def _certified_clause(c: ColumnOperator) -> ColumnElement[bool]:
+    """Predicate for the boolean certification flag.
+
+    Shares ``dataset_certified_clause`` with the REST dataset list so the two
+    surfaces cannot disagree on what "certified" means.
+    """
+    from superset.datasets.filters import dataset_certified_clause
+
+    if c.opr != "eq":
+        raise ValueError(f"certified only supports 'eq'; got '{c.opr}'")
+    if not isinstance(c.value, bool):
+        raise ValueError("certified requires a boolean value")
+    return dataset_certified_clause(c.value)
 
 
 class DatasetDAO(BaseDAO[SqlaTable]):
@@ -150,6 +167,8 @@ class DatasetDAO(BaseDAO[SqlaTable]):
                         SqlaTable.id.in_(editor_subq),  # type: ignore[attr-defined,unused-ignore]
                     )
                 )
+            elif c.col == "certified":
+                query = query.filter(_certified_clause(c))
             else:
                 remaining_operators.append(c)
 
@@ -271,9 +290,51 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             return False
 
     @staticmethod
+    def default_catalog_aliases(
+        database: Database, default_catalog: str | None
+    ) -> set[str]:
+        """Stored spellings that name the database's default catalog.
+
+        A connection limited to its default catalog can only mean that catalog,
+        but earlier versions stored it as the URI spelled it (eg, ``my_db`` for
+        Snowflake's ``MY_DB``). Every stored value the engine folds onto the
+        default is the same catalog, so identity matching must treat them alike
+        or a legacy row and a new one become twins of one physical table. With
+        multi-catalog enabled another spelling may be a distinct catalog, so
+        only the default itself is returned.
+        """
+        if default_catalog is None:
+            return set()
+        if not database.folds_catalog_spellings() or database.id is None:
+            return {default_catalog}
+
+        # avoid app-init regression: see ``validate_uniqueness``.
+        from superset.models.helpers import (  # pylint: disable=import-outside-toplevel
+            skip_visibility_filter,
+        )
+
+        # Soft-deleted rows count too: they block creates and restores.
+        with skip_visibility_filter(db.session, SqlaTable):
+            stored = {
+                catalog
+                for (catalog,) in db.session.query(SqlaTable.catalog)
+                .filter(
+                    SqlaTable.database_id == database.id,
+                    SqlaTable.catalog.is_not(None),
+                )
+                .distinct()
+            }
+        return {default_catalog} | {
+            catalog
+            for catalog in stored
+            if database.normalize_catalog(catalog) == default_catalog
+        }
+
+    @staticmethod
     def _catalog_identity_filter(
         catalog: str | None,
         default_catalog: str | None,
+        database: Database | None = None,
     ) -> Any:
         """Null-aware catalog predicate for physical-identity matching.
 
@@ -285,12 +346,18 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         counts as the same physical table and let a default-catalog twin slip
         through.
 
-        - probe is the default catalog  → match ``= default`` OR ``IS NULL``
+        - probe is the default catalog  → match any stored spelling of the
+          default (see ``default_catalog_aliases``) OR ``IS NULL``
         - probe is ``None`` (no catalog support) → match ``IS NULL``
         - probe is a non-default catalog → match ``= probe`` exactly
         """
         if catalog is not None and catalog == default_catalog:
-            return or_(SqlaTable.catalog == catalog, SqlaTable.catalog.is_(None))
+            aliases = (
+                DatasetDAO.default_catalog_aliases(database, default_catalog)
+                if database is not None
+                else {catalog}
+            )
+            return or_(SqlaTable.catalog.in_(aliases), SqlaTable.catalog.is_(None))
         if catalog is None:
             return SqlaTable.catalog.is_(None)
         return SqlaTable.catalog == catalog
@@ -304,7 +371,7 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         # The catalog might not be set even if the database supports catalogs, in case
         # multi-catalog is disabled.
         default_catalog = database.get_default_catalog()
-        catalog = table.catalog or default_catalog
+        catalog = database.normalize_catalog(table.catalog) or default_catalog
 
         # Bypass the soft-delete visibility filter so a soft-deleted row with
         # the same physical identity still blocks the create. Otherwise a
@@ -330,10 +397,26 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         )
 
         with skip_visibility_filter(db.session, SqlaTable):
+            # Another stored spelling of the default catalog only claims the
+            # table for a new dataset, or for a save that moves this one to
+            # another catalog value. A legacy twin pair (``my_db`` and ``MY_DB``
+            # rows for one table) predates this matching; widening an unchanged
+            # save would block every edit and re-import of either row.
+            widen = dataset_id is None or (
+                (
+                    db.session.query(SqlaTable.catalog)
+                    .filter(SqlaTable.id == dataset_id)
+                    .scalar()
+                    or default_catalog
+                )
+                != catalog
+            )
             dataset_query = db.session.query(SqlaTable).filter(
                 SqlaTable.table_name == table.table,
                 SqlaTable.schema == table.schema,
-                DatasetDAO._catalog_identity_filter(catalog, default_catalog),
+                DatasetDAO._catalog_identity_filter(
+                    catalog, default_catalog, database if widen else None
+                ),
                 SqlaTable.database_id == database.id,
             )
 
@@ -393,7 +476,10 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         default_catalog = model.database.get_default_catalog()
         probe_table_name = table.table if table else model.table_name
         probe_schema = table.schema if table else model.schema
-        probe_catalog = (table.catalog if table else model.catalog) or default_catalog
+        probe_catalog = (
+            model.database.normalize_catalog(table.catalog if table else model.catalog)
+            or default_catalog
+        )
         # This is a best-effort read for a friendly early error; it does not
         # lock, so two concurrent creates could both pass it. That race is
         # benign: the DB-level UniqueConstraint on
@@ -404,7 +490,9 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             db.session.query(SqlaTable.id)
             .filter(
                 SqlaTable.database_id == model.database_id,
-                DatasetDAO._catalog_identity_filter(probe_catalog, default_catalog),
+                DatasetDAO._catalog_identity_filter(
+                    probe_catalog, default_catalog, model.database
+                ),
                 SqlaTable.schema == probe_schema,
                 SqlaTable.table_name == probe_table_name,
                 SqlaTable.id != model.id,
@@ -438,13 +526,15 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         )
 
         default_catalog = database.get_default_catalog()
-        catalog = table.catalog or default_catalog
+        catalog = database.normalize_catalog(table.catalog) or default_catalog
         with skip_visibility_filter(db.session, SqlaTable):
             return (
                 db.session.query(SqlaTable)
                 .filter(
                     SqlaTable.database_id == database.id,
-                    DatasetDAO._catalog_identity_filter(catalog, default_catalog),
+                    DatasetDAO._catalog_identity_filter(
+                        catalog, default_catalog, database
+                    ),
                     SqlaTable.schema == table.schema,
                     SqlaTable.table_name == table.table,
                     SqlaTable.deleted_at.is_not(None),
@@ -1059,7 +1149,7 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         return query.one_or_none()
 
     @classmethod
-    def get_filterable_columns_and_operators(cls) -> Dict[str, List[str]]:
+    def get_filterable_columns_and_operators(cls) -> dict[str, list[str]]:
         filterable = super().get_filterable_columns_and_operators()
         # Add custom fields
         filterable.update(DATASET_CUSTOM_FIELDS)

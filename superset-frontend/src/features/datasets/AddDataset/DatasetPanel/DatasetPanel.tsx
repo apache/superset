@@ -182,13 +182,13 @@ const DEFAULT_PAGE_SIZE = 25;
 // Define the columns for Table instance
 export const tableColumnDefinition: ColumnsType<ITableColumn> = [
   {
-    title: 'Column Name',
+    title: t('Column name'),
     dataIndex: 'name',
     key: 'name',
     sorter: (a: ITableColumn, b: ITableColumn) => a.name.localeCompare(b.name),
   },
   {
-    title: 'Datatype',
+    title: t('Data type'),
     dataIndex: 'type',
     key: 'type',
     width: '100px',

@@ -21,17 +21,15 @@ from __future__ import annotations
 import logging
 import re
 import warnings
-from collections.abc import Collection, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Collection, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta
 from inspect import signature
 from re import Match, Pattern
 from typing import (
     Any,
-    Callable,
     cast,
-    ContextManager,
     NamedTuple,
     Optional,
     TYPE_CHECKING,
@@ -932,6 +930,11 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
     # driver exposes it. This does not enable SQL Lab's cross-process stop path.
     supports_cancel_on_live_cursor = False
 
+    # Does canceling a query depend on its SQL Lab ``Query`` row? Chart-data runs
+    # have no such row (``query.id`` is ``None``), so an engine that sets this can
+    # cancel queries in SQL Lab but never a chart's.
+    cancel_requires_query_row = False
+
     @classmethod
     def can_cancel_live_cursor(  # pylint: disable=unused-argument
         cls, driver: str, cursor: Any
@@ -1445,6 +1448,25 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         return None
 
     @classmethod
+    def normalize_catalog(
+        cls,
+        database: Database,  # pylint: disable=unused-argument
+        catalog: str,
+    ) -> str:
+        """
+        Return the stored name of a catalog that a user or an import refers to.
+
+        Engines that fold unquoted identifiers may know one catalog under several
+        spellings (``sales`` and ``SALES`` in Snowflake). Returning the default
+        catalog's stored name for each of its spellings keeps datasets from
+        splitting over them, and lets a bundle exported from one deployment be
+        imported into another whose connection spells the catalog differently.
+        Callers apply it only to connections limited to their default catalog,
+        where no other catalog can be meant.
+        """
+        return catalog
+
+    @classmethod
     def get_default_schema(cls, database: Database, catalog: str | None) -> str | None:
         """
         Return the default schema for a catalog in a given database.
@@ -1663,7 +1685,7 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         catalog: str | None = None,
         schema: str | None = None,
         source: utils.QuerySource | None = None,
-    ) -> ContextManager[Engine]:
+    ) -> AbstractContextManager[Engine]:
         """
         Return an engine context manager.
 

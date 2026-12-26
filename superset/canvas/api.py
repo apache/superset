@@ -73,7 +73,9 @@ from superset.commands.canvas.draft import (
     CreateCanvasDraftCommand,
     DeleteCanvasDraftCommand,
     draft_payload,
+    has_open_draft,
     load_draft,
+    RebaseCanvasDraftCommand,
     RewindCanvasDraftCommand,
     save_notes,
 )
@@ -111,8 +113,14 @@ from superset.versioning.api_helpers import (
     list_versions_endpoint,
     PathEntityResponseError,
     resolve_endpoint_path_entity,
+    stale_restore_message,
 )
-from superset.versioning.etag import set_version_etag_by_uuid
+from superset.versioning.etag import (
+    is_conditional_write,
+    set_version_etag,
+    set_version_etag_by_uuid,
+    StaleEntityError,
+)
 from superset.versioning.schemas import VersionListItemSchema
 from superset.views.base_api import (
     BaseSupersetModelRestApi,
@@ -358,6 +366,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         "apply_draft_operations",
         "undo_draft",
         "redo_draft",
+        "rebase_draft",
         "commit_draft",
         "delete_draft",
         "get_placement_data",
@@ -380,6 +389,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         "apply_draft_operations": "write",
         "undo_draft": "write",
         "redo_draft": "write",
+        "rebase_draft": "write",
         "commit_draft": "write",
         "delete_draft": "write",
         "get_placement_data": "read",
@@ -548,10 +558,11 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         post:
           summary: Create a canvas showing what a dashboard shows
           description: >-
-            Copies the dashboard's layout, charts, native filters, cross-filter
-            scopes and settings into a new canvas and leaves the dashboard as it
-            is. The charts stay the same saved charts. Anything the canvas does
-            not model is listed in `report` rather than blocking the conversion.
+            Copies the dashboard's layout, charts, native filters and settings
+            into a new canvas and leaves the dashboard as it is. The charts stay
+            the same saved charts. Anything the canvas does not model, such as
+            cross-filtering, is listed in `report` rather than blocking the
+            conversion.
           parameters:
           - in: path
             schema:
@@ -852,6 +863,11 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                             description: >-
                               Whether the current user may apply operations to
                               this canvas
+                          openDraft:
+                            type: boolean
+                            description: >-
+                              Whether the current user has a draft of this
+                              canvas open, which Edit resumes
             401:
               $ref: '#/components/responses/401'
             404:
@@ -859,13 +875,15 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         """
         canvas = _get_canvas(id_or_uuid)
         definition = CanvasDAO.load(canvas)
+        can_edit = _can_edit(canvas)
         return self.response(
             200,
             result={
                 "version": canvas.definition_version,
                 "revision": canvas.revision,
                 "definition": definition,
-                "canEdit": _can_edit(canvas),
+                "canEdit": can_edit,
+                "openDraft": can_edit and has_open_draft(canvas),
                 **resolve_scopes(definition),
                 **render_context(definition),
             },
@@ -954,7 +972,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
     )
     @_handle_canvas_errors
     def create_draft(self, id_or_uuid: str) -> Response:
-        """Start a draft of a canvas.
+        """Start a draft of a canvas, or resume the caller's open one.
         ---
         post:
           summary: Start a private draft of a canvas
@@ -962,12 +980,17 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             Copies the canvas's current definition into a draft only the caller
             can see. Send the returned token in the `X-Canvas-Draft` header to
             read, change, commit or delete the draft; it never goes in a URL.
+            If the caller already has a draft of this canvas open, that draft
+            is returned instead with `resumed` set, rebased onto the canvas if
+            it changed since; `dropped` lists operations that no longer apply.
           parameters:
           - in: path
             schema:
               type: string
             name: id_or_uuid
           responses:
+            200:
+              description: The caller's open draft, resumed
             201:
               description: The draft's token and revisions
             403:
@@ -977,8 +1000,14 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         """
         draft = CreateCanvasDraftCommand(id_or_uuid).run()
         return self.response(
-            201,
-            result={"token": draft.token, **draft_payload(draft, resolved=False)},
+            200 if draft.resumed else 201,
+            result={
+                "token": draft.token,
+                **draft_payload(draft, resolved=False),
+                "resumed": draft.resumed,
+                "dropped": draft.dropped,
+                "unchecked": draft.unchecked,
+            },
         )
 
     @expose("/draft", methods=("GET",))
@@ -1179,6 +1208,62 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         report(canvas_id=draft.canvas_id)
         return self.response(200, result=draft_payload(draft))
 
+    @expose("/draft/rebase", methods=("POST",))
+    @protect()
+    @safe
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.rebase_draft",
+        log_to_statsd=False,
+        allow_extra_payload=True,
+    )
+    @_handle_canvas_errors
+    def rebase_draft(self, *, add_extra_log_payload: LogPayload) -> Response:
+        """Carry the draft named by the `X-Canvas-Draft` header onto the canvas.
+        ---
+        post:
+          summary: Rebase a canvas draft onto the latest canvas
+          description: >-
+            Replays the draft's operations on the canvas as it is published
+            now, so a draft whose canvas changed since it started can be
+            committed. Operations that no longer apply are left out and listed
+            in `dropped`; the rest are kept. Does nothing if the canvas has not
+            changed. `revision` must be the draft's current revision.
+          requestBody:
+            required: true
+            content:
+              application/json:
+                schema:
+                  type: object
+                  required: [revision]
+                  properties:
+                    revision:
+                      type: integer
+          responses:
+            200:
+              description: The draft after the rebase, as the definition response
+            400:
+              $ref: '#/components/responses/400'
+            404:
+              $ref: '#/components/responses/404'
+            409:
+              description: The draft changed since `revision`
+        """
+        try:
+            body = CommitDraftRequest.model_validate(request.get_json(silent=True))
+        except PydanticValidationError as ex:
+            return self.response(400, message=_pydantic_errors(ex))
+        draft = RebaseCanvasDraftCommand(_draft_token(), body.revision).run()
+        add_extra_log_payload(canvas_id=draft.canvas_id)
+        return self.response(
+            200,
+            result={
+                **draft_payload(draft),
+                "dropped": draft.dropped,
+                "unchecked": draft.unchecked,
+            },
+        )
+
     @expose("/draft/commit", methods=("POST",))
     @protect()
     @safe
@@ -1317,6 +1402,12 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                             items: {}
                           timeRange:
                             type: string
+                          semanticSelectionVersion:
+                            type: string
+                            description: >-
+                              For a semantic view, the selection version the
+                              filter's column was picked under; a versioned
+                              view refuses a filter without its current one.
           responses:
             200:
               description: The placement's datasets
@@ -1341,6 +1432,37 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                                   type: array
                                   items:
                                     type: object
+                                coltypes:
+                                  type: object
+                                  additionalProperties:
+                                    type: integer
+                                fields:
+                                  type: object
+                                  description: >-
+                                    Display metadata for selected, unambiguous
+                                    datasource fields.
+                                  additionalProperties:
+                                    type: object
+                                    required: [role]
+                                    properties:
+                                      role:
+                                        type: string
+                                        enum: [metric, dimension]
+                                      verbose_name:
+                                        type: string
+                                      d3format:
+                                        type: string
+                                      currency:
+                                        type: object
+                                        required: [symbol]
+                                        properties:
+                                          symbol:
+                                            type: string
+                                            description: >-
+                                              ISO code, AUTO, or custom text;
+                                              never inferred.
+                                          symbolPosition:
+                                            type: string
                                 query:
                                   type: string
                                 language:
@@ -1380,7 +1502,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             error = ex.error
             if error.reason == "missing_datasource":
                 _report_canvas_error(self, ex, 404, scope="placement_data")
-                return self.response_404()
+                return self.response(404, message=error.message)
             if error.status >= 500:
                 logger.warning("Canvas placement query failed", exc_info=True)
             _report_canvas_error(self, ex, error.status, scope="placement_data")
@@ -1390,6 +1512,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             "row_count": len(data.rows),
             "inline_data": data.rows,
             "coltypes": data.coltypes,
+            "fields": data.fields,
         }
         # Classic charts gate "View query" on the same permission.
         if data.query and security_manager.can_access("can_view_query", "Dashboard"):
@@ -1577,6 +1700,16 @@ class CanvasRestApi(BaseSupersetModelRestApi):
               format: uuid
             name: version_uuid_str
             description: Version UUID as returned by the list endpoint
+          - in: header
+            schema:
+              type: string
+            name: If-Match
+            required: false
+            description: >-
+              Optional optimistic-concurrency guard. Pass the ``ETag``
+              returned by a prior read of this canvas' version list; the
+              restore is refused with 412 if the canvas was saved since.
+              Without the header the restore runs unconditionally.
           responses:
             200:
               description: The canvas' revision after the restore
@@ -1602,6 +1735,20 @@ class CanvasRestApi(BaseSupersetModelRestApi):
               $ref: '#/components/responses/403'
             404:
               $ref: '#/components/responses/404'
+            412:
+              description: >-
+                The canvas was saved since the version identified by the
+                request's ``If-Match`` header; nothing was restored. The
+                response's ``ETag`` carries the live version: refetch the
+                history before retrying, since the same request will fail
+                again.
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      message:
+                        type: string
             422:
               $ref: '#/components/responses/422'
         """
@@ -1610,13 +1757,27 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             version_uuid = UUID(version_uuid_str)
         except ValueError:
             return self.response_400(message="Invalid UUID")
-        result = RestoreCanvasVersionCommand(canvas_uuid, version_uuid).run()
-        return self.response(
-            200,
-            result={
-                "revision": result.revision,
-                "skippedPlacements": result.skipped_placements,
-            },
+        try:
+            result = RestoreCanvasVersionCommand(
+                canvas_uuid,
+                version_uuid,
+                enforce_if_match=is_conditional_write(),
+            ).run()
+        except StaleEntityError as ex:
+            return set_version_etag(
+                self.response(412, message=stale_restore_message(Canvas)),
+                ex.current_version_uuid,
+            )
+        return set_version_etag_by_uuid(
+            self.response(
+                200,
+                result={
+                    "revision": result.revision,
+                    "skippedPlacements": result.skipped_placements,
+                },
+            ),
+            Canvas,
+            canvas_uuid,
         )
 
     @expose("/schema", methods=("GET",))

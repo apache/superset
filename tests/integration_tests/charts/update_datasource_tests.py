@@ -16,11 +16,14 @@
 # under the License.
 """Chart updates keep a query context paired with its validated datasource."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from datetime import datetime, timedelta
+from typing import Any
 from unittest.mock import patch
 
 import pytest
 import sqlalchemy as sa
+from flask.testing import FlaskClient
 from flask_appbuilder.security.sqla.models import User
 from sqlalchemy.engine import Connection
 
@@ -290,3 +293,46 @@ def test_concurrent_save_keeps_requested_query_definition_together(
         "Concurrent description",
         "Renamed chart",
     )
+
+
+def test_background_save_round_trips_explore_changed_on(
+    chart_sources: tuple[Slice, SqlaTable],
+    test_client: "FlaskClient[Any]",
+    login_as: Callable[..., None],
+) -> None:
+    """The ``changed_on`` Explore loads is accepted as is; an older one is not."""
+    chart: Slice = chart_sources[0]
+    chart.query_context = None
+    db.session.commit()
+    chart_id: int = chart.id
+    context: str = _context(chart.datasource_id)
+    login_as("admin")
+
+    explore: Any = test_client.get(f"/api/v1/explore/?slice_id={chart_id}")
+    assert explore.status_code == 200
+    loaded_changed_on: str = explore.json["result"]["slice"]["changed_on"]
+
+    def backfill(changed_on: str, query_context: str) -> Any:
+        """Send Explore's background save, built from the chart at a given time."""
+        return test_client.put(
+            f"/api/v1/chart/{chart_id}",
+            json={
+                "query_context": query_context,
+                "query_context_generation": True,
+                "query_context_basis_changed_on": changed_on,
+            },
+        )
+
+    accepted: Any = backfill(loaded_changed_on, context)
+    assert accepted.status_code == 200, accepted.json
+
+    older: datetime = datetime.fromisoformat(loaded_changed_on) - timedelta(days=1)
+    refused: Any = backfill(
+        older.isoformat(), _context(chart_sources[0].datasource_id, force=True)
+    )
+    assert refused.status_code == 422
+    assert refused.json["reason"] == "query_context_basis_changed"
+
+    db.session.expire_all()
+    stored: Slice = db.session.get(Slice, chart_id)
+    assert stored.query_context == context

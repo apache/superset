@@ -202,7 +202,6 @@ test('shows all UI elements for admin users with full permissions', async () => 
   expect(screen.getByTestId('import-button')).toBeInTheDocument();
   expect(screen.getByTestId('bulk-select')).toBeInTheDocument();
 
-  // Verify Actions column is visible
   expect(screen.getByTitle('Actions')).toBeInTheDocument();
 
   // Verify favorite stars are rendered for each chart
@@ -214,7 +213,6 @@ test('renders basic UI for anonymous users without permissions', async () => {
   await renderWithPermissions(PERMISSIONS.NONE, undefined);
   await screen.findByTestId('chart-list-view');
 
-  // Verify basic structure renders
   expect(screen.getByTestId('chart-list-view')).toBeInTheDocument();
   expect(screen.getByText('Charts')).toBeInTheDocument();
 

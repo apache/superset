@@ -21,7 +21,7 @@ import os
 import re
 import subprocess
 import time
-from typing import Any, List, Optional
+from typing import Any, Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -53,14 +53,39 @@ RETRYABLE_STATUS_CODES: frozenset[int] = frozenset({429})
 # of the repository's workflow runs share. The GitHub API is only the fallback.
 GIT_TIMEOUT_SECONDS: int = 120
 
+# Translation catalogs under superset/translations/. The app never reads
+# them from the repository (images compile the .mo files at build time), and
+# the Translations workflow checks them on their own, so a change touching
+# only catalogs leaves the "python" and "python-app" groups alone. Only .po
+# and .pot files are committed; .mo is listed so a compiled catalog that does
+# get committed is treated the same way.
+TRANSLATION_CATALOGS = r"translations/.+\.(po|pot|mo)$"
+
+# Modules under tests/unit_tests/ that the integration suites import. They
+# stay in "python-app" so a change to one still runs the suites that use it;
+# test_python_app_covers_unit_test_modules_the_app_suites_import keeps this
+# list in step with the imports.
+UNIT_TEST_MODULES_SHARED_WITH_APP_SUITES = [
+    r"^tests/unit_tests/__init__\.py$",
+    r"^tests/unit_tests/fixtures/",
+    r"^tests/unit_tests/annotation_layers/(__init__|fixtures)\.py$",
+    r"^tests/unit_tests/commands/(__init__|report/__init__)\.py$",
+    r"^tests/unit_tests/commands/report/execution_claim_test\.py$",
+    r"^tests/unit_tests/semantic_layers/conftest\.py$",
+]
+
 # Define patterns for each group of files you're interested in
 PATTERNS = {
     "python": [
         r"^\.github/workflows/.*python",
         r"^\.github/workflows/frontend-bundle-size-nightly\.yml$",
+        # tests/unit_tests/scripts/change_detector_test.py reads these
+        # workflows to pin their gates, so a change to one runs Python-Unit. They
+        # land in "python-app" too, so it also starts the app suites.
+        r"^\.github/workflows/superset-(translations|e2e|app-cli)\.yml$",
         r"^docker-compose-image-tag\.yml$",
         r"^tests/",
-        r"^superset/",
+        rf"^superset/(?!{TRANSLATION_CATALOGS})",
         r"^superset-core/",
         r"^scripts/",
         r"^setup\.py",
@@ -141,6 +166,13 @@ PATTERNS = {
         r"^tests/integration_tests/databases/api_tests\.py$",
         r"^tests/integration_tests/db_engine_specs/hive_tests\.py$",
     ],
+    # The Translations workflow's catalog checks (babel-extract, and the
+    # frontend language-pack build, which reads the .po files).
+    "translations": [
+        r"^superset/translations/",
+        r"^scripts/translations/",
+        r"^\.github/workflows/superset-translations\.yml$",
+    ],
     "docker": [
         r"^Dockerfile$",
         r"^docker.*",
@@ -218,6 +250,15 @@ PATTERNS = {
     ],
     "docs": [
         r"^docs/",
+        # Database pages are generated from the engine specs.
+        r"^superset/db_engine_specs/",
+        r"^\.github/workflows/superset-docs-verify\.yml$",
+        # The docs build compiles these, and intro.md is built from README.md.
+        r"^superset-frontend/packages/superset-ui-core/src/",
+        r"^superset-frontend/packages/superset-core/src/",
+        r"^README\.md$",
+        r"^scripts/change_detector\.py$",
+        r"^\.github/actions/",
     ],
     "superset-extensions-cli": [
         r"^\.github/workflows/superset-python-checks\.yml$",
@@ -256,6 +297,15 @@ PATTERNS = {
         r"^superset-frontend/packages/superset-ui-core/src/connection/",
     ],
 }
+# What the app-level suites (Integration, E2E, App CLI) need: "python" minus
+# unit tests, which only the Python-Unit workflow runs. Shared test support
+# (tests/conftest.py, tests/common/, tests/fixtures/, tests/example_data/,
+# tests/integration_tests/, ...) stays in, along with the unit-test modules
+# the integration suites import.
+PATTERNS["python-app"] = [
+    r"^tests/(?!unit_tests/)" if pattern == r"^tests/" else pattern
+    for pattern in PATTERNS["python"]
+] + UNIT_TEST_MODULES_SHARED_WITH_APP_SUITES
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN")
 
 # Maps each PATTERNS group to the CodeQL language(s) its files are written
@@ -289,7 +339,7 @@ LANGUAGE_EXTENSIONS: dict[str, str] = {
 }
 
 
-def detect_languages(files: Optional[List[str]]) -> List[str]:
+def detect_languages(files: Optional[list[str]]) -> list[str]:
     """Returns the CodeQL languages actually touched, by file extension.
 
     Unlike the PATTERNS groups above, this ignores which directory a file
@@ -399,7 +449,7 @@ def _is_shallow() -> bool:
 
 def fetch_changed_files_git(
     base: str, head: str, fetch: tuple[str, ...] = ()
-) -> Optional[List[str]]:
+) -> Optional[list[str]]:
     """Lists the files that differ between two commits, using git only.
 
     `fetch` names commits to fetch first when they are not already present.
@@ -427,7 +477,7 @@ def fetch_changed_files_git(
     return [path for path in output.split("\0") if path]
 
 
-def fetch_changed_files_pr(repo: str, pr_number: str) -> List[str]:
+def fetch_changed_files_pr(repo: str, pr_number: str) -> list[str]:
     """Fetches files changed in a PR using the GitHub API."""
 
     # NOTE: limited to 100 files ideally should page-through but instead resorting
@@ -439,7 +489,7 @@ def fetch_changed_files_pr(repo: str, pr_number: str) -> List[str]:
 
 def fetch_changed_files_push(
     repo: str, sha: str, before_sha: Optional[str] = None
-) -> List[str]:
+) -> list[str]:
     """Fetches files changed in a push event using GitHub API."""
     if before_sha:
         compare_url = (
@@ -461,7 +511,7 @@ def fetch_changed_files_push(
     return [file["filename"] for file in comparison_data["files"]]
 
 
-def changed_files_pr(repo: str, pr_number: str, sha: str) -> List[str]:
+def changed_files_pr(repo: str, pr_number: str, sha: str) -> list[str]:
     """Files a PR changes, from git when possible, else from the GitHub API.
 
     For pull_request events the checked-out SHA is GitHub's test merge
@@ -476,7 +526,7 @@ def changed_files_pr(repo: str, pr_number: str, sha: str) -> List[str]:
 
 def changed_files_push(
     repo: str, sha: str, before_sha: Optional[str] = None
-) -> List[str]:
+) -> list[str]:
     """Files a push changes, from git when possible, else from the GitHub API."""
     files = None
     if before_sha:
@@ -486,7 +536,7 @@ def changed_files_push(
     return files
 
 
-def detect_changes(files: List[str], check_patterns: List) -> bool:  # type: ignore
+def detect_changes(files: list[str], check_patterns: list) -> bool:  # type: ignore
     """Detects if any of the specified files match the provided patterns."""
     for file in files:
         for pattern in check_patterns:
@@ -495,7 +545,7 @@ def detect_changes(files: List[str], check_patterns: List) -> bool:  # type: ign
     return False
 
 
-def print_files(files: List[str]) -> None:
+def print_files(files: list[str]) -> None:
     print("\n".join([f"- {s}" for s in files]))
 
 
@@ -517,7 +567,9 @@ def get_push_event() -> dict[str, Any]:
         return json.load(event_file)
 
 
-def last_evaluated_sha(repo: str, sha: str, before_sha: str) -> str:
+def last_evaluated_sha(
+    repo: str, sha: str, before_sha: str, skip_failed: bool = False
+) -> str:
     """The newest commit an earlier push run of this workflow covered.
 
     Workflows that collapse queued push runs (a concurrency group without
@@ -531,9 +583,14 @@ def last_evaluated_sha(repo: str, sha: str, before_sha: str) -> str:
     running, against everything up to its head). "Not cancelled" is taken as
     "evaluated": a run that failed before its suites ran (a checkout or runner
     failure) still counts as covering its head. It shows as failed on the
-    branch, and re-running it recomputes the base.
+    branch, and re-running it recomputes the base. With `skip_failed`, only a
+    run that succeeded counts, for workflows whose output a failed run never
+    produced, such as published images. A run with no conclusion does not
+    count either: with one concurrency group per branch, an earlier push run
+    still pending is a re-run (it keeps its run id), and it has published
+    nothing yet.
 
-    Returns `EVALUATE_ALL` when every earlier run listed was cancelled, or
+    Returns `EVALUATE_ALL` when no earlier run listed counts, or
     when the API cannot answer: either way the last run that covered anything
     is out of reach, so diffing from `before_sha` could skip the replaced
     pushes for good. Falls back to `before_sha` only when there are no
@@ -560,7 +617,8 @@ def last_evaluated_sha(repo: str, sha: str, before_sha: str) -> str:
         return EVALUATE_ALL
     earlier_runs = [run for run in runs if run["id"] < int(run_id)]
     for run in earlier_runs:
-        if run.get("conclusion") == "cancelled":
+        conclusion = run.get("conclusion")
+        if conclusion == "cancelled" or (skip_failed and conclusion != "success"):
             continue
         if run["head_sha"] in (sha, before_sha):
             return before_sha
@@ -568,13 +626,14 @@ def last_evaluated_sha(repo: str, sha: str, before_sha: str) -> str:
         return run["head_sha"]
     if earlier_runs:
         print(
-            f"All {len(earlier_runs)} earlier runs were cancelled; checking everything"
+            f"None of {len(earlier_runs)} earlier runs covered anything; "
+            "checking everything"
         )
         return EVALUATE_ALL
     return before_sha
 
 
-def push_changed_files(repo: str, sha: str) -> Optional[List[str]]:
+def push_changed_files(repo: str, sha: str) -> Optional[list[str]]:
     """Files a push event changes, or None when every group should run."""
     event = get_push_event()
     before_sha = event.get("before")
@@ -583,7 +642,12 @@ def push_changed_files(repo: str, sha: str) -> Optional[List[str]]:
         and before_sha != ZERO_SHA
         and os.getenv("CHANGE_DETECTOR_SINCE_LAST_RUN") == "true"
     ):
-        before_sha = last_evaluated_sha(repo, sha, before_sha)
+        before_sha = last_evaluated_sha(
+            repo,
+            sha,
+            before_sha,
+            skip_failed=os.getenv("CHANGE_DETECTOR_SKIP_FAILED_RUNS") == "true",
+        )
     if before_sha == EVALUATE_ALL:
         # No earlier run in reach covered anything, so the replaced pushes
         # can't be diffed: every group is changed.
@@ -606,7 +670,7 @@ def main(event_type: str, sha: str, repo: str) -> None:
     """Main function to check for file changes based on event context."""
     print("SHA:", sha)
     print("EVENT_TYPE", event_type)
-    files: Optional[List[str]] = []
+    files: Optional[list[str]] = []
     if event_type == "pull_request":
         pr_number = os.getenv("GITHUB_REF", "").split("/")[-2]
         if is_int(pr_number):

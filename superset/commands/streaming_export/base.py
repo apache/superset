@@ -26,10 +26,11 @@ import re
 import time
 import traceback
 from abc import abstractmethod
+from collections.abc import Callable, Generator, Iterable, Iterator
 from contextvars import copy_context
 from decimal import Decimal
 from numbers import Real
-from typing import Any, Callable, Generator, Iterable, Iterator, TypeVar
+from typing import Any, TypeVar
 
 from flask import current_app as app, g
 from flask.globals import _cv_app, _cv_request
@@ -55,6 +56,11 @@ _T = TypeVar("_T")
 _CUSTOMER_CAUSED_DB_ERROR_PATTERNS = (
     re.compile(r"account is suspended", re.IGNORECASE),
     re.compile(r"lack of payment", re.IGNORECASE),
+    # Statement/warehouse timeouts and cancellations are query-execution
+    # outcomes (data size, warehouse sizing, user cancellation), not bugs.
+    re.compile(r"statement or warehouse timeout", re.IGNORECASE),
+    re.compile(r"statement reached its statement timeout", re.IGNORECASE),
+    re.compile(r"sql execution canceled", re.IGNORECASE),
 )
 
 

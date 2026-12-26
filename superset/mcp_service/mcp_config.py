@@ -18,8 +18,8 @@
 
 import logging
 import secrets
-from collections.abc import Callable
-from typing import Any, Dict, Optional, Sequence, TYPE_CHECKING
+from collections.abc import Callable, Sequence
+from typing import Any, Optional, TYPE_CHECKING
 
 from fastmcp.server.auth.providers.jwt import JWTVerifier
 from flask import Flask
@@ -190,9 +190,10 @@ MCP_RBAC_ENABLED = True
 #   MCP_DISABLED_TOOLS = {"extensions.myorg.myext.some_tool"}
 MCP_DISABLED_TOOLS: set[str] = set()
 
-# Whether agents may publish canvas drafts with commit_canvas_draft. With
-# False the tool is removed and agents hand drafts to people to publish from
-# the canvas page.
+# Whether agents may publish canvases: commit_canvas_draft, and
+# convert_dashboard_to_canvas, whose canvas is published as it is created.
+# With False both tools are removed and agents hand drafts to people to
+# publish from the canvas page.
 MCP_CANVAS_AGENT_PUBLISH = True
 
 # Structured MCP tool output is opt-in because some clients and transport
@@ -476,6 +477,7 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
         "add_chart_to_existing_dashboard",
         "apply_canvas_draft_ops",
         "commit_canvas_draft",
+        "convert_dashboard_to_canvas",
         "create_canvas",
         "create_canvas_draft",
         "delete_canvas_draft",
@@ -945,7 +947,7 @@ def _build_jwt_verifier(
     """Construct the JWT verifier from configured keys/secret."""
     debug_errors = app.config.get("MCP_JWT_DEBUG_ERRORS", False)
 
-    common_kwargs: Dict[str, Any] = {
+    common_kwargs: dict[str, Any] = {
         "issuer": app.config.get("MCP_JWT_ISSUER"),
         "audience": app.config.get("MCP_JWT_AUDIENCE"),
         "required_scopes": app.config.get("MCP_REQUIRED_SCOPES", []),

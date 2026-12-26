@@ -3399,6 +3399,131 @@ def test_execute_query_recovers_from_dropped_connection(
     engine.dispose()
 
 
+@pytest.mark.parametrize(
+    ("sql", "engine", "preserved"),
+    [
+        # The statement is wrapped, so the cap does apply in SQL around
+        # the preserved non-fixed limit. (SQL Server cannot be wrapped;
+        # see test_apply_limit_mssql_non_fixed_limit_is_capped.)
+        (
+            "SELECT * FROM t ORDER BY x FETCH FIRST 10 ROWS WITH TIES",
+            "postgres",
+            "WITH TIES",
+        ),
+        ("SELECT * FROM t LIMIT 5 + 5", "postgres", "5 + 5"),
+        ("SELECT * FROM t LIMIT ALL", "postgres", "LIMIT ALL"),
+    ],
+)
+def test_apply_limit_preserves_non_fixed_sql_limit(
+    app: SupersetApp,
+    sql: str,
+    engine: str,
+    preserved: str,
+) -> None:
+    """The dropdown cap must never enlarge a non-fixed limit written in SQL.
+
+    ``WITH TIES``, expression limits and ``LIMIT ALL`` are not fixed row
+    counts, so ``get_limit_value()`` returns ``None`` and ``query.limit``
+    holds only the dropdown value. Replacing the clause with
+    ``LIMIT <dropdown> + 1`` silently returns a different result set than
+    the query asks for, so the cap wraps the statement instead.
+    """
+    from superset.sql.parse import LimitMethod
+    from superset.sql_lab import apply_limit
+
+    query = MagicMock()
+    query.id = 42
+    query.limit = 1000
+    query.select_as_cta_used = False
+    query.database.db_engine_spec.get_limit_method.return_value = (
+        LimitMethod.FORCE_LIMIT
+    )
+    statement = SQLStatement(sql, engine)
+
+    apply_limit(query, statement)
+
+    assert preserved in statement.format()
+    assert statement.get_limit_value() == 1001
+
+
+@pytest.mark.parametrize(
+    ("sql", "query_limit", "expected"),
+    [
+        # A non-fixed TOP cannot be wrapped in a derived table (unnamed or
+        # duplicate output columns), and the fetch path loads every row
+        # before trimming, so SQL Server keeps the old replacement with the
+        # fixed cap instead of going out uncapped.
+        ("SELECT TOP 10 PERCENT * FROM t ORDER BY x", 1000, 1001),
+        ("SELECT TOP 10 WITH TIES * FROM t ORDER BY x", 1000, 1001),
+        # A smaller fixed TOP is still preserved, never enlarged.
+        ("SELECT TOP 5 * FROM t ORDER BY x", 1000, 5),
+        # No limit in SQL: the cap + probe row is added as before.
+        ("SELECT * FROM t ORDER BY x", 1000, 1001),
+    ],
+)
+def test_apply_limit_mssql_non_fixed_limit_is_capped(
+    app: SupersetApp,
+    sql: str,
+    query_limit: int,
+    expected: int,
+) -> None:
+    from superset.sql.parse import LimitMethod
+    from superset.sql_lab import apply_limit
+
+    query = MagicMock()
+    query.id = 42
+    query.limit = query_limit
+    query.select_as_cta_used = False
+    query.database.db_engine_spec.engine = "mssql"
+    query.database.db_engine_spec.get_limit_method.return_value = (
+        LimitMethod.FORCE_LIMIT
+    )
+    statement = SQLStatement(sql, "mssql")
+
+    apply_limit(query, statement)
+
+    assert statement.get_limit_value() == expected
+    assert "PERCENT" not in statement.format()
+    assert "WITH TIES" not in statement.format()
+
+
+@pytest.mark.parametrize(
+    ("sql", "query_limit", "expected"),
+    [
+        # The query's own fixed limit is the binding one: keep the +1 probe
+        # row so the limiting factor can be reported.
+        ("SELECT * FROM t LIMIT 5", 5, 6),
+        # A fixed limit below the cap (e.g. an earlier statement in a
+        # multi-statement script) must not be enlarged to the cap.
+        ("SELECT * FROM t LIMIT 5", 1000, 5),
+        # A fixed limit above the cap is tightened to cap + probe row.
+        ("SELECT * FROM t LIMIT 2000", 1000, 1001),
+        # No limit in SQL: the cap + probe row is added.
+        ("SELECT * FROM t", 1000, 1001),
+    ],
+)
+def test_apply_limit_fixed_sql_limit(
+    app: SupersetApp,
+    sql: str,
+    query_limit: int,
+    expected: int,
+) -> None:
+    from superset.sql.parse import LimitMethod
+    from superset.sql_lab import apply_limit
+
+    query = MagicMock()
+    query.limit = query_limit
+    query.select_as_cta_used = False
+    query.database.db_engine_spec.get_limit_method.return_value = (
+        LimitMethod.FORCE_LIMIT
+    )
+    statement = SQLStatement(sql, "postgres")
+
+    apply_limit(query, statement)
+
+    assert statement.get_limit_value() == expected
+
+
 @with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
 def test_execute_sql_statements_rejects_search_path_set_by_template_param(
     mocker: MockerFixture, app: SupersetApp
@@ -3424,9 +3549,9 @@ def test_execute_sql_statements_rejects_search_path_set_by_template_param(
         status=QueryStatus.RUNNING,
     )
     query.database = database
-    rendered_query = get_template_processor(
-        database=database, query=query
-    ).process_template(query.sql, use_other=True)
+    rendered_query = get_template_processor(database, None, query).process_template(
+        query.sql, use_other=True
+    )
     assert "SET search_path" in rendered_query
 
     mocker.patch("superset.sql_lab.get_query", return_value=query)
