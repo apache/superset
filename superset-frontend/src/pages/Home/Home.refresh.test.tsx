@@ -126,7 +126,10 @@ let editableDashboardsResponder: () => unknown;
 let editedDashboards: ReturnType<typeof editedDashboard>[] = [];
 
 beforeAll(() => {
-  SupersetClient.configure().init();
+  // These tests reject requests on purpose. The default client retries a
+  // failed request a second later, and on a slow runner that retry lands in
+  // the next test and adds an unexpected pending response.
+  SupersetClient.configure({ fetchRetryOptions: { retries: 0 } }).init();
 });
 
 beforeEach(() => {
