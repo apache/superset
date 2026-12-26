@@ -32,3 +32,23 @@ def test_yugabytedb_metadata() -> None:
     assert metadata["logo"] == "yugabyte.png"
     assert "psycopg2" in metadata["pypi_packages"]
     assert metadata["default_port"] == 5433
+
+
+def test_yugabytedb_epoch_subsecond_templates_match_postgres() -> None:
+    """
+    YSQL is built from PostgreSQL's query layer, where ``bigint / 1000`` is
+    integer division. epoch_ms/epoch_us must scale by interval like Postgres
+    instead of dividing by 1000, which drops the sub-second part and moves
+    pre-1970 values into the next second.
+    """
+    assert YugabyteDBEngineSpec.epoch_ms_to_dttm() == (
+        "(timestamp 'epoch' + ({col}) * interval '1 millisecond')"
+    )
+    assert YugabyteDBEngineSpec.epoch_us_to_dttm() == (
+        "(timestamp 'epoch' + floor(({col}) / 1000000.0) * interval '1 second'"
+        " + (({col}) - floor(({col}) / 1000000.0) * 1000000)"
+        " * interval '1 microsecond')"
+    )
+    assert YugabyteDBEngineSpec.epoch_to_dttm() == (
+        "(timestamp 'epoch' + ({col}) * interval '1 second')"
+    )

@@ -22,7 +22,10 @@ from collections.abc import Callable
 from sqlalchemy.sql.elements import ColumnElement
 
 from superset.db_engine_specs.base import DatabaseCategory
-from superset.db_engine_specs.postgres import PostgresBaseEngineSpec
+from superset.db_engine_specs.postgres import (
+    PostgresBaseEngineSpec,
+    PostgresEngineSpec,
+)
 
 
 class YugabyteDBEngineSpec(PostgresBaseEngineSpec):
@@ -41,6 +44,18 @@ class YugabyteDBEngineSpec(PostgresBaseEngineSpec):
     # query engine; disable it here until someone confirms the same expressions
     # against a live YugabyteDB instance.
     _extended_aggregations: dict[str, Callable[[ColumnElement], ColumnElement]] = {}
+
+    @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # YSQL is built from PostgreSQL's query layer, where ``bigint / 1000``
+        # truncates toward zero: the inherited ``(({col})/1000)`` template drops
+        # the milliseconds and moves pre-1970 values into the next second.
+        # The Postgres interval scaling keeps both (see PostgresEngineSpec).
+        return PostgresEngineSpec.epoch_ms_to_dttm()
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        return PostgresEngineSpec.epoch_us_to_dttm()
 
     metadata = {
         "description": (
