@@ -406,7 +406,13 @@ def resample(  # pylint: disable=too-many-arguments
         # limit_area="inside" keeps interpolation between known points only;
         # the pandas default also flat-fills after the last valid value,
         # which is the separate "ffill" method's job.
-        _df[numeric_cols] = resampled[numeric_cols].interpolate(limit_area="inside")
+        # asfreq drops off-grid observations, which must still anchor interpolation.
+        _df[numeric_cols] = (
+            df[numeric_cols]
+            .reindex(df.index.union(resampled.index))
+            .interpolate(method="time", limit_area="inside")
+            .reindex(resampled.index)
+        )
     elif method == "ffill" and not raw_df.empty:
         # Forward-fill real observations onto the padded bin edges so a
         # synthetic NaN end anchor sitting on a period edge (e.g. ``2024-01-31``

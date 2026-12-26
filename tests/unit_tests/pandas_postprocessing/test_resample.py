@@ -23,6 +23,7 @@ import pandas as pd
 import pytest
 from pandas import to_datetime
 
+from superset.common.query_object import QueryObject
 from superset.exceptions import InvalidPostProcessingError
 from superset.utils import pandas_postprocessing as pp
 from superset.utils.pandas_postprocessing.resample import (
@@ -34,6 +35,48 @@ from tests.unit_tests.fixtures.dataframes import (
     timeseries_df,
     timeseries_with_gap_df,
 )
+
+
+@pytest.mark.parametrize("with_bounds", [False, True])
+@pytest.mark.parametrize("via_query", [False, True])
+def test_resample_linear_preserves_off_grid_observations(
+    with_bounds: bool, via_query: bool
+) -> None:
+    df = pd.DataFrame(
+        {"v": [1.0, 3.0], "label": ["a", "b"]},
+        index=pd.to_datetime(["2024-01-01 12:00", "2024-01-03 12:00"]),
+    )
+    original = df.copy()
+    bounds = (
+        {"time_range_start": "2024-01-01", "time_range_end": "2024-01-05"}
+        if with_bounds
+        else {}
+    )
+    result = (
+        QueryObject(
+            post_processing=[
+                {
+                    "operation": "resample",
+                    "options": {"rule": "1D", "method": "linear", **bounds},
+                }
+            ]
+        ).exec_post_processing(df)
+        if via_query
+        else pp.resample(
+            df,
+            rule="1D",
+            method="linear",
+            time_range_start=bounds.get("time_range_start"),
+            time_range_end=bounds.get("time_range_end"),
+        )
+    )
+    assert pd.isna(result.loc["2024-01-01", "v"])
+    assert result.loc["2024-01-02", "v"] == 1.5
+    assert result.loc["2024-01-03", "v"] == 2.5
+    if with_bounds:
+        assert pd.isna(result.loc["2024-01-04", "v"])
+    assert result["label"].isna().all()
+    pd.testing.assert_frame_equal(df, original)
 
 
 def test_resample_should_not_side_effect():
