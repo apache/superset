@@ -2377,6 +2377,13 @@ Async executor cache hits do not create entries. A failure to populate the resul
 cache does not discard a successful warehouse result or change its history status.
 Async broker-submission failures finish the pending history entry with an end time.
 
+## SQL execution transactions
+
+On databases that allow DML, successful synchronous SQL execution commits
+mutating scripts before closing the target connection. For engines that split
+statements with `MUTATE_AFTER_SPLIT=False`, this includes mutations added by
+`SQL_QUERY_MUTATOR` to an otherwise read-only script.
+
 ## SQL execution row limits
 
 The `execute_sql` tool treats an explicit request `limit` as a safety cap on the

@@ -1139,6 +1139,8 @@ class SQLExecutor:
         """
         from superset_core.queries.types import StatementResult
 
+        from superset.sql.execution.utils import commit_target_transaction
+
         # Get original statement strings
         original_sqls = [stmt.format() for stmt in original_script.statements]
 
@@ -1154,7 +1156,7 @@ class SQLExecutor:
         # `MUTATE_AFTER_SPLIT=False` config, and ran as-one engines'
         # scripts as separate statements.
         db_engine_spec = self.database.db_engine_spec
-        _, blocks = build_statement_blocks(
+        execution_script, blocks = build_statement_blocks(
             transformed_script, db_engine_spec, self.database
         )
 
@@ -1171,7 +1173,7 @@ class SQLExecutor:
                     self.database.db_engine_spec.cursor_context(cursor),
                     cancellable_cursor(self.database, cursor, catalog, schema),
                 ):
-                    return execute_sql_with_cursor(
+                    statement_results = execute_sql_with_cursor(
                         database=self.database,
                         cursor=cursor,
                         statements=blocks,
@@ -1182,6 +1184,19 @@ class SQLExecutor:
                         # block is an individual statement.
                         is_split=not db_engine_spec.run_multiple_statements_as_one,
                     )
+
+                # A raw DBAPI connection opens a transaction on its first
+                # statement and rolls it back when closed. Commit mutations,
+                # as the SQL Lab sync and async paths do, so the reported
+                # outcome matches the target database. A recorded Stop
+                # declines the commit and discards the results.
+                if (
+                    len(statement_results) == len(blocks)
+                    and execution_script.has_mutation()
+                    and not commit_target_transaction(query, conn.commit)
+                ):
+                    return []
+                return statement_results
 
         from superset.utils.oauth2 import execute_with_oauth2_retry
 
