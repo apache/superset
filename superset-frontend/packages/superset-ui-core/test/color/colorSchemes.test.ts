@@ -36,70 +36,60 @@ import {
   SequentialScheme,
 } from '@superset-ui/core';
 
-describe('Color Schemes', () => {
-  describe('categorical', () => {
-    test('returns an array of CategoricalScheme', () => {
-      [
-        CategoricalAirbnb,
-        CategoricalEcharts,
-        CategoricalD3,
-        CategoricalGoogle,
-        CategoricalLyft,
-        CategoricalSuperset,
-        CategoricalPreset,
-        CategoricalModernSunset,
-        CategoricalColorsOfRainbow,
-        CategoricalBlueToGreen,
-        CategoricalRedToYellow,
-        CategoricalWavesOfBlue,
-        CategoricalPresetSuperset,
-      ].forEach(group => {
-        expect(group).toBeInstanceOf(Array);
-        expect(group.length).toBeGreaterThan(0);
-        group.forEach(scheme =>
-          expect(scheme).toBeInstanceOf(CategoricalScheme),
-        );
-      });
-    });
-
-    test('each scheme has a non-empty id and at least one color', () => {
-      [
-        ...CategoricalAirbnb,
-        ...CategoricalD3,
-        ...CategoricalEcharts,
-        ...CategoricalGoogle,
-        ...CategoricalLyft,
-        ...CategoricalPreset,
-        ...CategoricalSuperset,
-        ...CategoricalPresetSuperset,
-        ...CategoricalModernSunset,
-        ...CategoricalColorsOfRainbow,
-        ...CategoricalBlueToGreen,
-        ...CategoricalRedToYellow,
-        ...CategoricalWavesOfBlue,
-      ].forEach(scheme => {
-        expect(scheme.id).toBeTruthy();
-        expect(scheme.colors.length).toBeGreaterThan(0);
-      });
-    });
+test('Color Schemes categorical returns an array of CategoricalScheme', () => {
+  [
+    CategoricalAirbnb,
+    CategoricalEcharts,
+    CategoricalD3,
+    CategoricalGoogle,
+    CategoricalLyft,
+    CategoricalSuperset,
+    CategoricalPreset,
+    CategoricalModernSunset,
+    CategoricalColorsOfRainbow,
+    CategoricalBlueToGreen,
+    CategoricalRedToYellow,
+    CategoricalWavesOfBlue,
+    CategoricalPresetSuperset,
+  ].forEach(group => {
+    expect(group).toBeInstanceOf(Array);
+    expect(group.length).toBeGreaterThan(0);
+    group.forEach(scheme => expect(scheme).toBeInstanceOf(CategoricalScheme));
   });
+});
 
-  describe('sequential', () => {
-    test('returns an array of SequentialScheme', () => {
-      [SequentialCommon, SequentialD3].forEach(group => {
-        expect(group).toBeInstanceOf(Array);
-        expect(group.length).toBeGreaterThan(0);
-        group.forEach(scheme =>
-          expect(scheme).toBeInstanceOf(SequentialScheme),
-        );
-      });
-    });
+test('Color Schemes categorical each scheme has a non-empty id and at least one color', () => {
+  [
+    ...CategoricalAirbnb,
+    ...CategoricalD3,
+    ...CategoricalEcharts,
+    ...CategoricalGoogle,
+    ...CategoricalLyft,
+    ...CategoricalPreset,
+    ...CategoricalSuperset,
+    ...CategoricalPresetSuperset,
+    ...CategoricalModernSunset,
+    ...CategoricalColorsOfRainbow,
+    ...CategoricalBlueToGreen,
+    ...CategoricalRedToYellow,
+    ...CategoricalWavesOfBlue,
+  ].forEach(scheme => {
+    expect(scheme.id).toBeTruthy();
+    expect(scheme.colors.length).toBeGreaterThan(0);
+  });
+});
 
-    test('each scheme has a non-empty id and at least two colors', () => {
-      [...SequentialCommon, ...SequentialD3].forEach(scheme => {
-        expect(scheme.id).toBeTruthy();
-        expect(scheme.colors.length).toBeGreaterThanOrEqual(2);
-      });
-    });
+test('Color Schemes sequential returns an array of SequentialScheme', () => {
+  [SequentialCommon, SequentialD3].forEach(group => {
+    expect(group).toBeInstanceOf(Array);
+    expect(group.length).toBeGreaterThan(0);
+    group.forEach(scheme => expect(scheme).toBeInstanceOf(SequentialScheme));
+  });
+});
+
+test('Color Schemes sequential each scheme has a non-empty id and at least two colors', () => {
+  [...SequentialCommon, ...SequentialD3].forEach(scheme => {
+    expect(scheme.id).toBeTruthy();
+    expect(scheme.colors.length).toBeGreaterThanOrEqual(2);
   });
 });

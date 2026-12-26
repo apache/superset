@@ -76,3 +76,42 @@ test('isTemplate recognises only a {$template: string} record', () => {
   expect(isTemplate('{{value}}')).toBe(false);
   expect(isTemplate(null)).toBe(false);
 });
+
+test('write-time format validation does not change legacy template rendering', () => {
+  const timestamp = Date.UTC(2003, 0, 1);
+  expect(compileTemplate('{{formatDate value "%b %Y"}}')(timestamp)).toBe(
+    'Jan 2003',
+  );
+  expect(compileTemplate('{{formatDate value "MMM YYYY"}}')(timestamp)).toBe(
+    'MMM YYYY',
+  );
+  expect(compileTemplate('${{formatNumber value "$,.2s"}}')(1200000)).toBe(
+    '$$1.2M',
+  );
+  expect(compileTemplate('{{formatNumber value "$,.2s"}}')(1200000)).toBe(
+    '$1.2M',
+  );
+});
+
+test('quoted formats in subexpressions use the same helpers', () => {
+  expect(
+    compileTemplate('{{default (formatDate value "%b %Y") "empty"}}')(
+      Date.UTC(2003, 0, 1),
+    ),
+  ).toBe('Jan 2003');
+  expect(compileTemplate('{{formatNumber (default value 0) ",.2f"}}')(12)).toBe(
+    '12.00',
+  );
+});
+
+test.each([
+  '{{~! (formatDate value "MMM YYYY") ~}}',
+  '{{~!-- (formatDate value "MMM YYYY") --~}}',
+  '{{~!-- {{formatDate value "MMM YYYY"}} --~}}',
+  '{{!-- (formatDate value "%D") --~}}',
+])(
+  'whitespace-controlled comments do not execute format helpers: %s',
+  source => {
+    expect(compileTemplate(source)(1200000)).toBe('');
+  },
+);
