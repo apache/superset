@@ -139,6 +139,12 @@ def report(
     from superset.subjects.types import SubjectType
 
     editor = User(id=1, email=EDITOR, first_name="O", last_name="W")
+    if isinstance(source, Dashboard):
+        # These cases are about time range limits, not stale references, so the
+        # dashboard declares every native filter the report pins. Without this
+        # the report is refused for referring to a filter that no longer
+        # exists, before any limit is ever checked.
+        _declare_pinned_filters(source, extra or {})
     return ReportSchedule(
         id=1,
         name="Weekly",
@@ -166,6 +172,26 @@ def report(
         ),
         **fields,
     )
+
+
+def _declare_pinned_filters(board: Any, extra: dict[str, Any]) -> None:
+    """Add any filter id the report's stored ``extra`` pins to the dashboard."""
+    state = extra.get("dashboard")
+    native_filters = state.get("nativeFilters") if isinstance(state, dict) else None
+    if not isinstance(native_filters, list):
+        return
+    metadata = json.loads(board.json_metadata)
+    configuration = metadata.get("native_filter_configuration") or []
+    declared = {entry.get("id") for entry in configuration if isinstance(entry, dict)}
+    for native_filter in native_filters:
+        if not isinstance(native_filter, dict):
+            continue
+        filter_id = native_filter.get("nativeFilterId")
+        if isinstance(filter_id, str) and filter_id not in declared:
+            configuration.append({"id": filter_id})
+            declared.add(filter_id)
+    metadata["native_filter_configuration"] = configuration
+    board.json_metadata = json.dumps(metadata)
 
 
 def stored_time_filter(value: str, **dashboard_state: Any) -> dict[str, Any]:

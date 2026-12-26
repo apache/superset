@@ -1619,3 +1619,29 @@ def test_unrevealable_masked_fields_matches_reveal_sensitive() -> None:
     assert sorted(
         json.unrevealable_masked_fields(old_payload, new_payload, fields)
     ) == ["$.c d", "$.nested.g"]
+
+
+def test_loads_object_reads_absent_and_null_as_an_empty_object() -> None:
+    """Nothing stored and a stored ``null`` both mean "no object configured"."""
+    assert json.loads_object(None) == {}
+    assert json.loads_object("") == {}
+    assert json.loads_object("null") == {}
+
+
+def test_loads_object_returns_an_object_unchanged() -> None:
+    assert json.loads_object('{"a": 1}') == {"a": 1}
+
+
+@pytest.mark.parametrize("raw", ["{not json", "[]", '"a string"', "3", "true"])
+def test_loads_object_rejects_what_is_not_an_object(raw: str) -> None:
+    """Malformed text and a non-object document are both unreadable."""
+    assert json.loads_object(raw) is None
+
+
+def test_loads_object_rejects_a_non_text_value() -> None:
+    """A column holding something other than text reads as unreadable.
+
+    Callers distinguish ``None`` ("cannot tell") from ``{}`` ("nothing is
+    configured"), so this must not collapse into an empty object.
+    """
+    assert json.loads_object(object()) is None  # type: ignore[arg-type]

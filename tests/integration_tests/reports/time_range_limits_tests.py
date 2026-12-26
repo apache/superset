@@ -570,19 +570,23 @@ def test_dashboard_report_unmodelled_url_param_fails_closed(
     screenshot_mock.assert_not_called()
 
 
-def add_select_filter(dashboard: Dashboard) -> None:
-    """Put the ``NATIVE_FILTER-name`` filter the stored values point at on the
-    dashboard, so the report doesn't warn that the filter was deleted."""
+def add_select_filter(dashboard: Dashboard, *filter_ids: str) -> None:
+    """Put the filters the stored values point at on the dashboard.
+
+    Without them the report refers to a filter that is not on the dashboard,
+    which is refused before any time range is checked. Defaults to the single
+    ``NATIVE_FILTER-name`` filter most of these cases store."""
     metadata = json.loads(dashboard.json_metadata)
-    metadata["native_filter_configuration"].append(
-        {
-            "id": "NATIVE_FILTER-name",
-            "type": "NATIVE_FILTER",
-            "filterType": "filter_select",
-            "targets": [{"column": {"name": "name"}}],
-            "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
-        }
-    )
+    for filter_id in filter_ids or ("NATIVE_FILTER-name",):
+        metadata["native_filter_configuration"].append(
+            {
+                "id": filter_id,
+                "type": "NATIVE_FILTER",
+                "filterType": "filter_select",
+                "targets": [{"column": {"name": "name"}}],
+                "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
+            }
+        )
     dashboard.json_metadata = json.dumps(metadata)
     db.session.commit()
 
@@ -651,6 +655,9 @@ def test_dashboard_report_own_value_this_decoder_cant_read_fails_closed(
     """A line break in one stored value fails this decoder while the page's
     rison.js reads it, so the page's data mask is unknown."""
     scope_to_every_chart(dashboard_report.dashboard)
+    add_select_filter(
+        dashboard_report.dashboard, "NATIVE_FILTER-name", "NATIVE_FILTER-more"
+    )
     stored = stored_select_filter("a\nb")
     stored["nativeFilters"].append(
         {

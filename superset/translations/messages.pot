@@ -524,6 +524,10 @@ msgid "%s (copy from %s)"
 msgstr ""
 
 #, python-format
+msgid "%s (deleted)"
+msgstr ""
+
+#, python-format
 msgid "%s (missing)"
 msgstr ""
 
@@ -1301,6 +1305,13 @@ msgid "A configured Teams destination key is required"
 msgstr ""
 
 msgid "A dashboard filter or display control has incompatible semantic selections. Dynamic group-by is unsupported on versioned semantic views; remove this chart from that control's scope. For other filters or controls, reset and reselect fields or saved values. If it targets another semantic view, remove this chart from its scope."
+msgstr ""
+
+msgid "A dashboard filter this report refers to no longer exists. Update the report to refer to active filters."
+msgstr ""
+
+#, python-format
+msgid "A dashboard filter this report uses no longer exists: %(filters)s. The report will not be sent until you remove or replace it."
 msgstr ""
 
 msgid "A database error occurred. Please try again shortly."
@@ -16723,6 +16734,9 @@ msgstr ""
 msgid "The dashboard layout (position_json) is not a JSON object"
 msgstr ""
 
+msgid "The dashboard tab this report was sending no longer exists. Select a tab before saving, or the report will send the whole dashboard."
+msgstr ""
+
 msgid "The dashboard this report targets was deleted. Restore the dashboard, or update the report to point at an active dashboard."
 msgstr ""
 
@@ -18415,6 +18429,10 @@ msgid "This query asks for more rows than this semantic provider can return. Req
 msgstr ""
 
 #, python-format
+msgid "This report refers to %(missing)s, which no longer exists on the dashboard. Update the report to refer to active filters."
+msgstr ""
+
+#, python-format
 msgid "This report runs as %(username)s, who cannot access this %(kind)s. Choose a %(kind)s that user can access, or ask an administrator to update the execution account's access."
 msgstr ""
 
@@ -19416,6 +19434,9 @@ msgid "Unknown user"
 msgstr ""
 
 msgid "Unknown value"
+msgstr ""
+
+msgid "Unnamed filter"
 msgstr ""
 
 msgid "Unpin"
