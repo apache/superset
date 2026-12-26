@@ -79,7 +79,10 @@ from superset.themes.utils import (
 from superset.translations.utils import get_language_pack_version
 from superset.utils import core as utils, json
 from superset.utils.file import sanitize_title
-from superset.utils.filters import get_dataset_access_filters
+from superset.utils.filters import (
+    get_dataset_access_filters,
+    get_dataset_editors_clause,
+)
 from superset.utils.version import get_version_metadata, visible_version_metadata
 from superset.views.error_handling import json_error_response
 from superset.websocket.permissions import can_access_realtime_notifications
@@ -1027,23 +1030,10 @@ class DatasourceFilter(BaseFilter):  # pylint: disable=too-few-public-methods
             models.Database.id == self.model.database_id,
         )
         access_filter = get_dataset_access_filters(self.model)
-        # Editors see their own datasets regardless of datasource grants:
-        # ``raise_for_access`` counts editorship as datasource access (the
-        # dataset-owner grant from #20382), so the list matches what the
-        # editor can already open. This covers live rows and, when a
-        # deleted-state rison filter has opted the request in to seeing
-        # soft-deleted rows, the editor's own trash (the restore audience
-        # is editors/admins). Guest-token principals are never editors
-        # (``is_editor``), so they get no leg here.
-        editors = getattr(self.model, "editors", None)
-        user_id = utils.get_user_id()
-        if editors is not None and user_id and not security_manager.is_guest_user():
-            from superset.subjects.models import Subject  # noqa: PLC0415
-            from superset.subjects.utils import (  # noqa: PLC0415
-                get_user_subject_ids_subquery,
-            )
-
-            edited = editors.any(Subject.id.in_(get_user_subject_ids_subquery(user_id)))
+        # The editors leg covers live rows and, when a deleted-state rison
+        # filter has opted the request in to seeing soft-deleted rows, the
+        # editor's own trash (the restore audience is editors/admins).
+        if (edited := get_dataset_editors_clause(self.model)) is not None:
             return query.filter(or_(access_filter, edited))
         return query.filter(access_filter)
 

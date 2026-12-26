@@ -20,13 +20,14 @@ from typing import Any
 
 import pytest
 from pytest_mock import MockerFixture
-from sqlalchemy import create_engine, null as sa_null
+from sqlalchemy import create_engine, null as sa_null, select
 from sqlalchemy.sql.elements import ColumnElement, False_
 
 from superset.extensions import security_manager
 from superset.utils.filters import (
     apply_extra_access_exclusions,
     get_dataset_access_filters,
+    get_dataset_editors_clause,
     guest_embedded_dashboard_filter,
 )
 
@@ -62,6 +63,58 @@ def test_get_dataset_access_filters(mocker: MockerFixture) -> None:
         "OR tables.catalog_perm IN ('[db].[catalog2]') OR "
         "tables.schema_perm IN ('[db].[catalog1].[schema2]')"
     )
+
+
+def test_get_dataset_editors_clause(mocker: MockerFixture) -> None:
+    """The editors clause is a correlated EXISTS over the model's editors."""
+    from superset.connectors.sqla.models import SqlaTable
+
+    mocker.patch.object(security_manager, "is_guest_user", return_value=False)
+    mocker.patch("superset.utils.core.get_user_id", return_value=7)
+
+    clause = get_dataset_editors_clause(SqlaTable)
+    assert clause is not None
+    # Compiled inside a SELECT from the model's table, the way both callers
+    # use it, so the EXISTS correlates to the outer ``tables`` row.
+    statement = select(SqlaTable.__table__.c.id).where(clause)
+    compiled = str(statement.compile(create_engine("sqlite://")))
+    assert compiled.startswith(
+        "SELECT tables.id \nFROM tables \n"
+        "WHERE EXISTS (SELECT 1 \nFROM subjects, sqlatable_editors \n"
+        "WHERE tables.id = sqlatable_editors.table_id "
+        "AND subjects.id = sqlatable_editors.subject_id "
+        "AND subjects.id IN ("
+    )
+
+
+@pytest.mark.parametrize(
+    "user_id, guest",
+    [(None, False), (0, False), (7, True)],
+    ids=["no-user", "zero-user-id", "guest-token"],
+)
+def test_get_dataset_editors_clause_none_without_an_editor_principal(
+    mocker: MockerFixture, user_id: int | None, guest: bool
+) -> None:
+    """No clause without a user id, or for a guest-token principal."""
+    from superset.connectors.sqla.models import SqlaTable
+
+    mocker.patch.object(security_manager, "is_guest_user", return_value=guest)
+    mocker.patch("superset.utils.core.get_user_id", return_value=user_id)
+
+    assert get_dataset_editors_clause(SqlaTable) is None
+
+
+def test_get_dataset_editors_clause_none_for_model_without_editors(
+    mocker: MockerFixture,
+) -> None:
+    """A model with no ``editors`` relationship gets no clause."""
+    from superset.models.sql_lab import SavedQuery
+
+    mocker.patch.object(security_manager, "is_guest_user", return_value=False)
+    mocker.patch("superset.utils.core.get_user_id", return_value=7)
+
+    assert not hasattr(SavedQuery, "editors")
+    assert get_dataset_editors_clause(SavedQuery) is None
 
 
 def test_get_dataset_access_filters_extra_clauses(mocker: MockerFixture) -> None:
