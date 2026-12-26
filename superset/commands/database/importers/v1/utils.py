@@ -287,7 +287,12 @@ def _sync_permissions_best_effort(database: Database) -> None:
     or OAuth2 failure rather than letting it fail the import.
     """
     try:
-        add_permissions(database, commit=False)
+        # Scope any rollback to the permission writes with a savepoint: the
+        # surrounding import is a single transaction, so a plain
+        # ``session.rollback()`` would discard the just-imported database (and
+        # any earlier assets in the bundle) while still reporting success.
+        with db.session.begin_nested():
+            add_permissions(database, commit=False)
     except (SupersetDBAPIError, OAuth2RedirectError) as ex:
         # ``add_permissions()`` calls ``get_all_catalog_names()`` outside of
         # its own per-catalog error handling, so any DBAPI error mapped from
@@ -303,6 +308,13 @@ def _sync_permissions_best_effort(database: Database) -> None:
         # to translate. Treat these the same as a mapped connection error:
         # the credentials just imported are a user problem to fix later, not
         # a reason to fail -- and alert on -- the whole import.
+        #
+        # A ``DBAPIError`` (eg an ``IntegrityError`` from a duplicate
+        # ``ab_view_menu``/``ab_permission`` row when the permissions being
+        # synced already exist, such as a re-import after a prior partial
+        # failure) is rolled back to the savepoint above, so the session --
+        # and the database row flushed before it -- stay usable for the log
+        # line below and for the rest of the import.
         logger.warning(
             "Error syncing catalog/schema permissions for database '%s'; "
             "the database was imported but permissions may be incomplete "
