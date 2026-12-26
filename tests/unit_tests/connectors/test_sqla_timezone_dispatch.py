@@ -171,7 +171,7 @@ def _hourly_sql(zone: str, time_range: str, grain: str = "PT1H", **column: Any) 
 )
 def test_hours_that_would_be_merged_are_refused(grain: str, time_range: str) -> None:
     """05:30Z and 06:30Z on 2026-11-01 are both 01:30 in New York."""
-    with pytest.raises(QueryObjectValidationError, match="counted as one"):
+    with pytest.raises(QueryObjectValidationError, match="Cannot group ts by an hour"):
         _hourly_sql("America/New_York", time_range, grain)
 
 

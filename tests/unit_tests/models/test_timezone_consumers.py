@@ -218,13 +218,11 @@ def test_an_annotation_keeps_the_second_pass_of_a_repeated_hour(
     assert enforcement._interval_overlap_pair(query, filters)
 
 
-def _limits(now: datetime, *levels: tuple[Any, Any]) -> ResolvedTimeRangeLimits:
+def _limits(now: datetime, *levels: tuple[Any, Any, Any]) -> ResolvedTimeRangeLimits:
     limits = resolve_time_range_limits(
         [
-            (source, parse_time_range_limits(policy(span, look_back, None)))
-            for source, (span, look_back) in zip(
-                ("global", "dataset"), levels, strict=False
-            )
+            (source, parse_time_range_limits(policy(*rules)))
+            for source, rules in zip(("global", "dataset"), levels, strict=False)
         ],
         now,
         NEW_YORK,
@@ -237,18 +235,44 @@ def test_the_strictest_limit_is_found_in_a_repeated_hour() -> None:
     # 06:10Z. Half an hour before is 01:40, and ten minutes before is 01:00.
     now = datetime(2026, 11, 1, 1, 10, fold=1)
     half_hour, ten_minutes = (30, "PT1M"), (10, "PT1M")
-    limits = _limits(now, (half_hour, half_hour), (ten_minutes, ten_minutes))
+    limits = _limits(
+        now, (half_hour, half_hour, None), (ten_minutes, ten_minutes, None)
+    )
     assert limits.earliest_start
     assert limits.earliest_start.limit.quantity == 10
     failures = date_range_failures(datetime(2026, 11, 1, 1, 50), now, limits)
     assert [failure.bound for failure in failures] == [datetime(2026, 11, 1, 1)] * 2
 
 
+def test_the_strictest_look_forward_is_found_in_a_repeated_hour() -> None:
+    # 05:40Z. Half an hour later is the second 01:10, ten minutes later is 01:50.
+    now = datetime(2026, 11, 1, 1, 40)
+    limits = _limits(now, (None, None, (30, "PT1M")), (None, None, (10, "PT1M")))
+    assert limits.latest_end
+    assert limits.latest_end.value == datetime(2026, 11, 1, 1, 50)
+
+
+def test_limits_that_allow_a_range_in_a_repeated_hour_are_valid() -> None:
+    # From 01:40 to the second 01:10.
+    since, now = datetime(2026, 11, 1, 1, 40), datetime(2026, 11, 1, 1, 10, fold=1)
+    limits = _limits(now, (None, (30, "PT1M"), (0, "PT1M")))
+    assert not date_range_failures(since, now, limits)
+
+
+def test_a_value_list_starts_at_the_latest_start_in_a_repeated_hour() -> None:
+    # The span allows the second 01:00, and the look-back allows the first 01:40.
+    now = datetime(2026, 11, 1, 1, 10, fold=1)
+    window = value_list_window(_limits(now, ((10, "PT1M"), (30, "PT1M"), None)), now)
+    assert window
+    since, until = (to_instant(bound, NEW_YORK) for bound in window)
+    assert until - since == timedelta(minutes=10)
+
+
 @pytest.mark.parametrize("minute", range(0, 180, 7))
 def test_a_value_list_reads_its_whole_span_around_a_clock_change(minute: int) -> None:
     instant = datetime(2026, 11, 1, 5, tzinfo=timezone.utc) + timedelta(minutes=minute)
     now = instant.astimezone(NEW_YORK).replace(tzinfo=None)
-    limits = _limits(now, ((30, "PT1M"), None))
+    limits = _limits(now, ((30, "PT1M"), None, None))
     window = value_list_window(limits, now)
     assert window
     assert not date_range_failures(*window, limits)
@@ -266,12 +290,18 @@ def test_filters_on_one_column_overlap_in_a_repeated_hour() -> None:
     assert until
     assert until.fold == 1
 
+    # The second 01:05 is after the first 01:45.
+    second = datetime(2026, 11, 1, 1, 5, fold=1)
+    ranges = [("ts", start, None, None, ()) for start in (late, second)]
+    ((since, *_),) = enforcement._combine(ranges, _table())
+    assert since == second
+
 
 def test_chart_ranges_are_judged_on_the_text_that_is_sent() -> None:
     bounds = [datetime(2026, 11, 1, 1, 15, fold=fold) for fold in (0, 1)]
     sent = _range(0, (bounds[0], bounds[1], None, ()), NEW_YORK)
     assert sent["until"] == "2026-11-01T01:15:00-05:00"
-    limits = _limits(bounds[1], ((59, "PT1M"), None))
+    limits = _limits(bounds[1], ((59, "PT1M"), None, None))
     (failure,) = date_range_failures(
         _parse(sent["since"]), _parse(sent["until"]), limits
     )

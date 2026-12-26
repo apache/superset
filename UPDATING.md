@@ -1881,7 +1881,8 @@ With the feature flag on:
   effect, unless it is UTC.
 - Charts cannot use a time grain of an hour or less when the time range includes a day
   on which clocks go back in the time zone, because the repeated hour would be counted
-  as one. Clock changes before 2000 do not count.
+  as one. Only a time range on the column of the time grain counts. Clock changes
+  before 2000 or after 2037 are not checked.
 - A filter with a time grain on a time column, such as a drill or a cross-filter on a
   time axis, is refused for a dataset grouped in its own time zone.
 

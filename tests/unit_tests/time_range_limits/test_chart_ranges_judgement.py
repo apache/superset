@@ -314,6 +314,7 @@ def test_the_server_clock_decides(
     "timezone, status",
     [(None, "invalid"), ("America/Chicago", "valid")],
 )
+@pytest.mark.usefixtures("server_clock_is_utc")
 def test_a_dataset_timezone_clock_decides(
     client: Any, answers: dict[str, Any], timezone: str | None, status: str
 ) -> None:

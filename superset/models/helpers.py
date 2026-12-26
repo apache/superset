@@ -7363,10 +7363,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 # A local bucket has no UTC offset that could tell the hours apart.
                 raise QueryObjectValidationError(
                     _(
-                        "Cannot group by an hour or less in the time zone %(zone)s "
-                        "when the time range includes a day on which its clocks go "
-                        "back: two different hours would be counted as one. Choose "
-                        "a time range without such a day or a longer time grain.",
+                        "Cannot group %(column)s by an hour or less in the time zone "
+                        "%(zone)s when its time range includes a day on which clocks "
+                        "go back: two different hours would be counted as one. Set a "
+                        "time range on %(column)s without such a day, or choose a "
+                        "longer time grain.",
+                        column=column,
                         zone=semantics.zone_name,
                     )
                 )
