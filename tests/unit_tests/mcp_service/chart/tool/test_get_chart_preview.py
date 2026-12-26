@@ -22,7 +22,7 @@ Unit tests for get_chart_preview MCP tool
 import importlib
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from sqlalchemy.exc import OperationalError
@@ -2609,6 +2609,82 @@ async def test_png_preview_rejects_unpropagated_context(
         )
         assert result.error_type == "UnsupportedFormat"
         manager.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("strict", [False, True])
+async def test_png_preview_with_filters_never_returns_empty_filter_status(
+    png_preview_enabled, strict
+):
+    """A png preview cannot apply extra_form_data, so the tool refuses it
+    instead of returning an image whose filter_status is silently empty."""
+    from contextlib import nullcontext
+    from io import BytesIO
+
+    from flask import g
+    from PIL import Image
+
+    module = importlib.import_module(
+        "superset.mcp_service.chart.tool.get_chart_preview"
+    )
+    g.user = SimpleNamespace(id=11)
+    chart = SimpleNamespace(
+        id=104,
+        slice_name="Saved Chart Preview",
+        viz_type="table",
+        datasource_id=1,
+        datasource_type="table",
+        params=utils_json.dumps({"viz_type": "table"}),
+    )
+    png = BytesIO()
+    Image.new("RGB", (80, 60), "white").save(png, format="PNG")
+    ctx = MagicMock()
+    for method in ("debug", "error", "info", "report_progress", "warning"):
+        setattr(ctx, method, AsyncMock())
+
+    with (
+        patch.object(module, "security_manager", new=MagicMock()) as manager,
+        patch.object(module, "find_chart_by_identifier", return_value=chart),
+        patch.object(
+            module,
+            "validate_chart_dataset",
+            return_value=SimpleNamespace(is_valid=True, warnings=[], error=None),
+        ),
+        patch.object(module.db.session, "refresh"),
+        patch.object(
+            module.event_logger, "log_context", side_effect=lambda **_: nullcontext()
+        ),
+        patch.object(module.guest_scope, "is_guest_read", return_value=False),
+        patch("superset.is_feature_enabled", return_value=False),
+        patch(
+            "superset.utils.urls.get_url_path",
+            return_value="http://localhost/superset/slice/104/?standalone=true",
+        ),
+        patch(
+            "superset.mcp_service.chart.png_capture.TrackedBrowserManager"
+        ) as browser_manager,
+        patch("superset.utils.webdriver.WebDriverPlaywright") as driver,
+    ):
+        manager.get_user_by_id.return_value = SimpleNamespace(id=11, is_active=True)
+        driver.return_value.get_screenshot.return_value = png.getvalue()
+        result = await module._get_chart_preview_internal(
+            GetChartPreviewRequest(
+                identifier=104,
+                format="png",
+                extra_form_data={
+                    "filters": [{"col": "gender", "op": "==", "val": "girl"}]
+                },
+                strict_filters=strict,
+            ),
+            ctx,
+        )
+
+    assert isinstance(result, ChartError), (
+        "png preview returned content with filter_status "
+        f"{getattr(result, 'filter_status', None)!r}"
+    )
+    assert result.error_type == "UnsupportedFormat"
+    browser_manager.assert_not_called()
 
 
 @pytest.mark.asyncio
