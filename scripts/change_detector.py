@@ -391,11 +391,13 @@ def fetch_files_github_api(url: str):  # type: ignore
             with urlopen(req, timeout=REQUEST_TIMEOUT_SECONDS) as response:  # noqa: S310
                 body = response.read()
                 return json.loads(body)
-        except (HTTPError, URLError) as err:
+        except (HTTPError, URLError, TimeoutError) as err:
             # Retry transient failures: network errors (URLError has no status
-            # code), 5xx server errors, and GitHub rate-limit responses. Other
-            # 4xx client errors are deterministic, so re-raise immediately. Also
-            # re-raise once the retry budget is exhausted.
+            # code), a timeout while the response is read (urllib raises that
+            # one as a bare TimeoutError, not a URLError), 5xx server errors,
+            # and GitHub rate-limit responses. Other 4xx client errors are
+            # deterministic, so re-raise immediately. Also re-raise once the
+            # retry budget is exhausted.
             status = getattr(err, "code", None)
             is_transient = (
                 status is None
@@ -567,7 +569,7 @@ def _ran_step(run: dict[str, Any], step_name: str) -> bool:
         jobs = fetch_files_github_api(
             f"{run['jobs_url']}?filter=latest&per_page={RUNS_PER_PAGE}"
         )["jobs"]
-    except (HTTPError, URLError, KeyError, TypeError, ValueError) as err:
+    except (HTTPError, URLError, TimeoutError, KeyError, TypeError, ValueError) as err:
         print(f"Could not list the jobs of run {run.get('id')} ({err})")
         return True
     return any(
@@ -633,7 +635,7 @@ def last_evaluated_sha(
     )
     try:
         runs = fetch_files_github_api(url)["workflow_runs"]
-    except (HTTPError, URLError, KeyError, TypeError, ValueError) as err:
+    except (HTTPError, URLError, TimeoutError, KeyError, TypeError, ValueError) as err:
         print(f"Could not list earlier runs ({err}); checking everything")
         return EVALUATE_ALL
     earlier_runs = [run for run in runs if run["id"] < int(run_id)]

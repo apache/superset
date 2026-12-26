@@ -331,6 +331,52 @@ def test_fetch_gives_up_after_max_retries() -> None:
     assert urlopen_mock.call_count == change_detector.MAX_RETRIES
 
 
+def _read_timeout_response() -> mock.MagicMock:
+    """A response that connects, then times out while its body is read.
+
+    urllib wraps a connect timeout in URLError, but lets one raised while
+    reading the response through as a bare TimeoutError.
+    """
+    response: mock.MagicMock = mock.MagicMock()
+    response.__enter__.return_value.read.side_effect = TimeoutError(
+        "The read operation timed out"
+    )
+    return response
+
+
+def test_fetch_retries_a_read_timeout_then_succeeds() -> None:
+    side_effects: list[object] = [
+        _read_timeout_response(),
+        _make_response(b"[]"),
+    ]
+    with (
+        mock.patch.object(
+            change_detector, "urlopen", side_effect=side_effects
+        ) as urlopen_mock,
+        mock.patch.object(change_detector.time, "sleep") as sleep_mock,
+    ):
+        result = change_detector.fetch_files_github_api("http://api")
+
+    assert result == []
+    assert urlopen_mock.call_count == 2
+    assert sleep_mock.call_count == 1
+
+
+def test_fetch_gives_up_on_read_timeouts_after_max_retries() -> None:
+    with (
+        mock.patch.object(
+            change_detector,
+            "urlopen",
+            side_effect=lambda *args, **kwargs: _read_timeout_response(),
+        ) as urlopen_mock,
+        mock.patch.object(change_detector.time, "sleep"),
+    ):
+        with pytest.raises(TimeoutError):
+            change_detector.fetch_files_github_api("http://api")
+
+    assert urlopen_mock.call_count == change_detector.MAX_RETRIES
+
+
 def _http_error(
     status: int, headers: dict[str, str] | None = None, body: bytes = b""
 ) -> HTTPError:
@@ -1123,7 +1169,7 @@ def test_last_evaluated_sha_superseded_step_skips_cancelled_runs_unread(
     }
     with mock.patch.object(
         change_detector, "fetch_files_github_api", side_effect=responses.__getitem__
-    ):
+    ) as api_mock:
         base = change_detector.last_evaluated_sha(
             "apache/superset",
             "this",
@@ -1132,11 +1178,25 @@ def test_last_evaluated_sha_superseded_step_skips_cancelled_runs_unread(
             superseded_step=SUPERSEDED_STEP,
         )
 
+    # A request for run 499's jobs would raise KeyError in the mock, which
+    # _ran_step treats as an unreadable job list, so the base alone can't
+    # show the run was left unread.
+    assert api_mock.call_args_list == [
+        mock.call(RUNS_URL),
+        mock.call("https://api/runs/498/jobs?filter=latest&per_page=100"),
+    ]
     assert base == "built"
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        URLError("boom"),
+        TimeoutError("The read operation timed out"),
+    ],
+)
 def test_last_evaluated_sha_superseded_step_passes_over_unreadable_jobs(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, error: Exception
 ) -> None:
     """When a run's jobs can't be read, it's passed over: at worst the next
     run rebuilds changes that were already built."""
@@ -1162,7 +1222,7 @@ def test_last_evaluated_sha_superseded_step_passes_over_unreadable_jobs(
         if url == RUNS_URL:
             return runs
         if url.startswith("https://api/runs/499/"):
-            raise URLError("boom")
+            raise error
         return _jobs((SUPERSEDED_STEP, "skipped"))
 
     with mock.patch.object(
@@ -1177,6 +1237,25 @@ def test_last_evaluated_sha_superseded_step_passes_over_unreadable_jobs(
         )
 
     assert base == "built"
+
+
+def test_ran_step_counts_a_run_whose_jobs_keep_timing_out() -> None:
+    """A read timeout that outlasts the retries leaves the job list unread,
+    so the run is passed over like any other unreadable one."""
+    with (
+        mock.patch.object(
+            change_detector,
+            "urlopen",
+            side_effect=lambda *args, **kwargs: _read_timeout_response(),
+        ) as urlopen_mock,
+        mock.patch.object(change_detector.time, "sleep"),
+    ):
+        ran = change_detector._ran_step(
+            {"id": 499, "jobs_url": "https://api/runs/499/jobs"}, SUPERSEDED_STEP
+        )
+
+    assert ran is True
+    assert urlopen_mock.call_count == change_detector.MAX_RETRIES
 
 
 def test_last_evaluated_sha_without_superseded_step_reads_no_jobs(
@@ -1249,6 +1328,7 @@ def test_last_evaluated_sha_counts_an_in_progress_run(
     "result",
     [
         HTTPError("http://api", 403, "Forbidden", {}, None),  # type: ignore
+        TimeoutError("The read operation timed out"),
         {"message": "Not Found"},
     ],
 )
@@ -1373,6 +1453,59 @@ def test_main_push_since_last_run_covers_a_replaced_python_push(
     )
     assert "python=true" in output
     assert "frontend=true" in output
+
+
+def test_main_push_passes_over_a_superseded_run_named_in_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run for the previous push succeeded without building, so a
+    docs-only push must diff from the last run that built and pick up the
+    code change in between. The step name reaches the detector through the
+    environment, as the composite action passes it."""
+    _run_env(monkeypatch)
+    monkeypatch.setenv("CHANGE_DETECTOR_SINCE_LAST_RUN", "true")
+    monkeypatch.setenv("CHANGE_DETECTOR_SKIP_FAILED_RUNS", "true")
+    monkeypatch.setenv("CHANGE_DETECTOR_SUPERSEDED_STEP", SUPERSEDED_STEP)
+    output = _push_main(
+        tmp_path,
+        monkeypatch,
+        {
+            RUNS_URL: {
+                "workflow_runs": [
+                    {
+                        "id": 499,
+                        "head_sha": "prev",
+                        "conclusion": "success",
+                        "jobs_url": "https://api/runs/499/jobs",
+                    },
+                    {
+                        "id": 498,
+                        "head_sha": "built",
+                        "conclusion": "success",
+                        "jobs_url": "https://api/runs/498/jobs",
+                    },
+                ]
+            },
+            "https://api/runs/499/jobs?filter=latest&per_page=100": _jobs(
+                ("Checkout", "success"), (SUPERSEDED_STEP, "success")
+            ),
+            "https://api/runs/498/jobs?filter=latest&per_page=100": _jobs(
+                ("Checkout", "success"), (SUPERSEDED_STEP, "skipped")
+            ),
+            "https://api.github.com/repos/apache/superset/compare/built...this": {
+                "files": [
+                    {"filename": "superset/foo.py"},
+                    {"filename": "docs/docs/intro.md"},
+                ]
+            },
+            # The range the detector uses when the step name doesn't arrive:
+            # the docs-only push alone.
+            "https://api.github.com/repos/apache/superset/compare/prev...this": {
+                "files": [{"filename": "docs/docs/intro.md"}]
+            },
+        },
+    )
+    assert "python=true" in output
 
 
 def test_main_push_without_since_last_run_keeps_the_push_range(
