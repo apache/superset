@@ -393,20 +393,24 @@ def resample(  # pylint: disable=too-many-arguments
         # fill_value only makes sense for numeric (metric) columns; a non-numeric
         # (dimension/label) column has no meaningful "zero" and, since pandas 3.0
         # enforces per-column dtype purity, writing a number into a string column
-        # now raises instead of silently coercing.
+        # raises instead of silently coercing.
         _df = df.resample(rule).asfreq()
-        numeric_cols = _df.select_dtypes(include="number").columns
-        _df[numeric_cols] = _df[numeric_cols].fillna(fill_value)
+        numeric_columns = _df.select_dtypes(include="number").columns
+        _df[numeric_columns] = _df[numeric_columns].fillna(fill_value)
     elif method == "linear":
-        # interpolate() only supports numeric dtypes; leave non-numeric columns
-        # as the NaN that resample's upsampling introduced for them.
+        # Interpolate numeric and datetime columns only; other columns (strings,
+        # booleans, ...) keep the NaN that resample's upsampling introduced.
         resampled = df.resample(rule).asfreq()
         _df = resampled.copy()
-        numeric_cols = resampled.select_dtypes(include="number").columns
+        interpolated_columns = resampled.select_dtypes(
+            include=["number", "datetime", "datetimetz"]
+        ).columns
         # limit_area="inside" keeps interpolation between known points only;
         # the pandas default also flat-fills after the last valid value,
         # which is the separate "ffill" method's job.
-        _df[numeric_cols] = resampled[numeric_cols].interpolate(limit_area="inside")
+        _df[interpolated_columns] = resampled[interpolated_columns].interpolate(
+            limit_area="inside"
+        )
     elif method == "ffill" and not raw_df.empty:
         # Forward-fill real observations onto the padded bin edges so a
         # synthetic NaN end anchor sitting on a period edge (e.g. ``2024-01-31``
