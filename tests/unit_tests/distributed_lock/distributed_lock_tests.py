@@ -17,12 +17,16 @@
 
 # pylint: disable=invalid-name
 
+import sqlite3
+import threading
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 from uuid import UUID
 
 import pytest
 from freezegun import freeze_time
+from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from superset import db
@@ -139,16 +143,120 @@ def test_distributed_lock_kv_happy_path() -> None:
             assert _get_lock(MAIN_KEY, session) is None
 
 
+def _add_expired_lock_row(key: UUID) -> None:
+    from datetime import datetime, timedelta
+
+    from superset.key_value.models import KeyValueEntry
+
+    db.session.add(
+        KeyValueEntry(
+            resource="lock",
+            uuid=key,
+            value=JsonKeyValueCodec().encode({"token": "crashed-worker"}),
+            expires_on=datetime.now() - timedelta(minutes=5),
+        )
+    )
+    db.session.commit()
+
+
+def _lock_row_exists(key: UUID) -> bool:
+    from superset.key_value.models import KeyValueEntry
+
+    return db.session.query(KeyValueEntry).filter_by(uuid=key).count() == 1
+
+
+def _delete_lock_row(key: UUID) -> None:
+    from superset.key_value.models import KeyValueEntry
+
+    db.session.query(KeyValueEntry).filter_by(uuid=key).delete()
+    db.session.commit()
+
+
+def test_distributed_lock_kv_leaves_other_expired_locks_alone() -> None:
+    """Acquiring a KV lock deletes only its own expired row, not every expired
+    lock row. On MySQL the bulk delete can deadlock against another session
+    holding one of those rows; other expired rows are left for their own lock or
+    the prune_key_value task."""
+    from superset.commands.distributed_lock.acquire import AcquireDistributedLock
+    from superset.commands.distributed_lock.release import ReleaseDistributedLock
+
+    with patch(BACKEND_DEFINED, return_value=False):
+        _add_expired_lock_row(OTHER_KEY)
+        acquire = AcquireDistributedLock("ns", {"a": 1, "b": 2})
+        acquire.run()
+        try:
+            assert _lock_row_exists(OTHER_KEY)
+        finally:
+            ReleaseDistributedLock("ns", {"a": 1, "b": 2}, token=acquire.token).run()
+            _delete_lock_row(OTHER_KEY)
+
+
+def test_distributed_lock_kv_replaces_its_own_expired_row() -> None:
+    """A stale row for the same lock (a worker that died holding it) still gets
+    replaced, so an expired lock never blocks a new acquisition."""
+    session = _get_other_session()
+
+    with patch(BACKEND_DEFINED, return_value=False):
+        _add_expired_lock_row(MAIN_KEY)
+        with DistributedLock("ns", a=1, b=2):
+            value = _get_lock(MAIN_KEY, session)
+            assert _held(value)
+            assert value["token"] != "crashed-worker"  # noqa: S105
+
+        assert not _lock_row_exists(MAIN_KEY)
+
+
+@pytest.mark.parametrize("stale_row", [False, True], ids=["no_row", "stale_row"])
+def test_distributed_lock_kv_waits_for_a_sqlite_writer(
+    app_context: None, tmp_path: Path, stale_row: bool
+) -> None:
+    """On SQLite an acquire waits while another connection is writing. If it read
+    before its first write, SQLite would fail that write at once with "database
+    is locked", whatever the timeout."""
+    from superset.commands.distributed_lock.acquire import AcquireDistributedLock
+    from superset.key_value.models import KeyValueEntry
+
+    path = tmp_path / "metadata.db"
+    engine = create_engine(f"sqlite:///{path}")
+    KeyValueEntry.__table__.create(engine)
+    session = sessionmaker(bind=engine)()
+    writer = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+    release = threading.Timer(0.5, writer.execute, args=("COMMIT",))
+
+    try:
+        with (
+            patch(BACKEND_DEFINED, return_value=False),
+            patch("superset.db.session", session),
+        ):
+            if stale_row:
+                _add_expired_lock_row(MAIN_KEY)
+
+            writer.execute("BEGIN IMMEDIATE")
+            release.start()
+            acquire = AcquireDistributedLock("ns", {"a": 1, "b": 2})
+            acquire.run()
+
+            value = _get_lock(MAIN_KEY, session)
+            assert _held(value)
+            assert value["token"] == acquire.token
+    finally:
+        if release.ident is not None:
+            release.join()
+        writer.close()
+        session.close()
+        engine.dispose()
+
+
 def test_distributed_lock_kv_expiry_is_naive_local() -> None:
     """The KV lock's expires_on must be naive local time, matching the naive
-    datetime.now() that is_expired()/delete_expired_entries compare against; a
+    datetime.now() that is_expired()/delete_expired_entry compare against; a
     tz-aware UTC value mis-expires the lock on any non-UTC server."""
     from unittest.mock import patch as _patch
 
     with (
         _patch(BACKEND_DEFINED, return_value=False),
         _patch(
-            "superset.commands.distributed_lock.acquire.KeyValueDAO.delete_expired_entries"
+            "superset.commands.distributed_lock.acquire.KeyValueDAO.delete_expired_entry"
         ),
         _patch(
             "superset.commands.distributed_lock.acquire.KeyValueDAO.create_entry"
