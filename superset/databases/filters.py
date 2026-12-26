@@ -32,10 +32,12 @@ def can_access_databases(view_menu_name: str) -> set[str]:
     """
     Return names of databases available in `view_menu_name`.
     """
+    # Match the permission boundary, not a bracket-dot inside a database name.
+    separator = "].(id:" if view_menu_name == "database_access" else "].["
     return {
-        vm.split("].", 1)[0][1:]
+        vm.split(separator, 1)[0][1:]
         for vm in security_manager.user_view_menu_names(view_menu_name)
-        if vm.startswith("[") and "]." in vm
+        if vm.startswith("[") and separator in vm
     }
 
 

@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import pytest
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from pytest_mock import MockerFixture
 from sqlalchemy import create_engine
@@ -50,6 +51,27 @@ def test_can_access_databases(mocker: MockerFixture) -> None:
     assert can_access_databases("database_access") == {"my_db", "my_other_db"}
     assert can_access_databases("catalog_access") == {"my_db"}
     assert can_access_databases("schema_access") == {"my_db", "third_db"}
+
+
+@pytest.mark.parametrize(
+    ("permission", "suffix"),
+    [
+        ("database_access", "(id:42)"),
+        ("catalog_access", "[catalog]"),
+        ("schema_access", "[catalog].[schema]"),
+        ("datasource_access", "[catalog].[schema].[table](id:1)"),
+    ],
+)
+def test_can_access_databases_preserves_bracket_dot(
+    mocker: MockerFixture, permission: str, suffix: str
+) -> None:
+    """Parse the permission boundary without truncating bracket-dot names."""
+    mocker.patch.object(
+        security_manager,
+        "user_view_menu_names",
+        return_value={f"[warehouse [prod].eu].{suffix}"},
+    )
+    assert can_access_databases(permission) == {"warehouse [prod].eu"}
 
 
 def test_database_filter_full_db_access(mocker: MockerFixture) -> None:

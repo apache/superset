@@ -180,6 +180,33 @@ def test_resolver_counts_grants_on_a_dotted_database_name(
         assert find_database_for_sql(unrelated.id) is None
 
 
+@pytest.mark.parametrize(
+    "permission", ["datasource_access", "schema_access", "catalog_access"]
+)
+def test_resolver_preserves_bracket_dot_database_name(
+    as_caller: None, session: Session, permission: str
+) -> None:
+    """A bracket-dot inside a database name must not redirect its grants."""
+    database = Database(database_name="warehouse [prod].eu", sqlalchemy_uri="sqlite://")
+    truncated = Database(database_name="warehouse [prod", sqlalchemy_uri="sqlite://")
+    session.add_all([database, truncated])
+    session.commit()
+
+    def view_menu_names(permission_name: str) -> set[str]:
+        """Grant only a resource in the full database name."""
+        if permission_name == permission:
+            suffix = "(id:1)" if permission == "datasource_access" else ""
+            return {f"[{database.database_name}].[orders]{suffix}"}
+        return set()
+
+    with patch(
+        "superset.security_manager.user_view_menu_names",
+        side_effect=view_menu_names,
+    ):
+        assert find_database_for_sql(database.id) == database
+        assert find_database_for_sql(truncated.id) is None
+
+
 def test_resolver_applies_dynamic_filter_for_all_datasource_access(
     as_caller: None, database: Database
 ) -> None:
