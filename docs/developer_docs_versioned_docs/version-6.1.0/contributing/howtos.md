@@ -300,9 +300,9 @@ Edit `superset_config.py`:
 
 ```python
 LANGUAGES = {
-    "en": {"flag": "us", "name": "English"},
-    "fr": {"flag": "fr", "name": "French"},
-    "zh": {"flag": "cn", "name": "Chinese"},
+    'en': {'flag': 'us', 'name': 'English'},
+    'fr': {'flag': 'fr', 'name': 'French'},
+    'zh': {'flag': 'cn', 'name': 'Chinese'},
 }
 ```
 
@@ -575,8 +575,7 @@ To do this, you'll need to:
 
   ```python
   from flask_caching.backends.filesystemcache import FileSystemCache
-
-  RESULTS_BACKEND = FileSystemCache("/tmp/sqllab")
+  RESULTS_BACKEND = FileSystemCache('/tmp/sqllab')
   ```
 
 - Start up a celery worker

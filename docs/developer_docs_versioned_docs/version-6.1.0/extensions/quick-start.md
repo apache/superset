@@ -129,7 +129,7 @@ from superset_core.rest_api.decorators import api
 @api(
     id="hello_world_api",
     name="Hello World API",
-    description="API endpoints for the Hello World extension",
+    description="API endpoints for the Hello World extension"
 )
 class HelloWorldAPI(RestApi):
     openapi_spec_tag = "Hello World"
@@ -160,7 +160,10 @@ class HelloWorldAPI(RestApi):
             401:
               $ref: '#/components/responses/401'
         """
-        return self.response(200, result={"message": "Hello from the backend!"})
+        return self.response(
+            200,
+            result={"message": "Hello from the backend!"}
+        )
 ```
 
 **Key points:**

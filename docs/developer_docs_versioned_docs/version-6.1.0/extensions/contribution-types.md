@@ -126,7 +126,6 @@ from flask_appbuilder.api import expose, permission_name, protect, safe
 from superset_core.rest_api.api import RestApi
 from superset_core.rest_api.decorators import api
 
-
 @api(
     id="my_extension_api",
     name="My Extension API",
@@ -142,7 +141,6 @@ class MyExtensionAPI(RestApi):
     @permission_name("read")
     def hello(self) -> Response:
         return self.response(200, result={"message": "Hello from extension!"})
-
 
 # Import the class in entrypoint.py to register it
 from .api import MyExtensionAPI
@@ -168,6 +166,7 @@ You can also specify a `resource_name` parameter to add an additional path segme
     resource_name="analytics",  # Adds /analytics to the path
 )
 class AnalyticsAPI(RestApi):
+
     @expose("/insights", methods=("GET",))
     @protect()
     @safe
@@ -184,7 +183,6 @@ Extensions can register Python functions as MCP tools that AI agents can discove
 
 ```python
 from superset_core.mcp.decorators import tool
-
 
 @tool(
     name="my-extension.get_summary",
@@ -205,7 +203,6 @@ Extensions can register MCP prompts that provide interactive guidance and contex
 ```python
 from superset_core.mcp.decorators import prompt
 from fastmcp import Context
-
 
 @prompt(
     "my-extension.analysis_guide",
@@ -266,9 +263,7 @@ class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
         # Return available views from the external platform
         ...
 
-    def get_semantic_view(
-        self, name: str, additional_configuration: dict
-    ) -> MySemanticView:
+    def get_semantic_view(self, name: str, additional_configuration: dict) -> MySemanticView:
         # Return a specific view by name
         ...
 ```

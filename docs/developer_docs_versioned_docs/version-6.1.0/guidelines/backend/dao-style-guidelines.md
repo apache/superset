@@ -60,7 +60,6 @@ from sqlalchemy.orm import Session
 from superset.extensions import db
 from superset.models.dashboard import Dashboard
 
-
 class DashboardDAO:
     """Data Access Object for Dashboard operations"""
 
@@ -72,7 +71,9 @@ class DashboardDAO:
     @classmethod
     def find_by_ids(cls, dashboard_ids: List[int]) -> List[Dashboard]:
         """Find dashboards by list of IDs"""
-        return db.session.query(Dashboard).filter(Dashboard.id.in_(dashboard_ids)).all()
+        return db.session.query(Dashboard).filter(
+            Dashboard.id.in_(dashboard_ids)
+        ).all()
 
     @classmethod
     def create(cls, properties: Dict[str, Any]) -> Dashboard:
@@ -109,7 +110,7 @@ class DatasetDAO:
         cls,
         dataset_properties: Dict[str, Any],
         columns: List[Dict[str, Any]],
-        metrics: List[Dict[str, Any]],
+        metrics: List[Dict[str, Any]]
     ) -> Dataset:
         """Create dataset with associated columns and metrics atomically"""
         with db.session.begin():
@@ -120,13 +121,13 @@ class DatasetDAO:
 
             # Create columns
             for column_props in columns:
-                column_props["dataset_id"] = dataset.id
+                column_props['dataset_id'] = dataset.id
                 column = TableColumn(**column_props)
                 db.session.add(column)
 
             # Create metrics
             for metric_props in metrics:
-                metric_props["dataset_id"] = dataset.id
+                metric_props['dataset_id'] = dataset.id
                 metric = SqlMetric(**metric_props)
                 db.session.add(metric)
 
@@ -136,11 +137,9 @@ class DatasetDAO:
     def bulk_delete(cls, dataset_ids: List[int]) -> int:
         """Delete multiple datasets and return count"""
         with db.session.begin():
-            count = (
-                db.session.query(Dataset)
-                .filter(Dataset.id.in_(dataset_ids))
-                .delete(synchronize_session=False)
-            )
+            count = db.session.query(Dataset).filter(
+                Dataset.id.in_(dataset_ids)
+            ).delete(synchronize_session=False)
             return count
 ```
 
@@ -156,11 +155,16 @@ class DashboardDAO:
     @classmethod
     def find_by_owner(cls, owner_id: int) -> List[Dashboard]:
         """Find all dashboards owned by a user"""
-        return db.session.query(Dashboard).filter_by(created_by_fk=owner_id).all()
+        return db.session.query(Dashboard).filter_by(
+            created_by_fk=owner_id
+        ).all()
 
     @classmethod
     def search(
-        cls, query: str, page: int = 0, page_size: int = 25
+        cls,
+        query: str,
+        page: int = 0,
+        page_size: int = 25
     ) -> Tuple[List[Dashboard], int]:
         """Search dashboards with pagination"""
         base_query = db.session.query(Dashboard).filter(
@@ -178,7 +182,6 @@ class DashboardDAO:
 ```python
 from sqlalchemy.exc import IntegrityError
 from superset.exceptions import DAOCreateFailedError, DAODeleteFailedError
-
 
 class DashboardDAO:
     @classmethod
@@ -218,7 +221,6 @@ class DashboardDAO:
     def find_by_id(cls, dashboard_id: int) -> Optional[Dashboard]:
         return db.session.query(Dashboard).filter_by(id=dashboard_id).first()
 
-
 # ❌ Avoid
 class DashboardDAO:
     def find_by_id(self, dashboard_id: int) -> Optional[Dashboard]:
@@ -237,7 +239,6 @@ def create(cls, properties: Dict[str, Any]) -> Dashboard:
         dashboard = Dashboard(**properties)
         db.session.add(dashboard)
         return dashboard
-
 
 # ❌ Avoid - manual commit/rollback
 @classmethod
@@ -278,7 +279,9 @@ Always include type hints for parameters and return values:
 @classmethod
 def find_by_ids(cls, dashboard_ids: List[int]) -> List[Dashboard]:
     """Find dashboards by list of IDs"""
-    return db.session.query(Dashboard).filter(Dashboard.id.in_(dashboard_ids)).all()
+    return db.session.query(Dashboard).filter(
+        Dashboard.id.in_(dashboard_ids)
+    ).all()
 ```
 
 ### 5. Batch Operations
@@ -287,13 +290,18 @@ Provide efficient batch operations when needed:
 
 ```python
 @classmethod
-def bulk_update_published_status(cls, dashboard_ids: List[int], published: bool) -> int:
+def bulk_update_published_status(
+    cls,
+    dashboard_ids: List[int],
+    published: bool
+) -> int:
     """Update published status for multiple dashboards"""
     with db.session.begin():
-        count = (
-            db.session.query(Dashboard)
-            .filter(Dashboard.id.in_(dashboard_ids))
-            .update({Dashboard.published: published}, synchronize_session=False)
+        count = db.session.query(Dashboard).filter(
+            Dashboard.id.in_(dashboard_ids)
+        ).update(
+            {Dashboard.published: published},
+            synchronize_session=False
         )
         return count
 ```
@@ -307,10 +315,12 @@ import pytest
 from superset.dashboards.dao import DashboardDAO
 from superset.models.dashboard import Dashboard
 
-
 def test_dashboard_create(session):
     """Test creating a dashboard"""
-    properties = {"dashboard_title": "Test Dashboard", "slug": "test-dashboard"}
+    properties = {
+        "dashboard_title": "Test Dashboard",
+        "slug": "test-dashboard"
+    }
 
     dashboard = DashboardDAO.create(properties)
 
@@ -318,11 +328,13 @@ def test_dashboard_create(session):
     assert dashboard.dashboard_title == "Test Dashboard"
     assert dashboard.slug == "test-dashboard"
 
-
 def test_dashboard_find_by_slug(session):
     """Test finding dashboard by slug"""
     # Create test data
-    dashboard = Dashboard(dashboard_title="Test Dashboard", slug="test-dashboard")
+    dashboard = Dashboard(
+        dashboard_title="Test Dashboard",
+        slug="test-dashboard"
+    )
     session.add(dashboard)
     session.commit()
 
@@ -331,7 +343,6 @@ def test_dashboard_find_by_slug(session):
 
     assert found_dashboard is not None
     assert found_dashboard.dashboard_title == "Test Dashboard"
-
 
 def test_dashboard_delete(session):
     """Test deleting a dashboard"""

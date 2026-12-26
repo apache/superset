@@ -215,11 +215,10 @@ from superset_core.rest_api.api import RestApi
 from superset_core.rest_api.decorators import api
 from flask_appbuilder.api import expose, protect
 
-
 @api(
     id="dataset_references_api",
     name="Dataset References API",
-    description="API for managing dataset references",
+    description="API for managing dataset references"
 )
 class DatasetReferencesAPI(RestApi):
     @expose("/datasets", methods=("GET",))

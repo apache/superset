@@ -73,12 +73,10 @@ Use Flask-AppBuilder with Marshmallow schemas:
 from flask_appbuilder.api import BaseApi
 from marshmallow import Schema, fields
 
-
 class DashboardSchema(Schema):
     id = fields.Integer()
     dashboard_title = fields.String(required=True)
     created_on = fields.DateTime(dump_only=True)
-
 
 class DashboardApi(BaseApi):
     resource_name = "dashboard"
@@ -100,7 +98,6 @@ Use commands for business logic:
 from typing import Optional
 from superset.commands.base import BaseCommand
 from superset.dashboards.dao import DashboardDAO
-
 
 class CreateDashboardCommand(BaseCommand):
     def __init__(self, properties: Dict[str, Any]):
@@ -128,15 +125,16 @@ import pytest
 from unittest.mock import patch
 from superset.dashboards.commands.create import CreateDashboardCommand
 
-
 def test_create_dashboard_success():
-    properties = {"dashboard_title": "Test Dashboard", "owners": [1]}
+    properties = {
+        "dashboard_title": "Test Dashboard",
+        "owners": [1]
+    }
 
     command = CreateDashboardCommand(properties)
     dashboard = command.run()
 
     assert dashboard.dashboard_title == "Test Dashboard"
-
 
 def test_create_dashboard_validation_error():
     properties = {}  # Missing required title
@@ -154,7 +152,6 @@ import pytest
 from superset.app import create_app
 from superset.extensions import db
 
-
 @pytest.fixture
 def app():
     app = create_app()
@@ -164,13 +161,12 @@ def app():
         yield app
         db.drop_all()
 
-
 def test_dashboard_api_create(app, auth_headers):
     with app.test_client() as client:
         response = client.post(
             "/api/v1/dashboard/",
             json={"dashboard_title": "Test Dashboard"},
-            headers=auth_headers,
+            headers=auth_headers
         )
         assert response.status_code == 201
 ```
@@ -181,7 +177,6 @@ def test_dashboard_api_create(app, auth_headers):
 
 ```python
 from flask_appbuilder.security.decorators import has_access
-
 
 class DashboardApi(BaseApi):
     @expose("/", methods=["POST"])
@@ -197,12 +192,14 @@ class DashboardApi(BaseApi):
 ```python
 from marshmallow import Schema, fields, validate
 
-
 class DashboardSchema(Schema):
     dashboard_title = fields.String(
-        required=True, validate=validate.Length(min=1, max=500)
+        required=True,
+        validate=validate.Length(min=1, max=500)
     )
-    slug = fields.String(validate=validate.Regexp(r"^[a-z0-9-]+$"))
+    slug = fields.String(
+        validate=validate.Regexp(r'^[a-z0-9-]+$')
+    )
 ```
 
 ## Database Operations
@@ -212,7 +209,6 @@ class DashboardSchema(Schema):
 ```python
 from sqlalchemy import Column, Integer, String, Text
 from superset.models.helpers import AuditMixinNullable
-
 
 class Dashboard(Model, AuditMixinNullable):
     __tablename__ = "dashboards"
@@ -230,8 +226,10 @@ class Dashboard(Model, AuditMixinNullable):
 ```python
 # migration file
 def upgrade():
-    op.add_column("dashboards", sa.Column("new_column", sa.String(255), nullable=True))
-
+    op.add_column(
+        "dashboards",
+        sa.Column("new_column", sa.String(255), nullable=True)
+    )
 
 def downgrade():
     op.drop_column("dashboards", "new_column")
@@ -244,19 +242,14 @@ def downgrade():
 ```python
 class SupersetException(Exception):
     """Base exception for Superset"""
-
     pass
-
 
 class ValidationError(SupersetException):
     """Raised when validation fails"""
-
     pass
-
 
 class SecurityException(SupersetException):
     """Raised when security check fails"""
-
     pass
 ```
 
@@ -266,10 +259,12 @@ class SecurityException(SupersetException):
 from flask import jsonify
 from werkzeug.exceptions import BadRequest
 
-
 @app.errorhandler(ValidationError)
 def handle_validation_error(error):
-    return jsonify({"message": str(error), "error_type": "VALIDATION_ERROR"}), 400
+    return jsonify({
+        "message": str(error),
+        "error_type": "VALIDATION_ERROR"
+    }), 400
 ```
 
 ## Type Hints and Documentation
@@ -280,11 +275,9 @@ def handle_validation_error(error):
 from typing import List, Optional, Dict, Any
 from superset.models.dashboard import Dashboard
 
-
 def get_dashboards_by_owner(owner_id: int) -> List[Dashboard]:
     """Get all dashboards owned by a specific user"""
     return db.session.query(Dashboard).filter_by(owner_id=owner_id).all()
-
 
 def create_dashboard(properties: Dict[str, Any]) -> Optional[Dashboard]:
     """Create a new dashboard with the given properties"""
@@ -296,7 +289,6 @@ def create_dashboard(properties: Dict[str, Any]) -> Optional[Dashboard]:
 ```python
 from flask_appbuilder.api import BaseApi
 from flask_appbuilder.api.schemas import get_list_schema
-
 
 class DashboardApi(BaseApi):
     @expose("/", methods=["GET"])

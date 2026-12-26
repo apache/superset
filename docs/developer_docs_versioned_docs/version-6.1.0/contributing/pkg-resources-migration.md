@@ -49,7 +49,7 @@ Pin setuptools to version 80.x to prevent breaking changes:
 
 ```python
 # requirements/base.in
-setuptools < 81
+setuptools<81
 ```
 
 This prevents the removal of `pkg_resources` while dependent packages are updated.
