@@ -41,7 +41,6 @@ InteractiveInfoTooltip.args = {
 
 InteractiveInfoTooltip.argTypes = {
   placement: {
-    defaultValue: 'top',
     control: {
       type: 'select',
     },
@@ -61,7 +60,6 @@ InteractiveInfoTooltip.argTypes = {
     ],
   },
   trigger: {
-    defaultValue: 'hover',
     control: {
       type: 'select',
     },

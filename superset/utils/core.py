@@ -37,7 +37,7 @@ import traceback
 import uuid
 import warnings
 import zlib
-from collections.abc import Collection, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -53,7 +53,6 @@ from timeit import default_timer
 from types import TracebackType
 from typing import (
     Any,
-    Callable,
     cast,
     NamedTuple,
     Optional,

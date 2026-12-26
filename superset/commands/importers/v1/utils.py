@@ -15,15 +15,15 @@
 
 import copy
 import logging
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Dict, IO, Iterator, Optional, Type, Union
+from typing import Any, IO, Optional, Union
 from zipfile import ZipFile
 
 import yaml
 from flask import current_app
 from flask_babel import gettext as _
-from jsonpath_ng.exceptions import JSONPathError
 from marshmallow import fields, Schema, validate
 from marshmallow.exceptions import ValidationError
 from marshmallow.schema import SCHEMA
@@ -512,16 +512,17 @@ def load_configs(
                         temp_dict = json.set_masked_fields(
                             temp_dict, normalized_secrets
                         )
-                    except (JSONPathError, AttributeError) as ex:
-                        # A key that doesn't parse as JSONPath, or one that
-                        # resolves to something other than an object field
-                        # (``$``, ``$.foo[0]``), can't be written to.
+                    except json.JSONPathFieldError as ex:
+                        # A key that doesn't parse as JSONPath, one with a
+                        # step other than a field name or a single list
+                        # position (``$.*``, ``$..foo``, ``$.a[0:2].b``), or
+                        # one that resolves to something other than an object
+                        # field (``$``, ``$.foo[0]``) can't be written to. The
+                        # helper's messages are fixed text that never holds a
+                        # key or a value, so they are passed through to say
+                        # what is wrong. No other error type is caught here.
                         raise ValidationError(
-                            {
-                                "encrypted_extra_secrets": [
-                                    "Each key must be a JSONPath to an object field."
-                                ]
-                            }
+                            {"encrypted_extra_secrets": [str(ex)]}
                         ) from ex
                     config["masked_encrypted_extra"] = json.dumps(temp_dict)
 
@@ -871,10 +872,10 @@ def _prime_versioning_unit_of_work() -> None:
 
 
 def get_resource_mappings_batched(
-    model_class: Type[Any],
+    model_class: type[Any],
     batch_size: int = 1000,
     value_func: Callable[[Any], Any] = lambda x: x.id,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     offset = 0
     mapping = {}
     while True:

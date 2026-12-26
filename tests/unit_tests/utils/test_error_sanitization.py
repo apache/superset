@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import dataclasses
 import io
-from typing import Any, Iterator, TYPE_CHECKING
+from collections.abc import Iterator
+from typing import Any, TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest

@@ -98,7 +98,8 @@ export function formatDuration(
   }
 
   // Under a minute: seconds with up to one decimal.
-  if (seconds < 60) {
+  // If rounding would display 60s, use the minute formatter instead.
+  if (seconds < 60 && Math.round(seconds * 10) < 600) {
     return getCachedSecondsFormatter(locale).format(seconds);
   }
 

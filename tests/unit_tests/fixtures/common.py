@@ -19,9 +19,10 @@ from __future__ import annotations
 
 import csv
 import struct
+from collections.abc import Generator
 from datetime import datetime
 from io import BytesIO, StringIO
-from typing import Any, Generator
+from typing import Any
 from zipfile import ZipFile
 
 import pandas as pd

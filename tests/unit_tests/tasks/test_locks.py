@@ -16,7 +16,8 @@
 # under the License.
 """Unit tests for the GTF task_lock (wait-for-release acquisition)."""
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 import pytest
 from pytest_mock import MockerFixture
