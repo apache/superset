@@ -3679,6 +3679,22 @@ def test_tsql_set_prefix_chain_parses_tail_once(
 
 
 @pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize("prefix_count", [1, 30, 300])
+def test_tsql_nested_prefix_chain_parses_tail_once(
+    mocker: MockerFixture, engine: str, prefix_count: int
+) -> None:
+    """Nested read bodies must not reparse the tail for every SET prefix."""
+    tail = "SELECT " + ", ".join(f"{i} AS col_{i}" for i in range(3000))
+    body = "SET NOCOUNT ON " * prefix_count + tail
+    parse = mocker.spy(sqlglot, "parse")
+
+    assert not SQLScript(f"BEGIN {body} END", engine).has_mutation()
+
+    assert parse.call_count == 3
+    assert parse.call_args_list[-1].args[0] == tail
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
 def test_tsql_long_mixed_prefix_chain_parses_each_segment_once(
     mocker: MockerFixture, engine: str
 ) -> None:
