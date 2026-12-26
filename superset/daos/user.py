@@ -179,6 +179,23 @@ class UserDAO(BaseDAO[User]):
 
         if get_user_id() == user.id:
             raise UserDeletionBlockedError(_("You cannot delete your own account."))
+        cls.check_can_remove(user, together_with=together_with)
+
+    @classmethod
+    def check_can_remove(
+        cls, user: User, together_with: list[User] | None = None
+    ) -> None:
+        """
+        Refuse to delete or deactivate a service account or the last active
+        administrator.
+
+        The last-administrator check locks the admin role row until the
+        transaction ends; commit or roll back to release it.
+
+        :param together_with: the users removed in the same call, so that
+            removing every administrator at once is caught too
+        :raises UserDeletionBlockedError: with the reason
+        """
         # Flask-AppBuilder finds users case-insensitively unless
         # AUTH_USERNAME_CI is off, so "Admin" in a setting means "admin".
         case_insensitive = current_app.config.get("AUTH_USERNAME_CI", True)
@@ -186,7 +203,7 @@ class UserDAO(BaseDAO[User]):
         def fold(username: str) -> str:
             return username.lower() if case_insensitive else username
 
-        for setting, username in cls._service_accounts():
+        for setting, username in cls.service_accounts():
             if fold(username) == fold(user.username):
                 raise UserDeletionBlockedError(
                     _(
@@ -202,7 +219,7 @@ class UserDAO(BaseDAO[User]):
         if admin_role_name not in {role.name for role in user_roles}:
             return
         # Lock the role row for the rest of the transaction, so that two
-        # deletes of the last two administrators cannot both pass this check.
+        # removals of the last two administrators cannot both pass this check.
         # key_share (FOR NO KEY UPDATE on PostgreSQL) still makes those deletes
         # take turns, without blocking anyone from being granted the role
         # meanwhile, which a plain FOR UPDATE would for the whole delete.
@@ -253,7 +270,7 @@ class UserDAO(BaseDAO[User]):
             )
 
     @staticmethod
-    def _service_accounts() -> Iterator[tuple[str, str]]:
+    def service_accounts() -> Iterator[tuple[str, str]]:
         """Yield ``(setting, username)`` for each account Superset runs work as."""
         from superset.tasks.types import FixedExecutor
 
@@ -362,11 +379,10 @@ class UserDAO(BaseDAO[User]):
             )
         for schedule in orphaned:
             logger.info(
-                "Deactivated report schedule %s (%s): nobody left to run it "
-                "once user %s is deleted",
+                "Deactivated report schedule %s: nobody left to run it "
+                "once user id=%s is deleted or deactivated",
                 schedule.id,
-                schedule.name,
-                user.username,
+                user.id,
             )
             db.session.expire(schedule, ["active"])
 

@@ -84,6 +84,7 @@ if TYPE_CHECKING:
     from superset.models.core import Database
     from superset.models.dashboard import Dashboard
     from superset.models.slice import Slice
+    from superset.tasks.user_deprovisioning import UserDeprovisioningProvider
 
     DialectExtensions = dict[str, Dialects | type[Dialect]]
 
@@ -2211,6 +2212,30 @@ CELERY_BEAT_SCHEDULER_EXPIRES = timedelta(weeks=1)
 # https://docs.celeryq.dev/en/stable/getting-started/backends-and-brokers/index.html
 
 
+# User deprovisioning (celery task ``users.deprovision``, not scheduled by
+# default). Superset only checks the identity provider at login, so this task
+# deactivates (never deletes) users who left the organization. See the "User
+# Deprovisioning" admin documentation for the ``beat_schedule`` entry.
+# An instance of ``superset.tasks.user_deprovisioning.UserDeprovisioningProvider``,
+# i.e. an object with ``statuses(emails) -> {email: True if deprovisioned}``.
+# Superset ships a Slack adapter in superset.tasks.user_deprovisioning_slack;
+# emails the adapter omits are untouched.
+USER_DEPROVISIONING_PROVIDER: UserDeprovisioningProvider | None = None
+# Log what would change without changing it. Run this way first.
+USER_DEPROVISIONING_DRY_RUN: bool = True
+# A run that would deactivate more users than this changes nothing and reports
+# an error, so a bad provider response cannot lock out everyone.
+USER_DEPROVISIONING_MAX_PER_RUN: int = 10
+# A run aborts when fewer than this share of active users appear in the
+# provider's answer.
+USER_DEPROVISIONING_MIN_MATCH_RATIO: float = 0.8
+# Users holding any of these roles are only reported, never deactivated. The
+# accounts named in the *_EXECUTORS settings or SUPERSET_CACHE_WARMUP_USER and
+# the last active user with the AUTH_ROLE_ADMIN role are always protected the
+# same way.
+USER_DEPROVISIONING_EXCLUDED_ROLES: list[str] = ["Admin"]
+
+
 class CeleryConfig:  # pylint: disable=too-few-public-methods
     broker_url = "sqla+sqlite:///celerydb.sqlite"
     imports = (
@@ -2222,6 +2247,7 @@ class CeleryConfig:  # pylint: disable=too-few-public-methods
         "superset.tasks.slack",
         "superset.tasks.export_dashboard_excel",
         "superset.tasks.version_history_retention",
+        "superset.tasks.user_deprovisioning",
     )
     result_backend = "db+sqlite:///celery_results.sqlite"
     worker_prefetch_multiplier = 1
