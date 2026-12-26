@@ -584,6 +584,9 @@ section-order = [
 banned-api = { json = { msg = "Use superset.utils.json instead" }, simplejson = { msg = "Use superset.utils.json instead" } }
 
 [tool.ruff.format]
+# Skip formatting in frozen doc snapshot, generated for each release.
+exclude = ["docs/*_versioned_docs/**"]
+
 # Like Black, use double quotes for strings.
 quote-style = "double"
 
