@@ -221,7 +221,9 @@ def generate_dashboard(  # noqa: C901
     - To add a chart to an EXISTING dashboard, use add_chart_to_existing_dashboard.
       Never use this tool as a fallback when add_chart_to_existing_dashboard fails.
     - All charts must exist and be accessible to current user
-    - Omitted, empty, or whitespace-only titles are generated from chart names.
+    - Omitted or blank titles default to chart names.
+    - For cross-filtering, pass ``{"request": {"chart_ids": [1],
+      "json_metadata_overrides": {"cross_filters_enabled": true}}}``.
     - Layout: by default, charts are arranged in an auto-generated 2-column
       grid. When ``position_json`` is supplied, that explicit layout is used
       instead and the auto-generated grid is skipped — use this to compose
@@ -359,15 +361,14 @@ def generate_dashboard(  # noqa: C901
                 "chart_configuration": {},
             }
             if request.json_metadata_overrides:
-                if limits_error := time_range_limits_error(
-                    request.json_metadata_overrides, None
-                ):
+                overrides = dict(request.json_metadata_overrides)
+                if limits_error := time_range_limits_error(overrides, None):
                     return GenerateDashboardResponse(
                         dashboard=None,
                         dashboard_url=None,
                         error=limits_error[1],
                     )
-                json_metadata_dict.update(request.json_metadata_overrides)
+                json_metadata_dict.update(overrides)
             json_metadata = json.dumps(json_metadata_dict)
 
             try:
