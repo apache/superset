@@ -1018,6 +1018,16 @@ A delete is refused, with HTTP 422 from the API and a message that gives the rea
 Deleting several users at once from the user list deletes them one at a time. A user whose
 delete is refused is reported with its reason, and the others are still deleted.
 
+Edits keep at least one active administrator too. A change that would leave none is refused
+the same way: deactivating the last active administrator, taking the administrator role
+(the one named by `AUTH_ROLE_ADMIN`, `Admin` by default) away from it, removing it from the
+group that gives it the role, taking the role away from that group, or deleting the group.
+These go through as soon as another active user holds the role, directly or through a
+group. Renaming or deleting the administrator role itself is refused while any active user
+holds it, however many do. Roles that are synced from an identity provider at login
+(`AUTH_ROLES_SYNC_AT_LOGIN`) and changes made with the `fab` or `superset` command line
+are not checked.
+
 ### Reset a user password from the command line
 
 For accounts that use Superset's database authentication (`AUTH_TYPE = AUTH_DB`),

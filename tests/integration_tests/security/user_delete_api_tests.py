@@ -255,6 +255,33 @@ class TestUserApiDelete(SupersetTestCase):
             self._remove_role_and_group("group_check_admin", "group_check_admins")
             self._remove_users(direct_id, via_group_id)
 
+    def test_allows_deletes_that_take_no_active_admin_away(self) -> None:
+        role = self._admin_role_for_test("group_check_admin")
+        inactive = self.create_user(
+            "inactive_admin", "general", "group_check_admin", email="inactive@a.org"
+        )
+        inactive.active = False
+        other = self.create_user(
+            "not_an_admin", "general", "Gamma", email="not_an_admin@a.org"
+        )
+        db.session.add(Group(name="group_check_admins", roles=[role], users=[]))
+        db.session.commit()
+        inactive_id, other_id = inactive.id, other.id
+
+        try:
+            with patch.dict(
+                current_app.config, {"AUTH_ROLE_ADMIN": "group_check_admin"}
+            ):
+                # Nobody active holds the role, so neither delete takes the
+                # last active administrator away: the inactive one does not
+                # count, and the other user does not hold the role.
+                UserDAO.check_can_delete(inactive)
+                UserDAO.check_can_delete(other)
+                UserDAO.check_can_delete(other, together_with=[inactive, other])
+        finally:
+            self._remove_role_and_group("group_check_admin", "group_check_admins")
+            self._remove_users(inactive_id, other_id)
+
     def test_last_two_admins_deleted_at_once_under_repeatable_read(self) -> None:
         if db.session.get_bind().dialect.name == "sqlite":
             self.skipTest("SQLite has no row locks to make the deletes take turns")
@@ -318,7 +345,8 @@ class TestUserApiDelete(SupersetTestCase):
             self._remove_role_and_group("race_check_admin", "no_such_group")
             self._remove_users(first_id, second_id)
 
-    def _delete_on_a_stale_active_flag(self, isolation_level: str) -> None:
+    def _delete_on_a_stale_active_flag(self, isolation_level: str) -> Exception:
+        """Returns what stopped the delete."""
         if db.session.get_bind().dialect.name == "sqlite":
             self.skipTest("SQLite has no row locks to make the deletes take turns")
 
@@ -350,11 +378,16 @@ class TestUserApiDelete(SupersetTestCase):
                         execution_options={"isolation_level": isolation_level}
                     )
                     user = db.session.get(security_manager.user_model, inactive_id)
-                    assert user.active is False
+                    outcome["loaded_as_active"] = user.active
                     loaded.set()
                     # Meanwhile the account is reactivated and the other
                     # administrator deleted, both committed.
-                    assert others_committed.wait(timeout=30)
+                    outcome["others_committed"] = others_committed.wait(timeout=30)
+                except Exception as ex:  # noqa: BLE001
+                    outcome["setup_error"] = ex
+                    db.session.remove()
+                    return
+                try:
                     UserDAO.delete([user])
                     db.session.commit()
                 except Exception as ex:  # noqa: BLE001
@@ -379,14 +412,18 @@ class TestUserApiDelete(SupersetTestCase):
                 other.join(timeout=60)
 
             assert not other.is_alive()
+            # The delete itself ran, on the stale flag, after the other two
+            # changes: an error in getting that far would prove nothing.
+            assert "setup_error" not in outcome, outcome
+            assert outcome["loaded_as_active"] is False
+            assert outcome["others_committed"] is True
             db.session.expire_all()
             assert db.session.get(security_manager.user_model, active_id) is None
-            # The delete that loaded the account while it was inactive has to
-            # fail: refused by the check, or aborted by the database.
             assert "error" in outcome, "no active administrator is left"
             remaining = db.session.get(security_manager.user_model, inactive_id)
             assert remaining is not None
             assert remaining.active is True
+            return outcome["error"]
         finally:
             others_committed.set()
             other.join(timeout=60)
@@ -397,9 +434,261 @@ class TestUserApiDelete(SupersetTestCase):
     def test_deleting_an_admin_reactivated_after_it_was_loaded_is_refused(
         self,
     ) -> None:
-        self._delete_on_a_stale_active_flag("READ COMMITTED")
+        # A locked read sees the reactivation here, so the only right outcome
+        # is the refusal itself.
+        error = self._delete_on_a_stale_active_flag("READ COMMITTED")
+
+        assert isinstance(error, UserDeletionBlockedError), repr(error)
+        assert "changed" in str(error)
 
     def test_deleting_an_admin_reactivated_after_it_was_loaded_repeatable_read(
         self,
     ) -> None:
+        # Refused by the check, or aborted by the database as a conflicting
+        # update: either way the delete does not go through.
         self._delete_on_a_stale_active_flag("REPEATABLE READ")
+
+    def _promotion_fixture(self) -> tuple[int, int, int]:
+        """
+        A role standing in for Admin, the one active user who holds it, and a
+        user who does not hold it but belongs to a group. Returns the ids of
+        the role, of the user to be promoted and of the administrator.
+        """
+        role = self._admin_role_for_test("grant_check_admin")
+        promoted = self.create_user(
+            "grant_check_promoted", "general", "Gamma", email="grant_promoted@a.org"
+        )
+        admin = self.create_user(
+            "grant_check_admin_user",
+            "general",
+            "grant_check_admin",
+            email="grant_admin@a.org",
+        )
+        db.session.add(Group(name="grant_check_group", users=[promoted]))
+        db.session.commit()
+        return role.id, promoted.id, admin.id
+
+    def _remove_promotion_fixture(self, *user_ids: int) -> None:
+        self._remove_role_and_group("grant_check_admin", "grant_check_group")
+        self._remove_users(*user_ids)
+
+    def _grant_the_admin_role(
+        self, role_id: int, user_id: int, through_group: bool
+    ) -> None:
+        role = db.session.get(security_manager.role_model, role_id)
+        if through_group:
+            group = db.session.query(Group).filter_by(name="grant_check_group").one()
+            group.roles.append(role)
+        else:
+            user = db.session.get(security_manager.user_model, user_id)
+            user.roles.append(role)
+
+    def _delete_on_a_stale_membership(
+        self, isolation_level: str, through_group: bool
+    ) -> Exception:
+        """Returns what stopped the delete."""
+        if db.session.get_bind().dialect.name == "sqlite":
+            self.skipTest("SQLite has no row locks to make the deletes take turns")
+
+        role_id, promoted_id, admin_id = self._promotion_fixture()
+        app = current_app._get_current_object()
+        loaded = threading.Event()
+        others_committed = threading.Event()
+        outcome: dict[str, Any] = {}
+
+        def delete_promoted() -> None:
+            with app.app_context():
+                try:
+                    db.session.connection(
+                        execution_options={"isolation_level": isolation_level}
+                    )
+                    user = db.session.get(security_manager.user_model, promoted_id)
+                    # Load the roles of the user and of its groups, as a check
+                    # of the loaded object would.
+                    outcome["loaded_roles"] = {
+                        role.name for role in security_manager.get_user_roles(user)
+                    }
+                    loaded.set()
+                    # Meanwhile the user is given the role and the other
+                    # administrator deleted, both committed.
+                    outcome["others_committed"] = others_committed.wait(timeout=30)
+                except Exception as ex:  # noqa: BLE001
+                    outcome["setup_error"] = ex
+                    db.session.remove()
+                    return
+                try:
+                    UserDAO.delete([user])
+                    db.session.commit()
+                except Exception as ex:  # noqa: BLE001
+                    db.session.rollback()
+                    outcome["error"] = ex
+                finally:
+                    db.session.remove()
+
+        deleter = threading.Thread(target=delete_promoted)
+        try:
+            with patch.dict(
+                current_app.config, {"AUTH_ROLE_ADMIN": "grant_check_admin"}
+            ):
+                deleter.start()
+                assert loaded.wait(timeout=30)
+                self._grant_the_admin_role(role_id, promoted_id, through_group)
+                db.session.commit()
+                # Allowed: the promoted user is an active administrator.
+                UserDAO.delete([db.session.get(security_manager.user_model, admin_id)])
+                db.session.commit()
+                others_committed.set()
+                deleter.join(timeout=60)
+
+            assert not deleter.is_alive()
+            # The delete itself ran, on the stale roles, after the other two
+            # changes: an error in getting that far would prove nothing.
+            assert "setup_error" not in outcome, outcome
+            assert "grant_check_admin" not in outcome["loaded_roles"]
+            assert outcome["others_committed"] is True
+            db.session.expire_all()
+            assert db.session.get(security_manager.user_model, admin_id) is None
+            assert "error" in outcome, "no active administrator is left"
+            assert db.session.get(security_manager.user_model, promoted_id) is not None
+            return outcome["error"]
+        finally:
+            others_committed.set()
+            deleter.join(timeout=60)
+            db.session.rollback()
+            self._remove_promotion_fixture(promoted_id, admin_id)
+
+    def test_deleting_a_user_given_the_admin_role_after_it_was_loaded_is_refused(
+        self,
+    ) -> None:
+        # A locked read of the membership tables sees the grant here, so the
+        # only right outcome is the refusal itself.
+        error = self._delete_on_a_stale_membership("READ COMMITTED", False)
+
+        assert isinstance(error, UserDeletionBlockedError), repr(error)
+        assert "last one" in str(error)
+
+    def test_deleting_a_user_whose_group_got_the_admin_role_after_load_is_refused(
+        self,
+    ) -> None:
+        error = self._delete_on_a_stale_membership("READ COMMITTED", True)
+
+        assert isinstance(error, UserDeletionBlockedError), repr(error)
+        assert "last one" in str(error)
+
+    def test_deleting_a_user_given_the_admin_role_after_load_repeatable_read(
+        self,
+    ) -> None:
+        # Refused by the check, or aborted by the database as a conflicting
+        # update: either way the delete does not go through.
+        self._delete_on_a_stale_membership("REPEATABLE READ", False)
+
+    def test_deleting_a_user_whose_group_got_the_admin_role_repeatable_read(
+        self,
+    ) -> None:
+        self._delete_on_a_stale_membership("REPEATABLE READ", True)
+
+    def test_a_role_handoff_started_during_a_delete_waits_for_it(self) -> None:
+        """
+        A user who is not an administrator is being deleted. Once the delete
+        has checked it, another session hands the administrator role over to
+        that user (through its group) and deletes the only administrator.
+        The handoff has to wait for the delete, and then finds the user gone.
+        """
+        if db.session.get_bind().dialect.name == "sqlite":
+            self.skipTest("SQLite has no row locks to make the changes take turns")
+
+        role_id, promoted_id, admin_id = self._promotion_fixture()
+        app = current_app._get_current_object()
+        checked = threading.Event()
+        handoff_over = threading.Event()
+        outcome: dict[str, Any] = {}
+        check_can_delete = UserDAO.check_can_delete
+
+        def check_then_pause(user: Any, together_with: Any = None) -> None:
+            check_can_delete(user, together_with=together_with)
+            if threading.current_thread() is deleter:
+                checked.set()
+                # Room for the handoff to go through, if nothing holds it up.
+                outcome["handoff_ran_during_the_delete"] = handoff_over.wait(timeout=5)
+
+        def delete_promoted() -> None:
+            with app.app_context():
+                try:
+                    user = db.session.get(security_manager.user_model, promoted_id)
+                    UserDAO.delete([user])
+                    db.session.commit()
+                except Exception as ex:  # noqa: BLE001
+                    db.session.rollback()
+                    outcome["delete_error"] = ex
+                finally:
+                    checked.set()
+                    db.session.remove()
+
+        deleter = threading.Thread(target=delete_promoted)
+        try:
+            with (
+                patch.dict(
+                    current_app.config, {"AUTH_ROLE_ADMIN": "grant_check_admin"}
+                ),
+                patch.object(UserDAO, "check_can_delete", side_effect=check_then_pause),
+            ):
+                deleter.start()
+                assert checked.wait(timeout=30)
+                try:
+                    with UserDAO.keeping_an_active_admin():
+                        self._grant_the_admin_role(role_id, promoted_id, True)
+                        db.session.commit()
+                    UserDAO.delete(
+                        [db.session.get(security_manager.user_model, admin_id)]
+                    )
+                    db.session.commit()
+                except UserDeletionBlockedError as ex:
+                    db.session.rollback()
+                    outcome["handoff_error"] = ex
+                finally:
+                    handoff_over.set()
+                deleter.join(timeout=60)
+
+            assert not deleter.is_alive()
+            assert "delete_error" not in outcome, outcome
+            assert outcome["handoff_ran_during_the_delete"] is False
+            db.session.expire_all()
+            # The delete came first and went through; the administrator the
+            # handoff meant to delete is the only one left, so it stays.
+            assert db.session.get(security_manager.user_model, promoted_id) is None
+            assert "last one" in str(outcome.get("handoff_error"))
+            remaining = db.session.get(security_manager.user_model, admin_id)
+            assert remaining is not None
+            assert remaining.active is True
+        finally:
+            handoff_over.set()
+            deleter.join(timeout=60)
+            db.session.rollback()
+            self._remove_promotion_fixture(promoted_id, admin_id)
+
+    def test_api_refuses_to_delete_the_last_admin_whose_role_comes_from_a_group(
+        self,
+    ) -> None:
+        role_id, promoted_id, admin_id = self._promotion_fixture()
+        self._grant_the_admin_role(role_id, promoted_id, True)
+        db.session.commit()
+
+        try:
+            self.login(ADMIN_USERNAME)
+            with patch.dict(
+                current_app.config, {"AUTH_ROLE_ADMIN": "grant_check_admin"}
+            ):
+                # Allowed: the user in the group is an active administrator.
+                response = self.client.delete(f"/api/v1/security/users/{admin_id}")
+                assert response.status_code == 200, response.json
+                response = self.client.delete(f"/api/v1/security/users/{promoted_id}")
+
+            assert response.status_code == 422, response.json
+            assert "last one" in response.json["message"]
+            db.session.expire_all()
+            assert db.session.get(security_manager.user_model, admin_id) is None
+            assert db.session.get(security_manager.user_model, promoted_id) is not None
+        finally:
+            self.logout()
+            db.session.rollback()
+            self._remove_promotion_fixture(promoted_id, admin_id)

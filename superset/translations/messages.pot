@@ -16117,6 +16117,11 @@ msgstr ""
 msgid "Superset encountered an unexpected error."
 msgstr ""
 
+msgid ""
+"Superset needs at least one active administrator, and this change would "
+"leave none."
+msgstr ""
+
 msgid "Superset needs at least one active administrator, and this is the last one."
 msgstr ""
 

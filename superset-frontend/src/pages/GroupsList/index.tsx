@@ -35,6 +35,7 @@ import {
 } from 'src/features/groups/GroupListModal';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
 import { deleteGroup, fetchUserOptions } from 'src/features/groups/utils';
+import { getRefusalMessage } from 'src/features/users/utils';
 import { fetchPaginatedData } from 'src/utils/fetchOptions';
 import {
   Tooltip,
@@ -199,7 +200,12 @@ function GroupsList({ user }: GroupsListProps) {
       setGroupCurrentlyDeleting(null);
       addSuccessToast(t('Deleted group: %s', name));
     } catch (error) {
-      addDangerToast(t('There was an issue deleting %s', name));
+      const refusal = await getRefusalMessage(error);
+      addDangerToast(
+        refusal
+          ? t('There was an issue deleting %s: %s', name, refusal)
+          : t('There was an issue deleting %s', name),
+      );
     }
   };
 
@@ -212,8 +218,13 @@ function GroupsList({ user }: GroupsListProps) {
           .then(() => {
             deletedGroupsNames.push(group.name);
           })
-          .catch(() => {
-            addDangerToast(t('Error deleting %s', group.name));
+          .catch(async error => {
+            const refusal = await getRefusalMessage(error);
+            addDangerToast(
+              refusal
+                ? t('There was an issue deleting %s: %s', group.name, refusal)
+                : t('Error deleting %s', group.name),
+            );
           }),
       ),
     )

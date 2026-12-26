@@ -17,7 +17,7 @@
  * under the License.
  */
 import { Actions } from 'src/constants';
-import { handleUserError } from './utils';
+import { getRefusalMessage, handleUserError } from './utils';
 
 test('shows the password validation message from a 400 response', async () => {
   const error = new Response(
@@ -96,4 +96,80 @@ test('shows the generic message when a 400 response is not JSON', async () => {
   expect(addDangerToast).toHaveBeenCalledWith(
     'There was an error creating the user. Please, try again.',
   );
+});
+
+const REFUSAL =
+  'Superset needs at least one active administrator, and this change would leave none.';
+
+test('shows the reason the server gave for refusing an update', async () => {
+  const error = new Response(JSON.stringify({ message: REFUSAL }), {
+    status: 422,
+  });
+  const addDangerToast = jest.fn();
+
+  await expect(
+    handleUserError(error, Actions.UPDATE, addDangerToast),
+  ).rejects.toBe(error);
+  expect(addDangerToast).toHaveBeenCalledWith(REFUSAL);
+});
+
+test('keeps the generic message for a database error it has no text for', async () => {
+  const error = new Response(
+    JSON.stringify({
+      message:
+        'duplicate key value violates unique constraint "ab_user_other_key"',
+    }),
+    { status: 422 },
+  );
+  const addDangerToast = jest.fn();
+
+  await expect(
+    handleUserError(error, Actions.UPDATE, addDangerToast),
+  ).rejects.toBe(error);
+  expect(addDangerToast).toHaveBeenCalledWith(
+    'There was an error updating the user. Please, try again.',
+  );
+});
+
+test('getRefusalMessage returns the message of a 422 response', async () => {
+  const error = new Response(JSON.stringify({ message: REFUSAL }), {
+    status: 422,
+  });
+
+  expect(await getRefusalMessage(error)).toBe(REFUSAL);
+});
+
+test.each([
+  [
+    'a duplicate key error',
+    new Response(
+      JSON.stringify({
+        message: 'duplicate key value violates unique constraint "x"',
+      }),
+      { status: 422 },
+    ),
+  ],
+  [
+    'a duplicate entry error',
+    new Response(
+      JSON.stringify({
+        message: "(1062, \"Duplicate entry 'a' for key 'x'\")",
+      }),
+      { status: 422 },
+    ),
+  ],
+  [
+    'field validation errors',
+    new Response(JSON.stringify({ message: { name: ['Missing data'] } }), {
+      status: 422,
+    }),
+  ],
+  ['a 422 without a message', new Response('{}', { status: 422 })],
+  [
+    'another status',
+    new Response(JSON.stringify({ message: 'Fatal error' }), { status: 500 }),
+  ],
+  ['an error that is not a response', new Error('network error')],
+])('getRefusalMessage returns nothing for %s', async (_, error) => {
+  expect(await getRefusalMessage(error)).toBeUndefined();
 });

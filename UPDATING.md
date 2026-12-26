@@ -24,6 +24,19 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [48477](https://github.com/apache/superset/pull/48477): A change to users,
+  roles or groups that would leave no active admin is now refused (HTTP 422
+  from the Users, Roles and Groups APIs, a flash message on the legacy
+  `/users/`, `/groups/` and `/roles/` views): deactivating the last active
+  admin, taking the admin role (the one named by `AUTH_ROLE_ADMIN`, `Admin`
+  by default) away from it or from the group it has the role through,
+  removing it from that group, or deleting the group. These go through once
+  another active user holds the role. Renaming or deleting the admin role
+  itself is refused while any active user holds it, however many do. Until
+  now only deleting the last active admin was refused. Deployments with no
+  active admin are not affected. Roles synced at login
+  (`AUTH_ROLES_SYNC_AT_LOGIN`) and changes made with the `fab` or `superset`
+  CLI are not checked.
 - With the `CANVAS` flag enabled (off by default), new or changed format-bearing widget props reject
   malformed literal d3 number formats and `formatDate` arguments without a
   percent directive or a supported named format (an empty format still means

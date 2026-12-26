@@ -803,6 +803,199 @@ test('waits for all updates to settle before permitting a retry', async () => {
   );
   expect(mockProps.onSave).not.toHaveBeenCalled();
 });
+test('shows the reason the server gave for refusing the save', async () => {
+  const refusal =
+    'Superset needs at least one active administrator, and this change would leave none.';
+  mockUpdateRoleUsers.mockRejectedValueOnce(
+    new Response(JSON.stringify({ message: refusal }), { status: 422 }),
+  );
+  render(<RoleListEditModal {...mockProps} />);
+  fireEvent.change(screen.getByTestId('role-name-input'), {
+    target: { value: 'Renamed' },
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId('form-modal-save-button')).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByTestId('form-modal-save-button'));
+
+  await waitFor(() =>
+    expect(mockToasts.addDangerToast).toHaveBeenCalledWith(refusal),
+  );
+  expect(mockToasts.addDangerToast).not.toHaveBeenCalledWith(
+    'There was an error updating the role. Please, try again.',
+  );
+  expect(mockProps.onSave).not.toHaveBeenCalled();
+});
+
+// Members 5 and 7 hold the role; the picker also offers user 9.
+const mockRoleMembers = () =>
+  (SupersetClient.get as jest.Mock).mockImplementation(({ endpoint }) => {
+    if (!endpoint?.includes('/api/v1/security/users/')) {
+      return Promise.resolve({ json: { count: 0, result: [] } });
+    }
+    const members = [
+      { id: 5, username: 'user5', first_name: 'Dana', last_name: 'Direct' },
+      { id: 7, username: 'user7', first_name: 'Sam', last_name: 'Staying' },
+    ];
+    return Promise.resolve({
+      json: endpoint.includes('rel_m_m')
+        ? { count: 2, result: members }
+        : {
+            count: 3,
+            result: [
+              ...members,
+              {
+                id: 9,
+                username: 'user9',
+                first_name: 'Nina',
+                last_name: 'New',
+              },
+            ],
+          },
+    });
+  });
+
+const openRoleWithMembers = async () => {
+  mockRoleMembers();
+  render(<RoleListEditModal {...mockProps} />);
+  await screen.findByText('Dana Direct');
+  fireEvent.change(screen.getByTestId('role-name-input'), {
+    target: { value: 'Renamed' },
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId('form-modal-save-button')).toBeEnabled(),
+  );
+};
+
+const removeDana = async () => {
+  const tag = screen
+    .getByText('Dana Direct')
+    .closest('.ant-select-selection-item') as HTMLElement;
+  await userEvent.click(
+    tag.querySelector('.ant-select-selection-item-remove') as HTMLElement,
+  );
+};
+
+const addNina = async () => {
+  await userEvent.click(screen.getByRole('combobox', { name: /users/i }));
+  // The accessible list only names the selected options; pick from the
+  // rendered dropdown.
+  const dropdown = await waitFor(() => {
+    const list = document.querySelector('.ant-select-dropdown-list');
+    expect(list).toHaveTextContent('Nina New');
+    return list as HTMLElement;
+  });
+  await userEvent.click(within(dropdown).getByText('Nina New'));
+};
+
+const save = () =>
+  fireEvent.click(screen.getByTestId('form-modal-save-button'));
+
+type SavedMembers = Awaited<ReturnType<typeof updateRoleUsers>>;
+
+// The order in which the membership requests were sent, as [list, ids].
+const membershipRequests = () =>
+  [
+    ...mockUpdateRoleUsers.mock.calls.map((call, index) => ({
+      order: mockUpdateRoleUsers.mock.invocationCallOrder[index],
+      request: ['users', [...call[1]].sort()],
+    })),
+    ...mockUpdateRoleGroups.mock.calls.map((call, index) => ({
+      order: mockUpdateRoleGroups.mock.invocationCallOrder[index],
+      request: ['groups', [...call[1]].sort()],
+    })),
+  ]
+    .sort((a, b) => a.order - b.order)
+    .map(({ request }) => request);
+
+test('saves the groups before it takes users out of the role', async () => {
+  // Moving the only administrator from direct membership to a group: the
+  // group has to hold the role before the user loses it.
+  let finishGroups!: () => void;
+  mockUpdateRoleGroups.mockReturnValueOnce(
+    new Promise<SavedMembers>(resolve => {
+      finishGroups = () => resolve({} as SavedMembers);
+    }),
+  );
+  await openRoleWithMembers();
+  await removeDana();
+  save();
+
+  await waitFor(() => expect(mockUpdateRoleGroups).toHaveBeenCalledTimes(1));
+  // Nothing is removed while the groups request is still out.
+  expect(mockUpdateRoleUsers).not.toHaveBeenCalled();
+  await act(async () => finishGroups());
+  await waitFor(() => expect(mockProps.onSave).toHaveBeenCalled());
+  expect(membershipRequests()).toEqual([
+    ['groups', [1, 2]],
+    ['users', [7]],
+  ]);
+});
+
+test('saves added users before it saves the groups', async () => {
+  // Moving the only administrator from a group to direct membership: the
+  // user has to hold the role before the group loses it.
+  let finishUsers!: () => void;
+  mockUpdateRoleUsers.mockReturnValueOnce(
+    new Promise<SavedMembers>(resolve => {
+      finishUsers = () => resolve({} as SavedMembers);
+    }),
+  );
+  await openRoleWithMembers();
+  await addNina();
+  save();
+
+  await waitFor(() => expect(mockUpdateRoleUsers).toHaveBeenCalledTimes(1));
+  expect(mockUpdateRoleGroups).not.toHaveBeenCalled();
+  await act(async () => finishUsers());
+  await waitFor(() => expect(mockProps.onSave).toHaveBeenCalled());
+  expect(membershipRequests()).toEqual([
+    ['users', [5, 7, 9]],
+    ['groups', [1, 2]],
+  ]);
+});
+
+test('adds users, saves the groups, then removes users when an edit does both', async () => {
+  await openRoleWithMembers();
+  await removeDana();
+  await addNina();
+  save();
+
+  await waitFor(() => expect(mockProps.onSave).toHaveBeenCalled());
+  expect(membershipRequests()).toEqual([
+    ['users', [5, 7, 9]],
+    ['groups', [1, 2]],
+    ['users', [7, 9]],
+  ]);
+});
+
+test('removes nobody from the role when saving the groups failed', async () => {
+  mockUpdateRoleGroups.mockRejectedValueOnce(new Error('Groups not saved'));
+  await openRoleWithMembers();
+  await removeDana();
+  await addNina();
+  save();
+
+  await waitFor(() => expect(mockToasts.addDangerToast).toHaveBeenCalled());
+  expect(membershipRequests()).toEqual([
+    ['users', [5, 7, 9]],
+    ['groups', [1, 2]],
+  ]);
+  expect(mockProps.onSave).not.toHaveBeenCalled();
+});
+
+test('saves nothing else to the members when adding users failed', async () => {
+  mockUpdateRoleUsers.mockRejectedValueOnce(new Error('Users not saved'));
+  await openRoleWithMembers();
+  await removeDana();
+  await addNina();
+  save();
+
+  await waitFor(() => expect(mockToasts.addDangerToast).toHaveBeenCalled());
+  expect(membershipRequests()).toEqual([['users', [5, 7, 9]]]);
+  expect(mockProps.onSave).not.toHaveBeenCalled();
+});
+
 test('closing and reopening starts fresh hydration and ignores old errors', async () => {
   let reject!: (error: Error) => void;
   const pending = new Promise<object>((_, fail) => {

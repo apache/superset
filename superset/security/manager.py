@@ -26,6 +26,7 @@ import time
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Set as AbstractSet
 from contextlib import contextmanager
+from inspect import unwrap
 from math import ceil
 from types import SimpleNamespace
 from typing import (
@@ -201,6 +202,103 @@ def _prepare_user_delete(session: Any, user: Model) -> None:
             setattr(user, column, None)
     session.flush()
     UserDAO.prepare_delete(user)
+
+
+def _prepare_user_delete_on_legacy_view(session: Any, user: Model) -> None:
+    """
+    ``_prepare_user_delete`` for the legacy Flask-AppBuilder user view.
+
+    A refusal can come after writes were flushed (the roles are cleared, report
+    schedules deactivated). The view only shows the message, so undo them here
+    and release the locks instead of leaving that to the end of the request.
+    """
+    from superset.daos.user import UserDeletionBlockedError
+
+    try:
+        _prepare_user_delete(session, user)
+    except UserDeletionBlockedError:
+        session.rollback()  # pylint: disable=consider-using-transaction
+        raise
+
+
+def _keeping_an_active_admin(api: Any, endpoint: Callable[[], Response]) -> Response:
+    """
+    Run a Users, Roles or Groups API endpoint, answering 422 instead of
+    committing a change that would leave no active administrator.
+
+    See ``UserDAO.keeping_an_active_admin``.
+    """
+    from superset.daos.user import ActiveAdminRequiredError, UserDAO
+
+    try:
+        with UserDAO.keeping_an_active_admin():
+            return endpoint()
+    except ActiveAdminRequiredError as ex:
+        api.datamodel.session.rollback()  # pylint: disable=consider-using-transaction
+        return api.response_422(message=str(ex))
+
+
+def _undecorated(endpoint: Callable[..., Response]) -> Callable[..., Response]:
+    """
+    A Flask-AppBuilder endpoint without its decorators, for an override that
+    applies its own.
+
+    Flask-AppBuilder's ``@safe`` would answer 500 to the refusal raised under
+    ``_keeping_an_active_admin`` before the override could turn it into a 422.
+    """
+    return unwrap(endpoint)
+
+
+def _keep_an_active_admin_on_legacy_view(view: Any, deletes: bool) -> None:
+    """
+    Apply the rule of ``UserDAO.keeping_an_active_admin`` to edits made on a
+    legacy Flask-AppBuilder view, and to its deletes if ``deletes`` is set.
+
+    Flask-AppBuilder applies the form to the item, calls ``pre_update`` and
+    then commits. It shows an exception raised by ``pre_update`` as a flash
+    message and does not save the edit, so the check runs there. What there
+    was to keep has to be read before the form is applied, though: applying
+    it can already flush part of the edit.
+
+    A delete has no hook between the delete and its commit, so the commit
+    itself is refused. Flask-AppBuilder shows that as a flash message too.
+    """
+    from superset.daos.user import ActiveAdminRequiredError, UserDAO
+
+    edit, pre_update = view._edit, view.pre_update
+
+    @functools.wraps(edit)
+    def edit_keeping_an_active_admin(pk: Any) -> Any:
+        g.active_admin_to_keep = (
+            request.method == "POST" and UserDAO.active_admin_to_keep()
+        )
+        return edit(pk)
+
+    @functools.wraps(pre_update)
+    def pre_update_keeping_an_active_admin(item: Model) -> None:
+        pre_update(item)
+        if not g.get("active_admin_to_keep"):
+            return
+        try:
+            UserDAO.check_active_admin_remains()
+        except ActiveAdminRequiredError:
+            view.datamodel.session.rollback()  # pylint: disable=consider-using-transaction
+            raise
+
+    view._edit = edit_keeping_an_active_admin
+    view.pre_update = pre_update_keeping_an_active_admin
+    if not deletes:
+        return
+    delete = view._delete
+
+    @functools.wraps(delete)
+    def delete_keeping_an_active_admin(pk: Any) -> None:
+        with UserDAO.keeping_an_active_admin():
+            delete(pk)
+        # Undo what a refused commit had flushed; nothing is left otherwise.
+        view.datamodel.session.rollback()  # pylint: disable=consider-using-transaction
+
+    view._delete = delete_keeping_an_active_admin
 
 
 def _legacy_password_reset_disabled(*_: Any) -> None:
@@ -468,6 +566,107 @@ class SupersetRoleApi(RoleApi):
         self.datamodel.session.commit()  # pylint: disable=consider-using-transaction
         _log_audit_event("RoleUpdated", {"role_name": item.name, "role_id": item.id})
 
+    def put_headless(self, pk: int) -> Response:
+        # Renaming the administrator role takes it away from everyone.
+        return _keeping_an_active_admin(
+            self, functools.partial(super().put_headless, pk)
+        )
+
+    def delete_headless(self, pk: int) -> Response:
+        return _keeping_an_active_admin(
+            self, functools.partial(super().delete_headless, pk)
+        )
+
+    @expose("/<int:role_id>/users", methods=["PUT"])
+    @protect()
+    @safe
+    @permission_name("update_role_users")
+    def update_role_users(self, role_id: int) -> Response:
+        """Replace the users of a role.
+        ---
+        put:
+          parameters:
+            - in: path
+              name: role_id
+              schema:
+                type: integer
+          requestBody:
+            description: Update role users schema
+            required: true
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/RoleUserPutSchema'
+          responses:
+            200:
+              description: Role users updated
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        $ref: '#/components/schemas/RoleUserPutSchema'
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            404:
+              $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        return _keeping_an_active_admin(
+            self, lambda: _undecorated(RoleApi.update_role_users)(self, role_id)
+        )
+
+    @expose("/<int:role_id>/groups", methods=["PUT"])
+    @protect()
+    @safe
+    @permission_name("update_role_groups")
+    def update_role_groups(self, role_id: int) -> Response:
+        """Replace the groups of a role.
+        ---
+        put:
+          parameters:
+            - in: path
+              name: role_id
+              schema:
+                type: integer
+          requestBody:
+            description: Update role groups schema
+            required: true
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/RoleGroupPutSchema'
+          responses:
+            200:
+              description: Role groups updated
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        $ref: '#/components/schemas/RoleGroupPutSchema'
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            404:
+              $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        return _keeping_an_active_admin(
+            self, lambda: _undecorated(RoleApi.update_role_groups)(self, role_id)
+        )
+
     def pre_delete(self, item: Model) -> None:
         from superset.daos.role import RoleDAO
 
@@ -531,10 +730,19 @@ class SupersetGroupApi(GroupApi):
               description: Bad request
             404:
               description: Not found
+            422:
+              description: The change would leave no active administrator
             500:
               description: Server error
         """
-        return super().put(pk)
+        return _keeping_an_active_admin(
+            self, lambda: _undecorated(GroupApi.put)(self, pk)
+        )
+
+    def delete_headless(self, pk: int) -> Response:
+        return _keeping_an_active_admin(
+            self, functools.partial(super().delete_headless, pk)
+        )
 
     def post_add(self, item: Model) -> None:
         from superset.daos.group import GroupDAO
@@ -757,10 +965,14 @@ class SupersetUserApi(UserApi):
               description: Bad request
             404:
               description: Not found
+            422:
+              description: The change would leave no active administrator
             500:
               description: Server error
         """
-        return super().put(pk)
+        return _keeping_an_active_admin(
+            self, lambda: _undecorated(UserApi.put)(self, pk)
+        )
 
     @expose("/<int:pk>/sessions", methods=["DELETE"])
     @protect()
@@ -8892,8 +9104,24 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         if view is None:
             return
         view.pre_delete = functools.partial(  # type: ignore[method-assign]
-            _prepare_user_delete, view.datamodel.session
+            _prepare_user_delete_on_legacy_view, view.datamodel.session
         )
+
+    def _keep_an_active_admin_on_legacy_views(self) -> None:
+        """
+        Keep at least one active administrator on the legacy views as well.
+
+        The Users, Roles and Groups lists save through the REST API, but the
+        Flask-AppBuilder views under ``/users/``, ``/groups/`` and ``/roles/``
+        stay registered while ``FAB_ADD_SECURITY_VIEWS`` is on. Deleting a user
+        there has its own check, see ``_apply_delete_policy_to_legacy_user_view``.
+        """
+        user_view = getattr(self, "user_view", None)
+        for view in self.appbuilder.baseviews:
+            if view is user_view:
+                _keep_an_active_admin_on_legacy_view(view, deletes=False)
+            elif type(view) in (self.groupmodelview, self.rolemodelview):
+                _keep_an_active_admin_on_legacy_view(view, deletes=True)
 
     # temporal change to remove the roles view from the security menu,
     # after migrating all views to frontend, we will set FAB_ADD_SECURITY_VIEWS = False
@@ -8963,6 +9191,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
 
         self._disable_legacy_password_reset_launchers()
         self._apply_delete_policy_to_legacy_user_view()
+        self._keep_an_active_admin_on_legacy_views()
 
         for view in list(self.appbuilder.baseviews):
             if isinstance(view, self.rolemodelview.__class__) and getattr(

@@ -17,6 +17,7 @@
  * under the License.
  */
 import fetchMock from 'fetch-mock';
+import userEvent from '@testing-library/user-event';
 import createMockStore from 'redux-mock-store';
 import thunk from 'redux-thunk';
 import {
@@ -73,6 +74,14 @@ const mockUser = {
   ],
 };
 
+// The page is exported wrapped in withToasts, which would replace the toast
+// props a test passes in.
+jest.mock('src/components/MessageToasts/withToasts', () => ({
+  __esModule: true,
+  default: (Component: unknown) => Component,
+  useToasts: () => ({ addDangerToast: jest.fn(), addSuccessToast: jest.fn() }),
+}));
+
 jest.mock('src/dashboard/util/permissionUtils', () => ({
   ...jest.requireActual('src/dashboard/util/permissionUtils'),
   isUserAdmin: jest.fn(() => true),
@@ -97,7 +106,7 @@ fetchMock.get(groupsEndpoint, {
   result: [],
 });
 
-fetchMock.delete(roleEndpoint, {});
+fetchMock.delete(roleEndpoint, {}, { name: 'delete-role' });
 fetchMock.put(roleEndpoint, {});
 
 async function renderAndWait() {
@@ -202,4 +211,43 @@ test('open edit modal when edit button is clicked', async () => {
   expect(editAction).toBeInTheDocument();
   fireEvent.click(editAction);
   expect(screen.queryByTestId('Edit Role-modal')).toBeInTheDocument();
+});
+
+test('shows why the server refused to delete a role', async () => {
+  const refusal =
+    'Superset needs at least one active administrator, and this change would leave none.';
+  fetchMock.removeRoutes({ names: ['delete-role'] });
+  fetchMock.delete(
+    roleEndpoint,
+    { status: 422, body: { message: refusal } },
+    { name: 'delete-role' },
+  );
+  const addDangerToast = jest.fn();
+  await act(async () => {
+    render(
+      <MemoryRouter>
+        <QueryParamProvider adapter={ReactRouter5Adapter}>
+          <RolesList
+            user={mockUser}
+            addDangerToast={addDangerToast}
+            addSuccessToast={() => {}}
+          />
+        </QueryParamProvider>
+      </MemoryRouter>,
+      { useRedux: true, store },
+    );
+  });
+
+  const table = screen.getByRole('table');
+  fireEvent.click(within(table).getAllByTestId('role-list-delete-action')[0]);
+  await userEvent.type(screen.getByTestId('delete-modal-input'), 'DELETE');
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
+  await waitFor(() =>
+    expect(addDangerToast).toHaveBeenCalledWith(
+      `There was an issue deleting role 0: ${refusal}`,
+    ),
+  );
+  fetchMock.removeRoutes({ names: ['delete-role'] });
+  fetchMock.delete(roleEndpoint, {}, { name: 'delete-role' });
 });
