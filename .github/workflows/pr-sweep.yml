@@ -97,6 +97,10 @@ jobs:
         sparse-checkout: .github
         sparse-checkout-cone-mode: false
 
+    # The plan (one entry per PR) is too long for a step output on a full
+    # scan, so this step writes it to a file under RUNNER_TEMP and outputs the
+    # path as `prs_file`. RUNNER_TEMP belongs to the job: every step that
+    # reads the plan has to stay in this job.
     - name: Find the PRs and set lint-check
       id: plan
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -118,11 +122,11 @@ jobs:
       continue-on-error: true
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
       env:
-        PRS: ${{ steps.plan.outputs.prs }}
+        PRS_FILE: ${{ steps.plan.outputs.prs_file }}
       with:
         script: |
           const sweep = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/pr-sweep.js`);
-          await sweep.rosterStep({ github, context, core }, JSON.parse(process.env.PRS));
+          await sweep.rosterStep({ github, context, core }, sweep.readPlan(process.env.PRS_FILE));
 
     # https://github.com/apache/superset/wiki/Audit-Hold-Paths
     # Fails if the page cannot be read: these labels gate merges. Runs in
@@ -134,13 +138,13 @@ jobs:
       if: ${{ !cancelled() && (steps.plan.outputs.full != '' || (steps.mode.outputs.write == 'yes' && steps.plan.outputs.review != '')) }}
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
       env:
-        PRS: ${{ steps.plan.outputs.prs }}
+        PRS_FILE: ${{ steps.plan.outputs.prs_file }}
         WRITE: ${{ steps.mode.outputs.write }}
       with:
         script: |
           const sweep = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/pr-sweep.js`);
           await sweep.pathStep({ github, context, core }, {
-            prs: JSON.parse(process.env.PRS),
+            prs: sweep.readPlan(process.env.PRS_FILE),
             write: process.env.WRITE === 'yes',
           });
 
@@ -172,10 +176,10 @@ jobs:
     # without the marker, for every PR that commit heads, and the next tick
     # tries again.
     - name: Set check-hold-label
-      if: ${{ !cancelled() && steps.plan.outputs.prs != '' }}
+      if: ${{ !cancelled() && steps.plan.outputs.prs_file != '' }}
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
       env:
-        PRS: ${{ steps.plan.outputs.prs }}
+        PRS_FILE: ${{ steps.plan.outputs.prs_file }}
         LABELED: ${{ steps.holds.outputs.labeled }}
         CHANGES: ${{ steps.holds.outputs.changes }}
         WRITE: ${{ steps.mode.outputs.write }}
@@ -183,7 +187,7 @@ jobs:
         script: |
           const sweep = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/pr-sweep.js`);
           await sweep.holdStep({ github, context, core }, {
-            prs: JSON.parse(process.env.PRS),
+            prs: sweep.readPlan(process.env.PRS_FILE),
             labeled: JSON.parse(process.env.LABELED || '[]'),
             changes: JSON.parse(process.env.CHANGES || '{}'),
             write: process.env.WRITE === 'yes',

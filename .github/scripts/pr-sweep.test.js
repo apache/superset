@@ -18,9 +18,12 @@
  */
 
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
+const { stepOf } = require('./fixtures/sweep-step.js');
 const sweep = require('./pr-sweep.js');
 
 test('lint-check uses the same title regex as pr-lint.yml', () => {
@@ -584,3 +587,154 @@ test('the workflows apply the wiki path labels through wiki-labels.js, not actio
     assert.deepEqual(configs, ['.github/labeler.yml'], name);
   }
 });
+
+// ---------------------------------------------------------------------------
+// What one step hands the next. Each step below runs in a process of its own
+// (fixtures/sweep-step.js), started with the `env:` pr-sweep.yml gives it,
+// filled in from the outputs of the steps before it.
+// ---------------------------------------------------------------------------
+
+// Linux refuses to start a process when one environment string
+// ("NAME=value") is longer than 128 KiB, and a step output handed to a later
+// step through `env:` is one such string. Other systems allow more, so the
+// sizes are also checked here.
+const ENV_STRING_LIMIT = 128 * 1024;
+const PLAN_STEP = 'Find the PRs and set lint-check';
+const ROSTER_STEP = 'Label PRs whose author is on a wiki roster';
+const PATH_STEP = 'Apply the wiki path labels';
+const HOLD_STEP = 'Set check-hold-label';
+
+/** Run `run(dir)` with a directory that stands in for RUNNER_TEMP and is removed afterwards. */
+function withRunnerTemp(run) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-sweep-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'runner-temp'));
+    return run(dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Run one step of pr-sweep.yml. `outputs` is step id -> the outputs of the
+ * steps that ran before; `write` is what the mode step chose. A `runnerTemp`
+ * of null leaves RUNNER_TEMP unset.
+ */
+function runStep(name, { dir, count = 0, outputs = {}, write = 'no', runnerTemp = path.join(dir, 'runner-temp') }) {
+  const env = {};
+  for (const [key, written] of Object.entries(stepOf(name).env)) {
+    env[key] = written
+      .replace(/\$\{\{ steps\.(\w+)\.outputs\.(\w+) \}\}/g, (_, id, output) => (id === 'mode' ? write : outputs[id]?.[output] ?? ''))
+      .replace("${{ inputs.all && 'yes' || 'no' }}", 'yes');
+    assert.doesNotMatch(env[key], /\$\{\{/, `${name}: ${key} has an expression this test cannot fill in`);
+    const size = Buffer.byteLength(`${key}=${env[key]}`);
+    assert.ok(size < ENV_STRING_LIMIT, `${name}: ${key} is ${size} bytes, too long for one environment string`);
+  }
+  const resultFile = path.join(dir, 'result.json');
+  fs.rmSync(resultFile, { force: true });
+  const child = spawnSync(process.execPath, [path.join(__dirname, 'fixtures/sweep-step.js'), name], {
+    // Somewhere to throw away, in case a step writes to a relative path.
+    cwd: dir,
+    encoding: 'utf8',
+    env: {
+      PATH: process.env.PATH,
+      GITHUB_WORKSPACE: path.join(__dirname, '../..'),
+      ...(runnerTemp === null ? {} : { RUNNER_TEMP: runnerTemp }),
+      STEP_RESULT: resultFile,
+      SWEEP_FAKE_PRS: String(count),
+      ...env,
+    },
+  });
+  assert.equal(child.error, undefined, `${name} could not start: ${child.error?.message}`);
+  assert.ok(fs.existsSync(resultFile), `${name} wrote no result: ${child.stderr}`);
+  const result = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
+  for (const [output, value] of Object.entries(result.outputs)) {
+    const size = Buffer.byteLength(String(value));
+    assert.ok(size < ENV_STRING_LIMIT - 64, `${name}: the output ${output} is ${size} bytes, too long for one environment string`);
+  }
+  return { ...result, code: child.status };
+}
+
+test('a plan over 128 KiB gets from the plan step to every step that reads it', () => withRunnerTemp(dir => {
+  const environment = { ...process.env };
+  const count = 600;
+  const plan = runStep(PLAN_STEP, { dir, count });
+  assert.deepEqual(plan.failed, []);
+  assert.equal(plan.code, 0);
+  assert.equal(path.dirname(plan.outputs.prs_file), path.join(dir, 'runner-temp'));
+  assert.ok(fs.statSync(plan.outputs.prs_file).size > ENV_STRING_LIMIT, 'the plan itself is over the limit');
+  assert.equal(plan.outputs.full.split('\n').length, count);
+
+  // The roster step runs in write mode only. It reads the roster page once per PR in the plan.
+  const roster = runStep(ROSTER_STEP, { dir, count, outputs: { plan: plan.outputs }, write: 'yes' });
+  assert.deepEqual(roster.failed, []);
+  assert.equal(roster.calls['Label-Rosters.md'], count);
+
+  const holds = runStep(PATH_STEP, { dir, count, outputs: { plan: plan.outputs } });
+  assert.deepEqual(holds.failed, []);
+  assert.equal(JSON.parse(holds.outputs.labeled).length, count);
+  assert.equal(Object.keys(JSON.parse(holds.outputs.changes)).length, count);
+
+  const status = runStep(HOLD_STEP, { dir, count, outputs: { plan: plan.outputs, holds: holds.outputs } });
+  assert.deepEqual(status.failed, []);
+  assert.equal(status.code, 0);
+  const rows = status.summary.match(/^\| #\d+ \| check-hold-label \| failure \| failure: Wiki labels applied to #\d+, hold label present \(hold!, hold:audit-gha\)/gm);
+  assert.equal(rows?.length, count, 'the hold step saw every PR in the plan, and the path step\'s changes');
+
+  assert.deepEqual({ ...process.env }, environment, 'the environment of the tests is as it was');
+}));
+
+test('the hold step runs whenever the plan step wrote a plan, an empty one included', () => withRunnerTemp(dir => {
+  const condition = stepOf(HOLD_STEP).if;
+  const tested = [...condition.matchAll(/steps\.plan\.outputs\.(\w+) != ''/g)].map(match => match[1]);
+  assert.deepEqual(tested, ['prs_file'], condition);
+
+  const plan = runStep(PLAN_STEP, { dir });
+  assert.equal(plan.code, 0);
+  assert.notEqual(plan.outputs.prs_file, '');
+  assert.equal(fs.readFileSync(plan.outputs.prs_file, 'utf8'), '[]');
+  assert.equal(plan.outputs.full, '');
+
+  const status = runStep(HOLD_STEP, { dir, outputs: { plan: plan.outputs } });
+  assert.deepEqual(status.failed, []);
+  assert.equal(status.code, 0);
+  assert.deepEqual(status.calls, { 'pulls.list': 1 });
+  assert.equal(status.summary, 'No check-hold-label changes.\n');
+}));
+
+test('a plan step that cannot write the plan fails, and names no plan file', () => withRunnerTemp(dir => {
+  for (const runnerTemp of [null, '', path.join(dir, 'missing')]) {
+    const plan = runStep(PLAN_STEP, { dir, count: 2, runnerTemp });
+    assert.equal(plan.code, 1, String(runnerTemp));
+    assert.match(plan.failed.join('\n'), /Could not write the plan/);
+    assert.equal(plan.outputs.prs_file, undefined);
+  }
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['result.json', 'runner-temp'], 'no plan was left anywhere else');
+}));
+
+test('a plan that is missing or cannot be read fails each step that reads it, and is never taken for an empty one', () => withRunnerTemp(dir => {
+  const file = name => path.join(dir, 'runner-temp', name);
+  fs.writeFileSync(file('cut-short.json'), '[{"number": 1');
+  fs.writeFileSync(file('not-a-list.json'), '{"number": 1}');
+  fs.writeFileSync(file('not-prs.json'), '[1, null]');
+  const unusable = ['', file('missing.json'), path.join(dir, 'runner-temp'), file('cut-short.json'), file('not-a-list.json'), file('not-prs.json')];
+  for (const name of [ROSTER_STEP, PATH_STEP, HOLD_STEP]) {
+    for (const prsFile of unusable) {
+      const step = runStep(name, { dir, count: 2, outputs: { plan: { prs_file: prsFile, full: '40001' } }, write: 'yes' });
+      const where = `${name} with "${prsFile}"`;
+      assert.equal(step.code, 1, where);
+      assert.match(step.failed.join('\n'), /Could not read the plan/, where);
+      // An empty plan would have gone on to GitHub or the wiki.
+      assert.deepEqual(step.calls, {}, where);
+    }
+  }
+}));
+
+test('readPlan returns what the plan step wrote', () => withRunnerTemp(dir => {
+  const prs = [fullPr(7), { ...fullPr(8), labels: ['a\nb', '$(id)', '"'], author: 'someone[bot]' }];
+  const file = path.join(dir, 'plan.json');
+  fs.writeFileSync(file, JSON.stringify(prs));
+  assert.deepEqual(sweep.readPlan(file), prs);
+  assert.throws(() => sweep.readPlan(''), /named no plan file/);
+  assert.throws(() => sweep.readPlan(undefined), /named no plan file/);
+}));

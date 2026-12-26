@@ -32,6 +32,9 @@
 //
 // Nothing here reads or runs PR code: PRs are read through the API only.
 
+const fs = require('node:fs');
+const path = require('node:path');
+
 // Keep in step with pr-lint.yml until that workflow is removed.
 const TITLE_REGEX = /^(build|chore|ci|docs|feat|fix|perf|refactor|style|test|other)(\(.+\))?(\!)?:\s.+/;
 
@@ -47,6 +50,13 @@ const MAX_WINDOW_MS = 24 * 60 * 60 * 1000;
 // How long a `pending` check-hold-label is taken to be a wiki-labeler.yml run
 // in progress. An older one was left by a run that died before its hold step.
 const PENDING_GRACE_MS = 30 * 60 * 1000;
+// The plan goes from the plan step to the later steps of the job in this
+// file under RUNNER_TEMP, and only its path through a step output. A step
+// output reaches a step as one environment string, which Linux caps at
+// 128 KiB, less than the plan of a full scan. The runner empties RUNNER_TEMP
+// around each job, so every step reading the plan has to be in the plan
+// step's job.
+const PLAN_FILE = 'pr-sweep-plan.json';
 
 /** The lint-check status a title should have. */
 function lintStatus(title) {
@@ -278,10 +288,42 @@ function setStatus({ github, context }, sha, statusContext, { state, description
   });
 }
 
+/** Write the plan for the later steps of the job, and return the file's path. Throws if it cannot. */
+function writePlan(prs) {
+  try {
+    if (!process.env.RUNNER_TEMP) throw new Error('RUNNER_TEMP is not set');
+    const file = path.join(process.env.RUNNER_TEMP, PLAN_FILE);
+    fs.writeFileSync(file, JSON.stringify(prs));
+    return file;
+  } catch (error) {
+    throw new Error(`Could not write the plan: ${error.message}`);
+  }
+}
+
 /**
- * pr-sweep.yml "Plan" step: find the PRs, write lint-check, and set the
- * outputs the wiki steps read. In shadow mode it writes nothing and only
- * reports what it would do.
+ * The plan the plan step wrote to `file` (its `prs_file` output). Throws
+ * when there is no file, or it cannot be read or does not hold a list of
+ * PRs: a plan that did not arrive must fail the step, never pass for a plan
+ * with no PRs in it.
+ */
+function readPlan(file) {
+  if (!file) throw new Error('Could not read the plan: the plan step named no plan file');
+  let prs;
+  try {
+    prs = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (error) {
+    throw new Error(`Could not read the plan from ${file}: ${error.message}`);
+  }
+  if (!Array.isArray(prs) || !prs.every(pr => Number.isInteger(pr?.number))) {
+    throw new Error(`Could not read the plan from ${file}: it is not a list of PRs`);
+  }
+  return prs;
+}
+
+/**
+ * pr-sweep.yml "Plan" step: find the PRs, write lint-check, write the plan
+ * for the wiki steps (`readPlan`) and set the outputs they read. In shadow
+ * mode it writes no status and only reports what it would do.
  */
 async function planStep({ github, context, core }, { write, all }) {
   const now = Date.now();
@@ -309,7 +351,7 @@ async function planStep({ github, context, core }, { write, all }) {
   const full = prs.filter(pr => pr.full);
   const review = prs.filter(pr => pr.review);
   const waiting = prs.filter(pr => pr.waiting);
-  core.setOutput('prs', JSON.stringify(prs.map(({ number, sha, author, labels, full: needsFull, waiting, statuses }) => (
+  core.setOutput('prs_file', writePlan(prs.map(({ number, sha, author, labels, full: needsFull, waiting, statuses }) => (
     { number, sha, author, labels, full: needsFull, waiting, hold: statuses[HOLD_CONTEXT] ?? null }
   ))));
   core.setOutput('full', full.map(pr => pr.number).join('\n'));
@@ -485,6 +527,7 @@ module.exports = {
   pathStep,
   plan,
   planStep,
+  readPlan,
   reviewStep,
   rosterStep,
   sameStatus,
