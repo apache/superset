@@ -142,6 +142,39 @@ test('reserved labels', () => {
   assert.equal(wiki.isReserved('holds', 'doc'), false);
 });
 
+test('actions/labeler option names are reserved regardless of case', () => {
+  const names = [
+    'max-files-changed',
+    'changed-files-labels-limit',
+    'Max-Files-Changed',
+    'CHANGED-FILES-LABELS-LIMIT',
+  ];
+  for (const name of names) {
+    assert.equal(wiki.isReserved('paths', name), true, name);
+  }
+  assert.equal(wiki.isReserved('paths', 'max-files'), false);
+  const page =
+    '## doc\n- `docs/**`\n## max-files-changed\n- `a/**`\n## Changed-Files-Labels-Limit\n- `b/**`\n';
+  const { rules, problems } = wiki.parse('paths', page);
+  assert.deepEqual([...rules.keys()], ['doc']);
+  assert.deepEqual(problems.map(problem => problem.line), [3, 5]);
+});
+
+test('the path labels page names its own labels, minus the reserved ones', () => {
+  const page = '## doc\n- `docs/**`\n## brand-new\n- `x/**`\n## hold!\n- `y/**`\n## utsc2026\n- `z/**`\n';
+  const { rules, problems } = wiki.parse('paths', page);
+  assert.deepEqual([...rules.keys()], ['doc', 'brand-new']);
+  assert.deepEqual(problems.map(problem => problem.line), [5, 7]);
+});
+
+test('the path labels page rejects names GitHub would refuse and matches reserved names regardless of case', () => {
+  const long = 'x'.repeat(51);
+  const page = `## ${long}\n- \`a/**\`\n## ${'y'.repeat(50)}\n- \`b/**\`\n## UTSC2026\n- \`c/**\`\n## \`\`\n- \`d/**\`\n`;
+  const { rules, problems } = wiki.parse('paths', page);
+  assert.deepEqual([...rules.keys()], ['y'.repeat(50)]);
+  assert.deepEqual(problems.map(problem => problem.line), [1, 5, 7]);
+});
+
 test('reviewersFor skips people and labels that do not apply', () => {
   const reviewers = new Map([
     ['a', ['x', 'y']],
@@ -479,4 +512,34 @@ test('removedHolds: re-adds the hold when no trigger run or too many files are f
   const many = Array.from({ length: 300 }, (_, index) => ({ filename: `docs/${index}.md`, status: 'added', patch: '+x' }));
   const tooMany = fakeGitHub({ removals: [['hold:audit-config']], after: [CONFIG_CHANGE, ...many] }).github;
   assert.deepEqual(await removedHoldsFor(tooMany), []);
+});
+
+test('writePathConfig writes the informational path labels to their own file', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'wiki-labels-'));
+  const saved = { fetch: global.fetch, temp: process.env.RUNNER_TEMP };
+  process.env.RUNNER_TEMP = temp;
+  const outputs = {};
+  const core = { setOutput: (name, value) => (outputs[name] = value), warning: () => {} };
+  const context = { repo: { owner: 'o', repo: 'r' } };
+  try {
+    global.fetch = async () => ({ ok: true, status: 200, text: async () => '## doc\n- `docs/**`\n' });
+    await wiki.writePathConfig({ github: null, context, core }, { required: [], optional: ['paths'], file: 'info.yml' });
+    assert.equal(outputs.config, path.join(temp, 'info.yml'));
+    assert.equal(outputs.labels, '1');
+    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(outputs.config, 'utf8'))), ['doc']);
+
+    // An unreadable Path-Labels page only warns and writes an empty config.
+    global.fetch = async () => ({ ok: false, status: 404, text: async () => '' });
+    await wiki.writePathConfig({ github: null, context, core }, { required: [], optional: ['paths'], file: 'info.yml' });
+    assert.equal(outputs.labels, '0');
+    assert.deepEqual(JSON.parse(fs.readFileSync(outputs.config, 'utf8')), {});
+  } finally {
+    global.fetch = saved.fetch;
+    if (saved.temp === undefined) delete process.env.RUNNER_TEMP;
+    else process.env.RUNNER_TEMP = saved.temp;
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
 });

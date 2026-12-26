@@ -12,7 +12,7 @@ name: "Wiki Labeler"
 # only `.github` from the base branch.
 #
 # A run does one of two passes:
-# - a full pass (roster labels, wiki and repository path labels, review
+# - a full pass (roster labels, wiki path labels, review
 #   requests, then the hold status) for a new commit, and for any event on a
 #   commit that has not been labeled successfully yet;
 # - a status-only pass for a label added or removed on a commit this
@@ -227,7 +227,8 @@ jobs:
     # https://github.com/apache/superset/wiki/Audit-Hold-Paths
     # Fails if the page cannot be read: these labels gate merges. Leaves out
     # the hold labels a reviewer, or an author with write access, removed whose
-    # paths have not changed since.
+    # paths have not changed since. The informational path labels get their own
+    # steps below, so a bad Path-Labels edit can never change this outcome.
     - name: Read the path rules from the wiki
       id: paths
       if: steps.pr.outputs.mode == 'full'
@@ -242,13 +243,43 @@ jobs:
           await wiki.writePathConfig({ github, context, core }, { required: ['holds'], pull });
 
     # A label that does not exist in the repository yet is created by GitHub
-    # the first time it is applied (hence `issues: write`).
-    - name: Apply the wiki path labels
+    # the first time it is applied (hence `issues: write`). This step's
+    # outcome feeds the hold check, so it only ever sees the hold paths.
+    - name: Apply the wiki hold labels
       id: holds
       if: steps.pr.outputs.mode == 'full'
       uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
       with:
         configuration-path: ${{ steps.paths.outputs.config }}
+        pr-number: ${{ steps.pr.outputs.number }}
+        sync-labels: true
+
+    # https://github.com/apache/superset/wiki/Path-Labels
+    # The informational path labels. These never gate a merge, so they get
+    # their own config file and labeler run, and a failure in either step
+    # only warns: a broken page or rule can't touch the hold labels or the
+    # hold check. The page can't name hold labels (see `isReserved` in
+    # wiki-labels.js), and each labeler only syncs the labels in its own
+    # config, so the two runs never remove each other's labels.
+    - name: Read the informational path rules from the wiki
+      id: info-paths
+      if: ${{ !cancelled() && steps.pr.outputs.mode == 'full' }}
+      continue-on-error: true
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      with:
+        script: |
+          const wiki = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/wiki-labels.js`);
+          await wiki.writePathConfig(
+            { github, context, core },
+            { required: [], optional: ['paths'], file: 'wiki-info-path-labels.yml' },
+          );
+
+    - name: Apply the wiki informational path labels
+      if: ${{ !cancelled() && steps.pr.outputs.mode == 'full' && steps.info-paths.outcome == 'success' && steps.info-paths.outputs.labels != '0' }}
+      continue-on-error: true
+      uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+      with:
+        configuration-path: ${{ steps.info-paths.outputs.config }}
         pr-number: ${{ steps.pr.outputs.number }}
         sync-labels: true
 
@@ -259,26 +290,22 @@ jobs:
       if: steps.pr.outputs.mode == 'full'
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
       env:
-        PATH_REVIEWERS: ${{ steps.paths.outputs.reviewers }}
+        HOLD_REVIEWERS: ${{ steps.paths.outputs.reviewers }}
+        INFO_REVIEWERS: ${{ steps.info-paths.outputs.reviewers }}
         PR_NUMBER: ${{ steps.pr.outputs.number }}
       with:
         script: |
           const wiki = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/wiki-labels.js`);
           const payload = { pull_request: { number: Number(process.env.PR_NUMBER) } };
-          await wiki.requestReviews({ github, context: wiki.withPayload(context, payload), core }, process.env.PATH_REVIEWERS);
-
-    # The informational path labels in .github/labeler.yml, from the base
-    # branch checkout above. These never gate a merge, so a failure here
-    # only warns.
-    - name: Apply the repository path labels
-      # Runs even if the wiki couldn't be read: these labels don't depend on it.
-      if: ${{ !cancelled() && steps.pr.outputs.mode == 'full' }}
-      continue-on-error: true
-      uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
-      with:
-        configuration-path: .github/labeler.yml
-        pr-number: ${{ steps.pr.outputs.number }}
-        sync-labels: true
+          let reviewers = {};
+          for (const json of [process.env.INFO_REVIEWERS, process.env.HOLD_REVIEWERS]) {
+            try {
+              reviewers = { ...reviewers, ...JSON.parse(json || '{}') };
+            } catch (error) {
+              core.warning(`Could not read the reviewers from the wiki: ${error.message}`);
+            }
+          }
+          await wiki.requestReviews({ github, context: wiki.withPayload(context, payload), core }, JSON.stringify(reviewers));
 
     # Required in .asf.yaml. Fails while the PR carries any label containing
     # "hold", and also when the wiki labels were not applied, since then the
