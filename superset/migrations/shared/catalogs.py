@@ -417,9 +417,14 @@ def upgrade_database_catalogs(
     database: Database,
     default_catalog: str,
     session: Session,
+    discover_catalogs: bool = True,
 ) -> None:
     """
     Upgrade a given database to support the default catalog.
+
+    When ``discover_catalogs`` is false, only existing permissions and models are
+    moved onto the default catalog; no connection to the analytical DB is made to
+    look for other catalogs.
     """
     catalog_perm: str | None = security_manager.get_catalog_perm(
         database.database_name,
@@ -442,7 +447,8 @@ def upgrade_database_catalogs(
     update_schema_catalog_perms(session, database, catalog_perm, default_catalog, False)
 
     if (
-        not current_app.config["CATALOGS_SIMPLIFIED_MIGRATION"]
+        discover_catalogs
+        and not current_app.config["CATALOGS_SIMPLIFIED_MIGRATION"]
         and not database.is_oauth2_enabled()
     ):
         # add any new catalogs discovered and their schemas
