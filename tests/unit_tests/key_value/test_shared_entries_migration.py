@@ -16,8 +16,13 @@
 # under the License.
 """Test hash algorithm migration for shared entries."""
 
+from collections.abc import Iterator
+from typing import Any
 from unittest.mock import MagicMock, patch
-from uuid import uuid3
+from uuid import UUID, uuid3
+
+import pytest
+from pytest_mock import MockerFixture
 
 
 def test_get_shared_value_fallback_to_md5() -> None:
@@ -220,3 +225,140 @@ def test_get_shared_value_finds_sha256_first() -> None:
 
     # Should have called get_value only once (found immediately)
     assert mock_dao.get_value.call_count == 1
+
+
+def _salt_uuids() -> list[UUID]:
+    """The entry keys the dashboard permalink salt can live under."""
+    from superset.key_value.types import SharedKey
+    from superset.key_value.utils import (
+        get_fallback_algorithms,
+        get_uuid_namespace,
+        get_uuid_namespace_with_algorithm,
+    )
+
+    key = SharedKey.DASHBOARD_PERMALINK_SALT
+    return [uuid3(get_uuid_namespace(""), key)] + [
+        uuid3(get_uuid_namespace_with_algorithm("", algorithm), key)
+        for algorithm in get_fallback_algorithms()
+    ]
+
+
+def _delete_salt_entries() -> None:
+    from superset.extensions import db
+    from superset.key_value.models import KeyValueEntry
+
+    db.session.query(KeyValueEntry).filter(
+        KeyValueEntry.__table__.c.uuid.in_(_salt_uuids())
+    ).delete(synchronize_session=False)
+    db.session.commit()
+
+
+@pytest.fixture
+def legacy_salt(app_context: None) -> Iterator[str]:
+    """Store the dashboard permalink salt under a fallback algorithm only."""
+    from superset.daos.key_value import KeyValueDAO
+    from superset.extensions import db
+    from superset.key_value.shared_entries import CODEC, RESOURCE
+
+    _delete_salt_entries()
+    KeyValueDAO.create_entry(RESOURCE, "legacy-salt", CODEC, _salt_uuids()[1])
+    db.session.commit()
+    yield "legacy-salt"
+    db.session.rollback()
+    _delete_salt_entries()
+
+
+def test_get_permalink_salt_copies_legacy_entry_to_current_key(
+    legacy_salt: str,
+) -> None:
+    """Reading a legacy salt returns it and stores a copy under the current key."""
+    from superset.daos.key_value import KeyValueDAO
+    from superset.extensions import db
+    from superset.key_value.shared_entries import CODEC, get_permalink_salt, RESOURCE
+    from superset.key_value.types import SharedKey
+
+    current_uuid, legacy_uuid, *_ = _salt_uuids()
+
+    assert get_permalink_salt(SharedKey.DASHBOARD_PERMALINK_SALT) == legacy_salt
+    # Only committed rows survive the rollback.
+    db.session.rollback()
+    assert KeyValueDAO.get_value(RESOURCE, current_uuid, CODEC) == legacy_salt
+    assert KeyValueDAO.get_value(RESOURCE, legacy_uuid, CODEC) == legacy_salt
+    assert get_permalink_salt(SharedKey.DASHBOARD_PERMALINK_SALT) == legacy_salt
+
+
+def test_get_permalink_salt_tolerates_current_entry_created_concurrently(
+    mocker: MockerFixture, legacy_salt: str
+) -> None:
+    """If the current-key entry appears mid-read, the legacy salt is returned."""
+    from superset.daos.key_value import KeyValueDAO
+    from superset.extensions import db
+    from superset.key_value.shared_entries import CODEC, get_permalink_salt, RESOURCE
+    from superset.key_value.types import SharedKey
+
+    current_uuid, *_ = _salt_uuids()
+    get_value = KeyValueDAO.get_value
+    first_read = True
+
+    def get_value_then_concurrent_write(*args: Any, **kwargs: Any) -> Any:
+        # The read under the current key misses; another reader's copy of the
+        # legacy salt then lands before this one inserts its own.
+        nonlocal first_read
+        value = get_value(*args, **kwargs)
+        if first_read:
+            first_read = False
+            assert value is None
+            KeyValueDAO.create_entry(RESOURCE, legacy_salt, CODEC, current_uuid)
+            db.session.flush()
+        return value
+
+    mocker.patch.object(
+        KeyValueDAO, "get_value", side_effect=get_value_then_concurrent_write
+    )
+
+    assert get_permalink_salt(SharedKey.DASHBOARD_PERMALINK_SALT) == legacy_salt
+    mocker.stopall()
+    db.session.rollback()
+    assert KeyValueDAO.get_value(RESOURCE, current_uuid, CODEC) == legacy_salt
+
+
+def test_get_shared_value_returns_legacy_value_when_copy_cannot_be_created(
+    mocker: MockerFixture, legacy_salt: str
+) -> None:
+    """A copy that cannot be encoded does not fail the read."""
+    from superset.daos.key_value import KeyValueDAO
+    from superset.extensions import db
+    from superset.key_value.exceptions import KeyValueCreateFailedError
+    from superset.key_value.shared_entries import CODEC, get_shared_value, RESOURCE
+    from superset.key_value.types import SharedKey
+
+    current_uuid, *_ = _salt_uuids()
+    mocker.patch.object(
+        KeyValueDAO,
+        "create_entry",
+        side_effect=KeyValueCreateFailedError("Unable to encode value"),
+    )
+
+    assert get_shared_value(SharedKey.DASHBOARD_PERMALINK_SALT) == legacy_salt
+    mocker.stopall()
+    db.session.rollback()
+    assert KeyValueDAO.get_value(RESOURCE, current_uuid, CODEC) is None
+
+
+def test_get_shared_value_returns_legacy_value_when_current_entry_holds_null(
+    legacy_salt: str,
+) -> None:
+    """A stored null under the current key reads as the legacy value."""
+    from superset.daos.key_value import KeyValueDAO
+    from superset.extensions import db
+    from superset.key_value.shared_entries import CODEC, get_shared_value, RESOURCE
+    from superset.key_value.types import SharedKey
+
+    current_uuid, *_ = _salt_uuids()
+    KeyValueDAO.create_entry(RESOURCE, None, CODEC, current_uuid)
+    db.session.commit()
+
+    assert get_shared_value(SharedKey.DASHBOARD_PERMALINK_SALT) == legacy_salt
+    # The existing row is left as it is.
+    db.session.rollback()
+    assert KeyValueDAO.get_value(RESOURCE, current_uuid, CODEC) is None

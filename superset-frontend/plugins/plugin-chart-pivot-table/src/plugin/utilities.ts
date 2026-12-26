@@ -82,8 +82,9 @@ export function additiveReducerFor(metric: QueryFormMetric): RollupReducer {
 }
 
 function reduceValues(values: number[], reducer: RollupReducer): number {
-  if (reducer === 'min') return Math.min(...values);
-  if (reducer === 'max') return Math.max(...values);
+  // Not Math.min(...values): spreading a large array overflows the call stack.
+  if (reducer === 'min') return values.reduce((acc, v) => Math.min(acc, v));
+  if (reducer === 'max') return values.reduce((acc, v) => Math.max(acc, v));
   return values.reduce((acc, v) => acc + v, 0);
 }
 
