@@ -17,6 +17,7 @@
 # pylint: disable=invalid-name, redefined-outer-name, too-many-lines
 
 
+import inspect
 import itertools
 import logging
 import re
@@ -43,6 +44,7 @@ from superset.sql.parse import (
     _count_weighted_table_references,
     _EXPRESSION_CONTEXT,
     _find_last_token_node,
+    _find_table_sources,
     _get_select_trailing_child,
     _is_snowflake_nextval_column,
     _projection_end,
@@ -706,6 +708,138 @@ def test_starrocks_alter_table_drop_with_explicit_kind(clause: str) -> None:
     assert ast.find(exp.Drop) is not None
 
 
+@pytest.mark.parametrize("engine", ["postgresql", "trino", "mysql"])
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        pytest.param(
+            "SELECT * FROM t0, LATERAL (VALUES ((SELECT a FROM t1))) v(x)",
+            {"t0", "t1"},
+            id="lateral",
+        ),
+        pytest.param(
+            "SELECT * FROM t0 CROSS JOIN LATERAL (VALUES ((SELECT a FROM t1))) v(x)",
+            {"t0", "t1"},
+            id="cross-join-lateral",
+        ),
+        pytest.param(
+            "SELECT * FROM t0, LATERAL "
+            "(VALUES ((SELECT a FROM t1)), ((SELECT a FROM t2 UNION SELECT a FROM t3)))"
+            " v(x)",
+            {"t0", "t1", "t2", "t3"},
+            id="lateral-several-rows",
+        ),
+        pytest.param(
+            "SELECT * FROM t0, LATERAL "
+            "(VALUES ((SELECT a FROM t1 WHERE a IN (SELECT a FROM t2)))) v(x)",
+            {"t0", "t1", "t2"},
+            id="lateral-nested",
+        ),
+        pytest.param(
+            "INSERT INTO t0 VALUES ((SELECT a FROM t1))",
+            {"t1"},
+            id="insert",
+        ),
+        pytest.param(
+            "INSERT INTO t0 VALUES (1, (SELECT a FROM t1)), (2, (SELECT a FROM t2))",
+            {"t1", "t2"},
+            id="insert-several-rows",
+        ),
+        pytest.param(
+            "CREATE TABLE x AS VALUES ((SELECT a FROM t1))",
+            {"t1"},
+            id="ctas",
+        ),
+        # A CTE referenced from the row resolves to the table it reads, and a
+        # CTE defined inside the row is not a table.
+        pytest.param(
+            "WITH c AS (SELECT * FROM t1) "
+            "SELECT * FROM t0, LATERAL (VALUES ((SELECT a FROM c))) v(x)",
+            {"t0", "t1"},
+            id="lateral-outer-cte",
+        ),
+        pytest.param(
+            "WITH c AS (SELECT * FROM t1) INSERT INTO t0 VALUES ((SELECT a FROM c))",
+            {"t1"},
+            id="insert-outer-cte",
+        ),
+        pytest.param(
+            "INSERT INTO t0 VALUES "
+            "((WITH c AS (SELECT * FROM t1) SELECT count(*) FROM c))",
+            {"t1"},
+            id="insert-inner-cte",
+        ),
+        # In an UPDATE or a DELETE the scopes sqlglot does build hang off the
+        # statement's own scope, which is where the CTEs are looked up.
+        pytest.param(
+            "UPDATE t0 SET a = (SELECT a FROM t1) "
+            "FROM LATERAL (VALUES ((SELECT a FROM t2))) v(x)",
+            {"t1", "t2"},
+            id="update-lateral",
+        ),
+        pytest.param(
+            "WITH c AS (SELECT * FROM t1) "
+            "UPDATE t0 SET a = 1 FROM LATERAL (VALUES ((SELECT a FROM c))) v(x)",
+            {"t1"},
+            id="update-lateral-outer-cte",
+        ),
+        pytest.param(
+            "WITH c AS (SELECT * FROM t1) "
+            "DELETE FROM t0 USING LATERAL (VALUES ((SELECT a FROM c))) v(x)",
+            {"t1"},
+            id="delete-lateral-outer-cte",
+        ),
+        # Rows with no sub-query read no tables.
+        pytest.param(
+            "SELECT * FROM t0, LATERAL (VALUES (1), (2)) v(x)",
+            {"t0"},
+            id="lateral-literals",
+        ),
+        pytest.param("INSERT INTO t0 VALUES (1, 2)", set(), id="insert-literals"),
+        pytest.param("CREATE TABLE x AS VALUES (1, 2)", set(), id="ctas-literals"),
+    ],
+)
+def test_extract_tables_values_subquery_in_statement(
+    sql: str,
+    expected: set[str],
+    engine: str,
+) -> None:
+    """
+    Test that sub-queries in the rows of a ``VALUES`` list inside a ``LATERAL``,
+    an ``INSERT`` or a ``CREATE TABLE ... AS`` have their tables extracted.
+
+    sqlglot's scope traversal doesn't descend into those rows, even though the
+    engine evaluates the sub-queries in them.
+    """
+    assert extract_tables_from_sql(sql, engine) == {Table(name) for name in expected}
+
+
+def test_extract_tables_insert_parenthesized_values_subquery() -> None:
+    """
+    Test that a parenthesized ``VALUES`` list as the source of an ``INSERT``,
+    which sqlglot reads as a column list, has its sub-query's tables extracted.
+    """
+    assert extract_tables_from_sql("INSERT INTO t0 (VALUES ((SELECT a FROM t1)))") == {
+        Table("t1")
+    }
+
+
+def test_extract_tables_values_subquery_counted_once() -> None:
+    """
+    Test that a table read from a ``VALUES`` row is reported once per reference,
+    including in the forms the scope traversal already covers.
+    """
+    for sql in (
+        "SELECT * FROM t0, LATERAL (VALUES ((SELECT a FROM t1))) v(x)",
+        "SELECT * FROM t0, (VALUES ((SELECT a FROM t1))) v(x)",
+        "SELECT * FROM t0 WHERE a IN (VALUES ((SELECT a FROM t1)))",
+        "WITH c AS (SELECT * FROM t1) "
+        "UPDATE t0 SET a = 1 FROM LATERAL (VALUES ((SELECT a FROM c))) v(x)",
+    ):
+        sources = _find_table_sources(sqlglot.parse_one(sql, "postgres"), None)
+        assert [source.name for source in sources].count("t1") == 1
+
+
 def test_extract_tables_show_create_table() -> None:
     """
     Test `SHOW CREATE TABLE`.
@@ -899,6 +1033,74 @@ def test_format_odps_folds_adjacent_string_literals() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "sql, tables, has_mutation",
+    [
+        ("SELECT * FROM t", {Table("t")}, False),
+        ("SELECT * FROM `default`.`my_table`", {Table("my_table", "default")}, False),
+        (
+            "SELECT * FROM p.s.t1 JOIN `p2`.`s2`.`t2` ON t1.a = t2.a",
+            {Table("t1", "s", "p"), Table("t2", "s2", "p2")},
+            False,
+        ),
+        # names are reported as written, quoted or not
+        ("SELECT * FROM MyTable", {Table("MyTable")}, False),
+        ("SELECT * FROM `MyTable`", {Table("MyTable")}, False),
+        ("WITH c AS (SELECT * FROM s) SELECT * FROM c", {Table("s")}, False),
+        (
+            "SELECT * FROM t LATERAL VIEW EXPLODE(arr) x AS y",
+            {Table("t")},
+            False,
+        ),
+        # the functions this dialect keeps as written don't hide the table
+        (
+            "SELECT TO_CHAR(dt, 'yyyymmdd'), DATEDIFF(a, b, 'mm') FROM t "
+            "WHERE a RLIKE 'x'",
+            {Table("t")},
+            False,
+        ),
+        ("SELECT 'DROP TABLE t' FROM t", {Table("t")}, False),
+        (
+            "INSERT OVERWRITE TABLE t PARTITION (pt='1') SELECT * FROM s",
+            {Table("s")},
+            True,
+        ),
+        ("INSERT INTO t VALUES (1)", set(), True),
+        ("CREATE TABLE a AS SELECT * FROM b", {Table("b")}, True),
+        ("TRUNCATE TABLE t", set(), True),
+        ("DROP TABLE IF EXISTS t", set(), True),
+        ("ALTER TABLE t DROP PARTITION (pt='1')", set(), True),
+        ("DELETE FROM t WHERE a = 1", set(), True),
+        ("UPDATE t SET a = 1", set(), True),
+        (
+            "MERGE INTO t USING s ON t.a = s.a WHEN MATCHED THEN UPDATE SET t.b = s.b",
+            {Table("s")},
+            True,
+        ),
+        ("SELECT 1; DROP TABLE t", set(), True),
+        ("SELECT * FROM a; SELECT * FROM `b`", {Table("a"), Table("b")}, False),
+    ],
+)
+def test_odps_tables_and_has_mutation(
+    sql: str,
+    tables: set[Table],
+    has_mutation: bool,
+) -> None:
+    """
+    Test table extraction and mutation detection for ODPS (MaxCompute) SQL.
+
+    Both read the tree this dialect parses, and they decide which datasets a
+    query is checked against and whether it may run on a read-only connection.
+    Table names come back as written; matching them to datasets without regard
+    to case is ``folds_unquoted_object_names``'s part.
+    """
+    script = SQLScript(sql, "odps")
+    assert {
+        table for statement in script.statements for table in statement.tables
+    } == tables
+    assert script.has_mutation() is has_mutation
+
+
 def _odps_trees(script: SQLScript) -> list[exp.Expr]:
     """
     The parsed expression of each statement in an ODPS script.
@@ -912,8 +1114,8 @@ def _odps_round_trip_problem(sql: str) -> str | None:
     """
     Regenerate ODPS SQL and compare it with what was parsed.
 
-    Returns ``None`` when the round trip is clean (or the input doesn't parse),
-    otherwise a description of what changed.
+    Returns ``None`` when the round trip is clean, otherwise a description of
+    what changed. Input that doesn't parse raises ``SupersetParseError``.
     """
 
     def string_values(script: SQLScript) -> list[str]:
@@ -924,11 +1126,7 @@ def _odps_round_trip_problem(sql: str) -> str | None:
             if literal.is_string
         ]
 
-    try:
-        parsed = SQLScript(sql, "odps")
-    except SupersetParseError:
-        return None
-
+    parsed = SQLScript(sql, "odps")
     regenerated = parsed.format()
     try:
         reparsed = SQLScript(regenerated, "odps")
@@ -979,22 +1177,52 @@ def test_format_odps_string_literals_round_trip() -> None:
     bodies = _odps_literal_bodies(ODPS_QUOTE_ATOMS, 4) | _odps_literal_bodies(
         ODPS_QUOTE_ATOMS + ODPS_EXTRA_ATOMS, 3
     )
-    checked = 0
+    checked = {"'": 0, '"': 0}
     problems = []
     for body in sorted(bodies):
-        for quote in ("'", '"'):
+        for quote in checked:
             sql = f"SELECT {quote}{body}{quote} AS c FROM t"  # noqa: S608
             try:
-                SQLScript(sql, "odps")
+                problem = _odps_round_trip_problem(sql)
             except SupersetParseError:
                 continue
-            checked += 1
-            if problem := _odps_round_trip_problem(sql):
+            checked[quote] += 1
+            if problem:
                 problems.append(problem)
 
-    # most bodies with an unbalanced quote don't parse; make sure plenty do
-    assert checked > 2000
+    # most bodies with an unbalanced quote don't parse; make sure plenty do,
+    # in each quote style
+    assert checked["'"] > 2000
+    assert checked['"'] > 2000
     assert problems == []
+
+
+def test_odps_round_trip_problem_raises_for_unparseable_sql() -> None:
+    """
+    Test that the round-trip helper doesn't pass input it couldn't parse.
+    """
+    with pytest.raises(SupersetParseError):
+        _odps_round_trip_problem("SELECT 'a FROM t")
+
+
+def test_format_odps_json_path_with_quote_in_key() -> None:
+    """
+    Test an ODPS (MaxCompute) JSON path whose key holds a double quote.
+
+    The path is regenerated with the key in double quotes and the quote
+    escaped. That text isn't a path sqlglot can read back, so the second pass
+    keeps it as a plain string: still one literal in one statement, and stable.
+    """
+    sql = r"""SELECT JSON_EXTRACT(j, "$['a\"b']") FROM t"""
+    regenerated = " ".join(SQLScript(sql, "odps").format().split())
+    assert regenerated == r"""SELECT JSON_EXTRACT(j, '$["a\\"b"]') FROM t"""
+
+    reparsed = SQLScript(regenerated, "odps")
+    assert len(reparsed.statements) == 1
+    assert [
+        literal.this for literal in _odps_trees(reparsed)[0].find_all(exp.Literal)
+    ] == [r"""$["a\\"b"]"""]
+    assert " ".join(reparsed.format().split()) == regenerated
 
 
 @pytest.mark.parametrize(
@@ -1138,6 +1366,14 @@ def test_format_odps_literal_built_from_identifier(template: str) -> None:
             "SELECT * FROM t WHERE a || b RLIKE 'x' OR c",
             "SELECT * FROM t WHERE a || b RLIKE 'x' OR c",
         ),
+        (
+            "SELECT * FROM t WHERE REGEXP_LIKE(a, b LIKE c ESCAPE '!')",
+            "SELECT * FROM t WHERE a RLIKE (b LIKE c ESCAPE '!')",
+        ),
+        (
+            "SELECT * FROM t WHERE REGEXP_LIKE(a LIKE b ESCAPE '!', 'x')",
+            "SELECT * FROM t WHERE (a LIKE b ESCAPE '!') RLIKE 'x'",
+        ),
     ],
 )
 def test_format_odps_rlike_keeps_its_operands(sql: str, expected: str) -> None:
@@ -1159,6 +1395,93 @@ def test_format_odps_rlike_keeps_its_operands(sql: str, expected: str) -> None:
     assert regenerated == expected
     assert operands(SQLScript(regenerated, "odps")) == operands(script)
     assert operands(SQLScript(script.format(), "odps")) == operands(script)
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            "SELECT REGEXP_LIKE(a, 'x') || 'y' FROM t",
+            "SELECT (a RLIKE 'x') || 'y' FROM t",
+        ),
+        (
+            "SELECT 'y' || REGEXP_LIKE(a, 'x') FROM t",
+            "SELECT 'y' || (a RLIKE 'x') FROM t",
+        ),
+        (
+            "SELECT REGEXP_LIKE(a, 'x') + 1 FROM t",
+            "SELECT (a RLIKE 'x') + 1 FROM t",
+        ),
+        (
+            "SELECT -REGEXP_LIKE(a, 'x') FROM t",
+            "SELECT -(a RLIKE 'x') FROM t",
+        ),
+        (
+            "SELECT REGEXP_LIKE(a, 'x')[0] FROM t",
+            "SELECT (a RLIKE 'x')[0] FROM t",
+        ),
+        (
+            "SELECT * FROM t WHERE b LIKE REGEXP_LIKE(a, 'x')",
+            "SELECT * FROM t WHERE b LIKE (a RLIKE 'x')",
+        ),
+        (
+            "SELECT * FROM t WHERE b = REGEXP_LIKE(a, 'x')",
+            "SELECT * FROM t WHERE b = (a RLIKE 'x')",
+        ),
+        (
+            "SELECT * FROM t WHERE b BETWEEN REGEXP_LIKE(a, 'x') AND c",
+            "SELECT * FROM t WHERE b BETWEEN (a RLIKE 'x') AND c",
+        ),
+        (
+            "SELECT * FROM t WHERE REGEXP_LIKE(a, 'x') IN (b, c)",
+            "SELECT * FROM t WHERE (a RLIKE 'x') IN (b, c)",
+        ),
+        # parentheses that were written aren't doubled
+        (
+            "SELECT (a RLIKE 'x') || 'y' FROM t",
+            "SELECT (a RLIKE 'x') || 'y' FROM t",
+        ),
+        # nothing to add under AND, OR, NOT, or outside an operator
+        (
+            "SELECT * FROM t WHERE NOT REGEXP_LIKE(a, 'x') AND REGEXP_LIKE(b, 'y')",
+            "SELECT * FROM t WHERE NOT a RLIKE 'x' AND b RLIKE 'y'",
+        ),
+        (
+            "SELECT REGEXP_LIKE(a, 'x') AS c, COALESCE(REGEXP_LIKE(a, 'x'), b) FROM t",
+            "SELECT a RLIKE 'x' AS c, COALESCE(a RLIKE 'x', b) FROM t",
+        ),
+        # an ESCAPE clause follows the predicate as it is
+        (
+            "SELECT * FROM t WHERE a LIKE b RLIKE c ESCAPE '!'",
+            "SELECT * FROM t WHERE (a LIKE b) RLIKE c ESCAPE '!'",
+        ),
+        # a call with flags stays a call, which needs no parentheses
+        (
+            "SELECT REGEXP_LIKE(a, 'x', 'i') || 'y' FROM t",
+            "SELECT REGEXP_LIKE(a, 'x', 'i') || 'y' FROM t",
+        ),
+    ],
+)
+def test_format_odps_rlike_as_an_operand(sql: str, expected: str) -> None:
+    """
+    Test that ``RLIKE`` stays one operand of the operator around it.
+
+    ``REGEXP_LIKE(a, 'x') || 'y'`` concatenates the result of the match;
+    written as ``a RLIKE 'x' || 'y'`` it would match ``a`` against ``'x' || 'y'``.
+    """
+
+    def without_parentheses(script: SQLScript) -> exp.Expr:
+        tree = _odps_trees(script)[0].copy()
+        for paren in list(tree.find_all(exp.Paren)):
+            paren.replace(paren.this)
+        return tree
+
+    script = SQLScript(sql, "odps")
+    regenerated = _odps_trees(script)[0].sql(Odps)
+    assert regenerated == expected
+    reparsed = SQLScript(regenerated, "odps")
+    assert without_parentheses(reparsed) == without_parentheses(script)
+    assert _odps_trees(reparsed)[0].sql(Odps) == regenerated
 
 
 def test_format_oracle_group_by_keeps_explicit_expressions() -> None:
@@ -11258,6 +11581,8 @@ def test_is_call_or_parenthesized(expression: str, engine: str, expected: bool) 
         ("postgresql", True),
         ("sqlite", True),
         ("snowflake", True),
+        # MaxCompute table names aren't case-sensitive
+        ("odps", True),
         ("mysql", False),
         ("base", False),
         ("no_such_engine", False),
@@ -11545,6 +11870,150 @@ def test_rls_subquery_predicates_lateral(sql: str, engine: str) -> None:
     # the enclosing ``a`` keeps only its own predicate, applied once
     assert "a.r = 1" in sql
     assert "a.g = 1" not in sql
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        pytest.param(
+            "SELECT * FROM a, LATERAL (VALUES ((SELECT x FROM b))) AS l(x)",
+            "SELECT * FROM a, LATERAL (VALUES ((SELECT x FROM b WHERE b.r = 1 AND "
+            "b.g = 1))) AS l(x) WHERE a.r = 1",
+            id="lateral",
+        ),
+        pytest.param(
+            "WITH c AS (SELECT * FROM b) "
+            "SELECT * FROM a, LATERAL (VALUES ((SELECT x FROM c))) AS l(x)",
+            "WITH c AS (SELECT * FROM b WHERE b.r = 1 AND b.g = 1) "
+            "SELECT * FROM a, LATERAL (VALUES ((SELECT x FROM c))) AS l(x) "
+            "WHERE a.r = 1",
+            id="lateral-outer-cte",
+        ),
+        pytest.param(
+            "INSERT INTO t VALUES ((SELECT x FROM b))",
+            "INSERT INTO t VALUES ((SELECT x FROM b WHERE b.r = 1 AND b.g = 1))",
+            id="insert",
+        ),
+        pytest.param(
+            "CREATE TABLE t AS VALUES ((SELECT x FROM b))",
+            "CREATE TABLE t AS VALUES ((SELECT x FROM b WHERE b.r = 1 AND b.g = 1))",
+            id="ctas",
+        ),
+        pytest.param(
+            "VALUES ((SELECT x FROM b))",
+            "VALUES ((SELECT x FROM b WHERE b.r = 1 AND b.g = 1))",
+            id="values",
+        ),
+        pytest.param(
+            "UPDATE t SET x = (SELECT x FROM a) "
+            "FROM LATERAL (VALUES ((SELECT x FROM b))) AS l(x)",
+            "UPDATE t SET x = (SELECT x FROM a WHERE a.r = 1 AND a.g = 1) "
+            "FROM LATERAL (VALUES ((SELECT x FROM b WHERE b.r = 1 AND b.g = 1))) "
+            "AS l(x)",
+            id="update-lateral",
+        ),
+        pytest.param(
+            "WITH c AS (SELECT * FROM b) "
+            "UPDATE t SET x = 1 FROM LATERAL (VALUES ((SELECT x FROM c))) AS l(x)",
+            "WITH c AS (SELECT * FROM b WHERE b.r = 1 AND b.g = 1) "
+            "UPDATE t SET x = 1 FROM LATERAL (VALUES ((SELECT x FROM c))) AS l(x)",
+            id="update-lateral-outer-cte",
+        ),
+    ],
+)
+def test_rls_subquery_predicates_values_rows(sql: str, expected: str) -> None:
+    """
+    A table read by a sub-query in a ``VALUES`` row of a ``LATERAL``, an
+    ``INSERT``, a ``CREATE TABLE ... AS``, an ``UPDATE`` or a bare ``VALUES``
+    statement is a sub-query read like any other, so it gets
+    ``subquery_predicates``.
+    """
+    statement = SQLStatement(sql, "postgresql")
+    assert statement.apply_rls(
+        None,
+        None,
+        {Table("a"): [parse_one("r = 1")], Table("b"): [parse_one("r = 1")]},
+        RLSMethod.AS_PREDICATE,
+        subquery_predicates={
+            Table("a"): [parse_one("r = 1"), parse_one("g = 1")],
+            Table("b"): [parse_one("r = 1"), parse_one("g = 1")],
+        },
+    )
+    assert _compact_sql(statement) == expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine, expected",
+    [
+        pytest.param(
+            "SELECT * FROM a, LATERAL (VALUES ((SELECT x FROM b))) AS l(x)",
+            "postgresql",
+            'SELECT * FROM (SELECT * FROM a WHERE r = 1) AS "a", '
+            "LATERAL (VALUES ((SELECT x FROM "
+            '(SELECT * FROM b WHERE r = 1 AND g = 1) AS "b"))) AS l(x)',
+            id="lateral",
+        ),
+        pytest.param(
+            "INSERT INTO t VALUES ((SELECT x FROM b))",
+            "postgresql",
+            "INSERT INTO t VALUES ((SELECT x FROM "
+            '(SELECT * FROM b WHERE r = 1 AND g = 1) AS "b"))',
+            id="insert",
+        ),
+        pytest.param(
+            "CREATE TABLE t AS VALUES ((SELECT x FROM b))",
+            "postgresql",
+            "CREATE TABLE t AS VALUES ((SELECT x FROM "
+            '(SELECT * FROM b WHERE r = 1 AND g = 1) AS "b"))',
+            id="ctas",
+        ),
+        pytest.param(
+            "SELECT * FROM a CROSS APPLY (VALUES ((SELECT x FROM b))) AS l(x)",
+            "mssql",
+            "SELECT * FROM (SELECT * FROM a WHERE r = 1) AS [a] "
+            "CROSS APPLY (VALUES ((SELECT x FROM "
+            "(SELECT * FROM b WHERE r = 1 AND g = 1) AS [b]))) AS l(x)",
+            id="cross-apply",
+        ),
+    ],
+)
+def test_rls_subquery_predicates_values_rows_as_subquery(
+    sql: str,
+    engine: str,
+    expected: str,
+) -> None:
+    """
+    The ``AS_SUBQUERY`` method wraps a table read by a sub-query in a ``VALUES``
+    row the same way, with ``subquery_predicates``.
+    """
+    statement = SQLStatement(sql, engine)
+    assert statement.apply_rls(
+        None,
+        None,
+        {Table("a"): [parse_one("r = 1")], Table("b"): [parse_one("r = 1")]},
+        RLSMethod.AS_SUBQUERY,
+        subquery_predicates={
+            Table("a"): [parse_one("r = 1"), parse_one("g = 1")],
+            Table("b"): [parse_one("r = 1"), parse_one("g = 1")],
+        },
+    )
+    assert _compact_sql(statement) == expected
+
+
+@pytest.mark.parametrize("name", ["_traverse_ctes", "_traverse_scope"])
+def test_sqlglot_private_scope_helpers(name: str) -> None:
+    """
+    ``superset.sql.parse`` imports two private helpers from sqlglot's scope
+    module, which a sqlglot release may rename or change without notice. If this
+    fails after a sqlglot upgrade, ``_traverse_statement_scopes`` needs updating.
+    """
+    helper = getattr(sqlglot.optimizer.scope, name, None)
+    assert callable(helper), f"sqlglot.optimizer.scope.{name} is gone"
+    parameters = list(inspect.signature(helper).parameters.values())
+    assert [parameter.name for parameter in parameters] == ["scope"]
+    scopes = list(helper(Scope(parse_one("WITH c AS (SELECT 1) SELECT * FROM c"))))
+    assert scopes
+    assert all(isinstance(scope, Scope) for scope in scopes)
 
 
 @pytest.mark.parametrize(

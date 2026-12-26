@@ -32,8 +32,10 @@ import pytest
 from superset.commands.chart.query_context_builder import (
     _preserve_adhoc_temporal_range,
     bind_slice_id,
+    bind_slice_id_to_stored_context,
     build_query_context_config,
 )
+from superset.utils import json
 
 
 @pytest.mark.parametrize("viz_type", ["graph_chart", "sankey", "nope"])
@@ -175,6 +177,27 @@ def test_bind_slice_id_sets_local_id_in_embedded_form_data() -> None:
     context: dict[str, Any] = {"form_data": {"viz_type": "table"}, "queries": [{}]}
     assert bind_slice_id(context, 4242) is context
     assert context["form_data"]["slice_id"] == 4242
+
+
+def test_bind_slice_id_to_stored_context_binds_embedded_form_data() -> None:
+    raw = json.dumps({"form_data": {"viz_type": "table", "slice_id": 1}})
+    bound = bind_slice_id_to_stored_context(raw, 4242)
+    assert bound is not None
+    assert json.loads(bound)["form_data"]["slice_id"] == 4242
+
+
+def test_bind_slice_id_to_stored_context_without_form_data() -> None:
+    raw = json.dumps({"queries": [{}]})
+    bound = bind_slice_id_to_stored_context(raw, 4242)
+    assert bound is not None
+    assert json.loads(bound) == {"queries": [{}]}
+
+
+@pytest.mark.parametrize("raw", [None, "", "{not json", "[1, 2]", "null", "42"])
+def test_bind_slice_id_to_stored_context_leaves_unbindable_input(
+    raw: str | None,
+) -> None:
+    assert bind_slice_id_to_stored_context(raw, 4242) == raw
 
 
 def test_build_config_preserves_bound_temporal_range(app_context: None) -> None:

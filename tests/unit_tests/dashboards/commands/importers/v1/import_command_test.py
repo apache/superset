@@ -252,7 +252,7 @@ def test_dashboard_import_database_failure_has_asset_context(
     # Raised by the imported connection's engine, which marks its errors.
     mark_database_engine_error(SimpleNamespace(sqlalchemy_exception=error))
     mocker.patch(
-        "superset.commands.dashboard.importers.v1.import_database",
+        "superset.commands.database.importers.v1.utils.import_database",
         side_effect=error,
     )
     with pytest.raises(ImportAssetError) as caught:
@@ -350,7 +350,7 @@ def test_missing_bundled_dataset_is_a_format_error(
         **copy.deepcopy(dashboards_config_1),
     }
     create_database = mocker.patch(
-        "superset.commands.dashboard.importers.v1.import_database"
+        "superset.commands.database.importers.v1.utils.import_database"
     )
     with pytest.raises(ImportBundleError) as caught:
         with import_error_context("dashboard bundle"):

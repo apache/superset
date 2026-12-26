@@ -70,6 +70,7 @@ import {
   MarkAreaComponent,
   MarkLineComponent,
   MarkPointComponent,
+  PolarComponent,
 } from 'echarts/components';
 import { LabelLayout, LegacyGridContainLabel } from 'echarts/features';
 import { EchartsHandler, EchartsProps, EchartsStylesProps } from '../types';
@@ -121,6 +122,7 @@ use([
   MarkAreaComponent,
   MarkLineComponent,
   MarkPointComponent,
+  PolarComponent,
   LegendComponent,
   ToolboxComponent,
   TooltipComponent,
