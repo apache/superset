@@ -19,6 +19,14 @@ inputs:
       commit. For workflows that publish what they build.
     required: false
     default: "false"
+  superseded-step:
+    description: >-
+      With since-last-run, the name of a step this workflow runs when it
+      skips its work because a newer commit reached the branch, for jobs
+      that can't cancel their own run. A run in which that step succeeded
+      doesn't count as covering its commit (a cancelled run never does).
+    required: false
+    default: ""
 outputs:
   python:
     description: Whether Python-related files were changed
@@ -78,3 +86,4 @@ runs:
         GITHUB_OUTPUT: ${{ github.output }}
         CHANGE_DETECTOR_SINCE_LAST_RUN: ${{ inputs.since-last-run }}
         CHANGE_DETECTOR_SKIP_FAILED_RUNS: ${{ inputs.skip-failed-runs }}
+        CHANGE_DETECTOR_SUPERSEDED_STEP: ${{ inputs.superseded-step }}
