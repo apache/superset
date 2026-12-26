@@ -38,6 +38,10 @@ def app() -> Flask:
     # present in a real Superset app.
     flask_app.config["EXTENSIONS_EPHEMERAL_STORAGE"] = {}
     flask_app.config["EXTENSIONS_PERSISTENT_STORAGE"] = {}
+    # This app isn't registered with the metadata database, so writing an audit
+    # event would fail and leave the shared session unusable for the next test.
+    # `test_audit.py` covers the events.
+    flask_app.config["EXTENSIONS_AUDIT_LOG"] = {"enabled": False}
     return flask_app
 
 
