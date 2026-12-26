@@ -43,9 +43,10 @@ Security properties:
 import base64
 import binascii
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Callable
+from typing import Any
 
 from fastmcp import Context
 from superset_core.mcp.decorators import tool, ToolAnnotations
@@ -240,8 +241,8 @@ def decode_cursor(
         or after_id < 0
     ):
         raise MCPValidationError(
-            "Invalid cursor: it does not match this asset_type and search. "
-            "Restart without a cursor."
+            "Invalid cursor for this combination of asset_type, search and "
+            "search_metadata. Restart without a cursor."
         )
     return after_id
 

@@ -554,9 +554,7 @@ def test_cached_history_matches_mutated_last_statement(
     mocker.patch.dict(
         current_app.config,
         {
-            "SQL_QUERY_MUTATOR": lambda sql, **kwargs: (
-                f"{sql} /* run {next(runs)} */"
-            ),
+            "SQL_QUERY_MUTATOR": lambda sql, **kwargs: f"{sql} /* run {next(runs)} */",
             "MUTATE_AFTER_SPLIT": False,
         },
     )

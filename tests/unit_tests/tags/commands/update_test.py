@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import copy
 from datetime import datetime
 from unittest.mock import MagicMock, PropertyMock
 
@@ -956,3 +957,40 @@ def test_update_command_creator_or_admin_can_clear_description(
 
     db.session.expire_all()
     assert TagDAO.find_by_name("owned_tag").description == description
+
+
+def test_update_validate_does_not_mutate_command_state(
+    session_with_data: Session, mocker: MockerFixture
+) -> None:
+    """Filtering out a dashboard must leave the original request intact."""
+    from superset.commands.tag.update import UpdateTagCommand
+    from superset.daos.tag import TagDAO
+    from superset.tags.models import ObjectType, Tag
+
+    mocker.patch(
+        "superset.security.SupersetSecurityManager.is_admin", return_value=True
+    )
+    mocker.patch(
+        "superset.commands.tag.update.current_user_can_modify_object",
+        return_value=False,
+    )
+    tag: Tag = TagDAO.find_by_name("test_name")
+    objects_to_tag: list[tuple[str, int]] = [(ObjectType.dashboard.name, 100)]
+    command = UpdateTagCommand(
+        tag.id, {"name": "test_name", "objects_to_tag": objects_to_tag}
+    )
+    state_before = copy.deepcopy(vars(command))
+
+    command.validate()
+
+    assert vars(command) == state_before
+    assert command._properties["objects_to_tag"] == [(ObjectType.dashboard.name, 100)]
+
+
+def test_update_validate_missing_tag(session_with_data: Session) -> None:
+    """A missing tag fails validation before the requested changes are checked."""
+    from superset.commands.tag.exceptions import TagNotFoundError
+    from superset.commands.tag.update import UpdateTagCommand
+
+    with pytest.raises(TagNotFoundError):
+        UpdateTagCommand(9999, {"name": "renamed"}).validate()

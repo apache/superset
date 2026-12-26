@@ -66,7 +66,6 @@ InteractiveCronPicker.args = {
 
 InteractiveCronPicker.argTypes = {
   value: {
-    defaultValue: '30 5 * * *',
     table: {
       disable: true,
     },

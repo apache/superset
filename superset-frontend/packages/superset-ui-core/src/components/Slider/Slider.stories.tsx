@@ -255,7 +255,52 @@ InteractiveRangeSlider.args = {
 };
 
 InteractiveRangeSlider.argTypes = {
-  ...InteractiveSlider.argTypes,
+  min: {
+    control: { type: 'number' },
+    description: 'Minimum value of the slider.',
+  },
+  max: {
+    control: { type: 'number' },
+    description: 'Maximum value of the slider.',
+  },
+  defaultValue: {
+    control: 'object',
+    description: 'Initial values of the two slider handles.',
+  },
+  step: {
+    control: { type: 'number' },
+    description: 'Step increment between values. Use null for marks-only mode.',
+  },
+  disabled: {
+    control: 'boolean',
+    description: 'Whether the slider is disabled.',
+  },
+  reverse: {
+    control: 'boolean',
+    description: 'Whether to reverse the slider direction.',
+  },
+  vertical: {
+    control: 'boolean',
+    description: 'Whether to display the slider vertically.',
+  },
+  keyboard: {
+    control: 'boolean',
+    description: 'Whether keyboard arrow keys can control the slider.',
+  },
+  dots: {
+    control: 'boolean',
+    description: 'Whether to show dots at each step mark.',
+  },
+  included: {
+    control: 'boolean',
+    description: 'Whether to highlight the filled portion of the track.',
+  },
+  tooltipOpen: {
+    control: 'boolean',
+    description: 'Whether the value tooltip is always visible.',
+  },
+  onChange: { action: 'onChange' },
+  onChangeComplete: { action: 'onChangeComplete' },
   draggableTrack: {
     control: 'boolean',
     description:

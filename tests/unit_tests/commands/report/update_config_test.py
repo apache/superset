@@ -52,9 +52,9 @@ def _stub_daos(mocker: MockerFixture, *, effective: dict[str, Any] | None = None
     )
     mocker.patch(
         f"{MODULE}.ReportConfigDAO.get_fallback_value",
-        side_effect=lambda key: []
-        if key == ReportConfigKey.ALLOWED_EMAIL_DOMAINS
-        else 0,
+        side_effect=lambda key: (
+            [] if key == ReportConfigKey.ALLOWED_EMAIL_DOMAINS else 0
+        ),
     )
     upsert = mocker.patch(f"{MODULE}.ReportConfigDAO.upsert")
     mocker.patch(

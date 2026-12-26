@@ -210,7 +210,7 @@ def test_import_database_security_failure_is_403(
 
     Database.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
     mocker.patch(
-        "superset.commands.database.importers.v1.import_database",
+        "superset.commands.database.importers.v1.utils.import_database",
         side_effect=SupersetSecurityException(
             SupersetError(
                 message="internal-detail",

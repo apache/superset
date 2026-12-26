@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from typing import Any, Callable, Literal, Optional
+from collections.abc import Callable
+from typing import Any, Literal, Optional
 
 from flask import current_app
 
@@ -63,12 +64,6 @@ _HASH_CONSTRUCTORS: dict[HashAlgorithm, Callable[[bytes], Any]] = {
     "md5": md5_non_security,
 }
 
-# Hash function lookup table for efficient dispatch
-_HASH_FUNCTIONS: dict[HashAlgorithm, Callable[[bytes], str]] = {
-    name: (lambda ctor: lambda data: ctor(data).hexdigest())(ctor)
-    for name, ctor in _HASH_CONSTRUCTORS.items()
-}
-
 
 def get_hash_algorithm() -> HashAlgorithm:
     """
@@ -100,11 +95,11 @@ def hash_from_str(val: str, algorithm: Optional[HashAlgorithm] = None) -> str:
     if algorithm is None:
         algorithm = get_hash_algorithm()
 
-    hash_func = _HASH_FUNCTIONS.get(algorithm)
-    if hash_func is None:
+    constructor = _HASH_CONSTRUCTORS.get(algorithm)
+    if constructor is None:
         raise ValueError(f"Unsupported hash algorithm: {algorithm}")
 
-    return hash_func(val.encode("utf-8"))
+    return constructor(val.encode("utf-8")).hexdigest()
 
 
 def hash_from_dict(

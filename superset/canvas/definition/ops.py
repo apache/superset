@@ -145,9 +145,9 @@ def current_props(
         raise ValueError(str(ex)) from ex
     if previous is not None:
         upgraded = dict(upgraded)
-        for name, field in widget.controls_class.model_fields.items():
-            extra = field.json_schema_extra
-            key = field.alias or name
+        for name, model_field in widget.controls_class.model_fields.items():
+            extra = model_field.json_schema_extra
+            key = model_field.alias or name
             if (
                 isinstance(extra, dict)
                 and extra.get("x-preserve-on-omit")

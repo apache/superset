@@ -19,7 +19,7 @@ under the License.
 
 ## @superset-ui/plugin-chart-paired-t-test
 
-[![Version](https://img.shields.io/npm/v/@superset-ui/plugin-chart-paired-t-test.svg?style=flat)](hhttps://www.npmjs.com/package/@superset-ui/plugin-chart-paired-t-test)
+[![Version](https://img.shields.io/npm/v/@superset-ui/plugin-chart-paired-t-test.svg?style=flat)](https://www.npmjs.com/package/@superset-ui/plugin-chart-paired-t-test)
 [![Libraries.io](https://img.shields.io/librariesio/release/npm/%40superset-ui%2Fplugin-chart-paired-t-test?style=flat)](https://libraries.io/npm/@superset-ui%2Fplugin-chart-paired-t-test)
 
 This plugin provides Paired T Test for Superset.

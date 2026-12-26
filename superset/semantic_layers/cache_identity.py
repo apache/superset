@@ -20,10 +20,9 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping as MappingABC
+from collections.abc import Mapping, Mapping as MappingABC
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from typing import Mapping
 
 from superset_core.semantic_layers.types import (
     AdhocExpression,

@@ -31,8 +31,6 @@ own documented SQL function reference confirmed for MEDIAN/STDDEV_SAMP/
 VAR_SAMP, though not yet against a live Snowflake instance.
 """
 
-from typing import Type
-
 import pytest
 
 from superset.db_engine_specs.base import BaseEngineSpec
@@ -65,6 +63,6 @@ from superset.db_engine_specs.yugabytedb import YugabyteDBEngineSpec
 )
 @pytest.mark.parametrize("aggregate", ["MEDIAN", "STDDEV_SAMP", "VAR_SAMP"])
 def test_unverified_postgres_and_mysql_family_specs_reject_extended_aggregations(
-    spec_cls: Type[BaseEngineSpec], aggregate: str
+    spec_cls: type[BaseEngineSpec], aggregate: str
 ) -> None:
     assert spec_cls.get_extended_aggregation_func(aggregate) is None
