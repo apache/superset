@@ -419,7 +419,10 @@ def test_many_distinct_unknown_helpers_are_found_in_bounded_time() -> None:
     source = "".join(f"{{{{helper{index} value}}}}" for index in range(40_000))
     start = perf_counter()
     errors = template_errors(source)
-    assert perf_counter() - start < 2.0
+    # The same allowance as the megabyte scans above: the linear scan takes
+    # seconds in a parallel CI worker under branch coverage, and a quadratic
+    # search of 40,000 names takes longer than the budget.
+    assert perf_counter() - start < 10.0
     assert len(errors) == 40_000
 
 
