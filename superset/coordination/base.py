@@ -25,7 +25,8 @@ import contextlib
 import logging
 import threading
 import time
-from typing import Any, Callable, ContextManager, TYPE_CHECKING, TypeVar, Union
+from collections.abc import Callable
+from typing import Any, TYPE_CHECKING, TypeVar, Union
 
 from flask import current_app, has_app_context
 from redis.exceptions import RedisError, TimeoutError as RedisTimeoutError
@@ -534,7 +535,9 @@ class CoordinationService:
         return SignalListener(thread, stop_event, wake=wake)
 
     @staticmethod
-    def _capture_background_context() -> Callable[[], ContextManager[Any]]:
+    def _capture_background_context() -> (
+        Callable[[], contextlib.AbstractContextManager[Any]]
+    ):
         """Snapshot caller-thread context for a background thread to re-enter.
 
         Resolves ``BACKGROUND_THREAD_CONTEXT_FACTORY`` on the calling thread (where

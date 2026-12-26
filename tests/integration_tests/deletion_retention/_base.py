@@ -159,6 +159,7 @@ class DeletionRetentionTestBase(SupersetTestCase):
         transaction it closes at alive just as firmly as the one it was
         created at.
         """
+        from superset.tasks.utils import naive_utcnow
         from superset.versioning.changes import ENTITY_KIND_BY_CLASS_NAME
 
         shadow = {
@@ -176,7 +177,7 @@ class DeletionRetentionTestBase(SupersetTestCase):
                 sa.text(
                     "INSERT INTO version_transaction (id, issued_at) VALUES (:t, :ts)"
                 ),
-                {"t": tx_id, "ts": datetime.utcnow()},
+                {"t": tx_id, "ts": naive_utcnow()},
             )
         if (
             end_tx_id is not None
@@ -189,7 +190,7 @@ class DeletionRetentionTestBase(SupersetTestCase):
                 sa.text(
                     "INSERT INTO version_transaction (id, issued_at) VALUES (:t, :ts)"
                 ),
-                {"t": end_tx_id, "ts": datetime.utcnow()},
+                {"t": end_tx_id, "ts": naive_utcnow()},
             )
         db.session.execute(
             sa.text(

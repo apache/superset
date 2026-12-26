@@ -81,7 +81,7 @@ jobs:
       # story files" and snapshotted every story.
       - name: Publish to Chromatic
         if: steps.build-storybook.outcome == 'success'
-        uses: chromaui/action@0d3e4f43ea1ef503ce91c195428961bf55e57300 # v19.0.0
+        uses: chromaui/action@9aca33c55a08693ae01e4242ffb6b4c9dea27cbd # v19.0.1
         with:
           projectToken: ${{ env.CHROMATIC_PROJECT_TOKEN }}
           workingDir: superset-frontend

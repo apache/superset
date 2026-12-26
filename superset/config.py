@@ -33,21 +33,12 @@ import os
 import re
 import sys
 from collections import OrderedDict
-from collections.abc import Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager
 from datetime import timedelta
 from email.mime.multipart import MIMEMultipart
 from importlib.resources import files
-from typing import (
-    Any,
-    Callable,
-    ContextManager,
-    Iterator,
-    Literal,
-    Optional,
-    TYPE_CHECKING,
-    TypedDict,
-)
+from typing import Any, Literal, Optional, TYPE_CHECKING, TypedDict
 
 import click
 from celery.schedules import crontab
@@ -2689,6 +2680,15 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "pg_read_file",
         "pg_ls_dir",
         "pg_read_binary_file",
+        "pg_stat_file",
+        "pg_ls_logdir",
+        "pg_ls_waldir",
+        "pg_ls_tmpdir",
+        "pg_ls_archive_statusdir",
+        "pg_ls_logicalsnapdir",
+        "pg_ls_logicalmapdir",
+        "pg_ls_replslotdir",
+        "pg_ls_summariesdir",
         # PostgreSQL large-object functions: writers can plant arbitrary
         # bytes on the server filesystem (lo_export, lo_from_bytea, lowrite,
         # lo_put, lo_create, lo_creat, lo_import), readers can pull bytes back
@@ -2768,6 +2768,11 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "sleep",
         "benchmark",
         "kill",
+        # Operating-system command UDFs (lib_mysqludf_sys)
+        "sys_exec",
+        "sys_eval",
+        "sys_get",
+        "sys_set",
     },
     # SQLite functions that could reveal sensitive information
     "sqlite": {
@@ -2798,6 +2803,10 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "has_dbaccess",
         "fn_virtualfilestats",
         "fn_servershareddrives",
+        # Row-set providers that read files or query another data source
+        "openrowset",
+        "opendatasource",
+        "openquery",
     },
     # Clickhouse functions
     "clickhouse": {
@@ -2834,6 +2843,28 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "mongodb",
         "jdbc",
         "odbc",
+        "azureBlobStorage",
+        "redis",
+        "sqlite",
+        "cosn",
+        "azureBlobStorageCluster",
+        "iceberg",
+        "icebergS3",
+        "icebergAzure",
+        "icebergHDFS",
+        "icebergLocal",
+        "icebergS3Cluster",
+        "icebergAzureCluster",
+        "icebergHDFSCluster",
+        "icebergCluster",
+        "icebergLocalCluster",
+        "deltaLake",
+        "deltaLakeS3",
+        "deltaLakeAzure",
+        "deltaLakeLocal",
+        "deltaLakeCluster",
+        "deltaLakeS3Cluster",
+        "deltaLakeAzureCluster",
     },
     # Oracle functions that run a query handed to them as text. Same blind spot
     # as PostgreSQL's XML and full-text families above: the statement they
@@ -2870,6 +2901,12 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "utl_inaddr",
         "dbms_ldap",
     },
+    # Hive, Spark and Databricks JVM reflection functions, which call a Java
+    # static method named in their arguments. Listed under each engine string
+    # since most Databricks specs do not inherit from the Hive spec.
+    "hive": {"reflect", "java_method", "try_reflect"},
+    "spark": {"reflect", "java_method", "try_reflect"},
+    "databricks": {"reflect", "java_method", "try_reflect"},
 }
 
 # Per-engine blocklist of system catalog tables/views that should not be queried.
@@ -4110,7 +4147,7 @@ DISTRIBUTED_COORDINATION_SIGNAL_TTL = int(timedelta(hours=24).total_seconds())
 # (never share the caller's: SQLAlchemy sessions are scoped to it). Defaults to
 # None, which leaves background threads to push a bare app context as before.
 BACKGROUND_THREAD_CONTEXT_FACTORY: (
-    Callable[[], Callable[[], ContextManager[Any]]] | None
+    Callable[[], Callable[[], AbstractContextManager[Any]]] | None
 ) = None
 
 # Maximum time to wait for a semantic-cache descriptor lease.

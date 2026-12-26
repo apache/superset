@@ -102,6 +102,26 @@ const TreeTablePager = forwardRef<HTMLDivElement, TreeTablePagerProps>(
         element.removeEventListener('focusout', onFocusOut);
       };
     }, [currentPage, pageSize, total]);
+    const totalLabel = totalIsCapped ? (
+      <>
+        <Tooltip title={cappedHint}>
+          <span>
+            {t('%(start)s to %(end)s of %(total)s+', {
+              start: formatInteger(start),
+              end: formatInteger(end),
+              total: formatInteger(total),
+            })}
+          </span>
+        </Tooltip>
+        <VisuallyHidden>{cappedHint}</VisuallyHidden>
+      </>
+    ) : (
+      t('%(start)s to %(end)s of %(total)s', {
+        start: formatInteger(start),
+        end: formatInteger(end),
+        total: formatInteger(total),
+      })
+    );
     return (
       <div
         ref={element => {
@@ -137,28 +157,7 @@ const TreeTablePager = forwardRef<HTMLDivElement, TreeTablePagerProps>(
             total={total}
             showSizeChanger={false}
             showQuickJumper={false}
-            showTotal={() =>
-              totalIsCapped ? (
-                <>
-                  <Tooltip title={cappedHint}>
-                    <span>
-                      {t('%(start)s to %(end)s of %(total)s+', {
-                        start: formatInteger(start),
-                        end: formatInteger(end),
-                        total: formatInteger(total),
-                      })}
-                    </span>
-                  </Tooltip>
-                  <VisuallyHidden>{cappedHint}</VisuallyHidden>
-                </>
-              ) : (
-                t('%(start)s to %(end)s of %(total)s', {
-                  start: formatInteger(start),
-                  end: formatInteger(end),
-                  total: formatInteger(total),
-                })
-              )
-            }
+            showTotal={() => totalLabel}
             onChange={page => {
               keepFocus.current = Boolean(
                 root.current?.contains(document.activeElement),
