@@ -796,6 +796,76 @@ test('ownState effect: the new request is checked first, then runs once', async 
   expect(chartDataCalls()).toBe(2);
 });
 
+test('a user run held for the check goes out once, with its history entry, after a back/forward cache restore', async () => {
+  const STOP_URL = 'glob:*/api/v1/chart/data/stop';
+  const urlStateCalls = () =>
+    fetchMock.callHistory.calls('glob:*/api/v1/explore/form_data*').length;
+  const held: ((value: object) => void)[] = [];
+  fetchMock.removeRoutes();
+  // CHART_DATA matches this URL too, so its route has to come first.
+  fetchMock.post(STOP_URL, { result: { stopped: true } });
+  mockRoutes(
+    undefined,
+    () =>
+      new Promise(resolve => {
+        held.push(resolve);
+      }),
+  );
+  const initial = state();
+  Object.assign(initial.charts[1], {
+    chartStatus: 'loading',
+    chartUpdateEndTime: null,
+    latestQueryId: 'running-query-id',
+    queryController: new AbortController(),
+  });
+  // a run updates the form data stored under the key the URL carries
+  const { store } = renderExplore(initial, '?form_data_key=k');
+  await waitFor(() => expect(held).toHaveLength(1));
+  await waitFor(() => expect(urlStateCalls()).toBe(1), {
+    timeout: URL_PUSH_WAIT,
+  });
+
+  // a table page change while the chart loads: the run waits for its check
+  act(() => {
+    store.dispatch(updateDataMask(1, { ownState: { pageIndex: 2 } }));
+  });
+  await waitFor(() => expect(held).toHaveLength(2));
+  expect(store.getState().explore.timeRangeRunOnValid).toBe('query');
+  // the page change stores the form data at once, apart from the held run; wait
+  // for it so the call counted after the restore is the run's own
+  await waitFor(() => expect(urlStateCalls()).toBe(2), {
+    timeout: URL_PUSH_WAIT,
+  });
+
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+  });
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(STOP_URL)).toHaveLength(1),
+  );
+  fetchMock.clearHistory();
+  act(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    );
+  });
+  await settle();
+  expect(store.getState().explore.timeRangeCheck?.status).toBe('pending');
+  expect(chartDataCalls()).toBe(0);
+
+  await act(async () => {
+    held[1](chartRangesAnswer(LAST_WEEK));
+  });
+  await waitFor(() => expect(chartDataCalls()).toBe(1));
+  expect(store.getState().explore.timeRangeRunOnValid).toBeNull();
+  await waitFor(() => expect(urlStateCalls()).toBe(1), {
+    timeout: URL_PUSH_WAIT,
+  });
+  await settle();
+  expect(chartDataCalls()).toBe(1);
+  expect(urlStateCalls()).toBe(1);
+});
+
 const SORT = { colId: 'a', sort: 'asc' as const, sortIndex: 0 };
 
 const PAGED_TABLES = [

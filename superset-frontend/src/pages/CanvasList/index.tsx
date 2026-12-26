@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link, useHistory } from 'react-router-dom';
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
@@ -31,6 +31,8 @@ import {
   CertifiedBadge,
   ConfirmStatusChange,
   DeleteModal,
+  Input,
+  Modal,
 } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 import {
@@ -55,6 +57,82 @@ const VisibleActions = styled.div`
     opacity: 1;
   }
 `;
+
+// Defined at module scope so the cells keep a stable component type across
+// renders; nested definitions would remount the cells on every render
+// (see #45312).
+function CanvasTitleCell({
+  row: {
+    original: {
+      url,
+      title,
+      certified_by: certifiedBy,
+      certification_details: certificationDetails,
+    },
+  },
+}: any) {
+  return (
+    <Link to={url}>
+      {certifiedBy && (
+        <>
+          <CertifiedBadge
+            certifiedBy={certifiedBy}
+            details={certificationDetails}
+          />{' '}
+        </>
+      )}
+      {title}
+    </Link>
+  );
+}
+
+function CanvasEditorsCell({
+  row: {
+    original: { editors = [] },
+  },
+}: any) {
+  return <SubjectPile subjects={editors} />;
+}
+
+function CanvasModifiedCell({
+  row: {
+    original: { changed_on_delta_humanized: changedOn, changed_by: changedBy },
+  },
+}: any) {
+  return <ModifiedInfo date={changedOn} user={changedBy} />;
+}
+
+function CanvasActionsCell({
+  canvas: original,
+  onShare,
+  onDelete,
+}: {
+  canvas: CanvasObject;
+  onShare: (canvas: CanvasObject) => void;
+  onDelete: (canvas: CanvasObject) => void;
+}) {
+  const actions: ListViewActionProps[] = [
+    {
+      label: 'share-action',
+      tooltip: t('Share canvas'),
+      placement: 'bottom',
+      icon: 'UserOutlined',
+      onClick: () => onShare(original),
+    },
+    {
+      label: 'delete-action',
+      tooltip: t('Delete canvas'),
+      placement: 'bottom',
+      icon: 'DeleteOutlined',
+      onClick: () => onDelete(original),
+    },
+  ];
+  return (
+    <VisibleActions>
+      <ListViewActionsBar actions={actions} />
+    </VisibleActions>
+  );
+}
 
 interface CanvasListProps {
   addDangerToast: (msg: string) => void;
@@ -100,15 +178,45 @@ function CanvasList({
   const [canvasSharing, setCanvasSharing] = useState<CanvasObject | null>(null);
   const canWrite = hasPerm('can_write');
 
+  // `undefined` while the name modal is closed.
+  const [newTitle, setNewTitle] = useState<string>();
+
+  const [creating, setCreating] = useState(false);
+  // Bumped on every create and every close, so a response only acts if its
+  // modal is still the one open, and a second submit is dropped while one runs.
+  const createRequestRef = useRef(0);
+  const createInFlightRef = useRef(false);
+
+  const closeNewCanvasModal = () => {
+    createRequestRef.current += 1;
+    createInFlightRef.current = false;
+    setCreating(false);
+    setNewTitle(undefined);
+  };
+
   const createCanvas = () => {
+    if (createInFlightRef.current) return;
+    createInFlightRef.current = true;
+    setCreating(true);
+    createRequestRef.current += 1;
+    const request = createRequestRef.current;
     SupersetClient.post({
       endpoint: '/api/v1/canvas/',
-      jsonPayload: { title: t('Untitled canvas') },
+      jsonPayload: { title: newTitle?.trim() || t('Untitled canvas') },
     }).then(
-      ({ json }) => history.push(`/canvas/${json.id}/`),
-      createErrorHandler(errMsg =>
-        addDangerToast(t('There was an issue creating the canvas: %s', errMsg)),
-      ),
+      ({ json }) => {
+        if (request !== createRequestRef.current) {
+          refreshData();
+          return;
+        }
+        history.push(`/canvas/${json.id}/`);
+      },
+      createErrorHandler(errMsg => {
+        if (request !== createRequestRef.current) return;
+        createInFlightRef.current = false;
+        setCreating(false);
+        addDangerToast(t('There was an issue creating the canvas: %s', errMsg));
+      }),
     );
   };
 
@@ -141,43 +249,29 @@ function CanvasList({
     );
   };
 
+  const renderActionsCell = useCallback(
+    ({ row: { original } }: any) => (
+      <CanvasActionsCell
+        canvas={original}
+        onShare={setCanvasSharing}
+        onDelete={setCanvasDeleting}
+      />
+    ),
+    [],
+  );
+
   const initialSort = [{ id: 'changed_on', desc: true }];
   const columns = useMemo<ListViewColumn<CanvasObject>[]>(
     () => [
       {
-        Cell: ({
-          row: {
-            original: {
-              url,
-              title,
-              certified_by: certifiedBy,
-              certification_details: certificationDetails,
-            },
-          },
-        }: any) => (
-          <Link to={url}>
-            {certifiedBy && (
-              <>
-                <CertifiedBadge
-                  certifiedBy={certifiedBy}
-                  details={certificationDetails}
-                />{' '}
-              </>
-            )}
-            {title}
-          </Link>
-        ),
+        Cell: CanvasTitleCell,
         Header: t('Title'),
         accessor: 'title',
         layout: 'title',
         id: 'title',
       },
       {
-        Cell: ({
-          row: {
-            original: { editors = [] },
-          },
-        }: any) => <SubjectPile subjects={editors} />,
+        Cell: CanvasEditorsCell,
         Header: t('Editors'),
         accessor: 'editors',
         disableSortBy: true,
@@ -185,43 +279,14 @@ function CanvasList({
         id: 'editors',
       },
       {
-        Cell: ({
-          row: {
-            original: {
-              changed_on_delta_humanized: changedOn,
-              changed_by: changedBy,
-            },
-          },
-        }: any) => <ModifiedInfo date={changedOn} user={changedBy} />,
+        Cell: CanvasModifiedCell,
         Header: t('Last modified'),
         accessor: 'changed_on',
         layout: 'dateRelative',
         id: 'changed_on',
       },
       {
-        Cell: ({ row: { original } }: any) => {
-          const actions: ListViewActionProps[] = [
-            {
-              label: 'share-action',
-              tooltip: t('Share canvas'),
-              placement: 'bottom',
-              icon: 'UserOutlined',
-              onClick: () => setCanvasSharing(original),
-            },
-            {
-              label: 'delete-action',
-              tooltip: t('Delete canvas'),
-              placement: 'bottom',
-              icon: 'DeleteOutlined',
-              onClick: () => setCanvasDeleting(original),
-            },
-          ];
-          return (
-            <VisibleActions>
-              <ListViewActionsBar actions={actions} />
-            </VisibleActions>
-          );
-        },
+        Cell: renderActionsCell,
         Header: t('Actions'),
         id: 'actions',
         disableSortBy: true,
@@ -234,7 +299,7 @@ function CanvasList({
         id: QueryObjectColumns.ChangedBy,
       },
     ],
-    [canWrite],
+    [canWrite, renderActionsCell],
   );
 
   const menuData: SubMenuProps = { name: t('Canvases') };
@@ -250,7 +315,7 @@ function CanvasList({
         name: t('Canvas'),
         buttonStyle: 'primary',
         icon: <Icons.PlusOutlined iconSize="m" />,
-        onClick: createCanvas,
+        onClick: () => setNewTitle(''),
       },
     );
   }
@@ -289,6 +354,27 @@ function CanvasList({
   return (
     <>
       <SubMenu {...menuData} />
+      <Modal
+        show={newTitle !== undefined}
+        title={t('New canvas')}
+        primaryButtonName={t('Create')}
+        onHandledPrimaryAction={createCanvas}
+        primaryButtonLoading={creating}
+        onHide={closeNewCanvasModal}
+        destroyOnHidden
+        name="new-canvas"
+      >
+        <Input
+          autoFocus
+          aria-label={t('Canvas title')}
+          data-test="new-canvas-title"
+          placeholder={t('Untitled canvas')}
+          value={newTitle ?? ''}
+          onChange={event => setNewTitle(event.target.value)}
+          onPressEnter={createCanvas}
+          maxLength={500}
+        />
+      </Modal>
       {canvasDeleting && (
         <DeleteModal
           description={t(

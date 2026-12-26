@@ -38,6 +38,13 @@ test('formatDuration shows sub-minute durations in seconds with up to one decima
   expect(formatDuration(59.9)).toBe('59.9s');
 });
 
+test('formatDuration rounds durations up to a minute when seconds display would reach 60', () => {
+  expect(formatDuration(59.9)).toBe('59.9s');
+  expect(formatDuration(59.95)).toBe('1m');
+  expect(formatDuration(59.96)).toBe('1m');
+  expect(formatDuration(60)).toBe('1m');
+});
+
 test('formatDuration shows the two highest adjacent units at a minute or longer', () => {
   expect(formatDuration(60)).toBe('1m');
   expect(formatDuration(90)).toBe('1m 30s');
