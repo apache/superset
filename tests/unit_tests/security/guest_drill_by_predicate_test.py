@@ -15,23 +15,16 @@
 # specific language governing permissions and limitations
 # under the License.
 """
-Guest chart-data requests that name no saved chart, and the filter Drill By
-builds from a Custom SQL dimension saved on the dashboard.
+Guest chartless requests accept saved SQL and structured dimension filters.
 
-The dashboard-wide rule (``_chartless_dashboard_extras_modified``) accepts that
-filter as SQL in ``extras.where`` when its subject is a saved expression and
-its values are plain literals. The per-flow rule
-(``_chartless_flow_extras_modified``) does not: the embedded Drill By modal
-sends a click on a Custom SQL dimension as a filter on that dimension instead
-(``test_drill_by_on_a_custom_sql_dimension_is_a_column_filter``), so a
-predicate in ``extras`` is not part of the source chart's saved
-configuration. Both rules apply, so such a request is refused; the tests below
-that build one check both halves. Structured filters are allowed only on
-saved column expressions.
+Old-style Drill By SQL comparisons are refused in both ``extras`` and
+form-data Custom SQL filters. The embedded modal sends the clicked value as a
+structured filter on the saved dimension instead.
 """
 
 from types import SimpleNamespace
-from typing import Any, Optional
+from typing import Any, Literal, Optional
+from unittest.mock import MagicMock
 
 import pytest
 from pytest_mock import MockerFixture
@@ -102,14 +95,13 @@ def _drill_by_ctx(
     return qc
 
 
-def _assert_only_the_dashboard_rule_accepts(qc: Any) -> None:
+def _assert_both_rules_refuse(qc: Any) -> None:
     """
-    The request is refused by the per-flow rule, while the dashboard-wide rule
-    on its own accepts its Drill By predicate (see the module docstring).
+    Both the per-flow and dashboard-wide rules refuse the unsaved SQL filter.
     """
     assert query_context_modified(qc)
     assert _chartless_flow_extras_modified(qc)
-    assert not _chartless_dashboard_extras_modified(qc)
+    assert _chartless_dashboard_extras_modified(qc)
 
 
 def _assert_the_dashboard_rule_refuses(qc: Any) -> None:
@@ -148,15 +140,13 @@ def _with_saved_extras_only(qc: Any) -> Any:
         f"{_SUBJECT} = 'O''Brien'",
     ],
 )
-def test_drill_by_predicate_on_saved_dimension_allowed(
+def test_drill_by_predicate_on_saved_dimension_refused(
     mocker: MockerFixture, predicate: str
 ) -> None:
     """
-    Each filter Drill By builds on a saved Custom SQL dimension is accepted by
-    the dashboard-wide rule, and refused as SQL in ``extras`` by the per-flow
-    rule.
+    A saved dimension does not authorize an unsaved SQL comparison on it.
     """
-    _assert_only_the_dashboard_rule_accepts(_drill_by_ctx(mocker, predicate))
+    _assert_both_rules_refuse(_drill_by_ctx(mocker, predicate))
 
 
 @pytest.mark.parametrize(
@@ -208,22 +198,22 @@ def test_drill_by_backslash_value_cannot_end_the_literal(
 
 @pytest.mark.parametrize("saved_filters", [(), (_SAVED_CHART_SQL,)])
 @pytest.mark.parametrize("value", ["ACME (West", "a) AND (b", "x)"])
-def test_drill_by_value_with_parentheses_allowed(
+def test_drill_by_value_with_parentheses_refused(
     mocker: MockerFixture, saved_filters: tuple[str, ...], value: str
 ) -> None:
-    """Parentheses inside a clicked value do not split or unbalance the filter."""
+    """Parentheses in a value do not make an unsaved SQL comparison acceptable."""
     qc = _drill_by_ctx(mocker, f"{_SUBJECT} = '{value}'", saved_filters=saved_filters)
-    _assert_only_the_dashboard_rule_accepts(qc)
+    _assert_both_rules_refuse(qc)
 
 
-def test_drill_by_on_dimension_also_saved_as_filter_allowed(
+def test_drill_by_on_dimension_also_saved_as_filter_refused(
     mocker: MockerFixture,
 ) -> None:
-    """A dimension whose expression is also a saved filter can still be drilled."""
+    """Saving the dimension as a filter does not save a comparison on it."""
     qc = _drill_by_ctx(
         mocker, f"{_SUBJECT} = FALSE", saved_filters=(_SAVED_CHART_SQL, _DIMENSION)
     )
-    _assert_only_the_dashboard_rule_accepts(qc)
+    _assert_both_rules_refuse(qc)
 
 
 @pytest.mark.parametrize("backend", ["mysql", "bigquery", "databricks"])
@@ -240,10 +230,10 @@ def test_drill_by_value_that_engine_may_not_read_as_literal_blocked(
     )
 
 
-def test_drill_by_backslash_inside_value_allowed(mocker: MockerFixture) -> None:
-    """A backslash that cannot end the literal on any database stays allowed."""
+def test_drill_by_backslash_inside_value_refused(mocker: MockerFixture) -> None:
+    """Even a plain backslash value does not authorize an unsaved comparison."""
     qc = _drill_by_ctx(mocker, f"{_SUBJECT} = 'C:\\\\temp'", backend="mysql")
-    _assert_only_the_dashboard_rule_accepts(qc)
+    _assert_both_rules_refuse(qc)
 
 
 def test_structured_filter_on_saved_dimension_allowed(mocker: MockerFixture) -> None:
@@ -261,7 +251,7 @@ def test_structured_filter_on_saved_dimension_allowed(mocker: MockerFixture) -> 
     qc.queries[0].extras = {"where": _composed_where(_SAVED_CHART_SQL)}
     assert not query_context_modified(qc)
     # With the same comparison also written as SQL in ``extras``.
-    _assert_only_the_dashboard_rule_accepts(
+    _assert_both_rules_refuse(
         _drill_by_ctx(mocker, f"{_SUBJECT} = 'BOB'", filters=structured_filter)
     )
 
@@ -352,15 +342,29 @@ def test_form_data_sql_adhoc_filter_follows_same_rule(mocker: MockerFixture) -> 
         _sql_adhoc_filter(_SAVED_CHART_SQL),
         _sql_adhoc_filter(f"{_SUBJECT} = 'BOB'"),
     ]
-    _assert_only_the_dashboard_rule_accepts(dashboard_only)
+    _assert_both_rules_refuse(dashboard_only)
     # With only saved SQL in ``extras``, the form-data filter alone is refused.
     refused = _with_saved_extras_only(_drill_by_ctx(mocker, f"{_SUBJECT} = 'BOB'"))
     refused.form_data["adhoc_filters"] = [_sql_adhoc_filter("ssn IS NOT NULL")]
     _assert_the_dashboard_rule_refuses(refused)
 
 
-def test_drill_by_predicate_only_in_where(mocker: MockerFixture) -> None:
-    """HAVING takes saved SQL only; the Drill By filter belongs in WHERE."""
+@pytest.mark.parametrize("location", ["extras", "form_data"])
+def test_old_style_drill_by_comparison_refused(
+    mocker: MockerFixture, location: Literal["extras", "form_data"]
+) -> None:
+    """An unsaved comparison is refused independently in either SQL carrier."""
+    predicate: str = f"{_SUBJECT} = 'BOB'"
+    qc: MagicMock = _drill_by_ctx(mocker, predicate)
+    if location == "form_data":
+        _with_saved_extras_only(qc)
+        qc.form_data["adhoc_filters"] = [_sql_adhoc_filter(predicate)]
+    assert query_context_modified(qc)
+    assert _chartless_dashboard_extras_modified(qc)
+
+
+def test_drill_by_predicate_in_having_refused(mocker: MockerFixture) -> None:
+    """An unsaved SQL comparison is refused in HAVING as well as WHERE."""
     qc = _drill_by_ctx(mocker, f"{_SUBJECT} = 'BOB'")
     query = qc.queries[0]
     query.extras = {

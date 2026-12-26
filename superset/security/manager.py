@@ -126,10 +126,8 @@ from superset.security.guest_token import (
     incr_security_metric,
 )
 from superset.sql.parse import (
-    is_literal_values,
     JinjaSQLResult,
     process_jinja_sql,
-    SQLGLOT_DIALECTS,
     SQLScript,
     Table,
 )
@@ -2677,16 +2675,6 @@ def _dashboard_allowed_extras_sql(
             col_allowed |= _saved_sql_expressions(
                 [chart.params_dict, stored_query_context]
             )
-            # A mixed chart saves its second series' filters as ``adhoc_filters_b``.
-            extras_allowed |= {
-                flt["sqlExpression"]
-                for key, value in chart.params_dict.items()
-                if key.startswith("adhoc_filters_") and isinstance(value, list)
-                for flt in value
-                if isinstance(flt, dict)
-                and flt.get("expressionType") == "SQL"
-                and isinstance(flt.get("sqlExpression"), str)
-            }
         except (ValueError, TypeError, AttributeError):
             # One unreadable chart out of a dashboard's many contributes
             # nothing, and the request keeps the narrower set. The chart path
@@ -2720,11 +2708,8 @@ def _chartless_dashboard_extras_modified(query_context: "QueryContext") -> bool:
     (``getDrillPayload``), a native filter sends its configured Custom SQL
     pre-filter, Drill By re-runs the source chart's query with a structured
     filter on the clicked value, and a deck.gl container renders each layer
-    chart's own query. This rule on its own also accepts, in a WHERE clause,
-    the SQL comparison on a saved column expression an older Drill By modal
-    built (see ``_is_drill_by_predicate``); the per-flow rule
-    (``_chartless_flow_extras_modified``) refuses that, so the request as a
-    whole is refused.
+    chart's own query. An unsaved SQL comparison on a saved dimension is
+    refused; the dimension's presence does not authorize new SQL filters.
 
     Datasource-metadata requests (column and time-grain options) are answered
     from the datasource and select no rows, so a row-restricting clause on one
@@ -2859,11 +2844,10 @@ def _chartless_sql_not_saved(
     """
     Whether a chartless request's SQL goes beyond what its dashboard saved.
 
-    ``extras`` and form-data Custom SQL filters must be saved SQL, or, in a
-    WHERE clause, a comparison on a saved column expression
-    (``_is_drill_by_predicate``; ``extras`` must also pass the per-flow rule,
-    which accepts only the flow's saved SQL). An ad hoc SQL term - a selected column, a
-    metric, an order-by term, a series-limit metric or a structured filter's
+    ``extras`` and form-data Custom SQL filters must be saved SQL. ``extras``
+    must also pass the per-flow rule, which accepts only the flow's saved SQL.
+    An ad hoc SQL term - a selected column, a metric, an order-by term, a
+    series-limit metric or a structured filter's
     column - must be an expression saved on the dashboard's charts, the name
     of one of the datasource's own columns (a Base Axis column carries its
     name as SQL), or ``COUNT(*)``, which Drill to Detail's row count and the
@@ -2906,32 +2890,24 @@ def _chartless_sql_not_saved(
 
     dashboard_id = _coerce_dashboard_id(form_data.get("dashboardId"))
     allowed, columns = _dashboard_allowed_extras_sql(dashboard_id)
-    # A saved filter expression is also a valid subject: comparing it reads no
-    # more than leaving that filter out, which a chartless request may do.
-    subjects = columns
-    # The engine's dialect, which ``QueryObject._sanitize_filters`` also uses.
-    database = getattr(query_context.datasource, "database", None)
-    engine = getattr(getattr(database, "db_engine_spec", None), "engine", None)
-    dialect = SQLGLOT_DIALECTS.get(engine) if isinstance(engine, str) else None
 
     def predicate_allowed(expr: str) -> bool:
-        return expr in allowed or _is_drill_by_predicate(expr, subjects, dialect)
+        """Whether the dashboard saved this SQL filter."""
+        return expr in allowed
 
-    def clause_allowed(clause: Optional[str], allows: Callable[[str], bool]) -> bool:
-        """Saved SQL only for HAVING; WHERE may also hold a Drill By filter."""
+    def clause_allowed(clause: Optional[str]) -> bool:
+        """Accept saved SQL filters, including their composed conjunctions."""
         return (
             not clause
-            or allows(clause)
-            or all(allows(part) for part in _split_extras_clauses(clause))
-            or _is_conjunction_of(clause, allows)
+            or predicate_allowed(clause)
+            or all(predicate_allowed(part) for part in _split_extras_clauses(clause))
+            or _is_conjunction_of(clause, predicate_allowed)
         )
 
     refused = (
         any(
-            not clause_allowed((query.extras or {}).get("where"), predicate_allowed)
-            or not clause_allowed(
-                (query.extras or {}).get("having"), allowed.__contains__
-            )
+            not clause_allowed((query.extras or {}).get("where"))
+            or not clause_allowed((query.extras or {}).get("having"))
             for query in carrying
         )
         or not all(predicate_allowed(expression) for expression in form_sql)
@@ -3017,48 +2993,6 @@ def _is_conjunction_of(clause: str, is_allowed: Callable[[str], bool]) -> bool:
             for j in range(i, len(ends))
         )
     return rest[0]
-
-
-#: The operators ``translateToSql`` writes into the filter Drill By builds on a
-#: Custom SQL dimension (``simpleFilterToAdhoc``), and those that take no value.
-_DRILL_BY_OPERATORS = ("=", "<>", "<", "<=", ">", ">=", "IN", "NOT IN", "LIKE", "ILIKE")
-_DRILL_BY_NULL_OPERATORS = ("IS NULL", "IS NOT NULL")
-
-
-def _is_drill_by_predicate(
-    expression: str, subjects: set[str], dialect: Optional[str]
-) -> bool:
-    """
-    Whether ``expression`` is the filter Drill By builds on a saved Custom SQL
-    dimension: ``(<subject>) <operator> <values>``, where the subject is
-    string-equal to one of ``subjects`` and the values are plain literals.
-
-    The values are parsed in the database's dialect, so the check reads a
-    string literal the way the database does. A value holding a backslash must
-    read as plain literals with and without backslash escapes as well, so it
-    cannot end its literal whatever the server's escaping mode. Jinja
-    delimiters are refused, since the clause is rendered as a template after
-    this check.
-    """
-    for subject in subjects:
-        prefix = f"({subject}) "
-        if not expression.startswith(prefix):
-            continue
-        rest = expression[len(prefix) :]
-        if rest in _DRILL_BY_NULL_OPERATORS:
-            return True
-        for operator in _DRILL_BY_OPERATORS:
-            if rest.startswith(f"{operator} "):
-                values = rest[len(operator) + 1 :]
-                many = operator.endswith("IN")
-                # A backslash ends a literal only where the database honours
-                # backslash escapes, so read the value both ways too.
-                dialects = [dialect, "mysql", None] if "\\" in values else [dialect]
-                if not any(token in values for token in ("{{", "{%", "{#")) and all(
-                    is_literal_values(values, read, many=many) for read in dialects
-                ):
-                    return True
-    return False
 
 
 #: Chart params keys that hold the metrics a chart renders. Different chart
