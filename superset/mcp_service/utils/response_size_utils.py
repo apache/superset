@@ -1489,24 +1489,54 @@ def _truncate_chart_query_results(
     return data["_truncation_notes"]
 
 
+def _csv_record_ends(value: str) -> list[int]:
+    """Find record boundaries in the default CSV dialect without decoding cells.
+
+    csv.reader enforces a process-global field size limit. Scanning only the
+    framing avoids that limit without changing it for concurrent requests.
+    Quotes at field starts, doubled quotes, and quoted newlines follow the
+    same strict rules as the default reader.
+    """
+    import csv
+
+    ends: list[int] = []
+    state = "start"
+    offset = 0
+    while offset < len(value):
+        char = value[offset]
+        if state == "quoted":
+            state = "after_quote" if char == '"' else "quoted"
+        elif char == '"':
+            state = "quoted" if state in {"start", "after_quote"} else state
+        elif char == ",":
+            state = "start"
+        elif char in "\r\n":
+            if char == "\r" and value[offset + 1 : offset + 2] == "\n":
+                offset += 1
+            ends.append(offset + 1)
+            state = "start"
+        elif state == "after_quote":
+            raise csv.Error("unexpected character after closing quote")
+        else:
+            state = "unquoted"
+        offset += 1
+    if state == "quoted":
+        raise csv.Error("unexpected end of data")
+    if value and (not ends or ends[-1] < len(value)):
+        ends.append(len(value))
+    return ends
+
+
 def _truncate_csv_field(
     data: dict[str, Any], max_bytes: int, advice: str
 ) -> list[str] | None:
     """Keep complete CSV records and measure their completeness metadata."""
-    import csv
-    from io import StringIO
-
     value = data.get("csv_data")
     if not isinstance(value, str) or not value:
         return None
 
-    source = StringIO(value, newline="")
-    reader = csv.reader(source, strict=True)
-    next(reader, None)
-    # String offsets, unlike newline counts, preserve quoted multiline cells.
-    ends = [source.tell()]
-    for _row in reader:
-        ends.append(source.tell())
+    # The first boundary ends the header; the others end complete data records.
+    ends = _csv_record_ends(value)
     original_count = len(ends) - 1
     if not original_count:
         return None

@@ -930,6 +930,35 @@ class TestResponseSizeGuardMiddleware:
         assert get_response_size_bytes(result) <= 700
 
     @pytest.mark.asyncio
+    async def test_csv_large_cell_keeps_fitting_prefix(self) -> None:
+        """A valid oversized CSV cell must not turn truncation into a tool error."""
+        middleware = ResponseSizeGuardMiddleware(max_bytes=1000)
+        context = MagicMock()
+        context.message.name = "get_chart_data"
+        context.message.arguments = {}
+        response = {
+            "data": [],
+            "csv_data": "value\r\nsmall\r\n" + "x" * 131073 + "\r\n",
+            "format": "csv",
+            "row_count": 2,
+            "total_rows": 2,
+            "truncated": False,
+        }
+        with (
+            patch("superset.mcp_service.middleware.get_user_id", return_value=1),
+            patch("superset.mcp_service.middleware.event_logger"),
+        ):
+            result = await middleware.on_call_tool(
+                context, AsyncMock(return_value=response)
+            )
+
+        assert result["csv_data"] == "value\r\nsmall\r\n"
+        assert result["row_count"] == 1
+        assert result["total_rows"] == 2
+        assert result["truncated"] is True
+        assert get_response_size_bytes(result) <= 1000
+
+    @pytest.mark.asyncio
     async def test_data_query_blocks_when_metadata_exceeds_limit(self) -> None:
         """Should raise ToolError, not ship an over-budget response.
 

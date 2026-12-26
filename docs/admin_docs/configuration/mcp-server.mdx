@@ -2284,6 +2284,9 @@ unless every error is `NoData` (the chart's query ran and matched no rows).
   data stayed the same. `cache_status.queried_at` is
   when the rows were fetched, which is query freshness, not source-data
   freshness. Multi-query charts report `cache_status` per query.
+- CSV size cuts retain only complete records, including quoted multiline
+  cells. A cell larger than the CSV reader's default field limit does not
+  prevent returning an earlier prefix that fits the response budget.
 - When the response size guard cuts a list in an info tool,
   `_truncated_lists` names it with `returned`, `total` and a `continuation`
   tool call, or null if no narrower call is available (for example, a truncated

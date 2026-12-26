@@ -1600,3 +1600,80 @@ def test_csv_size_cut_reports_complete_record_count(
     assert get_response_size_bytes(result) <= max_bytes
     assert response["truncated"] is prior_truncated
     assert response["row_count"] == 10
+
+
+@pytest.mark.parametrize("quoted", [False, True])
+@pytest.mark.parametrize("terminator", ["\n", "\r\n", "\r"])
+@pytest.mark.parametrize("final_terminator", [False, True])
+def test_csv_size_cut_accepts_fields_above_reader_limit(
+    quoted: bool, terminator: str, final_terminator: bool
+) -> None:
+    """A large later cell cannot prevent returning the fitting complete prefix."""
+    import csv
+    from io import StringIO
+
+    limit = csv.field_size_limit()
+    output = StringIO(newline="")
+    writer = csv.writer(output, lineterminator=terminator)
+    writer.writerow(["value"])
+    writer.writerow(["small"])
+    large = ('雪, "quoted"\r\n' if quoted else "x") * (limit + 1)
+    writer.writerow([large])
+    writer.writerow(["last"])
+    value = output.getvalue()
+    if not final_terminator:
+        value = value[: -len(terminator)]
+    response = {
+        "data": [],
+        "csv_data": value,
+        "format": "csv",
+        "row_count": 3,
+        "total_rows": 3,
+        "truncated": False,
+    }
+
+    result, cut, notes = truncate_query_result(response, 1000, "get_chart_data")
+
+    assert cut
+    assert isinstance(result, dict)
+    assert result["csv_data"] == f"value{terminator}small{terminator}"
+    assert result["row_count"] == 1
+    assert result["truncated"] is True
+    assert result["total_rows"] == 3
+    assert "1 of 3 rows" in notes[0]
+    assert get_response_size_bytes(result) <= 1000
+    assert csv.field_size_limit() == limit
+    assert response["csv_data"] == value
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "\r\n\r\n",
+        'a,b\nplain"quote,"quoted,field"\n',
+        'a,b\r\n"",\r\n"escaped""quote","multiline\r\ncell"',
+        'a,b\r"one",two\rthree,',
+    ],
+)
+def test_csv_record_boundaries_match_strict_reader(value: str) -> None:
+    """The boundary scanner must preserve the exporter dialect's record framing."""
+    import csv
+    from io import StringIO
+
+    from superset.mcp_service.utils.response_size_utils import _csv_record_ends
+
+    source = StringIO(value, newline="")
+    ends = [source.tell() for _ in csv.reader(source, strict=True)]
+    assert _csv_record_ends(value) == ends
+
+
+@pytest.mark.parametrize("value", ['value\n"unterminated', 'value\n"closed"x\n'])
+def test_csv_record_boundaries_reject_malformed_quotes(value: str) -> None:
+    """Invalid quoted cells retain the strict reader's failure behavior."""
+    import csv
+
+    from superset.mcp_service.utils.response_size_utils import _csv_record_ends
+
+    with pytest.raises(csv.Error):
+        _csv_record_ends(value)
