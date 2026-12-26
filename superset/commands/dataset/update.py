@@ -639,6 +639,48 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         except TEMPLATE_RENDER_ERRORS as ex:
             exceptions.append(DatasetSqlRenderValidationError(ex))
 
+    @staticmethod
+    def _resolve_surviving_uuids(
+        payload: list[dict[str, Any]] | None,
+        existing_items: list[Any],
+        *,
+        preserve_existing: bool,
+        match_by_name: bool = False,
+        excluded_ids: set[int] | None = None,
+    ) -> set[UUID]:
+        """Collect column or metric UUIDs that survive this update."""
+        surviving = [
+            item
+            for item in existing_items
+            if not excluded_ids or item.id not in excluded_ids
+        ]
+        if payload is None:
+            return {item.uuid for item in surviving if item.uuid is not None}
+
+        existing_by_key = {
+            (item.column_name if match_by_name else item.id): item for item in surviving
+        }
+        matched_keys: set[Any] = set()
+        valid_uuids: set[UUID] = set()
+        for entry in payload:
+            key = entry.get("column_name") if match_by_name else entry.get("id")
+            existing = existing_by_key.get(key) if key is not None else None
+            if existing is not None:
+                matched_keys.add(key)
+
+            if (uuid := entry.get("uuid")) is not None:
+                valid_uuids.add(uuid)
+            elif existing is not None and existing.uuid is not None:
+                valid_uuids.add(existing.uuid)
+
+        if preserve_existing:
+            valid_uuids.update(
+                item.uuid
+                for key, item in existing_by_key.items()
+                if key not in matched_keys and item.uuid is not None
+            )
+        return valid_uuids
+
     def _validate_semantics(self, exceptions: list[ValidationError]) -> None:
         # we know we have a valid model
         self._model = cast(SqlaTable, self._model)
@@ -656,20 +698,17 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         self._validate_partition_mapping(exceptions)
 
         if folders := self._properties.get("folders"):
-            valid_uuids: set[UUID] = set()
-            if metrics:
-                valid_uuids.update(
-                    metric["uuid"] for metric in metrics if "uuid" in metric
-                )
-            else:
-                valid_uuids.update(metric.uuid for metric in self._model.metrics)
-
-            if columns:
-                valid_uuids.update(
-                    column["uuid"] for column in columns if "uuid" in column
-                )
-            else:
-                valid_uuids.update(column.uuid for column in self._model.columns)
+            valid_uuids = self._resolve_surviving_uuids(
+                self._properties.get("metrics"),
+                self._model.metrics,
+                preserve_existing=self._preserve_existing_metrics,
+                excluded_ids=self._delete_metric_ids,
+            ) | self._resolve_surviving_uuids(
+                self._properties.get("columns"),
+                self._model.columns,
+                preserve_existing=self._preserve_existing_columns,
+                match_by_name=bool(self.override_columns),
+            )
 
             schema = FolderSchema(many=True)
             try:
