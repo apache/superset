@@ -351,9 +351,7 @@ def apply_limit(
     sql_max_row = app.config["SQL_MAX_ROW"]
 
     # Do not apply limit to the CTAS/CVAS target when SQLLAB_CTAS_NO_LIMIT is True
-    if parsed_statement.is_mutating() or (
-        is_ctas_target and sqllab_ctas_no_limit
-    ):
+    if parsed_statement.is_mutating() or (is_ctas_target and sqllab_ctas_no_limit):
         return
 
     if sql_max_row and (not query.limit or query.limit > sql_max_row):
