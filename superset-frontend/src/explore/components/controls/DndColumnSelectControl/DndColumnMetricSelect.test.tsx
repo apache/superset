@@ -367,6 +367,13 @@ test('handles single selection mode', () => {
   expect(
     screen.queryByText('Drop columns/metrics here or click'),
   ).not.toBeInTheDocument();
+
+  // A dropped metric replaces the current value
+  simulateDrop(captured, {
+    type: DndItemType.Metric,
+    value: { metric_name: 'metric_a' } as any,
+  });
+  expect(onChange).toHaveBeenLastCalledWith(metricItem('metric_a'));
 });
 
 test('handles custom ghost button text', () => {
