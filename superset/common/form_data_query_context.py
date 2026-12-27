@@ -49,6 +49,7 @@ from superset.utils.core import (
     get_column_name,
     get_metric_name,
     remove_duplicates,
+    to_int,
 )
 
 # Keep this mapping identical to ``queryFieldAliases`` in
@@ -953,10 +954,8 @@ def _pivot_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
     # (post-transpose) row groups, built with the same column handling as
     # `columns` so the labels match. Semantic views hide the control and
     # drop a saved limit, so they are left alone.
-    series_limit = query.get("series_limit")
     if (
-        isinstance(series_limit, (int, float))
-        and series_limit > 0
+        to_int(query.get("series_limit")) > 0
         and rows
         and not str(form_data.get("datasource") or "").endswith("__semantic_view")
     ):

@@ -1088,6 +1088,10 @@ def test_pivot_series_limit_names_row_dimensions_as_series_columns() -> None:
     [query] = build_query_objects_from_form_data({**base, "transposePivot": True})
     assert query["series_columns"] == ["year"]
 
+    # A limit saved as text still applies, like the frontend's Number() check.
+    [query] = build_query_objects_from_form_data({**base, "series_limit": "2"})
+    assert query["series_columns"] == ["region"]
+
     # No limit set: leave series_columns unset, like the frontend.
     [query] = build_query_objects_from_form_data(
         {**base, "series_limit": 0},
