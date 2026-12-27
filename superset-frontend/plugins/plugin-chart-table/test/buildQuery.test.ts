@@ -481,6 +481,90 @@ test.each([
   expect(query.orderby).toEqual([expected]);
 });
 
+test('sorts by a percent metric that is not also a metric', () => {
+  const [query] = buildQueryUncached(
+    {
+      ...basicFormData,
+      query_mode: QueryMode.Aggregate,
+      groupby: ['category'],
+      metrics: ['sum'],
+      percent_metrics: ['count'],
+      server_pagination: true,
+    },
+    { ownState: { sortBy: [{ key: '%count', desc: false }] } },
+  ).queries;
+
+  // the default order is `sum` descending, so this only passes if `%count`
+  // resolved to `count`
+  expect(query.orderby).toEqual([['count', true]]);
+});
+
+test.each([
+  ['a null entry', [null]],
+  ['an entry without a key', [{ desc: true }]],
+  ['an empty list', []],
+])('falls back to the default sort for %s in the saved sort', (_, sortBy) => {
+  const [query] = buildQueryUncached(
+    {
+      ...basicFormData,
+      query_mode: QueryMode.Aggregate,
+      groupby: ['category'],
+      metrics: ['count'],
+      server_pagination: true,
+    },
+    { ownState: { sortBy } },
+  ).queries;
+
+  expect(query.orderby).toEqual([['count', false]]);
+});
+
+test.each([
+  ['the main value of a metric', 'Main count', ['count', true]],
+  ['the main value of a percent metric', 'Main %count', ['count', true]],
+  ['the comparison value of a metric', '# count', ['count', false]],
+  ['the difference of a metric', '△ count', ['count', false]],
+  ['the percent change of a metric', '% count', ['count', false]],
+])(
+  'sorts by %s with time comparison and server pagination',
+  (_, key, expected) => {
+    const [query] = buildQueryUncached(
+      {
+        ...basicFormData,
+        query_mode: QueryMode.Aggregate,
+        groupby: ['category'],
+        metrics: ['count'],
+        percent_metrics: ['count'],
+        time_compare: ['1 year ago'],
+        comparison_type: 'values',
+        time_range: '2020-01-01 : 2021-01-01',
+        server_pagination: true,
+      },
+      { ownState: { sortBy: [{ key, desc: false }] } },
+    ).queries;
+
+    expect(query.orderby).toEqual([expected]);
+  },
+);
+
+test('sorts by the main value of a percent metric on a chart with only percent metrics', () => {
+  const [query] = buildQueryUncached(
+    {
+      ...basicFormData,
+      query_mode: QueryMode.Aggregate,
+      groupby: ['category'],
+      metrics: [],
+      percent_metrics: ['count'],
+      time_compare: ['1 year ago'],
+      comparison_type: 'values',
+      time_range: '2020-01-01 : 2021-01-01',
+      server_pagination: true,
+    },
+    { ownState: { sortBy: [{ key: 'Main %count', desc: false }] } },
+  ).queries;
+
+  expect(query.orderby).toEqual([['count', true]]);
+});
+
 test('semantic aggregate retains a paginated temporal column sort', () => {
   const [query] = buildQueryUncached(
     {
@@ -509,7 +593,8 @@ test('semantic aggregate retains an explicit sort-by metric outside selected met
     timeseries_limit_metric: 'count',
   }).queries;
 
-  expect(query.orderby).toEqual([['count', true]]);
+  // No saved order_desc, so the default direction applies: descending.
+  expect(query.orderby).toEqual([['count', false]]);
 });
 
 test.each([
@@ -666,9 +751,13 @@ test('plugin-chart-table buildQuery should not add post-processing in raw record
   expect(query.post_processing).toEqual([]);
 });
 
+// A missing direction takes the control's default, descending, as on the
+// server. Saved charts can carry a null, which sorts ascending like false.
 test.each([
   { orderDesc: true, expectedAscending: false },
   { orderDesc: false, expectedAscending: true },
+  { orderDesc: undefined, expectedAscending: false },
+  { orderDesc: null, expectedAscending: true },
 ])(
   'plugin-chart-table buildQuery orders by the sort-by metric in aggregate mode when order_desc is $orderDesc',
   ({ orderDesc, expectedAscending }) => {
@@ -678,7 +767,7 @@ test.each([
       groupby: ['col1'],
       metrics: ['first_metric', 'sort_metric'],
       timeseries_limit_metric: 'sort_metric',
-      order_desc: orderDesc,
+      order_desc: orderDesc as boolean | undefined,
     }).queries;
     expect(query.orderby).toEqual([['sort_metric', expectedAscending]]);
   },

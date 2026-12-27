@@ -314,7 +314,7 @@ def _names_without_full_access(
         patch.object(
             security_manager, "user_view_menu_names", side_effect=view_menu_names
         ),
-        patch("superset.daos.datasource.get_user_id", return_value=user_id),
+        patch("superset.utils.core.get_user_id", return_value=user_id),
     ):
         query = DatasourceDAO.build_dataset_query(name_filter=None, sql_filter=None)
         return {row.table_name for row in session.execute(query)}
@@ -413,7 +413,7 @@ def test_build_dataset_query_role_and_group_editors_listed_once(
         patch.object(security_manager, "is_guest_user", return_value=False),
         patch.object(security_manager, "get_accessible_databases", return_value=[]),
         patch.object(security_manager, "user_view_menu_names", return_value=set()),
-        patch("superset.daos.datasource.get_user_id", return_value=EDITOR_USER_ID),
+        patch("superset.utils.core.get_user_id", return_value=EDITOR_USER_ID),
     ):
         query = DatasourceDAO.build_dataset_query(name_filter=None, sql_filter=None)
         names = [row.table_name for row in session.execute(query)]
