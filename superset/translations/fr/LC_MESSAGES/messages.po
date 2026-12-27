@@ -627,10 +627,9 @@ msgstr ""
 msgid "%s (archived)"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "%s (copy from %s)"
-msgstr "%s (copie de %s)"
+msgstr "%s (copie du %s)"
 
 #, python-format
 msgid "%s (missing)"
@@ -1512,15 +1511,13 @@ msgstr ""
 "pour l'analyse financière et d'autres analyses de plage de séries "
 "temporelles."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
 "A chart on this dashboard or in this version was permanently deleted "
 "while the dashboard was being restored, so nothing was changed. Please "
 "try again."
 msgstr ""
 "Un graphique de ce tableau de bord ou de cette version a été supprimé "
-"définitivement pendant la restauration du tableau de bord ; rien n'a donc"
+"définitivement pendant la restauration du tableau de bord ; rien n'a donc"
 " été modifié. Veuillez réessayer."
 
 #, python-format
@@ -2878,10 +2875,8 @@ msgstr "Alphabétique"
 msgid "Already a dataset (will be skipped)"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Already at this version"
-msgstr "Déjà sur cette version"
+msgstr "Cette version est déjà la version actuelle"
 
 msgid ""
 "Also known as a box and whisker plot, this visualization compares the "
@@ -6659,10 +6654,9 @@ msgstr "Créé par moi"
 msgid "Created by: %s"
 msgstr "Créé par: %s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Created from version: %s"
-msgstr "Créé à partir de la version : %s"
+msgstr "Créé à partir de la version : %s"
 
 msgid "Created on"
 msgstr "Créé le"
@@ -10185,15 +10179,13 @@ msgstr "Échec de la restauration de %(name)s"
 msgid "Failed to restore %(name)s: %(errMsg)s"
 msgstr "Échec de la restauration de %(name)s : %(errMsg)s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Failed to restore %s"
-msgstr "Échec de la restauration de %s"
+msgstr "Échec de la restauration de la version « %s »"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Failed to restore %s: %s"
-msgstr "Échec de la restauration de %s : %s"
+msgstr "Échec de la restauration de la version « %s » : %s"
 
 msgid "Failed to retrieve advanced type"
 msgstr "Échec lors de la récupération du type avancé"
@@ -12320,10 +12312,8 @@ msgstr ""
 msgid "Latest end from now."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Latest save"
-msgstr "Dernière sauvegarde"
+msgstr "Dernier enregistrement"
 
 msgid "Latitude"
 msgstr "Latitude"
@@ -12800,10 +12790,9 @@ msgstr "Chargement des vues sémantiques dépendantes"
 msgid "Loading filter values"
 msgstr "Charger les valeurs de filtre"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Loading historical version · %s"
-msgstr "Chargement de la version historique · %s"
+msgstr "Chargement de la version antérieure · %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -17127,10 +17116,8 @@ msgstr "Restaurer le filtre"
 msgid "Restore this version"
 msgstr "Restaurer cette version"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Restore this version?"
-msgstr "Restaurer cette version ?"
+msgstr "Restaurer cette version ?"
 
 #, python-format
 msgid "Restored %s"
@@ -17149,15 +17136,13 @@ msgstr[1] ""
 msgid "Restored an earlier version"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Restored to '%s' version"
-msgstr "Restauré à la version « %s »"
+msgstr "Version restaurée : « %s »"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Restored to version %s"
-msgstr "Restauré à la version %s"
+msgstr "Version %s restaurée"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21185,14 +21170,12 @@ msgstr ""
 msgid "The data source seems to have been deleted"
 msgstr "La source de données semble avoir été effacée"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
 "The data this version was built on is no longer available, so it cannot "
 "be previewed"
 msgstr ""
-"Les données sur lesquelles cette version a été construite ne sont plus "
-"disponibles ; il est donc impossible d'en afficher un aperçu"
+"Les données utilisées par cette version ne sont plus disponibles, elle ne"
+" peut donc pas être prévisualisée"
 
 msgid ""
 "The database TLS connection failed. Ask an administrator to check the "
@@ -23410,10 +23393,8 @@ msgstr ""
 msgid "This chart was updated to use the restored aggregation"
 msgstr "Ce graphique a été mis à jour pour utiliser l'agrégation restaurée"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "This chart will be restored to the following version:"
-msgstr "Ce graphique sera restauré à la version suivante :"
+msgstr "La version suivante de ce graphique sera restaurée :"
 
 msgid "This chart's cross-filtering scope doesn't include any other charts."
 msgstr ""
@@ -23556,10 +23537,8 @@ msgstr "Ce tableau de bord uniquement"
 msgid "This dashboard was saved successfully."
 msgstr "Ce Tableau de Bord a été sauvegardé avec succès."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "This dashboard will be restored to the following version:"
-msgstr "Ce tableau de bord sera restauré à la version suivante :"
+msgstr "La version suivante de ce tableau de bord sera restaurée :"
 
 msgid ""
 "This dashboard's time range filter defaults to a range these limits don't"
@@ -24229,14 +24208,12 @@ msgstr "Cette valeur devrait être plus grande que la valeur cible de gauche"
 msgid "This value should be smaller than the right target value"
 msgstr "Cette valeur devrait être plus petite que la valeur cible de droite"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
 "This version does not record a visualization type and dataset, so it "
 "cannot be previewed"
 msgstr ""
-"Cette version n'enregistre ni type de visualisation ni jeu de données, "
-"elle ne peut donc pas être prévisualisée"
+"Cette version ne précise pas le type de visualisation et le jeu de "
+"données, elle ne peut donc pas être prévisualisée"
 
 msgid "This view isn't available on mobile"
 msgstr "Cette vue n'est pas disponible sur mobile"
