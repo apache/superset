@@ -27,6 +27,8 @@ from sqlalchemy.orm import Session  # noqa: F401
 from superset import db
 from superset.commands.base import BaseCommand
 from superset.commands.exceptions import CommandException, CommandInvalidError
+from superset.commands.importers.v1.data_loads import deferred_data_loads
+from superset.commands.importers.v1.errors import import_error_context
 from superset.commands.importers.v1.utils import (
     load_configs,
     load_metadata,
@@ -93,6 +95,10 @@ class ImportModelsCommand(BaseCommand):
         """Whether this command writes existing bundled datasets."""
         return False
 
+    def _bundle_label(self) -> str:
+        """The name a failure outside the per-file imports is reported under."""
+        return f"{self.model_name.replace('_', ' ')} bundle"
+
     @staticmethod
     # ruff: noqa: C901
     def _import(
@@ -123,12 +129,19 @@ class ImportModelsCommand(BaseCommand):
 
         db.session.info[ACTION_KIND_KEY] = ACTION_KIND_IMPORT
 
-        try:
-            self._import(self._configs, self.overwrite, self.contents)
-        except CommandException:
-            raise
-        except Exception as ex:
-            raise self.import_error() from ex
+        # Data loads deferred by the per-file imports run when the
+        # ``deferred_data_loads`` block exits, after the per-file error
+        # contexts have closed. The bundle-level context reports a failed
+        # load against the bundle. A failure of the import step itself is a
+        # ``CommandException`` by the time it reaches that context, which
+        # re-raises it (a bare ``ForbiddenError`` is reported as a refusal).
+        with import_error_context(self._bundle_label()), deferred_data_loads():
+            try:
+                self._import(self._configs, self.overwrite, self.contents)
+            except CommandException:
+                raise
+            except Exception as ex:
+                raise self.import_error() from ex
 
     def validate(self) -> None:  # noqa: F811
         exceptions: list[ValidationError] = []

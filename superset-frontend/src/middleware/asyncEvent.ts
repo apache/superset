@@ -371,12 +371,17 @@ const loadStatusChanges = async (generation: number) => {
   if (stopIfStale(generation)) return;
   if (waitersByTaskId.size) {
     try {
+      const requestCursor = cursor;
       const { statuses, cursor: next } = await fetchStatusChanges({
-        cursor,
+        cursor: requestCursor,
         task_type: CHART_QUERY_TASK_TYPE,
       });
       if (stopIfStale(generation)) return;
-      cursor = next;
+      // A waiter registering mid-flight may have rewound the cursor (as in
+      // runCatchUp); keep that so the next poll doesn't skip its statuses.
+      if (cursor === requestCursor) {
+        cursor = next;
+      }
       // "Progress" = the batch carried a change for a task we're awaiting; check
       // membership before applyStatus, which deletes a settled task's waiters.
       let progressed = false;

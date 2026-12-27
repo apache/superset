@@ -33,7 +33,7 @@ import FilterDivider from './FilterControls/FilterDivider';
 export const useFilterControlFactory = (
   dataMaskSelected: DataMaskStateWithId,
   onFilterSelectionChange: (filter: Filter, dataMask: DataMask) => void,
-  clearAllTriggers?: Record<string, boolean>,
+  clearAllTriggers?: Record<string, boolean | DataMask>,
   onClearAllComplete?: (filterId: string) => void,
   cascadeReinitTriggers?: Record<string, number>,
   onCascadeReinitComplete?: (filterId: string) => void,
