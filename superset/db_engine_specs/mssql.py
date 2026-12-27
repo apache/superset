@@ -24,7 +24,7 @@ from typing import Any, Optional
 
 from flask_babel import gettext as __, lazy_gettext as _
 from sqlalchemy import types
-from sqlalchemy.dialects.mssql.base import SMALLDATETIME
+from sqlalchemy.dialects.mssql.base import SMALLDATETIME, TIMESTAMP
 from sqlalchemy.engine.url import URL
 
 from superset.constants import TimeGrain
@@ -34,6 +34,7 @@ from superset.db_engine_specs.base import (
     BasicParametersSchema,
     BasicParametersType,
     BasicPropertiesType,
+    ColumnTypeMapping,
     DatabaseCategory,
 )
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -181,7 +182,21 @@ class MssqlEngineSpec(BasicParametersMixin, BaseEngineSpec):
         " DATEDIFF(WEEK, 0, DATEADD(DAY, -1, {col})), 0)",
     }
 
-    column_type_mappings = (
+    column_type_mappings: tuple[ColumnTypeMapping, ...] = (
+        # T-SQL `timestamp` is a deprecated synonym for `rowversion`: an
+        # auto-generated binary(8) version stamp that does not preserve a
+        # date or a time, unlike the ISO timestamp type the base mappings
+        # assume. Without this, the base `^timestamp` mapping classifies
+        # every rowversion column (the standard optimistic-concurrency
+        # column) as temporal, so it is offered as a time column and time
+        # filters/grains generate DATEDIFF/CONVERT(DATETIME, ...) against a
+        # binary value, which SQL Server rejects. The word boundary keeps
+        # unrelated type names that merely share the prefix unclaimed.
+        (
+            re.compile(r"^(timestamp|rowversion)\b", re.IGNORECASE),
+            TIMESTAMP(),
+            GenericDataType.STRING,
+        ),
         (
             re.compile(r"^smalldatetime.*", re.IGNORECASE),
             SMALLDATETIME(),

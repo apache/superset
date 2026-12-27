@@ -45,6 +45,18 @@ assists people when migrating to a new version.
   `epoch_us`), which kept whole seconds only. Existing charts on such columns may show different timestamps or
   groupings, and cached results may show the old values until they expire.
 
+- Microsoft SQL Server and Azure Synapse `timestamp`/`rowversion` columns are no
+  longer classified as temporal. In T-SQL, `timestamp` is a deprecated synonym
+  for `rowversion`, an auto-generated binary(8) version stamp that does not
+  preserve a date or a time, so these columns are now treated as binary/string
+  columns instead of being offered as time columns. Existing datasets keep
+  their stored temporal flag until their columns are resynced; if a dataset's
+  main datetime column was a `timestamp`/`rowversion` column, pick a real
+  datetime column after resyncing. SAP Sybase `timestamp` columns are
+  unchanged (the spec also serves SQL Anywhere, where `timestamp` is a real
+  datetime), while Sybase `rowversion` columns are now non-temporal like SQL
+  Server's.
+
 - With the `CANVAS` flag enabled (off by default), new or changed format-bearing widget props reject
   malformed literal d3 number formats and `formatDate` arguments without a
   percent directive or a supported named format (an empty format still means
