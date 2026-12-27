@@ -1153,6 +1153,7 @@ def test_chart_cache_key_differs_by_resolved_schema(
     )
 
     def chart_key() -> str:
+        """Build the chart key through the datasource extra-key collector."""
         query_obj = QueryObject(datasource=virtual_dataset, columns=["name"])
         return query_obj.cache_key(
             datasource=virtual_dataset.uid,
@@ -1181,3 +1182,43 @@ def test_resolved_schema_is_not_added_when_a_rule_carries_it(
     )
 
     assert virtual_dataset.get_inner_rls_cache_key() == [_inner_key("(tenant = 1)")]
+
+
+@pytest.mark.parametrize("datasource_type", ["virtual", "query"])
+def test_qualified_rules_do_not_hide_resolved_schema(
+    virtual_dataset: SqlaTable,
+    viewer: SimpleNamespace,
+    session: Session,
+    mocker: MockerFixture,
+    datasource_type: str,
+) -> None:
+    """Rules on qualified tables cannot mask an unqualified table's schema."""
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.sql_lab import Query
+
+    for schema in ("one", "two"):
+        session.add(
+            SqlaTable(database=virtual_dataset.database, schema=schema, table_name="t")
+        )
+    session.flush()
+    virtual_dataset.schema = None
+    virtual_dataset.sql = "SELECT * FROM one.t CROSS JOIN two.t CROSS JOIN u"
+    datasource = (
+        virtual_dataset
+        if datasource_type == "virtual"
+        else Query(
+            database=virtual_dataset.database,
+            sql=virtual_dataset.sql,
+            client_id="client",
+        )
+    )
+    resolve = mocker.patch.object(
+        datasource.database, "resolve_query_default_schema", return_value="one"
+    )
+    first = datasource.get_inner_rls_cache_key()
+    resolve.return_value = "two"
+    second = datasource.get_inner_rls_cache_key()
+    resolve.return_value = "one"
+
+    assert first != second
+    assert datasource.get_inner_rls_cache_key() == first

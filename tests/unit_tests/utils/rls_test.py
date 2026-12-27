@@ -275,3 +275,32 @@ def test_schema_resolution_failure_rolls_back_and_scopes_the_key(
         ) == ["rls-predicate-parse-failed-for-user-42"]
         mock_database.get_default_schema.assert_called_once_with(None)
         mock_db.session.rollback.assert_called_once()
+
+
+@pytest.mark.parametrize("schemas", [None, [], ["one"], ["one", "two"], ["two", "one"]])
+@pytest.mark.parametrize("qualified", [False, True])
+def test_resolved_search_path_cache_key_without_rules(
+    mock_database: MagicMock, schemas: list[str] | None, qualified: bool
+) -> None:
+    """Key only a discovered search path used by an unqualified table."""
+    from superset.utils import json
+    from superset.utils.rls import SearchPath
+
+    path = SearchPath(mock_database, None, schemas)
+    with patch("superset.utils.rls.get_rls_predicates", return_value=({}, {})):
+        result = collect_rls_predicates_for_sql(
+            "SELECT * FROM explicit.t" if qualified else "SELECT * FROM t",
+            mock_database,
+            catalog=None,
+            schema=None,
+            resolve_schema=lambda: path,
+            key_resolved_schema=True,
+        )
+
+    expected = (
+        [json.dumps(["resolved-schema", None, schemas])]
+        if schemas and not qualified
+        else []
+    )
+    assert result == expected
+    mock_database.get_search_path.assert_not_called()

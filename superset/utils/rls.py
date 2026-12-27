@@ -342,7 +342,7 @@ def _resolved_schemas_key(
     :param rls_schema: The schema, or search path, the query's tables resolve to
     :param configured_schema: The schema the datasource or query is configured with
     :returns: The resolved schemas, or ``None`` when there are none to add (the
-        caller leaves them out too when a rule keyed under that schema carries it)
+        caller also omits a single schema when the predicates key only that schema)
     """
     if isinstance(rls_schema, SearchPath):
         return list(rls_schema.schemas) if rls_schema.schemas else None
@@ -883,7 +883,9 @@ def collect_rls_predicates_for_sql(
             and (resolved_schemas := _resolved_schemas_key(rls_schema, schema))
         ):
             keyed_schemas = {json.loads(key)[2] for key in keys}
-            if len(resolved_schemas) > 1 or resolved_schemas[0] not in keyed_schemas:
+            # Rules on qualified tables can carry several schemas without
+            # identifying which one an unqualified table resolves to.
+            if len(resolved_schemas) > 1 or keyed_schemas != {resolved_schemas[0]}:
                 keys.add(json.dumps(["resolved-schema", catalog, resolved_schemas]))
         return sorted(keys)
     except (OAuth2RedirectError, OAuth2Error):
