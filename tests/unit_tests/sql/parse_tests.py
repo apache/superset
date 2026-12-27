@@ -3750,6 +3750,29 @@ def test_tsql_nested_read_blocks_classify_innermost_body(
 
 
 @pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "body, read_only",
+    [
+        pytest.param("", False, id="empty"),
+        pytest.param(" \n\t ", False, id="whitespace"),
+        pytest.param("/* no statement */", False, id="comment-only"),
+        pytest.param("SELECT 'unterminated", False, id="token-error"),
+        pytest.param("SELECT 1; SELECT 2", True, id="semicolon-reads"),
+        pytest.param("SET NOCOUNT ON; DELETE FROM t", False, id="semicolon-write"),
+    ],
+)
+def test_tsql_read_body_fallback_preserves_validation(
+    engine: str, body: str, read_only: bool
+) -> None:
+    """Unpeelable bodies must reach validation intact, not become empty leaves."""
+    statement = SQLStatement("SELECT 1", engine)
+    assert statement._tsql_read_body_leaves(body) == [body]
+
+    command = exp.Command(this="BEGIN", expression=f"{body} END")
+    assert statement._is_classified_read_only_command(command) is read_only
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
 def test_tsql_long_mixed_prefix_chain_parses_each_segment_once(
     mocker: MockerFixture, engine: str
 ) -> None:
