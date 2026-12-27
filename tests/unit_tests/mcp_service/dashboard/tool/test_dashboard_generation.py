@@ -50,6 +50,7 @@ from superset.mcp_service.dashboard.tool.generate_dashboard import (
 from superset.models.dashboard import Dashboard as _RealDashboard
 from superset.security.manager import SupersetSecurityManager
 from superset.utils import json
+from tests.fixtures.time_range_policy import patch_limits_flag
 
 logging.basicConfig(level=logging.DEBUG)
 logger = logging.getLogger(__name__)
@@ -230,20 +231,10 @@ def _setup_generate_dashboard_mocks(
     mock_dashboard_cls.return_value = dashboard
     mock_find_by_id.return_value = dashboard
 
-    # `generate_dashboard` builds its re-fetch eager-load options with
-    # `subqueryload(Dashboard.slices).subqueryload(Slice.editors)` etc.
-    # against this same patched `Dashboard` class. SQLAlchemy 2.0 validates
-    # loader-path arguments eagerly and raises `ArgumentError` ("Wildcard
-    # token cannot be followed by another entity") when given a plain
-    # MagicMock attribute instead of a real `InstrumentedAttribute` --
-    # SQLAlchemy 1.4 didn't validate this eagerly, so the same mock chain
-    # silently worked before. Copy over the real class-level relationship
-    # attributes (captured at module import time, before `Dashboard` gets
-    # patched, since `from ... import Dashboard` done here would just
-    # return the mock itself) so `subqueryload`/`joinedload` construction
-    # sees genuine mapped attributes while `Dashboard(...)` instantiation
-    # (used to create new dashboards) still returns the mocked `dashboard`
-    # object.
+    # SQLAlchemy validates chained eager loads (Dashboard.slices → Slice.editors)
+    # against mapped attributes. Use the relationships captured before patching
+    # Dashboard so construction still returns the mock and loader options see the
+    # real mappings.
     mock_dashboard_cls.slices = _RealDashboard.slices
     mock_dashboard_cls.editors = _RealDashboard.editors
     mock_dashboard_cls.tags = _RealDashboard.tags
@@ -1200,6 +1191,65 @@ class TestGenerateDashboard:
             # than a full replace.
             assert "timed_refresh_immune_slices" in merged
             assert "refresh_frequency" in merged
+
+    @patch("superset.models.dashboard.Dashboard")
+    @patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+    @patch("superset.db.session")
+    @pytest.mark.asyncio
+    async def test_generate_dashboard_refuses_looser_time_range_limits(
+        self,
+        mock_db_session,
+        mock_find_by_id,
+        mock_dashboard_cls,
+        mcp_server,
+        app_context,
+    ) -> None:
+        """Time range limits in ``json_metadata_overrides`` get the dashboard
+        create check: looser than the global ones, nothing is written."""
+        from flask import current_app
+
+        charts = [_mock_chart(id=1, slice_name="Sales")]
+        mock_dashboard = _mock_dashboard(id=71, title="Limited Dashboard")
+        _setup_generate_dashboard_mocks(
+            mock_db_session,
+            mock_find_by_id,
+            mock_dashboard_cls,
+            charts,
+            mock_dashboard,
+        )
+        rule = {"quantity": 12, "time_grain": "P1W"}
+        policy = {
+            "schema_version": 1,
+            "max_span": rule,
+            "max_look_back": None,
+            "max_look_forward": None,
+        }
+        request = {
+            "chart_ids": [1],
+            "dashboard_title": "Limited Dashboard",
+            "json_metadata_overrides": {
+                "time_range_limits": {
+                    **policy,
+                    "max_span": {"quantity": 13, "time_grain": "P1W"},
+                }
+            },
+        }
+        with (
+            patch_limits_flag(),
+            patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": policy}),
+        ):
+            async with Client(mcp_server) as client:
+                result = await client.call_tool(
+                    "generate_dashboard", {"request": request}
+                )
+
+        assert (
+            "Dashboard maximum span must be 12 weeks or less."
+            in (result.structured_content["error"])
+        )
+        assert result.structured_content["dashboard"] is None
+        mock_dashboard_cls.assert_not_called()
+        mock_db_session.add.assert_not_called()
 
     @patch("superset.models.dashboard.Dashboard")
     @patch("superset.daos.dashboard.DashboardDAO.find_by_id")

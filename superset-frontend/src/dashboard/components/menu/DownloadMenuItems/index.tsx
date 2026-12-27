@@ -208,6 +208,9 @@ export const useDownloadMenuItems = (
           Accept: 'application/zip',
         },
         parseMethod: 'raw',
+        // The export queries every dataset for its Parquet data; a retry
+        // would run those queries again.
+        fetchRetryOptions: { retries: 0 },
       });
 
       const blob = await response.blob();

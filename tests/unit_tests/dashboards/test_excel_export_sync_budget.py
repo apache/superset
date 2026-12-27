@@ -610,6 +610,108 @@ def test_rebuilt_paginated_table_budget_uses_full_export_limit(
     assert json.loads(chart.params) == form_data
 
 
+def _saved_paged_chart(chart_id: int, window_totals: bool) -> mock.MagicMock:
+    """A table whose saved query context holds its third server-side page."""
+    data_query: dict[str, Any] = {
+        "columns": ["country"],
+        "metrics": ["count"],
+        "row_limit": 10,
+        "row_offset": 20,
+        "post_processing": [],
+    }
+    queries = [
+        data_query,
+        {
+            "columns": ["country"],
+            "metrics": ["count"],
+            "row_limit": 1000,
+            "row_offset": 0,
+            "is_rowcount": True,
+        },
+    ]
+    if window_totals:
+        data_query["post_processing"] = [
+            {
+                "operation": "contribution",
+                "options": {
+                    "columns": ["count"],
+                    "rename_columns": ["%count"],
+                    "window_row_limit": 1000,
+                },
+            }
+        ]
+        queries.append(
+            {
+                "columns": [],
+                "metrics": ["count"],
+                "row_limit": 1000,
+                "row_offset": 0,
+                "is_window_totals": True,
+            }
+        )
+    chart = _chart(chart_id)
+    chart.query_context = json.dumps(
+        {
+            "form_data": {
+                "server_pagination": True,
+                "server_page_length": 10,
+                "row_limit": 1000,
+            },
+            "queries": queries,
+        }
+    )
+    return chart
+
+
+@pytest.mark.parametrize("window_totals", [False, True])
+@pytest.mark.parametrize("max_rows, fits", [(999, False), (1000, True)])
+def test_saved_paginated_table_budget_uses_full_export_limit(
+    charts: mock.MagicMock, window_totals: bool, max_rows: int, fits: bool
+) -> None:
+    """Inline exports size a saved paged table as one full-limit query."""
+    chart = _saved_paged_chart(10, window_totals)
+    saved = json.loads(chart.query_context)
+    charts.return_value = [chart]
+
+    with mock.patch.dict(current_app.config, {"EXCEL_EXPORT_SYNC_MAX_ROWS": max_rows}):
+        plan = plan_inline_export(mock.MagicMock())
+
+    assert plan.requested_rows == 1000
+    assert plan.fits_row_budget is fits
+    context = plan.query_contexts[10]
+    assert context is not None
+    assert context["queries"] == [
+        {
+            "columns": ["country"],
+            "metrics": ["count"],
+            "row_limit": 1000,
+            "row_offset": 0,
+            "post_processing": [
+                {
+                    "operation": "contribution",
+                    "options": {"columns": ["count"], "rename_columns": ["%count"]},
+                }
+            ]
+            if window_totals
+            else [],
+        }
+    ]
+    assert json.loads(chart.query_context) == saved
+
+
+def test_saved_unpaginated_context_is_planned_as_saved(
+    charts: mock.MagicMock,
+) -> None:
+    """A saved context without server pagination is budgeted unchanged."""
+    chart = _chart(10, {"row_limit": 10, "row_offset": 20}, {"row_limit": 5})
+    charts.return_value = [chart]
+
+    plan = plan_inline_export(mock.MagicMock())
+
+    assert plan.requested_rows == 15
+    assert plan.query_contexts[10] == json.loads(chart.query_context)
+
+
 def test_plan_skips_an_unsupported_semantic_chart(charts: mock.MagicMock) -> None:
     """A refused semantic chart is left out before its query is resolved."""
     refused = _chart(20, {"row_limit": 500})

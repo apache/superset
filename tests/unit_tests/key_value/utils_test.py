@@ -82,7 +82,7 @@ def test_uuid_namespace_from_md5_logs_deprecation_at_info(caplog) -> None:
 def test_uuid_namespace_from_md5_under_fips() -> None:
     """
     HASH_ALGORITHM_FALLBACKS defaults to ["md5"], so this path runs on every
-    not-yet-migrated legacy lookup -- including on FIPS hosts (sc-134230). The
+    not-yet-migrated legacy lookup -- including on FIPS hosts. The
     namespace must stay byte-identical or those entries stop resolving.
     """
     from superset.key_value.utils import _uuid_namespace_from_md5

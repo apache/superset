@@ -276,3 +276,66 @@ test(
   },
   HANG_GUARD_MS + 1000,
 );
+
+const BACKEND_HTML = `<html><head><title>Superset</title>
+<!-- Bundle css theme START -->
+<link rel="stylesheet" type="text/css" href="/static/assets/theme.prod123.entry.css" />
+<!-- Bundle css theme END -->
+<!-- Bundle js theme START -->
+<script src="/static/assets/theme.prod123.entry.js" async></script>
+<!-- Bundle js theme END -->
+</head><body>
+<!-- Bundle js spa START -->
+<script src="/static/assets/vendors.prod456.chunk.js" async></script>
+<script src="/static/assets/spa.prod789.entry.js" async></script>
+<!-- Bundle js spa END -->
+</body></html>`;
+
+// The dev build folds theme into preamble, so its manifest has no `theme`.
+const DEV_MANIFEST = {
+  entrypoints: {
+    preamble: { css: [], js: ['/static/assets/preamble.js'] },
+    spa: {
+      css: ['/static/assets/spa.css'],
+      js: ['/static/assets/preamble.js', '/static/assets/spa.js'],
+    },
+  },
+};
+
+async function importToDevHTML() {
+  jest.resetModules();
+  const { toDevHTML } = await import('../webpack.proxy-config.js');
+  return toDevHTML;
+}
+
+test('toDevHTML swaps backend bundles for the dev manifest entries', async () => {
+  const toDevHTML = await importToDevHTML();
+  const html = toDevHTML(BACKEND_HTML, DEV_MANIFEST);
+
+  expect(html).toContain('<title>[DEV] Superset </title>');
+  expect(html).toContain('<script src="/static/assets/preamble.js"></script>');
+  expect(html).toContain('<script src="/static/assets/spa.js"></script>');
+  expect(html).not.toContain('spa.prod789');
+  expect(html).not.toContain('vendors.prod456');
+});
+
+test('toDevHTML drops bundles the dev manifest does not have', async () => {
+  const toDevHTML = await importToDevHTML();
+  const html = toDevHTML(BACKEND_HTML, DEV_MANIFEST);
+
+  expect(html).not.toContain('theme.prod123');
+  expect(html).toContain(
+    '<!-- DEV bundle: theme js skipped, not in the dev manifest -->',
+  );
+  expect(html).toContain(
+    '<!-- DEV bundle: theme css skipped, not in the dev manifest -->',
+  );
+});
+
+test('toDevHTML leaves bundle tags alone until a dev manifest exists', async () => {
+  const toDevHTML = await importToDevHTML();
+  const html = toDevHTML(BACKEND_HTML, undefined);
+
+  expect(html).toContain('theme.prod123.entry.js');
+  expect(html).toContain('spa.prod789.entry.js');
+});

@@ -31,7 +31,35 @@ from superset.mcp_service.chart.chart_utils import (
 from superset.mcp_service.chart.plugin import BaseChartPlugin
 from superset.mcp_service.chart.schemas import ColumnRef, TableChartConfig
 from superset.mcp_service.chart.validation.dataset_validator import DatasetValidator
-from superset.mcp_service.common.error_schemas import ChartGenerationError
+from superset.mcp_service.common.error_schemas import (
+    ChartGenerationError,
+    DatasetContext,
+)
+
+
+def _normalize_sort_by(
+    config: TableChartConfig,
+    config_dict: dict[str, Any],
+    dataset_context: DatasetContext,
+) -> None:
+    """Resolve saved metric sorts and raw-table physical column sorts separately."""
+    get_canonical_metric = DatasetValidator.get_canonical_metric_name
+    for sort in config_dict.get("sort_by") or []:
+        if isinstance(sort, dict) and sort.get("saved_metric"):
+            sort["column"] = get_canonical_metric(sort["column"], dataset_context)
+
+    # Only raw tables use order_by_cols as physical column references.
+    sort_by = config_dict.get("sort_by")
+    if sort_by and (
+        config.query_mode == "raw" or not any(col.is_metric for col in config.columns)
+    ):
+        get_physical = DatasetValidator.get_canonical_physical_column_name
+        for index, key in enumerate(sort_by):
+            if isinstance(key, str):
+                sort_by[index] = get_physical(key, dataset_context) or key
+            elif not key.get("saved_metric"):
+                name = key["column"]
+                key["column"] = get_physical(name, dataset_context) or name
 
 
 class TableChartPlugin(BaseChartPlugin):
@@ -165,6 +193,8 @@ class TableChartPlugin(BaseChartPlugin):
                 col["name"] = get_canonical(original_name, dataset_context)
                 if not col.get("aggregate") and not col.get("label"):
                     raw_column_names[original_name] = col["name"]
+
+        _normalize_sort_by(config, config_dict, dataset_context)
 
         DatasetValidator.normalize_filters(config_dict, dataset_context)
         normalized = TableChartConfig.model_validate(config_dict)

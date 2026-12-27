@@ -139,12 +139,10 @@ test('searches', async () => {
   // Wait for list to load
   await screen.findByTestId('css-templates-list-view');
 
-  // Find and fill search input
   const searchInput = screen.getByPlaceholderText(/type a value/i);
   fireEvent.change(searchInput, { target: { value: 'fooo' } });
   fireEvent.keyDown(searchInput, { key: 'Enter', keyCode: 13 });
 
-  // Wait for search API call
   await waitFor(() => {
     const calls = fetchMock.callHistory.calls(/css_template\/\?q/);
     const searchCall = calls.find(call =>
@@ -160,11 +158,9 @@ test('deletes', async () => {
   // Wait for list to load
   await screen.findByTestId('css-templates-list-view');
 
-  // Find and click delete button
   const deleteButtons = await screen.findAllByTestId('delete-action');
   fireEvent.click(deleteButtons[0]);
 
-  // Check delete modal content
   const deleteModal = await screen.findByRole('dialog');
   expect(deleteModal).toHaveTextContent(/permanently delete the template/i);
 
@@ -172,7 +168,6 @@ test('deletes', async () => {
   const deleteInput = await screen.findByTestId('delete-modal-input');
   fireEvent.change(deleteInput, { target: { value: 'DELETE' } });
 
-  // Click confirm button
   const confirmButton = await screen.findByTestId('modal-confirm-button');
   fireEvent.click(confirmButton);
 
@@ -207,6 +202,13 @@ test('opens the import modal from the import button', async () => {
 
   expect(await screen.findByText('Import CSS templates')).toBeInTheDocument();
   expect(screen.getByTestId('css-template-file-input')).toBeInTheDocument();
+});
+
+test('the import button shows the Import icon named for CSS templates', async () => {
+  renderCssTemplatesList();
+  const importIcon = await screen.findByTestId('import-button');
+  expect(importIcon).toHaveAttribute('aria-label', 'Import CSS templates');
+  expect(importIcon).toHaveAttribute('role', 'img');
 });
 
 test('hides the import button without write permission', async () => {

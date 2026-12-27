@@ -17,7 +17,8 @@
  * under the License.
  */
 
-import { Locator, Page } from '@playwright/test';
+import { Locator, Page, expect } from '@playwright/test';
+import { TIMEOUT } from '../../utils/constants';
 import { Modal } from '../core';
 
 /**
@@ -26,6 +27,9 @@ import { Modal } from '../core';
 export class NativeFiltersConfigModal extends Modal {
   private static readonly TEST_IDS = {
     SAVE_BUTTON: 'native-filter-modal-save-button',
+    NEW_ITEM_BUTTON: 'new-item-dropdown-button',
+    TIME_RANGE_TRIGGER: 'time-range-trigger',
+    PARTITIONED_TIME_RANGE_DEFAULT: 'partitioned-dataset-time-range-default',
   } as const;
 
   private static readonly LABELS = {
@@ -44,6 +48,56 @@ export class NativeFiltersConfigModal extends Modal {
 
   override get element(): Locator {
     return this.specificLocator;
+  }
+
+  /**
+   * Adds a new filter through the "New" menu. The new filter is selected,
+   * and its dataset defaults to the dashboard's first dataset.
+   *
+   * The menu opens on hover. Hovered while the modal is still animating in,
+   * it opens under a moving trigger and closes again once the pointer leaves,
+   * so the hover and click are retried together until the click lands.
+   */
+  async addFilter(): Promise<void> {
+    const trigger = this.element.getByTestId(
+      NativeFiltersConfigModal.TEST_IDS.NEW_ITEM_BUTTON,
+    );
+    const addFilterItem = this.page.getByRole('menuitem', {
+      name: 'Add filter',
+    });
+    await expect(async () => {
+      await trigger.hover();
+      await addFilterItem.click({ timeout: TIMEOUT.UI_TRANSITION / 2 });
+    }).toPass({ timeout: TIMEOUT.FORM_LOAD * 3 });
+  }
+
+  /**
+   * The selected filter's "Pre-filter available values" checkbox.
+   */
+  get preFilterCheckbox(): Locator {
+    return this.element.getByRole('checkbox', {
+      name: /^Pre-filter available values/,
+    });
+  }
+
+  /**
+   * The selected filter's pre-filter time range control. Only rendered while
+   * "Pre-filter available values" is checked.
+   */
+  get preFilterTimeRange(): Locator {
+    return this.element.getByTestId(
+      NativeFiltersConfigModal.TEST_IDS.TIME_RANGE_TRIGGER,
+    );
+  }
+
+  /**
+   * The notice that a partitioned dataset's new filter starts with a time
+   * range.
+   */
+  get partitionedTimeRangeDefaultNotice(): Locator {
+    return this.element.getByTestId(
+      NativeFiltersConfigModal.TEST_IDS.PARTITIONED_TIME_RANGE_DEFAULT,
+    );
   }
 
   /**

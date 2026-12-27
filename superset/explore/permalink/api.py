@@ -33,6 +33,7 @@ from superset.commands.explore.permalink.get import GetExplorePermalinkCommand
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP
 from superset.exceptions import SupersetSecurityException, SupersetTemplateException
 from superset.explore.permalink.exceptions import (
+    ExplorePermalinkInvalidKeyError,
     ExplorePermalinkInvalidStateError,
     ExplorePermalinkNotFoundError,
 )
@@ -176,6 +177,7 @@ class ExplorePermalinkRestApi(BaseSupersetApi):
         except (
             ChartNotFoundError,
             DatasetNotFoundError,
+            ExplorePermalinkInvalidKeyError,
             ExplorePermalinkNotFoundError,
         ) as ex:
             return self.response(404, message=str(ex))

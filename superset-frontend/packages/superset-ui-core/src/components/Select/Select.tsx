@@ -33,7 +33,12 @@ import {
 
 import { t } from '@apache-superset/core/translation';
 import { ConfigProvider } from 'antd';
-import { ensureIsArray, formatNumber, usePrevious } from '@superset-ui/core';
+import {
+  ensureIsArray,
+  formatNumber,
+  isDefined,
+  usePrevious,
+} from '@superset-ui/core';
 import { Constants } from '@superset-ui/core/components';
 import {
   BaseOptionType,
@@ -65,7 +70,6 @@ import {
 } from './utils';
 import { RawValue, SelectOptionsType, SelectProps } from './types';
 import {
-  StyledBulkActionsContainer,
   StyledCheckOutlined,
   StyledContainer,
   StyledHeader,
@@ -83,11 +87,15 @@ import {
 } from './constants';
 import { Button } from '../Button';
 
-// An option is eligible for a bulk "Select all" when it carries a truthy value
-// and is neither disabled nor the transient "create new option" entry. Shared
-// by the count, the visibility gate, and the click handler so they cannot drift.
-const isBulkSelectable = (option: SelectOptionsType[number]): boolean =>
-  Boolean(option.value) && !option.disabled && !option.isNewOption;
+// An option is eligible for a bulk "Select all" when it carries a non-nullish
+// value (preserving valid falsy values such as `0` and `''` while skipping
+// `<NULL>` options and value-less group headers) and is neither disabled nor
+// the transient "create new option" entry. Shared by the count, the visibility
+// gate, and the click handler so they cannot drift.
+const isBulkSelectable = (
+  option: SelectOptionsType[number],
+): option is SelectOptionsType[number] & { value: RawValue } =>
+  isDefined(option.value) && !option.disabled && !option.isNewOption;
 
 // Grouped option lists nest their selectable entries under `.options`; the group
 // headers themselves carry no `value`. Flatten one level so the bulk "Select
@@ -160,12 +168,14 @@ const Select = forwardRef(
     // fullscreen); an explicit callback below would otherwise shadow it.
     const { getPopupContainer: configGetPopupContainer, direction } =
       useContext(ConfigProvider.ConfigContext);
+    const { componentDisabled } = ConfigProvider.useConfig();
     // antd v6 widened `showSearch` to `boolean | SearchConfig`; coerce to a
     // plain boolean for Superset's internal toggles and helpers.
     const shouldShowSearch = allowNewOptions ? true : Boolean(showSearch);
     const [selectValue, setSelectValue] = useState(value);
     const [inputValue, setInputValue] = useState('');
     const [isDropdownVisible, setIsDropdownVisible] = useState(false);
+    const [isInModal, setIsInModal] = useState(false);
     const [popupPlacement, setPopupPlacement] = useState<
       'topLeft' | 'topRight'
     >();
@@ -390,11 +400,11 @@ const Select = forwardRef(
       const selectable = countSource.reduce((acc, option) => {
         // "Select all" only adds, so the post-click count is every eligible
         // option plus any already-selected option that will remain selected
-        // (a selected disabled/new option is not toggled off). Falsy-valued
+        // (a selected disabled/new option is not toggled off). Nullish-valued
         // options (e.g. the <NULL> option) are never bulk-selectable.
         const willBeSelected =
           isBulkSelectable(option) ||
-          (Boolean(option.value) && selectedValuesSet.has(option.value));
+          (isDefined(option.value) && selectedValuesSet.has(option.value));
         return willBeSelected ? acc + 1 : acc;
       }, 0);
       const deselectable = countSource.reduce((acc, option) => {
@@ -628,6 +638,11 @@ const Select = forwardRef(
     const handleOnDropdownVisibleChange = (isDropdownVisible: boolean) => {
       setIsDropdownVisible(isDropdownVisible);
       if (isDropdownVisible) {
+        // Done is offered only inside a modal, where a click away from the
+        // popup can land outside the modal and close it.
+        setIsInModal(
+          Boolean(selectContainerRef.current?.closest('.ant-modal-container')),
+        );
         // Inside a modal, open upward if the popup would cover the footer.
         setPopupPlacement(
           getPopupPlacement(
@@ -672,11 +687,7 @@ const Select = forwardRef(
 
       const newValues = [...currentValues] as RawValue[];
       optionsToSelect.forEach(option => {
-        if (
-          option.value &&
-          !option.disabled &&
-          !currentValuesSet.has(option.value)
-        ) {
+        if (isBulkSelectable(option) && !currentValuesSet.has(option.value)) {
           newValues.push(option.value);
         }
       });
@@ -728,7 +739,7 @@ const Select = forwardRef(
 
     const bulkSelectComponent = useMemo(
       () => (
-        <StyledBulkActionsContainer justify="center" gap="small" wrap>
+        <>
           <Button
             type="link"
             buttonStyle="link"
@@ -761,7 +772,7 @@ const Select = forwardRef(
             {t('Clear')}{' '}
             {`(${formatNumber('SMART_NUMBER', bulkSelectCounts.deselectable)})`}
           </Button>
-        </StyledBulkActionsContainer>
+        </>
       ),
       [
         handleSelectAll,
@@ -772,6 +783,20 @@ const Select = forwardRef(
     );
 
     const isLoading = loading ?? false;
+
+    const closeDropdown = () => handleOnDropdownVisibleChange(false);
+
+    // With `open` controlled (inside a modal), antd does not report closing
+    // when the select becomes disabled while open, so sync the state here.
+    // A select can be disabled by its own prop or by antd context
+    // (ConfigProvider, Form).
+    const isDisabled = props.disabled ?? componentDisabled;
+    useEffect(() => {
+      if (isInModal && isDisabled && isDropdownVisible) {
+        handleOnDropdownVisibleChange(false);
+      }
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isDisabled]);
 
     const popupRender = (
       originNode: ReactElement & { ref?: RefObject<HTMLElement> },
@@ -784,6 +809,7 @@ const Select = forwardRef(
         helperText,
         undefined,
         selectAllEnabled ? bulkSelectComponent : undefined,
+        isInModal && !isSingleMode ? closeDropdown : undefined,
       );
 
     const handleClear = () => {
@@ -851,14 +877,10 @@ const Select = forwardRef(
       selectValue,
     ]);
 
-    const omittedCount = useMemo(() => {
-      const num_selected = ensureIsArray(selectValue).length;
-      const num_shown = stableMaxTagCount as number;
-      return num_selected - num_shown;
-    }, [stableMaxTagCount, selectValue]);
-
-    const customMaxTagPlaceholder = () =>
-      `+ ${omittedCount > 0 ? omittedCount : 1} ...`;
+    // antd hands over the values it hid, which also covers
+    // maxTagCount="responsive", where there is no number to subtract.
+    const customMaxTagPlaceholder = (omittedValues: unknown[]) =>
+      `+ ${omittedValues.length} ...`;
 
     // The legacy "Select all" sentinel no longer occupies a slot in
     // selectValue, so the collapsed-tag count needs no adjustment.
@@ -983,6 +1005,9 @@ const Select = forwardRef(
           autoClearSearchValue={autoClearSearchValue}
           popupRender={popupRender}
           placement={popupPlacement}
+          // Controlled inside a modal so the multi-select "Done" action can
+          // close the popup; a mousedown inside it would otherwise keep it open.
+          open={isInModal ? isDropdownVisible : undefined}
           // Forward-compat: TS 6.0 infers stricter antd option types; local
           // helpers typed against AntdLabeledValue are behaviorally compatible
           // with the broader BaseOptionType/DefaultOptionType antd expects.

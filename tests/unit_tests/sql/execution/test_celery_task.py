@@ -1638,6 +1638,87 @@ def test_execute_sql_task_with_mutation(
     mock_conn.commit.assert_called()
 
 
+def _setup_worker_recheck_mocks(
+    mocker: MockerFixture,
+    mock_query: MagicMock,
+    mock_database: MagicMock,
+    mock_result_set: MagicMock,
+) -> MagicMock:
+    """Wire a DML-off worker run and return the mocked execution, un-called."""
+    from .conftest import setup_mock_raw_connection
+
+    mock_database.allow_dml = False
+    mock_database.db_engine_spec.engine = "postgresql"
+    mock_database.db_engine_spec.run_multiple_statements_as_one = False
+    mock_database.db_engine_spec.allows_sql_comments = True
+    mock_query.database = mock_database
+
+    mocker.patch(
+        "superset.sql.execution.celery_task._get_query", return_value=mock_query
+    )
+    exec_cursor = mocker.patch(
+        "superset.sql.execution.celery_task.execute_sql_with_cursor",
+        return_value=[("SELECT 1", mock_result_set, 1.0, 1)],
+    )
+    mocker.patch("superset.sql.execution.celery_task.results_backend", None)
+    mocker.patch("superset.sql.execution.celery_task.db.session")
+    mocker.patch("superset.sql.execution.celery_task.security_manager")
+    mocker.patch.dict(current_app.config, {"STATS_LOGGER": MagicMock()})
+    setup_mock_raw_connection(mock_database)
+    return exec_cursor
+
+
+def test_execute_sql_task_rejects_surfaced_mutation_before_execution(
+    mocker: MockerFixture,
+    app_context: None,
+    mock_query: MagicMock,
+    mock_database: MagicMock,
+    mock_result_set: MagicMock,
+) -> None:
+    """The worker entry re-checks the regenerated text before it executes.
+
+    ``execute_sql_task`` carries the validated mutation count down to
+    ``_execute_sql_statements``. Given the gate's count (0, a lone ``SELECT``),
+    regenerated text that re-parses into a second, mutating statement must be
+    rejected before any execution. This drives the full task entry point, so it
+    goes red if the count stops being carried between ``execute_sql_task`` and
+    ``_execute_sql_statements`` (the companion test below is the counterpart).
+    """
+    from superset.sql.execution.celery_task import execute_sql_task
+
+    exec_cursor = _setup_worker_recheck_mocks(
+        mocker, mock_query, mock_database, mock_result_set
+    )
+
+    execute_sql_task(123, "SELECT 1; DROP TABLE users", validated_mutation_count=0)
+
+    exec_cursor.assert_not_called()
+
+
+def test_execute_sql_task_without_carried_count_executes(
+    mocker: MockerFixture,
+    app_context: None,
+    mock_query: MagicMock,
+    mock_database: MagicMock,
+    mock_result_set: MagicMock,
+) -> None:
+    """Counterpart: with no carried count the recomputed baseline hides the gap.
+
+    Kept alongside the test above so a regression that drops the carried count
+    is visible: without it, the baseline is taken from the already-regenerated
+    text and the surfaced mutation is treated as validated, so the worker runs.
+    """
+    from superset.sql.execution.celery_task import execute_sql_task
+
+    exec_cursor = _setup_worker_recheck_mocks(
+        mocker, mock_query, mock_database, mock_result_set
+    )
+
+    execute_sql_task(123, "SELECT 1; DROP TABLE users")  # no carried count
+
+    exec_cursor.assert_called()
+
+
 def test_execute_sql_task_with_results_backend(
     mocker: MockerFixture,
     app_context: None,

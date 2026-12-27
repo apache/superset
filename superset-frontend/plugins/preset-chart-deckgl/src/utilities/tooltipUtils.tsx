@@ -91,14 +91,15 @@ function extractValue(
   // Tooltip fields can come from transformed feature props, extraProps, or
   // metric maps depending on chart path, so check all canonical containers.
   let value =
-    o.object?.[fieldName] ||
-    o.object?.extraProps?.[fieldName] ||
-    o.object?.metrics?.[fieldName] ||
-    o.object?.properties?.[fieldName] ||
-    o.object?.data?.[fieldName] ||
-    '';
+    [
+      o.object?.[fieldName],
+      o.object?.extraProps?.[fieldName],
+      o.object?.metrics?.[fieldName],
+      o.object?.properties?.[fieldName],
+      o.object?.data?.[fieldName],
+    ].find(v => v !== undefined && v !== null && v !== '') ?? '';
 
-  if (!value && checkPoints && Array.isArray(o.object?.points)) {
+  if (value === '' && checkPoints && Array.isArray(o.object?.points)) {
     const allVals = o.object.points
       .map((pt: any) => pt[fieldName])
       .filter((v: any) => v !== undefined && v !== null);
@@ -147,7 +148,8 @@ function buildFieldBasedTooltipItems(
 
     if (!label || !fieldName) return;
 
-    let { value } = extractValue(o, fieldName);
+    const extracted = extractValue(o, fieldName);
+    let { value } = extracted;
     // we use an empty string as sentinal for "missing value"
     // but want to keep other falsy values like '0'
     if (value === '' && item.item_type === 'metric') {
@@ -156,13 +158,9 @@ function buildFieldBasedTooltipItems(
 
     if (
       formData.viz_type === 'deck_screengrid' &&
-      !value &&
-      Array.isArray(o.object?.points)
+      extracted.allValues.length > 0
     ) {
-      const { allValues } = extractValue(o, fieldName);
-      if (allValues.length > 0) {
-        value = allValues.join(', ');
-      }
+      value = extracted.allValues.join(', ');
     }
 
     if (value !== '') {
@@ -411,7 +409,7 @@ export function useTooltipContent(
 
 export function createTooltipContent(
   formData: QueryFormData,
-  defaultTooltipGenerator: (o: JsonObject) => JSX.Element,
+  defaultTooltipGenerator: (o: JsonObject) => JSX.Element | null,
 ) {
   return (o: JsonObject) => {
     if (

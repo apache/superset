@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import memoizeOne from 'memoize-one';
+import { memoizeOne } from 'memoize-one';
 import { t } from '@apache-superset/core/translation';
 import {
   ComparisonType,
@@ -45,11 +45,13 @@ import {
   ConditionalFormattingConfig,
   getColorFormatters,
   ColorSchemeEnum,
+  getBasicColorStyle,
   normalizeColumnConfigKeys,
   getKnownColumnConfigKeys,
   resolveHeaderGroups,
   toTotalsAggregate,
 } from '@superset-ui/chart-controls';
+import getColumnLabelToNameMap from './utils/getColumnLabelToNameMap';
 import isEqualColumns from './utils/isEqualColumns';
 import { BASIC_COLOR_FORMATTERS_ROW_KEY } from './consts';
 import { getPercentWindowRowLimit } from './buildQuery';
@@ -417,6 +419,13 @@ const processColumns = memoizePerChart(function processColumns(
     queriesData,
   } = props;
   const granularity = extractTimegrain(props.rawFormData);
+  const filterableByColumnName = new Map(
+    (props.datasource?.columns ?? []).map(col => [
+      col.column_name,
+      col.filterable,
+    ]),
+  );
+  const columnLabelToNameMap = getColumnLabelToNameMap(props.rawFormData);
   const {
     data: records,
     colnames,
@@ -535,6 +544,10 @@ const processColumns = memoizePerChart(function processColumns(
         config,
         description,
         currencyCodeColumn,
+        // A renamed adhoc column follows the dataset column it selects.
+        isFilterable: filterableByColumnName.get(
+          columnLabelToNameMap[key] ?? key,
+        ),
       };
     })
     .sort((a, b) => {
@@ -652,32 +665,7 @@ const transformProps = (
   const calculateBasicStyle = (
     percentDifferenceNum: number,
     colorOption: ColorSchemeEnum,
-  ) => {
-    if (percentDifferenceNum === 0) {
-      return {
-        arrow: '',
-        arrowColor: '',
-        // eslint-disable-next-line theme-colors/no-literal-colors
-        backgroundColor: 'rgba(0,0,0,0.2)',
-      };
-    }
-    const isPositive = percentDifferenceNum > 0;
-    const arrow = isPositive ? '↑' : '↓';
-    const arrowColor =
-      colorOption === ColorSchemeEnum.Green
-        ? isPositive
-          ? ColorSchemeEnum.Green
-          : ColorSchemeEnum.Red
-        : isPositive
-          ? ColorSchemeEnum.Red
-          : ColorSchemeEnum.Green;
-    const backgroundColor =
-      colorOption === ColorSchemeEnum.Green
-        ? `rgba(${isPositive ? '0,150,0' : '150,0,0'},0.2)`
-        : `rgba(${isPositive ? '150,0,0' : '0,150,0'},0.2)`;
-
-    return { arrow, arrowColor, backgroundColor };
-  };
+  ) => getBasicColorStyle(percentDifferenceNum, colorOption, theme);
 
   const getBasicColorFormatter = memoizeOne(function getBasicColorFormatter(
     originalData: DataRecord[] | undefined,
@@ -906,6 +894,8 @@ const transformProps = (
       : totalQuery?.data[0]
     : undefined;
 
+  const columnLabelToNameMap = getColumnLabelToNameMap(formData);
+
   // Map saved metric/calculated column labels to their SQL expressions for filter resolution
   const metricSqlExpressions: Record<string, string> = {};
   (chartProps.datasource?.metrics ?? []).forEach(metric => {
@@ -987,6 +977,7 @@ const transformProps = (
     basicColorFormatters,
     formData,
     metricSqlExpressions,
+    columnLabelToNameMap,
     rawSummaryColumns,
     chartState,
     onChartStateChange,

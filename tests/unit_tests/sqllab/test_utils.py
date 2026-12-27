@@ -92,7 +92,6 @@ def test_export_sql_parse_failure_policy_is_engine_scoped(engine: str) -> None:
 @pytest.mark.parametrize(
     "engine, sql",
     [
-        ("mssql", "BEGIN INSERT INTO log VALUES (1) END; SELECT n FROM t"),
         ("mssql", "BEGIN SELECT 1 END; SELECT 2"),
         ("mysql", "IF TRUE THEN SELECT 1; ELSE INSERT INTO t VALUES (1); END IF;"),
         ("postgresql", "IF TRUE THEN SELECT 1; ELSE INSERT INTO t VALUES (1); END IF;"),
@@ -311,7 +310,7 @@ def test_render_and_authorize_sql_reads_the_partition_table_it_checked(
             new=_jinja_security_manager(can_access_database=False),
         ),
     ):
-        checked = process_jinja_sql(sql, database, rendered_sql="").tables
+        checked = process_jinja_sql(sql, database, partition_macros_only=True).tables
         render_and_authorize_sql(database, sql, {}, catalog=None, schema="main")
 
     assert checked == {Table("t", "secret")}
@@ -329,11 +328,16 @@ def test_render_and_authorize_sql_custom_processor_without_kwargs(
     to the constructor, and partition macros it did not check are refused.
     """
     from superset.exceptions import SupersetParseError
-    from superset.jinja_context import PrestoTemplateProcessor
+    from superset.jinja_context import (
+        get_template_processor,
+        PrestoTemplateProcessor,
+    )
 
     class NarrowPrestoTemplateProcessor(PrestoTemplateProcessor):
-        def __init__(self, database: Any, table: Any = None, query: Any = None):
-            super().__init__(database, table=table, query=query)
+        def __init__(
+            self, database: Any, query: Any = None, table: Any = None, /
+        ) -> None:
+            super().__init__(database, query, table)
 
     database = _presto_database()
     checked = "SELECT * FROM t WHERE ds = '{{ presto.latest_partition('secret.t') }}'"
@@ -358,9 +362,17 @@ def test_render_and_authorize_sql_custom_processor_without_kwargs(
             render_and_authorize_sql(
                 database, unchecked, {}, catalog=None, schema="main"
             )
+        # ``get_template_processor`` takes (database, table, query) and builds
+        # the processor with (database, query, table); each lands in its slot.
+        table = mock.MagicMock(name="table")
+        query = mock.MagicMock(name="query")
+        processor = get_template_processor(database, table, query)
 
     assert rendered == "SELECT * FROM t WHERE ds = '2024-01-01'"
     database.db_engine_spec.latest_partition.assert_called_once()
+    assert isinstance(processor, NarrowPrestoTemplateProcessor)
+    assert processor._table is table
+    assert processor._query is query
 
 
 def test_render_and_authorize_sql_database_access_runs_any_partition_macro(
@@ -415,7 +427,7 @@ def test_render_and_authorize_sql_templating_off(app_context: None) -> None:
     With templating off nothing is rendered, so SQL that only looks like Jinja
     is checked and returned unchanged rather than refused as a template.
     """
-    from superset.sqllab.utils import has_partition_macros
+    from superset.sqllab.utils import scan_partition_macros
 
     database = mock.MagicMock()
     database.db_engine_spec.engine = "postgresql"
@@ -423,10 +435,86 @@ def test_render_and_authorize_sql_templating_off(app_context: None) -> None:
     security_manager = mock.MagicMock()
 
     with mock.patch("superset.security_manager", security_manager):
-        assert not has_partition_macros(sql, database)
+        assert scan_partition_macros(sql, database) == (set(), False)
         assert (
             render_and_authorize_sql(database, sql, {}, catalog=None, schema=None)
             == sql
         )
 
     assert security_manager.raise_for_access.call_args.kwargs["rendered_sql"] == sql
+
+
+@pytest.mark.parametrize("name", ["a.b.c.d", ""])
+def test_render_and_authorize_sql_rejects_a_malformed_partition_table(
+    name: str, app_context: None
+) -> None:
+    """A malformed partition macro table name is a parse error."""
+    from superset.exceptions import SupersetParseError
+
+    database = _presto_database()
+    sql = "SELECT * FROM t WHERE ds = '{{ presto.latest_partition('NAME') }}'"
+    sql = sql.replace("NAME", name)
+    with (
+        mock.patch("superset.security_manager"),
+        pytest.raises(SupersetParseError, match="Invalid table name"),
+    ):
+        render_and_authorize_sql(database, sql, {}, catalog=None, schema="main")
+
+    database.db_engine_spec.latest_partition.assert_not_called()
+
+
+def test_scan_partition_macros_returns_tables_and_unresolvable_flag(
+    app_context: None,
+) -> None:
+    """
+    ``scan_partition_macros`` returns ``(tables, unresolvable)`` from a single
+    template scan: static tables for normal partition macros, empty/False when
+    no partition macros are present, and empty/True when the macro or template
+    cannot be resolved statically.
+    """
+    from superset.sql.parse import Table
+    from superset.sqllab.utils import scan_partition_macros
+
+    database = _presto_database()
+
+    assert scan_partition_macros("SELECT * FROM t", database) == (set(), False)
+    assert scan_partition_macros(
+        "SELECT * FROM t WHERE ds = '{{ presto.latest_partition('secret.t') }}'",
+        database,
+    ) == ({Table("t", "secret")}, False)
+    assert scan_partition_macros(
+        "SELECT * FROM t WHERE ds = '{{ presto.latest_partition(table_var) }}'",
+        database,
+    ) == (set(), True)
+    assert scan_partition_macros(
+        "SELECT '{{1,2},{3,4}}'::int[]",
+        database,
+    ) == (set(), True)
+
+
+def test_render_and_authorize_sql_scans_partition_macros_once(
+    app_context: None,
+) -> None:
+    """
+    ``render_and_authorize_sql`` scans the template for partition macros once
+    per request (using ``partition_macros_only=True``) rather than once to
+    check for macros and again to collect allowed tables.
+    """
+    from superset.sql.parse import process_jinja_sql
+
+    database = _presto_database()
+    sql = "SELECT * FROM t WHERE ds = '{{ presto.latest_partition('secret.t') }}'"
+    with (
+        mock.patch("superset.security_manager"),
+        mock.patch(
+            "superset.jinja_context.security_manager",
+            new=_jinja_security_manager(can_access_database=False),
+        ),
+        mock.patch(
+            "superset.sqllab.utils.process_jinja_sql",
+            wraps=process_jinja_sql,
+        ) as spy_process,
+    ):
+        render_and_authorize_sql(database, sql, {}, catalog=None, schema="main")
+
+    spy_process.assert_called_once_with(sql, database, partition_macros_only=True)

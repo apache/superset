@@ -27,6 +27,7 @@ from superset.commands.explore.form_data.parameters import CommandParameters
 from superset.commands.explore.form_data.update import UpdateFormDataCommand
 from superset.commands.temporary_cache.exceptions import (
     TemporaryCacheAccessDeniedError,
+    TemporaryCacheDatabaseTimeoutError,
     TemporaryCacheResourceNotFoundError,
 )
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP
@@ -93,6 +94,8 @@ class ExploreFormDataRestApi(BaseSupersetApi):
               $ref: '#/components/responses/422'
             500:
               $ref: '#/components/responses/500'
+            503:
+              description: Metadata database temporarily unavailable
         """
         try:
             item = self.add_model_schema.load(request.json)
@@ -112,6 +115,8 @@ class ExploreFormDataRestApi(BaseSupersetApi):
             return self.response(403, message=str(ex))
         except TemporaryCacheResourceNotFoundError as ex:
             return self.response(404, message=str(ex))
+        except TemporaryCacheDatabaseTimeoutError as ex:
+            return self.response(ex.status, message=str(ex))
         except (SupersetTemplateException, SemanticLayersDisabledError) as ex:
             return self.response(ex.status, message=str(ex))
 

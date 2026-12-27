@@ -218,6 +218,22 @@ test('removes the tainted canvas marker once the export settles', async () => {
   expect(taintedCanvas.className).toBe('');
 });
 
+test('saves under the given file stem instead of the generated name', async () => {
+  const element = document.createElement('div');
+  jest.spyOn(document, 'querySelector').mockReturnValue(element);
+
+  await downloadAsPdf(
+    '.some-selector',
+    'test-file',
+    true,
+    undefined,
+    undefined,
+    'MyChart',
+  )({} as SyntheticEvent);
+
+  expect(mockSave).toHaveBeenCalledWith('MyChart.pdf');
+});
+
 test('forwards both bound toast callbacks to forceLoadAllCharts', async () => {
   const element = document.createElement('div');
   jest.spyOn(document, 'querySelector').mockReturnValue(element);

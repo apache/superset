@@ -977,6 +977,157 @@ def test_opaque_expression_cache_key_is_viewer_scoped_without_rendering(
 
 
 @pytest.mark.parametrize("static_schema_datasource", [SqlaTable], indirect=True)
+@pytest.mark.parametrize("has_rls", [True, False])
+@pytest.mark.parametrize(
+    "sql,opaque",
+    [
+        (
+            "SELECT col1 FROM physical "
+            "WHERE {% if from_dttm %}1 = 1{% else %}2 = 2{% endif %}",
+            False,
+        ),
+        (
+            "SELECT col1 FROM physical "
+            "WHERE {% if filter_values('col1') %}1 = 1{% else %}2 = 2{% endif %}",
+            False,
+        ),
+        (
+            "SELECT col1 FROM physical "
+            "WHERE {% if current_username() %}1 = 1{% else %}2 = 2{% endif %}",
+            True,
+        ),
+    ],
+)
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_templated_dataset_sql_cache_key_renders_before_rls_discovery(
+    static_schema_datasource: tuple[SqlaTable | Query, MagicMock],
+    mocker: MockerFixture,
+    has_rls: bool,
+    sql: str,
+    opaque: bool,
+) -> None:
+    """Templated dataset SQL keys on its tables' RLS unless a macro is needed."""
+    from flask import g
+    from flask_appbuilder.security.sqla.models import User
+
+    virtual, rule = static_schema_datasource
+    virtual.sql = sql
+    if not has_rls:
+        mocker.patch(
+            "superset.connectors.sqla.models.security_manager.get_rls_filters",
+            return_value=[],
+        )
+    query = QueryObject(
+        datasource=virtual, columns=["col1"], metrics=[], is_timeseries=False
+    )
+    keys = []
+    for user_id in (1, 2):
+        g.user = User(id=user_id, username=f"viewer{user_id}")
+        rule.clause = f"col1 = {user_id}"
+        keys.append(virtual.get_extra_cache_keys(query.to_dict()))
+        result = virtual.get_query_result(query)
+        assert result.status == "success", result.error_message
+    if opaque:
+        assert [
+            [key for key in user_keys if str(key).startswith("rls")]
+            for user_keys in keys
+        ] == [
+            ["rls-predicate-parse-failed-for-user-1"],
+            ["rls-predicate-parse-failed-for-user-2"],
+        ]
+    elif has_rls:
+        assert keys == [[PHYSICAL_RLS_KEYS[1]], [PHYSICAL_RLS_KEYS[2]]]
+    else:
+        assert keys == [[], []]
+
+
+@pytest.mark.parametrize("static_schema_datasource", [SqlaTable], indirect=True)
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT col1 FROM {{ filter_values('tbl')[0] }}",
+        "SELECT col1 FROM {{ get_filters('tbl')[0]['val'][0] }}",
+        "SELECT col1 FROM \"{{ filter_values('tbl')[0] }}\"",
+    ],
+)
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_request_resolved_table_keeps_viewer_cache_partition(
+    static_schema_datasource: tuple[SqlaTable | Query, MagicMock],
+    mocker: MockerFixture,
+    sql: str,
+) -> None:
+    """A table named by a request filter keeps the per-viewer cache partition."""
+    from flask import g
+    from flask_appbuilder.security.sqla.models import User
+
+    virtual, _ = static_schema_datasource
+    virtual.sql = sql
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.get_rls_filters",
+        return_value=[],
+    )
+    query = QueryObject(
+        datasource=virtual,
+        columns=["col1"],
+        metrics=[],
+        is_timeseries=False,
+        filters=[{"col": "tbl", "op": "IN", "val": ["physical"]}],
+    )
+    keys = []
+    for user_id in (1, 2):
+        g.user = User(id=user_id, username=f"viewer{user_id}")
+        keys.append(virtual.get_extra_cache_keys(query.to_dict()))
+    assert keys == [
+        ["rls-predicate-parse-failed-for-user-1"],
+        ["rls-predicate-parse-failed-for-user-2"],
+    ]
+
+
+@pytest.mark.parametrize("static_schema_datasource", [SqlaTable], indirect=True)
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_cache_key_with_filter_helper_does_not_render_partition_macro(
+    static_schema_datasource: tuple[SqlaTable | Query, MagicMock],
+    mocker: MockerFixture,
+) -> None:
+    """Checking for request-resolved tables must not run a warehouse macro."""
+    from flask import g
+    from flask_appbuilder.security.sqla.models import User
+
+    virtual, _ = static_schema_datasource
+    virtual.sql = (
+        "SELECT col1 FROM physical "
+        "WHERE col1 = {{ presto.latest_sub_partition('physical', ds='2020-01-01') }}"
+        "{% if filter_values('col1') %} AND col1 = 1{% endif %}"
+    )
+    mocker.patch(
+        "superset.jinja_context.get_template_processors",
+        return_value={"sqlite": PrestoTemplateProcessor},
+    )
+    partition_query = mocker.patch.object(
+        virtual.database.db_engine_spec,
+        "latest_sub_partition",
+        create=True,
+        return_value="1",
+    )
+    query = QueryObject(
+        datasource=virtual,
+        columns=["col1"],
+        metrics=[],
+        is_timeseries=False,
+        filters=[{"col": "col1", "op": "IN", "val": [1]}],
+    )
+    keys = []
+    for user_id in (1, 2):
+        g.user = User(id=user_id, username=f"viewer{user_id}")
+        keys.append(virtual.get_extra_cache_keys(query.to_dict()))
+    partition_query.assert_not_called()
+    assert keys == [
+        ["rls-predicate-parse-failed-for-user-1"],
+        ["rls-predicate-parse-failed-for-user-2"],
+    ]
+
+
+@pytest.mark.parametrize("static_schema_datasource", [SqlaTable], indirect=True)
 @pytest.mark.parametrize("source", ["nested_parameter", "literal_numeric"])
 @with_feature_flags(ALLOW_ADHOC_SUBQUERY=True, ENABLE_TEMPLATE_PROCESSING=True)
 def test_nested_template_parameter_subquery_cache_keys(

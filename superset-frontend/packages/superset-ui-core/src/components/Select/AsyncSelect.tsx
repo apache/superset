@@ -185,12 +185,14 @@ const AsyncSelect = forwardRef(
     // fullscreen); an explicit callback below would otherwise shadow it.
     const { getPopupContainer: configGetPopupContainer, direction } =
       useContext(ConfigProvider.ConfigContext);
+    const { componentDisabled } = ConfigProvider.useConfig();
     const shouldShowSearch = allowNewOptions ? true : Boolean(showSearch);
     const [selectValue, setSelectValue] = useState(value);
     const [inputValue, setInputValue] = useState('');
     const [isLoading, setIsLoading] = useState(loading);
     const [error, setError] = useState('');
     const [isDropdownVisible, setIsDropdownVisible] = useState(false);
+    const [isInModal, setIsInModal] = useState(false);
     const [popupPlacement, setPopupPlacement] = useState<
       'topLeft' | 'topRight'
     >();
@@ -754,6 +756,11 @@ const AsyncSelect = forwardRef(
     const handleOnDropdownVisibleChange = (isDropdownVisible: boolean) => {
       setIsDropdownVisible(isDropdownVisible);
       if (isDropdownVisible) {
+        // Done is offered only inside a modal, where a click away from the
+        // popup can land outside the modal and close it.
+        setIsInModal(
+          Boolean(selectContainerRef.current?.closest('.ant-modal-container')),
+        );
         // Inside a modal, open upward if the popup would cover the footer.
         // Options load only after opening; size for a full page until then.
         setPopupPlacement(
@@ -803,6 +810,20 @@ const AsyncSelect = forwardRef(
       }
     };
 
+    const closeDropdown = () => handleOnDropdownVisibleChange(false);
+
+    // With `open` controlled (inside a modal), antd does not report closing
+    // when the select becomes disabled while open, so sync the state here.
+    // A select can be disabled by its own prop or by antd context
+    // (ConfigProvider, Form).
+    const isDisabled = props.disabled ?? componentDisabled;
+    useEffect(() => {
+      if (isInModal && isDisabled && isDropdownVisible) {
+        handleOnDropdownVisibleChange(false);
+      }
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isDisabled]);
+
     const popupRender = (
       originNode: ReactElement & { ref?: RefObject<HTMLElement> },
     ) =>
@@ -813,6 +834,8 @@ const AsyncSelect = forwardRef(
         fullSelectOptions.length,
         helperText,
         error ? <Error error={error} /> : undefined,
+        undefined,
+        isInModal && !isSingleMode ? closeDropdown : undefined,
       );
 
     const handleClear = () => {
@@ -1020,6 +1043,9 @@ const AsyncSelect = forwardRef(
           autoClearSearchValue={autoClearSearchValue}
           popupRender={popupRender}
           placement={popupPlacement}
+          // Controlled inside a modal so the multi-select "Done" action can
+          // close the popup; a mousedown inside it would otherwise keep it open.
+          open={isInModal ? isDropdownVisible : undefined}
           // Forward-compat: TS 6.0 infers stricter antd option types; local
           // helpers typed against AntdLabeledValue are behaviorally compatible
           // with the broader BaseOptionType/DefaultOptionType antd expects.

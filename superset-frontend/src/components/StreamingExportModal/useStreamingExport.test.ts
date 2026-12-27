@@ -220,7 +220,6 @@ test('sets ERROR status and calls onError when fetch rejects', async () => {
     expect(result.current.progress.status).toBe(ExportStatus.ERROR);
   });
 
-  // Verify onError was called exactly once with the error message
   expect(onError).toHaveBeenCalledTimes(1);
   expect(onError).toHaveBeenCalledWith(errorMessage);
 });
@@ -1232,7 +1231,6 @@ test('state resets correctly after successful export and resetExport call', asyn
     expect(result.current.progress.status).toBe(ExportStatus.COMPLETED);
   });
 
-  // Verify completed state
   expect(result.current.progress.downloadUrl).toBe('blob:mock-url');
 
   // Reset the export
@@ -1240,7 +1238,6 @@ test('state resets correctly after successful export and resetExport call', asyn
     result.current.resetExport();
   });
 
-  // Verify state is reset
   expect(result.current.progress.status).toBe(ExportStatus.STREAMING);
   expect(result.current.progress.rowsProcessed).toBe(0);
   expect(result.current.progress.totalSize).toBe(0);
@@ -1268,7 +1265,6 @@ test('state resets correctly after failed export and resetExport call', async ()
     expect(result.current.progress.status).toBe(ExportStatus.ERROR);
   });
 
-  // Verify error state
   expect(result.current.progress.error).toBe('Network error');
 
   // Reset the export
@@ -1276,7 +1272,6 @@ test('state resets correctly after failed export and resetExport call', async ()
     result.current.resetExport();
   });
 
-  // Verify state is reset
   expect(result.current.progress.status).toBe(ExportStatus.STREAMING);
   expect(result.current.progress.error).toBeUndefined();
   expect(result.current.progress.rowsProcessed).toBe(0);

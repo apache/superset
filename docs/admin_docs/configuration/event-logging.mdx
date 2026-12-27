@@ -110,6 +110,32 @@ target of a report `Webhook` recipient. Code that
 calls an event logger's `log()` directly, or builds its own payload with
 `collect_request_payload()`, bypasses this and must redact its own data.
 
+### Audit actions
+
+Account, role and sign-in activity is sent to the configured `EVENT_LOGGER`, so it
+appears in **Security > Action Log** with the default `DBEventLogger` and reaches a custom
+logger through its `log()` method. Each event is passed with the action name below as
+`action`, the current user (if any) as `user_id`, and a single dictionary in `records`
+(`records=[payload]`); the default logger stores it in the `json` column of the `logs`
+table. Each event also increments a StatsD counter named `security.<action>`, for example
+`security.RoleCreated`.
+
+| Action | Logged when | Payload keys |
+| --- | --- | --- |
+| `RoleCreated`, `RoleUpdated`, `RoleDeleted` | A role is created, updated or deleted through the roles REST API | `role_name`, `role_id` |
+| `GroupCreated`, `GroupUpdated`, `GroupDeleted` | A group is created, updated or deleted through the groups REST API | `group_name`, `group_id` |
+| `UserCreated` | A user is created through the users REST API | `target_username`, `target_user_id`, `email` |
+| `UserUpdated` | A user is updated through the users REST API | `target_username`, `target_user_id`, `email`, `active` |
+| `UserDeleted` | A user is deleted through the users REST API | `target_username`, `target_user_id` |
+| `UserSessionsTerminated` | A user's outstanding sessions are terminated through the users REST API | `target_username`, `target_user_id` |
+| `UserLoggedIn` | A user signs in successfully | `username`, `user_id` |
+| `UserLoginFailed` | A sign-in attempt fails for an existing user | `username`, `user_id` |
+| `UserLoggedOut` | A user signs out | `username`, `user_id` |
+
+For the role, group and `User*` management actions, the payload describes the affected
+record, not the user who made the change. A failure while writing one of these events is
+logged as a warning and does not fail the request.
+
 ## StatsD Logging
 
 Superset can be configured to log events to [StatsD](https://github.com/statsd/statsd)
@@ -239,3 +265,17 @@ data fetched in the same timed window, which can include other charts' queries.
 
 The event is written before the task's SUCCESS transition, so a slow metastore or
 custom `EVENT_LOGGER` adds to async latency (one insert per logged query).
+
+### Per-chart tags on cache and query metrics
+
+No new metric names are added. Set `STATS_LOGGER_CACHE_DETAIL = True` in
+`superset_config.py` (default `False`) and, when your `STATS_LOGGER` sets
+`supports_tags = True` and accepts an optional `tags` keyword on `incr` and
+`timing`, these existing metrics are emitted with `tags={"chart_id": "<id>"}`:
+`chart_data.cache.get`, `chart_data.cache.hit`, `chart_data.cache.miss`,
+`chart_data.cache.bypass`, `chart_data.query.planning`,
+`chart_data.query.data_acquisition`, `chart_data.query.payload_assembly` and
+`chart_data.query.total`. Other metrics are not tagged. The built-in StatsD
+logger has no tag support, so it is unchanged, and the chart id is never put
+into a metric name. If a logger raises `TypeError` for the `tags` keyword, the
+metric is emitted again without tags.

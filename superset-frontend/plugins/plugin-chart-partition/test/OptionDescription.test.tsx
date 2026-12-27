@@ -36,28 +36,26 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-describe('OptionDescription', () => {
-  beforeEach(() => {
-    const props = { option: { ...defaultProps.option } };
-    render(<OptionDescription {...props} />);
-  });
+beforeEach(() => {
+  const props = { option: { ...defaultProps.option } };
+  render(<OptionDescription {...props} />);
+});
 
-  test('renders an InfoTooltip', () => {
-    const tooltipTrigger = screen.getByLabelText('Show info tooltip');
-    expect(tooltipTrigger).toBeInTheDocument();
+test('OptionDescription renders an InfoTooltip', () => {
+  const tooltipTrigger = screen.getByLabelText('Show info tooltip');
+  expect(tooltipTrigger).toBeInTheDocument();
 
-    // Perform delayed mouse hovering so tooltip could pop out
-    fireEvent.mouseOver(tooltipTrigger);
-    act(() => jest.runAllTimers());
+  // Perform delayed mouse hovering so tooltip could pop out
+  fireEvent.mouseOver(tooltipTrigger);
+  act(() => jest.runAllTimers());
 
-    const tooltip = screen.getByRole('tooltip');
-    expect(tooltip).toBeInTheDocument();
-    expect(tooltip).toHaveTextContent('Description for some option');
-  });
+  const tooltip = screen.getByRole('tooltip');
+  expect(tooltip).toBeInTheDocument();
+  expect(tooltip).toHaveTextContent('Description for some option');
+});
 
-  test('renders a span with the label', () => {
-    expect(
-      screen.getByText('Some option', { selector: 'span' }),
-    ).toBeInTheDocument();
-  });
+test('OptionDescription renders a span with the label', () => {
+  expect(
+    screen.getByText('Some option', { selector: 'span' }),
+  ).toBeInTheDocument();
 });

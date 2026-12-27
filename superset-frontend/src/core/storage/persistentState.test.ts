@@ -259,3 +259,20 @@ test('shared.remove appends ?shared=true', async () => {
       '/api/v1/extensions/myorg/myext/storage/persistent/config?shared=true',
   });
 });
+
+test('shared.set forwards frontendAccess when given', async () => {
+  const store = createPersistentState('myorg.myext');
+  await store.shared.set('config', { version: 2 }, { frontendAccess: 'read' });
+  expect(mockPut).toHaveBeenCalledWith({
+    endpoint:
+      '/api/v1/extensions/myorg/myext/storage/persistent/config?shared=true',
+    body: JSON.stringify({
+      value: { version: 2 },
+      encrypt: false,
+      codec: 'json',
+      isBinary: false,
+      frontendAccess: 'read',
+    }),
+    headers: { 'Content-Type': 'application/json' },
+  });
+});

@@ -34,6 +34,9 @@ export function expandAllLevels(levels: TreeLevel[]): number[] {
   );
 }
 
+// The dropdown needs a single element as its popup, so this cannot be `null`.
+const EMPTY_POPUP = <></>;
+
 export interface ExpandAllControlProps {
   levels: TreeLevel[];
   allOpen: boolean;
@@ -83,7 +86,7 @@ export default function ExpandAllControl({
             open={menuOpen}
             autoFocus
             destroyOnHidden
-            popupRender={menu => (menuOpen ? menu : <></>)}
+            popupRender={menu => (menuOpen ? menu : EMPTY_POPUP)}
             onOpenChange={setMenuOpen}
             menu={{
               items: openable.map(level => ({
