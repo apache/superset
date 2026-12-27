@@ -23,7 +23,8 @@ import lzma
 import struct
 import zipfile
 import zlib
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pandas as pd

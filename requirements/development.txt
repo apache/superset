@@ -970,7 +970,7 @@ python-dotenv==1.2.2
     #   testcontainers
 python-ldap==3.4.8
     # via apache-superset
-python-multipart==0.0.33
+python-multipart==0.0.37
     # via
     #   -r requirements/development.in
     #   apache-superset
@@ -1050,7 +1050,7 @@ rpds-py==0.25.0
     #   -c requirements/base-constraint.txt
     #   jsonschema
     #   referencing
-ruff==0.9.7
+ruff==0.17.8
     # via apache-superset
 s3transfer==0.16.0
     # via boto3
@@ -1087,7 +1087,7 @@ snowflake-sqlalchemy==1.11.1
     # via apache-superset
 sortedcontainers==2.4.0
     # via snowflake-connector-python
-sqlalchemy==2.0.58
+sqlalchemy==2.0.59
     # via
     #   -c requirements/base-constraint.txt
     #   alembic
