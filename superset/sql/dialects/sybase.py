@@ -61,6 +61,16 @@ class Sybase(TSQL):
             }
         }
 
+        def _parse_if(self) -> exp.Expression | None:
+            """Keep a leading IF opaque, as ASE's generic parse did before.
+
+            T-SQL's IF parser rejects valid ASE batches such as
+            ``IF 1 = 1 UPDATE t SET a = 1``; mutation checks classify the text.
+            """
+            if self._tokens[0] is self._prev:
+                return self._parse_as_command(self._prev)
+            return super()._parse_if()
+
         def parse(
             self, raw_tokens: list[Token], sql: str
         ) -> list[exp.Expression | None]:

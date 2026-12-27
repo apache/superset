@@ -3332,9 +3332,7 @@ def test_has_mutation_tsql_reads(sql: str) -> None:
             id="tsql_batch_case_10",
         ),
         pytest.param(
-            "sybase",
-            "IF 1 = 1 BEGIN UPDATE scratch_t SET a = 1 END",
-            id="tsql_batch_case_11",
+            "sybase", "IF 1 = 1 UPDATE scratch_t SET a = 1", id="tsql_batch_case_11"
         ),
         pytest.param(
             "sybase",
@@ -3512,7 +3510,7 @@ def test_has_mutation_tsql_batch(engine: str, sql: str) -> None:
             "SET NOCOUNT ON\nSELECT 1 AS enable", id="tsql_batch_read_explicit_alias"
         ),
         pytest.param(
-            "SET NOCOUNT ON\n" + "SELECT 1 AS a;\n" * 300,
+            "SET NOCOUNT ON\n" + "SELECT 1 AS a\n" * 300,
             id="tsql_batch_read_long_batch",
         ),
     ],
@@ -3545,6 +3543,110 @@ def test_has_mutation_tsql_batch_reads(engine: str, sql: str) -> None:
 def test_has_mutation_tsql_batch_reads_mssql(sql: str) -> None:
     """SQL Server-only read forms stay non-mutating."""
     assert not SQLScript(sql, "mssql").has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param(
+            "DECLARE @s DATE = '2020-01-01', @e DATE = '2020-02-01'\nSELECT 1",
+            id="declare_list_then_select",
+        ),
+        pytest.param("SET DATEFIRST 1\nSELECT 1", id="set_datefirst_then_select"),
+        pytest.param("SET STATISTICS TIME ON", id="set_statistics_time"),
+        pytest.param(
+            "SET NOCOUNT ON\nSELECT 1\nSELECT 2", id="set_then_unterminated_selects"
+        ),
+        pytest.param("IF @x IS NULL SET @x = 1", id="if_assignment"),
+        pytest.param("IF 1=1 BEGIN PRINT 'x' END", id="if_print_block"),
+        pytest.param("BEGIN SELECT 1; SELECT 2 END", id="block_split_by_semicolon"),
+        pytest.param(
+            "IF EXISTS (SELECT 1 FROM t) SELECT 1 ELSE BEGIN SELECT 2 END",
+            id="if_else_block",
+        ),
+        pytest.param(
+            "IF 1=1 SELECT CASE WHEN a = 1 THEN 1 ELSE 2 END FROM t ELSE SELECT 3",
+            id="if_case_else",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nSELECT 1 UNION SELECT 2\nSELECT 3", id="union_then_select"
+        ),
+    ],
+)
+def test_has_mutation_tsql_reads_that_work_on_master(engine: str, sql: str) -> None:
+    """Read-only batches that master allows stay allowed with Allow DML off."""
+    assert not SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param("IF 1=1 SELECT 1 ELSE DELETE FROM t", id="if_else_write"),
+        pytest.param("IF 1=1 SELECT 1 DELETE FROM t", id="if_trailing_write"),
+        pytest.param(
+            "IF 1=1 SELECT 1 ELSE BEGIN SELECT 2 DELETE FROM t END",
+            id="if_else_block_write",
+        ),
+        pytest.param("IF 1=1 p", id="if_procedure_name"),
+        pytest.param("IF 1=1 EXEC p", id="if_exec"),
+        pytest.param("IF NEXT VALUE FOR s > 1 SELECT 1", id="if_sequence_condition"),
+        pytest.param("IF 1=1 SELECT 1 INTO t", id="if_select_into"),
+        pytest.param("IF 1=1 BEGIN TRAN ELSE SELECT 1", id="if_begin_tran"),
+        pytest.param(
+            "IF 1=1 SELECT CASE WHEN a = 1 THEN 1 ELSE 2 END FROM t "
+            "ELSE INSERT INTO t VALUES (1)",
+            id="if_case_else_write",
+        ),
+        pytest.param("IF 1=1 SELECT 1 ELSE", id="if_empty_else"),
+        pytest.param("BEGIN UPDATE t SET a = 1; SELECT 2 END", id="block_write"),
+        pytest.param("BEGIN SELECT 1 UPDATE t SET a = 1", id="open_block_write"),
+        pytest.param(
+            "SET NOCOUNT ON\nSELECT 1\nINSERT t SELECT 2", id="selects_then_insert"
+        ),
+        pytest.param("SET NOCOUNT ON\nSELECT 1\nSELECT 2 INTO t", id="select_into"),
+        pytest.param(
+            "SET NOCOUNT ON\nSELECT 1\nSELECT 2\nCHECKPOINT", id="selects_then_command"
+        ),
+    ],
+)
+def test_has_mutation_tsql_split_reads_keep_writes(engine: str, sql: str) -> None:
+    """Splitting IF branches, open blocks and unterminated SELECTs keeps writes."""
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "head",
+    [
+        pytest.param("IF 1=1 SELECT 1 ELSE " * 20, id="if_else_chain"),
+        pytest.param("SET NOCOUNT ON\n" + "SELECT 1 AS a\n" * 300, id="select_run"),
+    ],
+)
+def test_tsql_split_reads_parse_volume_is_linear(
+    mocker: MockerFixture, engine: str, head: str
+) -> None:
+    """IF branches and unterminated SELECTs do not reparse the tail per split."""
+    tail = "SELECT " + ", ".join(f"{i} AS col_{i}" for i in range(3000))
+    sql = head + tail
+    parse = mocker.spy(sqlglot, "parse")
+
+    assert not SQLScript(sql, engine).has_mutation()
+
+    assert sum(len(call.args[0]) for call in parse.call_args_list) <= len(sql) * 3
+    assert sum(call.args[0] == tail for call in parse.call_args_list) == 1
+
+
+def test_tsql_if_keeps_source_text() -> None:
+    """A leading IF is classified from its text, not sqlglot's misplaced tree."""
+    sql = "IF @x IS NULL SET @x = 1"
+    (statement,) = SQLScript(sql, "mssql").statements
+    assert isinstance(statement, SQLStatement)
+    assert isinstance(statement._parsed, exp.IfBlock)
+    assert statement._parsed.meta["tsql_if_source"] == sql
+    (statement,) = SQLScript(sql, "sybase").statements
+    assert statement.format() == sql
 
 
 @pytest.mark.parametrize(
@@ -13705,7 +13807,7 @@ def test_incomplete_select_fails_closed(engine: str, sql: str) -> None:
         "PRINT",
         "GO vendor_option",
         "IF 1=1 SELECT",
-        "SET NOCOUNT ON\n" + "SELECT 1 AS a\n" * 300,
+        "SET NOCOUNT ON\n" + "SELECT 1 AS a\n" * 300 + "vendor_option",
     ],
 )
 def test_tsql_unclassified_batch_fails_closed(engine: str, sql: str) -> None:

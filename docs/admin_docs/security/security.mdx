@@ -75,6 +75,9 @@ can omit `FROM` when assigning variables (`FETCH c INTO @x`). A read-only
 and `DATETIME`, and initializers; variable assignments (`SET @x = 1`) may also
 precede a read. Prefix chains are classified without repeatedly parsing their
 remaining SQL.
+`IF ... ELSE ...` statements, `BEGIN ... END` blocks split by semicolons, and
+consecutive `SELECT` statements on separate lines without semicolons are reads
+when every condition, branch and statement is.
 Superset classifies `SELECT ... INTO` a table or temporary table and writes
 nested in a batch or control-flow block as mutations, even without semicolon
 terminators. Unreserved column names with implicit aliases, such as

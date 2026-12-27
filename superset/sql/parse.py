@@ -921,6 +921,27 @@ class _TSQLStatementTokenizer(TSQL.Tokenizer):
     COMMANDS: set[TokenType] = set()
 
 
+class _TSQLIfSource(TSQL):
+    """Parse SQL Server as T-SQL, keeping the source text of a leading ``IF``.
+
+    sqlglot reads the statement after an ``IF`` condition as part of the
+    condition or drops its ``END`` (``IF @x IS NULL SET @x = 1``), so mutation
+    checks classify the source text instead of the tree.
+    """
+
+    class Parser(TSQL.Parser):
+        """Record the statement text on a top-level ``IfBlock``."""
+
+        def _parse_if(self) -> exp.Expression | None:
+            leading = self._tokens[0] is self._prev
+            node = super()._parse_if()
+            if leading and isinstance(node, exp.IfBlock):
+                node.meta["tsql_if_source"] = self._find_sql(
+                    self._tokens[0], self._tokens[-1]
+                )
+            return node
+
+
 class BaseSQLStatement(Generic[InternalRepresentation]):
     """
     Base class for SQL statements.
@@ -2413,7 +2434,9 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
 
         def parse_with(dialect: DialectType) -> list[exp.Expression | None]:
             """Retain T-SQL's complete-syntax gate without retokenizing other SQL."""
-            statements = sqlglot.parse(script, dialect=dialect)
+            statements = sqlglot.parse(
+                script, dialect=_TSQLIfSource if dialect == Dialects.TSQL else dialect
+            )
             if dialect not in {Dialects.TSQL, Sybase}:
                 return statements
             tokens = Dialect.get_or_raise(dialect).tokenize(script)
@@ -3030,24 +3053,157 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         )
         return None if split is None else (low + 2, split, (split + 4, high - 2))
 
-    def _tsql_read_body_leaves(self, sql: str) -> list[str]:
+    # Words that end an IF condition at parenthesis depth zero, because they
+    # start the statement it guards. Any other word stays in the condition,
+    # which must then parse as a complete predicate.
+    _TSQL_STATEMENT_HEADS: frozenset[str] = frozenset(
+        {
+            "ALTER",
+            "BEGIN",
+            "BREAK",
+            "BULK",
+            "CHECKPOINT",
+            "CLOSE",
+            "COMMIT",
+            "CONTINUE",
+            "CREATE",
+            "DBCC",
+            "DEALLOCATE",
+            "DECLARE",
+            "DELETE",
+            "DENY",
+            "DROP",
+            "DUMP",
+            "EXEC",
+            "EXECUTE",
+            "FETCH",
+            "GOTO",
+            "GRANT",
+            "IF",
+            "INSERT",
+            "KILL",
+            "LOAD",
+            "MERGE",
+            "OPEN",
+            "PRINT",
+            "RAISERROR",
+            "RETURN",
+            "REVOKE",
+            "ROLLBACK",
+            "SAVE",
+            "SELECT",
+            "SET",
+            "THROW",
+            "TRUNCATE",
+            "UPDATE",
+            "USE",
+            "WAITFOR",
+            "WHILE",
+            "WITH",
+        }
+    )
+
+    # BEGIN forms that open no block closed by END.
+    _TSQL_NON_BLOCK_BEGIN: frozenset[str] = frozenset(
+        {"TRAN", "TRANSACTION", "DISTRIBUTED", "DIALOG", "CONVERSATION"}
+    )
+
+    def _tsql_peel_if(
+        self, sql: str, tokens: list[Token], words: list[str], low: int, high: int
+    ) -> list[tuple[int, int]] | None:
+        """Return the branch windows of ``IF <condition> <branch> [ELSE ...]``.
+
+        The condition must be a complete, non-mutating predicate. ``None``
+        means the IF cannot be classified.
+        """
+        condition_end = self._tsql_if_condition_end(sql, tokens, words, low, high)
+        if condition_end is None:
+            return None
+        return self._tsql_if_branches(tokens, words, condition_end, high)
+
+    def _tsql_if_condition_end(
+        self, sql: str, tokens: list[Token], words: list[str], low: int, high: int
+    ) -> int | None:
+        """Return where a read-only IF condition ends, at the guarded statement."""
+        depth = 0
+        for index in range(low + 1, high):
+            token_type = tokens[index].token_type
+            if token_type == TokenType.L_PAREN:
+                depth += 1
+            elif token_type == TokenType.R_PAREN:
+                depth -= 1
+            elif depth == 0 and words[index] in self._TSQL_STATEMENT_HEADS:
+                break
+        else:
+            return None
+        if depth or index == low + 1:
+            return None
+        condition = sql[tokens[low + 1].start : tokens[index - 1].end + 1]
+        try:
+            check = SQLStatement(
+                f"SELECT CASE WHEN {condition} THEN 1 END", self.engine
+            )
+        except SupersetParseError:
+            return None
+        if not isinstance(check._parsed, exp.Select) or check.is_mutating():
+            return None
+        return index
+
+    def _tsql_if_branches(
+        self, tokens: list[Token], words: list[str], low: int, high: int
+    ) -> list[tuple[int, int]] | None:
+        """Split IF branches at every ELSE outside parentheses, CASE and blocks.
+
+        Each window is classified on its own, so the split needs no IF/ELSE
+        pairing. Unbalanced nesting or an empty branch returns ``None``.
+        """
+        windows: list[tuple[int, int]] = []
+        start = low
+        depth = nesting = 0
+        for index in range(low, high):
+            token_type = tokens[index].token_type
+            word = words[index]
+            if token_type in {TokenType.L_PAREN, TokenType.R_PAREN}:
+                depth += 1 if token_type == TokenType.L_PAREN else -1
+            elif depth:
+                continue
+            elif word == "CASE" or (
+                word == "BEGIN"
+                and (
+                    index + 1 == high
+                    or words[index + 1] not in self._TSQL_NON_BLOCK_BEGIN
+                )
+            ):
+                nesting += 1
+            elif word == "END":
+                nesting -= 1
+            elif word == "ELSE" and nesting == 0:
+                windows.append((start, index))
+                start = index + 1
+            if depth < 0 or nesting < 0:
+                return None
+        windows.append((start, high))
+        if depth or any(first >= last for first, last in windows):
+            return None
+        return windows
+
+    def _tsql_read_body_leaves(self, sql: str) -> list[str] | None:  # noqa: C901
         """Split nested read wrappers into the bodies that still need a parse.
 
         Plain ``BEGIN … END`` blocks, ``BEGIN TRY … END TRY BEGIN CATCH …
-        END CATCH`` blocks and SET/DECLARE read prefixes are peeled on one token
-        stream, so each nesting level does not parse everything inside it
-        again. The split matches the greedy wrapper patterns of
-        ``_is_classified_read_only_command``. An empty list means only read
-        prefixes remain. Batches with a semicolon keep the statement split of
+        END CATCH`` blocks, ``IF … ELSE …`` statements and SET/DECLARE read
+        prefixes are peeled on one token stream, so each nesting level does
+        not parse everything inside it again. The split matches the greedy
+        wrapper patterns of ``_is_classified_read_only_command``. An empty list
+        means only read prefixes remain, and ``None`` an IF that cannot be
+        classified. Batches with a semicolon keep the statement split of
         ``SQLScript`` and are returned whole.
         """
         try:
             tokens = _TSQLStatementTokenizer().tokenize(sql)
         except sqlglot.errors.TokenError:
             return [sql]
-        if not tokens or any(
-            token.token_type == TokenType.SEMICOLON for token in tokens
-        ):
+        if not tokens:
             return [sql]
         words = [
             ""
@@ -3055,6 +3211,8 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             else token.text.upper()
             for token in tokens
         ]
+        if any(token.token_type == TokenType.SEMICOLON for token in tokens):
+            return None if words[0] == "IF" else [sql]
         leaves: list[str] = []
         pending = [(0, len(tokens))]
         while pending:
@@ -3065,6 +3223,20 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                     if catch:
                         pending.append(catch)
                     continue
+                if words[low] == "IF":
+                    branches = self._tsql_peel_if(sql, tokens, words, low, high)
+                    if branches is None:
+                        return None
+                    pending.extend(branches)
+                    low = high
+                    break
+                # A nested BEGIN without its END leaves the blocks unbalanced.
+                if (
+                    words[low] == "BEGIN"
+                    and low + 1 < high
+                    and words[low + 1] not in self._TSQL_BLOCK_QUALIFIERS
+                ):
+                    return None
                 stop = self._tsql_read_prefix_stop(sql, tokens, low, high)
                 if stop == low:
                     break
@@ -3073,30 +3245,75 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 leaves.append(sql[tokens[low].start : tokens[high - 1].end + 1])
         return leaves
 
+    def _is_tsql_read(self, body: str) -> bool:
+        """Require a nonempty, fully classified T-SQL body."""
+        leaves = self._tsql_read_body_leaves(body)
+        return leaves is not None and all(
+            self._is_tsql_read_leaf(leaf) for leaf in leaves
+        )
+
+    def _is_tsql_read_leaf(self, body: str, split: bool = True) -> bool:
+        """Classify one body left after peeling nested read wrappers."""
+        # A literal RAISERROR message without LOG only returns a message.
+        # Require complete arguments and classify any following SELECT.
+        if match := re.fullmatch(
+            r"RAISERROR\s*\(\s*N?'(?:[^']|'')*'\s*,\s*\d+\s*,\s*\d+\s*\)"
+            r"(?:\s+WITH\s+NOWAIT)?(?:\s+(SELECT\b.*))?",
+            body,
+            re.I | re.S,
+        ):
+            return match[1] is None or self._is_tsql_read(match[1])
+        try:
+            script = SQLScript(body, self.engine)
+            return bool(script.statements) and not script.has_mutation()
+        except RecursionError:
+            return False
+        except SupersetParseError:
+            if not split:
+                return False
+        # Statements of a batch need no terminator, so a run of queries such as
+        # `SELECT 1` and `SELECT 2` on separate lines does not parse as one.
+        pieces = self._tsql_split_selects(body)
+        return len(pieces) > 1 and all(
+            self._is_tsql_read_leaf(piece, split=False) for piece in pieces
+        )
+
+    def _tsql_split_selects(self, sql: str) -> list[str]:
+        """Split at each SELECT that can only start a new statement.
+
+        Every piece is classified on its own, so a split inside a statement
+        leaves a fragment that fails to parse and stays unclassified.
+        """
+        try:
+            tokens = _TSQLStatementTokenizer().tokenize(sql)
+        except sqlglot.errors.TokenError:
+            return [sql]
+        starts = [0]
+        depth = 0
+        for index, token in enumerate(tokens):
+            if token.token_type == TokenType.L_PAREN:
+                depth += 1
+            elif token.token_type == TokenType.R_PAREN:
+                depth -= 1
+            elif (
+                index
+                and depth == 0
+                and token.token_type == TokenType.SELECT
+                and tokens[index - 1].text.upper()
+                not in {"UNION", "INTERSECT", "EXCEPT", "ALL", "DISTINCT", "FOR", "AS"}
+            ):
+                starts.append(index)
+        ends = [*starts[1:], len(tokens)]
+        return [
+            sql[tokens[start].start : tokens[end - 1].end + 1]
+            for start, end in zip(starts, ends, strict=True)
+            if start < end
+        ]
+
     def _is_classified_read_only_command(self, command: exp.Command) -> bool:  # noqa: C901
         """Recognize complete T-SQL reads, not merely the absence of writes."""
         sql = command.sql(dialect=self._dialect, comments=False).strip()
-
-        def is_read(body: str) -> bool:
-            """Require a nonempty, fully classified body."""
-            return all(is_read_leaf(leaf) for leaf in self._tsql_read_body_leaves(body))
-
-        def is_read_leaf(body: str) -> bool:
-            """Classify one body left after peeling nested read wrappers."""
-            # A literal RAISERROR message without LOG only returns a message.
-            # Require complete arguments and classify any following SELECT.
-            if match := re.fullmatch(
-                r"RAISERROR\s*\(\s*N?'(?:[^']|'')*'\s*,\s*\d+\s*,\s*\d+\s*\)"
-                r"(?:\s+WITH\s+NOWAIT)?(?:\s+(SELECT\b.*))?",
-                body,
-                re.I | re.S,
-            ):
-                return match[1] is None or is_read(match[1])
-            try:
-                script = SQLScript(body, self.engine)
-                return bool(script.statements) and not script.has_mutation()
-            except (SupersetParseError, RecursionError):
-                return False
+        is_read = self._is_tsql_read
 
         # These exceptions consume the complete syntax. Unknown suffixes must
         # themselves parse as complete reads; the keyword scan is not a parser.
@@ -3117,6 +3334,14 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             if re.fullmatch(rf"{lifecycle}(?:\s+{lifecycle})*", body, re.I):
                 return True
             return is_read(body)
+        # An unterminated block is read when its body is; a later END lands in
+        # a separate statement, which is classified on its own.
+        if (match := re.fullmatch(r"BEGIN\s+(\S+.*)", sql, re.I | re.S)) and match[
+            1
+        ].split(maxsplit=1)[0].upper() not in self._TSQL_BLOCK_QUALIFIERS:
+            return is_read(match[1])
+        if re.match(r"IF\b", sql, re.I):
+            return is_read(sql)
         if offset := self._tsql_read_prefix_end(sql):
             return offset == len(sql) or is_read(sql[offset:])
         # Without FROM, require an INTO list so a lone unknown argument
@@ -3168,6 +3393,15 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         # Transact-SQL scan decides them on its own.
         if self._is_tsql_cursor_statement():
             return self._has_tsql_unmodeled_write()
+
+        # sqlglot's IF tree can misplace the guarded statement, so a leading
+        # IF is classified from its source text, failing closed.
+        if (
+            self._dialect in {Dialects.TSQL, Sybase}
+            and isinstance(self._parsed, exp.IfBlock)
+            and (source := self._parsed.meta.get("tsql_if_source"))
+        ):
+            return not self._is_tsql_read(source)
 
         mutating_nodes = (
             exp.Insert,
