@@ -215,7 +215,7 @@ function FilterSelect({
   useEffect(() => {
     publish(unavailable ? [] : selected);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected, unavailable]);
+  }, [selected, unavailable, exclude]);
 
   const options = useMemo(
     () =>

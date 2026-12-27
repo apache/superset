@@ -513,3 +513,30 @@ test('an excluding single-value filter says so and publishes the exclusion', asy
     exclude: true,
   });
 });
+
+test('turning exclusion on republishes the selection as an exclusion', () => {
+  const initial = {
+    ...widget,
+    props: { ...widget.props, options: ['north'], defaultSelection: ['north'] },
+  };
+  const { rerender } = render(<FilterSelectRenderer {...initial} />);
+  expect(widget.setFilterValue).toHaveBeenLastCalledWith({
+    datasetId: 13,
+    column: 'region',
+    values: ['north'],
+  });
+
+  rerender(
+    <FilterSelectRenderer
+      {...initial}
+      props={{ ...initial.props, exclude: true }}
+    />,
+  );
+
+  expect(widget.setFilterValue).toHaveBeenLastCalledWith({
+    datasetId: 13,
+    column: 'region',
+    values: ['north'],
+    exclude: true,
+  });
+});

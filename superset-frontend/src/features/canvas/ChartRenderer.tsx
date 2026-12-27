@@ -204,7 +204,11 @@ export function chartFormData(
     extra_form_data: {
       ...extra,
       ...(queryFilters.length ? { filters: queryFilters } : {}),
-      ...(range && !queryFilters.some(({ op }) => op === 'TEMPORAL_RANGE')
+      // The chart's own range wins over a range on another column: the
+      // server sets every TEMPORAL_RANGE filter to one range either way.
+      ...(range &&
+      (ownRange !== undefined ||
+        !queryFilters.some(({ op }) => op === 'TEMPORAL_RANGE'))
         ? { time_range: range }
         : {}),
     },

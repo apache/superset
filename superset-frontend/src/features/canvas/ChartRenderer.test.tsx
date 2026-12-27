@@ -155,6 +155,16 @@ test("a time range on the chart's own time column becomes its time_range", () =>
   ).toEqual({
     filters: [{ col: 'ds', op: 'TEMPORAL_RANGE', val: 'Last week' }],
   });
+  // With a range on another column too, the chart's own still applies.
+  expect(
+    chartFormData(timed, [
+      { col: 'ds', op: 'TEMPORAL_RANGE', val: '1990 : 2005' },
+      { col: 'created', op: 'TEMPORAL_RANGE', val: 'Last week' },
+    ]).extra_form_data,
+  ).toEqual({
+    filters: [{ col: 'created', op: 'TEMPORAL_RANGE', val: 'Last week' }],
+    time_range: '1990 : 2005',
+  });
 });
 
 test('the form data keeps the saved params, fills control defaults and names the chart and dataset', () => {

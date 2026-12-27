@@ -616,6 +616,22 @@ def test_a_filter_on_an_unreadable_dataset_is_reported_not_placed() -> None:
     assert "filter-region" in adds(readable.ops)
 
 
+def test_a_time_filter_on_an_unreadable_dataset_is_still_placed() -> None:
+    position = dashboard(
+        component("ROW", "ROW-1", ["CHART-1"]),
+        **{"CHART-1": component("CHART", "CHART-1", chartId=1)},
+    )
+    metadata = {
+        "native_filter_configuration": [
+            select_filter("when", filterType="filter_time"),
+        ]
+    }
+    result = convert_dashboard(position, metadata, CHARTS, readable_datasets=set())
+
+    assert "filter-when" in adds(result.ops)
+    assert "unreadable_dataset" not in [i.code for i in result.report]
+
+
 def test_numeric_select_defaults_become_strings() -> None:
     position = dashboard(
         component("ROW", "ROW-1", ["CHART-1"]),

@@ -630,8 +630,10 @@ class _Converter:
         target = targets[0] if targets else {}
         dataset_id = target.get("datasetId")
         column = (target.get("column") or {}).get("name")
+        # A time filter keeps no dataset (see below), so only a select is
+        # held back by one the converting user cannot read.
         if (
-            filter_type in {"filter_select", "filter_time"}
+            filter_type == "filter_select"
             and isinstance(dataset_id, int)
             and self.readable_datasets is not None
             and dataset_id not in self.readable_datasets
