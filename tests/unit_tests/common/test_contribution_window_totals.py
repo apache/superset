@@ -22,14 +22,18 @@ from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, patch, PropertyMock
 
 import pandas as pd
 import pyarrow as pa
 import pytest
 from flask import current_app
+from flask.testing import FlaskClient
+from pytest_mock import MockerFixture
 from superset_core.semantic_layers.types import SemanticResult
+from superset_core.semantic_layers.view import SemanticView as ProviderView
 
+from superset.charts.data.api import ChartDataRestApi
 from superset.common.db_query_status import QueryStatus
 from superset.common.query_context import QueryContext
 from superset.common.query_context_processor import (
@@ -532,3 +536,173 @@ def test_sql_window_keeps_its_own_metrics(app_context: None) -> None:
 
     assert context.queries[1].metric_names == ["revenue"]
     assert context.cache_values["queries"][1]["metrics"] == ["revenue"]
+
+
+def _two_pages(
+    first_metrics: list[Any],
+    second_metrics: list[Any],
+    verbose_map: dict[str, str] | None = None,
+) -> tuple[list[QueryObject], dict[str, Any]]:
+    """Two pages over one window on ``revenue``, and their cache values."""
+    datasource = MagicMock()
+    datasource.verbose_map = verbose_map or {}
+    shared: dict[str, Any] = {"datasource": datasource, "columns": ["region"]}
+    queries = [
+        QueryObject(
+            metrics=metrics,
+            row_limit=2,
+            post_processing=[_contribution(3)],
+            **shared,
+        )
+        for metrics in (first_metrics, second_metrics)
+    ]
+    queries.append(
+        QueryObject(metrics=["revenue"], row_limit=3, is_window_totals=True, **shared)
+    )
+    return queries, {"queries": [query.to_dict() for query in queries]}
+
+
+@pytest.mark.parametrize(
+    "first_metrics, second_metrics",
+    [
+        (["units", "revenue"], ["cost", "revenue"]),
+        (["cost", "revenue"], ["units", "revenue"]),
+    ],
+)
+def test_semantic_window_refuses_pages_with_different_metrics(
+    app_context: None, first_metrics: list[str], second_metrics: list[str]
+) -> None:
+    """One window serves every page of a request. On a semantic view its
+    groups depend on the metrics it selects, so pages that select different
+    metrics cannot share it: whichever page's metrics it took, another page's
+    shares would come from the wrong groups. Refused in either page order."""
+    queries, cache_values = _two_pages(first_metrics, second_metrics)
+
+    with pytest.raises(QueryObjectValidationError, match="same metrics"):
+        normalize_contribution_totals(queries, cache_values, select_page_metrics=True)
+
+
+def _sql_metric(expression: str) -> dict[str, Any]:
+    return {"expressionType": "SQL", "sqlExpression": expression, "label": "revenue"}
+
+
+@pytest.mark.parametrize(
+    "first_metric, second_metric, verbose_map",
+    [
+        pytest.param(
+            _sql_metric("SUM(revenue)"), _sql_metric("AVG(revenue)"), {}, id="adhoc"
+        ),
+        pytest.param(
+            "rev_a", "rev_b", {"rev_a": "Revenue", "rev_b": "Revenue"}, id="verbose"
+        ),
+    ],
+)
+def test_semantic_window_refuses_different_metrics_under_one_label(
+    app_context: None,
+    first_metric: Any,
+    second_metric: Any,
+    verbose_map: dict[str, str],
+) -> None:
+    """Pages are compared by what their metrics are, not by how they are
+    labeled: two metrics that share a label are still different metrics."""
+    queries, cache_values = _two_pages([first_metric], [second_metric], verbose_map)
+    assert queries[0].metric_names == queries[1].metric_names
+
+    with pytest.raises(QueryObjectValidationError, match="same metrics"):
+        normalize_contribution_totals(queries, cache_values, select_page_metrics=True)
+
+
+def test_semantic_window_serves_pages_with_the_same_adhoc_metric(
+    app_context: None,
+) -> None:
+    """The order of an ad-hoc metric's keys is not part of its definition."""
+    metric = _sql_metric("SUM(revenue)")
+    queries, cache_values = _two_pages([metric], [dict(reversed(metric.items()))])
+
+    assert normalize_contribution_totals(
+        queries, cache_values, select_page_metrics=True
+    ) == ([0, 1], 2)
+
+
+@pytest.mark.parametrize("run_async", [False, True], ids=["sync", "async"])
+def test_chart_data_returns_400_for_pages_with_different_metrics(
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+    run_async: bool,
+) -> None:
+    """The refusal reaches an API caller as a 400, before a query runs or an
+    async task is submitted."""
+    provider = MagicMock(spec=ProviderView)
+    provider.features = frozenset()
+    provider.get_dimensions.return_value = set()
+    provider.get_metrics.return_value = set()
+    mocker.patch.object(
+        SemanticView, "implementation", new_callable=PropertyMock, return_value=provider
+    )
+    mocker.patch(
+        "superset.common.query_context_factory.DatasourceDAO.get_datasource",
+        return_value=SemanticView(id=7, name="Sales", configuration="{}"),
+    )
+    mocker.patch.object(ChartDataRestApi, "_should_run_async", return_value=run_async)
+    submit = mocker.patch.object(ChartDataRestApi, "_run_async")
+    run = mocker.patch.object(ChartDataRestApi, "_get_data_response")
+    page = {
+        "columns": ["region"],
+        "row_limit": 2,
+        "post_processing": [_contribution(3)],
+    }
+
+    response = client.post(
+        "/api/v1/chart/data",
+        json={
+            "datasource": {"id": 7, "type": "semantic_view"},
+            "queries": [
+                {**page, "metrics": ["units", "revenue"]},
+                {**page, "metrics": ["cost", "revenue"]},
+                {
+                    "columns": ["region"],
+                    "metrics": ["revenue"],
+                    "row_limit": 3,
+                    "is_window_totals": True,
+                },
+            ],
+            "result_format": "json",
+            "result_type": "full",
+        },
+    )
+
+    assert response.status_code == 400
+    assert "to select the same metrics" in response.get_json()["message"]
+    submit.assert_not_called()
+    run.assert_not_called()
+
+
+def test_semantic_window_serves_pages_with_the_same_metrics(
+    app_context: None,
+) -> None:
+    """Pages that select the same metrics share one window, which selects
+    them. Normalization runs more than once per request and gives the same
+    window each time."""
+    queries, cache_values = _two_pages(["units", "revenue"], ["revenue", "units"])
+    first, second, window = queries
+
+    for _ in range(2):
+        assert normalize_contribution_totals(
+            queries, cache_values, select_page_metrics=True
+        ) == ([0, 1], 2)
+        assert window.metric_names == ["revenue", "units"]
+        assert cache_values["queries"][2]["metrics"] == ["revenue", "units"]
+
+    # The pages themselves are untouched.
+    assert first.metric_names == ["units", "revenue"]
+    assert second.metric_names == ["revenue", "units"]
+
+
+def test_sql_window_serves_pages_with_different_metrics(app_context: None) -> None:
+    """A SQL window's groups do not depend on the metrics it selects, so pages
+    with different metrics still share it, and it keeps its own metrics."""
+    queries, cache_values = _two_pages(["units", "revenue"], ["cost", "revenue"])
+
+    assert normalize_contribution_totals(queries, cache_values) == ([0, 1], 2)
+    assert queries[2].metric_names == ["revenue"]

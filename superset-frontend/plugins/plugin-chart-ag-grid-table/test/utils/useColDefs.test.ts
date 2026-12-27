@@ -1306,3 +1306,135 @@ test('valueGetter handles missing node or rowIndex gracefully', () => {
   expect(serverGetter({})).toBe(2 * 5 + 1);
   expect(serverGetter({ node: {} })).toBe(11);
 });
+
+test('a Cell bars rule gets a value range even with the general cell bars toggle off', () => {
+  const salesCol = makeColumn({
+    key: 'sales',
+    label: 'Sales',
+    dataType: GenericDataType.Numeric,
+    isNumeric: true,
+    isMetric: true,
+  });
+  const otherCol = makeColumn({
+    key: 'other',
+    label: 'Other',
+    dataType: GenericDataType.Numeric,
+    isNumeric: true,
+    isMetric: true,
+  });
+  const cellBarFormatter = {
+    column: 'sales',
+    objectFormatting: ObjectFormattingEnum.CELL_BAR,
+    getColorFromValue: () => '#FF0000',
+  };
+
+  const { result } = renderHook(
+    () =>
+      useColDefs({
+        ...defaultProps,
+        showCellBars: false,
+        columns: [salesCol, otherCol],
+        data: [
+          { sales: 10, other: 1 },
+          { sales: '40', other: 2 },
+        ],
+        columnColorFormatters: [cellBarFormatter],
+      }),
+    { wrapper: defaultThemeWrapper },
+  );
+
+  const [salesDef, otherDef] = result.current;
+  expect(salesDef.cellRendererParams.cellBarFormatters).toEqual([
+    cellBarFormatter,
+  ]);
+  expect(salesDef.cellRendererParams.cellBarValueRange).toEqual([10, 40]);
+  expect(otherDef.cellRendererParams.cellBarFormatters).toEqual([]);
+  expect(otherDef.cellRendererParams.cellBarValueRange).toBeNull();
+});
+
+const numericMetric = (key: string) =>
+  makeColumn({
+    key,
+    label: key,
+    dataType: GenericDataType.Numeric,
+    isNumeric: true,
+    isMetric: true,
+  });
+
+const cellBarRule = (overrides: Record<string, unknown> = {}) => ({
+  column: 'sales',
+  objectFormatting: ObjectFormattingEnum.CELL_BAR,
+  getColorFromValue: () => '#FF0000',
+  ...overrides,
+});
+
+const renderCellBarColDefs = (
+  columnColorFormatters: ReturnType<typeof cellBarRule>[],
+  overrides: Record<string, unknown> = {},
+) =>
+  renderHook(
+    () =>
+      useColDefs({
+        ...defaultProps,
+        columns: [numericMetric('sales'), numericMetric('other')],
+        data: [
+          { sales: 10, other: 1 },
+          { sales: 40, other: 2 },
+        ],
+        columnColorFormatters,
+        ...overrides,
+      }),
+    { wrapper: defaultThemeWrapper },
+  ).result.current.map(def => def.cellRendererParams);
+
+test('a Cell bars rule goes to the column it formats, not the one it reads', () => {
+  const rule = cellBarRule({ columnFormatting: 'other' });
+  const [sales, other] = renderCellBarColDefs([rule]);
+  expect(sales.cellBarFormatters).toEqual([]);
+  expect(other.cellBarFormatters).toEqual([rule]);
+  expect(other.cellBarValueRange).toEqual([1, 2]);
+});
+
+test('a Cell bars rule on a Main comparison column gets the range of its row values', () => {
+  const rule = cellBarRule({ column: 'Main sales', columnFormatting: 'sales' });
+  const [main] = renderCellBarColDefs([rule], {
+    columns: [numericMetric('Main sales')],
+    data: [{ 'Main sales': 10 }, { 'Main sales': 40 }],
+  });
+  expect(main.cellBarFormatters).toEqual([rule]);
+  expect(main.cellBarValueRange).toEqual([10, 40]);
+});
+
+test('an entire-row rule draws no Cell bars, even on a column of that name', () => {
+  const { ENTIRE_ROW } = ObjectFormattingEnum;
+  const [column] = renderCellBarColDefs(
+    [cellBarRule({ columnFormatting: ENTIRE_ROW })],
+    {
+      columns: [numericMetric(ENTIRE_ROW)],
+      data: [{ [ENTIRE_ROW]: 1 }],
+    },
+  );
+  expect(column.cellBarFormatters).toEqual([]);
+});
+
+test('Cell bars rules leave the general cell bars on, other rules turn them off', () => {
+  const withCellBarRule = renderCellBarColDefs([cellBarRule()], {
+    showCellBars: true,
+  });
+  expect(withCellBarRule.map(params => params.valueRange)).toEqual([
+    [10, 40],
+    [1, 2],
+  ]);
+
+  const withBackgroundRule = renderCellBarColDefs(
+    [
+      cellBarRule(),
+      cellBarRule({ objectFormatting: ObjectFormattingEnum.BACKGROUND_COLOR }),
+    ],
+    { showCellBars: true },
+  );
+  expect(withBackgroundRule.map(params => params.valueRange)).toEqual([
+    false,
+    false,
+  ]);
+});

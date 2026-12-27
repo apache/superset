@@ -381,6 +381,33 @@ def test_select_star(mocker: MockerFixture) -> None:
     assert sql == "SELECT\n  a\nFROM my_schema.my_table\nLIMIT ?\nOFFSET ?"
 
 
+def test_select_star_unparseable(mocker: MockerFixture) -> None:
+    """
+    ``select_star`` returns the compiled query unformatted when sqlglot can't
+    parse it, instead of failing.
+
+    Indenting is cosmetic, but the dataset API builds the preview query after
+    the dataset is saved, so an error here used to leave a half-created dataset
+    behind a "Fatal error".
+    """
+    database = mocker.MagicMock()
+    database.compile_sqla_query = lambda query, catalog, schema: (
+        "SELECT * FROM my_table ROWS 1 TO 100"
+    )
+
+    sql = BaseEngineSpec.select_star(
+        database=database,
+        table=Table("my_table"),
+        dialect=sqlite.dialect(),
+        limit=100,
+        show_cols=False,
+        indent=True,
+        latest_partition=False,
+    )
+
+    assert sql == "SELECT * FROM my_table ROWS 1 TO 100"
+
+
 def test_extra_table_metadata(mocker: MockerFixture) -> None:
     """
     Test the deprecated `extra_table_metadata` method.

@@ -15,8 +15,10 @@
 # specific language governing permissions and limitations
 # under the License.
 import re
-from typing import Any, Mapping, Union
+from collections.abc import Mapping
+from typing import Any, Union
 
+from flask_babel import lazy_gettext as _
 from marshmallow import (
     fields,
     post_dump,
@@ -45,6 +47,7 @@ from superset.time_range_limits.policy import (
 )
 from superset.utils import json
 from superset.utils.date_parser import get_since_until
+from superset.utils.i18n import is_asset_translation_enabled, translate_many
 from superset.utils.schema import (
     DiscardIsManagedExternallyMixin,
     validate_external_url,
@@ -87,6 +90,13 @@ description_description = "A description for the dashboard."
 localized_title_description = (
     "The dashboard title resolved for the viewer's locale (read-only). "
     "Falls back to dashboard_title when no translation applies."
+)
+localized_native_filter_names_description = (
+    "Native filter names resolved for the viewer's locale, as a mapping of "
+    "filter id to translated name (read-only). Only filters whose name actually "
+    "translates are included; the canonical name in json_metadata is unchanged "
+    "and remains what the filters-config modal edits. Null when asset-metadata "
+    "translation is disabled or nothing translates."
 )
 slug_description = "Unique identifying part for the web address of the dashboard."
 editors_description = (
@@ -141,6 +151,12 @@ CUSTOM_TIME_PRESET_REGEX = re.compile(
 )
 
 
+def validate_dashboard_title(value: str) -> None:
+    """Reject whitespace-only titles while preserving untitled dashboard support."""
+    if value and not value.replace("\ufeff", "").strip():
+        raise ValidationError([_("Name cannot consist of whitespace only.")])
+
+
 def validate_position_json(value: Union[bytes, bytearray, str]) -> None:
     """
     ``position_json`` holds the dashboard layout, a mapping of component id to
@@ -178,6 +194,18 @@ def validate_json_metadata(value: Union[bytes, bytearray, str]) -> None:
 # styling (including ``url(...)`` referencing relative paths or ``data:`` image
 # URIs) is left untouched.
 _CSS_SCRIPT_SCHEME = r"(?:javascript|vbscript|livescript|mocha)\s*:"
+# The start of an absolute or protocol-relative target: ``scheme://host``,
+# ``//host`` (URL parsing reads ``\`` as ``/`` there), or one of the special
+# schemes, which resolve to a host with or without the slashes
+# (``http:host``, ``http:/host``).
+_CSS_EXTERNAL_TARGET = (
+    r"(?:(?:https?|wss?|ftp|file):|(?:[a-z][a-z0-9+.\-]*:)?//|[/\\]{2})"
+)
+# ``url(`` up to its target. The optional quote owns the whitespace after it,
+# so a long run of whitespace is only ever scanned once.
+_CSS_URL_OPEN = r"url\(\s*(?:['\"]\s*)?"
+_CSS_EXTERNAL_URL = re.compile(_CSS_URL_OPEN + _CSS_EXTERNAL_TARGET, re.IGNORECASE)
+_CSS_EXTERNAL_REFERENCE = re.compile(_CSS_EXTERNAL_TARGET, re.IGNORECASE)
 _DANGEROUS_CSS_PATTERNS: tuple[tuple[str, "re.Pattern[str]"], ...] = (
     # Legacy IE dynamic expressions, e.g. ``width: expression(alert(1))``.
     ("expression(", re.compile(r"expression\s*\(", re.IGNORECASE)),
@@ -189,9 +217,223 @@ _DANGEROUS_CSS_PATTERNS: tuple[tuple[str, "re.Pattern[str]"], ...] = (
     # are intentionally not matched here.
     (
         "url() with script scheme",
-        re.compile(r"url\(\s*['\"]?\s*" + _CSS_SCRIPT_SCHEME, re.IGNORECASE),
+        re.compile(_CSS_URL_OPEN + _CSS_SCRIPT_SCHEME, re.IGNORECASE),
     ),
+    # url(...) pointing at an absolute or protocol-relative location (e.g.
+    # ``http://host/...`` or ``//host/...``). Such references are resolved by
+    # the rendering browser, so custom css is restricted to relative paths and
+    # ``data:`` URIs, consistent with the ``@import`` restriction above.
+    # Relative paths (``/static/...``) and ``data:`` URIs stay allowed.
+    ("url() with external reference", _CSS_EXTERNAL_URL),
 )
+_CSS_ESCAPE = re.compile(
+    r"\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\r\n\f])?|(\r\n|[\r\n\f])|(.))",
+    re.DOTALL,
+)
+_CSS_NEWLINE = re.compile(r"\r\n?|\f")
+# URL parsing drops tabs and newlines anywhere in a URL, and leading control
+# characters and spaces.
+_URL_IGNORED = re.compile(r"[\t\n\r]")
+_URL_LEADING = "".join(map(chr, range(0x21)))
+_CSS_NAME_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+)
+# Longest function name the scanner needs to tell apart.
+_CSS_NAME_WINDOW = 32
+
+
+def _decode_css_escape(match: "re.Match[str]") -> str:
+    if hex_digits := match.group(1):
+        codepoint = int(hex_digits, 16)
+        if codepoint == 0 or 0xD800 <= codepoint <= 0xDFFF or codepoint > 0x10FFFF:
+            return "\ufffd"
+        return chr(codepoint)
+    if match.group(2):
+        # An escaped newline is a line continuation inside a string.
+        return ""
+    return match.group(3)
+
+
+def _read_css_string(text: str, start: int) -> tuple[str, int]:
+    """Read the quoted string opening at ``start``.
+
+    Returns its value with escapes expanded, and the index just past it. As in
+    a CSS tokenizer, the string ends at the matching quote, at an unescaped
+    newline (which is left in place), or at the end of the input.
+    """
+    quote = text[start]
+    value: list[str] = []
+    pos = start + 1
+    while pos < len(text):
+        char = text[pos]
+        if char == quote:
+            return "".join(value), pos + 1
+        if char == "\n":
+            break
+        if char == "\\" and (match := _CSS_ESCAPE.match(text, pos)):
+            value.append(_decode_css_escape(match))
+            pos = match.end()
+            continue
+        if char != "\\":
+            value.append(char)
+        pos += 1
+    return "".join(value), pos
+
+
+def _read_css_unquoted_url(text: str, start: int) -> tuple[str, int]:
+    """Read an unquoted ``url(...)`` target starting at ``start``.
+
+    Returns its value with escapes expanded, and the index of the closing
+    ``)`` (or the end of the input). Quotes and comment delimiters have no
+    special meaning in here.
+    """
+    value: list[str] = []
+    pos = start
+    while pos < len(text) and (char := text[pos]) != ")":
+        if char == "\\":
+            match = _CSS_ESCAPE.match(text, pos)
+            if match and not match.group(2):
+                value.append(_decode_css_escape(match))
+                pos = match.end()
+                continue
+        else:
+            value.append(char)
+        pos += 1
+    return "".join(value), pos
+
+
+class _CSSScanner:
+    """Reads CSS the way a CSS tokenizer does.
+
+    ``out`` collects the text with comments dropped and escape sequences
+    expanded, so the patterns above see what the browser will actually parse.
+    ``targets`` collects a ``(function, target)`` pair for every ``url(...)``
+    target and every string inside an ``image-set(...)``.
+
+    Strings and unquoted ``url(...)`` targets are read as units: comment
+    delimiters inside them are content, not comments, and a ``;`` inside one
+    does not end the declaration it sits in.
+    """
+
+    def __init__(self, text: str) -> None:
+        self.text = _CSS_NEWLINE.sub("\n", text).replace("\x00", "\ufffd")
+        self.pos = 0
+        self.out: list[str] = []
+        self.targets: list[tuple[str, str]] = []
+        # The identifier that ends right before the current position, if any.
+        self.name = ""
+        self.in_image_set = False
+
+    def scan(self) -> None:
+        text = self.text
+        while self.pos < len(text):
+            char = text[self.pos]
+            if char == "\\" and (match := _CSS_ESCAPE.match(text, self.pos)):
+                self._escape(match)
+            elif char in "\"'":
+                value = self._string()
+                if self.in_image_set:
+                    self.targets.append(("image-set()", value))
+            elif char == "/" and text.startswith("/*", self.pos):
+                self._comment()
+            elif char == "<" and text.startswith("<!--", self.pos):
+                self.out.append("<!--")
+                self.name = ""
+                self.pos += 4
+            elif char == "(":
+                self._open_paren()
+            else:
+                self._other(char)
+
+    def _escape(self, match: "re.Match[str]") -> None:
+        decoded = _decode_css_escape(match)
+        self.out.append(decoded)
+        # An escaped character is part of a name; a backslash-newline is not an
+        # escape outside a string.
+        self.name = (self.name + decoded)[-_CSS_NAME_WINDOW:] if decoded else ""
+        self.pos = match.end()
+
+    def _string(self) -> str:
+        quote = self.text[self.pos]
+        value, self.pos = _read_css_string(self.text, self.pos)
+        self.out.append(quote + value + quote)
+        self.name = ""
+        return value
+
+    def _comment(self) -> None:
+        end = self.text.find("*/", self.pos + 2)
+        if end == -1:
+            # An unterminated comment: keep the rest visible to the patterns
+            # rather than dropping it.
+            rest = self.text[self.pos :]
+            self.out.append(_CSS_ESCAPE.sub(_decode_css_escape, rest))
+            self.pos = len(self.text)
+            return
+        self.name = ""
+        self.pos = end + 2
+
+    def _open_paren(self) -> None:
+        function, self.name = self.name.lower(), ""
+        self.out.append("(")
+        self.pos += 1
+        if function == "url":
+            self._url_target()
+        elif function.endswith("image-set"):
+            self.in_image_set = True
+
+    def _url_target(self) -> None:
+        text = self.text
+        start = self.pos
+        while self.pos < len(text) and text[self.pos] in " \t\n":
+            self.pos += 1
+        self.out.append(text[start : self.pos])
+        if self.pos < len(text) and text[self.pos] in "\"'":
+            value = self._string()
+        else:
+            value, self.pos = _read_css_unquoted_url(text, self.pos)
+            self.out.append(value)
+        self.targets.append(("url()", value))
+
+    def _other(self, char: str) -> None:
+        if char in ";{}":
+            self.in_image_set = False
+        # ``#`` and ``@`` start hash and at-keyword tokens, so a name that
+        # follows one is not a function name.
+        if char in _CSS_NAME_CHARS or char in "#@" or char >= "\x80":
+            self.name = (self.name + char)[-_CSS_NAME_WINDOW:]
+        else:
+            self.name = ""
+        self.out.append(char)
+        self.pos += 1
+
+
+def _normalize_css(text: str) -> tuple[str, list[tuple[str, str]]]:
+    """Return ``text`` as a CSS tokenizer reads it, and the targets it holds.
+
+    See ``_CSSScanner``.
+    """
+    scanner = _CSSScanner(text)
+    scanner.scan()
+    return "".join(scanner.out), scanner.targets
+
+
+def _strip_css_comments(text: str) -> str:
+    """Drop every ``/* ... */`` run, wherever it sits."""
+    parts: list[str] = []
+    pos = 0
+    while (start := text.find("/*", pos)) != -1:
+        end = text.find("*/", start + 2)
+        if end == -1:
+            break
+        parts.append(text[pos:start])
+        pos = end + 2
+    parts.append(text[pos:])
+    return "".join(parts)
+
+
+def _is_external_reference(target: str) -> bool:
+    target = _URL_IGNORED.sub("", target).lstrip(_URL_LEADING)
+    return _CSS_EXTERNAL_REFERENCE.match(target) is not None
 
 
 def validate_css(value: Union[bytes, bytearray, str, None]) -> None:
@@ -199,12 +441,12 @@ def validate_css(value: Union[bytes, bytearray, str, None]) -> None:
 
     Lightweight input hardening for the user-supplied ``css`` field, which is
     persisted and re-served into the dashboard page. Blocks ``expression(``,
-    script-scheme URIs (e.g. ``javascript:``), ``@import``, and ``url(...)``
-    referencing a script scheme, while leaving ordinary styling intact.
-
-    CSS escape sequences (e.g. ``\\6a avascript:``) are not expanded before
-    matching, so this validator is a first-line filter and not a complete XSS
-    sanitiser; it should not be treated as a substitute for other defences.
+    script-scheme URIs (e.g. ``javascript:``), ``@import``, ``url(...)``
+    referencing a script scheme, and ``url(...)`` pointing at an absolute or
+    protocol-relative location, while leaving ordinary styling (relative paths
+    and ``data:`` URIs) intact. Comments are dropped and escape sequences
+    expanded before matching, and ``url(...)`` targets and the strings inside
+    ``image-set(...)`` are checked the way URL parsing reads them.
     """
     if not value:
         return
@@ -212,9 +454,26 @@ def validate_css(value: Union[bytes, bytearray, str, None]) -> None:
         text = value.decode("utf-8", errors="ignore")
     else:
         text = value
-    for label, pattern in _DANGEROUS_CSS_PATTERNS:
-        if pattern.search(text):
-            raise ValidationError(f"CSS contains a disallowed construct ({label}).")
+    normalized, targets = _normalize_css(text)
+    # Also match with every ``/* ... */`` run dropped, in a string or not, so
+    # text that only lines up once such a run is removed is still caught.
+    loose = _CSS_ESCAPE.sub(_decode_css_escape, _strip_css_comments(text))
+    for candidate in (normalized, loose):
+        for label, pattern in _DANGEROUS_CSS_PATTERNS:
+            if pattern.search(candidate):
+                raise ValidationError(f"CSS contains a disallowed construct ({label}).")
+        # Tabs and newlines don't survive URL parsing, so look again without
+        # them.
+        if _CSS_EXTERNAL_URL.search(_URL_IGNORED.sub("", candidate)):
+            raise ValidationError(
+                "CSS contains a disallowed construct (url() with external reference)."
+            )
+    for function, target in targets:
+        if _is_external_reference(target):
+            raise ValidationError(
+                f"CSS contains a disallowed construct ({function} with external "
+                "reference)."
+            )
 
 
 class SharedLabelsColorsField(fields.Field):
@@ -366,6 +625,34 @@ class ThemeSchema(Schema):
     json_data = fields.String()
 
 
+def _native_filter_ids_by_name(json_metadata: str | None) -> dict[str, list[str]]:
+    """Parse ``json_metadata`` into ``{canonical_name: [filter_id, ...]}``.
+
+    Tolerant of absent or malformed metadata -- returns an empty mapping rather
+    than raising, so a bad blob never breaks serialization.
+    """
+    try:
+        metadata = json.loads(json_metadata or "{}")
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(metadata, dict):
+        return {}
+
+    configuration = metadata.get("native_filter_configuration") or []
+    if not isinstance(configuration, list):
+        return {}
+
+    ids_by_name: dict[str, list[str]] = {}
+    for native_filter in configuration:
+        if not isinstance(native_filter, dict):
+            continue
+        name = native_filter.get("name")
+        filter_id = native_filter.get("id")
+        if isinstance(name, str) and name and isinstance(filter_id, str):
+            ids_by_name.setdefault(name, []).append(filter_id)
+    return ids_by_name
+
+
 class DashboardGetResponseSchema(Schema):
     id = fields.Int()
     slug = fields.String()
@@ -377,6 +664,12 @@ class DashboardGetResponseSchema(Schema):
         dump_only=True,
         allow_none=True,
         metadata={"description": localized_title_description},
+    )
+    localized_native_filter_names = fields.Method(
+        "get_localized_native_filter_names",
+        dump_only=True,
+        allow_none=True,
+        metadata={"description": localized_native_filter_names_description},
     )
     thumbnail_url = fields.String(allow_none=True)
     published = fields.Boolean()
@@ -402,6 +695,46 @@ class DashboardGetResponseSchema(Schema):
     is_managed_externally = fields.Boolean(allow_none=True, dump_default=False)
     uuid = fields.UUID(allow_none=True)
     description = fields.String(allow_none=True)
+
+    def get_localized_native_filter_names(self, obj: Any) -> dict[str, str] | None:
+        """Resolve native filter names for the viewer's locale, by filter id.
+
+        The names live in ``json_metadata.native_filter_configuration[].name``,
+        which round-trips through the save path, so -- like ``localized_title``
+        -- the translation cannot live there. It rides alongside as a read-only
+        ``{filter_id: localized_name}`` map that the dashboard hydrate overlays
+        for display; the canonical name is untouched and stays what the
+        filters-config modal edits.
+
+        Returns ``None`` when translation is disabled, the metadata is absent or
+        malformed, or nothing actually translates, so single-language and
+        untranslated dashboards add no payload.
+        """
+        if not is_asset_translation_enabled():
+            return None
+
+        # Map canonical name -> the filter ids carrying it; one name may be
+        # reused across filters, and translate_many dedupes the hook call.
+        ids_by_name = _native_filter_ids_by_name(getattr(obj, "json_metadata", None))
+        if not ids_by_name:
+            return None
+
+        resolved = translate_many(
+            ids_by_name.keys(),
+            model_name="NativeFilter",
+            field_name="name",
+        )
+
+        localized: dict[str, str] = {}
+        for name, filter_ids in ids_by_name.items():
+            translated = resolved.get(name)
+            # Only carry genuine translations; a value equal to the canonical
+            # name is what the frontend already shows from json_metadata.
+            if translated and translated != name:
+                for filter_id in filter_ids:
+                    localized[filter_id] = translated
+
+        return localized or None
 
     # pylint: disable=unused-argument
     @post_dump()
@@ -598,7 +931,7 @@ class DashboardPostSchema(TimeRangeLimitsMixin, BaseDashboardSchema):
     dashboard_title = fields.String(
         metadata={"description": dashboard_title_description},
         allow_none=True,
-        validate=Length(0, 500),
+        validate=[Length(0, 500), validate_dashboard_title],
     )
     slug = fields.String(
         metadata={"description": slug_description},
@@ -645,7 +978,7 @@ class DashboardCopySchema(TimeRangeLimitsMixin, Schema):
     dashboard_title = fields.String(
         metadata={"description": dashboard_title_description},
         allow_none=True,
-        validate=Length(0, 500),
+        validate=[Length(0, 500), validate_dashboard_title],
     )
     css = fields.String(
         metadata={"description": css_description}, validate=validate_css
@@ -768,6 +1101,8 @@ class TimeRangeAdjustmentsImportErrorSchema(Schema):
 class DashboardPutSchema(
     TimeRangeLimitsMixin, DiscardIsManagedExternallyMixin, BaseDashboardSchema
 ):
+    # Whitespace-only titles are not rejected here, for the same reason as css
+    # below: UpdateDashboardCommand checks the title only when it changes.
     dashboard_title = fields.String(
         metadata={"description": dashboard_title_description},
         allow_none=True,

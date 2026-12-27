@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  superset-ds\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-10 10:36+0100\n"
+"POT-Creation-Date: 2026-12-23 03:09+0000\n"
 "PO-Revision-Date: 2024-05-08 14:41+0000\n"
 "Last-Translator: \n"
 "Language: nl\n"
@@ -243,6 +243,38 @@ msgid "% of total"
 msgstr "Toon Totaal"
 
 #, python-format
+msgid "%(chart)s (%(range)s)"
+msgstr ""
+
+#, python-format
+msgid "%(chart)s (%(range)s): %(message)s"
+msgstr ""
+
+#, python-format
+msgid "%(chart)s: %(message)s"
+msgstr ""
+
+#, python-format
+msgid "%(chart)s: Time range limits could not be checked for this chart."
+msgstr ""
+
+#, python-format
+msgid "%(charts)s can't be limited: its dataset has no time column."
+msgid_plural "%(charts)s can't be limited: their datasets have no time column."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid ""
+"%(charts)s uses its own time range, longer than %(limit)s. Viewers see "
+"\"Waiting for a valid time range\" on it until you change it."
+msgid_plural ""
+"%(charts)s use their own time range, longer than %(limit)s. Viewers see "
+"\"Waiting for a valid time range\" on them until you change it."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
 msgid "%(children)s of %(parent)s %(id)s"
 msgstr ""
 
@@ -280,10 +312,36 @@ msgstr[0] "%(count)s afhankelijk item is gearchiveerd."
 msgstr[1] "%(count)s afhankelijke items zijn gearchiveerd."
 
 #, python-format
+msgid "%(count)s more"
+msgid_plural "%(count)s more"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(dataset)s: %(rules)s"
+msgstr ""
+
+#, python-format
 msgid "%(dialect)s cannot be used as a data source for security reasons."
 msgstr ""
 "%(dialect)s kunnen om veiligheidsredenen niet als gegevensbron worden "
 "gebruikt."
+
+#, python-format
+msgid "%(duration)s after %(time)s"
+msgstr ""
+
+#, python-format
+msgid "%(duration)s ago"
+msgstr ""
+
+#, python-format
+msgid "%(duration)s before %(time)s"
+msgstr ""
+
+#, python-format
+msgid "%(duration)s from now"
+msgstr ""
 
 #, python-format
 msgid ""
@@ -292,7 +350,31 @@ msgid ""
 msgstr ""
 
 #, python-format
+msgid ""
+"%(fields)s can't be combined with the other selected fields. Remove it, "
+"or choose fields the semantic view relates."
+msgid_plural ""
+"%(fields)s can't be combined with the other selected fields. Remove them,"
+" or choose fields the semantic view relates."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid ""
+"%(fields)s can't be reached from the selected metrics. Remove it, or "
+"choose a dimension these metrics share."
+msgid_plural ""
+"%(fields)s can't be reached from the selected metrics. Remove them, or "
+"choose dimensions these metrics share."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
 msgid "%(file)s (database \"%(name)s\")"
+msgstr ""
+
+#, python-format
+msgid "%(first)s and %(last)s"
 msgstr ""
 
 #. i18n: %(firstSuggestions)s is a comma-separated list of every suggested
@@ -303,11 +385,19 @@ msgid ""
 "\"%(undefinedParameter)s\"?"
 msgstr ""
 
+#, python-format
+msgid "%(global)s and %(dashboard)s; both enforced"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: ca, cs, de,
 # es, fr, it, ja, lv, mi, pt, pt_BR, ro, ru, sk, sl, sr, sr_Latn, ta, tr, uk]
 #, fuzzy, python-format
 msgid "%(label)s file"
 msgstr "%(label)s-bestand"
+
+#, python-format
+msgid "%(length)s, longer than this dashboard allows (%(limit)s)"
+msgstr ""
 
 #, python-format
 msgid "%(loaded)s of %(total)s %(children)s"
@@ -383,6 +473,54 @@ msgstr[0] "%(num)d seconde"
 msgstr[1] "%(num)d seconden"
 
 #, python-format
+msgid "%(num)s day"
+msgid_plural "%(num)s days"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(num)s hour"
+msgid_plural "%(num)s hours"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(num)s minute"
+msgid_plural "%(num)s minutes"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(num)s month"
+msgid_plural "%(num)s months"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(num)s quarter"
+msgid_plural "%(num)s quarters"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(num)s second"
+msgid_plural "%(num)s seconds"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(num)s week"
+msgid_plural "%(num)s weeks"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(num)s year"
+msgid_plural "%(num)s years"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
 msgid "%(number)s %(name)s"
 msgstr ""
 
@@ -427,7 +565,31 @@ msgid "%(rows)d rows returned"
 msgstr "%(rows)d rijen teruggegeven"
 
 #, python-format
+msgid "%(rule)s %(limit)s"
+msgstr ""
+
+#, python-format
+msgid "%(rule)s %(limit)s (both limits apply)"
+msgstr ""
+
+#, python-format
+msgid "%(rule)s quantity"
+msgstr ""
+
+#, python-format
+msgid "%(rule)s unit"
+msgstr ""
+
+#, python-format
+msgid "%(start)s to %(end)s"
+msgstr ""
+
+#, python-format
 msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
 msgstr ""
 
 #. i18n: %(suggestion)s is one quoted parameter name.
@@ -446,6 +608,10 @@ msgid ""
 msgstr ""
 
 #, python-format
+msgid "%(username)s was changed while it was being deleted; reload and try again."
+msgstr ""
+
+#, python-format
 msgid ""
 "%(validator)s was unable to check your query.\n"
 "Please recheck your query.\n"
@@ -458,6 +624,10 @@ msgstr ""
 #, fuzzy, python-format
 msgid "%s %s"
 msgstr "%s%s"
+
+#, python-format
+msgid "%s (%s → %s)"
+msgstr ""
 
 #, python-format
 msgid "%s (Bot installation required)"
@@ -483,6 +653,14 @@ msgstr ""
 #, fuzzy, python-format
 msgid "%s (copy from %s)"
 msgstr "%s (kopie van %s)"
+
+#, python-format
+msgid "%s (missing)"
+msgstr ""
+
+#, python-format
+msgid "%s (now temporal)"
+msgstr ""
 
 #, python-format
 msgid "%s (semantic view, not selectable)"
@@ -592,7 +770,15 @@ msgid "%s aggregates(s)"
 msgstr "%s aggrega(a)t(en)"
 
 #, python-format
+msgid "%s bytes"
+msgstr ""
+
+#, python-format
 msgid "%s change(s)"
+msgstr ""
+
+#, python-format
+msgid "%s change(s) no longer apply to the latest canvas and were left out: %s"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -634,6 +820,10 @@ msgstr[1] ""
 #, python-format
 msgid "%s column(s)"
 msgstr "%s kolom(men)"
+
+#, python-format
+msgid "%s created, %s skipped, %s failed"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -758,6 +948,10 @@ msgstr[0] "maand"
 msgstr[1] ""
 
 #, python-format
+msgid "%s ms"
+msgstr ""
+
+#, python-format
 msgid "%s operator(s)"
 msgstr "%s operator(s)"
 
@@ -827,6 +1021,10 @@ msgid "%s second"
 msgid_plural "%s seconds"
 msgstr[0] "5 seconden"
 msgstr[1] ""
+
+#, python-format
+msgid "%s selected"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, es, sr,
 # sr_Latn]
@@ -1155,9 +1353,6 @@ msgstr "2 jaar geleden"
 msgid "2/98 percentiles"
 msgstr "2/98 percentielen"
 
-msgid "22"
-msgstr "22"
-
 #, fuzzy
 msgid "24 hours"
 msgstr "6 uur"
@@ -1398,6 +1593,24 @@ msgstr ""
 "tijdens het herstellen van het dashboard, dus er is niets gewijzigd. "
 "Probeer het opnieuw."
 
+#, python-format
+msgid ""
+"A chart on this dashboard uses a time range longer than this dashboard "
+"allows (%(limit)s)."
+msgstr ""
+
+#, python-format
+msgid ""
+"A chart on this dashboard uses a time range that ends later than this "
+"dashboard allows (%(limit)s)."
+msgstr ""
+
+#, python-format
+msgid ""
+"A chart on this dashboard uses a time range that starts earlier than this"
+" dashboard allows (%(limit)s)."
+msgstr ""
+
 #, fuzzy
 msgid "A comma separated list of columns that should be parsed as dates"
 msgstr "Kolommen die als datums worden geparsed"
@@ -1426,6 +1639,9 @@ msgstr ""
 "de velden of opgeslagen waarden terug en selecteer ze opnieuw. Als het "
 "een andere semantische weergave als doel heeft, verwijder deze grafiek "
 "dan uit het bereik ervan."
+
+msgid "A database error occurred. Please try again shortly."
+msgstr ""
 
 msgid ""
 "A database operation failed. Test the destination database connection and"
@@ -1926,9 +2142,8 @@ msgstr "Toegangstoken"
 msgid "Accessible"
 msgstr ""
 
-#, fuzzy
-msgid "Account"
-msgstr "tellen"
+msgid "Account identifier"
+msgstr ""
 
 msgid "Action"
 msgstr "Actie"
@@ -2045,9 +2260,6 @@ msgstr "Een nieuw tabblad toevoegen"
 
 msgid "Add a new tab to create SQL Query"
 msgstr "Voeg een nieuw tabblad toe om een SQL Query aan te maken"
-
-msgid "Add additional custom parameters"
-msgstr "Voeg additionele aangepaste parameters toe"
 
 #, fuzzy
 msgid "Add alert"
@@ -2227,6 +2439,12 @@ msgstr "Vereiste controlewaarden toevoegen aan de grafiek voorbeeld"
 msgid "Add required control values to save chart"
 msgstr "Verplichte controlewaarden om grafiek op te slaan toevoegen"
 
+msgid "Add semantic views"
+msgstr ""
+
+msgid "Add semantic views to chart its metrics and dimensions."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
 #, fuzzy
@@ -2317,11 +2535,9 @@ msgid_plural "Added to %s dashboards"
 msgstr[0] "Toegevoegd aan het dashboard"
 msgstr[1] ""
 
-msgid "Additional Parameters"
-msgstr "Additionele Parameters"
-
-msgid "Additional fields may be required"
-msgstr "Mogelijk zijn aanvullende velden verplicht"
+#, python-format
+msgid "Added: %s"
+msgstr ""
 
 msgid "Additional information"
 msgstr "Bijkomende informatie"
@@ -2363,11 +2579,29 @@ msgstr "De SQL-expressie van de ad-hocmetriek is ongeldig"
 msgid "Adhoc metric aggregate is invalid"
 msgstr "De aggregatie van de ad-hocmetriek is ongeldig"
 
+msgid "Adjust and copy"
+msgstr ""
+
+msgid "Adjust and import"
+msgstr ""
+
+msgid ""
+"Adjust and import to import with these changes, or cancel to import "
+"nothing."
+msgstr ""
+
 msgid "Adjust how this database will interact with SQL Lab."
 msgstr "Pas aan hoe deze database communiceert met SQL Lab."
 
 msgid "Adjust performance settings of this database."
 msgstr "Pas de prestatie-instellingen van deze database aan."
+
+msgid "Adjust time ranges?"
+msgstr ""
+
+#, python-format
+msgid "Admin limit: %(limits)s."
+msgstr ""
 
 msgid "Advanced"
 msgstr "Geavanceerd"
@@ -2426,6 +2660,13 @@ msgid ""
 msgstr ""
 "Kopieer na het aanbrengen van de wijzigingen de query en plak deze in de "
 "SQL-fragmentinstellingen van de virtuele dataset."
+
+#, python-format
+msgid "After the latest end allowed (%(date)s)"
+msgstr ""
+
+msgid "After today"
+msgstr ""
 
 msgid "Aggregate"
 msgstr "Aggregate"
@@ -2487,6 +2728,9 @@ msgstr "Waarschuwing"
 msgid "Alert \"%(alertName)s\" triggered successfully"
 msgstr ""
 
+msgid "Alert History Chart"
+msgstr ""
+
 msgid "Alert Triggered, In Grace Period"
 msgstr "Waarschuwing geactiveerd, in grace periode"
 
@@ -2523,6 +2767,9 @@ msgstr "Minimaal waarschuwingsinterval"
 
 msgid "Alert name"
 msgstr "Naam van de waarschuwing"
+
+msgid "Alert name is required"
+msgstr ""
 
 msgid "Alert on grace period"
 msgstr "Waarschuwing tijdens grace period"
@@ -2672,10 +2919,16 @@ msgstr "Alle panelen"
 msgid "All records"
 msgstr "Ruwe records"
 
+msgid "All selected tables already have datasets."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "All time"
 msgstr "Alle tijd"
+
+msgid "All users"
+msgstr ""
 
 msgid "Allow CREATE TABLE AS"
 msgstr "Sta CREATE TABLE AS toe"
@@ -2744,6 +2997,9 @@ msgstr ""
 "enz.) en DML (Data Modification Language: INSERT, UPDATE, DELETE, enz.) "
 "toestaan"
 
+msgid "Allow these addresses in your firewall or network policy."
+msgstr ""
+
 msgid "Allow this database to be explored"
 msgstr "Toestaan dat deze database wordt verkend"
 
@@ -2764,6 +3020,9 @@ msgstr "Toegestane e-maildomeinen"
 
 msgid "Alphabetical"
 msgstr "Alfabetisch"
+
+msgid "Already a dataset (will be skipped)"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -2830,6 +3089,9 @@ msgstr ""
 "Een afgesloten tijdvenster (zowel start als einde) moet worden "
 "gespecificeerd bij het gebruik van een Tijdsvergelijking."
 
+msgid "An end date is required."
+msgstr ""
+
 msgid ""
 "An engine must be specified when passing individual parameters to a "
 "database."
@@ -2842,6 +3104,10 @@ msgstr "Er is een fout opgetreden"
 
 msgid "An error occurred"
 msgstr "Er is een fout opgetreden"
+
+#, python-format
+msgid "An error occurred (status %s)"
+msgstr ""
 
 msgid "An error occurred saving dataset"
 msgstr "Er is een fout opgetreden bij het opslaan van dataset"
@@ -3378,6 +3644,9 @@ msgstr ""
 "Er wordt al een andere opslagactie voor deze dataset uitgevoerd. Probeer "
 "hetzelfde verzoek opnieuw."
 
+msgid "Another tab at this level already uses this URL name."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, ro, ru, sk, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -3415,18 +3684,8 @@ msgstr ""
 "Alle dashboards die dit thema gebruiken worden er automatisch van "
 "losgekoppeld."
 
-msgid "Any databases that allow connections via SQL Alchemy URIs can be added. "
+msgid "Any database with a SQLAlchemy URI can be added."
 msgstr ""
-"Alle databases die verbindingen toestaan via SQL Alchemy URI's kunnen "
-"worden toegevoegd. "
-
-msgid ""
-"Any databases that allow connections via SQL Alchemy URIs can be added. "
-"Learn about how to connect a database driver "
-msgstr ""
-"Alle databases die verbindingen via SQL Alchemy URI's toestaan, kunnen "
-"worden toegevoegd. Meer informatie over het verbinden met een database "
-"driver "
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3459,17 +3718,11 @@ msgstr "Toegepaste filters (%d)"
 msgid "Applied filters: %s"
 msgstr "Toegepaste filters %s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid ""
-"Applies only when \"Cell bars\" formatting is selected: the background of"
-" the histogram columns is displayed if the \"Show cell bars\" flag is "
-"enabled."
+"Applies only when \"Cell bars\" formatting is selected: cells matching "
+"the rule draw a bar even with \"Show cell bars\" off; enabling that flag "
+"also draws bars for the whole column."
 msgstr ""
-"Is alleen van toepassing wanneer de opmaak \"Celbalken\" is geselecteerd:"
-" de achtergrond van de histogramkolommen wordt weergegeven als de vlag "
-"\"Celbalken weergeven\" is ingeschakeld."
 
 msgid "Apply"
 msgstr "Toepassen"
@@ -3512,6 +3765,9 @@ msgstr "Filters toepassen"
 
 msgid "Apply metrics on"
 msgstr "Metrieken toepassen op"
+
+msgid "Apply or Discard the changes from \"Sync columns from source\" first."
+msgstr ""
 
 msgid "Apply the level 1 date range to this level's time column."
 msgstr ""
@@ -3762,9 +4018,6 @@ msgstr "Pijl"
 msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
 msgstr ""
 
-msgid "Ask the chat to add widgets to it."
-msgstr ""
-
 msgid "Assign a set of parameters as"
 msgstr "Een set parameters toewijzen als"
 
@@ -3778,6 +4031,9 @@ msgstr "Gekoppelde waarschuwingen en rapporten"
 
 msgid "Asynchronous query execution"
 msgstr "Asynchrone uitvoering van query’s"
+
+msgid "At least one editor is required"
+msgstr ""
 
 msgid "Athena work group to run queries against"
 msgstr ""
@@ -3837,6 +4093,9 @@ msgstr "Automatisch vernieuwen ingesteld op %s seconden"
 msgid "Auto-detect"
 msgstr "Automatisch aanvullen"
 
+msgid "Auto-select when only one value is available"
+msgstr ""
+
 msgid "Autocomplete"
 msgstr "Automatisch aanvullen"
 
@@ -3845,6 +4104,9 @@ msgstr "Filters automatisch aanvullen"
 
 msgid "Autocomplete query predicate"
 msgstr "Autocomplete query predicaat"
+
+msgid "Automatic selection cleared: more than one option is available"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -3934,6 +4196,9 @@ msgid "Back to all"
 msgstr "Terug naar alles"
 
 msgid "Back to current"
+msgstr ""
+
+msgid "Back to execution log"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -4049,6 +4314,13 @@ msgstr "Pas op."
 
 msgid "Before"
 msgstr "Voor"
+
+#, python-format
+msgid "Before the earliest start allowed (%(date)s)"
+msgstr ""
+
+msgid "Before you save"
+msgstr ""
 
 msgid "Big Number"
 msgstr "Groot Getal"
@@ -4412,6 +4684,9 @@ msgstr ""
 " hun gegevenstoegangsrollen en -machtigingen. Wanneer uitgeschakeld, "
 "wordt één cache gebruikt voor alle gebruikers."
 
+msgid "Cache hits"
+msgstr ""
+
 msgid "Cache timeout"
 msgstr "Buffer time-out"
 
@@ -4448,6 +4723,10 @@ msgid "Calculate from previous step"
 msgstr "Bereken vanaf vorige stap"
 
 #, python-format
+msgid "Calculated column \"%s\" (%s)"
+msgstr ""
+
+#, python-format
 msgid "Calculated column [%s] requires an expression"
 msgstr "Berekende kolom [%s] vereist een uitdrukking"
 
@@ -4470,11 +4749,26 @@ msgid ""
 "Bar chart."
 msgstr ""
 
+msgid "Can make limits stricter, never looser"
+msgstr ""
+
 msgid "Can not move top level tab into nested tabs"
 msgstr "Kan bovenste tabblad niet in geneste tabbladen verplaatsen"
 
 msgid "Can select multiple values"
 msgstr "Kan meerdere waarden selecteren"
+
+#, python-format
+msgid "Can't be earlier than the admin limit (%(limit)s)"
+msgstr ""
+
+#, python-format
+msgid "Can't be later than the admin limit (%(limit)s)"
+msgstr ""
+
+#, python-format
+msgid "Can't be longer than the admin limit (%(limit)s)"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -4597,6 +4891,12 @@ msgstr "Kan mappen niet in standaardmappen nesten"
 #, python-format
 msgid "Cannot parse time string [%(human_readable)s]"
 msgstr "Kan tijdstring [%(human_readable)s] niet parsen"
+
+#, python-format
+msgid ""
+"Cannot sort by metric %(metric)s because it is not among the chart's "
+"metrics. Add it to the chart's metrics or change the sort."
+msgstr ""
 
 msgid "Canvas"
 msgstr ""
@@ -4785,6 +5085,10 @@ msgstr "Een filter gewijzigd"
 msgid "Changed a metric"
 msgstr "Een metriek gewijzigd"
 
+#, python-format
+msgid "Changed access to: %s"
+msgstr ""
+
 msgid "Changed by"
 msgstr "Gewijzigd door"
 
@@ -4820,6 +5124,16 @@ msgstr "Het tijdsbereik gewijzigd"
 #, fuzzy, python-format
 msgid "Changed time range to '%s'"
 msgstr "Tijdsbereik gewijzigd naar '%s'"
+
+#, python-format
+msgid "Changed: %s"
+msgstr ""
+
+msgid "Changes discarded"
+msgstr ""
+
+msgid "Changes saved"
+msgstr ""
 
 msgid "Changes saved."
 msgstr "Wijzigingen opgeslagen."
@@ -4916,6 +5230,10 @@ msgstr ""
 "Grafiek \"%(chart)s\" wordt gebruikt door waarschuwingen of rapporten: "
 "%(names)s."
 
+#, python-format
+msgid "Chart \"%s\" (%s)"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy, python-format
@@ -4974,6 +5292,9 @@ msgstr ""
 msgid "Chart cache timeout"
 msgstr "Grafiek cache timeout"
 
+msgid "Chart changed since you opened it"
+msgstr ""
+
 msgid "Chart changes"
 msgstr "Veranderingen in de grafiek"
 
@@ -5017,6 +5338,9 @@ msgstr "Grafiek hoogte"
 
 msgid "Chart imported"
 msgstr "Grafiek geïmporteerd"
+
+msgid "Chart load time"
+msgstr ""
 
 msgid "Chart name"
 msgstr "Grafiek naam"
@@ -5099,6 +5423,9 @@ msgstr "Grafieken"
 msgid "Charts could not be deleted."
 msgstr "Grafieken konden niet worden verwijderd."
 
+msgid "Charts on these datasets are held to the dataset's limit."
+msgstr ""
+
 #, fuzzy
 msgid "Charts per row"
 msgstr "Koptekst rij"
@@ -5151,6 +5478,9 @@ msgstr "Grafieken en dashboards die deze dataset gebruiken worden gecontroleerd�
 msgid "Checking for affected charts and dashboards…"
 msgstr "Getroffen grafieken en dashboards worden gecontroleerd…"
 
+msgid "Checking what uses these columns..."
+msgstr ""
+
 msgid "Checking which charts will be removed…"
 msgstr ""
 
@@ -5182,6 +5512,9 @@ msgstr "Kies een grafiek of een dashboard, niet beide"
 msgid "Choose a data connection to browse schemas, tables, and views."
 msgstr ""
 
+msgid "Choose a database"
+msgstr ""
+
 msgid "Choose a database..."
 msgstr "Kies een database..."
 
@@ -5203,13 +5536,11 @@ msgstr "Kies een nieuw wachtwoord"
 msgid "Choose a number format"
 msgstr "Kies een getal opmaak"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy
-msgid "Choose a semantic layer type to see its setup information."
-msgstr "Kies een type semantische laag om de installatie-informatie te bekijken."
-
 msgid "Choose a source"
 msgstr "Kies een bron"
+
+msgid "Choose a start and an end date. Time range limits are on."
+msgstr ""
 
 msgid "Choose a target"
 msgstr "Kies een doel"
@@ -5401,6 +5732,9 @@ msgstr "Wis alle gegevens"
 msgid "Clear all filters"
 msgstr "wis alle filters"
 
+msgid "Clear cached metadata so it is fetched again on next use."
+msgstr ""
+
 #, fuzzy
 msgid "Clear default dark theme"
 msgstr "Standaard datum/tijd"
@@ -5423,6 +5757,9 @@ msgstr "Lineair kleurenpalet"
 #, fuzzy
 msgid "Clear search"
 msgstr "Zoekopdracht wissen"
+
+msgid "Clear selection"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -5746,6 +6083,9 @@ msgid ""
 "comparison value. Defaults to green."
 msgstr ""
 
+msgid "Color used to fill every feature."
+msgstr ""
+
 msgid ""
 "Color used when the close value is greater than or equal to the open "
 "value."
@@ -5780,6 +6120,12 @@ msgid ""
 msgstr ""
 "Kolom \"%(column)s\" is niet numeriek of bestaat niet in de "
 "zoekresultaten."
+
+#, python-format
+msgid ""
+"Column %(column)s: invalid python_date_format for this database. Use an "
+"ISO 8601 format such as %%Y-%%m-%%d or an epoch format"
+msgstr ""
 
 msgid "Column Configuration"
 msgstr "Kolom Configuratie"
@@ -5823,6 +6169,15 @@ msgstr "Kolomnaam"
 #, python-format
 msgid "Column name [%s] is duplicated"
 msgstr "Kolomnaam [%s] is gedupliceerd"
+
+msgid ""
+"Column or metric used to order the X-axis categories. Pick a dedicated "
+"sort column to control the category order — for example, to drive a "
+"waterfall movement narrative. A column that is not the X-axis or the "
+"breakdown is ordered by its lowest value within each category, so the "
+"sort never changes what the bars aggregate. Leave empty to sort by the "
+"X-axis value."
+msgstr ""
 
 #, python-format
 msgid "Column referenced by aggregate is undefined: %(column)s"
@@ -6002,6 +6357,9 @@ msgstr "Gemeenschappelijk (eenheid per pixel bij zoom 0)"
 msgid "Comparator option"
 msgstr "Vergelijkingsoptie"
 
+msgid "Compare"
+msgstr ""
+
 msgid ""
 "Compare multiple time series charts (as sparklines) and related metrics "
 "quickly."
@@ -6076,12 +6434,6 @@ msgstr "Confidence interval moet tussen 0 en 1 liggen (exclusief)"
 msgid "Configuration"
 msgstr "Configuratie"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
-# it, ja, pt, pt_BR, sl, sr, sr_Latn, zh]
-#, fuzzy, python-format
-msgid "Configure %s"
-msgstr "%s configureren"
-
 msgid "Configure Advanced Time Range "
 msgstr "Configureer geavanceerd tijdbereik "
 
@@ -6148,6 +6500,12 @@ msgstr "Configureer hier hoe uw overlay wordt weergegeven."
 msgid "Configured"
 msgstr ""
 
+#, python-format
+msgid ""
+"Configured time grain %(value)s is no longer available. Select a "
+"supported unit."
+msgstr ""
+
 #, fuzzy
 msgid "Confirm"
 msgstr "Opslaan bevestigen"
@@ -6194,8 +6552,17 @@ msgstr "Verbind Google Sheets als tabellen aan deze database"
 msgid "Connect a database"
 msgstr "Koppel een database"
 
+msgid "Connect a semantic layer"
+msgstr ""
+
+msgid "Connect data"
+msgstr ""
+
 msgid "Connect database"
 msgstr "Verbind database"
+
+msgid "Connect null values"
+msgstr ""
 
 msgid "Connect this database using the dynamic form instead"
 msgstr "Verbind deze database met behulp van een dynamisch formulier"
@@ -6312,10 +6679,22 @@ msgstr ""
 "%s @import-regel(s) omgezet naar inline CSS. Controleer het resultaat "
 "voordat u opslaat."
 
+#, python-format
+msgid ""
+"Converted %s @import rule(s), but the result still references external "
+"URLs, which cannot be saved: %s. Serve these files from the Superset host"
+" and reference them by relative path, or embed them as data: URIs before "
+"saving."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Copied"
 msgstr "Gekopieerd"
+
+#, python-format
+msgid "Copied link to the \"%s\" tab"
+msgstr ""
 
 msgid "Copied to clipboard!"
 msgstr "Gekopieerd naar het klembord!"
@@ -6326,6 +6705,9 @@ msgstr "SQL gekopieerd!"
 
 msgid "Copy"
 msgstr "Kopiëren"
+
+msgid "Copy IP addresses"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, pt_BR, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -6353,6 +6735,12 @@ msgstr "Kopieer naar klembord"
 msgid "Copy column name"
 msgstr "Kolomnaam"
 
+msgid "Copy link to this tab"
+msgstr ""
+
+msgid "Copy link with current filters"
+msgstr ""
+
 #, python-format
 msgid "Copy of %s"
 msgstr "Kopie van %s"
@@ -6377,6 +6765,9 @@ msgstr "Query-URL kopiëren"
 msgid "Copy query link to your clipboard"
 msgstr "Kopieer query link naar uw klembord"
 
+msgid "Copy the HTTP path of your cluster."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, pt_BR, ro, ru, sk, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -6387,12 +6778,6 @@ msgid "Copy the identifier of the account you are trying to connect to."
 msgstr ""
 "Kopieer de identifier van de account waarmee u verbinding probeert te "
 "maken."
-
-msgid "Copy the name of the HTTP Path of your cluster."
-msgstr "Kopieer de naam van het HTTP-pad van uw cluster."
-
-msgid "Copy the name of the database you are trying to connect to."
-msgstr "Kopieer de naam van de database waarmee u verbinding probeert te maken."
 
 msgid "Copy to Clipboard"
 msgstr "Kopieer naar Klembord"
@@ -6434,6 +6819,9 @@ msgid ""
 msgstr ""
 "Automatisch ophalen is mislukt: %s. Dit wordt vaak geblokkeerd door de "
 "externe server (CORS); kopieer de inhoud in plaats daarvan handmatig."
+
+msgid "Could not check what uses these columns."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -6493,6 +6881,10 @@ msgstr ""
 #, fuzzy
 msgid "Could not load SQL Lab"
 msgstr "Kan SQL Lab niet laden"
+
+#, python-format
+msgid "Could not load TileJSON: %s. Showing dataset columns instead."
+msgstr ""
 
 msgid "Could not load database driver"
 msgstr "Kon het database driver niet laden"
@@ -6568,7 +6960,18 @@ msgstr ""
 "worden weergegeven."
 
 #, python-format
+msgid "Couldn't connect to %(name)s: %(reason)s"
+msgstr ""
+
+#, python-format
+msgid "Couldn't connect to the database: %(reason)s"
+msgstr ""
+
+#, python-format
 msgid "Couldn't load %s —"
+msgstr ""
+
+msgid "Couldn't validate the selected fields. Check the selection and try again."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -6683,16 +7086,14 @@ msgstr "Dataframe Index"
 msgid "Create dataset"
 msgstr "Dataset aanmaken"
 
+msgid "Create datasets"
+msgstr ""
+
 msgid "Create new chart"
 msgstr "Maak een nieuwe grafiek"
 
 msgid "Create or select schema..."
 msgstr "Schema aanmaken of selecteren..."
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy
-msgid "Create semantic layer"
-msgstr "Semantische laag maken"
 
 msgid "Created"
 msgstr "Aangemaakt"
@@ -6883,6 +7284,9 @@ msgstr "Aangepaste velden zijn niet beschikbaar in geaggregeerde heatmap-cellen"
 msgid "Custom time filter plugin"
 msgstr "Aangepaste tijdfilter plugin"
 
+msgid "Custom time presets"
+msgstr ""
+
 msgid "Custom width of the screenshot in pixels"
 msgstr "Aangepaste breedte van de schermafbeelding in pixels"
 
@@ -7038,6 +7442,9 @@ msgstr "Donker"
 msgid "Dark (Carto)"
 msgstr "Radar Diagram"
 
+msgid "Dark (inactive)"
+msgstr ""
+
 msgid "Dark Cyan"
 msgstr "Donker Cyaan"
 
@@ -7045,12 +7452,45 @@ msgid "Dark mode"
 msgstr "Donkere modus"
 
 msgid ""
-"Dark mode is turned off by the THEME_DARK configuration setting, so a "
-"system dark theme would have no effect"
+"Dark mode is turned off for this deployment, so a dark theme cannot be "
+"applied"
+msgstr ""
+
+msgid ""
+"Dark mode is turned off for this deployment, so a system dark theme would"
+" have no effect"
 msgstr ""
 
 msgid "Dashboard"
 msgstr "Dashboard"
+
+#, python-format
+msgid "Dashboard \"%(dashboard)s\": %(rule)s %(old)s → %(new)s"
+msgstr ""
+
+#, python-format
+msgid ""
+"Dashboard \"%(dashboard)s\": time range filter \"%(name)s\" applied range"
+" \"%(old)s\" → \"%(new)s\""
+msgstr ""
+
+#, python-format
+msgid ""
+"Dashboard \"%(dashboard)s\": time range filter \"%(name)s\" default "
+"\"%(old)s\" → \"%(new)s\""
+msgstr ""
+
+#, python-format
+msgid "Dashboard \"%s\""
+msgstr ""
+
+#, python-format
+msgid "Dashboard \"%s\" (%s)"
+msgstr ""
+
+#, python-format
+msgid "Dashboard \"%s\", filters %s (%s)"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, pt, pt_BR, ru, sl, sr, sr_Latn, zh]
@@ -7099,6 +7539,9 @@ msgstr ""
 msgid "Dashboard cannot be unfavorited."
 msgstr "Dashboard kon niet worden bijgewerkt."
 
+msgid "Dashboard changed since you opened it"
+msgstr ""
+
 #, fuzzy
 msgid "Dashboard chart customizations could not be updated."
 msgstr "Dashboard kon niet worden bijgewerkt."
@@ -7129,6 +7572,9 @@ msgstr "Dashboardgegevens geëxporteerd naar Excel"
 msgid "Dashboard does not exist"
 msgstr "Het dashboard bestaat niet"
 
+msgid "Dashboard editors"
+msgstr ""
+
 #, fuzzy
 msgid "Dashboard exported as example successfully"
 msgstr "Dit dashboard is succesvol opgeslagen."
@@ -7144,6 +7590,21 @@ msgstr "Het dashboard bevat geen grafieken om te exporteren."
 
 msgid "Dashboard imported"
 msgstr "Dashboard geïmporteerd"
+
+msgid "Dashboard limits will be removed when you save."
+msgstr ""
+
+#, python-format
+msgid "Dashboard maximum look-back must be %(limit)s or less."
+msgstr ""
+
+#, python-format
+msgid "Dashboard maximum look-forward must be %(limit)s or less."
+msgstr ""
+
+#, python-format
+msgid "Dashboard maximum span must be %(limit)s or less."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, ja, lv,
 # ro, ru, sr, sr_Latn, tr, uk]
@@ -7193,6 +7654,9 @@ msgstr ""
 "toe aan de kaart\n"
 "          filters om dit dashboard filter van invloed te laten zijn op "
 "die grafieken."
+
+msgid "Dashboard time range limits could not be saved."
+msgstr ""
 
 msgid "Dashboard title"
 msgstr "Dashboard titel"
@@ -7303,6 +7767,9 @@ msgstr ""
 msgid "DataFrame include at least one series"
 msgstr "DataFrame bevat ten minste één reeks"
 
+msgid "DataFrame must include at least one numeric series"
+msgstr ""
+
 msgid "DataFrame must include temporal column"
 msgstr "DataFrame moet een temporele kolom bevatten"
 
@@ -7311,9 +7778,6 @@ msgstr "Database"
 
 msgid "Database Connections"
 msgstr "Database Connecties"
-
-msgid "Database Creation Error"
-msgstr "Database Creatie Fout"
 
 msgid "Database connected"
 msgstr "Database verbonden"
@@ -7423,6 +7887,9 @@ msgstr "Dataset %(table)s bestaat al"
 msgid "Dataset Name"
 msgstr "Dataset naam"
 
+msgid "Dataset already exists."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid ""
@@ -7466,6 +7933,21 @@ msgstr "Dataset bestaat niet"
 msgid "Dataset is required"
 msgstr "Dataset is vereist"
 
+msgid "Dataset limits will be removed when you save."
+msgstr ""
+
+#, python-format
+msgid "Dataset maximum look-back must be %(limit)s or less."
+msgstr ""
+
+#, python-format
+msgid "Dataset maximum look-forward must be %(limit)s or less."
+msgstr ""
+
+#, python-format
+msgid "Dataset maximum span must be %(limit)s or less."
+msgstr ""
+
 msgid "Dataset metric delete failed."
 msgstr "Dataset metriek verwijderen mislukt."
 
@@ -7477,6 +7959,9 @@ msgstr "Dataset naam"
 
 msgid "Dataset parameters are invalid."
 msgstr "Dataset parameters zijn ongeldig."
+
+msgid "Dataset registration results"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -7491,6 +7976,9 @@ msgstr "Dataset hernoemd naar '%s'"
 #, python-format
 msgid "Dataset schema is invalid, caused by: %(error)s"
 msgstr "Dataset schema is ongeldig, veroorzaakt door: %(error)s"
+
+msgid "Dataset time range limits could not be saved."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -7519,6 +8007,9 @@ msgstr "Data’s konden niet worden verwijderd."
 
 msgid "Datasets do not contain a temporal column"
 msgstr "Datasets bevatten geen tijdelijke kolom"
+
+msgid "Datasets with stricter limits"
+msgstr ""
 
 msgid "Datasource"
 msgstr "Gegevensbron"
@@ -7549,6 +8040,13 @@ msgstr "Gegevensbron"
 
 msgid "Date Time Format"
 msgstr "Datum Tijd Opmaak"
+
+msgid "Date arithmetic out of range"
+msgstr ""
+
+#, python-format
+msgid "Date arithmetic out of range: %(phrase)s"
+msgstr ""
 
 msgid "Date format"
 msgstr "Datum opmaak"
@@ -7595,6 +8093,10 @@ msgstr "Besluit welke maatregel de basisas sorteert."
 #, fuzzy
 msgid "Decimal character"
 msgstr "Decimaal teken"
+
+#, python-format
+msgid "Decimal degrees, %s to %s"
+msgstr ""
 
 #, fuzzy
 msgid "Deck.gl Layer Visibility"
@@ -8225,6 +8727,12 @@ msgstr "Alles deselecteren"
 msgid "Deselect the items you cannot modify and try again."
 msgstr ""
 
+msgid "Deselected series"
+msgstr ""
+
+msgid "Deselected series opacity"
+msgstr ""
+
 #, fuzzy
 msgid "Design with"
 msgstr "Min Dikte"
@@ -8352,6 +8860,13 @@ msgstr ""
 "categoriseren, te segmenteren en de details in uw gegevens te onthullen. "
 "Afmetingen hebben invloed op het detailniveau in de weergave."
 
+#, python-format
+msgid ""
+"Dimensions not in this semantic view: %(names)s. They may have been "
+"removed or renamed in the semantic layer. Select available dimensions or "
+"remove them."
+msgstr ""
+
 msgid "Directional"
 msgstr "Directioneel"
 
@@ -8383,6 +8898,13 @@ msgstr "Er zijn geen voorbeelden gevonden voor deze dataset"
 
 msgid "Discard"
 msgstr "Negeren"
+
+#, python-format
+msgid "Discard %s change(s)?"
+msgstr ""
+
+msgid "Discard changes?"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -8636,15 +9158,6 @@ msgstr "Concept"
 msgid "Draft dashboard access"
 msgstr ""
 
-msgid "Draft discarded"
-msgstr ""
-
-msgid "Draft published"
-msgstr ""
-
-msgid "Draft. Only you can see these changes."
-msgstr ""
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Drag %s folder"
@@ -8693,9 +9206,17 @@ msgstr "Gesplitste lijnen tekenen voor kleine y-as tikken"
 msgid "Draw split lines for the main value axis ticks."
 msgstr "Teken scheidingslijnen voor de streepjes van de hoofdwaardeas."
 
+msgid "Draw the line through missing values instead of leaving a gap"
+msgstr ""
+
 msgid ""
 "Draws a narrow box plot inside each violin to mark the median and "
 "quartiles."
+msgstr ""
+
+msgid ""
+"Draws vector tiles (MVT) fetched directly from a tile server. Only the "
+"tiles visible on screen are loaded."
 msgstr ""
 
 msgid "Drill by"
@@ -8925,12 +9446,6 @@ msgstr "EMAIL_REPORTS_CTA"
 msgid "ERROR"
 msgstr "FOUT"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
-# ja, pt, pt_BR, sl, zh]
-#, fuzzy, python-format
-msgid "ERROR: %s"
-msgstr "FOUT: %s"
-
 msgid "Each level needs an id_column"
 msgstr ""
 
@@ -8938,6 +9453,12 @@ msgstr ""
 #, fuzzy
 msgid "Each metric's own"
 msgstr "Eigen waarde van elke metriek"
+
+msgid "Earliest start"
+msgstr ""
+
+msgid "Earliest start from now."
+msgstr ""
 
 msgid "Edge length"
 msgstr "Rand lengte"
@@ -9012,9 +9533,6 @@ msgstr "Bewerk de aantekeningenlaag"
 msgid "Edit annotation layer properties"
 msgstr "Eigenschappen aantekeningenlaag bewerken"
 
-msgid "Edit canvas"
-msgstr ""
-
 msgid "Edit chart"
 msgstr "Bewerk grafiek"
 
@@ -9037,6 +9555,9 @@ msgstr "Bewerk formatter"
 msgid "Edit group"
 msgstr "Bewerk Regel"
 
+msgid "Edit in dashboard properties"
+msgstr ""
+
 msgid "Edit properties"
 msgstr "Eigenschappen bewerken"
 
@@ -9053,6 +9574,9 @@ msgstr "Bewerk Rapport"
 #, fuzzy
 msgid "Edit role"
 msgstr "bewerk modus"
+
+msgid "Edit semantic layer"
+msgstr ""
 
 #, fuzzy
 msgid "Edit tag"
@@ -9093,14 +9617,25 @@ msgstr[1] ""
 msgid "Edited widget content"
 msgstr ""
 
+msgid "Editing"
+msgstr ""
+
 msgid "Editing 1 filter:"
 msgstr "Bewerk 1 filter:"
+
+msgid "Editing could not be started."
+msgstr ""
 
 msgid "Editor"
 msgstr "Bewerker"
 
 msgid "Editors"
 msgstr "Bewerkers"
+
+msgid ""
+"Editors is a list of subjects who can alter the canvas. Searchable by "
+"name."
+msgstr ""
 
 msgid "Editors is a list of subjects who can alter the dashboard."
 msgstr "Bewerkers zijn een lijst met subjects die het dashboard kunnen aanpassen."
@@ -9111,6 +9646,9 @@ msgid ""
 msgstr ""
 "Bewerkers zijn een lijst met subjects die het dashboard kunnen aanpassen."
 " Zoekbaar op naam."
+
+msgid "Effective"
+msgstr ""
 
 msgid "Either the database is spelled incorrectly or does not exist."
 msgstr "Of de database is onjuist gespeld of bestaat niet."
@@ -9303,6 +9841,9 @@ msgstr "Rij-expansie in schema's inschakelen"
 msgid "Enable server side pagination of results (experimental feature)"
 msgstr "Schakel server side paginering van resultaten in (experimentele functie)"
 
+msgid "Enable the Highlight button in the legend."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, pt_BR, ru, sk, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -9321,10 +9862,6 @@ msgid "Encrypted extra field must be a mapping from string keys to values."
 msgstr ""
 "Het versleutelde extra veld moet een mapping zijn van tekenreekssleutels "
 "naar waarden."
-
-#, fuzzy
-msgid "Encrypted extra fields"
-msgstr "Gedeelde query velden"
 
 msgid "End"
 msgstr "Einde"
@@ -9346,6 +9883,10 @@ msgstr "Eind datum"
 msgid "End angle"
 msgstr "Einde hoek"
 
+#, python-format
+msgid "End can't be later than %(date)s."
+msgstr ""
+
 msgid "End date"
 msgstr "Eind datum"
 
@@ -9354,6 +9895,9 @@ msgstr "Einddatum uitgesloten van tijdsbereik"
 
 msgid "End date must be after start date"
 msgstr "Einddatum moet na begindatum liggen"
+
+msgid "End is required on this dashboard"
+msgstr ""
 
 #, fuzzy
 msgid "Ends With"
@@ -9409,9 +9953,29 @@ msgstr ""
 msgid "Enter a value transform before validating against data."
 msgstr "Voer een waardetransformatie in voordat u tegen de gegevens valideert."
 
+#, python-format
+msgid "Enter a whole number from %(low)s to %(high)s."
+msgstr ""
+
 #, fuzzy
 msgid "Enter alert name"
 msgstr "Naam van de waarschuwing"
+
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
+msgstr ""
+
+msgid ""
+"Enter decimal degrees (for example 40.7128), not degrees, minutes and "
+"seconds. Latitude ranges from -90 to 90."
+msgstr ""
+
+msgid ""
+"Enter decimal degrees (for example 40.7128), not degrees, minutes and "
+"seconds. Longitude ranges from -180 to 180."
+msgstr ""
 
 msgid "Enter duration in seconds"
 msgstr "Voer duur in seconden in"
@@ -9441,6 +10005,9 @@ msgstr "Naam rapport"
 #, fuzzy
 msgid "Enter stored epoch partition keys, not timestamps"
 msgstr "Voer opgeslagen epoch-partitiesleutels in, geen tijdstempels"
+
+msgid "Enter the database passwords to import them."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9476,12 +10043,6 @@ msgstr ""
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, pt_BR, ro, ru, sk, sr, sr_Latn, tr, uk]
 #, fuzzy
-msgid "Enter the unique project id for your database."
-msgstr "Voer de unieke project-id in voor uw database."
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
-# es, fr, ja, lv, mi, pt_BR, ro, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Enter the user's email"
 msgstr "Voer het e-mailadres van de gebruiker in"
 
@@ -9503,6 +10064,9 @@ msgstr "Naam van de waarschuwing"
 msgid "Enter the user's username"
 msgstr "Voer de gebruikersnaam van de gebruiker in"
 
+msgid "Enter the values that were masked on export to import this database."
+msgstr ""
+
 #, fuzzy
 msgid "Enter theme name"
 msgstr "Naam van de waarschuwing"
@@ -9511,6 +10075,14 @@ msgstr "Naam van de waarschuwing"
 #, fuzzy
 msgid "Enter values"
 msgstr "Voer waarden in"
+
+#, python-format
+msgid "Enter your %(dbModelName)s database connection details"
+msgstr ""
+
+#, python-format
+msgid "Enter your %(provider)s connection details"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9595,6 +10167,12 @@ msgstr "Fout bij het ophalen van grafieken"
 #, fuzzy
 msgid "Error handling"
 msgstr "Foutafhandeling"
+
+msgid "Error importing dashboard"
+msgstr ""
+
+msgid "Error importing dataset"
+msgstr ""
 
 #, fuzzy
 msgid "Error importing theme."
@@ -9713,6 +10291,9 @@ msgstr "Kostenraming van de geselecteerde zoekopdracht"
 
 msgid "Estimate the cost before running a query"
 msgstr "Kostenraming voordat een query wordt uitgevoerd"
+
+msgid "Estimated output rows"
+msgstr ""
 
 msgid "Event"
 msgstr "Gebeurtenis"
@@ -9911,6 +10492,9 @@ msgstr ""
 "meegeleverde grenzen. Ondersteunde landen: VS, Canada, Australië, Japan, "
 "VK. Niet-herkende of dubbelzinnige waarden leiden tot een fout in plaats "
 "van lege regio's weer te geven."
+
+msgid "Explicit grain required"
+msgstr ""
 
 msgid "Explore"
 msgstr "Verken"
@@ -10117,6 +10701,10 @@ msgstr "Dimensies"
 msgid "Extensions are not enabled on this server"
 msgstr "Extensies zijn niet ingeschakeld op deze server"
 
+#, python-format
+msgid "Extensions failed to load: %s"
+msgstr ""
+
 #, fuzzy
 msgid "Extent"
 msgstr "recent"
@@ -10151,6 +10739,9 @@ msgstr ""
 #, fuzzy
 msgid "Extra field must be a mapping from string keys to values."
 msgstr "Het extra veld moet een mapping zijn van tekenreekssleutels naar waarden."
+
+msgid "Extra must be a JSON object to keep the time range limits."
+msgstr ""
 
 msgid "Extra parameters for use in jinja templated queries"
 msgstr "Extra parameters voor gebruik in jinja templated queries"
@@ -10539,6 +11130,12 @@ msgstr ""
 "Bestandsbeheer wordt niet ondersteund in deze browser. Gebruik een "
 "moderne browser zoals Chrome of Edge."
 
+msgid "File name"
+msgstr ""
+
+msgid "File name (optional)"
+msgstr ""
+
 #, fuzzy
 msgid "File settings"
 msgstr "Filter Instellingen"
@@ -10624,6 +11221,9 @@ msgstr ""
 
 msgid "Filter has default value"
 msgstr "Filter heeft een standaardwaarde"
+
+msgid "Filter has default value (required while time range limits are on)"
+msgstr ""
 
 msgid "Filter menu"
 msgstr "Filter menu"
@@ -10892,11 +11492,9 @@ msgid "Font size for the smallest value in the list"
 msgstr "Lettergrootte voor de kleinste waarde in de lijst"
 
 msgid ""
-"For Bigquery, Presto, Postgres and Oracle, shows a button to compute cost"
-" before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
+"shows a button to compute cost before running a query."
 msgstr ""
-"Voor Bigquery, Presto en Postgres en Oracle, toont een knop om de kosten "
-"te berekenen voordat een query wordt uitgevoerd."
 
 msgid ""
 "For Trino, describe full schemas of nested ROW types, expanding them with"
@@ -11120,6 +11718,9 @@ msgstr "Vrijdag"
 msgid "From date cannot be larger than to date"
 msgstr "Van datum kan niet groter zijn dan tot datum"
 
+msgid "From now to the end of the current hour"
+msgstr ""
+
 msgid "Full name"
 msgstr "Volledige naam"
 
@@ -11218,6 +11819,9 @@ msgstr "Zoek de specifieke datum voor de vakantie"
 msgid "Give access to multiple catalogs in a single database connection."
 msgstr "Toegang geven tot meerdere catalogi in één databaseverbinding."
 
+msgid "Global"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -11247,12 +11851,11 @@ msgstr "Goud"
 msgid "Google Sheet Name and URL"
 msgstr "Google Sheet Naam en URL"
 
+msgid "Got it"
+msgstr ""
+
 msgid "Grace period"
 msgstr "Grace periode"
-
-#, fuzzy
-msgid "Grain"
-msgstr "Tijdsinterval"
 
 msgid "Graph Chart"
 msgstr "Grafiek diagram"
@@ -11328,6 +11931,11 @@ msgid ""
 "Group remaining as \"Others\" cannot be calculated for this metric on a "
 "semantic view. Turn it off, or choose a sum, count, minimum, or maximum "
 "metric."
+msgstr ""
+
+msgid ""
+"Group remaining as \"Others\" is not supported on this semantic view. "
+"Turn it off to continue."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -11478,6 +12086,14 @@ msgstr "Hoogste koers"
 msgid "Highest value for each period."
 msgstr "Hoogste waarde voor elke periode."
 
+msgid ""
+"Highest zoom level the tile server has tiles for. When zoomed in further,"
+" these tiles are enlarged instead of fetching new ones."
+msgstr ""
+
+msgid "Highlight"
+msgstr ""
+
 msgid "Histogram"
 msgstr "Histogram"
 
@@ -11578,7 +12194,20 @@ msgstr ""
 msgid "Huge"
 msgstr "Enorm"
 
+msgid "ID"
+msgstr ""
+
 msgid "ID column"
+msgstr ""
+
+#, python-format
+msgid "ID: %s"
+msgstr ""
+
+msgid "IP addresses"
+msgstr ""
+
+msgid "IP addresses to allow"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -12128,6 +12757,9 @@ msgstr "Ongeldige cumulative operator: %(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "Ongeldige valuta code in opgeslagen metriek"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -12246,6 +12878,12 @@ msgstr "Ongeldige tab-id's: %(tab_ids)s"
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "Ongeldige temporele filterwaarde voor kolom %(column)s"
 
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Invalid time range boundary for resample: %(value)s"
@@ -12328,9 +12966,6 @@ msgstr "Issue 1000 - De dataset is te groot om te vragen."
 
 msgid "Issue 1001 - The database is under an unusual load."
 msgstr "Issue 1001 - De database staat onder een ongebruikelijke belasting."
-
-msgid "It was published, discarded or expired, or it belongs to someone else."
-msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
@@ -12560,6 +13195,10 @@ msgstr "Groot"
 msgid "Last"
 msgstr "Laatste"
 
+#, python-format
+msgid "Last %(duration)s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "Last 30 days"
@@ -12640,6 +13279,12 @@ msgstr "Afgelopen jaar"
 msgid "Lat"
 msgstr "vlak"
 
+msgid "Latest end"
+msgstr ""
+
+msgid "Latest end from now."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Latest save"
@@ -12668,6 +13313,9 @@ msgstr "Laag-URL"
 msgid "Layer configuration"
 msgstr "Laagconfiguratie"
 
+msgid "Layer style"
+msgstr ""
+
 #, fuzzy
 msgid "Layer title"
 msgstr "Titel grafiek"
@@ -12691,6 +13339,9 @@ msgstr "Indeling type van de grafiek"
 
 msgid "Layout type of tree"
 msgstr "Indeling type van boomstructuur"
+
+msgid "Learn how to connect a database driver"
+msgstr ""
 
 msgid "Least recently modified"
 msgstr "Meest recente wijziging"
@@ -12890,10 +13541,28 @@ msgstr "Like (hoofdlettergevoelig)"
 msgid "Limit"
 msgstr "LIMIT"
 
+msgid "Limit how wide a time range any chart on this dashboard can query"
+msgstr ""
+
+#, python-format
+msgid "Limit on this dashboard: %(limits)s"
+msgstr ""
+
+#, python-format
+msgid "Limit on this dashboard: %(limits)s."
+msgstr ""
+
+#, python-format
+msgid "Limit on this dataset: %(limits)s."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Limit recipients to users"
 msgstr "Ontvangers beperken tot gebruikers"
+
+msgid "Limit time ranges on all dashboards"
+msgstr ""
 
 msgid "Limit type"
 msgstr "Limiet type"
@@ -12910,19 +13579,17 @@ msgstr ""
 " gebruiker niet al heeft. Laat leeg voor het oude gedrag dat uitsluitend "
 "op RBAC is gebaseerd."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid ""
-"Limits the number of cells that get retrieved. Not applied when non-"
-"additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles) are "
-"present, since totals and subtotals are then computed via a database "
-"rollup query that must see every row to stay correct."
+"Limits of a day or longer count whole calendar days, from midnight in the"
+" server's time zone."
 msgstr ""
-"Beperkt het aantal opgehaalde cellen. Wordt niet toegepast wanneer niet-"
-"additieve metrieken (bijv. verhoudingen, COUNT_DISTINCT, AVG, "
-"percentielen) aanwezig zijn, omdat totalen en subtotalen dan worden "
-"berekend via een rollup-query op de database die elke rij moet zien om "
-"correct te blijven."
+
+msgid ""
+"Limits the number of cells that get retrieved. With non-additive metrics "
+"(e.g. ratios, COUNT_DISTINCT, AVG, percentiles), totals and subtotals are"
+" computed via a database rollup query over the groups kept by this limit,"
+" so they reflect those groups rather than the whole dataset."
+msgstr ""
 
 msgid "Limits the number of rows that get displayed."
 msgstr "Beperkt het aantal rijen die worden weergegeven."
@@ -13021,6 +13688,17 @@ msgid "Linked to %(parent)s by"
 msgstr ""
 
 msgid "Linked to parent by"
+msgstr ""
+
+#, python-format
+msgid ""
+"Linking dataset %(table_name)s to row level security rules %(rule_names)s"
+" requires can_write on Row Level Security. Ask a user who can manage row "
+"level security rules to run this import."
+msgstr ""
+
+#, python-format
+msgid "Links to this tab use ?active_tabs=%s"
 msgstr ""
 
 #, fuzzy
@@ -13209,6 +13887,17 @@ msgstr "op"
 msgid "Long dashed"
 msgstr "Lang strepen"
 
+#, python-format
+msgid "Longer than %(limit)s"
+msgstr ""
+
+#, python-format
+msgid "Longer than this dashboard allows (%(limit)s)"
+msgstr ""
+
+msgid "Longest range"
+msgstr ""
+
 msgid "Longitude"
 msgstr "Lengtegraad"
 
@@ -13223,6 +13912,9 @@ msgstr "Lengtegraad en breedtegraad"
 
 msgid "Longitude of default viewport"
 msgstr "Lengtegraad van standaard viewport"
+
+msgid "Look-back and look-forward can't both be 0: no time range would fit."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -13257,6 +13949,9 @@ msgstr "Ondergrens moet lager zijn dan bovengrens"
 
 msgid "Lowest value for each period."
 msgstr "Laagste waarde voor elke periode."
+
+msgid "Lowest zoom level the tile server has tiles for."
+msgstr ""
 
 msgid "MAR"
 msgstr "MAA"
@@ -13518,6 +14213,9 @@ msgstr ""
 msgid "Max value"
 msgstr "Maximale waarde"
 
+msgid "Max zoom"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, pt_BR, ro, ru, sk, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -13553,6 +14251,12 @@ msgstr "Maximale puntgrootte"
 msgid "Maximum folder nesting depth reached"
 msgstr "Maximale mappendiepte bereikt"
 
+msgid "Maximum look-back"
+msgstr ""
+
+msgid "Maximum look-forward"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, pt_BR, ro, ru, sk, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -13571,6 +14275,9 @@ msgstr ""
 "Maximale straalgrootte van de cirkel, in pixels. Als het zoomniveau "
 "verandert, zorgt deze ervoor dat de cirkel deze maximale straal "
 "respecteert."
+
+msgid "Maximum span"
+msgstr ""
 
 msgid "Maximum value"
 msgstr "Maximale waarde"
@@ -13591,6 +14298,9 @@ msgstr "De grootte van de vierkante cel, in pixels"
 
 msgid "May"
 msgstr "Mei"
+
+msgid "May be affected:"
+msgstr ""
 
 msgid "Mean of values over specified period"
 msgstr "Gemiddelde van waarden over de opgegeven periode"
@@ -13688,6 +14398,10 @@ msgstr ""
 
 msgid "Metric"
 msgstr "Metriek"
+
+#, python-format
+msgid "Metric \"%s\" (%s)"
+msgstr ""
 
 #, python-format
 msgid "Metric '%(metric)s' does not exist"
@@ -13813,6 +14527,13 @@ msgstr ""
 msgid "Metrics folder can only contain metric items"
 msgstr "De map met metingen kan alleen meetitems bevatten"
 
+#, python-format
+msgid ""
+"Metrics not in this semantic view: %(names)s. They may have been removed "
+"or renamed in the semantic layer. Select available metrics or remove "
+"them."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
@@ -13878,6 +14599,9 @@ msgstr "Van datum kan niet groter zijn dan tot datum"
 #, fuzzy
 msgid "Min value should be smaller or equal to max value"
 msgstr "Deze waarde moet kleiner zijn dan de rechter doelwaarde"
+
+msgid "Min zoom"
+msgstr ""
 
 msgid "Min/max (no outliers)"
 msgstr "Min/max (geen outliers)"
@@ -13989,6 +14713,10 @@ msgstr "Ontbrekende URL-parameters"
 
 msgid "Missing URL parameters"
 msgstr "Ontbrekende URL-parameters"
+
+#, python-format
+msgid "Missing time range limits key(s): %(keys)s"
+msgstr ""
 
 msgid "Mixed Chart"
 msgstr "Gemengde Grafiek"
@@ -14244,9 +14972,10 @@ msgstr "Naam van de kolom die het id van het bovenliggende knooppunt bevat"
 msgid "Name of the id column"
 msgstr "Naam van de id kolom"
 
-#, fuzzy
-msgid "Name of the semantic layer"
-msgstr "Naam van de id kolom"
+msgid ""
+"Name of the layer inside each tile to draw. Leave empty to draw every "
+"layer."
+msgstr ""
 
 msgid "Name of the source nodes"
 msgstr "Naam van de bronknooppunten"
@@ -14281,6 +15010,12 @@ msgid ""
 " port the instance listens on, or connect with a SQLAlchemy URI instead."
 msgstr ""
 
+msgid "Native"
+msgstr ""
+
+msgid "Native allowed"
+msgstr ""
+
 #, fuzzy
 msgid "Native filter column is required"
 msgstr "Filterwaarde is vereist"
@@ -14289,11 +15024,15 @@ msgstr "Filterwaarde is vereist"
 msgid "Native filter values has no values"
 msgstr "Vooraf-filter beschikbare waarden"
 
+msgid "Native grain"
+msgstr ""
+
 msgid "Need help? Learn how to connect your database"
 msgstr "Hulp nodig? Leer hoe je je database verbindt"
 
-msgid "Need help? Learn more about"
-msgstr "Hulp nodig? Leer meer over"
+#, python-format
+msgid "Need help? Read the %(dbModelName)s setup guide"
+msgstr ""
 
 #, fuzzy
 msgid "Network Error"
@@ -14323,10 +15062,6 @@ msgstr "Netwerkdoorvoer in bytes/s als bits (1000000 => 8 Mbps)"
 msgid "New"
 msgstr "Nu"
 
-#, fuzzy
-msgid "New Semantic Layer"
-msgstr "Geen annotatielagen"
-
 msgid "New chart"
 msgstr "Nieuwe grafiek"
 
@@ -14355,6 +15090,10 @@ msgstr "Nieuw tabblad (Ctrl + t)"
 
 msgid "Next"
 msgstr "Volgende"
+
+#, python-format
+msgid "Next %(duration)s"
+msgstr ""
 
 #, fuzzy
 msgid "Nightingale"
@@ -14507,6 +15246,9 @@ msgstr "Geen gegevens in het bestand"
 msgid "No description available."
 msgstr "Geen beschrijving beschikbaar."
 
+msgid "No eligible time grains configured"
+msgstr ""
+
 msgid "No ending is available for this secret."
 msgstr ""
 
@@ -14530,6 +15272,9 @@ msgstr ""
 
 msgid "No filter is selected."
 msgstr "Er is geen filter geselecteerd."
+
+msgid "No filter isn't offered while time range limits are on."
+msgstr ""
 
 msgid "No filters"
 msgstr "Geen filters"
@@ -14570,6 +15315,9 @@ msgstr "Nog geen geschiedenis"
 msgid "No items"
 msgstr "Geen filters"
 
+msgid "No limit"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "No mapping"
@@ -14594,6 +15342,11 @@ msgstr ""
 msgid "No partition column is set."
 msgstr "Er is geen partitiekolom ingesteld."
 
+msgid ""
+"No past runs with a numeric value yet. The chart appears once the alert "
+"has run a few times."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "No provider query is available for this run."
@@ -14602,8 +15355,14 @@ msgstr "Er is geen providerquery beschikbaar voor deze uitvoering."
 msgid "No records found"
 msgstr "Geen gegevens gevonden"
 
+msgid "No response data is available yet."
+msgstr ""
+
 msgid "No results"
 msgstr "Geen resultaten"
+
+msgid "No results for the current filters"
+msgstr ""
 
 msgid "No results found"
 msgstr "Geen resultaten gevonden"
@@ -14669,16 +15428,11 @@ msgstr ""
 "de configuratie van de semantische laag voor deze omgeving te "
 "controleren."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy
 msgid ""
 "No semantic layers are available to you. A semantic layer connects your "
-"data to its business definitions. Create a semantic layer before adding a"
-" semantic view."
+"data to its business definitions. Connect a semantic layer before adding "
+"a semantic view."
 msgstr ""
-"Er zijn geen semantische lagen voor u beschikbaar. Een semantische laag "
-"koppelt uw data aan de bijbehorende bedrijfsdefinities. Maak een "
-"semantische laag aan voordat u een semantische weergave toevoegt."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -14695,6 +15449,9 @@ msgstr ""
 
 #, python-format
 msgid "No semantic views were deleted because other assets depend on %s."
+msgstr ""
+
+msgid "No series available"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -14724,6 +15481,13 @@ msgstr "Geen tijdelijke kolommen gevonden"
 
 msgid "No time columns"
 msgstr "Geen tijdskolommen"
+
+#, python-format
+msgid ""
+"No time range fits the limits: the earliest start (%(earliest)s) is not "
+"before the latest end (%(latest)s). Ask an editor or admin to fix the "
+"limits."
+msgstr ""
 
 #, fuzzy
 msgid "No user registrations yet"
@@ -14762,6 +15526,11 @@ msgstr ""
 "Er is geen waardetransformatie ingesteld, dus er wordt geen filter "
 "gespiegeld naar de partitiekolom."
 
+msgid ""
+"No viewers are defined, so this is accessible to all users with "
+"appropriate datasource permissions."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "No views provided"
@@ -14784,6 +15553,12 @@ msgstr "Geen -> Pijl"
 
 msgid "None -> None"
 msgstr "Geen -> Geen"
+
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -14847,6 +15622,9 @@ msgstr ""
 msgid "Not a valid ZIP file"
 msgstr "Geen toegepaste filters"
 
+msgid "Not a valid mapping type."
+msgstr ""
+
 msgid "Not added to any dashboard"
 msgstr "Niet toegevoegd aan enig dashboard"
 
@@ -14863,6 +15641,14 @@ msgid "Not available"
 msgstr "Niet beschikbaar"
 
 msgid "Not available while editing. Save or discard your changes to export."
+msgstr ""
+
+msgid ""
+"Not available with \"Inverse selection\" or \"Select first filter value "
+"by default\"."
+msgstr ""
+
+msgid "Not available yet"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -15032,6 +15818,9 @@ msgstr "Aantal rijen van het te lezen bestand."
 msgid "Number of rows to skip at start of file."
 msgstr "Aantal rijen om over te slaan aan het begin van het bestand."
 
+msgid "Number of runs"
+msgstr ""
+
 msgid "Number of split segments on the axis"
 msgstr "Aantal gesplitste segmenten op de as"
 
@@ -15052,6 +15841,9 @@ msgstr "Schermafbeelding breedte moet liggen tussen %(min)spx en %(max)spx"
 #, fuzzy
 msgid "Numeric column used to calculate the histogram."
 msgstr "Selecteer de numerieke kolommen om het histogram te tekenen"
+
+msgid "Numeric tile property whose value picks each feature's breakpoint."
+msgstr ""
 
 msgid "Numerical range"
 msgstr "Numeriek bereik"
@@ -15109,12 +15901,18 @@ msgstr ""
 "Oudere geschiedenis bestaat, maar valt buiten wat hier kan worden "
 "weergegeven."
 
+msgid "Omitted grain"
+msgstr ""
+
 msgid "On Grace"
 msgstr "Op Grace"
 
 #, fuzzy
 msgid "On dashboards"
 msgstr "dashboards"
+
+msgid "On semantic views you can sort only by metrics on the chart."
+msgstr ""
 
 msgid ""
 "One or many columns to group by. High cardinality groupings should "
@@ -15250,6 +16048,12 @@ msgstr "Alleen de standaardcatalogus wordt ondersteund voor deze verbinding"
 msgid "Only the ending of secrets with at least %s characters is shown."
 msgstr ""
 
+#, python-format
+msgid "Only the first %(count)s chart was checked."
+msgid_plural "Only the first %(count)s charts were checked."
+msgstr[0] ""
+msgstr[1] ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Only the first %s values are listed."
@@ -15295,8 +16099,14 @@ msgstr ""
 "Zichtbaarheid van bubbels, 0 betekent volledig transparant, 1 betekent "
 "ondoorzichtig"
 
+msgid "Opacity of deselected series."
+msgstr ""
+
 msgid "Opacity, expects values between 0 and 100"
 msgstr "Ondoorzichtigheid, verwacht waarden tussen 0 en 100"
+
+msgid "Open AI assistant"
+msgstr ""
 
 msgid "Open Datasource tab"
 msgstr "Open Gegevensbron Tabblad"
@@ -15415,8 +16225,19 @@ msgid "Optional if your workgroup sets a result location."
 msgstr ""
 
 msgid ""
+"Optional maximum width in pixels for row header labels. Long labels will "
+"be truncated with an ellipsis and shown in a tooltip on hover."
+msgstr ""
+
+msgid ""
 "Optional metric drawn as a target tick on each row, using that row's own "
 "value, e.g. a per-region quota."
+msgstr ""
+
+msgid ""
+"Optional metric that scales each arc between the minimum and maximum "
+"width. Rows are grouped by start and end point, plus the dimension and "
+"tooltip columns."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
@@ -15447,6 +16268,12 @@ msgstr "Optionele naam van de gegevenskolom."
 msgid "Optional warning about use of this metric"
 msgstr "Optionele waarschuwing voor het gebruik van deze metriek"
 
+msgid ""
+"Optional. Address of the tile server's TileJSON, e.g. "
+"http://localhost:3000/places. Used to list the properties the tiles "
+"contain; without it, the dataset's columns are listed."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, no-python-format
 msgid ""
@@ -15469,8 +16296,17 @@ msgstr ""
 msgid "Options"
 msgstr "Opties"
 
-msgid "Or choose from a list of other databases we support:"
-msgstr "Of kies uit een lijst van andere databases die we ondersteunen:"
+msgid "Options outside the time range limit are disabled."
+msgstr ""
+
+msgid "Options unavailable: the semantic view has changed"
+msgstr ""
+
+msgid "Or choose from all databases"
+msgstr ""
+
+msgid "Or choose from all semantic layer types"
+msgstr ""
 
 msgid "Order results by selected columns"
 msgstr "Sorteer de resultaten op geselecteerde kolommen"
@@ -15810,7 +16646,7 @@ msgstr "Bijwerken"
 msgid "Paste Private Key here"
 msgstr "Plak privésleutel hier"
 
-msgid "Paste a new token into Secure extra and click Finish."
+msgid "Paste a new token into Secure extra and click Save."
 msgstr ""
 
 msgid "Paste content of service credentials JSON file here"
@@ -15818,10 +16654,6 @@ msgstr "Plak de inhoud van het JSON-bestand met service inloggegevens hier"
 
 msgid "Paste the shareable Google Sheet URL here"
 msgstr "Plak de deelbare URL van Google Sheet hier"
-
-#, fuzzy
-msgid "Paste your access token here"
-msgstr "Plaats je code hier"
 
 #, fuzzy
 msgid "Path Color"
@@ -15924,6 +16756,11 @@ msgid ""
 " pagination."
 msgstr ""
 
+msgid ""
+"Percentages over the row limit on this datasource need every page of the "
+"request to select the same metrics."
+msgstr ""
+
 msgid "Performance"
 msgstr "Prestaties"
 
@@ -15989,8 +16826,8 @@ msgstr "Kies een dimensie van waaruit categorische kleuren worden gedefinieerd"
 msgid "Pick a name to help you identify this database."
 msgstr "Kies een naam om je te helpen deze database te identificeren."
 
-msgid "Pick a nickname for how the database will display in Superset."
-msgstr "Kies een bijnaam voor de weergave van de database in Superset."
+msgid "Pick a range"
+msgstr ""
 
 msgid "Pick a title for you annotation."
 msgstr "Kies een titel voor je annotatie."
@@ -16102,6 +16939,11 @@ msgstr ""
 
 msgid "Plain"
 msgstr "Gewoon"
+
+msgid ""
+"Please check your connection details and database settings, and ensure "
+"that your database is accepting connections, then try connecting again."
+msgstr ""
 
 msgid ""
 "Please check your query and confirm that all template parameters are "
@@ -16597,6 +17439,9 @@ msgstr "Query geïmporteerd"
 msgid "Query in a new tab"
 msgstr "Zoekopdracht in een nieuw tabblad"
 
+msgid "Query inspector"
+msgstr ""
+
 msgid "Query is too complex and takes too long to run."
 msgstr "Query is te complex en duurt te lang om te werken."
 
@@ -16669,6 +17514,10 @@ msgstr "Bereiken"
 msgid "Range Type"
 msgstr "BEREIK TYPE"
 
+#, python-format
+msgid "Range can't be longer than %(limit)s. This one is %(length)s."
+msgstr ""
+
 msgid "Range colors"
 msgstr ""
 
@@ -16680,6 +17529,9 @@ msgstr "Bereik filterplugin met behulp van AntD"
 
 msgid "Range labels"
 msgstr "Bereik labels"
+
+msgid "Range not applied. Correct the highlighted dates."
+msgstr ""
 
 #, fuzzy
 msgid "Range type"
@@ -16712,7 +17564,13 @@ msgstr ""
 msgid "Raw records"
 msgstr "Ruwe records"
 
+msgid "Re-enter the access token to test this connection"
+msgstr ""
+
 msgid "Re-enter the access token when changing the connection destination."
+msgstr ""
+
+msgid "Re-enter the password to test this connection"
 msgstr ""
 
 msgid ""
@@ -16730,6 +17588,13 @@ msgstr "Velden opnieuw kiezen"
 msgid "Re-pick fields for this chart"
 msgstr "Velden opnieuw kiezen voor deze grafiek"
 
+msgid "Re-select fields"
+msgstr ""
+
+#, python-format
+msgid "Re-select fields for %s"
+msgstr ""
+
 msgid "Read from the token's exp claim."
 msgstr ""
 
@@ -16741,6 +17606,9 @@ msgstr ""
 msgid ""
 "Read ranges as percentages of each row's target, e.g. 50,90,120, so the "
 "bands scale with each row. Requires Target from metric."
+msgstr ""
+
+msgid "Ready to create"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -16983,6 +17851,12 @@ msgstr "Verwijder cross-filter"
 msgid "Remove customization"
 msgstr "Type visualisatie"
 
+msgid "Remove dashboard limits"
+msgstr ""
+
+msgid "Remove dataset limits"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
 #, fuzzy
@@ -17040,6 +17914,11 @@ msgstr "Verwijder de query uit de log"
 #, fuzzy
 msgid "Remove sheet"
 msgstr "Werkblad verwijderen"
+
+msgid ""
+"Remove the time_range_limits key. Set the limits in the Time range limits"
+" section."
+msgstr ""
 
 msgid "Remove widget"
 msgstr ""
@@ -17101,6 +17980,10 @@ msgstr "Een meetwaarde verwijderd"
 msgid "Removed filter on '%s'"
 msgstr "Filter op '%s' verwijderd"
 
+#, python-format
+msgid "Removed: %s"
+msgstr ""
+
 msgid "Rename tab"
 msgstr "Tabblad hernoemen"
 
@@ -17111,6 +17994,11 @@ msgstr "Grafiek hernoemd"
 
 #, python-format
 msgid "Renamed to “%s”"
+msgstr ""
+
+msgid ""
+"Renaming the tab keeps its URL name. Links that use a previous URL name "
+"keep working."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
@@ -17284,6 +18172,9 @@ msgstr "Minimaal rapportinterval"
 msgid "Report name"
 msgstr "Naam rapport"
 
+msgid "Report name is required"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid "Report not yet run"
@@ -17351,6 +18242,9 @@ msgstr "Vraag een nieuwe link aan om je wachtwoord opnieuw in te stellen."
 #, fuzzy
 msgid "Request access"
 msgstr "Toegang aanvragen"
+
+msgid "Request failed. Check the dataset list before retrying."
+msgstr ""
 
 #, python-format
 msgid "Request is incorrect: %(error)s"
@@ -17425,6 +18319,11 @@ msgid ""
 msgstr ""
 "De resampleregel zou %(rows)s rijen opleveren, wat de limiet van %(max)s "
 "rijen overschrijdt"
+
+msgid ""
+"Resample rule: a number and a unit, such as 1H, 1D, 7D, 1W (weeks end on "
+"Sunday), 1M, 1MS, 1Q or 1AS"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -17505,6 +18404,15 @@ msgstr ""
 "Resource is verwijderd voordat bewerkingsrechten konden worden "
 "gecontroleerd"
 
+msgid "Response"
+msgstr ""
+
+msgid "Response size"
+msgstr ""
+
+msgid "Restore default values"
+msgstr ""
+
 msgid "Restore filter"
 msgstr "Herstel Filter"
 
@@ -17569,8 +18477,8 @@ msgstr ""
 "versiegeschiedenis blijft behouden."
 
 msgid ""
-"Restoring saves a new version, so no history is lost. Drafts started "
-"before the restore can no longer be published."
+"Restoring saves a new version, so no history is lost. Unsaved changes "
+"made before the restore can no longer be saved."
 msgstr ""
 
 #, python-format
@@ -17607,6 +18515,9 @@ msgstr ""
 msgid "Resume auto-refresh"
 msgstr "Stel auto-refresh in"
 
+msgid "Resume editing"
+msgstr ""
+
 #, fuzzy
 msgid "Retry"
 msgstr "Maker"
@@ -17640,6 +18551,9 @@ msgstr "Terugkeren naar specifieke datum/tijd."
 msgid "Return to specific datetime."
 msgstr "Terugkeren naar specifieke datum/tijd."
 
+msgid "Returned rows"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Reused by 1 other submission"
@@ -17652,6 +18566,9 @@ msgstr "Omgekeerde breedtegraad & lengtegraad"
 
 msgid "Reverse lat/long "
 msgstr "Omgekeerde breedtegraad/lengtegraad "
+
+msgid "Review the changes from the source before applying them"
+msgstr ""
 
 #, fuzzy
 msgid "Revoke"
@@ -17805,6 +18722,9 @@ msgstr ""
 msgid "Row height"
 msgstr "Gewicht"
 
+msgid "Row label max width (px)"
+msgstr ""
+
 msgid "Row limit"
 msgstr "Rij limiet"
 
@@ -17918,6 +18838,9 @@ msgstr "Query uitvoeren in een nieuw tabblad"
 msgid "Run selection"
 msgstr "Selectie uitvoeren"
 
+msgid "Run the chart to load series"
+msgstr ""
+
 msgid "Running"
 msgstr "Bezig"
 
@@ -17942,6 +18865,9 @@ msgstr "SEP"
 
 msgid "SQL"
 msgstr "SQL"
+
+msgid "SQL Editor"
+msgstr ""
 
 msgid "SQL Lab"
 msgstr "SQL-lab"
@@ -18174,6 +19100,9 @@ msgstr "Dashboard opslaan"
 msgid "Save dataset"
 msgstr "Dataset opslaan"
 
+msgid "Save fields"
+msgstr ""
+
 msgid "Save for this session"
 msgstr "Opslaan voor deze sessie"
 
@@ -18275,6 +19204,9 @@ msgstr ""
 "hersteld. Selecteer bij API-verzoeken de huidige lid-ID's en geef "
 "semantic_selection_version op uit de metadata van de gegevensbron of MCP "
 "list_metrics."
+
+msgid "Saved when you apply, separately from the dashboard."
+msgstr ""
 
 msgid "Saving your changes…"
 msgstr ""
@@ -18638,6 +19570,9 @@ msgstr ""
 msgid "Select a database"
 msgstr "Verwijder database"
 
+msgid "Select a database or semantic layer to connect"
+msgstr ""
+
 msgid "Select a database table and create dataset"
 msgstr "Selecteer een database tabel en maak dataset aan"
 
@@ -18694,6 +19629,9 @@ msgstr "Selecteer een schema als de database dit ondersteunt"
 msgid "Select a semantic layer"
 msgstr "Selecteer schema"
 
+msgid "Select a semantic layer to connect"
+msgstr ""
+
 #, fuzzy
 msgid "Select a semantic layer type"
 msgstr "Selecteer Viz Type"
@@ -18717,6 +19655,12 @@ msgstr ""
 "Selecteer een tijdsgranulariteit voor de visualisatie. De granulatie is "
 "het tijdsinterval dat wordt weergegeven door één punt in de grafiek."
 
+msgid "Select a time range within this dashboard's limits."
+msgstr ""
+
+msgid "Select a unit."
+msgstr ""
+
 msgid "Select a visualization type"
 msgstr "Selecteer een visualisatie type"
 
@@ -18732,6 +19676,12 @@ msgstr "Selecteer alle gegevens"
 
 msgid "Select all items"
 msgstr "Selecteer alle items"
+
+#, python-format
+msgid ""
+"Select all tables in the loaded schemas that match your search, up to %s "
+"tables."
+msgstr ""
 
 msgid "Select an approved Teams channel"
 msgstr ""
@@ -18806,15 +19756,6 @@ msgstr "Selecteer dashboards"
 msgid "Select database"
 msgstr "Verwijder database"
 
-msgid ""
-"Select databases require additional fields to be completed in the "
-"Advanced tab to successfully connect the database. Learn what "
-"requirements your databases has "
-msgstr ""
-"Selecteer databases vereist extra velden die moeten worden ingevuld op "
-"het tabblad Geavanceerd om de database succesvol te verbinden. Leer welke"
-" vereisten uw databases hebben "
-
 msgid "Select dataset source"
 msgstr "Selecteer dataset bron"
 
@@ -18837,6 +19778,9 @@ msgstr "Kies een dimensie"
 #, fuzzy
 msgid "Select dimension values"
 msgstr "Kies een dimensie"
+
+msgid "Select each table only once."
+msgstr ""
 
 msgid "Select editors"
 msgstr "Bewerkers selecteren"
@@ -18884,6 +19828,9 @@ msgstr ""
 #, fuzzy
 msgid "Select layers to hide"
 msgstr "Selecteer grafieken"
+
+msgid "Select multiple tables"
+msgstr ""
 
 #, fuzzy
 msgid "Select object name"
@@ -18974,6 +19921,9 @@ msgstr "Selecteer schema"
 msgid "Select semantic views"
 msgstr "Selecteer schema"
 
+msgid "Select series"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, ro, ru, sk, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -18993,6 +19943,10 @@ msgstr "Selecteer onderwerp"
 #, fuzzy
 msgid "Select tab"
 msgstr "Alles deselecteren"
+
+#, python-format
+msgid "Select table %s.%s"
+msgstr ""
 
 msgid "Select table or type to search tables"
 msgstr "Selecteer tabel of type om tabellen te zoeken"
@@ -19071,6 +20025,9 @@ msgstr "Selecteer de kolom geojson"
 msgid "Select the geojson column"
 msgstr "Selecteer de kolom geojson"
 
+msgid "Select the legend series to fade."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
@@ -19095,6 +20052,9 @@ msgstr ""
 #, fuzzy
 msgid "Select the type of color scheme to use."
 msgstr "Selecteer kleurschema"
+
+msgid "Select up to 100 tables per request."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -19134,6 +20094,12 @@ msgstr ""
 msgid "Selected"
 msgstr "0 Geselecteerd"
 
+msgid "Selected automatically (only option)"
+msgstr ""
+
+msgid "Selected table or view"
+msgstr ""
+
 #, fuzzy
 msgid "Selecting a database is required"
 msgstr "Selecteer een database om een query te schrijven"
@@ -19170,19 +20136,12 @@ msgstr "Semantische cache"
 msgid "Semantic colors"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
-msgid ""
-"Semantic dimension '%(name)s' has ambiguous variants for grain "
-"'%(grain)s'. Use one dimension per name and grain."
-msgstr ""
-"De semantische dimensie '%(name)s' heeft dubbelzinnige varianten voor de "
-"granulariteit '%(grain)s'. Gebruik één dimensie per naam en "
-"granulariteit."
-
 #, fuzzy
 msgid "Semantic layer"
 msgstr "Aantekeningenlaag"
+
+msgid "Semantic layer connected"
+msgstr ""
 
 #, fuzzy
 msgid "Semantic layer could not be created."
@@ -19221,6 +20180,9 @@ msgstr "Type aantekeningenlaag"
 msgid "Semantic layer updated"
 msgstr "Annotatie sjabloon bijgewerkt"
 
+msgid "Semantic layers"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid ""
@@ -19257,6 +20219,15 @@ msgstr "Dataset kon niet worden bijgewerkt."
 #, fuzzy
 msgid "Semantic view does not exist"
 msgstr "Dataset bestaat niet"
+
+msgid "Semantic view fields could not be updated"
+msgstr ""
+
+msgid "Semantic view fields could not be updated. Please try again."
+msgstr ""
+
+msgid "Semantic view fields updated"
+msgstr ""
 
 #, fuzzy
 msgid "Semantic view parameters are invalid."
@@ -19437,6 +20408,11 @@ msgstr "Filter heeft een standaardwaarde"
 msgid "Set auto-refresh"
 msgstr "Stel auto-refresh in"
 
+msgid ""
+"Set default time ranges that fit this dashboard's limits. Viewers see "
+"\"Waiting for a valid time range\" until you do."
+msgstr ""
+
 msgid "Set filter mapping"
 msgstr "Filter toewijzing instellen"
 
@@ -19448,6 +20424,9 @@ msgid ""
 msgstr ""
 "Overgenomen uit de standaard datetime-kolom hierboven, zodat de koppeling"
 " meeverhuist wanneer die kolom wordt gewijzigd."
+
+msgid "Set in the deployment configuration. Changing it needs a restart."
+msgstr ""
 
 #, fuzzy
 msgid "Set local theme for testing"
@@ -19525,6 +20504,9 @@ msgstr "Cirkel vorm"
 msgid "Share"
 msgstr "Deel"
 
+msgid "Share canvas"
+msgstr ""
+
 msgid "Share chart by email"
 msgstr "Deel grafiek per e-mail"
 
@@ -19592,11 +20574,6 @@ msgid_plural "Show %s more changes"
 msgstr[0] "Nog %s wijziging weergeven"
 msgstr[1] "Nog %s wijzigingen weergeven"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid "Show All/Invert buttons in legend"
-msgstr "Knoppen 'Alles weergeven/Selectie omkeren' in de legenda weergeven"
-
 msgid "Show Bubbles"
 msgstr "Toon bubbels"
 
@@ -19605,6 +20582,9 @@ msgstr "Toon CREATE VIEW statement"
 
 msgid "Show Dashboard"
 msgstr "Toon Dashboard"
+
+msgid "Show Highlight button in legend"
+msgstr ""
 
 msgid "Show Labels"
 msgstr "Toon Labels"
@@ -19702,6 +20682,9 @@ msgstr "Alles weergeven"
 msgid "Show all columns"
 msgstr "Toon alle kolommen"
 
+msgid "Show axis labels"
+msgstr ""
+
 msgid "Show axis line ticks"
 msgstr "Toon as lijntikken"
 
@@ -19731,6 +20714,9 @@ msgstr "Kolomsamenvattingen weergeven"
 
 msgid "Show columns subtotal"
 msgstr "Toon kolommen subtotaal"
+
+msgid "Show control buttons in legend"
+msgstr ""
 
 msgid "Show empty columns"
 msgstr "Toon lege kolommen"
@@ -19854,6 +20840,9 @@ msgstr "Toon gesplitste lijnen"
 msgid "Show summary"
 msgstr "Toon Markeringen"
 
+msgid "Show the IP addresses to allow"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Show the main ticks on axes."
@@ -19864,7 +20853,7 @@ msgstr "De hoofdstreepjes op de assen weergeven."
 msgid "Show the numbers along the value axis."
 msgstr "De getallen langs de waardeas weergeven."
 
-msgid "Show the published canvas"
+msgid "Show the saved canvas"
 msgstr ""
 
 #, fuzzy
@@ -19942,6 +20931,9 @@ msgstr ""
 #, fuzzy, python-format
 msgid "Showing %s of %s items"
 msgstr "Weergave %s van %s"
+
+msgid "Showing access as it was last loaded"
+msgstr ""
 
 msgid "Shows a list of all series available at that point in time"
 msgstr "Toont een lijst van alle series die beschikbaar zijn op dat moment"
@@ -20026,6 +21018,9 @@ msgstr "Sla spaties over na het scheidingsteken"
 msgid "Skip to main content"
 msgstr ""
 
+msgid "Skipped"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, ro, ru, sk, sr, sr_Latn, tr, uk]
 #, fuzzy, python-format
@@ -20105,6 +21100,10 @@ msgid ""
 msgstr ""
 "Sommige bestaande waarschuwingen/rapporten conflicteren met de nieuwe "
 "configuratie. Werk deze eerst bij."
+
+#, python-format
+msgid "Some extensions failed to load: %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -20234,6 +21233,9 @@ msgstr "Sorry, er ging iets mis. Embedding kon niet worden gedeactiveerd."
 msgid "Sorry, something went wrong. Please try again."
 msgstr "Er is iets fout gegaan. Probeer het opnieuw."
 
+msgid "Sorry, something went wrong. The changes could not be saved."
+msgstr ""
+
 msgid "Sorry, something went wrong. Try again later."
 msgstr "Sorry, er ging iets mis. Probeer het later nog eens."
 
@@ -20293,6 +21295,11 @@ msgstr "Sorteer op"
 msgid "Sort by metric"
 msgstr "Sorteer op metriek"
 
+msgid ""
+"Sort by must be one of the chart's metrics on this semantic view. Choose "
+"one or clear it."
+msgstr ""
+
 #, fuzzy
 msgid "Sort by original table order"
 msgstr "Originele tabel kolom volgorde"
@@ -20320,6 +21327,13 @@ msgstr "Sorteer filterwaarden"
 #, fuzzy
 msgid "Sort legend"
 msgstr "Toon legenda"
+
+#, python-format
+msgid ""
+"Sort members not in this semantic view: %(names)s. They may have been "
+"removed or renamed in the semantic layer. Choose another sort or remove "
+"it."
+msgstr ""
 
 msgid "Sort metric"
 msgstr "Sorteer metriek"
@@ -20362,6 +21376,9 @@ msgstr "Bron SQL"
 
 msgid "Source category"
 msgstr "Bron categorie"
+
+msgid "Source layer"
+msgstr ""
 
 #, fuzzy
 msgid "Source location"
@@ -20469,6 +21486,10 @@ msgstr "Start hoek"
 msgid "Start at (UTC)"
 msgstr "Start op (UTC)"
 
+#, python-format
+msgid "Start can't be earlier than %(date)s."
+msgstr ""
+
 msgid "Start date"
 msgstr "Start datum"
 
@@ -20512,6 +21533,12 @@ msgstr ""
 "Start y-axis op nul. Haal het vinkje weg om y-as te starten op minimale "
 "waarde in de gegevens."
 
+msgid "Start-to-end duration."
+msgstr ""
+
+msgid "Start-up cost"
+msgstr ""
+
 msgid "Started"
 msgstr "Gestart"
 
@@ -20533,6 +21560,9 @@ msgstr "Status"
 
 msgid "Statistical"
 msgstr "Statistisch"
+
+msgid "Stats"
+msgstr ""
 
 msgid "Status"
 msgstr "Status"
@@ -20797,8 +21827,8 @@ msgid ""
 "one."
 msgstr ""
 
-msgid "Supported databases"
-msgstr "Ondersteunde databases"
+msgid "Supported grains"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, pt, pt_BR, sl, sr, sr_Latn, zh]
@@ -20905,6 +21935,11 @@ msgstr ""
 msgid "THU"
 msgstr "DO"
 
+msgid ""
+"TIME_RANGE_LIMITS_GLOBAL: max_look_back and max_look_forward can't both "
+"be 0"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "TTL must be a positive integer."
@@ -20924,6 +21959,9 @@ msgstr "Tab naam"
 #, fuzzy, python-format
 msgid "Tab schema is invalid, caused by: %(error)s"
 msgstr "Dataset schema is ongeldig, veroorzaakt door: %(error)s"
+
+msgid "Tab settings"
+msgstr ""
 
 msgid "Tab title"
 msgstr "Titel tabblad"
@@ -20983,6 +22021,9 @@ msgstr "Tabelnaam niet gedefinieerd"
 #, python-format
 msgid "Table or View \"%(table)s\" does not exist."
 msgstr "Tabel of Weergave \"%(table)s\" bestaat niet."
+
+msgid "Table or view"
+msgstr ""
 
 msgid "Table side"
 msgstr "Tabelzijde"
@@ -21141,6 +22182,9 @@ msgstr ""
 msgid "Teams recipients require disabled attachments (NONE format)"
 msgstr ""
 
+msgid "Tell the AI assistant what you want to see."
+msgstr ""
+
 #, fuzzy
 msgid "Template"
 msgstr "css_template"
@@ -21230,9 +22274,6 @@ msgid "That change could not be saved."
 msgstr ""
 
 msgid "That change could not be undone."
-msgstr ""
-
-msgid "That draft could not be started."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -21495,14 +22536,32 @@ msgid ""
 "version, then retry."
 msgstr ""
 
-msgid "The canvas changed since this draft started; start a new draft."
+msgid ""
+"The canvas changed since this draft started, so your changes were "
+"reapplied to the latest version. Review them, then save."
+msgstr ""
+
+msgid ""
+"The canvas changed since this draft started; rebase the draft onto it to "
+"keep its changes."
 msgstr ""
 
 msgid "The canvas changed too much since your revision; reload it."
 msgstr ""
 
+msgid ""
+"The canvas was replaced since this draft started, so all your changes "
+"were reapplied to it without checking what they overwrite. Review them, "
+"then save."
+msgstr ""
+
 #, python-format
 msgid "The canvas will be restored to %s."
+msgstr ""
+
+msgid ""
+"The canvas' current access could not be read, so this may be out of date."
+" Reopen to try again."
 msgstr ""
 
 #, python-format
@@ -21521,6 +22580,14 @@ msgstr ""
 "De categorie van bronnodes die worden gebruikt om kleuren toe te wijzen. "
 "Als een knooppunt is gekoppeld met meer dan één categorie, zal alleen de "
 "eerste worden gebruikt."
+
+msgid ""
+"The changes needed changed since you reviewed them. No changes are needed"
+" any more."
+msgstr ""
+
+msgid "The changes needed changed since you reviewed them. Review the new list."
+msgstr ""
 
 msgid "The chart could not be loaded."
 msgstr ""
@@ -21551,6 +22618,12 @@ msgstr ""
 "De grafiek waarop dit rapport is gericht, is verwijderd. Herstel de "
 "grafiek of werk het rapport bij zodat het naar een actieve grafiek "
 "verwijst."
+
+msgid ""
+"The chart was changed by another user or browser tab after you opened it."
+" Reopen it to pick up the latest version, then choose the version to "
+"restore again."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -21669,6 +22742,11 @@ msgstr ""
 msgid "The configuration for the map layers"
 msgstr "De configuratie voor de kaartlagen"
 
+msgid ""
+"The copy's time ranges don't fit the time range limits. Saving the copy "
+"makes these changes:"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, ro, ru, sk, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -21699,6 +22777,9 @@ msgstr ""
 msgid "The dashboard has been saved"
 msgstr "Het dashboard is opgeslagen"
 
+msgid "The dashboard layout (position_json) is not a JSON object"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid ""
@@ -21708,6 +22789,19 @@ msgstr ""
 "Het dashboard waarop dit rapport is gericht, is verwijderd. Herstel het "
 "dashboard of werk het rapport bij zodat het naar een actief dashboard "
 "verwijst."
+
+#, python-format
+msgid ""
+"The dashboard time ranges don't fit the time range limits. To apply these"
+" changes, send the request again with adjust_time_ranges set to true: "
+"%(changes)s"
+msgstr ""
+
+msgid ""
+"The dashboard was changed by another user or browser tab after you opened"
+" it. Reopen it to pick up the latest version, then choose the version to "
+"restore again."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -21849,6 +22943,12 @@ msgid ""
 " the required catalog."
 msgstr ""
 
+msgid ""
+"The dataset was changed by another user or browser tab after you opened "
+"it. Reopen it to pick up the latest version, then choose the version to "
+"restore again."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -21865,17 +22965,17 @@ msgstr "De datasource kon niet geladen worden"
 msgid "The datasource is too large to query."
 msgstr "De gegevensbron is te groot om te bevragen."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
-# es, fa, fr, ja, lv, mi, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
-msgid "The default catalog that should be used for the connection."
-msgstr "De standaardcatalogus die voor de verbinding moet worden gebruikt."
+#, python-format
+msgid ""
+"The default datetime column \"%s\" is not a column of this dataset. "
+"Choose another default datetime column."
+msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
-# es, fa, fr, ja, lv, mi, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
-msgid "The default schema that should be used for the connection."
-msgstr "Het standaardschema dat voor de verbinding moet worden gebruikt."
+#, python-format
+msgid ""
+"The default datetime column \"%s\" will be removed. Choose another "
+"default datetime column."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21983,6 +23083,12 @@ msgstr ""
 "tijdens het exporteren:"
 
 msgid ""
+"The following charts were omitted because of the time range limits an "
+"administrator set: their time range is too wide, or the limits could not "
+"be checked."
+msgstr ""
+
+msgid ""
 "The following charts were omitted because their chart type is not yet "
 "supported on semantic views. To include them, switch each chart to a "
 "supported type such as Table, Bar or Line."
@@ -22017,31 +23123,14 @@ msgstr ""
 "De volgende vermeldingen in `series_columns` ontbreken in `columns`: "
 "%(columns)s. "
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
-msgid ""
-"The following fields contain sensitive information that was masked during"
-" export. Please provide the values to import this database."
-msgstr ""
-"De volgende velden bevatten gevoelige informatie die tijdens het "
-"exporteren werd gemaskeerd. Voer de waarden in om deze database te "
-"importeren."
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
-# es, fa, fr, ja, lv, mi, pl, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "The following filters have the 'Select first filter value by default'\n"
-"                    option checked and could not be loaded, which is "
-"preventing the dashboard\n"
+"                    or 'Auto-select when only one value is available' "
+"option checked and could not be loaded, which is preventing the dashboard"
+"\n"
 "                    from rendering: %s"
 msgstr ""
-"De volgende filters hebben de optie 'Selecteer standaard de eerste "
-"filterwaarde'\n"
-"                    aangevinkt en konden niet worden geladen, waardoor "
-"het dashboard\n"
-"                    niet kan worden weergegeven: %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -22187,6 +23276,11 @@ msgstr ""
 "sleutel %(key)s is ongeldig."
 
 msgid ""
+"The metadata_params in Extra field must be a mapping from string keys to "
+"values."
+msgstr ""
+
+msgid ""
 "The metadata_params object gets unpacked into the sqlalchemy.MetaData "
 "call."
 msgstr ""
@@ -22305,6 +23399,11 @@ msgstr "Het aantal seconden voor het verstrijken van de cache"
 msgid "The object does not exist in the given database."
 msgstr "Het object bestaat niet in de opgegeven database."
 
+msgid ""
+"The original dashboard is not changed. Adjust and copy to save the copy "
+"with these changes, or cancel to copy nothing."
+msgstr ""
+
 #, python-format
 msgid "The parameter %(parameters)s in your query is undefined."
 msgid_plural "The following parameters in your query are undefined: %(parameters)s."
@@ -22382,28 +23481,21 @@ msgid ""
 " should be added manually after the import if it is needed."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
-msgid "The passwords for the databases below are needed in order to import them."
-msgstr ""
-"De wachtwoorden voor de onderstaande databases zijn nodig om ze te "
-"importeren."
-
 #. i18n: translate the whole sentence, including the link
 #. text; keep the [text](%(…)s) link syntax, the backticks
 #. and both placeholders unchanged
 #, python-format
 msgid ""
 "The pattern of timestamp format. For strings use [Python datetime string "
-"pattern](%(python_url)s) expression which needs to adhere to the [ISO "
-"8601](%(iso_url)s) standard to ensure that the lexicographical ordering "
-"coincides with the chronological ordering. If the timestamp format does "
-"not adhere to the ISO 8601 standard you will need to define an expression"
-" and type for transforming the string into a date or timestamp. Note "
-"currently time zones are not supported. If time is stored in epoch "
-"format, put `epoch_s`, `epoch_ms` or `epoch_us`. If no pattern is "
-"specified we fall back to using the optional defaults on a per "
+"pattern](%(python_url)s) expression. A pattern that adheres to the [ISO "
+"8601](%(iso_url)s) standard works on every database, since its "
+"lexicographical ordering coincides with the chronological ordering. Other"
+" patterns, such as day/month/year, work on string columns in databases "
+"that can parse them, such as PostgreSQL; elsewhere you will need to "
+"define an expression and type for transforming the string into a date or "
+"timestamp. Note currently time zones are not supported. If time is stored"
+" in epoch format, put `epoch_s`, `epoch_ms` or `epoch_us`. If no pattern "
+"is specified we fall back to using the optional defaults on a per "
 "database/column name level via the extra parameter."
 msgstr ""
 
@@ -22588,6 +23680,9 @@ msgstr ""
 "Een schermafbeelding van het dashboard zal worden verzonden naar uw "
 "e-mail om"
 
+msgid "The restored time range limits are invalid."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -22630,6 +23725,12 @@ msgstr "Het rapport is gemaakt"
 #, fuzzy
 msgid "The role has been updated successfully."
 msgstr "De annotatie is bijgewerkt"
+
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22809,6 +23910,16 @@ msgstr "De ingediende payload heeft een onjuist formaat."
 msgid "The submitted payload has the incorrect schema."
 msgstr "De ingediende payload heeft een onjuist schema."
 
+msgid ""
+"The tab in this link no longer exists, so the dashboard opened on its "
+"first tab."
+msgstr ""
+
+msgid ""
+"The tab in this link no longer exists, so the dashboard opened on the "
+"closest available tab."
+msgstr ""
+
 #, python-format
 msgid ""
 "The table \"%(table)s\" does not exist. A valid table must be used to run"
@@ -22871,6 +23982,16 @@ msgstr ""
 "engine basis in de Superset source code."
 
 msgid ""
+"The time range changes you agreed to are no longer needed. To continue "
+"without changes, send the request again with the new "
+"time_range_adjustments_fingerprint."
+msgstr ""
+
+#, python-format
+msgid "The time range ends later than this dashboard allows (%(limit)s)."
+msgstr ""
+
+msgid ""
 "The time range for the visualization. All relative times, e.g. \"Last "
 "month\", \"Last 7 days\", \"now\", etc. are evaluated on the server using"
 " the server's local time (sans timezone). All tooltips and placeholder "
@@ -22887,6 +24008,37 @@ msgstr ""
 "geëvalueerd door de database met behulp van de lokale tijdzone van de "
 "engine. Merk op dat de tijdzone per ISO 8601 formaat expliciet kan worden"
 " ingesteld als de start- en/of eindtijd wordt aangegeven."
+
+msgid "The time range has no start or end date."
+msgstr ""
+
+#, python-format
+msgid "The time range is longer than this dashboard allows (%(limit)s)."
+msgstr ""
+
+msgid "The time range is outside the allowed limits"
+msgstr ""
+
+msgid ""
+"The time range is outside the allowed limits, or the limits can't be "
+"verified."
+msgstr ""
+
+#, python-format
+msgid ""
+"The time range on '%(column)s' can't be combined with the selected "
+"metrics and dimensions. Remove the time range, use a different time "
+"column, or choose fields that share '%(column)s'."
+msgstr ""
+
+#, python-format
+msgid "The time range starts earlier than this dashboard allows (%(limit)s)."
+msgstr ""
+
+msgid ""
+"The time ranges in this file don't fit the time range limits. Importing "
+"it makes these changes:"
+msgstr ""
 
 msgid ""
 "The time unit for each block. Should be a smaller unit than "
@@ -23452,6 +24604,10 @@ msgid "There was an issue cancelling the task: %s"
 msgstr "Er is een probleem opgetreden bij het annuleren van de taak: %s"
 
 #, python-format
+msgid "There was an issue changing access to %s: %s"
+msgstr ""
+
+#, python-format
 msgid "There was an issue creating the canvas: %s"
 msgstr ""
 
@@ -23611,6 +24767,10 @@ msgid "There was an issue fetching your saved queries: %s"
 msgstr "Er was een probleem bij het ophalen van uw opgeslagen queries: %s"
 
 #, python-format
+msgid "There was an issue loading access for %s: %s"
+msgstr ""
+
+#, python-format
 msgid "There was an issue previewing the selected query %s"
 msgstr "Er was een probleem met het bekijken van de geselecteerde query %s"
 
@@ -23653,6 +24813,48 @@ msgstr ""
 
 msgid "These are the datasets this filter will be applied to."
 msgstr "Dit zijn de datasets waarop dit filter zal worden toegepast."
+
+msgid "These changes are no longer available"
+msgstr ""
+
+msgid ""
+"These changes are no longer available. They were saved, discarded or "
+"expired elsewhere."
+msgstr ""
+
+msgid ""
+"These charts on this dataset use their own time range, which these limits"
+" don't allow. Their queries stop until you change it."
+msgstr ""
+
+msgid ""
+"These charts use their own time range, which this dashboard's limits "
+"don't allow. Viewers see \"Waiting for a valid time range\" on them until"
+" you change it."
+msgstr ""
+
+msgid ""
+"These databases already exist. Overwriting them may lose some of your "
+"work."
+msgstr ""
+
+msgid ""
+"These limits apply to every temporal chart query on this dataset, in "
+"Explore and on dashboards."
+msgstr ""
+
+msgid ""
+"These limits apply to every time range filter and temporal chart query on"
+" this dashboard."
+msgstr ""
+
+msgid ""
+"These time ranges don't fit this dashboard's limits. Viewers see "
+"\"Waiting for a valid time range\" until you change them."
+msgstr ""
+
+msgid "They were saved, discarded or expired, or they belong to someone else."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -23736,6 +24938,11 @@ msgstr ""
 "blootgesteld ter referentie en voor gevorderde gebruikers die mogelijk "
 "specifieke parameters willen wijzigen."
 
+msgid ""
+"This Snowflake account is suspended due to a lack of payment method. "
+"Please contact your Snowflake account administrator."
+msgstr ""
+
 #, python-format
 msgid "This action will permanently delete %s."
 msgstr "Deze actie zal %s permanent verwijderen."
@@ -23802,10 +25009,12 @@ msgstr "Dit kan niet ongedaan worden gemaakt."
 msgid "This canvas changed while you were editing, so your change was undone."
 msgstr ""
 
-msgid "This canvas does not exist, or you do not have access to it"
+msgid ""
+"This canvas changed while you were editing, so your changes couldn't be "
+"saved."
 msgstr ""
 
-msgid "This canvas is empty"
+msgid "This canvas does not exist, or you do not have access to it"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
@@ -23834,8 +25043,7 @@ msgid ""
 "up for embedded dashboards. Please contact the dashboard's owner."
 msgstr ""
 
-#, python-format
-msgid "This chart could not be drawn: %s"
+msgid "This chart couldn't be drawn."
 msgstr ""
 
 msgid "This chart has been moved to a different filter scope."
@@ -23875,6 +25083,11 @@ msgstr "Deze grafiek bestaat niet meer."
 #, fuzzy
 msgid "This chart only"
 msgstr "Alleen deze grafiek"
+
+msgid ""
+"This chart requires a bounded time range. Ask a dashboard editor to add "
+"or scope a time range filter."
+msgstr ""
 
 msgid ""
 "This chart uses legacy color positions past the end of the selected color"
@@ -24074,6 +25287,10 @@ msgstr ""
 "Dit dashboard staat klaar om te embedden. Geef de volgende id door aan de"
 " SDK:"
 
+#, python-format
+msgid "This dashboard limits time ranges to %(limit)s."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "This dashboard only"
@@ -24086,6 +25303,17 @@ msgstr "Dit dashboard is succesvol opgeslagen."
 #, fuzzy
 msgid "This dashboard will be restored to the following version:"
 msgstr "Dit dashboard wordt hersteld naar de volgende versie:"
+
+msgid ""
+"This dashboard's time range filter defaults to a range these limits don't"
+" allow. Viewers see \"Waiting for a valid time range\" until you change "
+"it."
+msgid_plural ""
+"This dashboard's time range filters default to ranges these limits don't "
+"allow. Viewers see \"Waiting for a valid time range\" until you change "
+"them."
+msgstr[0] ""
+msgstr[1] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -24135,6 +25363,9 @@ msgstr ""
 "tot de gegevens. Uw persoonlijke toegangstoken wordt versleuteld "
 "opgeslagen en wordt alleen gebruikt voor query's die u uitvoert."
 
+msgid "This dataset has no time column, so time range limits don't apply."
+msgstr ""
+
 msgid "This dataset is managed externally, and can't be edited in Superset"
 msgstr "Deze dataset wordt extern beheerd en kan niet worden bewerkt in Superset"
 
@@ -24163,12 +25394,6 @@ msgid ""
 msgstr ""
 "Deze dimensie is niet compatibel met de huidige selecties. Selecteer een "
 "compatibele dimensie."
-
-msgid "This draft is no longer available"
-msgstr ""
-
-msgid "This draft was published, discarded or expired elsewhere."
-msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, fr, ja,
 # lv, ro, ru, sr, sr_Latn, tr, uk]
@@ -24254,6 +25479,12 @@ msgstr "Dit filter is nog niet toegepast op grafieken"
 msgid "This filter might be incompatible with current %s"
 msgstr "Dit filter is mogelijk niet compatibel met de huidige %s"
 
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -24322,6 +25553,11 @@ msgstr ""
 msgid "This is the default dark theme"
 msgstr "Standaard datum/tijd"
 
+msgid ""
+"This is the default dark theme, which has no effect while dark mode is "
+"turned off for this deployment"
+msgstr ""
+
 #, fuzzy
 msgid "This is the default folder"
 msgstr "Ververs de standaard waarden"
@@ -24339,6 +25575,12 @@ msgid "This is the only time you will see this key. Store it securely."
 msgstr ""
 "Dit is de enige keer dat u deze sleutel ziet. Bewaar deze op een veilige "
 "plek."
+
+msgid ""
+"This item was changed by another user or browser tab after you opened it."
+" Reopen it to pick up the latest version, then choose the version to "
+"restore again."
+msgstr ""
 
 msgid ""
 "This json object describes the positioning of the widgets in the "
@@ -24366,6 +25608,27 @@ msgstr "Deze link kan niet worden gevolgd omdat het adres onveilig is."
 #, fuzzy, python-format
 msgid "This link expires in %(duration)s (%(when)s UTC)."
 msgstr "Deze link verloopt over %(duration)s (%(when)s UTC)."
+
+#, python-format
+msgid ""
+"This link opened a time range longer than this dashboard allows "
+"(%(limit)s)."
+msgstr ""
+
+#, python-format
+msgid ""
+"This link opened a time range that ends later than this dashboard allows "
+"(%(limit)s)."
+msgstr ""
+
+#, python-format
+msgid ""
+"This link opened a time range that starts earlier than this dashboard "
+"allows (%(limit)s)."
+msgstr ""
+
+msgid "This link opened a time range with no start or end date."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -24397,6 +25660,15 @@ msgstr ""
 
 msgid "This may be triggered by:"
 msgstr "Dit kan veroorzaakt worden door:"
+
+msgid ""
+"This metric can only be filtered on whole time periods, such as whole "
+"days or months. Choose a time range that starts and ends on those period "
+"boundaries, for example a calendar range such as \"previous calendar "
+"month\" or \"previous calendar year\", or remove the time range. A filter"
+" with <= or > on a date or time must use >= and < on period starts "
+"instead, for example < 2024-02-01 rather than <= 2024-01-31."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -24490,6 +25762,11 @@ msgstr ""
 "vervolgens deze melding of sla de grafiek op."
 
 msgid "This placement has no data binding."
+msgstr ""
+
+msgid ""
+"This query asks for more rows than this semantic provider can return. "
+"Request fewer rows, add filters, or go back to an earlier page."
 msgstr ""
 
 #, python-format
@@ -24629,6 +25906,12 @@ msgstr ""
 "Deze semantische provider ondersteunt deze query niet. Verwijder niet-"
 "ondersteunde filters of groepering en probeer het opnieuw."
 
+msgid ""
+"This semantic view configuration version or its selected fields are no "
+"longer supported. Ask the semantic view's owner to open it, click Re-"
+"select fields and save."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "This semantic view does not support server pagination."
@@ -24642,6 +25925,9 @@ msgstr ""
 "Deze sessie ondervond een onderbreking, en sommige controles werken "
 "mogelijk niet zoals bedoeld. Als je de ontwikkelaar van deze app bent, "
 "controleer dan of de \"guest token\" correct wordt gegenereerd."
+
+msgid "This storage entry cannot be changed through the REST API."
+msgstr ""
 
 msgid "This table already has a dataset"
 msgstr "Deze tabel heeft al een dataset"
@@ -24697,6 +25983,9 @@ msgstr ""
 msgid "This time range is empty. Choose an end time later than the start time."
 msgstr ""
 
+msgid "This unit is no longer available."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -24744,6 +26033,12 @@ msgstr "Dit visualisatietype ondersteunt geen cross-filtering."
 msgid "This visualization type is not supported."
 msgstr "Dit visualisatietype wordt niet ondersteund."
 
+msgid ""
+"This was saved after the version history loaded, so the restore was "
+"cancelled to keep that save. Reopen or refresh the version history to see"
+" the latest version, then choose the version to restore again."
+msgstr ""
+
 #, fuzzy
 msgid "This was triggered by:"
 msgid_plural "This may be triggered by:"
@@ -24751,6 +26046,12 @@ msgstr[0] "Dit werd veroorzaakt door:"
 msgstr[1] ""
 
 msgid "This widget is unavailable"
+msgstr ""
+
+msgid "This widget names no chart."
+msgstr ""
+
+msgid "This widget's data couldn't be loaded."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
@@ -24810,8 +26111,31 @@ msgstr "Thumbnails"
 msgid "Thursday"
 msgstr "Donderdag"
 
+msgid "Tidy up layout"
+msgstr ""
+
+msgid "Tile URL"
+msgstr ""
+
+msgid ""
+"Tile properties to list in the tooltip, in this order. To place them "
+"yourself, write {{ name }} in the template below."
+msgstr ""
+
+msgid "Tile property whose values decide each feature's color."
+msgstr ""
+
+msgid "Tile source"
+msgstr ""
+
+msgid "TileJSON URL"
+msgstr ""
+
 msgid "Time"
 msgstr "Tijd"
+
+msgid "Time (UTC)"
+msgstr ""
 
 msgid "Time Column"
 msgstr "Tijd Kolom"
@@ -24875,6 +26199,10 @@ msgstr "Tijdkolom om het tijdsbereik op toe te passen"
 msgid "Time comparison"
 msgstr "Tijdsvergelijking"
 
+#, python-format
+msgid "Time comparison \"%(offset)s\": %(message)s"
+msgstr ""
+
 msgid ""
 "Time comparison is not yet supported on semantic views. Remove the time "
 "shift and try again."
@@ -24901,8 +26229,17 @@ msgstr "Tijdfilter"
 msgid "Time format"
 msgstr "Tijd opmaak"
 
+msgid ""
+"Time from chart update start until rendering completes; this is not query"
+" execution time."
+msgstr ""
+
 msgid "Time grain"
 msgstr "Tijdsinterval"
+
+#, python-format
+msgid "Time grain %(value)s is not available. Select a supported unit."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -24936,6 +26273,63 @@ msgstr "Tijdvertraging"
 
 msgid "Time range"
 msgstr "Tijdbereik"
+
+msgid "Time range could not be checked."
+msgstr ""
+
+#, python-format
+msgid "Time range filter \"%(filter)s\" defaults to %(range)s: %(message)s"
+msgstr ""
+
+#, python-format
+msgid "Time range filter \"%(filter)s\" has no default range."
+msgstr ""
+
+#, python-format
+msgid "Time range filter \"%s\": applied range \"%s\" → \"%s\""
+msgstr ""
+
+#, python-format
+msgid "Time range filter \"%s\": default \"%s\" → \"%s\""
+msgstr ""
+
+#, python-format
+msgid "Time range limit \"%s\": \"%s\" → \"%s\""
+msgstr ""
+
+#, python-format
+msgid "Time range limit: %(limits)s."
+msgstr ""
+
+msgid "Time range limits"
+msgstr ""
+
+msgid ""
+"Time range limits are on. Save the filter to load its values here, or set"
+" a pre-filter time range."
+msgstr ""
+
+msgid ""
+"Time range limits could not be checked for some charts. Only those charts"
+" are paused."
+msgstr ""
+
+msgid "Time range limits could not be checked for this chart."
+msgstr ""
+
+msgid ""
+"Time range limits could not be loaded. Queries are paused to protect the "
+"database."
+msgstr ""
+
+msgid "Time range limits could not be verified. Retry the request."
+msgstr ""
+
+msgid "Time range limits must be an object"
+msgstr ""
+
+msgid "Time range not allowed"
+msgstr ""
 
 msgid ""
 "Time range of the time filters Explore adds for this dataset, such as on "
@@ -25002,6 +26396,10 @@ msgstr ""
 msgid "Timeout error"
 msgstr "Timeout fout"
 
+#, python-format
+msgid "Times in %(timezone)s."
+msgstr ""
+
 msgid "Timestamp format"
 msgstr "Tijdsstempel opmaak"
 
@@ -25033,20 +26431,6 @@ msgstr "Titel of Slug"
 
 msgid "Title template"
 msgstr ""
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
-# lv, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy
-msgid ""
-"To begin using your Google Sheets, you need to create a database first. "
-"Databases are used as a way to identify your data so that it can be "
-"queried and visualized. This database will hold all of your individual "
-"Google Sheets you choose to connect here."
-msgstr ""
-"Om uw Google Sheets te gebruiken, moet u eerst een database aanmaken. "
-"Databases worden gebruikt als een manier om uw gegevens te identificeren "
-"zodat ze kunnen worden bevraagd en gevisualiseerd. Deze database bevat "
-"alle afzonderlijke Google Sheets die u hier wilt verbinden."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -25080,12 +26464,11 @@ msgstr[1] ""
 "Neem contact op met de eigenaren van de grafiek om toegang aan te vragen:"
 " %s."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid "Toggle to show/hide the \"All/Invert\" buttons in the legend."
+msgid "Today"
 msgstr ""
-"Schakelen om de knoppen \"Alles/Omkeren\" in de legenda te tonen of te "
-"verbergen."
+
+msgid "Toggle to show/hide the All, Invert, and Highlight buttons in the legend."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
@@ -25094,6 +26477,9 @@ msgid "Token Request URI"
 msgstr "Token-aanvraag-URI"
 
 msgid "Tokens expired or expiring soon"
+msgstr ""
+
+msgid "Too many custom time presets"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -25119,6 +26505,10 @@ msgid ""
 msgstr ""
 "Te veel subslices aangevraagd. Het maximaal toegestane aantal is %(max)s,"
 " maar %(count)s werden aangevraagd."
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -25156,6 +26546,9 @@ msgstr "Tooltip inhoud"
 #, fuzzy
 msgid "Tooltip contents"
 msgstr "Tooltip inhoud"
+
+msgid "Tooltip properties"
+msgstr ""
 
 msgid "Tooltip sort by metric"
 msgstr "Tooltip sorteren op metriek"
@@ -25202,6 +26595,9 @@ msgstr ""
 #, fuzzy
 msgid "Total color"
 msgstr "Punt Kleur"
+
+msgid "Total cost"
+msgstr ""
 
 #, fuzzy
 msgid "Total label"
@@ -25471,8 +26867,17 @@ msgstr "URL Parameters"
 msgid "URL Slug"
 msgstr "URL slag"
 
+msgid "URL name"
+msgstr ""
+
 msgid "URL parameters"
 msgstr "URL parameters"
+
+#, python-brace-format
+msgid ""
+"URL template of the vector tile server, e.g. "
+"http://localhost:3000/places/{z}/{x}/{y}"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -25533,6 +26938,9 @@ msgstr "Kan geen verbinding maken met catalogus genaamd “%(catalog_name)s”."
 #, python-format
 msgid "Unable to connect to database \"%(database)s\"."
 msgstr "Kan geen verbinding maken met database “%(database)s”."
+
+msgid "Unable to connect to the metadata database."
+msgstr ""
 
 msgid ""
 "Unable to connect. Verify that the following roles are set on the service"
@@ -25644,6 +27052,9 @@ msgstr "Kan de kolommen voor de geselecteerde tabel niet laden."
 #, fuzzy
 msgid "Unable to load dashboard"
 msgstr "Toegevoegd aan het dashboard"
+
+msgid "Unable to load databases. Try again or ask your administrator for help."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -25808,6 +27219,10 @@ msgstr "Onbekende fout"
 
 msgid "Unknown input format"
 msgstr "Onbekend invoerformaat"
+
+#, python-format
+msgid "Unknown time range limits key(s): %(keys)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -26093,6 +27508,9 @@ msgstr "Gebruik een log-schaal voor de Y-as"
 msgid "Use a logarithmic scale for the Y axis"
 msgstr ""
 
+msgid "Use a unit shorter than a day."
+msgstr ""
+
 msgid "Use an encrypted connection to the database"
 msgstr "Gebruik een versleutelde verbinding met de database"
 
@@ -26154,6 +27572,14 @@ msgstr "Tijdsinterval"
 msgid "Use instance default"
 msgstr ""
 
+#, python-format
+msgid "Use last %(limit)s"
+msgstr ""
+
+#, python-format
+msgid "Use lowercase letters, numbers and single hyphens, up to %s characters."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Use metric definition"
@@ -26166,6 +27592,10 @@ msgid "Use only a single value."
 msgstr "Gebruik slechts één waarde."
 
 msgid "Use scheme colors"
+msgstr ""
+
+#, python-format
+msgid "Use suggested slug: %s"
 msgstr ""
 
 msgid "Use the Advanced Analytics options below"
@@ -26181,6 +27611,12 @@ msgid "Use this to define a static color for all circles"
 msgstr "Gebruik dit om een statische kleur te definiëren voor alle cirkels"
 
 msgid "Use tokens in the format {{filter_name}}."
+msgstr ""
+
+msgid "Use whole seconds in Workers Analytics Engine timestamp filters."
+msgstr ""
+
+msgid "Used by:"
 msgstr ""
 
 msgid ""
@@ -26304,6 +27740,9 @@ msgstr ""
 #, fuzzy
 msgid "Uses the first 25 values if the dimension has more."
 msgstr "Gebruikt de eerste 25 waarden als de dimensie er meer heeft."
+
+msgid "Using a firewall?"
+msgstr ""
 
 #, fuzzy
 msgid "Valid SQL expression"
@@ -26471,6 +27910,9 @@ msgstr ""
 "Waarden die lager zijn dan dit percentage worden gegroepeerd in de "
 "categorie Overige."
 
+msgid "Values load after you save"
+msgstr ""
+
 msgid ""
 "Values selected in other filters will affect the filter options to only "
 "show relevant values"
@@ -26524,6 +27966,9 @@ msgstr "Bekijk alle grafieken"
 msgid "View as table"
 msgstr "Bekijk als tabel"
 
+msgid "View datasets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "View in Recently Archived →"
@@ -26558,6 +28003,11 @@ msgid "Viewers"
 msgstr "Kijkers"
 
 msgid "Viewers cannot be added while the ENABLE_VIEWERS feature flag is disabled"
+msgstr ""
+
+msgid ""
+"Viewers is a list of subjects who can view the canvas. Editors and admins"
+" can always view it."
 msgstr ""
 
 msgid ""
@@ -26731,6 +28181,9 @@ msgstr ""
 msgid "WMS"
 msgstr ""
 
+msgid "Waiting for a valid time range"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
@@ -26751,9 +28204,6 @@ msgstr "Wachten tot %s voorafgaande taak/taken zijn voltooid"
 #, fuzzy
 msgid "Waiting on database..."
 msgstr "Beheer je databases"
-
-msgid "Want to add a new database?"
-msgstr "Wilt u een nieuwe database toevoegen?"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
@@ -26790,12 +28240,6 @@ msgstr "Kon uw query niet controleren"
 msgid "Waterfall Chart"
 msgstr "Waterval Diagram"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
-# it, ja, lv, pt, pt_BR, ro, ru, sl, sr, sr_Latn, ta, tr, uk]
-#, fuzzy
-msgid "We are unable to connect to your database."
-msgstr "We kunnen geen verbinding maken met je database."
-
 #, fuzzy
 msgid "We are working on your query"
 msgstr "Label voor uw zoekopdracht"
@@ -26827,10 +28271,6 @@ msgid ""
 "We couldn’t load the filters from this link, so you’re seeing the default"
 " view."
 msgstr ""
-
-#, python-format
-msgid "We have the following keys: %s"
-msgstr "We hebben de volgende sleutels: %s"
 
 #, fuzzy
 msgid "We were unable to activate or deactivate this report."
@@ -26992,6 +28432,13 @@ msgstr ""
 "groeperen en filteren op de gegenereerde bovenliggende queries."
 
 msgid ""
+"When the filter has no value and its options narrow to a single value, "
+"for example after a parent filter changes or because of data access "
+"rules, that value is selected automatically. Saved, shared and default "
+"values are never replaced."
+msgstr ""
+
+msgid ""
 "When the secondary temporal columns are filtered, apply the same filter "
 "to the main datetime column."
 msgstr ""
@@ -27070,6 +28517,11 @@ msgstr ""
 "Bepaalt waar de weglatingstekens worden geplaatst wanneer een "
 "tooltiplabel te lang is. Kies Uit om altijd het volledige label te tonen,"
 " of Begin wanneer labels een gemeenschappelijk voorvoegsel delen."
+
+msgid ""
+"Whether the X-axis categories are ordered ascending or descending by the "
+"selected sort field."
+msgstr ""
 
 msgid "Whether the progress bar overlaps when there are multiple groups of data"
 msgstr "Of de voortgangsbalk overlapt wanneer er meerdere groepen gegevens zijn"
@@ -27230,6 +28682,9 @@ msgstr "Geef aan of de autoaanvulfilteropties moeten worden ingevuld"
 msgid "Whether to show as Nightingale chart."
 msgstr "Of de voortgang van het graadmeterdiagram moet worden weergegeven"
 
+msgid "Whether to show axis labels on the gauge"
+msgstr ""
+
 #, fuzzy
 msgid ""
 "Whether to show extra controls or not. Extra controls include things like"
@@ -27288,10 +28743,6 @@ msgstr "Opties whisker/outlier"
 msgid "Why are you downloading this data?"
 msgstr ""
 
-#, fuzzy
-msgid "Why do I need to create a database?"
-msgstr "Wilt u een nieuwe database toevoegen?"
-
 msgid "Widget could not be created."
 msgstr ""
 
@@ -27304,11 +28755,27 @@ msgstr ""
 msgid "Widget parameters are invalid."
 msgstr ""
 
-msgid "Widgets this draft changes were changed since; start a new draft."
+msgid ""
+"Widgets this draft changes were saved since; rebase the draft onto the "
+"canvas to keep its other changes."
+msgstr ""
+
+msgid "Widgets you changed say this about what they ask of viewers."
 msgstr ""
 
 msgid "Width"
 msgstr "Breedte"
+
+msgid "Width metric"
+msgstr ""
+
+msgid "Width of the arc with the highest width metric value, in pixels."
+msgstr ""
+
+msgid ""
+"Width of the arc with the lowest width metric value, in pixels. Arcs with"
+" no value use this width."
+msgstr ""
 
 msgid "Width of the confidence interval. Should be between 0 and 1"
 msgstr "Breedte van het vertrouwensinterval. Moet tussen 0 en 1 zijn"
@@ -27520,6 +28987,11 @@ msgstr "Ja, wijzigingen overschrijven"
 msgid "You"
 msgstr ""
 
+msgid ""
+"You already had unsaved changes to this canvas, so they were reopened. "
+"Discard them to start over."
+msgstr ""
+
 #, python-format
 msgid "You are adding tags to %s %ss"
 msgstr "U voegt labels toe aan %s %ss"
@@ -27556,15 +29028,6 @@ msgstr ""
 "Je importeert een of meer dashboards die al bestaan. Overschrijven kan "
 "ertoe leiden dat je een deel van je werk verloren gaat. Weet je zeker dat"
 " je wilt overschrijven?"
-
-msgid ""
-"You are importing one or more databases that already exist. Overwriting "
-"might cause you to lose some of your work. Are you sure you want to "
-"overwrite?"
-msgstr ""
-"Je importeert een of meer databases die al bestaan. Overschrijven kan "
-"ertoe leiden dat een deel van je werk verloren gaat. Weet je zeker dat je"
-" wilt overschrijven?"
 
 msgid ""
 "You are importing one or more datasets that already exist. Overwriting "
@@ -27695,6 +29158,9 @@ msgstr ""
 msgid "You can't apply cross-filter on this data point."
 msgstr "U kunt geen cross-filter toepassen op dit datapunt."
 
+msgid "You can't undo this."
+msgstr ""
+
 msgid ""
 "You cannot delete the last temporal filter as it's used for time range "
 "filters in dashboards."
@@ -27719,6 +29185,11 @@ msgstr "U hebt geen toegang tot de volgende tabellen: %s."
 #, fuzzy
 msgid "You do not have permission to access this datasource"
 msgstr "U hebt geen toestemming om toegang te krijgen tot deze gegevensbron"
+
+msgid ""
+"You do not have permission to change the embedded configuration for this "
+"dashboard. Only dashboard editors and admins can make this change."
+msgstr ""
 
 msgid "You do not have permission to change this layout."
 msgstr ""
@@ -27872,6 +29343,9 @@ msgstr "Je hebt deze filter verwijderd."
 #, fuzzy
 msgid "You have unsaved changes"
 msgstr "Je hebt niet opgeslagen wijzigingen."
+
+msgid "You have unsaved changes to this canvas."
+msgstr ""
 
 msgid "You have unsaved changes."
 msgstr "Je hebt niet opgeslagen wijzigingen."
@@ -28039,6 +29513,16 @@ msgstr ""
 " abonnee(s)."
 
 msgid ""
+"You're editing. Only you can see changes until you save. You can also ask"
+" the AI assistant or use MCP to make changes."
+msgstr ""
+
+msgid ""
+"You're editing. Only you can see changes until you save. You can also use"
+" MCP to make changes."
+msgstr ""
+
+msgid ""
 "You've changed datasets. Any controls with data (columns, metrics) that "
 "match this new dataset have been retained."
 msgstr ""
@@ -28049,7 +29533,42 @@ msgstr ""
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr ""
 
+#, python-format
+msgid "Your admin changed time range limits: %(limits)s."
+msgstr ""
+
+#, python-format
+msgid "Your admin turned on time range limits: %(limits)s."
+msgstr ""
+
+#, python-format
+msgid ""
+"Your admin's limit (%(global)s) and this dashboard's limit (%(level)s) "
+"both apply."
+msgstr ""
+
+#, python-format
+msgid ""
+"Your admin's limit (%(global)s) and this dataset's limit (%(level)s) both"
+" apply."
+msgstr ""
+
+#, python-format
+msgid ""
+"Your admin's limit (%(global)s) is stricter than %(level)s, so %(global)s"
+" applies."
+msgstr ""
+
+msgid "Your canvas is empty"
+msgstr ""
+
+msgid "Your changes could not be reapplied to the latest canvas."
+msgstr ""
+
 msgid "Your changes were accepted but are not live yet."
+msgstr ""
+
+msgid "Your changes were saved, discarded or expired elsewhere."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
@@ -28330,8 +29849,23 @@ msgstr "een dataset"
 msgid "a few seconds"
 msgstr "5 seconden"
 
+msgid "a move"
+msgstr ""
+
+msgid "a new widget"
+msgstr ""
+
+msgid "a removal"
+msgstr ""
+
+msgid "a resize"
+msgstr ""
+
 msgid "aggregate"
 msgstr "aggregaat"
+
+msgid "ago"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -28351,8 +29885,17 @@ msgstr "alle"
 msgid "also copy (duplicate) charts"
 msgstr "kopieer ook (duplicate) grafieken"
 
+msgid "an edit"
+msgstr ""
+
 msgid "ancestor"
 msgstr "voorouder"
+
+#, python-format
+msgid "and %(count)s more"
+msgid_plural "and %(count)s more"
+msgstr[0] ""
+msgstr[1] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy, python-format
@@ -28497,10 +30040,6 @@ msgstr "Kleur op"
 msgid "column"
 msgstr "kolom"
 
-#, fuzzy, python-format
-msgid "connecting to %(dbModelName)s"
-msgstr "verbinding maken met %(dbModelName)s."
-
 #, fuzzy
 msgid "containing"
 msgstr "Doorgaan"
@@ -28593,6 +30132,9 @@ msgstr "dag van de maand"
 msgid "day of the week"
 msgstr "dag van de week"
 
+msgid "days"
+msgstr ""
+
 msgid "deck.gl 3D Hexagon"
 msgstr "deck.gl 3D-Zeshoek"
 
@@ -28629,6 +30171,9 @@ msgstr "deck.gl Spreidingsdiagram"
 
 msgid "deck.gl Screen Grid"
 msgstr "deck.gl Scherm Raster"
+
+msgid "deck.gl Vector Tiles"
+msgstr ""
 
 #, fuzzy
 msgid "deck.gl layers (charts)"
@@ -28673,13 +30218,17 @@ msgstr "Documentatie"
 msgid "dttm"
 msgstr "dttm"
 
-msgid "e.g. ********"
-msgstr "bijv. ********"
+#, python-format
+msgid "e.g. %(example)s"
+msgstr ""
 
 msgid "e.g. 127.0.0.1"
 msgstr "bijv. 127.0.0.1"
 
 msgid "e.g. 1433"
+msgstr ""
+
+msgid "e.g. 22"
 msgstr ""
 
 msgid "e.g. 5432"
@@ -28694,11 +30243,11 @@ msgstr ""
 msgid "e.g. AKIAIOSFODNN7EXAMPLE"
 msgstr ""
 
-msgid "e.g. AccountAdmin"
-msgstr "bijv. AccountAdmin"
-
 msgid "e.g. Analytics"
 msgstr "bijv. Analytics"
+
+msgid "e.g. analyst"
+msgstr ""
 
 msgid "e.g. compute_wh"
 msgstr "bijv. compute_wh"
@@ -28719,6 +30268,9 @@ msgstr ""
 msgid "e.g. hive_metastore"
 msgstr "bijv. hive_metastore"
 
+msgid "e.g. myorg-myaccount"
+msgstr ""
+
 msgid "e.g. param1=value1&param2=value2"
 msgstr "bijv. param1=value1&param2=value2"
 
@@ -28731,6 +30283,9 @@ msgstr ""
 msgid "e.g. s3://my-bucket/athena-results/"
 msgstr ""
 
+msgid "e.g. schema1,schema2"
+msgstr ""
+
 msgid "e.g. sql/protocolv1/o/12345"
 msgstr "e.g. sql/protocolv1/o/12345"
 
@@ -28740,14 +30295,17 @@ msgstr ""
 msgid "e.g. world_population"
 msgstr "bijv. wereld_bevolking"
 
-msgid "e.g. xy12345.us-east-2.aws"
-msgstr "bijv. xy12345.us-oost-2.aws"
+msgid "e.g. your-project-1234-a1"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "bijv. CI/CD Pipeline, Analytics Script"
+
+msgid "e.g., Last 5 minutes"
+msgstr ""
 
 msgid "edit mode"
 msgstr "bewerk modus"
@@ -28806,19 +30364,10 @@ msgstr "uitklappen"
 msgid "extra.dashboard must be an object"
 msgstr "extra.dashboard moet een object zijn"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid "extra.dashboard.position_json is not valid JSON"
-msgstr "extra.dashboard.position_json is geen geldige JSON"
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
-"extra.nativeFilters could not be validated: dashboard metadata is not "
-"valid JSON"
+"extra.nativeFilters could not be validated: dashboard metadata is not a "
+"valid JSON object"
 msgstr ""
-"extra.nativeFilters kon niet worden gevalideerd: de dashboardmetadata is "
-"geen geldige JSON"
 
 msgid "failed"
 msgstr "mislukt"
@@ -28848,6 +30397,12 @@ msgstr "voor meer informatie over de structuur van uw URI."
 #, fuzzy
 msgid "formatted"
 msgstr "Opgemaakte datum"
+
+msgid "from now"
+msgstr ""
+
+msgid "from today"
+msgstr ""
 
 msgid "function type icon"
 msgstr "functie type icoon"
@@ -28889,6 +30444,9 @@ msgstr "hier"
 
 msgid "hour"
 msgstr "uur"
+
+msgid "hours"
+msgstr ""
 
 msgid "in"
 msgstr "in"
@@ -28964,6 +30522,10 @@ msgstr "Is null"
 msgid "is true"
 msgstr "Is waar"
 
+#, python-format
+msgid "it has no layer named \"%s\""
+msgstr ""
+
 msgid "key a-z"
 msgstr "sleutel a-z"
 
@@ -29005,6 +30567,15 @@ msgstr "markdown"
 msgid "max"
 msgstr "max"
 
+msgid "maximum look-back"
+msgstr ""
+
+msgid "maximum look-forward"
+msgstr ""
+
+msgid "maximum span"
+msgstr ""
+
 msgid "mean"
 msgstr "gemiddelde"
 
@@ -29038,6 +30609,9 @@ msgstr "minuten"
 msgid "month"
 msgstr "maand"
 
+msgid "month to date"
+msgstr ""
+
 #, python-brace-format
 msgid "more than {max} {name}"
 msgstr "meer dan {max} {name}"
@@ -29047,8 +30621,22 @@ msgstr "meer dan {max} {name}"
 msgid "multi-value type icon"
 msgstr "pictogram voor type met meerdere waarden"
 
+msgid "must be 1"
+msgstr ""
+
+#, python-format
+msgid "must be a whole number from %(low)s to %(high)s"
+msgstr ""
+
 #, python-format
 msgid "must be at least %s"
+msgstr ""
+
+msgid "must be null or an object with exactly quantity and time_grain"
+msgstr ""
+
+#, python-brace-format
+msgid "must contain {z}, {x} and {y}"
 msgstr ""
 
 msgid "must have a value"
@@ -29107,9 +30695,15 @@ msgstr "geen SQL validator is geconfigureerd"
 msgid "no SQL validator is configured for %(engine_spec)s"
 msgstr "er is geen SQL validator geconfigureerd voor %(engine_spec)s"
 
+msgid "no future dates"
+msgstr ""
+
 #, fuzzy
 msgid "not containing"
 msgstr "Niet in"
+
+msgid "now"
+msgstr ""
 
 #, fuzzy
 msgid "numeric"
@@ -29165,6 +30759,9 @@ msgstr "p95"
 msgid "p99"
 msgstr "p99"
 
+msgid "pages"
+msgstr ""
+
 msgid "pending"
 msgstr "in behandeling"
 
@@ -29206,6 +30803,9 @@ msgstr "autorisatie verlenen"
 
 msgid "quarter"
 msgstr "kwartaal"
+
+msgid "quarter to date"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -29276,6 +30876,9 @@ msgstr "rij"
 msgid "rowlevelsecurity"
 msgstr "rij-level-beveiliging"
 
+msgid "rows"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "run as"
@@ -29292,10 +30895,6 @@ msgstr "Opslaan"
 #, fuzzy, python-format
 msgid "schedule \"%s\" runs more often than the minimum interval"
 msgstr "schema \"%s\" wordt vaker uitgevoerd dan het minimale interval"
-
-#. do-not-translate
-msgid "schema1,schema2"
-msgstr ""
 
 msgid "seconds"
 msgstr "seconden"
@@ -29429,6 +31028,24 @@ msgstr "tekstveld"
 msgid "the Handlebars chart documentation"
 msgstr "de Handlebars-grafiekdocumentatie"
 
+msgid "the URL must start with http:// or https://"
+msgstr ""
+
+msgid "the response has no vector_layers"
+msgstr ""
+
+msgid "the response is not valid JSON"
+msgstr ""
+
+msgid ""
+"the server could not be reached, or it does not allow requests from "
+"Superset (CORS)"
+msgstr ""
+
+#, python-format
+msgid "the server responded with status %s"
+msgstr ""
+
 #, fuzzy
 msgid "theme"
 msgstr "Tijd"
@@ -29443,6 +31060,9 @@ msgstr "Toon Tijdstempel"
 #, fuzzy
 msgid "to"
 msgstr "bovenkant"
+
+msgid "today"
+msgstr ""
 
 msgid "top"
 msgstr "bovenkant"
@@ -29466,6 +31086,17 @@ msgstr ""
 #, fuzzy
 msgid "unset"
 msgstr "Juni"
+
+#, python-format
+msgid "up to %(limit)s"
+msgstr ""
+
+#, python-format
+msgid "up to %(limit)s ahead"
+msgstr ""
+
+msgid "up to now"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: ca, cs, de,
 # es, fr, it, ja, lv, mi, pt, pt_BR, ro, ru, sk, sl, sr, sr_Latn, ta, uk]
@@ -29520,6 +31151,13 @@ msgstr "week eindigt Zaterdag"
 msgid "week starting Sunday"
 msgstr "week beginnend op Zondag"
 
+msgid "week to date"
+msgstr ""
+
+#, python-format
+msgid "within the last %(limit)s"
+msgstr ""
+
 #, fuzzy
 msgid "working timeout"
 msgstr "Time-out"
@@ -29539,11 +31177,10 @@ msgstr "y: waarden worden binnen elke rij genormaliseerd"
 msgid "year"
 msgstr "jaar"
 
-msgid "you do not have permission to edit this dashboard."
+msgid "year to date"
 msgstr ""
 
-#. do-not-translate
-msgid "your-project-1234-a1"
+msgid "you do not have permission to edit this dashboard."
 msgstr ""
 
 msgid "zoom area"

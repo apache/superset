@@ -97,7 +97,8 @@ jest.mock('src/views/CRUD/hooks', () => ({
 }));
 
 // Mock the useThemeContext hook
-const mockSetTemporaryTheme = jest.fn();
+const mockSetTemporaryTheme = jest.fn(() => true);
+const mockAddSuccessToast = jest.fn();
 const mockGetAppliedThemeId = jest.fn();
 const mockRefreshSystemThemes = jest.fn(() => Promise.resolve());
 const mockCanSetMode = jest.fn(() => true);
@@ -127,7 +128,7 @@ const mockThemes = [
     is_system_default: false,
     is_system_dark: true,
     is_system: true,
-    json_data: '{"colors": {"primary": "#1890ff"}}',
+    json_data: '{"algorithm": "dark", "colors": {"primary": "#1890ff"}}',
     created_by: { id: 1, first_name: 'Admin', last_name: 'User' },
     changed_on_delta_humanized: '2 days ago',
     changed_by: {
@@ -180,6 +181,8 @@ beforeEach(() => {
 
   mockGetAppliedThemeId.mockReturnValue(null);
   mockCanSetMode.mockReturnValue(true);
+  mockSetTemporaryTheme.mockReturnValue(true);
+  mockAddSuccessToast.mockClear();
   (useThemeContext as jest.Mock).mockReturnValue({
     getCurrentCrudThemeId: jest.fn().mockReturnValue('1'),
     appliedTheme: { theme_name: 'Light Theme', id: 1 },
@@ -1128,7 +1131,7 @@ test('disables setting a system dark theme when dark mode is off in config', asy
   expect(setDarkButtons[0]).toHaveAttribute('aria-disabled', 'true');
   expect(setDarkButtons[0]).toHaveAttribute(
     'aria-label',
-    expect.stringContaining('THEME_DARK'),
+    expect.stringContaining('Dark mode is turned off for this deployment'),
   );
 
   // handleSetSystemDark only opens the confirm modal, so the modal staying
@@ -1136,4 +1139,87 @@ test('disables setting a system dark theme when dark mode is off in config', asy
   await userEvent.click(setDarkButtons[0]);
   expect(screen.queryByText('Set System Dark Theme')).not.toBeInTheDocument();
   expect(setSystemDarkTheme).not.toHaveBeenCalled();
+});
+
+test('disables applying a dark theme locally when dark mode is off in config', async () => {
+  // Applying a theme locally bypasses the theme mode, so it is the one way a
+  // user could still put themselves in a dark UI once dark mode is turned off.
+  mockCanSetMode.mockReturnValue(false);
+
+  render(
+    <ThemesList
+      user={mockUser}
+      addDangerToast={jest.fn()}
+      addSuccessToast={jest.fn()}
+    />,
+    {
+      useRedux: true,
+      useRouter: true,
+      useQueryParams: true,
+      useTheme: true,
+    },
+  );
+
+  await screen.findByText('Custom Theme');
+
+  const applyButtons = await screen.findAllByTestId('apply-action');
+  // Row order is Light Theme, Dark Theme, Custom Theme.
+  expect(applyButtons[1]).toHaveAttribute('aria-disabled', 'true');
+  expect(applyButtons[0]).toHaveAttribute('aria-disabled', 'false');
+
+  await userEvent.click(applyButtons[1]);
+  expect(mockSetTemporaryTheme).not.toHaveBeenCalled();
+});
+
+test('marks a designated dark theme inactive when dark mode is off in config', async () => {
+  mockCanSetMode.mockReturnValue(false);
+
+  render(
+    <ThemesList
+      user={mockUser}
+      addDangerToast={jest.fn()}
+      addSuccessToast={jest.fn()}
+    />,
+    {
+      useRedux: true,
+      useRouter: true,
+      useQueryParams: true,
+      useTheme: true,
+    },
+  );
+
+  await screen.findByText('Custom Theme');
+
+  // The row keeps its tag, so an admin can still see which theme is
+  // designated, but the tag no longer claims to be in effect.
+  expect(await screen.findByText('Dark (inactive)')).toBeInTheDocument();
+  expect(screen.queryByText(/^Dark$/)).not.toBeInTheDocument();
+});
+
+test('a refused local theme is reported instead of toasted as applied', async () => {
+  // The bolt is disabled for themes the list can tell are dark, but the
+  // controller has the last word; a refusal must not read as a success.
+  mockSetTemporaryTheme.mockReturnValue(false);
+
+  render(
+    <ThemesList
+      user={mockUser}
+      addDangerToast={jest.fn()}
+      addSuccessToast={mockAddSuccessToast}
+    />,
+    {
+      useRedux: true,
+      useRouter: true,
+      useQueryParams: true,
+      useTheme: true,
+    },
+  );
+
+  await screen.findByText('Custom Theme');
+
+  const applyButtons = await screen.findAllByTestId('apply-action');
+  await userEvent.click(applyButtons[0]);
+
+  expect(mockSetTemporaryTheme).toHaveBeenCalled();
+  expect(mockAddSuccessToast).not.toHaveBeenCalled();
 });

@@ -148,189 +148,185 @@ test('an empty selection asks nothing', async () => {
   }
 });
 
-describe('heldVersion', () => {
-  test('with nothing registered, nothing is held', async () => {
-    // Hydrating what the server sent is the host's own behaviour and it is
-    // correct here, so there is no second path for a caller to get wrong.
-    expect(hasDeferralOracle()).toBe(false);
-    await expect(heldVersion('chart', 1)).resolves.toBeNull();
-  });
-
-  test('an oracle that does not answer this question holds nothing', async () => {
-    // `heldVersion` is optional, so every oracle written against
-    // `wouldDefer` alone stays valid rather than crashing the page that
-    // asks.
-    const registration = registerDeferralOracle(oracleAnswering({ '1': true }));
-    try {
-      await expect(heldVersion('chart', 1)).resolves.toBeNull();
-    } finally {
-      registration.dispose();
-    }
-  });
-
-  test('an oracle that holds one answers with what to hydrate instead', async () => {
-    const payload = { form_data: { viz_type: 'table' } };
-    const oracle = {
-      ...oracleAnswering({ '1': true }),
-      heldVersion: jest.fn().mockResolvedValue(payload),
-    };
-    const registration = registerDeferralOracle(oracle);
-    try {
-      await expect(heldVersion('chart', 1)).resolves.toBe(payload);
-      expect(oracle.heldVersion).toHaveBeenCalledWith('chart', 1);
-    } finally {
-      registration.dispose();
-    }
-  });
-
-  test('an id is passed through as given, number or slug', async () => {
-    // The oracle keys its own store; the host does not know whether that is
-    // by id or by slug and must not decide for it.
-    const oracle = {
-      ...oracleAnswering({}),
-      heldVersion: jest.fn().mockResolvedValue(null),
-    };
-    const registration = registerDeferralOracle(oracle);
-    try {
-      await heldVersion('dashboard', 'sales-overview');
-      expect(oracle.heldVersion).toHaveBeenCalledWith(
-        'dashboard',
-        'sales-overview',
-      );
-    } finally {
-      registration.dispose();
-    }
-  });
-
-  test('an oracle holding nothing says so, however it says it', async () => {
-    // `undefined` and `null` are one meaning here, normalised the way
-    // `wouldDefer` normalises an unanswered id: one absent answer.
-    const oracle = {
-      ...oracleAnswering({}),
-      heldVersion: jest.fn().mockResolvedValue(undefined),
-    };
-    const registration = registerDeferralOracle(oracle);
-    try {
-      await expect(heldVersion('chart', 1)).resolves.toBeNull();
-    } finally {
-      registration.dispose();
-    }
-  });
-
-  test('an oracle that throws is read as holding nothing', async () => {
-    // Explore still has to open. Falling back to the published chart is the
-    // host's own behaviour, which is what it does with no extension at all.
-    const registration = registerDeferralOracle({
-      ...oracleAnswering({}),
-      heldVersion: jest.fn().mockRejectedValue(new Error('unreachable')),
-    });
-    try {
-      await expect(heldVersion('chart', 1)).resolves.toBeNull();
-      expect(warn).toHaveBeenCalledWith(
-        expect.stringContaining('failed'),
-        expect.any(Error),
-      );
-    } finally {
-      registration.dispose();
-    }
-  });
-
-  test('disposing puts the host back to holding nothing', async () => {
-    const registration = registerDeferralOracle({
-      ...oracleAnswering({}),
-      heldVersion: jest.fn().mockResolvedValue({ form_data: {} }),
-    });
-    registration.dispose();
-    expect(hasDeferralOracle()).toBe(false);
-    await expect(heldVersion('chart', 1)).resolves.toBeNull();
-  });
-
-  test('a refused second oracle is not asked', async () => {
-    // The same rule `wouldDefer` has: two parties answering for one asset is
-    // a configuration error, and the first registration keeps the question.
-    const first = {
-      ...oracleAnswering({}),
-      heldVersion: jest.fn().mockResolvedValue(null),
-    };
-    const second = {
-      ...oracleAnswering({}),
-      heldVersion: jest.fn().mockResolvedValue({ form_data: {} }),
-    };
-    const registration = registerDeferralOracle(first);
-    const refused = registerDeferralOracle(second);
-    try {
-      await expect(heldVersion('chart', 1)).resolves.toBeNull();
-      expect(second.heldVersion).not.toHaveBeenCalled();
-    } finally {
-      refused.dispose();
-      registration.dispose();
-    }
-  });
+test('heldVersion with nothing registered, nothing is held', async () => {
+  // Hydrating what the server sent is the host's own behaviour and it is
+  // correct here, so there is no second path for a caller to get wrong.
+  expect(hasDeferralOracle()).toBe(false);
+  await expect(heldVersion('chart', 1)).resolves.toBeNull();
 });
 
-describe('mayProceed', () => {
-  test('with nothing registered, the host goes ahead', async () => {
-    expect(hasDeferralOracle()).toBe(false);
+test('heldVersion an oracle that does not answer this question holds nothing', async () => {
+  // `heldVersion` is optional, so every oracle written against
+  // `wouldDefer` alone stays valid rather than crashing the page that
+  // asks.
+  const registration = registerDeferralOracle(oracleAnswering({ '1': true }));
+  try {
+    await expect(heldVersion('chart', 1)).resolves.toBeNull();
+  } finally {
+    registration.dispose();
+  }
+});
+
+test('heldVersion an oracle that holds one answers with what to hydrate instead', async () => {
+  const payload = { form_data: { viz_type: 'table' } };
+  const oracle = {
+    ...oracleAnswering({ '1': true }),
+    heldVersion: jest.fn().mockResolvedValue(payload),
+  };
+  const registration = registerDeferralOracle(oracle);
+  try {
+    await expect(heldVersion('chart', 1)).resolves.toBe(payload);
+    expect(oracle.heldVersion).toHaveBeenCalledWith('chart', 1);
+  } finally {
+    registration.dispose();
+  }
+});
+
+test('heldVersion an id is passed through as given, number or slug', async () => {
+  // The oracle keys its own store; the host does not know whether that is
+  // by id or by slug and must not decide for it.
+  const oracle = {
+    ...oracleAnswering({}),
+    heldVersion: jest.fn().mockResolvedValue(null),
+  };
+  const registration = registerDeferralOracle(oracle);
+  try {
+    await heldVersion('dashboard', 'sales-overview');
+    expect(oracle.heldVersion).toHaveBeenCalledWith(
+      'dashboard',
+      'sales-overview',
+    );
+  } finally {
+    registration.dispose();
+  }
+});
+
+test('heldVersion an oracle holding nothing says so, however it says it', async () => {
+  // `undefined` and `null` are one meaning here, normalised the way
+  // `wouldDefer` normalises an unanswered id: one absent answer.
+  const oracle = {
+    ...oracleAnswering({}),
+    heldVersion: jest.fn().mockResolvedValue(undefined),
+  };
+  const registration = registerDeferralOracle(oracle);
+  try {
+    await expect(heldVersion('chart', 1)).resolves.toBeNull();
+  } finally {
+    registration.dispose();
+  }
+});
+
+test('heldVersion an oracle that throws is read as holding nothing', async () => {
+  // Explore still has to open. Falling back to the published chart is the
+  // host's own behaviour, which is what it does with no extension at all.
+  const registration = registerDeferralOracle({
+    ...oracleAnswering({}),
+    heldVersion: jest.fn().mockRejectedValue(new Error('unreachable')),
+  });
+  try {
+    await expect(heldVersion('chart', 1)).resolves.toBeNull();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('failed'),
+      expect.any(Error),
+    );
+  } finally {
+    registration.dispose();
+  }
+});
+
+test('heldVersion disposing puts the host back to holding nothing', async () => {
+  const registration = registerDeferralOracle({
+    ...oracleAnswering({}),
+    heldVersion: jest.fn().mockResolvedValue({ form_data: {} }),
+  });
+  registration.dispose();
+  expect(hasDeferralOracle()).toBe(false);
+  await expect(heldVersion('chart', 1)).resolves.toBeNull();
+});
+
+test('heldVersion a refused second oracle is not asked', async () => {
+  // The same rule `wouldDefer` has: two parties answering for one asset is
+  // a configuration error, and the first registration keeps the question.
+  const first = {
+    ...oracleAnswering({}),
+    heldVersion: jest.fn().mockResolvedValue(null),
+  };
+  const second = {
+    ...oracleAnswering({}),
+    heldVersion: jest.fn().mockResolvedValue({ form_data: {} }),
+  };
+  const registration = registerDeferralOracle(first);
+  const refused = registerDeferralOracle(second);
+  try {
+    await expect(heldVersion('chart', 1)).resolves.toBeNull();
+    expect(second.heldVersion).not.toHaveBeenCalled();
+  } finally {
+    refused.dispose();
+    registration.dispose();
+  }
+});
+
+test('mayProceed with nothing registered, the host goes ahead', async () => {
+  expect(hasDeferralOracle()).toBe(false);
+  await expect(mayProceed('edit', 'dashboard', 1)).resolves.toBe(true);
+});
+
+test('mayProceed an oracle that does not answer this question goes ahead', async () => {
+  // `mayProceed` is optional, so an oracle written against `wouldDefer`
+  // alone stays valid rather than refusing every action.
+  const registration = registerDeferralOracle(oracleAnswering({ '1': true }));
+  try {
     await expect(mayProceed('edit', 'dashboard', 1)).resolves.toBe(true);
-  });
+  } finally {
+    registration.dispose();
+  }
+});
 
-  test('an oracle that does not answer this question goes ahead', async () => {
-    // `mayProceed` is optional, so an oracle written against `wouldDefer`
-    // alone stays valid rather than refusing every action.
-    const registration = registerDeferralOracle(oracleAnswering({ '1': true }));
-    try {
-      await expect(mayProceed('edit', 'dashboard', 1)).resolves.toBe(true);
-    } finally {
-      registration.dispose();
-    }
-  });
+test('mayProceed only an explicit false stops the host, and the intent reaches the oracle', async () => {
+  // `edit` and `write` are different questions -- entering an editor and
+  // saving out of one -- and the holder answers them differently.
+  const oracle = {
+    ...oracleAnswering({}),
+    mayProceed: jest.fn().mockResolvedValue(false),
+  };
+  const registration = registerDeferralOracle(oracle);
+  try {
+    await expect(mayProceed('write', 'chart', 9)).resolves.toBe(false);
+    expect(oracle.mayProceed).toHaveBeenCalledWith('write', 'chart', 9);
+  } finally {
+    registration.dispose();
+  }
+});
 
-  test('only an explicit false stops the host, and the intent reaches the oracle', async () => {
-    // `edit` and `write` are different questions -- entering an editor and
-    // saving out of one -- and the holder answers them differently.
-    const oracle = {
-      ...oracleAnswering({}),
-      mayProceed: jest.fn().mockResolvedValue(false),
-    };
-    const registration = registerDeferralOracle(oracle);
-    try {
-      await expect(mayProceed('write', 'chart', 9)).resolves.toBe(false);
-      expect(oracle.mayProceed).toHaveBeenCalledWith('write', 'chart', 9);
-    } finally {
-      registration.dispose();
-    }
+test('mayProceed an oracle that answers nothing at all is read as permission', async () => {
+  // What an oracle whose handler falls off its end resolves to. Reading
+  // `undefined` as a refusal would lock an editor shut over a mistake in
+  // the extension rather than a rule anybody wrote.
+  const registration = registerDeferralOracle({
+    ...oracleAnswering({}),
+    mayProceed: jest.fn().mockResolvedValue(undefined),
   });
+  try {
+    await expect(mayProceed('edit', 'chart', 1)).resolves.toBe(true);
+  } finally {
+    registration.dispose();
+  }
+});
 
-  test('an oracle that answers nothing at all is read as permission', async () => {
-    // What an oracle whose handler falls off its end resolves to. Reading
-    // `undefined` as a refusal would lock an editor shut over a mistake in
-    // the extension rather than a rule anybody wrote.
-    const registration = registerDeferralOracle({
-      ...oracleAnswering({}),
-      mayProceed: jest.fn().mockResolvedValue(undefined),
-    });
-    try {
-      await expect(mayProceed('edit', 'chart', 1)).resolves.toBe(true);
-    } finally {
-      registration.dispose();
-    }
+test('mayProceed an oracle that throws is read as permission', async () => {
+  // The server refuses a write it will not accept anyway, so a holder that
+  // is down costs a clear refusal later rather than an editor nobody can
+  // open now.
+  const registration = registerDeferralOracle({
+    ...oracleAnswering({}),
+    mayProceed: jest.fn().mockRejectedValue(new Error('holder is down')),
   });
-
-  test('an oracle that throws is read as permission', async () => {
-    // The server refuses a write it will not accept anyway, so a holder that
-    // is down costs a clear refusal later rather than an editor nobody can
-    // open now.
-    const registration = registerDeferralOracle({
-      ...oracleAnswering({}),
-      mayProceed: jest.fn().mockRejectedValue(new Error('holder is down')),
-    });
-    try {
-      await expect(mayProceed('edit', 'chart', 1)).resolves.toBe(true);
-      expect(warn).toHaveBeenCalled();
-    } finally {
-      registration.dispose();
-    }
-  });
+  try {
+    await expect(mayProceed('edit', 'chart', 1)).resolves.toBe(true);
+    expect(warn).toHaveBeenCalled();
+  } finally {
+    registration.dispose();
+  }
 });
 
 test('a deferral reaches the surfaces listening for one', () => {
@@ -353,219 +349,214 @@ test('an invalidation tells the asked surfaces to ask again', () => {
   expect(asked).toHaveLength(2);
 });
 
-describe('useDeferral', () => {
-  const Row = ({ ids }: { ids: (number | string)[] }) => {
-    const answers = useDeferral('dashboard', ids);
-    return <span data-test="answers">{JSON.stringify(answers)}</span>;
-  };
+const Row = ({ ids }: { ids: (number | string)[] }) => {
+  const answers = useDeferral('dashboard', ids);
+  return <span data-test="answers">{JSON.stringify(answers)}</span>;
+};
 
-  const answersOnScreen = () =>
-    JSON.parse(screen.getByTestId('answers').textContent || '{}');
+const answersOnScreen = () =>
+  JSON.parse(screen.getByTestId('answers').textContent || '{}');
 
-  test('asks once for the whole page, not once per row', async () => {
-    // A list needs an answer for every row it draws. Asking per row turns one
-    // page render into a burst of requests.
-    const oracle = oracleAnswering({ '1': true, '2': false, '3': false });
-    const registration = registerDeferralOracle(oracle);
-    try {
-      render(<Row ids={[1, 2, 3]} />);
-      await waitFor(() =>
-        expect(answersOnScreen()).toEqual({
-          '1': true,
-          '2': false,
-          '3': false,
-        }),
-      );
-      expect(oracle.wouldDefer).toHaveBeenCalledTimes(1);
-    } finally {
-      act(() => {
-        registration.dispose();
-      });
-    }
-  });
-
-  test('asks again when the party holding the rule says the answer moved', async () => {
-    // Approving a change makes every later write to that asset governed, and
-    // nothing about that is visible to this hook. A list that asked on mount
-    // and never again goes on offering the wrong wording for its own row.
-    let held = false;
-    const registration = registerDeferralOracle({
-      wouldDefer: jest.fn(async () => ({ '1': held })),
-    });
-    try {
-      render(<Row ids={[1]} />);
-      await waitFor(() => expect(answersOnScreen()).toEqual({ '1': false }));
-
-      held = true;
-      act(() => {
-        invalidateDeferrals();
-      });
-      await waitFor(() => expect(answersOnScreen()).toEqual({ '1': true }));
-    } finally {
-      act(() => {
-        registration.dispose();
-      });
-    }
-  });
-
-  test('a re-render with the same ids in another order asks nothing new', async () => {
-    // The caller's array is a new identity on every render of a list, so
-    // keying on it rather than on its contents fetches in a loop.
-    const oracle = oracleAnswering({ '1': true, '2': true });
-    const registration = registerDeferralOracle(oracle);
-    try {
-      const { rerender } = render(<Row ids={[1, 2]} />);
-      await waitFor(() =>
-        expect(answersOnScreen()).toEqual({
-          '1': true,
-          '2': true,
-        }),
-      );
-      rerender(<Row ids={[2, 1]} />);
-      await waitFor(() => expect(oracle.wouldDefer).toHaveBeenCalledTimes(1));
-    } finally {
-      act(() => {
-        registration.dispose();
-      });
-    }
-  });
-
-  test('asks an oracle that registers after the surface has mounted', async () => {
-    // The ordinary case, not an edge one: an extension registers its oracle
-    // after the host has rendered, so a hook that asks only at mount asks
-    // before there is anything to ask -- and then answers all-false for the
-    // life of the page, wording every dialog as though nothing were held.
-    render(<Row ids={[1]} />);
-    await waitFor(() => expect(answersOnScreen()).toEqual({ '1': false }));
-
-    const oracle = oracleAnswering({ '1': true });
-    let registration: ReturnType<typeof registerDeferralOracle> | undefined;
-    act(() => {
-      registration = registerDeferralOracle(oracle);
-    });
-    try {
-      await waitFor(() => expect(answersOnScreen()).toEqual({ '1': true }));
-    } finally {
-      act(() => {
-        registration?.dispose();
-      });
-    }
-  });
-
-  test('ids reach the oracle with the type the caller held', async () => {
-    // An oracle keys its own answer. One that keys by number stops matching
-    // if the host turns the ids into strings on the way in, so it reports a
-    // held asset as free through this hook while answering `wouldDefer`
-    // correctly when asked directly.
-    const oracle = oracleAnswering({ '1': true });
-    const registration = registerDeferralOracle(oracle);
-    try {
-      render(<Row ids={[1]} />);
-      await waitFor(() =>
-        expect(oracle.wouldDefer).toHaveBeenCalledWith('dashboard', [1]),
-      );
-    } finally {
-      act(() => {
-        registration.dispose();
-      });
-    }
-  });
-
-  test('an id with a comma in it stays one id', async () => {
-    // Slugs are ids here, and a dashboard may be slugged `sales,q4`.
-    const oracle = oracleAnswering({});
-    const registration = registerDeferralOracle(oracle);
-    try {
-      render(<Row ids={['sales,q4']} />);
-      await waitFor(() =>
-        expect(oracle.wouldDefer).toHaveBeenCalledWith('dashboard', [
-          'sales,q4',
-        ]),
-      );
-    } finally {
-      act(() => {
-        registration.dispose();
-      });
-    }
-  });
-
-  test('a late answer from an older question does not overwrite a newer one', async () => {
-    // `ask` runs again on every deferral, on invalidation and when the oracle
-    // changes, and nothing orders the replies. Without a sequence check the
-    // slower of two overlapping questions is the answer the surface keeps --
-    // and it is the one already out of date.
-    const pending: ((answers: Record<string, boolean>) => void)[] = [];
-    const registration = registerDeferralOracle({
-      wouldDefer: jest.fn(
-        () =>
-          new Promise<Record<string, boolean>>(resolve => {
-            pending.push(resolve);
-          }),
-      ),
-    });
-    try {
-      render(<Row ids={[1]} />);
-      await waitFor(() => expect(pending).toHaveLength(1));
-
-      act(() => {
-        invalidateDeferrals();
-      });
-      await waitFor(() => expect(pending).toHaveLength(2));
-
-      // The newer question answers first, then the older one.
-      await act(async () => {
-        pending[1]({ '1': true });
-      });
-      await act(async () => {
-        pending[0]({ '1': false });
-      });
-
-      expect(answersOnScreen()).toEqual({ '1': true });
-    } finally {
-      act(() => {
-        registration.dispose();
-      });
-    }
-  });
-
-  test("a surface whose ids change does not read the previous ids' answers", async () => {
-    // The map is keyed by the ids it was taken for. Handing back the old one
-    // until the new answer lands reports rows nobody asked about, and leaves
-    // the id now on screen reading as `undefined` rather than `false`.
-    const registration = registerDeferralOracle({
-      wouldDefer: jest.fn(
-        async (_assetType: string, ids: (number | string)[]) =>
-          Object.fromEntries(ids.map(id => [String(id), true])),
-      ),
-    });
-    try {
-      const { rerender } = render(<Row ids={[1]} />);
-      await waitFor(() => expect(answersOnScreen()).toEqual({ '1': true }));
-
-      rerender(<Row ids={[2]} />);
-      expect(answersOnScreen()).toEqual({ '2': false });
-      await waitFor(() => expect(answersOnScreen()).toEqual({ '2': true }));
-    } finally {
-      act(() => {
-        registration.dispose();
-      });
-    }
-  });
-
-  test('stops standing behind its answers once the oracle goes away', async () => {
-    // The other half of listening for registration. Keeping the last answers
-    // after the oracle that gave them has gone would leave the surface
-    // asserting a rule nothing is enforcing any more.
-    const oracle = oracleAnswering({ '1': true });
-    const registration = registerDeferralOracle(oracle);
-    render(<Row ids={[1]} />);
-    await waitFor(() => expect(answersOnScreen()).toEqual({ '1': true }));
-
+test('useDeferral asks once for the whole page, not once per row', async () => {
+  // A list needs an answer for every row it draws. Asking per row turns one
+  // page render into a burst of requests.
+  const oracle = oracleAnswering({ '1': true, '2': false, '3': false });
+  const registration = registerDeferralOracle(oracle);
+  try {
+    render(<Row ids={[1, 2, 3]} />);
+    await waitFor(() =>
+      expect(answersOnScreen()).toEqual({
+        '1': true,
+        '2': false,
+        '3': false,
+      }),
+    );
+    expect(oracle.wouldDefer).toHaveBeenCalledTimes(1);
+  } finally {
     act(() => {
       registration.dispose();
     });
-    await waitFor(() => expect(answersOnScreen()).toEqual({ '1': false }));
+  }
+});
+
+test('useDeferral asks again when the party holding the rule says the answer moved', async () => {
+  // Approving a change makes every later write to that asset governed, and
+  // nothing about that is visible to this hook. A list that asked on mount
+  // and never again goes on offering the wrong wording for its own row.
+  let held = false;
+  const registration = registerDeferralOracle({
+    wouldDefer: jest.fn(async () => ({ '1': held })),
   });
+  try {
+    render(<Row ids={[1]} />);
+    await waitFor(() => expect(answersOnScreen()).toEqual({ '1': false }));
+
+    held = true;
+    act(() => {
+      invalidateDeferrals();
+    });
+    await waitFor(() => expect(answersOnScreen()).toEqual({ '1': true }));
+  } finally {
+    act(() => {
+      registration.dispose();
+    });
+  }
+});
+
+test('useDeferral a re-render with the same ids in another order asks nothing new', async () => {
+  // The caller's array is a new identity on every render of a list, so
+  // keying on it rather than on its contents fetches in a loop.
+  const oracle = oracleAnswering({ '1': true, '2': true });
+  const registration = registerDeferralOracle(oracle);
+  try {
+    const { rerender } = render(<Row ids={[1, 2]} />);
+    await waitFor(() =>
+      expect(answersOnScreen()).toEqual({
+        '1': true,
+        '2': true,
+      }),
+    );
+    rerender(<Row ids={[2, 1]} />);
+    await waitFor(() => expect(oracle.wouldDefer).toHaveBeenCalledTimes(1));
+  } finally {
+    act(() => {
+      registration.dispose();
+    });
+  }
+});
+
+test('useDeferral asks an oracle that registers after the surface has mounted', async () => {
+  // The ordinary case, not an edge one: an extension registers its oracle
+  // after the host has rendered, so a hook that asks only at mount asks
+  // before there is anything to ask -- and then answers all-false for the
+  // life of the page, wording every dialog as though nothing were held.
+  render(<Row ids={[1]} />);
+  await waitFor(() => expect(answersOnScreen()).toEqual({ '1': false }));
+
+  const oracle = oracleAnswering({ '1': true });
+  let registration: ReturnType<typeof registerDeferralOracle> | undefined;
+  act(() => {
+    registration = registerDeferralOracle(oracle);
+  });
+  try {
+    await waitFor(() => expect(answersOnScreen()).toEqual({ '1': true }));
+  } finally {
+    act(() => {
+      registration?.dispose();
+    });
+  }
+});
+
+test('useDeferral ids reach the oracle with the type the caller held', async () => {
+  // An oracle keys its own answer. One that keys by number stops matching
+  // if the host turns the ids into strings on the way in, so it reports a
+  // held asset as free through this hook while answering `wouldDefer`
+  // correctly when asked directly.
+  const oracle = oracleAnswering({ '1': true });
+  const registration = registerDeferralOracle(oracle);
+  try {
+    render(<Row ids={[1]} />);
+    await waitFor(() =>
+      expect(oracle.wouldDefer).toHaveBeenCalledWith('dashboard', [1]),
+    );
+  } finally {
+    act(() => {
+      registration.dispose();
+    });
+  }
+});
+
+test('useDeferral an id with a comma in it stays one id', async () => {
+  // Slugs are ids here, and a dashboard may be slugged `sales,q4`.
+  const oracle = oracleAnswering({});
+  const registration = registerDeferralOracle(oracle);
+  try {
+    render(<Row ids={['sales,q4']} />);
+    await waitFor(() =>
+      expect(oracle.wouldDefer).toHaveBeenCalledWith('dashboard', ['sales,q4']),
+    );
+  } finally {
+    act(() => {
+      registration.dispose();
+    });
+  }
+});
+
+test('useDeferral a late answer from an older question does not overwrite a newer one', async () => {
+  // `ask` runs again on every deferral, on invalidation and when the oracle
+  // changes, and nothing orders the replies. Without a sequence check the
+  // slower of two overlapping questions is the answer the surface keeps --
+  // and it is the one already out of date.
+  const pending: ((answers: Record<string, boolean>) => void)[] = [];
+  const registration = registerDeferralOracle({
+    wouldDefer: jest.fn(
+      () =>
+        new Promise<Record<string, boolean>>(resolve => {
+          pending.push(resolve);
+        }),
+    ),
+  });
+  try {
+    render(<Row ids={[1]} />);
+    await waitFor(() => expect(pending).toHaveLength(1));
+
+    act(() => {
+      invalidateDeferrals();
+    });
+    await waitFor(() => expect(pending).toHaveLength(2));
+
+    // The newer question answers first, then the older one.
+    await act(async () => {
+      pending[1]({ '1': true });
+    });
+    await act(async () => {
+      pending[0]({ '1': false });
+    });
+
+    expect(answersOnScreen()).toEqual({ '1': true });
+  } finally {
+    act(() => {
+      registration.dispose();
+    });
+  }
+});
+
+test("useDeferral a surface whose ids change does not read the previous ids' answers", async () => {
+  // The map is keyed by the ids it was taken for. Handing back the old one
+  // until the new answer lands reports rows nobody asked about, and leaves
+  // the id now on screen reading as `undefined` rather than `false`.
+  const registration = registerDeferralOracle({
+    wouldDefer: jest.fn(async (_assetType: string, ids: (number | string)[]) =>
+      Object.fromEntries(ids.map(id => [String(id), true])),
+    ),
+  });
+  try {
+    const { rerender } = render(<Row ids={[1]} />);
+    await waitFor(() => expect(answersOnScreen()).toEqual({ '1': true }));
+
+    rerender(<Row ids={[2]} />);
+    expect(answersOnScreen()).toEqual({ '2': false });
+    await waitFor(() => expect(answersOnScreen()).toEqual({ '2': true }));
+  } finally {
+    act(() => {
+      registration.dispose();
+    });
+  }
+});
+
+test('useDeferral stops standing behind its answers once the oracle goes away', async () => {
+  // The other half of listening for registration. Keeping the last answers
+  // after the oracle that gave them has gone would leave the surface
+  // asserting a rule nothing is enforcing any more.
+  const oracle = oracleAnswering({ '1': true });
+  const registration = registerDeferralOracle(oracle);
+  render(<Row ids={[1]} />);
+  await waitFor(() => expect(answersOnScreen()).toEqual({ '1': true }));
+
+  act(() => {
+    registration.dispose();
+  });
+  await waitFor(() => expect(answersOnScreen()).toEqual({ '1': false }));
 });
 
 test('with nothing registered the hook settles without a state update', async () => {
@@ -715,86 +706,84 @@ const heldResponse = (body: Record<string, unknown> = {}) => ({
   },
 });
 
-describe('announceIfDeferred', () => {
-  test('an applied write is not announced and the caller carries on', () => {
-    const heard: string[] = [];
-    const subscription = onDeferred(write => heard.push(write.message));
-    const show = jest.fn();
+test('announceIfDeferred an applied write is not announced and the caller carries on', () => {
+  const heard: string[] = [];
+  const subscription = onDeferred(write => heard.push(write.message));
+  const show = jest.fn();
 
-    const held = announceIfDeferred(
-      { response: { status: 200 }, json: { result: { id: 1 } } },
-      show,
-    );
-    subscription.dispose();
+  const held = announceIfDeferred(
+    { response: { status: 200 }, json: { result: { id: 1 } } },
+    show,
+  );
+  subscription.dispose();
 
-    expect(held).toBe(false);
-    expect(show).not.toHaveBeenCalled();
-    expect(heard).toEqual([]);
-  });
+  expect(held).toBe(false);
+  expect(show).not.toHaveBeenCalled();
+  expect(heard).toEqual([]);
+});
 
-  test('a held write is shown, announced, and reported to the caller', () => {
-    const heard: unknown[] = [];
-    const subscription = onDeferred(write => heard.push(write));
-    const show = jest.fn();
+test('announceIfDeferred a held write is shown, announced, and reported to the caller', () => {
+  const heard: unknown[] = [];
+  const subscription = onDeferred(write => heard.push(write));
+  const show = jest.fn();
 
-    const held = announceIfDeferred(heldResponse({ id: 21, count: 1 }), show);
-    subscription.dispose();
+  const held = announceIfDeferred(heldResponse({ id: 21, count: 1 }), show);
+  subscription.dispose();
 
-    expect(held).toBe(true);
-    expect(show).toHaveBeenCalledWith(
-      'Changes saved. Viewers still see the live version.',
-    );
-    expect(heard).toEqual([
-      {
-        message: 'Changes saved. Viewers still see the live version.',
-        reference: { id: 21 },
-        count: 1,
-      },
-    ]);
-  });
+  expect(held).toBe(true);
+  expect(show).toHaveBeenCalledWith(
+    'Changes saved. Viewers still see the live version.',
+  );
+  expect(heard).toEqual([
+    {
+      message: 'Changes saved. Viewers still see the live version.',
+      reference: { id: 21 },
+      count: 1,
+    },
+  ]);
+});
 
-  test("the message shown is the deferring party's, not the host's", () => {
-    const show = jest.fn();
-    announceIfDeferred(
-      heldResponse({ message: 'Queued behind two others.' }),
-      show,
-    );
-    expect(show).toHaveBeenCalledWith('Queued behind two others.');
-  });
+test("announceIfDeferred the message shown is the deferring party's, not the host's", () => {
+  const show = jest.fn();
+  announceIfDeferred(
+    heldResponse({ message: 'Queued behind two others.' }),
+    show,
+  );
+  expect(show).toHaveBeenCalledWith('Queued behind two others.');
+});
 
-  test('a held write with no sentence falls back to what the host can be sure of', () => {
-    const show = jest.fn();
-    announceIfDeferred(
-      { response: { status: 202 }, json: { deferred: true } },
-      show,
-    );
-    expect(show).toHaveBeenCalledWith(
-      'Your changes were accepted but are not live yet.',
-    );
-  });
+test('announceIfDeferred a held write with no sentence falls back to what the host can be sure of', () => {
+  const show = jest.fn();
+  announceIfDeferred(
+    { response: { status: 202 }, json: { deferred: true } },
+    show,
+  );
+  expect(show).toHaveBeenCalledWith(
+    'Your changes were accepted but are not live yet.',
+  );
+});
 
-  // The ordering is the reason this helper exists: a listener reads the
-  // store, so announcing before the caller's surface has shown the message
-  // publishes a half-applied state.
-  test('the message is shown before the write is announced', () => {
-    const order: string[] = [];
-    const subscription = onDeferred(() => order.push('announced'));
+// The ordering is the reason this helper exists: a listener reads the
+// store, so announcing before the caller's surface has shown the message
+// publishes a half-applied state.
+test('announceIfDeferred the message is shown before the write is announced', () => {
+  const order: string[] = [];
+  const subscription = onDeferred(() => order.push('announced'));
 
-    announceIfDeferred(heldResponse(), () => order.push('shown'));
-    subscription.dispose();
+  announceIfDeferred(heldResponse(), () => order.push('shown'));
+  subscription.dispose();
 
-    expect(order).toEqual(['shown', 'announced']);
-  });
+  expect(order).toEqual(['shown', 'announced']);
+});
 
-  test('a 202 that is ordinary async work is not a deferred write', () => {
-    const show = jest.fn();
-    // Superset answers 202 for queued permission syncs, screenshots and
-    // async SQL Lab, where the result really is coming.
-    const held = announceIfDeferred(
-      { response: { status: 202 }, json: { result: { job_id: 7 } } },
-      show,
-    );
-    expect(held).toBe(false);
-    expect(show).not.toHaveBeenCalled();
-  });
+test('announceIfDeferred a 202 that is ordinary async work is not a deferred write', () => {
+  const show = jest.fn();
+  // Superset answers 202 for queued permission syncs, screenshots and
+  // async SQL Lab, where the result really is coming.
+  const held = announceIfDeferred(
+    { response: { status: 202 }, json: { result: { job_id: 7 } } },
+    show,
+  );
+  expect(held).toBe(false);
+  expect(show).not.toHaveBeenCalled();
 });

@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import copy
 import logging
 from functools import partial
 from typing import Any
@@ -56,11 +57,11 @@ class CreateReportScheduleCommand(CreateMixin, BaseReportScheduleCommand):
 
     @transaction(on_error=partial(on_error, reraise=ReportScheduleCreateFailedError))
     def run(self) -> ReportSchedule:
-        self.validate()
-        report_type = self._properties["type"]
-        name = self._properties["name"]
+        properties = self._validated_properties()
+        report_type = properties["type"]
+        name = properties["name"]
         try:
-            report_schedule = ReportScheduleDAO.create(attributes=self._properties)
+            report_schedule = ReportScheduleDAO.create(attributes=properties)
             db.session.flush()
         except IntegrityError as ex:
             # The flush failed, so the session must be rolled back before it can
@@ -154,6 +155,25 @@ class CreateReportScheduleCommand(CreateMixin, BaseReportScheduleCommand):
         )
 
     def validate(self) -> None:
+        self._validated_properties()
+
+    def _validated_properties(self) -> dict[str, Any]:
+        """
+        Return the report attributes to persist.
+
+        Normalization (resolved database, recipients, executors) is applied to
+        a copy. ``self._properties`` stays the submitted payload, and ``run``
+        persists the copy this returns.
+        """
+        saved_properties = self._properties
+        self._properties = copy.deepcopy(saved_properties)
+        try:
+            self._validate_properties()
+            return self._properties
+        finally:
+            self._properties = saved_properties
+
+    def _validate_properties(self) -> None:
         """
         Validates the properties of a report schedule configuration, including
         relations based on the report type, frequency, etc. Populates

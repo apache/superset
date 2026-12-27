@@ -140,9 +140,14 @@ def test_filter_schema_accepts_discovered_values_without_loading_choices(
             assert "x-enumNames" not in field
             Draft202012Validator.check_schema(field)
             Draft202012Validator(field).validate(value)
-    assert schema["properties"]["column"]["x-dependsOn"] == ["datasetId"]
+    assert schema["properties"]["column"]["x-dependsOn"] == [
+        "datasetId",
+        "semanticViewId",
+    ]
+    validator.validate({"semanticViewId": 4, "column": "country"})
     for invalid in (
         {"column": "country"},
+        {"datasetId": 13, "semanticViewId": 4, "column": "country"},
         {"datasetId": "thirteen", "column": "country"},
         {"datasetId": 13, "column": ""},
     ):
@@ -244,8 +249,8 @@ async def test_widget_discovery_requires_canvas_read(app, name, resource) -> Non
     tool = await mcp.get_tool(name)
     assert tool is not None
     security_manager = Mock()
-    security_manager.can_access.side_effect = (
-        lambda permission, view: permission == "can_read" and view == resource
+    security_manager.can_access.side_effect = lambda permission, view: (
+        permission == "can_read" and view == resource
     )
     with (
         app.test_request_context(),

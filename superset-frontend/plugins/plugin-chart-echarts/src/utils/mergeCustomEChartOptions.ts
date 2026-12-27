@@ -34,7 +34,8 @@ function isPlainObject(value: unknown): value is PlainObject {
 /**
  * Deep merges custom EChart options into base options.
  * Arrays are replaced entirely, objects are merged recursively.
- * A `series` object is merged into every series, as theme overrides do.
+ * A `series` object is merged into every series, as theme overrides do,
+ * except that each series keeps its own name, id and existing markLine.
  *
  * @param baseOptions - The base ECharts options object
  * @param customOptions - Custom options to merge (from safeParseEChartOptions)
@@ -76,11 +77,15 @@ export function mergeCustomEChartOptions<T extends EChartsCoreOption>(
       // Apply a single series object to every series, except the fields
       // that identify an individual series
       const { name: _name, id: _id, ...shared } = customValue as PlainObject;
+      // Chart-generated markLines carry their own data and styling.
+      const { markLine: _markLine, ...withoutMarkLine } = shared;
       (result as PlainObject)[key] = baseValue.map(series =>
         isPlainObject(series)
           ? mergeCustomEChartOptions(
               series as EChartsCoreOption,
-              shared as CustomEChartOptions,
+              (series.markLine === undefined
+                ? shared
+                : withoutMarkLine) as CustomEChartOptions,
             )
           : series,
       );

@@ -23,7 +23,6 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pprint import pformat
 from typing import Any, cast, NamedTuple, TYPE_CHECKING
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import current_app
 from flask_babel import gettext as _
@@ -57,6 +56,7 @@ from superset.utils.core import (
     is_adhoc_metric,
     QueryObjectFilterClause,
 )
+from superset.utils.dates import get_zone
 from superset.utils.hashing import hash_from_dict
 from superset.utils.json import json_int_dttm_ser
 
@@ -134,6 +134,7 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
     datasource: BaseDatasource | None
     extras: dict[str, Any]
     filter: list[QueryObjectFilterClause]
+    folded_time_range_filters: list[QueryObjectFilterClause]
     force_query: bool
     from_dttm: datetime | None
     granularity: str | None
@@ -220,6 +221,12 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         self.group_others_when_limit_reached = group_others_when_limit_reached
         self.grouping_sets = grouping_sets or []
         self.time_range = time_range
+        # TEMPORAL_RANGE filters whose range the query context factory moved
+        # into ``time_range`` (see ``QueryContextFactory._apply_granularity``).
+        # Not part of the query or its cache key; kept so request-dependent
+        # Jinja macros see the request as it was sent. Code that reassigns
+        # ``time_range`` must clear the list, since it describes the old range.
+        self.folded_time_range_filters: list[QueryObjectFilterClause] = []
         self.time_shift = time_shift
         self.from_dttm = kwargs.get("from_dttm")
         self.to_dttm = kwargs.get("to_dttm")
@@ -619,9 +626,7 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             if clause and self.datasource:
                 try:
                     database = self.datasource.database
-                    processor = get_template_processor(
-                        database=database, table=self.datasource
-                    )
+                    processor = get_template_processor(database, self.datasource)
                     try:
                         clause = processor.process_template(clause, force=True)
                     except TemplateError as ex:
@@ -1020,11 +1025,8 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             return bound.replace(tzinfo=None)
         get_timezone = getattr(self.datasource, "get_dataset_timezone", None)
         dataset_timezone = get_timezone() if callable(get_timezone) else None
-        if isinstance(dataset_timezone, str) and dataset_timezone:
-            try:
-                return bound.astimezone(ZoneInfo(dataset_timezone)).replace(tzinfo=None)
-            except ZoneInfoNotFoundError:
-                pass
+        if (zone := get_zone(dataset_timezone)) is not None:
+            return bound.astimezone(zone).replace(tzinfo=None)
         # normalize_dttm_col applies the legacy display offset after reading
         # UTC timestamps. Padding must use that same frame, exactly once.
         offset = getattr(self.datasource, "offset", 0) or 0

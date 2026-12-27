@@ -26,6 +26,7 @@ import { FilterBarOrientation } from 'src/dashboard/types';
 import { isChartCustomization } from '@superset-ui/core';
 import { ChartCustomizationPlugins } from 'src/constants';
 import { checkIsMissingRequiredValue } from '../utils';
+import { getFilterDisplayName } from '../../utils';
 import FilterValue from './FilterValue';
 import { FilterCard } from '../../FilterCard';
 import { FilterBarScrollContext } from '../Vertical';
@@ -62,6 +63,9 @@ const FilterControl = ({
   const [isFilterActive, setIsFilterActive] = useState(false);
 
   const { name = '<undefined>' } = filter;
+  // Display label prefers the locale-resolved name (SIP-161); identity still
+  // keys off the canonical `name` everywhere else.
+  const displayName = getFilterDisplayName(filter) || name;
 
   const isFilterInScope = useIsFilterInScope();
   const isMissingRequiredValue =
@@ -90,7 +94,7 @@ const FilterControl = ({
             id={`filter-name-${filter.id}`}
             data-test="filter-control-name"
           >
-            {name}
+            {displayName}
           </FilterControlTitle>
           {isRequired && <RequiredFieldIndicator />}
           {isOutOfScope && <OutOfScopeFilterToolTip />}
@@ -108,7 +112,7 @@ const FilterControl = ({
     [
       FilterControlTitleBox,
       FilterControlTitle,
-      name,
+      displayName,
       filter.id,
       isRequired,
       filter.description,
