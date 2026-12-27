@@ -28,6 +28,17 @@ import { unitToRadius } from '../../utils/geo';
 import { HIGHLIGHT_COLOR_ARRAY, formatNullCategory } from '../../utils';
 import { isMetricValue, extractMetricKey } from '../utils/metricUtils';
 
+// Radius of a point that has no size of its own
+const DEFAULT_POINT_RADIUS = 10;
+
+function getPointRadius(formData: QueryFormData, size: number) {
+  const radius = unitToRadius(formData.point_unit, size);
+  // 0 is a real size, so only a missing or invalid one gets the default
+  const pointRadius =
+    radius == null || Number.isNaN(radius) ? DEFAULT_POINT_RADIUS : radius;
+  return formData.multiplier ? pointRadius * formData.multiplier : pointRadius;
+}
+
 function getMetricLabel(metric: any) {
   if (typeof metric === 'string') {
     return metric;
@@ -70,7 +81,7 @@ function setTooltipContent(
             value={formatNullCategory(`${o.object?.cat_color}`)}
           />
         )}
-        {o.object?.metric && label && (
+        {o.object?.metric != null && label && (
           <TooltipRow label={`${label}: `} value={`${o.object?.metric}`} />
         )}
       </div>
@@ -103,10 +114,7 @@ export const getLayer: GetLayerType<ScatterplotLayer> = function ({
 }) {
   const fd = formData;
   const dataWithRadius = payload.data.features.map((d: JsonObject) => {
-    let radius = unitToRadius(fd.point_unit, d.radius) || 10;
-    if (fd.multiplier) {
-      radius *= fd.multiplier;
-    }
+    const radius = getPointRadius(fd, d.radius);
     if (d.color) {
       return { ...d, radius };
     }
@@ -146,10 +154,7 @@ export const getHighlightLayer: GetLayerType<ScatterplotLayer> = function ({
 }) {
   const fd = formData;
   const dataWithRadius = payload.data.features.map((d: JsonObject) => {
-    let radius = unitToRadius(fd.point_unit, d.radius) || 10;
-    if (fd.multiplier) {
-      radius *= fd.multiplier;
-    }
+    const radius = getPointRadius(fd, d.radius);
 
     return { ...d, radius };
   });

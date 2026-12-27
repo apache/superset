@@ -16,9 +16,11 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { JsonObject } from '@superset-ui/core';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { getLayer } from './Scatter';
+import { GetLayerTypeParams } from '../../factory';
+import { getHighlightLayer, getLayer } from './Scatter';
 
 // maplibre-gl 6 is ESM-only, so jest can't resolve it; DeckGLContainer.tsx
 // (pulled in via factory.tsx) calls setWorkerUrl() on it at import time.
@@ -51,4 +53,79 @@ test('default tooltip shows N/A, not <NULL>, for the null category sentinel', ()
   render(content);
   expect(screen.getByText('N/A')).toBeInTheDocument();
   expect(screen.queryByText('<NULL>')).not.toBeInTheDocument();
+});
+
+const layerParams: GetLayerTypeParams = {
+  formData: {
+    datasource: '1__table',
+    viz_type: 'deck_scatter',
+    slice_id: 1,
+    point_radius_fixed: { type: 'metric', value: 'sum__sales' },
+    point_unit: 'square_m',
+    multiplier: 2,
+  },
+  payload: { data: { features: [] } },
+  setTooltip: jest.fn(),
+  // Covers every point below, so the highlight layer keeps them all
+  filterState: {
+    value: [
+      [-10, -10],
+      [10, 10],
+    ],
+  },
+};
+
+const layers: [string, typeof getLayer][] = [
+  ['map', getLayer],
+  ['highlight', getHighlightLayer],
+];
+
+const getRadii = (createLayer: typeof getLayer, features: JsonObject[]) => {
+  const layer = createLayer({
+    ...layerParams,
+    payload: { data: { features } },
+  });
+  return (layer.props.data as JsonObject[]).map(({ radius }) => radius);
+};
+
+test.each(layers)(
+  '%s layer draws a metric value of 0 smaller than any other value',
+  (_, createLayer) => {
+    const [zero, five] = getRadii(createLayer, [
+      { position: [0, 0], radius: 0 },
+      { position: [1, 1], radius: 5 },
+    ]);
+
+    expect(zero).toBe(0);
+    expect(five).toBeGreaterThan(0);
+  },
+);
+
+test.each(layers)(
+  '%s layer gives points without a valid size the default radius',
+  (_, createLayer) => {
+    const radii = getRadii(createLayer, [
+      { position: [0, 0] },
+      { position: [1, 1], radius: -5 },
+    ]);
+
+    expect(radii).toEqual([20, 20]);
+  },
+);
+
+test('default tooltip shows the metric when its value is 0', () => {
+  const setTooltip = jest.fn();
+  const { onHover } = getLayer({ ...layerParams, setTooltip })
+    .props as unknown as { onHover: (info: JsonObject) => void };
+
+  onHover({
+    picked: true,
+    x: 1,
+    y: 2,
+    object: { position: [1, 2], radius: 0, metric: 0 },
+  });
+
+  const [[{ content }]] = setTooltip.mock.calls;
+  const { container } = render(content);
+  expect(container).toHaveTextContent('sum__sales: 0');
 });
