@@ -7386,7 +7386,7 @@ msgid "Databases"
 msgstr "Bases de données"
 
 msgid "Dataset"
-msgstr "Jeux de données"
+msgstr "Jeu de données"
 
 #, python-format
 msgid ""
