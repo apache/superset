@@ -50,6 +50,11 @@ class RefreshDatasetCommand(BaseCommand):
         # left the columns unchanged.
         self.metadata_refreshed = False
 
+    @property
+    def model(self) -> Optional[SqlaTable]:
+        """The dataset ``validate()`` loaded, or None if it hasn't loaded one."""
+        return self._model
+
     @transaction(on_error=partial(on_error, reraise=DatasetRefreshFailedError))
     def run(self) -> Model:
         self.validate()

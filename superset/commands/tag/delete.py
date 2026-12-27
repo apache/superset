@@ -33,6 +33,7 @@ from superset.commands.tag.exceptions import (
     TagInvalidError,
 )
 from superset.commands.tag.utils import (
+    current_user_can_change_tag_details,
     is_missing_object,
     to_object_model,
     to_object_type,
@@ -205,10 +206,7 @@ class DeleteTagsCommand(DeleteMixin, BaseCommand):
             # org-wide, so existence is not enough: require the user to be an
             # admin or the tag's creator (the single-association route
             # enforces per-object access in DeleteTaggedObjectCommand).
-            if not (
-                security_manager.is_admin()
-                or (tag.created_by and tag.created_by == security_manager.current_user)
-            ):
+            if not current_user_can_change_tag_details(tag):
                 exceptions.append(
                     TagDeleteForbiddenValidationError(
                         f"Access denied to tag {tag_name}"

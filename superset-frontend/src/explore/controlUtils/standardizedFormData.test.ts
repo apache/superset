@@ -1005,3 +1005,75 @@ test.each(otherRawOrderingCharts)(
     ]);
   },
 );
+
+const rawOrderingCharts = [
+  {
+    name: 'Table',
+    vizType: VizType.Table,
+    controlPanel: new TableChartPlugin().controlPanel as ControlPanelConfig,
+  },
+  ...otherRawOrderingCharts,
+];
+
+test.each(rawOrderingCharts)(
+  'building a raw-mode $name on a semantic view from empty controls keeps its Ordering',
+  ({ vizType, controlPanel }) => {
+    getChartControlPanelRegistry().registerValue(vizType, controlPanel);
+    const ordering = [JSON.stringify(['state', false])];
+    const formData = {
+      datasource: `7__${semanticViewForOrdering.type}`,
+      viz_type: vizType,
+      query_mode: 'raw',
+      all_columns: ['name', 'state'],
+      order_by_cols: ordering,
+      adhoc_filters: [],
+    } as unknown as QueryFormData;
+
+    // Explore rebuilds the controls in one pass from an empty set, e.g. when
+    // the semantic view's selection changes, so Columns isn't built yet.
+    const state = {
+      form_data: formData,
+      datasource: semanticViewForOrdering,
+      controls: {},
+    };
+    const controlsState = getControlsState(state, formData) as Record<
+      string,
+      { value?: unknown; choices?: unknown }
+    >;
+
+    expect(controlsState.order_by_cols.value).toEqual(ordering);
+    expect(controlsState.order_by_cols.choices).toBeUndefined();
+  },
+);
+
+test('transform derives datasource type from form_data when datasource is omitted', () => {
+  const formData: QueryFormData = {
+    datasource: '30__table',
+    viz_type: 'source_viz',
+    metrics: ['count'],
+  };
+  const { formData: transformed, controlsState } = new StandardizedFormData(
+    formData,
+  ).transform('target_viz', {
+    form_data: formData,
+    controls: {},
+  });
+
+  expect(transformed.viz_type).toBe('target_viz');
+  expect(controlsState).toHaveProperty('granularity_sqla');
+});
+
+test('transform falls back to empty datasource type when both datasource fields are absent', () => {
+  const formData = {
+    viz_type: 'source_viz',
+    metrics: ['count'],
+  } as unknown as QueryFormData;
+  const { formData: transformed } = new StandardizedFormData(
+    formData,
+  ).transform('target_viz', {
+    form_data: formData,
+    controls: {},
+  });
+
+  expect(transformed.viz_type).toBe('target_viz');
+});

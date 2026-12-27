@@ -21,8 +21,10 @@
 from __future__ import annotations
 
 import copy
+import io
 import uuid
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Literal
 from unittest.mock import MagicMock
 
@@ -30,14 +32,22 @@ import pytest
 import yaml
 from flask_appbuilder.security.sqla.models import Role, User
 from pytest_mock import MockerFixture
+from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm.session import Session
 
 from superset import db, security_manager
 from superset.commands.database.export import ExportDatabasesCommand
+from superset.commands.dataset.exceptions import DatasetRLSWriteRequiredError
 from superset.commands.dataset.export import ExportDatasetsCommand
 from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
 from superset.commands.dataset.importers.v1.utils import import_dataset
-from superset.commands.exceptions import ForbiddenError, ImportRefusedError
+from superset.commands.exceptions import (
+    CommandException,
+    ForbiddenError,
+    ImportRefusedError,
+)
+from superset.commands.importers.v1.errors import ImportAssetError
+from superset.commands.importers.v1.examples import ImportExamplesCommand
 from superset.commands.security.exceptions import RLSDatasourceForbiddenError
 from superset.connectors.sqla.models import RowLevelSecurityFilter, SqlaTable
 from superset.daos.security import RLSDAO
@@ -355,7 +365,7 @@ def test_without_rls_write_a_missing_rule_reads_like_one_to_link(
     to_link = refusal_without_rls_write(database, mocker, existing, names)
 
     assert missing == to_link
-    assert missing[:2] == (ForbiddenError, 403)
+    assert missing[:2] == (DatasetRLSWriteRequiredError, 403)
     assert "rules REGION_RLS requires can_write" in missing[2]
     assert "Ask a user who can manage row level security rules" in missing[2]
     assert region.tables == []
@@ -458,7 +468,7 @@ def test_without_rls_write_links_of_an_inaccessible_match_are_not_revealed(
     assert missing == refusal(existing, both) == no_match["both"]
     assert refusal(existing, ["TENANT_RLS"]) == no_match["tenant"]
     assert refusal(existing, ["REGION_RLS"]) == no_match["region"]
-    assert missing[:2] == (ForbiddenError, 403)
+    assert missing[:2] == (DatasetRLSWriteRequiredError, 403)
     assert "rules REGION_RLS, TENANT_RLS requires" in missing[2]
     assert linked_names(tenant) == ["orders"]
     # Refused before the import, so a soft-deleted match is not restored.
@@ -729,7 +739,207 @@ def test_bundle_rolls_back_when_a_later_dataset_is_refused(
     with pytest.raises(ImportRefusedError, match="MISSING_RLS"):
         ImportDatasetsCommand(bundle(first, second)).run()
 
-    # The metadata and the RLS links roll back. Data an earlier dataset loaded
-    # into a database other than the metadata database would not.
+    # The metadata and the RLS links roll back.
     assert db.session.query(SqlaTable).filter_by(table_name="first").count() == 0
     assert RLSDAO.get_tables(rule) == []
+
+
+CSV = b"tenant_id,amount\n1,10\n2,20\n"
+
+
+def bundle_with_data(
+    mocker: MockerFixture,
+    target_uri: str,
+    *datasets: dict[str, Any],
+    fail_on: str | None = None,
+) -> dict[str, str]:
+    """A bundle whose database is ``target_uri``, with data URIs served locally."""
+
+    def open_uri(uri: str) -> io.BytesIO:
+        if fail_on and uri.endswith(fail_on):
+            raise OSError(f"cannot download {uri}")
+        return io.BytesIO(CSV)
+
+    mocker.patch(f"{UTILS}.validate_data_uri")
+    mocker.patch(f"{UTILS}.request.build_opener", return_value=MagicMock(open=open_uri))
+    contents = bundle(*datasets)
+    contents["databases/imported_database.yaml"] = yaml.safe_dump(
+        {**database_config, "sqlalchemy_uri": target_uri}
+    )
+    return contents
+
+
+def dataset_with_data(table_name: str, **extra: Any) -> dict[str, Any]:
+    return bundle_dataset(
+        table_name,
+        schema=None,
+        catalog=None,
+        columns=[],
+        metrics=[],
+        main_dttm_col=None,
+        currency_code_column=None,
+        data=f"https://example.org/{table_name}.csv",
+        **extra,
+    )
+
+
+def target_tables(target_uri: str) -> list[str]:
+    return sorted(inspect(create_engine(target_uri)).get_table_names())
+
+
+def test_bundle_rolls_back_data_loaded_into_another_database(
+    database: Database, mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """
+    A dataset with ``data`` loads its table into the target database, which is
+    not the metadata database here, so the load runs on its own connection
+    outside the import transaction. A later dataset of the same bundle being
+    refused must not leave that table behind.
+    """
+    target_uri = f"sqlite:///{tmp_path / 'target.db'}"
+    add_rule("TENANT_RLS")
+    first = dataset_with_data("first", rls_filters=["TENANT_RLS"])
+    second = bundle_dataset("second", rls_filters=["MISSING_RLS"])
+
+    with pytest.raises(ImportRefusedError, match="MISSING_RLS"):
+        ImportDatasetsCommand(bundle_with_data(mocker, target_uri, first, second)).run()
+
+    assert db.session.query(SqlaTable).filter_by(table_name="first").count() == 0
+    assert target_tables(target_uri) == []
+
+
+def test_bundle_loads_data_into_another_database(
+    database: Database, mocker: MockerFixture, tmp_path: Path
+) -> None:
+    target_uri = f"sqlite:///{tmp_path / 'target.db'}"
+    contents = bundle_with_data(
+        mocker, target_uri, dataset_with_data("first"), dataset_with_data("second")
+    )
+
+    ImportDatasetsCommand(contents).run()
+    # Once the metadata is committed, a later rollback leaves the tables alone.
+    db.session.rollback()
+
+    assert target_tables(target_uri) == ["first", "second"]
+    with create_engine(target_uri).connect() as connection:
+        rows = connection.exec_driver_sql("SELECT * FROM first").fetchall()
+    assert [tuple(row) for row in rows] == [(1, 10), (2, 20)]
+
+
+def test_bundle_drops_loaded_tables_when_a_later_load_fails(
+    database: Database, mocker: MockerFixture, tmp_path: Path
+) -> None:
+    target_uri = f"sqlite:///{tmp_path / 'target.db'}"
+    with create_engine(target_uri).begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE existing (id INTEGER)")
+    contents = bundle_with_data(
+        mocker,
+        target_uri,
+        dataset_with_data("first"),
+        dataset_with_data("existing"),
+        dataset_with_data("third"),
+        fail_on="third.csv",
+    )
+
+    with pytest.raises(ImportAssetError, match="Could not import dataset bundle"):
+        ImportDatasetsCommand(contents).run()
+
+    # The table the import created is dropped; one that was already there
+    # stays (no force_data, so it was not reloaded either).
+    assert target_tables(target_uri) == ["existing"]
+    assert db.session.query(SqlaTable).filter_by(table_name="first").count() == 0
+
+
+def test_bundle_drops_loaded_tables_when_the_metadata_commit_fails(
+    database: Database, mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """
+    The deferred loads run before the command commits the metadata. When that
+    commit fails, the tables the loads created are dropped too.
+    """
+    target_uri = f"sqlite:///{tmp_path / 'target.db'}"
+    with create_engine(target_uri).begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE existing (id INTEGER)")
+    contents = bundle_with_data(
+        mocker, target_uri, dataset_with_data("first"), dataset_with_data("existing")
+    )
+    mocker.patch.object(db.session, "commit", side_effect=RuntimeError("commit failed"))
+
+    with pytest.raises(RuntimeError, match="commit failed"):
+        ImportDatasetsCommand(contents).run()
+
+    assert target_tables(target_uri) == ["existing"]
+
+
+def examples_bundle_with_data(
+    mocker: MockerFixture,
+    target_uri: str,
+    *datasets: dict[str, Any],
+    fail_on: str | None = None,
+) -> dict[str, str]:
+    """``bundle_with_data`` in the form the examples importer takes."""
+    contents = bundle_with_data(mocker, target_uri, *datasets, fail_on=fail_on)
+    # Without a ``type`` the metadata fits any model, as ``import-directory``
+    # does for an exported bundle.
+    metadata = {**dataset_metadata_config}
+    del metadata["type"]
+    contents["metadata.yaml"] = yaml.safe_dump(metadata)
+    return contents
+
+
+def target_rows(target_uri: str, table_name: str) -> list[tuple[Any, ...]]:
+    with create_engine(target_uri).connect() as connection:
+        rows = connection.exec_driver_sql(
+            f"SELECT * FROM {table_name}"  # noqa: S608
+        ).fetchall()
+    return [tuple(row) for row in rows]
+
+
+@pytest.mark.parametrize("force_data", [False, True])
+def test_examples_import_reloads_an_existing_table_only_with_force_data(
+    database: Database, mocker: MockerFixture, tmp_path: Path, force_data: bool
+) -> None:
+    """
+    ``force_data`` (``load-examples --force``, ``import-directory --force``)
+    reloads the data of a table that is already there. Without it the table is
+    left as it is.
+    """
+    target_uri = f"sqlite:///{tmp_path / 'target.db'}"
+    with create_engine(target_uri).begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE existing (id INTEGER)")
+        connection.exec_driver_sql("INSERT INTO existing VALUES (7)")
+    contents = examples_bundle_with_data(
+        mocker, target_uri, dataset_with_data("existing")
+    )
+
+    ImportExamplesCommand(contents, overwrite=True, force_data=force_data).run()
+
+    expected: list[tuple[Any, ...]] = [(1, 10), (2, 20)] if force_data else [(7,)]
+    assert target_rows(target_uri, "existing") == expected
+
+
+def test_examples_import_with_force_data_keeps_an_existing_table_on_failure(
+    database: Database, mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """
+    With ``force_data`` a table that was already there is reloaded. When a
+    later load of the bundle fails, the tables the import created are dropped,
+    but a reloaded one was not created by the import, so it stays.
+    """
+    target_uri = f"sqlite:///{tmp_path / 'target.db'}"
+    with create_engine(target_uri).begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE existing (id INTEGER)")
+    contents = examples_bundle_with_data(
+        mocker,
+        target_uri,
+        dataset_with_data("first"),
+        dataset_with_data("existing"),
+        dataset_with_data("third"),
+        fail_on="third.csv",
+    )
+
+    with pytest.raises(CommandException):
+        ImportExamplesCommand(contents, overwrite=True, force_data=True).run()
+
+    assert target_tables(target_uri) == ["existing"]
+    assert target_rows(target_uri, "existing") == [(1, 10), (2, 20)]

@@ -23,10 +23,11 @@ import re
 import time
 from abc import ABCMeta
 from collections import defaultdict, deque
+from collections.abc import Callable
 from datetime import datetime
 from re import Pattern
 from textwrap import dedent
-from typing import Any, Callable, cast, Optional, TYPE_CHECKING
+from typing import Any, cast, Optional, TYPE_CHECKING
 from urllib import parse
 
 import pandas as pd
@@ -38,7 +39,7 @@ from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.engine.result import Row as ResultRow
 from sqlalchemy.engine.url import URL
-from sqlalchemy.exc import NoSuchTableError
+from sqlalchemy.exc import NoResultFound, NoSuchTableError
 from sqlalchemy.sql.expression import ColumnClause, Select
 
 from superset import cache_manager, db, is_feature_enabled
@@ -876,13 +877,29 @@ class PrestoBaseEngineSpec(BaseEngineSpec, metaclass=ABCMeta):
         :return: a list of results that contain column info
                 (i.e. column name and data type)
         """
+        return cls._get_columns_from_show(
+            inspector, table, expand=is_feature_enabled("PRESTO_EXPAND_DATA")
+        )
+
+    @classmethod
+    def _get_columns_from_show(
+        cls, inspector: Inspector, table: Table, expand: bool
+    ) -> list[ResultSetColumnType]:
+        """
+        Get columns from a `SHOW COLUMNS` query.
+
+        :param inspector: object that performs database schema inspection
+        :param table: table instance
+        :param expand: whether to list the inner fields of rows and arrays as
+                columns of their own
+        :return: a list of results that contain column info
+                (i.e. column name and data type)
+        """
         columns = cls._show_columns(inspector, table)
         result: list[ResultSetColumnType] = []
         for column in columns:
             # parse column if it is a row or array
-            if is_feature_enabled("PRESTO_EXPAND_DATA") and (
-                "array" in column.Type or "row" in column.Type
-            ):
+            if expand and ("array" in column.Type or "row" in column.Type):
                 structural_column_index = len(result)
                 cls._parse_structural_column(column.Column, column.Type, result)
                 result[structural_column_index]["nullable"] = getattr(
@@ -1416,7 +1433,7 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
 
                         # add any necessary rows
                         missing = extra_rows - current_unnested_rows
-                        for _ in range(missing):
+                        for _not_used_item in range(missing):
                             data.insert(i + current_unnested_rows + 1, {})
                             unnested_rows[i] += 1
 
@@ -1568,7 +1585,16 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
             # Update the object and wait for the kill signal.
             stats = polled.get("stats", {})
 
-            query = db.session.query(type(query)).filter_by(id=query_id).one()
+            try:
+                query = db.session.query(type(query)).filter_by(id=query_id).one()
+            except NoResultFound:
+                # Removing a running query from SQL Lab stops it, then deletes
+                # the row. If the delete lands first, the missing row is the
+                # only stop signal left. Raise rather than leave the loop, so
+                # the run always ends through ``_execute_query``'s handler,
+                # which treats the missing row as a stop.
+                cursor.cancel()
+                raise
             if query.status in [QueryStatus.STOPPED, QueryStatus.TIMED_OUT]:
                 cursor.cancel()
                 break

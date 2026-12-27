@@ -20,11 +20,11 @@ from __future__ import annotations
 import builtins
 import logging
 from collections import defaultdict
-from collections.abc import Hashable
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import cache
-from typing import Any, Callable, cast, Optional, TYPE_CHECKING, Union
+from typing import Any, cast, Optional, TYPE_CHECKING, Union
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 import pandas as pd
@@ -978,7 +978,7 @@ class BaseDatasource(
             # pull out all required metrics from the form_data
             for metric_param in METRIC_FORM_DATA_PARAMS:
                 for metric in utils.as_list(form_data.get(metric_param) or []):
-                    metric_names.add(utils.get_metric_name(metric, self.verbose_map))
+                    metric_names.add(utils.get_metric_name(metric, data["verbose_map"]))
                     if utils.is_adhoc_metric(metric):
                         column_ = metric.get("column") or {}
                         if column_name := column_.get("column_name"):
@@ -1264,7 +1264,7 @@ class BaseDatasource(
     ) -> BaseDatasource | None:
         raise NotImplementedError()
 
-    def get_template_processor(self, **kwargs: Any) -> BaseTemplateProcessor:
+    def get_template_processor(self, /, **kwargs: Any) -> BaseTemplateProcessor:
         raise NotImplementedError()
 
     def text(self, clause: str) -> TextClause:
@@ -1981,6 +1981,12 @@ class SqlMetric(AuditMixinNullable, ImportExportMixin, CertificationMixin, Model
         return {s: getattr(self, s) for s in attrs}
 
 
+# Key in `SqlaTable.extra` set when an owner explicitly clears the default
+# datetime column, so metadata syncs don't pick a new one. Setting a column
+# again removes it.
+MAIN_DTTM_COL_CLEARED_KEY = "main_dttm_col_cleared"
+
+
 class SqlaTable(
     CoreDataset,
     SoftDeleteMixin,
@@ -2582,8 +2588,8 @@ class SqlaTable(
                 )
             ) from ex
 
-    def get_template_processor(self, **kwargs: Any) -> BaseTemplateProcessor:
-        return get_template_processor(table=self, database=self.database, **kwargs)
+    def get_template_processor(self, /, **kwargs: Any) -> BaseTemplateProcessor:
+        return get_template_processor(self.database, self, None, **kwargs)
 
     def get_sqla_table(self) -> TableClause:
         # For databases that support cross-catalog queries (like BigQuery),
@@ -3046,12 +3052,9 @@ class SqlaTable(
             col.column_name: col for col in old_columns
         }
         new_columns = _without_shadowed_nested_fields(new_columns, old_columns_by_name)
+        new_column_names = {col["column_name"] for col in new_columns}
         results = MetadataResult(
-            removed=[
-                col
-                for col in old_columns_by_name
-                if col not in {col["column_name"] for col in new_columns}
-            ]
+            removed=[col for col in old_columns_by_name if col not in new_column_names]
         )
 
         # clear old columns before adding modified columns back
@@ -3122,7 +3125,13 @@ class SqlaTable(
         columns.extend(col for col in leftover_columns if _is_calculated_column(col))
         self.columns = columns
 
-        if not self.main_dttm_col:
+        # A default the owner cleared stays cleared: NULL alone can't tell
+        # "cleared" from "never set", so the dataset update marks the clear
+        # in `extra`.
+        extra = self.extra_dict
+        if not self.main_dttm_col and not (
+            isinstance(extra, dict) and extra.get(MAIN_DTTM_COL_CLEARED_KEY)
+        ):
             self.main_dttm_col = any_date_col
         self.add_missing_metrics(metrics)
 

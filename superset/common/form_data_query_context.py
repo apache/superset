@@ -355,7 +355,9 @@ def orderby_from_form_data(
     pairs). Aggregate charts order by the configured sort metric
     (``timeseries_limit_metric``, or the first metric when ``sort_by_metric`` is
     set), otherwise fall back to the first metric descending — matching the
-    table/pie ``buildQuery`` defaults.
+    table/pie ``buildQuery`` defaults. The sort metric's direction comes from
+    ``order_desc``, descending when the form data has no such key, for every
+    ``viz_type``.
 
     ``order_by_cols`` is a raw-mode-only control (``resetOnHide: false`` in the
     plugin control panels), so an aggregate chart can carry a stale value from a
@@ -401,11 +403,12 @@ def orderby_from_form_data(
         next(iter(as_list(raw_sort_metric)), None) if raw_sort_metric else None
     ) or (metrics[0] if form_data.get("sort_by_metric") else None)
     if sort_metric is not None:
-        # The Table plugin defaults ``order_desc`` to False (ascending); Pie and
-        # others sort by metric descending. Match that so a row limit keeps the
-        # chart's top/bottom-N rather than flipping it.
-        default_desc = viz_type != "table"
-        order_desc = form_data.get("order_desc", default_desc)
+        # Every control panel that has ``order_desc`` defaults it to True, and
+        # the frontend fills a missing value from that default before it builds
+        # the query (``applyDefaultFormData``), so a chart with no saved
+        # direction sorts descending. Only a missing key takes the default: a
+        # saved null, 0 or empty string is falsy there too, and sorts ascending.
+        order_desc = bool(form_data.get("order_desc", True))
         return [[sort_metric, not order_desc]]
     # No explicit sort metric: default to the first metric, descending.
     return [[metrics[0], False]]
@@ -1951,9 +1954,15 @@ def build_query_context_from_form_data(
     queries = build_query_objects_from_form_data(form_data, viz_type=viz_type)
     # The legacy export fallback has always sent an explicit no-filter range.
     # Keep that stable while MCP's direct QueryObject path may omit the field,
-    # matching JSON.stringify's handling of frontend ``undefined``.
+    # matching JSON.stringify's handling of frontend ``undefined``. A query whose
+    # range lives in a TEMPORAL_RANGE filter gets none, as from the frontend:
+    # the server copies any ``time_range`` over that filter's range.
     for query in queries:
-        query.setdefault("time_range", "No filter")
+        if not any(
+            filter_.get("op") == "TEMPORAL_RANGE"
+            for filter_ in query.get("filters") or []
+        ):
+            query.setdefault("time_range", "No filter")
         query.setdefault("orderby", [])
 
     return {

@@ -25,7 +25,9 @@ from superset import db, is_feature_enabled, security_manager
 from superset.commands.database.exceptions import DatabaseInvalidError
 from superset.commands.database.utils import (
     add_permissions,
+    encrypted_extra_secrets_reused,
     import_connection_identity_changed,
+    oauth2_endpoint_rebind_unsafe,
     rename_database_in_permissions,
     ssh_tunnel_rebind_unsafe,
 )
@@ -82,6 +84,25 @@ def _refuse_stored_secret_reuse(existing: Database, config: dict[str, Any]) -> N
                 "credentials. Re-enter the database password for the new "
                 "connection to confirm the change."
             )
+        # Same rule as the update command: a file without Secure Extra leaves
+        # the stored one attached, so a connection change needs it supplied.
+        if (
+            not config.get("masked_encrypted_extra")
+            and "encrypted_extra" not in config
+            and encrypted_extra_secrets_reused(
+                existing.db_engine_spec.encrypted_extra_sensitive_field_paths(),
+                existing.encrypted_extra,
+                None,
+                submitted=False,
+            )
+        ):
+            raise ImportRefusedError(
+                f"Import would change the connection of database "
+                f"'{existing.database_name}' while keeping its stored Secure "
+                "Extra. Include the Secure Extra for the new connection in the "
+                "file, or update the database connection first, to confirm the "
+                "change."
+            )
 
     if ssh_tunnel_rebind_unsafe(existing.ssh_tunnel, config.get("ssh_tunnel")):
         raise ImportFailedError(
@@ -89,6 +110,17 @@ def _refuse_stored_secret_reuse(existing: Database, config: dict[str, Any]) -> N
             f"'{existing.database_name}' without providing new tunnel "
             "credentials. Re-enter the SSH tunnel credentials to "
             "confirm the change."
+        )
+
+    # Same rule as the update command: an OAuth2 endpoint change needs a newly
+    # supplied client secret rather than the stored one.
+    if oauth2_endpoint_rebind_unsafe(
+        existing.encrypted_extra, config.get("masked_encrypted_extra")
+    ):
+        raise ImportFailedError(
+            f"Import would change the OAuth2 endpoints of database "
+            f"'{existing.database_name}' without providing a new client "
+            "secret. Re-enter the OAuth2 client secret to confirm the change."
         )
 
 
