@@ -23,10 +23,11 @@ import re
 import time
 from abc import ABCMeta
 from collections import defaultdict, deque
+from collections.abc import Callable
 from datetime import datetime
 from re import Pattern
 from textwrap import dedent
-from typing import Any, Callable, cast, Optional, TYPE_CHECKING
+from typing import Any, cast, Optional, TYPE_CHECKING
 from urllib import parse
 
 import pandas as pd
@@ -1432,7 +1433,7 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
 
                         # add any necessary rows
                         missing = extra_rows - current_unnested_rows
-                        for _ in range(missing):
+                        for _not_used_item in range(missing):
                             data.insert(i + current_unnested_rows + 1, {})
                             unnested_rows[i] += 1
 

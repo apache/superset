@@ -18,7 +18,9 @@ import {
   render,
   screen,
   fireEvent,
+  userEvent,
   waitFor,
+  within,
 } from 'spec/helpers/testing-library';
 import fetchMock from 'fetch-mock';
 import BulkTagModal from './BulkTagModal';
@@ -66,6 +68,32 @@ test('calls onHide when the Cancel button is clicked', () => {
   fireEvent.click(cancelButton);
   expect(mockedProps.onHide).toHaveBeenCalled();
 });
+
+test.each(['Cancel', 'Close'])(
+  'reopening after %s clears the chosen tags',
+  async action => {
+    fetchMock.get('glob:*/api/v1/tag/?q=*', {
+      count: 1,
+      result: [{ id: 1, name: 'Finance' }],
+    });
+    const { rerender } = render(<BulkTagModal {...mockedProps} />);
+
+    await userEvent.click(screen.getByRole('combobox', { name: /tags/i }));
+    await userEvent.click(await screen.findByText('Finance'));
+    expect(
+      within(screen.getByRole('dialog')).getByText('Finance'),
+    ).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: action }));
+    expect(mockedProps.onHide).toHaveBeenCalledTimes(1);
+    rerender(<BulkTagModal {...mockedProps} show={false} />);
+    rerender(<BulkTagModal {...mockedProps} />);
+
+    expect(
+      within(screen.getByRole('dialog')).queryByText('Finance'),
+    ).not.toBeInTheDocument();
+  },
+);
 
 test('submits the selected tags and shows success toast', async () => {
   fetchMock.post('glob:*/api/v1/tag/bulk_create', {

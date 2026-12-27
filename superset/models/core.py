@@ -28,7 +28,7 @@ import threading
 import time
 import weakref
 from ast import literal_eval
-from collections.abc import Collection
+from collections.abc import Callable, Collection, Iterator
 from contextlib import (
     AbstractContextManager,
     contextmanager,
@@ -44,9 +44,7 @@ from inspect import signature
 from time import monotonic
 from typing import (
     Any,
-    Callable,
     cast,
-    Iterator,
     NoReturn,
     Optional,
     TYPE_CHECKING,
