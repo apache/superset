@@ -25,10 +25,8 @@ export const getSliceHeaderTooltip = (sliceName: string | undefined) => {
   const firstLine = sliceName
     ? t('Click to edit %s.', sliceName)
     : t('Click to edit chart.');
-  const secondLine = t(
-    'Use %s to open in a new tab.',
-    isMac ? t('⌘ + click') : t('ctrl + click'),
-  );
+  const clickShortcut = isMac ? t('⌘ + click') : t('ctrl + click');
+  const secondLine = t('Use %s to open in a new tab.', clickShortcut);
   return (
     <>
       <div>{firstLine}</div>

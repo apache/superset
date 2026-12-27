@@ -19,9 +19,10 @@ from __future__ import annotations
 import logging
 import re
 import time
+from collections.abc import Callable
 from datetime import datetime
 from re import Pattern
-from typing import Any, Callable, cast, TYPE_CHECKING, TypedDict, Union
+from typing import Any, cast, TYPE_CHECKING, TypedDict, Union
 
 import sqlalchemy as sa
 from apispec import APISpec

@@ -18,9 +18,9 @@
 """Dashboard datasource payload regression tests."""
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from typing import Any, Callable, NamedTuple
+from typing import Any, NamedTuple
 from unittest.mock import MagicMock, patch, PropertyMock
 
 import pyarrow as pa
