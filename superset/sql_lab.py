@@ -699,11 +699,19 @@ def execute_sql_statements(  # noqa: C901
     # `MUTATE_AFTER_SPLIT` (shared with the async path in `celery_task` so the
     # `run_multiple_statements_as_one` × `MUTATE_AFTER_SPLIT` matrix behaves
     # identically in both).
+    # Store the script as submitted (before the mutator runs) and only when it has
+    # several statements, so a statement the mutator adds does not turn a single
+    # query into a script. Joined on its own line so a trailing `--` comment on a
+    # statement cannot swallow the separator.
+    statements = [
+        statement.format(comments=db_engine_spec.allows_sql_comments)
+        for statement in parsed_script.statements
+    ]
     parsed_script, blocks = build_statement_blocks(
         parsed_script, db_engine_spec, database
     )
-    if len(blocks) > 1:
-        query.set_extra_json_key(QUERY_EXECUTED_SCRIPT_KEY, ";\n".join(blocks))
+    if len(blocks) > 1 and len(statements) > 1:
+        query.set_extra_json_key(QUERY_EXECUTED_SCRIPT_KEY, "\n;\n".join(statements))
 
     with database.get_raw_connection(
         catalog=query.catalog,
