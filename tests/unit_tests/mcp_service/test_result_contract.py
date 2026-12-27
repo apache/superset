@@ -46,6 +46,7 @@ from superset.mcp_service.result_contract import (
     ResultContractMiddleware,
     schema_forbids_extra_properties,
 )
+from superset.mcp_service.semantic_layer.schemas import GetTableRequest
 from superset.mcp_service.server import build_middleware_list
 from superset.utils import json
 
@@ -216,6 +217,53 @@ def test_error_codes_are_stable(error_type: Any, code: str) -> None:
             {"status": "failure", "error_code": "permission_denied"},
         ),
         (
+            "sql-earlier-rows",
+            "execute_sql",
+            {},
+            {
+                "success": True,
+                "rows": [],
+                "row_count": 0,
+                "statements": [{"data": {"rows": ROWS}}, {"data": None}],
+            },
+            {"status": "success", "error_code": None},
+        ),
+        (
+            "sql-earlier-cut",
+            "execute_sql",
+            {},
+            {
+                "success": True,
+                "rows": [],
+                "row_count": 0,
+                "statements": [{"data": {"rows": ROWS}, "truncated": True}],
+            },
+            {"status": "partial", "error_code": None},
+        ),
+        (
+            "sql-no-row-result",
+            "execute_sql",
+            {},
+            {"success": True, "rows": None, "affected_rows": 0},
+            {"status": "success", "error_code": None},
+        ),
+        (
+            "dashboard-secondary-cut",
+            "get_dashboard_data",
+            {},
+            {
+                "charts": [
+                    {
+                        "chart_id": 1,
+                        "row_count": 1,
+                        "total_rows": 1,
+                        "queries": [{"row_count": 1, "total_rows": 2}],
+                    }
+                ]
+            },
+            {"status": "partial", "error_code": None},
+        ),
+        (
             "metadata-success",
             "get_dataset_info",
             {},
@@ -272,7 +320,9 @@ class _Closed(BaseModel):
     id: int
 
 
-def _server(*, search: bool = False, max_bytes: int = 50_000) -> FastMCP:
+def _server(
+    *, search: bool = False, max_bytes: int = 50_000, structured: bool = False
+) -> FastMCP:
     """Tools behind the stack ``build_middleware_list`` builds when enabled."""
     server = FastMCP("result-contract")
 
@@ -303,7 +353,9 @@ def _server(*, search: bool = False, max_bytes: int = 50_000) -> FastMCP:
     def get_instance_info() -> str:
         return "plain text"
 
-    middleware = build_middleware_list(result_contract_enabled=True)
+    middleware = build_middleware_list(
+        result_contract_enabled=True, structured_output_enabled=structured
+    )
     # The size guard is appended innermost, as run_server does.
     middleware.append(ResponseSizeGuardMiddleware(max_bytes=max_bytes))
     for item in middleware:
@@ -396,8 +448,16 @@ async def test_size_guard_cut_is_partial() -> None:
         }
 
 
-async def test_closed_output_schema_keeps_envelope_out_of_structured_content() -> None:
-    result, payload = await _call(_server(), "get_catalog")
+@pytest.mark.parametrize("search", [False, True], ids=["direct", "call-tool"])
+async def test_closed_output_schema_keeps_envelope_out_of_structured_content(
+    search: bool,
+) -> None:
+    result, payload = await _call(
+        _server(search=search, structured=True), "get_catalog", search
+    )
+    assert result.structured_content == {"id": 1}
+    assert payload is not None
+    assert payload["result_status"]["status"] == "success"
     assert result.meta[RESULT_STATUS_META_KEY]["status"] == "success"
     assert "result_status" not in (result.structured_content or {})
     assert schema_forbids_extra_properties(_Closed.model_json_schema())
@@ -413,22 +473,23 @@ async def test_plain_text_result_is_unchanged() -> None:
 # --- Client discovery and rules ------------------------------------------------
 
 
-async def test_client_detects_the_contract_at_initialize() -> None:
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
+async def test_client_detects_the_contract_at_initialize(mode: str) -> None:
     server = _server()
     advertise_result_contract(server)
     advertise_result_contract(server)
-    async with Client(server) as client:
-        initialize = client.initialize_result
-    capability = (initialize.capabilities.experimental or {})[
-        RESULT_CONTRACT_CAPABILITY
-    ]
+    async with Client(server, mode=mode) as client:
+        capabilities = client.server_capabilities
+        instructions = client.instructions
+    assert capabilities is not None
+    capability = (capabilities.experimental or {})[RESULT_CONTRACT_CAPABILITY]
     assert capability["contract_version"] == "1"
     assert capability["result_key"] == "result_status"
     assert capability["meta_key"] == RESULT_STATUS_META_KEY
     assert capability["statuses"] == ["success", "empty", "partial", "failure"]
     assert "query_failed" in capability["error_codes"]
     assert capability["client_rules"] == CLIENT_RULES
-    assert (initialize.instructions or "").count(RESULT_CONTRACT_INSTRUCTIONS) == 1
+    assert (instructions or "").count(RESULT_CONTRACT_INSTRUCTIONS) == 1
 
 
 def _env(status: str, **fields: Any) -> dict[str, Any]:
@@ -525,3 +586,116 @@ def test_client_rules_over_the_fixture_corpus() -> None:
         if failed and strict_action != "block":
             strict_missed.append(index)
     assert (missed, false_blocks, strict_missed) == ([], [], [])
+
+
+@pytest.mark.parametrize("search", [False, True], ids=["direct", "call-tool"])
+async def test_calendar_date_filters_are_not_reported_as_absent(search: bool) -> None:
+    """Raw date aliases must count as filters before model normalization."""
+    from superset.mcp_service.server import _apply_tool_search_transform
+
+    server = FastMCP("calendar-filter-contract")
+
+    @server.tool(output_schema=None)
+    def get_table(request: GetTableRequest) -> dict[str, Any]:
+        assert request.time_range
+        return {"data": ROWS, "row_count": 2}
+
+    for middleware in build_middleware_list(result_contract_enabled=True):
+        server.add_middleware(middleware)
+    if search:
+        _apply_tool_search_transform(server, {"strategy": "regex"})
+    arguments = {
+        "request": {
+            "dataset_id": 1,
+            "start_date": "2025-01-01",
+            "end_date": "2025-01-02",
+        }
+    }
+    async with Client(server) as client:
+        result = await client.call_tool(
+            "call_tool" if search else "get_table",
+            {"name": "get_table", "arguments": arguments} if search else arguments,
+        )
+    envelope = result.meta[RESULT_STATUS_META_KEY]
+    assert envelope["filters"]["status"] == "unverified"
+    assert "filters_unverified" in client_action(envelope, strict=True)[1]
+
+
+@pytest.mark.parametrize("search", [False, True], ids=["direct", "call-tool"])
+async def test_secondary_chart_query_truncation_is_partial(search: bool) -> None:
+    """A complete primary query cannot hide rows cut from another query."""
+    from superset.mcp_service.chart.tool.get_chart_data import _build_query_results
+    from superset.mcp_service.server import _apply_tool_search_transform
+
+    queries = _build_query_results(
+        [
+            {"colnames": ["count"], "data": [{"count": 1}], "rowcount": 1},
+            {
+                "colnames": ["count"],
+                "data": [{"count": 2}, {"count": 3}],
+                "rowcount": 2,
+            },
+        ],
+        limit=1,
+    )
+    assert queries is not None
+    server = FastMCP("multi-query-contract")
+
+    @server.tool(output_schema=None)
+    def get_chart_data() -> dict[str, Any]:
+        return {
+            "data": [{"count": 1}],
+            "row_count": 1,
+            "total_rows": 1,
+            "query_results": [query.model_dump() for query in queries],
+        }
+
+    for middleware in build_middleware_list(result_contract_enabled=True):
+        server.add_middleware(middleware)
+    if search:
+        _apply_tool_search_transform(server, {"strategy": "regex"})
+    result, payload = await _call(server, "get_chart_data", search)
+    assert result.is_error is False
+    assert payload is not None
+    envelope = payload["result_status"]
+    assert envelope["status"] == "partial"
+    assert envelope["completeness"]["status"] == "truncated"
+    assert envelope["completeness"]["reasons"] == ["row_limit"]
+    assert client_action(envelope) == ("warn", ["row_limit"])
+
+
+@pytest.mark.parametrize("search", [False, True], ids=["direct", "call-tool"])
+async def test_nonempty_secondary_chart_query_is_not_empty(search: bool) -> None:
+    """The primary query is an alias, not the whole multi-query result."""
+    from superset.mcp_service.chart.tool.get_chart_data import _build_query_results
+    from superset.mcp_service.server import _apply_tool_search_transform
+
+    queries = _build_query_results(
+        [
+            {"colnames": ["count"], "data": [], "rowcount": 0},
+            {"colnames": ["count"], "data": [{"count": 2}], "rowcount": 1},
+        ],
+        limit=None,
+    )
+    assert queries is not None
+    server = FastMCP("multi-query-empty-contract")
+
+    @server.tool(output_schema=None)
+    def get_chart_data() -> dict[str, Any]:
+        return {
+            "data": [],
+            "row_count": 0,
+            "total_rows": 0,
+            "query_results": [query.model_dump() for query in queries],
+        }
+
+    for middleware in build_middleware_list(result_contract_enabled=True):
+        server.add_middleware(middleware)
+    if search:
+        _apply_tool_search_transform(server, {"strategy": "regex"})
+    result, payload = await _call(server, "get_chart_data", search)
+    assert result.is_error is False
+    assert payload is not None
+    envelope = payload["result_status"]
+    assert envelope["status"] == "success"
+    assert "no_rows" not in client_action(envelope)[1]

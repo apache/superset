@@ -1719,7 +1719,10 @@ carries one envelope, `result_status`, also in the result `_meta` key
 }
 ```
 
-`completeness` and `filters` are present for data tools only. Failures are also
+`completeness` and `filters` are present for data tools only. Multi-query chart
+classification includes non-primary query rows and known row cuts. Calendar-date
+filters (`start_date` and `end_date`) count as requested filters even when the
+tool does not report engine enforcement. Failures are also
 flagged `isError: true`. A tool whose output schema forbids extra properties
 keeps the envelope out of `structuredContent`; it is still in the text and
 `_meta`. The envelope is added once per call, including `call_tool` proxy calls.

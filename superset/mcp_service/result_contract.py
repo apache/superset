@@ -102,7 +102,14 @@ DATA_TOOLS = frozenset(
 
 # Request fields that carry filters, per data tool. A request that sets any of
 # them asked for filtering, so the response must show the filters were applied.
-_FILTER_ARGUMENTS = ("filters", "time_range", "extra_form_data", "applied_filters")
+_FILTER_ARGUMENTS = (
+    "filters",
+    "time_range",
+    "start_date",
+    "end_date",
+    "extra_form_data",
+    "applied_filters",
+)
 
 # Stable, documented error codes. ``error_type`` values differ per tool and
 # can change; clients should branch on these codes instead.
@@ -492,6 +499,13 @@ def _completeness(  # noqa: C901
         reasons.append("row_limit")
     if payload.get("charts_truncated") is True:
         reasons.append("chart_limit")
+    # Chart data keeps non-primary query results outside the top-level alias.
+    for query in payload.get("query_results") or []:
+        if not isinstance(query, dict):
+            continue
+        count, total = query.get("row_count"), query.get("total_rows")
+        if isinstance(count, int) and isinstance(total, int) and total > count:
+            reasons.append("row_limit")
     # Dashboard truncated=true means capped OR coverage unverified (e.g.
     # post-processing collapsed rows). Only authoritative count evidence proves
     # a cut, including non-primary query layers. sample_data is just a sample.
@@ -640,6 +654,11 @@ def _is_empty(tool_name: str, payload: dict[str, Any]) -> bool:
                 for statement in payload.get("statements") or []
             )
         )
+    if tool_name == "get_chart_data" and any(
+        isinstance(query, dict) and query.get("data")
+        for query in payload.get("query_results") or []
+    ):
+        return False
     data = payload.get("data")
     row_count = payload.get("row_count")
     return row_count == 0 and (data is None or data == [])
