@@ -45,6 +45,15 @@ assists people when migrating to a new version.
   `epoch_us`), which kept whole seconds only. Existing charts on such columns may show different timestamps or
   groupings, and cached results may show the old values until they expire.
 
+- Time comparisons that point forwards now read the future window they name:
+  a custom comparison start after the chart range start, and relative
+  comparisons such as `1 year later` or `59 days after`, previously queried
+  the mirrored period in the past, so saved charts using them will show
+  different (correct) numbers. The query-level `time_shift` field keeps its
+  display meaning -- `1 week later` and a bare `1 week` still read the week
+  before and show it on the chart's dates -- and `1 week ago` now reads the
+  week after and shows it on the chart's dates, where it previously read the
+  week before and shifted the rows further back, outside the chart's range.
 - With the `CANVAS` flag enabled (off by default), new or changed format-bearing widget props reject
   malformed literal d3 number formats and `formatDate` arguments without a
   percent directive or a supported named format (an empty format still means

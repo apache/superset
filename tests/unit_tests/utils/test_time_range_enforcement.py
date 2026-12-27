@@ -366,9 +366,11 @@ PARITY_CASES: dict[str, tuple[list[dict[str, Any]], list[Any]]] = {
         [{"granularity": "name", "time_range": "Last week"}],
         [LAST_WEEK],
     ),
+    # The query-level time_shift shifts the returned timestamps back a
+    # year, so the SQL reads the year after the chart's range.
     "10 time_shift": (
         [{"filters": [tr("Last week")], "time_shift": "1 year ago"}],
-        [(datetime(2025, 10, 14), datetime(2025, 10, 21), None)],
+        [(datetime(2027, 10, 14), datetime(2027, 10, 21), None)],
     ),
 }
 
@@ -837,8 +839,9 @@ def test_future_time_comparison_is_not_checked_against_a_mirrored_past(
     # No past window is queried for a future comparison, so a look-back
     # limit that the mirrored past window would have broken must not
     # refuse it; the future window itself is covered by the look-forward
-    # cases above.
-    set_limits(mocker, policy(max_look_back=(13, "P1M")))
+    # cases above. Six months refuses both mirrored windows, where a
+    # longer limit would let the custom-start mirror through.
+    set_limits(mocker, policy(max_look_back=(6, "P1M")))
 
     check(offset_context(offset))
 

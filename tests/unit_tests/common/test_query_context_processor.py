@@ -3855,13 +3855,14 @@ def test_get_viz_annotation_data_applies_explicit_time_range(app_context: Any) -
 
 
 def test_get_viz_annotation_data_shifts_legacy_bounds(app_context: Any) -> None:
-    """The source's ``time_shift`` moves the legacy ``from_dttm``/``to_dttm``."""
+    """The source's ``time_shift`` moves the legacy ``from_dttm``/``to_dttm``
+    opposite the display shift, to the window actually read."""
     source: QueryObject = _source_query()
     source.time_shift = "1 year ago"
     _run_layer({"overrides": {"time_range": None}}, [source], _host_query())
     assert source.filter[0]["val"] == HOST_RANGE
-    assert source.from_dttm == datetime(2003, 1, 1)
-    assert source.to_dttm == datetime(2004, 1, 1)
+    assert source.from_dttm == datetime(2005, 1, 1)
+    assert source.to_dttm == datetime(2006, 1, 1)
 
 
 def test_get_viz_annotation_data_without_overrides_keeps_source(

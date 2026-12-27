@@ -5780,8 +5780,10 @@ def test_replaced_relative_range_uses_factory_identity(
             datetime(2026, 2, 1),
         ),
     }
-    assert lower.day == 18 - day_shift
-    assert upper.day == 25 - day_shift
+    # The query-level time_shift is a display shift, so the factory bounds
+    # move the opposite way: "1 day ago" reads a day later.
+    assert lower.day == 18 + day_shift
+    assert upper.day == 25 + day_shift
     index: int
     for index, (result, start, end) in enumerate(
         zip(

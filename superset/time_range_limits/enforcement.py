@@ -290,6 +290,7 @@ def _filter_range(
             time_shift=query.get("time_shift"),
             extras=query.get("extras"),
             now=now,
+            time_shift_is_display_shift=True,
         )
     except ValueError as ex:
         raise UnparsableFilterRangeError(str(ex)) from ex
@@ -873,6 +874,7 @@ def _as_filter(
         time_range=f"{since} : {until}",
         time_shift=query_object.time_shift,
         extras=query_object.extras,
+        time_shift_is_display_shift=True,
     )
 
 

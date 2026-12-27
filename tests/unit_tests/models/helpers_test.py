@@ -8978,6 +8978,79 @@ def _build_sqlite_orders_table(db_path: str) -> SqlaTable:
     )
 
 
+def test_query_time_shift_later_keeps_rows_in_the_chart_range(
+    tmp_path: Any,
+) -> None:
+    """A query-level ``time_shift`` moves the fetched window opposite the
+    display shift, so "1 week later" reads the week before the chart range
+    and shows it on the chart's dates, same as a bare "1 week"."""
+    from unittest.mock import Mock
+
+    from superset.common.chart_data import ChartDataResultType
+    from superset.common.query_object_factory import QueryObjectFactory
+
+    tbl = _build_sqlite_orders_table(str(tmp_path / "orders.db"))
+    factory = QueryObjectFactory(
+        app_configurations={"ROW_LIMIT": 100},
+        _datasource_dao=Mock(get_datasource=Mock(return_value=tbl)),
+    )
+    qo = factory.create(
+        parent_result_type=ChartDataResultType.FULL,
+        datasource={"type": "table", "id": 1},
+        granularity="ds",
+        is_timeseries=True,
+        metrics=["sales"],
+        filters=[
+            {
+                "col": "ds",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-07-19 : 2026-07-20",
+            }
+        ],
+        time_shift="1 week later",
+    )
+
+    records = tbl.get_query_result(qo).df.to_dict(orient="records")
+
+    assert records == [{"__timestamp": datetime(2026, 7, 19), "sales": 10}]
+
+
+def test_query_time_shift_ago_keeps_rows_in_the_chart_range(
+    tmp_path: Any,
+) -> None:
+    """The mirror image: "1 week ago" shifts timestamps back, so it reads
+    the week after the chart range and shows it on the chart's dates."""
+    from unittest.mock import Mock
+
+    from superset.common.chart_data import ChartDataResultType
+    from superset.common.query_object_factory import QueryObjectFactory
+
+    tbl = _build_sqlite_orders_table(str(tmp_path / "orders.db"))
+    factory = QueryObjectFactory(
+        app_configurations={"ROW_LIMIT": 100},
+        _datasource_dao=Mock(get_datasource=Mock(return_value=tbl)),
+    )
+    qo = factory.create(
+        parent_result_type=ChartDataResultType.FULL,
+        datasource={"type": "table", "id": 1},
+        granularity="ds",
+        is_timeseries=True,
+        metrics=["sales"],
+        filters=[
+            {
+                "col": "ds",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-07-12 : 2026-07-13",
+            }
+        ],
+        time_shift="1 week ago",
+    )
+
+    records = tbl.get_query_result(qo).df.to_dict(orient="records")
+
+    assert records == [{"__timestamp": datetime(2026, 7, 12), "sales": 100}]
+
+
 @pytest.mark.parametrize("granularity", ["ds", None])
 def test_processing_time_offsets_multiple_relative_offsets_do_not_compound(
     tmp_path: Any,

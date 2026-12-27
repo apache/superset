@@ -166,9 +166,11 @@ def test__get_since_until_from_time_range():
     }
 )
 def test__since_until_from_time_range(dummy_query_object):
+    # A query object's time_shift is a display shift, so the bounds that
+    # are read move the opposite way: "8 hours ago" reads 8 hours later.
     assert get_since_until_from_query_object(dummy_query_object) == (
-        datetime(2000, 12, 31, 16, 0, 0),
-        datetime(2001, 12, 31, 16, 0, 0),
+        datetime(2001, 1, 1, 8, 0, 0),
+        datetime(2002, 1, 1, 8, 0, 0),
     )
 
 

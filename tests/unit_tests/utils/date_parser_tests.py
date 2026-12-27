@@ -931,6 +931,7 @@ def test_parse_past_timedelta(mock_datetime: Mock) -> None:
     # so subtracting it (as get_since_until does for time_shift) moves the
     # bounds forwards instead of backwards.
     assert parse_past_timedelta("59 days later") == timedelta(days=-59)
+    assert parse_past_timedelta("59 days after") == timedelta(days=-59)
     assert parse_past_timedelta("59 days ago") == timedelta(days=59)
     assert get_since_until("2026-01-01 : 2026-02-01", time_shift="59 days later") == (
         datetime(2026, 3, 1),
@@ -940,6 +941,21 @@ def test_parse_past_timedelta(mock_datetime: Mock) -> None:
         datetime(2025, 11, 3),
         datetime(2025, 12, 4),
     )
+    # The query-level time_shift is a display shift: the bounds move the
+    # opposite way so the shifted rows land inside the chart's range.
+    # "later" and a bare phrase read the period before, "ago" the period
+    # after.
+    for phrase in ("59 days later", "59 days after", "59 days"):
+        assert get_since_until(
+            "2026-03-01 : 2026-04-01",
+            time_shift=phrase,
+            time_shift_is_display_shift=True,
+        ) == (datetime(2026, 1, 1), datetime(2026, 2, 1))
+    assert get_since_until(
+        "2026-01-01 : 2026-02-01",
+        time_shift="59 days ago",
+        time_shift_is_display_shift=True,
+    ) == (datetime(2026, 3, 1), datetime(2026, 4, 1))
 
 
 def test_get_past_or_future() -> None:

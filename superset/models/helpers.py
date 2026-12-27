@@ -8897,6 +8897,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                                 self, col_obj.column_name
                             ),
                             now=get_dataset_now(self),
+                            time_shift_is_display_shift=True,
                         )
                         _temporal_filter = self.get_time_filter(
                             time_col=col_obj,
