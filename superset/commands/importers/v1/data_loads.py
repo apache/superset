@@ -25,13 +25,18 @@ imported, so a dataset refused later in the bundle leaves no table behind, and
 a load that fails drops the tables the earlier loads created. The loads run
 before the command commits the metadata, so the tables they created are also
 dropped when that commit fails and the session rolls back.
+
+A deferred load runs after the error context of the file that deferred it has
+closed. ``data_load_error_context`` records that context, and each deferred
+load runs inside the one recorded when it was deferred, so a load that fails
+is reported the same way whether it ran during the import or after it.
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from typing import Any, NamedTuple
 
@@ -41,15 +46,40 @@ from sqlalchemy.orm import scoped_session
 logger = logging.getLogger(__name__)
 
 
+#: Opens a context that reports the errors raised inside it.
+ErrorContext = Callable[[], AbstractContextManager[None]]
+
+
 class _DataLoad(NamedTuple):
     load: Callable[[], None]
     #: Undoes the load, or ``None`` when it cannot be undone.
     undo: Callable[[], None] | None
+    #: Reports a failure of the load, or ``None`` to raise it unchanged.
+    error_context: ErrorContext | None
 
 
 _pending: ContextVar[list[_DataLoad] | None] = ContextVar(
     "pending_import_data_loads", default=None
 )
+
+_error_context: ContextVar[ErrorContext | None] = ContextVar(
+    "import_data_load_error_context", default=None
+)
+
+
+@contextmanager
+def data_load_error_context(error_context: ErrorContext) -> Iterator[None]:
+    """
+    Run the data loads deferred in this block inside ``error_context()``.
+
+    ``error_context`` is called when the load runs, so it must not depend on
+    state that the block changes or that is gone once the block has closed.
+    """
+    token = _error_context.set(error_context)
+    try:
+        yield
+    finally:
+        _error_context.reset(token)
 
 
 def defer_data_load(
@@ -57,13 +87,14 @@ def defer_data_load(
 ) -> None:
     """
     Run ``load`` when the enclosing ``deferred_data_loads`` block finishes, or
-    now when there is none.
+    now when there is none. A deferred load runs inside the error context of
+    the enclosing ``data_load_error_context`` block, if any.
     """
     pending = _pending.get()
     if pending is None:
         load()
     else:
-        pending.append(_DataLoad(load, undo))
+        pending.append(_DataLoad(load, undo, _error_context.get()))
 
 
 @contextmanager
@@ -89,7 +120,11 @@ def deferred_data_loads() -> Iterator[None]:
 
     for index, data_load in enumerate(pending):
         try:
-            data_load.load()
+            if data_load.error_context is None:
+                data_load.load()
+            else:
+                with data_load.error_context():
+                    data_load.load()
         except Exception:
             _undo(pending[: index + 1])
             raise
