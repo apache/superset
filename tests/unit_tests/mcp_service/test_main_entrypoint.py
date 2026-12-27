@@ -21,6 +21,7 @@ provider as the supported CLI path (``superset mcp run`` -> server.run_server()
 -> _create_auth_provider()) instead of starting with no verifier at all.
 """
 
+import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -145,17 +146,25 @@ def test_main_passes_result_contract_setting(
 
     flask_app = MagicMock()
     flask_app.config = {"MCP_RESULT_CONTRACT_ENABLED": enabled}
+    logger = logging.getLogger("superset")
+    original_level = logger.level
+    original_handlers = logger.handlers[:]
     with (
         patch(
             "superset.mcp_service.flask_singleton.get_flask_app",
             return_value=flask_app,
         ),
         patch("superset.mcp_service.server._create_auth_provider"),
+        # Stdio startup changes global logger levels and handlers. Keep those
+        # process-wide changes out of this middleware configuration test.
+        patch.object(main_module, "logging"),
         patch.object(main_module, "init_fastmcp_server"),
         patch.object(main_module, "_add_default_middlewares") as add_middlewares,
         patch.object(main_module.mcp, "run"),
     ):
         main_module.main()
+    assert logger.level == original_level
+    assert logger.handlers == original_handlers
     add_middlewares.assert_called_once_with(
         structured_output_enabled=False, result_contract_enabled=enabled
     )
