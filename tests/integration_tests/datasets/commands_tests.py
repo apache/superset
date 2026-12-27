@@ -79,12 +79,15 @@ class TestExportDatasetsCommand(SupersetTestCase):
 
         assert list(contents.keys()) == [
             "metadata.yaml",
-            f"datasets/examples/energy_usage_{example_dataset.id}.yaml",
-            "databases/examples.yaml",
+            f"datasets/examples_{example_db.id}/energy_usage_{example_dataset.id}.yaml",
+            f"databases/examples_{example_db.id}.yaml",
         ]
 
         metadata = yaml.safe_load(
-            contents[f"datasets/examples/energy_usage_{example_dataset.id}.yaml"]()
+            contents[
+                f"datasets/examples_{example_db.id}"
+                f"/energy_usage_{example_dataset.id}.yaml"
+            ]()
         )
 
         # sort columns for deterministic comparison
@@ -242,7 +245,10 @@ class TestExportDatasetsCommand(SupersetTestCase):
         contents = dict(command.run())
 
         metadata = yaml.safe_load(
-            contents[f"datasets/examples/energy_usage_{example_dataset.id}.yaml"]()
+            contents[
+                f"datasets/examples_{example_db.id}"
+                f"/energy_usage_{example_dataset.id}.yaml"
+            ]()
         )
         assert list(metadata.keys()) == [
             "table_name",
@@ -287,7 +293,7 @@ class TestExportDatasetsCommand(SupersetTestCase):
 
         assert list(contents.keys()) == [
             "metadata.yaml",
-            f"datasets/examples/energy_usage_{example_dataset.id}.yaml",
+            f"datasets/examples_{example_db.id}/energy_usage_{example_dataset.id}.yaml",
         ]
 
     @patch("superset.security.manager.g")
@@ -316,7 +322,7 @@ class TestExportDatasetsCommand(SupersetTestCase):
         command = ExportDatasetsCommand([example_dataset.id], export_related=False)
         contents = dict(command.run())
 
-        path = f"datasets/examples/{example_dataset.id}.yaml"
+        path = f"datasets/examples_{examples_db.id}/{example_dataset.id}.yaml"
         assert path in set(contents.keys())
         yaml_content = contents[path]()
         assert "table_name: 中文" in yaml_content

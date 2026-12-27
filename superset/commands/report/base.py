@@ -70,6 +70,17 @@ from superset.sql.parse import SQLScript
 from superset.tasks.exceptions import ExecutorNotFoundError, InvalidExecutorError
 from superset.tasks.types import ExecutorType
 from superset.tasks.utils import get_executor
+from superset.time_range_limits.enforcement import (
+    check_chart_date_ranges,
+    report_state_charts,
+    report_time_data_mask,
+    time_filter_ids_in_scope,
+)
+from superset.time_range_limits.policy import (
+    FEATURE_FLAG as TIME_RANGE_LIMITS_FLAG,
+    TimeRangeLimitError,
+    TimeRangeLimitsUnavailableError,
+)
 from superset.utils import json
 from superset.utils.core import get_user, override_user
 from superset.utils.filters import is_excluded_by_extra_access
@@ -81,21 +92,17 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _load_json_object(raw: str | None) -> dict[str, Any] | None:
+def time_range_messages(charts_by_reason: dict[str, list[str]]) -> list[str]:
     """
-    Parse a dashboard JSON column that should hold an object.
-
-    :param raw: The stored JSON text (``position_json`` or ``json_metadata``)
-    :returns: The parsed object (``{}`` when empty or ``null``), or ``None``
-        when the text is not valid JSON or holds a non-object such as a list
+    The messages of a refused report save, one per time range limit reason:
+    the reason alone when every chart gives the same one, else the reason
+    after the names of the charts that give it.
     """
-    try:
-        data = json.loads(raw or "{}")
-    except json.JSONDecodeError:
-        return None
-    if data is None:
-        return {}
-    return data if isinstance(data, dict) else None
+    if len(charts_by_reason) == 1:
+        return list(charts_by_reason)
+    return [
+        f"{', '.join(names)}: {reason}" for reason, names in charts_by_reason.items()
+    ]
 
 
 def resolve_save_time_executor(
@@ -133,6 +140,22 @@ def resolve_save_time_executor(
             return None
         user = security_manager.find_user(username)
     return user if user is not None and user.is_active else None
+
+
+def _parse_anchor(anchor: Any) -> Any:
+    """
+    The stored anchor as delivery reads it.
+
+    A multi-tab anchor is stored as a JSON list and a single one as a bare id,
+    so a list result means delivery takes the per-tab permalink branch. Mirrors
+    the parsing in :meth:`ReportSchedule._referenced_tab_ids`.
+    """
+    if not anchor:
+        return None
+    try:
+        return json.loads(anchor)
+    except (TypeError, ValueError):
+        return anchor
 
 
 class BaseReportScheduleCommand(BaseCommand):
@@ -352,16 +375,88 @@ class BaseReportScheduleCommand(BaseCommand):
         ):
             raise ReportScheduleForbiddenError()
 
+    def _is_reactivating(self, model: Any) -> bool:
+        """Whether this update switches an inactive report back on."""
+        return bool(
+            self._properties.get("active", getattr(model, "active", False))
+        ) and not getattr(model, "active", False)
+
+    def _stored_extra_to_revalidate(self, model: Any) -> ReportScheduleExtra | None:
+        """
+        The stored extra a re-enable must re-check: only what delivery applies.
+
+        An attachment-free alert links to the plain dashboard, so its stored
+        filter and tab ids are never applied, and the tab anchors are also
+        ignored while ``ALERT_REPORT_TABS`` is off. The modal cannot edit
+        either in those cases, so refusing the re-enable over them would leave
+        the report impossible to switch back on from the UI.
+
+        An anchor holding a JSON list is delivered as one permalink per tab,
+        none of which carries ``activeTabs``, so those ids are dropped there
+        too. A report saved before this re-check existed delivered fine with a
+        deleted id among them, and must still switch back on.
+        """
+        report_type = self._properties.get("type", getattr(model, "type", None))
+        report_format = self._properties.get(
+            "report_format",
+            getattr(model, "report_format", ReportDataFormat.PNG),
+        )
+        if not self._delivers_content(report_type, report_format):
+            return None
+
+        extra: ReportScheduleExtra | None = getattr(model, "extra", None)
+        if extra is None:
+            return extra
+
+        dashboard_state = extra.get("dashboard")
+        if not isinstance(dashboard_state, dict):
+            return extra
+
+        dropped: tuple[str, ...]
+        if not is_feature_enabled("ALERT_REPORT_TABS"):
+            dropped = ("anchor", "activeTabs")
+        elif isinstance(_parse_anchor(dashboard_state.get("anchor")), list) or not (
+            dashboard_state.get("anchor")
+            or dashboard_state.get("urlParams")
+            or dashboard_state.get("nativeFilters")
+        ):
+            # With nothing to put in a permalink, delivery links to the plain
+            # dashboard and never applies ``activeTabs``, so a deleted id there
+            # cannot change what is sent.
+            dropped = ("activeTabs",)
+        else:
+            return extra
+
+        kept = {
+            key: value for key, value in dashboard_state.items() if key not in dropped
+        }
+        return cast(ReportScheduleExtra, {**extra, "dashboard": kept})
+
     def _validate_report_extra(  # noqa: C901
         self, exceptions: list[ValidationError]
     ) -> None:
         extra: ReportScheduleExtra | None = self._properties.get("extra")
         dashboard = self._properties.get("dashboard")
+        model = getattr(self, "_model", None)
 
         # On PUT requests, dashboard may not be in the payload — fall back to the model
         if dashboard is None:
-            model = getattr(self, "_model", None)
             dashboard = getattr(model, "dashboard", None)
+
+        # Switching a report back on must re-check what it already refers to: the
+        # list toggle sends only ``active``, so without this the stored filter and
+        # tab ids are never validated and a report whose filter was deleted is
+        # re-enabled and then delivers the unfiltered dashboard. Scoped to the
+        # off→on transition so an unrelated edit can still save, leaving the user
+        # able to repair a report that refers to something deleted.
+        revalidating_stored = False
+        if extra is None and model is not None and self._is_reactivating(model):
+            if self._properties.get("chart", getattr(model, "chart_id", None)):
+                # The report delivers a chart, so the stored dashboard ids
+                # don't apply to anything it will send.
+                return
+            extra = self._stored_extra_to_revalidate(model)
+            revalidating_stored = True
 
         if extra is None or dashboard is None:
             return
@@ -369,6 +464,7 @@ class BaseReportScheduleCommand(BaseCommand):
         dashboard_state = extra.get("dashboard")
         if not dashboard_state:
             return
+        errors_before = len(exceptions)
 
         if not isinstance(dashboard_state, dict):
             exceptions.append(
@@ -379,13 +475,24 @@ class BaseReportScheduleCommand(BaseCommand):
             )
             return
 
-        position_data = _load_json_object(dashboard.position_json)
+        position_data = json.loads_object(dashboard.position_json)
         if position_data is None:
-            exceptions.append(
-                ValidationError(
-                    _("The dashboard layout (position_json) is not a JSON object"),
-                    "extra",
+            if not revalidating_stored:
+                exceptions.append(
+                    ValidationError(
+                        _("The dashboard layout (position_json) is not a JSON object"),
+                        "extra",
+                    )
                 )
+                return
+            # The toggle submits no new ``extra``, so a layout of the wrong
+            # shape is not something the user can correct from it, and delivery
+            # reads such a layout as "cannot tell" and keeps sending. Refusing
+            # would let a report be switched off and never switched back on, so
+            # the tab ids this layout cannot settle are left unchecked while
+            # the stored filters below are still validated.
+            self._validate_native_filters(
+                dashboard, dashboard_state, exceptions, errors_before
             )
             return
         active_tabs = dashboard_state.get("activeTabs") or []
@@ -412,13 +519,16 @@ class BaseReportScheduleCommand(BaseCommand):
                 )
             )
 
-        self._validate_native_filters(dashboard, dashboard_state, exceptions)
+        self._validate_native_filters(
+            dashboard, dashboard_state, exceptions, errors_before
+        )
 
     def _validate_native_filters(  # noqa: C901
         self,
         dashboard: Any,
         dashboard_state: Any,
         exceptions: list[ValidationError],
+        errors_before: int,
     ) -> None:
         native_filters = dashboard_state.get("nativeFilters")
         if not native_filters:
@@ -486,13 +596,19 @@ class BaseReportScheduleCommand(BaseCommand):
                 )
                 continue
             if valid_filter_ids is None:
-                json_metadata = _load_json_object(dashboard.json_metadata)
+                json_metadata = json.loads_object(dashboard.json_metadata)
                 filter_config = (
                     json_metadata.get("native_filter_configuration") or []
                     if json_metadata is not None
                     else None
                 )
                 if not isinstance(filter_config, list):
+                    # ``native_filter_configuration`` lives in this column, so
+                    # metadata of the wrong shape leaves the stored filter ids
+                    # unconfirmable. Refusing is required even on the re-enable
+                    # path: accepting would switch the report on and let it
+                    # deliver the dashboard unfiltered while recording a
+                    # success, which is the defect this check exists to stop.
                     exceptions.append(
                         ValidationError(
                             _(
@@ -520,6 +636,78 @@ class BaseReportScheduleCommand(BaseCommand):
                         "extra",
                     )
                 )
+
+        if len(exceptions) == errors_before:
+            self._validate_stored_time_ranges(
+                dashboard, dashboard_state, native_filters, exceptions
+            )
+
+    def _validate_stored_time_ranges(
+        self,
+        dashboard: Any,
+        dashboard_state: dict[str, Any],
+        native_filters: list[Any],
+        exceptions: list[ValidationError],
+    ) -> None:
+        """
+        Refuse a new or changed time filter value stored on a report that makes
+        a chart the report renders break the time range limits. A value
+        unchanged from the stored one isn't checked again: the report's next
+        send is. A chart whose query can't be built is left to the send check.
+        Each reason is given once; the charts are named only when the reasons
+        differ.
+
+        :raises TimeRangeLimitsUnavailableError: when the limits can't be loaded
+        """
+        model = getattr(self, "_model", None)
+        report_type = self._properties.get("type", getattr(model, "type", None))
+        if (
+            not is_feature_enabled(TIME_RANGE_LIMITS_FLAG)
+            or report_type != ReportScheduleType.REPORT
+        ):
+            return
+        stored = report_time_data_mask(native_filters)
+        changed = set(stored)
+        if model is not None and model.dashboard_id == dashboard.id:
+            previous_state = model.extra.get("dashboard")
+            previous = report_time_data_mask(
+                previous_state.get("nativeFilters")
+                if isinstance(previous_state, dict)
+                else None
+            )
+            changed = {
+                filter_id
+                for filter_id, mask in stored.items()
+                if previous.get(filter_id) != mask
+            }
+        if not changed:
+            return
+        charts_by_reason: dict[str, list[str]] = {}
+        for chart in report_state_charts(
+            dashboard, dashboard_state, is_feature_enabled("ALERT_REPORT_TABS")
+        ):
+            if not changed & time_filter_ids_in_scope(dashboard, chart.id):
+                continue
+            try:
+                check_chart_date_ranges(chart, dashboard=dashboard, data_mask=stored)
+            except TimeRangeLimitError as ex:
+                charts_by_reason.setdefault(ex.error.message, []).append(
+                    chart.slice_name or f"Chart {chart.id}"
+                )
+            except TimeRangeLimitsUnavailableError:
+                raise
+            except Exception:  # pylint: disable=broad-except
+                logger.warning(
+                    "Time range limits could not be checked for chart %s on a "
+                    "report save",
+                    chart.id,
+                    exc_info=True,
+                )
+        if charts_by_reason:
+            # One error for every reason: the 422 keeps one error per field.
+            exceptions.append(
+                ValidationError(time_range_messages(charts_by_reason), "extra")
+            )
 
     def validate_report_frequency(
         self,

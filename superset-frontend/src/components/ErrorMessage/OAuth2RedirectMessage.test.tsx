@@ -83,13 +83,19 @@ jest.mock('src/dashboard/actions/dashboardState', () => ({
   onRefresh: jest.fn(),
 }));
 
-// Mock useDispatch. A module mock (rather than jest.spyOn) is needed because
-// react-redux 8 exports are not reconfigurable, and useAppDispatch captures
-// useDispatch when its module is first evaluated.
-const mockDispatch = jest.fn();
+// Mock useDispatch; thunks run against the mock store. A module mock (rather
+// than jest.spyOn) is needed because react-redux 8 exports are not
+// reconfigurable, and useAppDispatch captures useDispatch when its module is
+// first evaluated.
+const mockDispatch = jest.fn((action: unknown): unknown =>
+  typeof action === 'function'
+    ? action(mockDispatch, mockStore.getState)
+    : action,
+);
+const mockUseDispatch = jest.fn(() => mockDispatch);
 jest.mock('react-redux', () => ({
   ...jest.requireActual('react-redux'),
-  useDispatch: () => mockDispatch,
+  useDispatch: () => mockUseDispatch(),
 }));
 
 type OAuthMessage = { tabId?: string };
@@ -263,6 +269,50 @@ test('dispatches triggerQuery action for explore source upon receiving a correct
   await waitFor(() => {
     expect(triggerQuery).toHaveBeenCalledWith(true, 123);
   });
+});
+
+test('explore source with time range limits on: no triggerQuery until the check is valid', async () => {
+  const limitsStore = createStore(() => ({
+    ...mockStore.getState(),
+    explore: {
+      slice: { slice_id: 123 },
+      controls: { slice_id: { value: 123 } },
+      form_data: {},
+      timeRangeLimits: {
+        status: 'loaded',
+        levels: [
+          {
+            source: 'global',
+            policy: {
+              max_span: { quantity: 30, time_grain: 'P1D' },
+              max_look_back: null,
+              max_look_forward: null,
+            },
+          },
+        ],
+        datasetId: 1,
+      },
+    },
+  }));
+  const limitsDispatch = jest.fn((action: unknown): unknown =>
+    typeof action === 'function'
+      ? action(limitsDispatch, limitsStore.getState)
+      : action,
+  );
+  mockUseDispatch.mockReturnValue(limitsDispatch);
+  (triggerQuery as jest.Mock).mockClear();
+  render(setup({ source: 'explore' }, limitsStore));
+
+  simulateBroadcastMessage({ tabId: 'tabId' });
+
+  await waitFor(() => {
+    expect(limitsDispatch).toHaveBeenCalledWith({
+      type: 'SET_TIME_RANGE_RUN_ON_VALID',
+      run: 'mount',
+    });
+  });
+  expect(triggerQuery).not.toHaveBeenCalled();
+  mockUseDispatch.mockReturnValue(mockDispatch);
 });
 
 test('dispatches onRefresh action for dashboard source upon receiving a correct message', async () => {

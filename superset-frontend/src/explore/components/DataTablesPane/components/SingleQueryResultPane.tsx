@@ -21,7 +21,7 @@ import { styled } from '@apache-superset/core/theme';
 import { GridTable } from 'src/components/GridTable';
 import { GridSize } from 'src/components/GridTable/constants';
 import {
-  getColumnHeader,
+  getResultColumnHeader,
   useGridColumns,
   useKeywordFilter,
   useGridHeight,
@@ -51,6 +51,7 @@ export const SingleQueryResultPane = ({
   data,
   colnames,
   coltypes,
+  collabels,
   rowcount,
   datasourceId,
   canDownload,
@@ -71,16 +72,23 @@ export const SingleQueryResultPane = ({
   const columns = useGridColumns(
     colnames,
     coltypes,
+    collabels,
     data,
     columnDisplayNames,
     labelMap,
   );
   const columnLabels = useMemo(
     () =>
-      colnames.map(colname =>
-        getColumnHeader(colname, columnDisplayNames, labelMap),
+      colnames.map((colname, index) =>
+        getResultColumnHeader(
+          colname,
+          index,
+          collabels,
+          columnDisplayNames,
+          labelMap,
+        ),
       ),
-    [colnames, columnDisplayNames, labelMap],
+    [colnames, collabels, columnDisplayNames, labelMap],
   );
   const keywordFilter = useKeywordFilter(filterText);
 

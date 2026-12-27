@@ -50,6 +50,8 @@ Usage (via extension context - preferred):
 from dataclasses import dataclass
 from typing import Any, ClassVar, Protocol
 
+from superset_core.extensions.storage.access import FrontendAccess
+
 
 @dataclass(frozen=True)
 class EphemeralSetOptions:
@@ -63,6 +65,13 @@ class EphemeralSetOptions:
     ttl: int
     #: Name of the codec used to encode `value`, e.g. "json" (default).
     codec: str = "json"
+    #: How much of this entry the frontend storage REST routes serve, for
+    #: shared entries: "none" (default), "read" or "readwrite". Any user
+    #: holding the generic extension storage permissions gets that access.
+    #: Each backend `set` replaces the entry's value; REST writes can only
+    #: narrow it. A key created over REST before the backend wrote it is
+    #: "readwrite" until then. Ignored for user-scoped entries.
+    frontend_access: FrontendAccess = "none"
 
 
 class EphemeralStateAccessor(Protocol):

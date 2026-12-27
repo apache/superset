@@ -31,14 +31,22 @@ from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, subqueryload
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
-from superset.commands.chart.exceptions import ChartDataQueryFailedError
+from superset.commands.chart.exceptions import (
+    ChartDataQueryFailedError,
+    TimeRangeAmbiguousError,
+    TimeRangeParseFailError,
+)
 from superset.commands.exceptions import CommandException
 from superset.common.tabular_query import (
     build_query_dict,
     execute_tabular_query,
     validate_query_names,
 )
-from superset.exceptions import OAuth2Error, OAuth2RedirectError, SupersetException
+from superset.exceptions import (
+    OAuth2Error,
+    OAuth2RedirectError,
+    SupersetException,
+)
 from superset.extensions import event_logger
 from superset.mcp_service.chart.query_result import (
     MAX_QUERY_RESULT_ROWS_PER_QUERY,
@@ -79,10 +87,17 @@ from superset.mcp_service.utils.cache_utils import get_cache_status_from_result
 from superset.mcp_service.utils.oauth2_utils import build_oauth2_redirect_message
 from superset.mcp_service.utils.response_utils import format_data_columns
 from superset.mcp_service.utils.tool_errors import (
+    invalid_input_detail,
     log_tool_exception,
     raised_by_host_validation,
     tool_error_message,
 )
+from superset.time_range_limits.policy import (
+    TimeRangeLimitError,
+    TimeRangeLimitsUnavailableError,
+    UnparsableFilterRangeError,
+)
+from superset.time_range_limits.telemetry import limit_path
 from superset.utils.core import apply_max_row_limit
 from superset.utils.date_parser import is_no_time_range
 
@@ -542,6 +557,75 @@ async def _query_dataset(  # noqa: C901
                 error_type="ValidationError",
             )
 
+        grain_column: str | None = None
+        if request.time_grain:
+            dttm_cols = _dttm_cols(dataset)
+            if request.time_column:
+                if request.time_column not in valid_columns:
+                    return DatasetError.create(
+                        error=(
+                            f"time_column '{request.time_column}' does not "
+                            "exist on this dataset."
+                        ),
+                        error_type="ValidationError",
+                    )
+                if request.time_column not in dttm_cols:
+                    return DatasetError.create(
+                        error=(
+                            f"time_column '{request.time_column}' is not "
+                            "marked as a datetime column on this dataset."
+                        ),
+                        error_type="ValidationError",
+                    )
+                grain_column = request.time_column
+            else:
+                grain_column = next(
+                    (col for col in request.columns if col in dttm_cols),
+                    None,
+                )
+                if grain_column is None:
+                    main_col = getattr(dataset, "main_dttm_col", None)
+                    if main_col and main_col in dttm_cols and main_col in valid_columns:
+                        grain_column = main_col
+            if grain_column is None:
+                return DatasetError.create(
+                    error=(
+                        "time_grain requires a temporal column. Set "
+                        "time_column, include a datetime column in columns, "
+                        "or set a main_dttm_col that is marked as datetime."
+                    ),
+                    error_type="ValidationError",
+                )
+            if (
+                granularity
+                and granularity != grain_column
+                and granularity in request.columns
+            ):
+                return DatasetError.create(
+                    error=(
+                        f"time_grain would bucket both '{grain_column}' and "
+                        f"the time_range column '{granularity}'. Set "
+                        "time_column to choose one."
+                    ),
+                    error_type="ValidationError",
+                )
+            supported_grains = {
+                duration
+                for grain in dataset.get_time_grains()
+                if isinstance(grain, dict)
+                and isinstance((duration := grain.get("duration")), str)
+                and duration
+            }
+            if request.time_grain not in supported_grains:
+                choices = ", ".join(sorted(supported_grains)) or "(none)"
+                return DatasetError.create(
+                    error=(
+                        f"Unsupported time_grain: '{request.time_grain}'. "
+                        f"Supported: {choices}."
+                    ),
+                    error_type="ValidationError",
+                )
+
         # ------------------------------------------------------------------
         # Step 4: Build query dict
         # ------------------------------------------------------------------
@@ -566,6 +650,8 @@ async def _query_dataset(  # noqa: C901
         # that filter from the processed QueryObject.
         query_dict: dict[str, Any] = build_query_dict(
             time_column=granularity,
+            time_grain=request.time_grain,
+            grain_column=grain_column,
             metrics=request.metrics,
             dimensions=request.columns,
             filters=query_filters,
@@ -757,6 +843,23 @@ async def _query_dataset(  # noqa: C901
             ctx, "OAuth2 authentication error", exc, "OAuth2Error", request.dataset_id
         )
 
+    except (TimeRangeLimitError, TimeRangeLimitsUnavailableError) as exc:
+        await ctx.error("Time range limits rejected the query")
+        return DatasetError.create(
+            error=exc.error.message,
+            error_type=exc.error.error_type.value,
+        )
+
+    except UnparsableFilterRangeError as exc:
+        # A reversed or unreadable time filter is the caller's input, raised
+        # by the time range limits before the query runs.
+        error_text = tool_error_message("Invalid request", exc)
+        await ctx.warning(error_text)
+        return DatasetError.create(
+            error=error_text,
+            error_type="ValidationError",
+        )
+
     except (CommandException, SupersetException) as exc:
         return await _query_failure(
             ctx,
@@ -776,6 +879,14 @@ async def _query_dataset(  # noqa: C901
             request.dataset_id,
         )
 
+    except (TimeRangeAmbiguousError, TimeRangeParseFailError) as exc:
+        # The date parser's errors are marshmallow ValidationErrors, which
+        # the handlers above and below do not recognise.
+        logger.warning("Time range rejected: %s", exc)
+        time_range_error = _time_range_error(exc)
+        await ctx.warning(time_range_error.error)
+        return time_range_error
+
     except ValueError as exc:
         if raised_by_host_validation(exc):
             # Expected caller-input guidance follows the principal's redaction rule.
@@ -794,6 +905,19 @@ async def _query_dataset(  # noqa: C901
             "ValidationError",
             request.dataset_id,
         )
+
+
+def _time_range_error(
+    exc: TimeRangeAmbiguousError | TimeRangeParseFailError,
+) -> DatasetError:
+    """Report a time range the date parser cannot read as the caller's error.
+
+    Embedded guests get the generic message.
+    """
+    return DatasetError.create(
+        error=f"Invalid request: {invalid_input_detail(exc)}",
+        error_type="ValidationError",
+    )
 
 
 async def _query_failure(
@@ -842,7 +966,8 @@ async def _finalized_query_dataset(
 ) -> QueryDatasetResponse | DatasetError:
     """Contain and preflight one dataset producer invocation."""
     try:
-        response = await _query_dataset(request, ctx)
+        with limit_path("mcp"):
+            response = await _query_dataset(request, ctx)
     except Exception:
         _log_dataset_failure("Unhandled exception while querying a dataset")
         response = _dataset_internal_error()

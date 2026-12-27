@@ -30,6 +30,7 @@ import {
   TAB_TYPE,
   TABS_TYPE,
 } from 'src/dashboard/util/componentTypes';
+import { isEmptyFilterValue } from 'src/dataMask/utils';
 
 /**
  * loading: still waiting on the dashboard, its native filters or its charts;
@@ -177,24 +178,6 @@ function getVisibleCharts(state: LoadTrackerInput): number[] {
 }
 
 /**
- * Whether a native filter's value is a real selection. `[]` and the
- * `[null, null]` cleared range are empty; `[null]` (a selected NULL) and
- * `[null, 5]` (an open-ended range) are values. Narrower than the dataMask
- * reducer's check, which also treats `[null]` as empty.
- */
-function hasFilterValue(value: unknown): boolean {
-  return (
-    value !== undefined &&
-    value !== null &&
-    !(
-      Array.isArray(value) &&
-      (value.length === 0 ||
-        (value.length === 2 && value.every(v => v === null)))
-    )
-  );
-}
-
-/**
  * Returns true while a native filter has a value (e.g. its default) that has
  * not been turned into a query filter yet. The filter bar applies it once the
  * filter has loaded, which makes the charts query again, so the charts'
@@ -231,7 +214,7 @@ function hasPendingNativeFilters(state: LoadTrackerInput): boolean {
       return true;
     }
     return (
-      hasFilterValue(mask?.filterState?.value) &&
+      !isEmptyFilterValue(mask?.filterState?.value, filter.filterType) &&
       Object.keys(mask?.extraFormData ?? {}).length === 0
     );
   });

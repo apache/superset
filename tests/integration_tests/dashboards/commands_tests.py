@@ -87,7 +87,6 @@ class TestExportDashboardsCommand(SupersetTestCase):
         expected_paths = {
             "metadata.yaml",
             f"dashboards/World_Banks_Data_{example_dashboard.id}.yaml",
-            "databases/examples.yaml",
             "tags.yaml",
         }
         for chart in example_dashboard.slices:
@@ -95,8 +94,10 @@ class TestExportDashboardsCommand(SupersetTestCase):
             expected_paths.add(f"charts/{chart_slug}_{chart.id}.yaml")
             dataset_slug = secure_filename(chart.table.table_name)
             expected_paths.add(
-                f"datasets/examples/{dataset_slug}_{chart.table.id}.yaml"
+                f"datasets/examples_{chart.table.database_id}"
+                f"/{dataset_slug}_{chart.table.id}.yaml"
             )
+            expected_paths.add(f"databases/examples_{chart.table.database_id}.yaml")
         assert expected_paths == set(contents.keys())
 
         metadata = yaml.safe_load(
@@ -607,7 +608,7 @@ class TestExportDashboardsCommand(SupersetTestCase):
             )
 
             # Verify the second database is included
-            assert "databases/test_db_2.yaml" in contents.keys(), (
+            assert f"databases/test_db_2_{second_db.id}.yaml" in contents.keys(), (
                 f"Second database not found in export. Keys: {list(contents.keys())}"
             )
 
@@ -634,7 +635,8 @@ class TestExportDashboardsCommand(SupersetTestCase):
                 key for key in contents.keys() if key.startswith("datasets/")
             ]
             second_dataset_file = (
-                f"datasets/test_db_2/second_dataset_{second_dataset.id}.yaml"
+                f"datasets/test_db_2_{second_db.id}"
+                f"/second_dataset_{second_dataset.id}.yaml"
             )
             assert second_dataset_file in contents.keys(), (
                 f"Second dataset not found. Dataset files: {dataset_files}"
@@ -971,7 +973,6 @@ class TestFavoriteDashboardCommand(SupersetTestCase):
                 db.session.query(Dashboard).filter_by(slug="world_health").one()
             )
 
-            # Assert that the dashboard exists
             assert example_dashboard is not None
 
             with override_user(security_manager.find_user("admin")):
@@ -1015,7 +1016,6 @@ class TestFavoriteDashboardCommand(SupersetTestCase):
 
             mock_get.return_value = example_dashboard
 
-            # Assert that the dashboard exists
             assert example_dashboard is not None
 
             with override_user(security_manager.find_user("gamma")):

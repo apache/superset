@@ -15,65 +15,26 @@
 # specific language governing permissions and limitations
 # under the License.
 import logging
-from datetime import datetime
 from functools import partial
-from typing import Any, Optional
+from typing import Any
 
 from flask_appbuilder.models.sqla import Model
-from marshmallow import ValidationError
 
+from superset.commands.annotation_layer.annotation.base import BaseAnnotationCommand
 from superset.commands.annotation_layer.annotation.exceptions import (
     AnnotationCreateFailedError,
-    AnnotationDatesValidationError,
-    AnnotationInvalidError,
-    AnnotationUniquenessValidationError,
 )
-from superset.commands.annotation_layer.exceptions import AnnotationLayerNotFoundError
-from superset.commands.base import BaseCommand
-from superset.daos.annotation_layer import AnnotationDAO, AnnotationLayerDAO
-from superset.utils.dates import to_naive_utc
+from superset.daos.annotation_layer import AnnotationDAO
 from superset.utils.decorators import on_error, transaction
 
 logger = logging.getLogger(__name__)
 
 
-class CreateAnnotationCommand(BaseCommand):
-    def __init__(self, data: dict[str, Any]):
+class CreateAnnotationCommand(BaseAnnotationCommand):
+    def __init__(self, data: dict[str, Any]) -> None:
         self._properties = data.copy()
 
     @transaction(on_error=partial(on_error, reraise=AnnotationCreateFailedError))
     def run(self) -> Model:
         self.validate()
         return AnnotationDAO.create(attributes=self._properties)
-
-    def validate(self) -> None:
-        exceptions: list[ValidationError] = []
-        layer_id: Optional[int] = self._properties.get("layer")
-        # Payload datetimes may be tz-aware; the columns store naive UTC.
-        # Normalize before comparing (and persisting) so a mixed
-        # aware/naive pair cannot raise TypeError.
-        for field in ("start_dttm", "end_dttm"):
-            if self._properties.get(field) is not None:
-                self._properties[field] = to_naive_utc(self._properties[field])
-        start_dttm: Optional[datetime] = self._properties.get("start_dttm")
-        end_dttm: Optional[datetime] = self._properties.get("end_dttm")
-        short_descr = self._properties.get("short_descr", "")
-
-        # Validate/populate model exists
-        if not layer_id and not isinstance(layer_id, int):
-            raise AnnotationLayerNotFoundError()
-        annotation_layer = AnnotationLayerDAO.find_by_id(layer_id)
-        if not annotation_layer:
-            raise AnnotationLayerNotFoundError()
-        self._properties["layer"] = annotation_layer
-
-        # Validate short descr uniqueness on this layer
-        if not AnnotationDAO.validate_update_uniqueness(layer_id, short_descr):
-            exceptions.append(AnnotationUniquenessValidationError())
-
-        # validate date time sanity
-        if start_dttm and end_dttm and end_dttm < start_dttm:
-            exceptions.append(AnnotationDatesValidationError())
-
-        if exceptions:
-            raise AnnotationInvalidError(exceptions=exceptions)

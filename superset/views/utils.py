@@ -17,8 +17,9 @@
 import contextlib
 import logging
 from collections import defaultdict
+from collections.abc import Callable
 from functools import wraps
-from typing import Any, Callable, DefaultDict, Optional, Union
+from typing import Any, Optional, Union
 from urllib import parse
 
 import msgpack
@@ -151,7 +152,7 @@ def get_config_value(key: str) -> Any:
 
 def get_permissions(
     user: User,
-) -> tuple[dict[str, list[tuple[str]]], DefaultDict[str, list[str]]]:
+) -> tuple[dict[str, list[tuple[str]]], defaultdict[str, list[str]]]:
     if not user.roles and not user.groups:
         raise AttributeError("User object does not have roles or groups")
 
@@ -360,6 +361,7 @@ def get_form_data(
     slice_id: Optional[int] = None,
     use_slice_data: bool = False,
     initial_form_data: Optional[dict[str, Any]] = None,
+    checked: bool = False,
 ) -> tuple[dict[str, Any], Optional[Slice]]:
     form_data: dict[str, Any] = initial_form_data or {}
 
@@ -390,6 +392,13 @@ def get_form_data(
         # request params can overwrite the body
         if request_args_data:
             form_data.update(loads_request_json(request_args_data))
+        if checked and form_data and "form_data_checked" in g:
+            form_data = {
+                **g.form_data_checked,
+                "url_params": form_data.get(
+                    "url_params", g.form_data_checked.get("url_params")
+                ),
+            }
 
     # Fallback to using the Flask globals (used for cache warmup and async queries)
     if not form_data and hasattr(g, "form_data"):

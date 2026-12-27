@@ -11,19 +11,6 @@
 
 /.asf.yaml @villebro @geido @eschutho @rusackas @betodealmeida @nytai @mistercrunch @kgabryje @dpgaspar @sha174n @sadpandajoe @Antonio-RiveroMartnez @msyavuz @aminghadersohi
 
-# Maps are fragile and political. GeoJson edits MUST be made in the Jupyter notebook or they'll be overwritten.
-
-**/*.geojson @villebro @rusackas @sadpandajoe
-**/*.ipynb @villebro @rusackas @sadpandajoe
-/superset-frontend/plugins/plugin-chart-country-map/ @villebro @rusackas @sadpandajoe
-
-# Notify PMC members of changes to extension-related files
-
-/docs/developer_docs/extensions/ @michael-s-molina @villebro @rusackas @geido @msyavuz @sadpandajoe
-/superset-extensions-cli/ @michael-s-molina @villebro @rusackas @sadpandajoe @geido @msyavuz
-/superset/extensions/ @michael-s-molina @villebro @rusackas @sadpandajoe @geido @msyavuz
-/superset-frontend/src/extensions/ @michael-s-molina @villebro @rusackas @sadpandajoe @geido @msyavuz
-
-# Notify PMC members of config changes e.g. feature flags
-
-/superset/config.py @michael-s-molina @villebro @rusackas @sadpandajoe @geido @msyavuz @aminghadersohi
+# Other path-based reviews (maps, extensions, config.py) are handled by the
+# hold:audit-* labels listed on the Audit Hold Paths wiki page:
+# https://github.com/apache/superset/wiki/Audit-Hold-Paths

@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import type Subject from 'src/types/Subject';
 import type { VersionMeta } from 'src/features/versionHistory/types';
 
 export interface GridPlacement {
@@ -56,6 +57,9 @@ export interface SpanConstraints {
   maxColSpan?: number;
   minRowSpan?: number;
   maxRowSpan?: number;
+  /** The widget's natural size, for a move onto a differently laid out grid. */
+  defaultColSpan?: number;
+  defaultRowSpan?: number;
 }
 
 interface CanvasNodeBase {
@@ -158,6 +162,8 @@ export interface CanvasDefinitionResult {
   widgets?: Record<string, StoredWidget>;
   /** Whether the current user may apply operations to this canvas. */
   canEdit: boolean;
+  /** Whether the current user has a draft of this canvas open, which Edit resumes. */
+  openDraft?: boolean;
   /**
    * Whether the draft has a step to go back to, or one to put back. Only a
    * draft has history, so these are absent on the published canvas.
@@ -267,7 +273,8 @@ export interface CanvasObject {
   certification_details?: string | null;
   changed_on_delta_humanized?: string;
   changed_by?: { id: number; first_name: string; last_name: string } | null;
-  editors?: { id: number; label: string; type: number }[];
+  editors?: Subject[];
+  viewers?: Subject[];
 }
 
 /** `GET /api/v1/canvas/<id>`. */
@@ -281,6 +288,8 @@ export interface CanvasMetadata {
   certified_by?: string | null;
   certification_details?: string | null;
   theme?: { id: number; theme_name: string; json_data: string } | null;
+  editors?: Subject[];
+  viewers?: Subject[];
 }
 
 /** `GET /api/v1/canvas/<uuid>/versions/<version_uuid>/` */

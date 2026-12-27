@@ -23,9 +23,6 @@ import { BulkSelect, BulkSelectActionKey } from '../components/ListView';
 import { gotoWithRetry } from '../helpers/navigation';
 import { URL } from '../utils/urls';
 
-/**
- * Chart List Page object.
- */
 export class ChartListPage {
   private readonly page: Page;
   private readonly table: Table;
@@ -55,9 +52,6 @@ export class ChartListPage {
     await gotoWithRetry(this.page, `${URL.CHART_LIST}?viewMode=table`);
   }
 
-  /**
-   * Navigate to the chart list page in card view.
-   */
   async gotoCardView(): Promise<void> {
     await gotoWithRetry(this.page, `${URL.CHART_LIST}?viewMode=card`);
   }
@@ -70,9 +64,6 @@ export class ChartListPage {
     await this.table.waitForVisible(options);
   }
 
-  /**
-   * Wait for card view to finish loading.
-   */
   async waitForCardLoad(options?: { timeout?: number }): Promise<void> {
     await this.page
       .locator('[data-test="styled-card"]')
@@ -143,9 +134,6 @@ export class ChartListPage {
 
   // --- Card view methods ---
 
-  /**
-   * Gets a chart card locator by name (card view).
-   */
   getChartCard(chartName: string): Locator {
     return this.page
       .locator('[data-test="styled-card"]')

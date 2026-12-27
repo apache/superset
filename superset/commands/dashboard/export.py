@@ -18,7 +18,8 @@
 
 import logging
 import uuid as uuid_module
-from typing import Any, Optional, Callable
+from typing import Any, Optional
+from collections.abc import Callable
 from collections.abc import Collection, Iterator
 
 import yaml
@@ -33,11 +34,13 @@ from superset.commands.export.models import (
     get_extra_export_fields,
 )
 from superset.commands.dataset.export import ExportDatasetsCommand
+from superset.connectors.sqla.models import SqlaTable
 from superset.daos.dataset import DatasetDAO
 from superset.dashboards.dataset_references import (
     coerce_dataset_id as _coerce_dataset_id,
     dashboard_dataset_ids,
 )
+from superset.dashboards.filter_scope import remap_selected_layers
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.semantic_layers.import_export import export_dashboard_references
@@ -272,17 +275,18 @@ def _stabilize_chart_ids(payload: dict[str, Any]) -> None:
             )
 
     def remap_scope(container: Any) -> None:
-        """Remap ``scope.excluded`` and ``chartsInScope`` of a filter container.
+        """Remap the chart ids a filter container holds in its scope.
 
         Shared by native filters, display controls and (global) cross-filter
-        configuration, which all denormalize the charts they apply to into these
-        two lists.
+        configuration, which all keep them in ``scope.excluded``,
+        ``scope.selectedLayers`` and ``chartsInScope``.
         """
         if not isinstance(container, dict):
             return
         scope = container.get("scope")
         if isinstance(scope, dict) and isinstance(scope.get("excluded"), list):
             scope["excluded"] = remap_ids(scope["excluded"])
+        remap_selected_layers(container, id_map)
         if isinstance(container.get("chartsInScope"), list):
             container["chartsInScope"] = remap_ids(container["chartsInScope"])
 
@@ -306,6 +310,30 @@ def _stabilize_chart_ids(payload: dict[str, Any]) -> None:
                 remap_scope(chart_config.get("crossFilters"))
             new_chart_configuration[str(new_key)] = chart_config
         metadata["chart_configuration"] = new_chart_configuration
+
+
+def _target_dataset_uuid(
+    raw_dataset_id: Any,
+    datasets_by_id: dict[int, SqlaTable],
+    dashboard_title: str,
+    target_kind: str,
+) -> Optional[str]:
+    """
+    Return the UUID of the dataset a filter or display control target points
+    at, or log a warning and return None when that dataset isn't among the
+    ones found for the export (deleted, unreadable, or a malformed id).
+    """
+    dataset_id = _coerce_dataset_id(raw_dataset_id)
+    if dataset_id is not None and (dataset := datasets_by_id.get(dataset_id)):
+        return str(dataset.uuid)
+    logger.warning(
+        "Dashboard '%s': %s target references missing dataset %s; "
+        "datasetUuid will not be set",
+        dashboard_title,
+        target_kind,
+        raw_dataset_id,
+    )
+    return None
 
 
 class ExportDashboardsCommand(ExportModelsCommand):
@@ -350,15 +378,20 @@ class ExportDashboardsCommand(ExportModelsCommand):
             )
         }
 
-        # Extract all native filter datasets and replace native
-        # filter dataset references with uuid
+        # Replace native filter dataset references with uuid. A target whose
+        # dataset isn't found is exported with neither key, and logged.
         for native_filter in metadata.get("native_filter_configuration") or []:
             for target in native_filter.get("targets") or []:
-                dataset_id = _coerce_dataset_id(target.pop("datasetId", None))
-                if dataset_id is not None and (
-                    dataset := datasets_by_id.get(dataset_id)
+                raw_dataset_id = target.pop("datasetId", None)
+                if raw_dataset_id is not None and (
+                    dataset_uuid := _target_dataset_uuid(
+                        raw_dataset_id,
+                        datasets_by_id,
+                        model.dashboard_title,
+                        "native filter",
+                    )
                 ):
-                    target["datasetUuid"] = str(dataset.uuid)
+                    target["datasetUuid"] = dataset_uuid
 
         # Replace display control dataset references with uuid.
         # datasetId is intentionally preserved alongside datasetUuid so that
@@ -367,26 +400,22 @@ class ExportDashboardsCommand(ExportModelsCommand):
         for customization in metadata.get("chart_customization_config") or []:
             for target in customization.get("targets") or []:
                 raw_dataset_id = target.get("datasetId")
-                if raw_dataset_id is not None:
-                    dataset_id = _coerce_dataset_id(raw_dataset_id)
-                    if dataset_id is not None and (
-                        dataset := datasets_by_id.get(dataset_id)
-                    ):
-                        target["datasetUuid"] = str(dataset.uuid)
-                    else:
-                        logger.warning(
-                            "Dashboard '%s': display control target references "
-                            "missing dataset %s; datasetUuid will not be set",
-                            model.dashboard_title,
-                            raw_dataset_id,
-                        )
+                if raw_dataset_id is not None and (
+                    dataset_uuid := _target_dataset_uuid(
+                        raw_dataset_id,
+                        datasets_by_id,
+                        model.dashboard_title,
+                        "display control",
+                    )
+                ):
+                    target["datasetUuid"] = dataset_uuid
 
         # the mapping between dashboard -> charts is inferred from the position
         # attribute, so if it's not present we need to add a default config
         if not payload.get("position"):
             payload["position"] = get_default_position(model.dashboard_title)
 
-        # if any charts or not referenced in position, we need to add them
+        # if any charts are not referenced in position, we need to add them
         # in a new row
         referenced_charts = find_chart_uuids(payload["position"])
         orphan_charts = {
@@ -417,6 +446,25 @@ class ExportDashboardsCommand(ExportModelsCommand):
         file_content = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
         return file_content
 
+    def run(
+        self, seen: set[str] | None = None
+    ) -> Iterator[tuple[str, Callable[[], str]]]:
+        yield from super().run(seen=seen)
+
+        # Tags are exported once for all requested dashboards (rather than per
+        # dashboard in `_export`) so a multi-dashboard export doesn't lose tags
+        # to the per-file-name de-duplication of `tags.yaml`.
+        if not self.export_related or not feature_flag_manager.is_feature_enabled(
+            "TAGGING_SYSTEM"
+        ):
+            return
+
+        charts = [chart for model in self._models for chart in model.slices]
+        yield from ExportTagsCommand(
+            dashboard_ids=[model.id for model in self._models],
+            chart_ids=ExportChartsCommand.chart_ids_with_annotation_sources(charts),
+        ).run()
+
     @staticmethod
     # ruff: noqa: C901
     def _export(
@@ -433,7 +481,6 @@ class ExportDashboardsCommand(ExportModelsCommand):
 
         if export_related:
             chart_ids = [chart.id for chart in model.slices]
-            dashboard_ids = model.id
             command = ExportChartsCommand(chart_ids)
             command.disable_tag_export()
             try:
@@ -441,14 +488,6 @@ class ExportDashboardsCommand(ExportModelsCommand):
                 yield from command.run(seen=seen)
             finally:
                 command.enable_tag_export()
-            if feature_flag_manager.is_feature_enabled("TAGGING_SYSTEM"):
-                yield from ExportTagsCommand(
-                    dashboard_ids=dashboard_ids,
-                    chart_ids=ExportChartsCommand.chart_ids_with_annotation_sources(
-                        model.slices
-                    ),
-                ).run()
-
             # Export related theme
             if model.theme:
                 from superset.commands.theme.export import ExportThemesCommand

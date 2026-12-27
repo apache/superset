@@ -1046,6 +1046,10 @@ export function transformTimeseriesAnnotation(
   return series;
 }
 
+/** Keep at least 60% of the card for the axes and plot with either side legend. */
+export const getTimeseriesLegendMaxWidth = (chartWidth: number) =>
+  Math.floor(Math.max(chartWidth, 0) * 0.4);
+
 export function getPadding(
   showLegend: boolean,
   legendOrientation: LegendOrientation,

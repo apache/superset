@@ -26,7 +26,9 @@ In order to do that, we reproduce the post-processing in Python for these chart 
 
 import logging
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from csv import QUOTE_NONE
 from decimal import Decimal
 from functools import partial
@@ -676,8 +678,10 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
     # totals below so each total divides by its own rollup, as the chart does.
     if not percent_mode:
         if aggfunc.endswith(" as Fraction of Total"):
+            # The grand total is a single number, so there are no per-column
+            # dtypes to cast to; dividing already gives fractions
             total = df.sum().sum()
-            df = df.astype(total.dtypes) / total
+            df = df / total
         elif aggfunc.endswith(" as Fraction of Columns"):
             total = df.sum(axis=axis["rows"])
             df = df.astype(total.dtypes).div(total, axis=axis["columns"])
@@ -1223,6 +1227,40 @@ def format_column(
         ]
 
 
+# Set by ``apply_client_processing`` so that its helpers share one build of
+# ``datasource.data``, keyed by ``id(datasource)``. The datasource is kept in
+# the value so the id cannot be reused while the memo is alive.
+_datasource_data_memo: ContextVar[dict[int, tuple[Any, Any]] | None] = ContextVar(
+    "_datasource_data_memo", default=None
+)
+
+
+@contextmanager
+def _memoize_datasource_data() -> Iterator[None]:
+    """Build each datasource's ``data`` payload at most once inside the block."""
+    token = _datasource_data_memo.set({})
+    try:
+        yield
+    finally:
+        _datasource_data_memo.reset(token)
+
+
+def _get_datasource_data(datasource: Union["BaseDatasource", "Query"]) -> Any:
+    """Return ``datasource.data``, reusing an earlier build when memoized.
+
+    ``data`` serializes every column and metric (and the database) on each
+    access, so it is reused within one ``apply_client_processing`` call rather
+    than rebuilt by every helper that reads a key from it.
+    """
+    memo = _datasource_data_memo.get()
+    if memo is None:
+        return datasource.data
+    key = id(datasource)
+    if key not in memo:
+        memo[key] = (datasource, datasource.data)
+    return memo[key][1]
+
+
 def get_datasource_column_formats(
     datasource: Optional[Union["BaseDatasource", "Query"]],
 ) -> tuple[dict[str, str | None], dict[str, str]]:
@@ -1230,7 +1268,7 @@ def get_datasource_column_formats(
     if not datasource:
         return {}, {}
 
-    datasource_data = datasource.data
+    datasource_data = _get_datasource_data(datasource)
     return (
         datasource_data.get("column_formats") or {},
         datasource_data.get("verbose_map") or {},
@@ -1246,31 +1284,16 @@ def get_datasource_currency_formats(
     ``currency`` property in ``hydrateExplore.ts``. Report processing receives
     the raw datasource payload, so it performs the same derivation here.
     """
+    from superset.utils.excel_display import metric_currency_formats
+
     if not datasource:
         return {}, {}
 
-    datasource_data = datasource.data
-    stored_currency_formats = datasource_data.get("currency_formats")
-    currency_formats: dict[str, dict[str, Any]] = (
-        {
-            metric: currency
-            for metric, currency in stored_currency_formats.items()
-            if isinstance(metric, str) and isinstance(currency, dict)
-        }
-        if isinstance(stored_currency_formats, dict)
-        else {}
+    datasource_data = _get_datasource_data(datasource)
+    return (
+        metric_currency_formats(datasource_data),
+        datasource_data.get("verbose_map") or {},
     )
-    currency_formats.update(
-        {
-            metric["metric_name"]: metric["currency"]
-            for metric in datasource_data.get("metrics") or []
-            if isinstance(metric, dict)
-            and isinstance(metric.get("metric_name"), str)
-            and isinstance(metric.get("currency"), dict)
-            and metric["currency"].get("symbol")
-        }
-    )
-    return currency_formats, datasource_data.get("verbose_map") or {}
 
 
 def get_datasource_currency_column(
@@ -1281,7 +1304,7 @@ def get_datasource_currency_column(
     if not datasource:
         return None
 
-    datasource_data = datasource.data
+    datasource_data = _get_datasource_data(datasource)
     currency_column = datasource_data.get("currency_code_column")
     if not isinstance(currency_column, str):
         return None
@@ -1439,7 +1462,9 @@ def pivot_table_v2(
     """
     Pivot table v2.
     """
-    verbose_map = datasource.data["verbose_map"] if datasource else None
+    verbose_map = (
+        _get_datasource_data(datasource)["verbose_map"] if datasource else None
+    )
 
     def frame_label(raw_name: str) -> str:
         """Return the name ``raw_name`` has in ``df``.
@@ -1497,6 +1522,23 @@ def pivot_table_v2(
             for grouped, level in rollup_levels.items()
         },
     }
+
+    # A row/column/metric label the request names but the query result does
+    # not carry is a stale or malformed chart request: reject it up front so
+    # it reads as a validation error, while a KeyError raised further down by
+    # the pivot itself stays a server error that reaches the error logs.
+    # Without rows or columns the frame is not pivoted, so nothing is looked up.
+    dimensions = [*pivot_options["rows"], *pivot_options["columns"]]
+    requested = [*dimensions, *metrics] if dimensions else []
+    if missing := [
+        label for label in dict.fromkeys(requested) if label not in df.columns
+    ]:
+        raise QueryObjectValidationError(
+            __(
+                "Invalid column or metric name: %(column)s",
+                column=", ".join(str(label) for label in missing),
+            )
+        )
 
     pivoted = pivot_df(df, **pivot_options)
     if apply_number_format:
@@ -2228,7 +2270,16 @@ def payload_coltypes(
 
 
 @event_logger.log_this
-def apply_client_processing(  # noqa: C901
+def apply_client_processing(
+    result: dict[Any, Any],
+    form_data: Optional[dict[str, Any]] = None,
+    datasource: Optional[Union["BaseDatasource", "Query"]] = None,
+) -> dict[Any, Any]:
+    with _memoize_datasource_data():
+        return _apply_client_processing(result, form_data, datasource)
+
+
+def _apply_client_processing(  # noqa: C901
     result: dict[Any, Any],
     form_data: Optional[dict[str, Any]] = None,
     datasource: Optional[Union["BaseDatasource", "Query"]] = None,
@@ -2312,7 +2363,9 @@ def apply_client_processing(  # noqa: C901
             )
         elif query["result_format"] == ChartDataResultFormat.XLSX:
             df = _read_excel_for_client_processing(
-                data, form_data, datasource.data["verbose_map"] if datasource else None
+                data,
+                form_data,
+                _get_datasource_data(datasource)["verbose_map"] if datasource else None,
             )
 
         if len(df.index) == 0:
@@ -2324,26 +2377,18 @@ def apply_client_processing(  # noqa: C901
         # Serialized exports already carry labels from QueryContextProcessor.get_data.
         # Remapping those labels can mistake them for another column's raw name.
         if datasource and query["result_format"] == ChartDataResultFormat.JSON:
-            df.rename(columns=datasource.data["verbose_map"], inplace=True)
+            df.rename(
+                columns=_get_datasource_data(datasource)["verbose_map"], inplace=True
+            )
 
         apply_number_format = query["result_format"] == ChartDataResultFormat.JSON
-        try:
-            processed_df = post_processor(
-                df,
-                form_data,
-                datasource,
-                apply_number_format,
-                query.get("detected_currency"),
-            )
-        except KeyError as ex:
-            # A requested row/column/metric label (e.g. a pivot table groupby
-            # or metric alias) that isn't actually a column of the query
-            # result is a malformed/stale chart request, not a server bug --
-            # surface it as a validation error (400) instead of letting it
-            # escape as an unhandled 500.
-            raise QueryObjectValidationError(
-                __("Invalid column or metric name: %(column)s", column=str(ex))
-            ) from ex
+        processed_df = post_processor(
+            df,
+            form_data,
+            datasource,
+            apply_number_format,
+            query.get("detected_currency"),
+        )
 
         query["colnames"] = list(processed_df.columns)
         query["indexnames"] = list(processed_df.index)
@@ -2416,7 +2461,9 @@ def apply_client_processing(  # noqa: C901
         elif query["result_format"] == ChartDataResultFormat.XLSX:
             excel.apply_column_types(processed_df, query["coltypes"])
             include_index = show_default_index
-            ds_data = datasource.data if datasource is not None else None
+            ds_data = (
+                _get_datasource_data(datasource) if datasource is not None else None
+            )
             if not isinstance(ds_data, dict):
                 ds_data = None
             query["data"] = _write_excel_explore_export(

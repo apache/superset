@@ -53,6 +53,7 @@ from superset_core.semantic_layers.types import (
     SemanticResult,
 )
 from superset_core.semantic_layers.view import (
+    CompatibilityEvidence,
     SemanticView as SemanticViewABC,
 )
 
@@ -63,10 +64,15 @@ from superset.exceptions import (
     QueryObjectValidationError,
 )
 from superset.explorables.base import TimeGrainDict
+from superset.explorables.capabilities import (
+    declared_capabilities,
+    ExplorableCapabilities,
+    project_operation_flags,
+)
 from superset.extensions import db, encrypted_field_factory
 from superset.models.helpers import AuditMixinNullable, QueryResult, SoftDeleteMixin
 from superset.result_set import stringify_extension_columns
-from superset.semantic_layers.capabilities import supported_view_features
+from superset.semantic_layers.capabilities import supported_view_feature_names
 from superset.semantic_layers.dimension_resolution import (
     dimensions_by_name,
     DimensionUsage,
@@ -81,6 +87,7 @@ from superset.semantic_layers.exceptions import (
     execute_semantic_query,
     normalize_provider_request_errors,
     provider_code,
+    read_compatibility_evidence,
     SemanticLayerQueryRejectedError,
 )
 from superset.semantic_layers.execution import (
@@ -89,7 +96,7 @@ from superset.semantic_layers.execution import (
     SemanticBindingMemo,
     user_cache_partition,
 )
-from superset.semantic_layers.mapper import get_results
+from superset.semantic_layers.mapper import get_results, SUPPORTED_FILTER_OPERATORS
 from superset.semantic_layers.registry import registry
 from superset.utils import json
 from superset.utils.core import GenericDataType, TIME_COMPARISON
@@ -100,7 +107,7 @@ from superset.utils.sqlalchemy_events import (
 )
 
 if TYPE_CHECKING:
-    from superset.superset_typing import ExplorableData, QueryObjectDict
+    from superset.superset_typing import ExplorableData, QueryObjectDict, TimeWindow
 
 
 logger = logging.getLogger(__name__)
@@ -339,6 +346,16 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
     supports_samples: bool = False
     supports_drill_to_detail: bool = False
 
+    @property
+    def explorable_capabilities(self) -> ExplorableCapabilities:
+        """Adapt SDK features without advertising host SQL/raw-row operations."""
+        return ExplorableCapabilities(
+            supported_operators=frozenset(SUPPORTED_FILTER_OPERATORS),
+            features=supported_view_feature_names(
+                getattr(self.implementation, "features", None)
+            ),
+        )
+
     # Semantic views have no dataset-level SQL predicate for fetching filter values.
     fetch_values_predicate: None = None
 
@@ -499,6 +516,7 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
         denormalize_column: bool = False,  # pylint: disable=unused-argument
         array_elements: bool = False,  # pylint: disable=unused-argument
         search: str | None = None,
+        time_window: TimeWindow | None = None,  # pylint: disable=unused-argument
     ) -> list[Any]:
         """Return the distinct values of one dimension for filter suggestions.
 
@@ -521,7 +539,8 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
         ``denormalize_column`` and ``array_elements`` are dataset concepts
         (dialect name denormalization, array-element explosion) with no
         semantic-view counterpart; they are accepted for endpoint signature
-        compatibility and ignored.
+        compatibility and ignored. So is ``time_window``: time range limits don't
+        bound a semantic view's value list.
 
         Raises ``KeyError`` for a name that is not a dimension of the view —
         a metric name included — which the endpoint reports as the caller's
@@ -718,8 +737,14 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
 
     @property
     def data(self) -> ExplorableData:
+        # Discovery binds the provider first, so its faults stay classified.
         dimensions = self._unique_dimensions
         metrics = list(self._provider_metrics())
+        flags: dict[str, Any] = {
+            "supports_samples": self.supports_samples,
+            "supports_drill_to_detail": self.supports_drill_to_detail,
+        }
+        project_operation_flags(flags, declared_capabilities(self))
         verbose_map = {
             **{metric.name: metric.verbose_name or metric.name for metric in metrics},
             **{
@@ -738,8 +763,7 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
             "type": "semantic_view",
             # Sorted supported SDK feature values, never provider identity.
             "semantic_view_features": sorted(
-                feature.value
-                for feature in supported_view_features(
+                supported_view_feature_names(
                     getattr(self.implementation, "features", None)
                 )
             ),
@@ -800,8 +824,8 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
             "sql": None,
             "select_star": None,
             "editors": [],
-            "supports_samples": self.supports_samples,
-            "supports_drill_to_detail": self.supports_drill_to_detail,
+            "supports_samples": flags["supports_samples"],
+            "supports_drill_to_detail": flags["supports_drill_to_detail"],
             "description": self.description,
             "table_name": self.name,
             "column_types": [
@@ -1068,6 +1092,12 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
         return (
             {metric_map[name] for name in selected_metrics if name in metric_map},
             {dim_map[name] for name in selected_dimensions if name in dim_map},
+        )
+
+    def get_compatibility_evidence(self) -> CompatibilityEvidence | None:
+        """Read the declared SDK capability without exposing provider internals."""
+        return read_compatibility_evidence(
+            self.implementation, DiscoveryTarget.of(self)
         )
 
     def advisory_dimension_names(

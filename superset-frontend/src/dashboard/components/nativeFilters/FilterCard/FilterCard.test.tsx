@@ -354,6 +354,23 @@ test('filter card with dependency', () => {
   expect(screen.getByText('Native filter 2')).toBeVisible();
 });
 
+test('filter card dependency shows the localized parent name (SIP-161)', () => {
+  const filter = {
+    ...baseFilter,
+    cascadeParentIds: ['NATIVE_FILTER-2'],
+  };
+  renderContent(filter, {
+    ...baseInitialState,
+    dashboardInfo: {
+      localized_native_filter_names: { 'NATIVE_FILTER-2': 'Filtre natif 2' },
+    },
+  });
+  expect(screen.getByText('Dependent on')).toBeVisible();
+  // Display prefers the locale-resolved parent name; the canonical one is gone.
+  expect(screen.getByText('Filtre natif 2')).toBeVisible();
+  expect(screen.queryByText('Native filter 2')).not.toBeInTheDocument();
+});
+
 test('focus filter on filter card dependency click', async () => {
   const useDispatchMock = jest.spyOn(reactRedux, 'useDispatch');
   const dummyDispatch = jest.fn();

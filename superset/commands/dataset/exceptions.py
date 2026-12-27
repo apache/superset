@@ -132,6 +132,26 @@ class DatasetColumnsDuplicateValidationError(ValidationError):
         )
 
 
+class DatasetColumnDateFormatValidationError(ValidationError):
+    """
+    Marshmallow validation error when a column's python_date_format is one the
+    dataset's database can't parse
+    """
+
+    def __init__(self, column_name: str) -> None:
+        super().__init__(
+            [
+                _(
+                    "Column %(column)s: invalid python_date_format for this "
+                    "database. Use an ISO 8601 format such as %%Y-%%m-%%d or "
+                    "an epoch format",
+                    column=column_name,
+                )
+            ],
+            field_name="columns",
+        )
+
+
 class DatasetColumnsExistsValidationError(ValidationError):
     """
     Marshmallow validation error when dataset columns already exist
@@ -287,6 +307,17 @@ class DatasetImportError(ImportFailedError):
 
 class DatasetAccessDeniedError(ForbiddenError):
     message = _("You don't have access to this dataset.")
+
+
+class DatasetRLSWriteRequiredError(ForbiddenError):
+    """
+    An import links a dataset to row level security rules the user can't manage.
+
+    The message is built where the refusal is raised, and names who can run
+    the import, so import error reporting adds no second recovery step.
+    """
+
+    includes_recovery = True
 
 
 class DatasetDuplicateFailedError(CreateFailedError):

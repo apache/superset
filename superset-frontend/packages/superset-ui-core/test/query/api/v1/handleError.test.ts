@@ -44,129 +44,127 @@ async function testHandleError(
   return new SupersetApiError({ message: 'Where is the error?' });
 }
 
-describe('handleError()', () => {
-  test('should throw error directly', async () => {
-    expect.assertions(3);
-    const input = new SupersetApiError({ message: 'timeout' });
-    const output = await testHandleError(input, 'timeout');
-    expect(input).toBe(output);
-  });
+test('handleError() should throw error directly', async () => {
+  expect.assertions(3);
+  const input = new SupersetApiError({ message: 'timeout' });
+  const output = await testHandleError(input, 'timeout');
+  expect(input).toBe(output);
+});
 
-  test('should handle error string', async () => {
-    expect.assertions(2);
-    await testHandleError('STOP', 'STOP');
-  });
+test('handleError() should handle error string', async () => {
+  expect.assertions(2);
+  await testHandleError('STOP', 'STOP');
+});
 
-  test('should handle HTTP error', async () => {
-    expect.assertions(2);
-    const mockResponse = new Response('Ha?', {
-      status: 404,
-      statusText: 'NOT FOUND',
-    });
-    await testHandleError(mockResponse, '404 NOT FOUND');
+test('handleError() should handle HTTP error', async () => {
+  expect.assertions(2);
+  const mockResponse = new Response('Ha?', {
+    status: 404,
+    statusText: 'NOT FOUND',
   });
+  await testHandleError(mockResponse, '404 NOT FOUND');
+});
 
-  test('should handle HTTP error with status < 400', async () => {
-    expect.assertions(2);
-    const mockResponse = new Response('Ha haha?', {
-      status: 302,
-      statusText: 'Found',
-    });
-    await testHandleError(mockResponse, '302 Found');
+test('handleError() should handle HTTP error with status < 400', async () => {
+  expect.assertions(2);
+  const mockResponse = new Response('Ha haha?', {
+    status: 302,
+    statusText: 'Found',
   });
+  await testHandleError(mockResponse, '302 Found');
+});
 
-  test('should use message from HTTP error', async () => {
-    expect.assertions(2);
-    const mockResponse = new Response('{ "message": "BAD BAD" }', {
-      status: 500,
-      statusText: 'Server Error',
-    });
-    await testHandleError(mockResponse, 'BAD BAD');
+test('handleError() should use message from HTTP error', async () => {
+  expect.assertions(2);
+  const mockResponse = new Response('{ "message": "BAD BAD" }', {
+    status: 500,
+    statusText: 'Server Error',
   });
+  await testHandleError(mockResponse, 'BAD BAD');
+});
 
-  test('should handle response of single error', async () => {
-    expect.assertions(2);
-    const mockResponse = new Response(
-      '{ "error": "BAD BAD", "link": "https://superset.apache.org" }',
-      {
-        status: 403,
-        statusText: 'Access Denied',
-      },
-    );
-    await testHandleError(mockResponse, {
-      message: 'BAD BAD',
-      extra: { link: 'https://superset.apache.org' },
-    });
+test('handleError() should handle response of single error', async () => {
+  expect.assertions(2);
+  const mockResponse = new Response(
+    '{ "error": "BAD BAD", "link": "https://superset.apache.org" }',
+    {
+      status: 403,
+      statusText: 'Access Denied',
+    },
+  );
+  await testHandleError(mockResponse, {
+    message: 'BAD BAD',
+    extra: { link: 'https://superset.apache.org' },
   });
+});
 
-  test('should handle single error object', async () => {
-    expect.assertions(2);
-    const mockError = {
-      error: {
-        message: 'Request timeout',
-        error_type: SupersetApiErrorType.FrontendTimeoutError,
-      },
-    };
-    await testHandleError(mockError, {
+test('handleError() should handle single error object', async () => {
+  expect.assertions(2);
+  const mockError = {
+    error: {
       message: 'Request timeout',
-      errorType: 'FRONTEND_TIMEOUT_ERROR',
-    });
+      error_type: SupersetApiErrorType.FrontendTimeoutError,
+    },
+  };
+  await testHandleError(mockError, {
+    message: 'Request timeout',
+    errorType: 'FRONTEND_TIMEOUT_ERROR',
   });
+});
 
-  test('should process multi errors in HTTP json', async () => {
-    expect.assertions(2);
-    const mockResponse = new Response(
-      '{ "errors": [{ "error_type": "NOT OK" }] }',
-      {
-        status: 403,
-        statusText: 'Access Denied',
-      },
-    );
-    await testHandleError(mockResponse, 'NOT OK');
-  });
-
-  test('should handle invalid multi errors', async () => {
-    expect.assertions(4);
-    const mockResponse1 = new Response('{ "errors": [] }', {
+test('handleError() should process multi errors in HTTP json', async () => {
+  expect.assertions(2);
+  const mockResponse = new Response(
+    '{ "errors": [{ "error_type": "NOT OK" }] }',
+    {
       status: 403,
       statusText: 'Access Denied',
-    });
-    const mockResponse2 = new Response('{ "errors": null }', {
-      status: 400,
-      statusText: 'Bad Request',
-    });
-    await testHandleError(mockResponse1, '403 Access Denied');
-    await testHandleError(mockResponse2, '400 Bad Request');
-  });
+    },
+  );
+  await testHandleError(mockResponse, 'NOT OK');
+});
 
-  test('should fallback to statusText', async () => {
-    expect.assertions(2);
-    const mockResponse = new Response('{ "failed": "random ramble" }', {
-      status: 403,
-      statusText: 'Access Denied',
-    });
-    await testHandleError(mockResponse, '403 Access Denied');
+test('handleError() should handle invalid multi errors', async () => {
+  expect.assertions(4);
+  const mockResponse1 = new Response('{ "errors": [] }', {
+    status: 403,
+    statusText: 'Access Denied',
   });
+  const mockResponse2 = new Response('{ "errors": null }', {
+    status: 400,
+    statusText: 'Bad Request',
+  });
+  await testHandleError(mockResponse1, '403 Access Denied');
+  await testHandleError(mockResponse2, '400 Bad Request');
+});
 
-  test('should handle regular JS error', async () => {
-    expect.assertions(4);
-    await testHandleError(new Error('What?'), 'What?');
-    const emptyError = new Error();
-    emptyError.stack = undefined;
-    await testHandleError(emptyError, 'Unknown Error');
+test('handleError() should fallback to statusText', async () => {
+  expect.assertions(2);
+  const mockResponse = new Response('{ "failed": "random ramble" }', {
+    status: 403,
+    statusText: 'Access Denied',
   });
+  await testHandleError(mockResponse, '403 Access Denied');
+});
 
-  test('should handle { error: ... }', async () => {
-    expect.assertions(2);
-    await testHandleError({ error: 'Hmm' }, 'Hmm');
-  });
+test('handleError() should handle regular JS error', async () => {
+  expect.assertions(4);
+  await testHandleError(new Error('What?'), 'What?');
+  const emptyError = new Error();
+  emptyError.stack = undefined;
+  await testHandleError(emptyError, 'Unknown Error');
+});
 
-  test('should throw unknown error', async () => {
-    expect.assertions(4);
-    await testHandleError(
-      Promise.resolve('Some random things') as never,
-      'Unknown Error',
-    );
-    await testHandleError(undefined as never, 'Unknown Error');
-  });
+test('handleError() should handle { error: ... }', async () => {
+  expect.assertions(2);
+  await testHandleError({ error: 'Hmm' }, 'Hmm');
+});
+
+test('handleError() should throw unknown error', async () => {
+  expect.assertions(4);
+  await testHandleError(
+    Promise.resolve('Some random things') as never,
+    'Unknown Error',
+  );
+  await testHandleError(undefined as never, 'Unknown Error');
 });
