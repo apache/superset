@@ -102,6 +102,7 @@ class StarRocksEngineSpec(MySQLEngineSpec):
     sqlalchemy_uri_placeholder = "starrocks://user:password@host:port[/catalog.db]"
     supports_dynamic_schema = True
     supports_catalog = supports_dynamic_catalog = supports_cross_catalog_queries = True
+    supports_table_swap = False
 
     # `MySQLEngineSpec._extended_aggregations` (STDDEV_SAMP/VAR_SAMP) is verified
     # against real MySQL behavior, not StarRocks's OLAP query engine; disable it

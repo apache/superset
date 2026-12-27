@@ -16,15 +16,18 @@
 # under the License.
 
 import builtins
+from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
+from importlib import import_module
 from types import SimpleNamespace
 from typing import Any, Optional
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import pandas as pd
 import pytest
-from sqlalchemy import column, types
+from sqlalchemy import column, create_engine, event, inspect, types
+from sqlalchemy.dialects import mysql
 from sqlalchemy.dialects.mysql import (
     BIT,
     DECIMAL,
@@ -39,9 +42,11 @@ from sqlalchemy.dialects.mysql import (
 )
 from sqlalchemy.engine import Engine
 from sqlalchemy.engine.url import make_url, URL  # noqa: F401
+from sqlalchemy.exc import OperationalError
 
 from superset.constants import TimeGrain
 from superset.db_engine_specs.base import TimestampExpression
+from superset.sql.parse import Table
 from superset.utils.core import GenericDataType
 from tests.unit_tests.db_engine_specs.utils import (
     assert_column_spec,
@@ -865,6 +870,171 @@ def test_df_to_sql_when_server_does_not_expose_sql_require_primary_key() -> None
     with engine.connect() as conn:
         rows = conn.execute(sa.text("SELECT a FROM my_table ORDER BY a")).fetchall()
     assert [row[0] for row in rows] == [1, 2, 3]
+
+
+def _sqlite_rename_tables(engine: Engine, *renames: tuple[Table, Table]) -> None:
+    """SQLite has no ``RENAME TABLE``, so rename the tables one by one."""
+    with engine.begin() as conn:
+        for source, target in renames:
+            conn.exec_driver_sql(
+                f'ALTER TABLE "{source.table}" RENAME TO "{target.table}"'
+            )
+
+
+def _rename_not_possible(engine: Engine, *renames: tuple[Table, Table]) -> None:
+    raise OperationalError("RENAME TABLE", None, Exception(1142, "command denied"))
+
+
+@pytest.fixture
+def sales_engine() -> Engine:
+    """An engine with a ``sales`` table that has the rows 1 and 2."""
+    engine = create_engine("sqlite://")
+    pd.DataFrame({"a": [1, 2]}).to_sql("sales", engine, index=False)
+    return engine
+
+
+def _replace_sales(
+    engine: Engine,
+    df: pd.DataFrame,
+    rename_tables: Callable[..., None] = _sqlite_rename_tables,
+) -> None:
+    from superset.db_engine_specs.mysql import MySQLEngineSpec
+
+    with (
+        patch.object(MySQLEngineSpec, "get_engine") as mock_get_engine,
+        patch.object(MySQLEngineSpec, "_rename_tables", side_effect=rename_tables),
+    ):
+        mock_get_engine.return_value.__enter__.return_value = engine
+        mock_get_engine.return_value.__exit__.return_value = False
+
+        MySQLEngineSpec.df_to_sql(
+            database=Mock(),
+            table=Table("sales"),
+            df=df,
+            to_sql_kwargs={"if_exists": "replace", "index": False},
+        )
+
+
+def _tables(engine: Engine) -> dict[str, list[tuple[Any, ...]]]:
+    with engine.connect() as conn:
+        return {
+            name: [tuple(row) for row in conn.exec_driver_sql(f"SELECT * FROM {name}")]  # noqa: S608
+            for name in inspect(engine).get_table_names()
+        }
+
+
+def _fail_on(engine: Engine, prefix: str, code: int) -> None:
+    """Make statements that start with ``prefix`` fail with a MySQL error code."""
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def _fail(  # pylint: disable=unused-argument
+        conn: Any, cursor: Any, statement: str, *args: Any
+    ) -> None:
+        # Whether plain names are quoted depends on the dialects loaded so far
+        if statement.replace('"', "").strip().startswith(prefix):
+            raise OperationalError(statement, None, Exception(code, "failed"))
+
+
+def test_df_to_sql_replace(sales_engine: Engine) -> None:
+    """Replacing a table leaves only the new data, and no temporary tables."""
+    _replace_sales(sales_engine, pd.DataFrame({"b": [3]}))
+
+    assert _tables(sales_engine) == {"sales": [(3,)]}
+
+
+def test_df_to_sql_replace_keeps_table_when_load_fails(sales_engine: Engine) -> None:
+    """MySQL can't roll back a ``DROP TABLE``, so it must not run before the load."""
+    _fail_on(sales_engine, "INSERT INTO", 1406)
+
+    with pytest.raises(pd.errors.DatabaseError):
+        _replace_sales(sales_engine, pd.DataFrame({"b": [3]}))
+
+    assert _tables(sales_engine) == {"sales": [(1,), (2,)]}
+
+
+def test_df_to_sql_replace_swaps_back_when_old_table_cannot_be_dropped(
+    sales_engine: Engine,
+) -> None:
+    """A table that a foreign key points at can be renamed, but not dropped."""
+    _fail_on(sales_engine, "DROP TABLE _superset_old_", 3730)
+
+    with pytest.raises(OperationalError):
+        _replace_sales(sales_engine, pd.DataFrame({"b": [3]}))
+
+    assert _tables(sales_engine) == {"sales": [(1,), (2,)]}
+
+
+def test_df_to_sql_replace_logs_old_table_when_it_cannot_be_restored(
+    sales_engine: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The original error is raised, and the log says where the old rows are."""
+    _fail_on(sales_engine, "DROP TABLE _superset_old_", 3730)
+    renames = iter([_sqlite_rename_tables, _rename_not_possible])
+
+    with pytest.raises(OperationalError, match="3730"):
+        _replace_sales(
+            sales_engine,
+            pd.DataFrame({"b": [3]}),
+            lambda *args: next(renames)(*args),
+        )
+
+    [old_table] = [name for name in _tables(sales_engine) if "_old_" in name]
+    assert _tables(sales_engine) == {"sales": [(3,)], old_table: [(1,), (2,)]}
+    assert f"Unable to restore table sales from {old_table}" in caplog.text
+
+
+def test_df_to_sql_replace_when_tables_cannot_be_renamed(sales_engine: Engine) -> None:
+    """
+    ``RENAME TABLE`` needs the ``ALTER`` permission, which a replace did not need
+    before, and some MySQL-compatible servers don't have the statement.
+    """
+    _replace_sales(sales_engine, pd.DataFrame({"b": [3]}), _rename_not_possible)
+
+    assert _tables(sales_engine) == {"sales": [(3,)]}
+
+
+def test_df_to_sql_replace_without_permission_to_drop_new_table(
+    sales_engine: Engine,
+) -> None:
+    """A user can have permissions on the existing table only."""
+    _fail_on(sales_engine, "DROP TABLE IF EXISTS _superset_new_", 1142)
+
+    _replace_sales(sales_engine, pd.DataFrame({"b": [3]}))
+
+    assert _tables(sales_engine) == {"sales": [(3,)]}
+
+
+def test_rename_tables_quotes_names() -> None:
+    from superset.db_engine_specs.mysql import MySQLEngineSpec
+
+    engine = MagicMock(dialect=mysql.dialect())
+    MySQLEngineSpec._rename_tables(
+        engine,
+        (Table("my `sales`", "my-shop"), Table("old", "my-shop")),
+        (Table("new"), Table("sales")),
+    )
+
+    conn = engine.begin.return_value.__enter__.return_value
+    conn.exec_driver_sql.assert_called_once_with(
+        "RENAME TABLE `my-shop`.`my ``sales``` TO `my-shop`.old, new TO sales"
+    )
+
+
+@pytest.mark.parametrize(
+    "module,class_name",
+    [
+        ("doris", "DorisEngineSpec"),
+        ("oceanbase", "OceanBaseEngineSpec"),
+        ("starrocks", "StarRocksEngineSpec"),
+    ],
+)
+def test_table_swap_is_off_for_mysql_compatible_engines(
+    module: str, class_name: str
+) -> None:
+    """These engines have their own rename syntax, or it hasn't been tested there."""
+    spec = getattr(import_module(f"superset.db_engine_specs.{module}"), class_name)
+
+    assert spec.supports_table_swap is False
 
 
 @pytest.mark.parametrize(

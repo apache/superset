@@ -26,6 +26,7 @@ from importlib import import_module
 from re import Pattern
 from typing import Any, Optional, TYPE_CHECKING
 from urllib import parse
+from uuid import uuid4
 
 import pandas as pd
 import sqlalchemy as sa
@@ -45,6 +46,7 @@ from sqlalchemy.dialects.mysql import (
 )
 from sqlalchemy.engine import Engine
 from sqlalchemy.engine.url import URL
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.util import asbool
 
@@ -57,12 +59,12 @@ from superset.db_engine_specs.base import (
 )
 from superset.errors import SupersetErrorType
 from superset.models.sql_lab import Query
+from superset.sql.parse import Table
 from superset.utils import json
 from superset.utils.core import GenericDataType
 
 if TYPE_CHECKING:
     from superset.models.core import Database
-    from superset.sql.parse import Table
 
 logger = logging.getLogger(__name__)
 
@@ -245,6 +247,9 @@ class MySQLEngineSpec(BasicParametersMixin, BaseEngineSpec):
     engine = "mysql"
     engine_name = "MySQL"
     max_column_name_length = 64
+
+    # Whether ``RENAME TABLE a TO b, c TO a`` swaps two tables in one statement
+    supports_table_swap = True
 
     # MySQL/MariaDB quote identifiers with backticks rather than ANSI double quotes.
     identifier_quote_start: str = "`"
@@ -793,6 +798,89 @@ class MySQLEngineSpec(BasicParametersMixin, BaseEngineSpec):
             )
             return False
 
+    @staticmethod
+    def _quote_table(engine: Engine, table: Table) -> str:
+        preparer = engine.dialect.identifier_preparer
+        name = preparer.quote(table.table)
+        return f"{preparer.quote_schema(table.schema)}.{name}" if table.schema else name
+
+    @classmethod
+    def _rename_tables(cls, engine: Engine, *renames: tuple[Table, Table]) -> None:
+        clauses = ", ".join(
+            f"{cls._quote_table(engine, source)} TO {cls._quote_table(engine, target)}"
+            for source, target in renames
+        )
+        with engine.begin() as conn:
+            conn.exec_driver_sql(f"RENAME TABLE {clauses}")
+
+    @classmethod
+    def _drop_table(cls, engine: Engine, table: Table, if_exists: bool = False) -> None:
+        clause = "IF EXISTS " if if_exists else ""
+        with engine.begin() as conn:
+            conn.exec_driver_sql(
+                f"DROP TABLE {clause}{cls._quote_table(engine, table)}"
+            )
+
+    @classmethod
+    def _replace_by_swap(
+        cls,
+        engine: Engine,
+        database: Database,
+        table: Table,
+        df: pd.DataFrame,
+        to_sql_kwargs: dict[str, Any],
+    ) -> bool:
+        """
+        Replace an existing table without losing it if the new data can't be loaded.
+
+        MySQL commits ``DROP TABLE`` right away, so the data is loaded into a new
+        table first and the two tables only trade places once every row is in.
+
+        :return: False if the tables can't be swapped, for example because the user
+            isn't allowed to rename them. The existing table was left as it was.
+        """
+        suffix = uuid4().hex
+        new_table = Table(f"_superset_new_{suffix}", table.schema, table.catalog)
+        old_table = Table(f"_superset_old_{suffix}", table.schema, table.catalog)
+
+        try:
+            # The table doesn't exist yet. This checks that the user is allowed to
+            # drop it, so that it isn't left behind.
+            cls._drop_table(engine, new_table, if_exists=True)
+        except DBAPIError:
+            logger.warning("Replacing table %s in place", table, exc_info=True)
+            return False
+
+        try:
+            cls.df_to_sql(
+                database, new_table, df, {**to_sql_kwargs, "if_exists": "fail"}
+            )
+            try:
+                cls._rename_tables(engine, (table, old_table), (new_table, table))
+            except DBAPIError:
+                logger.warning("Replacing table %s in place", table, exc_info=True)
+                return False
+            try:
+                # No ``IF EXISTS``, which skips a view without raising an error
+                cls._drop_table(engine, old_table)
+            except DBAPIError:
+                # For example, a foreign key in another table points at it
+                try:
+                    cls._rename_tables(engine, (table, new_table), (old_table, table))
+                except DBAPIError:
+                    logger.exception(
+                        "Unable to restore table %s from %s", table, old_table
+                    )
+                raise
+            return True
+        finally:
+            try:
+                cls._drop_table(engine, new_table, if_exists=True)
+            except DBAPIError:
+                logger.warning(
+                    "Unable to drop temporary table %s", new_table, exc_info=True
+                )
+
     @classmethod
     def df_to_sql(
         cls,
@@ -812,6 +900,9 @@ class MySQLEngineSpec(BasicParametersMixin, BaseEngineSpec):
         the primary key has to be declared as part of that first statement;
         it cannot be added afterwards with an ``ALTER TABLE``.
 
+        An existing table is replaced with :meth:`_replace_by_swap` where possible,
+        so that a failed upload does not lose it.
+
         :param database: The database to upload the data to
         :param table: The table to upload the data to
         :param df: The dataframe with data to be uploaded
@@ -823,6 +914,14 @@ class MySQLEngineSpec(BasicParametersMixin, BaseEngineSpec):
             catalog=table.catalog,
             schema=table.schema,
         ) as engine:
+            if (
+                cls.supports_table_swap
+                and to_sql_kwargs.get("if_exists") == "replace"
+                and sa.inspect(engine).has_table(table.table, schema=table.schema)
+                and cls._replace_by_swap(engine, database, table, df, to_sql_kwargs)
+            ):
+                return
+
             creating_table = to_sql_kwargs.get("if_exists", "fail") != "append"
             if creating_table and cls._requires_primary_key(engine):
                 index = to_sql_kwargs.get("index", True)

@@ -17,14 +17,17 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from flask.ctx import AppContext
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 
 from superset import db, security_manager
 from superset.commands.database.exceptions import (
     DatabaseNotFoundError,
     DatabaseSchemaUploadNotAllowed,
+    DatabaseUploadFailed,
     DatabaseUploadNotSupported,
 )
 from superset.commands.database.uploaders.base import UploadCommand
@@ -35,7 +38,7 @@ from superset.utils import json
 from superset.utils.core import override_user
 from superset.utils.database import get_or_create_db
 from tests.integration_tests.base_tests import user_is_editor
-from tests.integration_tests.conftest import only_postgresql
+from tests.integration_tests.conftest import only_mysql, only_postgresql
 from tests.integration_tests.test_app import app
 from tests.unit_tests.fixtures.common import create_csv_file
 
@@ -276,3 +279,91 @@ def test_csv_upload_schema_not_allowed():
             "public",
             CSVReader({}),
         ).run()
+
+
+def _get_tables() -> dict[str, list[tuple[Any, ...]]]:
+    """Return the rows of the upload table and of any temporary table."""
+    with get_upload_db().get_sqla_engine() as engine:
+        with engine.connect() as conn:
+            return {
+                name: [
+                    tuple(row)
+                    for row in conn.execute(text(f"SELECT * FROM {name}"))  # noqa: S608
+                ]
+                for name in inspect(engine).get_table_names()
+                if name == CSV_UPLOAD_TABLE or name.startswith("_superset_")
+            }
+
+
+def _upload(data: list[list[str]], already_exists: str) -> None:
+    with override_user(security_manager.find_user(username="admin")):
+        UploadCommand(
+            get_upload_db().id,
+            CSV_UPLOAD_TABLE,
+            create_csv_file(data),
+            None,
+            CSVReader({"already_exists": already_exists}),
+        ).run()
+
+
+@pytest.mark.usefixtures("setup_csv_upload_with_context")
+def test_csv_upload_replace():
+    _upload(CSV_FILE_1, "fail")
+    _upload([["Product", "Price"], ["pen", "2"]], "replace")
+
+    assert _get_tables() == {CSV_UPLOAD_TABLE: [("pen", 2)]}
+    dataset = db.session.query(SqlaTable).filter_by(table_name=CSV_UPLOAD_TABLE).one()
+    assert {column.column_name for column in dataset.columns} == {"Product", "Price"}
+
+
+@only_mysql
+@pytest.mark.parametrize(
+    "data",
+    [
+        [["id", "x" * 65], ["1", "a"]],
+        [["Name", "name"], ["a", "b"]],
+        [["id", "notes"], ["1", "x" * 70_000]],
+    ],
+    ids=["long column name", "same column name in another case", "long value"],
+)
+@pytest.mark.usefixtures("setup_csv_upload_with_context")
+def test_csv_upload_failed_replace_keeps_table(data: list[list[str]]):
+    _upload([["id", "amount"], ["1", "10"], ["2", "20"]], "fail")
+
+    with pytest.raises(DatabaseUploadFailed):
+        _upload(data, "replace")
+
+    assert _get_tables() == {CSV_UPLOAD_TABLE: [(1, 10), (2, 20)]}
+
+
+@only_mysql
+@pytest.mark.usefixtures("setup_csv_upload_with_context")
+def test_csv_upload_replace_table_with_foreign_key():
+    """
+    A table that a foreign key points at can't be replaced. It has to stay as it
+    was, with the foreign key still pointing at it.
+    """
+    _upload([["id", "amount"], ["1", "10"]], "fail")
+    child = f"{CSV_UPLOAD_TABLE}_child"
+    with get_upload_db().get_sqla_engine() as engine:
+        try:
+            with engine.begin() as conn:
+                conn.execute(
+                    text(f"ALTER TABLE {CSV_UPLOAD_TABLE} ADD PRIMARY KEY (id)")
+                )
+                conn.execute(
+                    text(
+                        f"CREATE TABLE {child} (id BIGINT, "
+                        f"FOREIGN KEY (id) REFERENCES {CSV_UPLOAD_TABLE} (id))"
+                    )
+                )
+
+            with pytest.raises(DatabaseUploadFailed):
+                _upload([["id", "amount"], ["2", "20"]], "replace")
+
+            assert _get_tables() == {CSV_UPLOAD_TABLE: [(1, 10)]}
+            [foreign_key] = inspect(engine).get_foreign_keys(child)
+            assert foreign_key["referred_table"] == CSV_UPLOAD_TABLE
+        finally:
+            with engine.begin() as conn:
+                conn.execute(text(f"DROP TABLE IF EXISTS {child}"))
