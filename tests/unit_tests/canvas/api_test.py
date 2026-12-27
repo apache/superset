@@ -22,6 +22,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from pytest_mock import MockerFixture
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm.session import Session
 
 from superset.exceptions import SupersetSecurityException
@@ -192,6 +193,64 @@ def test_update_and_delete(client: Any, full_api_access: None, canvas: Any) -> N
     assert canvas.title == "Renamed"
     assert client.delete(f"{BASE}/100").status_code == 200
     assert client.get(URL).status_code == 404
+
+
+def test_update_publishes_the_change(
+    client: Any, full_api_access: None, canvas: Any, published: MagicMock
+) -> None:
+    """
+    A property change nudges open viewers, like a definition change does.
+
+    The title is not in the definition and has no operation log, so without the
+    nudge an open canvas keeps showing the old one until it is reloaded.
+    """
+    response = client.put(f"{BASE}/100", json={"title": "Renamed"})
+
+    assert response.status_code == 200
+    assert canvas.title == "Renamed"
+    published.assert_called_once_with(
+        topic="entity.changed",
+        scope="authenticated_global",
+        payload={"entity_type": "canvas", "id": 100},
+    )
+
+
+@pytest.mark.parametrize(
+    "target, error, status",
+    [
+        (
+            "superset.security_manager.raise_for_editorship",
+            SupersetSecurityException(MagicMock()),
+            403,
+        ),
+        (
+            "superset.commands.canvas.update.CanvasDAO.update",
+            SQLAlchemyError("write failed"),
+            422,
+        ),
+    ],
+    ids=["refused-by-the-command", "rolled-back"],
+)
+def test_update_refused_publishes_nothing(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    published: MagicMock,
+    mocker: MockerFixture,
+    target: str,
+    error: Exception,
+    status: int,
+) -> None:
+    """
+    A change that never happened is never announced: neither one the command
+    refuses nor one whose transaction rolls back.
+    """
+    mocker.patch(target, side_effect=error)
+
+    response = client.put(f"{BASE}/100", json={"title": "Renamed"})
+
+    assert response.status_code == status
+    published.assert_not_called()
 
 
 def test_get_definition(client: Any, full_api_access: None, canvas: Any) -> None:
