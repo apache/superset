@@ -1141,3 +1141,84 @@ test.each([
     ).toHaveLength(errorCount);
   },
 );
+
+function bigNumberState(formData: Record<string, unknown>): ExploreState {
+  const form_data = {
+    datasource: '7__table',
+    viz_type: VizType.BigNumberTotal,
+    ...formData,
+  } as unknown as QueryFormData;
+  return {
+    form_data,
+    datasource: { id: 7, type: DatasourceType.Table },
+    controls: {
+      metric: { type: 'MetricsControl', value: form_data.metric },
+      secondary_metric: {
+        type: 'MetricsControl',
+        value: form_data.secondary_metric,
+      },
+      conditional_formatting: {
+        type: 'ConditionalFormattingControl',
+        renderTrigger: true,
+        value: form_data.conditional_formatting,
+      },
+    },
+  } as unknown as ExploreState;
+}
+
+const totalRule = { column: 'total', operator: '<', targetValue: 50 };
+const completedRule = { column: 'completed', operator: '>', targetValue: 10 };
+
+// The Big Number formatting control lives on the Customize tab, so clearing
+// Secondary Metric on the Data tab can't rely on the control to prune.
+test('clearing a Big Number secondary_metric drops rules on it without the formatting control', () => {
+  const state = bigNumberState({
+    metric: 'completed',
+    secondary_metric: 'total',
+    conditional_formatting: [totalRule, completedRule],
+  });
+
+  const after = exploreReducer(
+    state,
+    setControlValue('secondary_metric', null) as Parameters<
+      typeof exploreReducer
+    >[1],
+  );
+
+  expect(after.form_data.conditional_formatting).toEqual([completedRule]);
+  expect(after.controls.conditional_formatting.value).toEqual([completedRule]);
+});
+
+test('clearing a Big Number secondary_metric keeps rules when it matched the primary metric', () => {
+  const state = bigNumberState({
+    metric: 'total',
+    secondary_metric: 'total',
+    conditional_formatting: [totalRule],
+  });
+
+  const after = exploreReducer(
+    state,
+    setControlValue('secondary_metric', null) as Parameters<
+      typeof exploreReducer
+    >[1],
+  );
+
+  expect(after.form_data.conditional_formatting).toEqual([totalRule]);
+});
+
+test('Big Number rules stay when secondary_metric changes to another metric', () => {
+  const state = bigNumberState({
+    metric: 'completed',
+    secondary_metric: 'total',
+    conditional_formatting: [totalRule],
+  });
+
+  const after = exploreReducer(
+    state,
+    setControlValue('secondary_metric', 'other') as Parameters<
+      typeof exploreReducer
+    >[1],
+  );
+
+  expect(after.form_data.conditional_formatting).toEqual([totalRule]);
+});

@@ -32,9 +32,11 @@ def test_regular_user_does_not_enter_guest_authorization(
 ) -> None:
     monkeypatch.setattr(
         "superset.is_feature_enabled",
-        lambda flag: embedded_enabled
-        if flag == "EMBEDDED_SUPERSET"
-        else is_feature_enabled(flag),
+        lambda flag: (
+            embedded_enabled
+            if flag == "EMBEDDED_SUPERSET"
+            else is_feature_enabled(flag)
+        ),
     )
     user = regular_user(id=7, username="author")
 
