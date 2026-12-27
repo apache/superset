@@ -800,6 +800,12 @@ class RLSAsSubqueryTransformer(RLSTransformer):
         return node
 
 
+_RLS_TRANSFORMERS: dict[RLSMethod, type[RLSTransformer]] = {
+    RLSMethod.AS_PREDICATE: RLSAsPredicateTransformer,
+    RLSMethod.AS_SUBQUERY: RLSAsSubqueryTransformer,
+}
+
+
 @dataclass(eq=True, frozen=True)
 class Table:
     """
@@ -1248,6 +1254,7 @@ class BaseSQLStatement(Generic[InternalRepresentation]):
 
         :param catalog: The default catalog for non-qualified table names
         :param schema: The default schema for non-qualified table names
+        :param predicates: The rules to apply, by table.
         :param method: The method to use for applying the rules.
         :param subquery_predicates: The rules for tables read inside a sub-query
             (scalar, ``IN`` or ``EXISTS``, correlated or not) or a ``LATERAL``/
@@ -5276,6 +5283,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
 
         :param catalog: The default catalog for non-qualified table names
         :param schema: The default schema for non-qualified table names
+        :param predicates: The rules to apply, by table.
         :param method: The method to use for applying the rules.
         :param subquery_predicates: The rules for tables read inside a sub-query
             (scalar, ``IN`` or ``EXISTS``, correlated or not) or a ``LATERAL``/
@@ -5290,19 +5298,16 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         if not predicates and not subquery_predicates:
             return False
 
-        transformers = {
-            RLSMethod.AS_PREDICATE: RLSAsPredicateTransformer,
-            RLSMethod.AS_SUBQUERY: RLSAsSubqueryTransformer,
-        }
-        if method not in transformers:
+        if method not in _RLS_TRANSFORMERS:
             raise ValueError(f"Invalid RLS method: {method}")
 
-        transformer = transformers[method](catalog, schema, predicates, catalog_schemas)
+        transformer_class = _RLS_TRANSFORMERS[method]
+        transformer = transformer_class(catalog, schema, predicates, catalog_schemas)
         subquery_transformer = transformer
         scopes = _traverse_statement_scopes(self._parsed)
         subquery_scopes: set[int] = set()
         if subquery_predicates is not None:
-            subquery_transformer = transformers[method](
+            subquery_transformer = transformer_class(
                 catalog, schema, subquery_predicates, catalog_schemas
             )
             subquery_scopes = _find_subquery_scopes(scopes)
@@ -6127,7 +6132,18 @@ def _traverse_statement_scopes(statement: exp.Expression) -> list[Scope]:
         queries it left out
     """
     scopes = traverse_scope(statement)
-    if not isinstance(statement, (exp.Query, exp.DDL, exp.DML, exp.Values)):
+    if not isinstance(
+        statement,
+        (
+            exp.Query,
+            exp.DDL,
+            exp.DML,
+            exp.Values,
+            exp.IfBlock,
+            exp.WhileBlock,
+            exp.Block,
+        ),
+    ):
         return scopes
 
     traversed = {id(scope.expression): scope for scope in scopes}

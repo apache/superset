@@ -1346,6 +1346,69 @@ class TestConnectionIdentityChanged:
     def test_extra_that_cannot_be_compared_is_changed(self, extra: object) -> None:
         assert self._changed(self.STORED_URI, extra)
 
+    @pytest.mark.parametrize(
+        "submitted_uri,changed",
+        [
+            ("mssql+pymssql://user:XXXXXXXXXX@host1:1433/db?timeout=30", False),
+            (
+                "mssql+pymssql://user:XXXXXXXXXX@host1:1433/db"
+                "?login_timeout=5&charset=utf8",
+                False,
+            ),
+            ("mssql+pymssql://user:XXXXXXXXXX@host1:1433/db?server=host2", True),
+            ("mssql+pymssql://user:XXXXXXXXXX@host1:1433/db?port=1444", True),
+        ],
+    )
+    def test_mssql_tuning_query_params_are_not_a_change(
+        self, submitted_uri: str, changed: bool
+    ) -> None:
+        """MSSQL ignores query args that only tune the connection; any other
+        query arg (``server``, ``port``) can redirect it and counts."""
+        assert (
+            self._changed(
+                submitted_uri,
+                stored_uri="mssql+pymssql://user:XXXXXXXXXX@host1:1433/db",
+            )
+            is changed
+        )
+
+    @pytest.mark.parametrize(
+        "submitted_uri,changed",
+        [
+            (
+                "databricks://token:XXXXXXXXXX@host:443"
+                "?catalog=main&http_path=%2Fwarehouse&schema=default",
+                False,
+            ),
+            (
+                "databricks://token:XXXXXXXXXX@host:443"
+                "?catalog=main&http_path=%2Fwarehouse&schema=other",
+                True,
+            ),
+            (
+                "databricks://token:XXXXXXXXXX@host:443/default"
+                "?catalog=main&http_path=%2Fother",
+                True,
+            ),
+        ],
+    )
+    def test_databricks_path_and_schema_query_are_the_same_setting(
+        self, submitted_uri: str, changed: bool
+    ) -> None:
+        """Databricks reads the URI path as the schema, so moving it to a
+        ``schema`` query arg is not a change; a different schema or warehouse
+        is."""
+        assert (
+            self._changed(
+                submitted_uri,
+                stored_uri=(
+                    "databricks://token:XXXXXXXXXX@host:443/default"
+                    "?catalog=main&http_path=%2Fwarehouse"
+                ),
+            )
+            is changed
+        )
+
 
 def _make_bundle() -> bytes:
     buf = io.BytesIO()
