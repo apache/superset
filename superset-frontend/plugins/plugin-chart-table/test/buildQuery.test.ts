@@ -481,6 +481,90 @@ test.each([
   expect(query.orderby).toEqual([expected]);
 });
 
+test('sorts by a percent metric that is not also a metric', () => {
+  const [query] = buildQueryUncached(
+    {
+      ...basicFormData,
+      query_mode: QueryMode.Aggregate,
+      groupby: ['category'],
+      metrics: ['sum'],
+      percent_metrics: ['count'],
+      server_pagination: true,
+    },
+    { ownState: { sortBy: [{ key: '%count', desc: false }] } },
+  ).queries;
+
+  // the default order is `sum` descending, so this only passes if `%count`
+  // resolved to `count`
+  expect(query.orderby).toEqual([['count', true]]);
+});
+
+test.each([
+  ['a null entry', [null]],
+  ['an entry without a key', [{ desc: true }]],
+  ['an empty list', []],
+])('falls back to the default sort for %s in the saved sort', (_, sortBy) => {
+  const [query] = buildQueryUncached(
+    {
+      ...basicFormData,
+      query_mode: QueryMode.Aggregate,
+      groupby: ['category'],
+      metrics: ['count'],
+      server_pagination: true,
+    },
+    { ownState: { sortBy } },
+  ).queries;
+
+  expect(query.orderby).toEqual([['count', false]]);
+});
+
+test.each([
+  ['the main value of a metric', 'Main count', ['count', true]],
+  ['the main value of a percent metric', 'Main %count', ['count', true]],
+  ['the comparison value of a metric', '# count', ['count', false]],
+  ['the difference of a metric', '△ count', ['count', false]],
+  ['the percent change of a metric', '% count', ['count', false]],
+])(
+  'sorts by %s with time comparison and server pagination',
+  (_, key, expected) => {
+    const [query] = buildQueryUncached(
+      {
+        ...basicFormData,
+        query_mode: QueryMode.Aggregate,
+        groupby: ['category'],
+        metrics: ['count'],
+        percent_metrics: ['count'],
+        time_compare: ['1 year ago'],
+        comparison_type: 'values',
+        time_range: '2020-01-01 : 2021-01-01',
+        server_pagination: true,
+      },
+      { ownState: { sortBy: [{ key, desc: false }] } },
+    ).queries;
+
+    expect(query.orderby).toEqual([expected]);
+  },
+);
+
+test('sorts by the main value of a percent metric on a chart with only percent metrics', () => {
+  const [query] = buildQueryUncached(
+    {
+      ...basicFormData,
+      query_mode: QueryMode.Aggregate,
+      groupby: ['category'],
+      metrics: [],
+      percent_metrics: ['count'],
+      time_compare: ['1 year ago'],
+      comparison_type: 'values',
+      time_range: '2020-01-01 : 2021-01-01',
+      server_pagination: true,
+    },
+    { ownState: { sortBy: [{ key: 'Main %count', desc: false }] } },
+  ).queries;
+
+  expect(query.orderby).toEqual([['count', true]]);
+});
+
 test('semantic aggregate retains a paginated temporal column sort', () => {
   const [query] = buildQueryUncached(
     {
