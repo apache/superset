@@ -46,14 +46,12 @@ def test_base_tag_filter_by_name(session: Session, model: Model, name: str) -> N
         compile_kwargs={"literal_binds": True},
     )
 
-    # Assert the JOIN clause is correct
     assert (
         f"FROM {table} JOIN tagged_object AS tagged_object_1 ON {table}.id "
         "= tagged_object_1.object_id AND tagged_object_1.object_type = "
         f"'{OBJECT_TYPES.get(table)}' JOIN tag ON tagged_object_1.tag_id = tag.id"
     ) in str(compiled_query)
 
-    # Assert the WHERE clause is correct
     assert str(compiled_query).endswith(
         f"WHERE lower(tag.name) LIKE lower('%{name}%'))"
     )
@@ -74,14 +72,12 @@ def test_base_tag_filter_by_id(session: Session, model: Model, id: int) -> None:
         compile_kwargs={"literal_binds": True},
     )
 
-    # Assert the JOIN clause is correct
     assert (
         f"FROM {table} JOIN tagged_object AS tagged_object_1 ON {table}.id "
         "= tagged_object_1.object_id AND tagged_object_1.object_type = "
         f"'{OBJECT_TYPES.get(table)}' JOIN tag ON tagged_object_1.tag_id = tag.id"
     ) in str(compiled_query)
 
-    # Assert the WHERE clause is correct
     assert str(compiled_query).endswith(f"WHERE tag.id = {id})")
 
 

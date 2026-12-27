@@ -59,12 +59,10 @@ export const InteractivePopoverDropdown = (props: Props) => {
 
 InteractivePopoverDropdown.argTypes = {
   buttonType: {
-    defaultValue: 'default',
     control: { type: 'radio' },
     options: ['default', 'button'],
   },
   optionType: {
-    defaultValue: 'default',
     control: { type: 'radio' },
     options: ['default', 'button'],
   },

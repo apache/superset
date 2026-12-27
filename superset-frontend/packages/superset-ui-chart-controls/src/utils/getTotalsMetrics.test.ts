@@ -36,71 +36,66 @@ const sqlMetric = (): QueryFormMetric =>
 
 const savedMetric = (): QueryFormMetric => 'saved_metric';
 
-describe('getTotalsMetrics', () => {
-  test('overrides the aggregate on simple (adhoc) metrics', () => {
-    const [result] = getTotalsMetrics([simpleMetric('SUM')], 'AVG');
-    expect(result).toEqual(
-      expect.objectContaining({ aggregate: 'AVG', expressionType: 'SIMPLE' }),
-    );
-  });
-
-  test('is a no-op when the simple metric already uses the requested aggregate', () => {
-    const [result] = getTotalsMetrics([simpleMetric('SUM')], 'SUM');
-    expect(result).toEqual(
-      expect.objectContaining({ aggregate: 'SUM', expressionType: 'SIMPLE' }),
-    );
-  });
-
-  test('leaves custom SQL metrics unchanged', () => {
-    const metric = sqlMetric();
-    const [result] = getTotalsMetrics([metric], 'AVG');
-    expect(result).toBe(metric);
-  });
-
-  test('leaves saved (string) metrics unchanged', () => {
-    const metric = savedMetric();
-    const [result] = getTotalsMetrics([metric], 'AVG');
-    expect(result).toBe(metric);
-  });
-
-  test('handles a mix of metric types, only rewriting simple metrics', () => {
-    const metrics = [simpleMetric('SUM'), sqlMetric(), savedMetric()];
-    const result = getTotalsMetrics(metrics, 'AVG');
-
-    expect(result).toHaveLength(3);
-    expect(result[0]).toEqual(expect.objectContaining({ aggregate: 'AVG' }));
-    expect(result[1]).toBe(metrics[1]);
-    expect(result[2]).toBe(metrics[2]);
-  });
-
-  test('returns an empty array when given no metrics', () => {
-    expect(getTotalsMetrics([], 'AVG')).toEqual([]);
-  });
-
-  test("ORIGINAL keeps each metric's own aggregate", () => {
-    const metrics = [
-      simpleMetric('COUNT_DISTINCT'),
-      sqlMetric(),
-      savedMetric(),
-    ];
-    const result = getTotalsMetrics(metrics, 'ORIGINAL');
-
-    expect(result).toBe(metrics);
-    expect(result[0]).toEqual(
-      expect.objectContaining({ aggregate: 'COUNT_DISTINCT' }),
-    );
-  });
-});
-
-describe('toTotalsAggregate', () => {
-  test.each(['SUM', 'AVG'] as const)('passes %s through', value => {
-    expect(toTotalsAggregate(value)).toBe(value);
-  });
-
-  test.each([undefined, null, '', 'MEDIAN', 'sum'])(
-    'falls back to ORIGINAL for %p',
-    value => {
-      expect(toTotalsAggregate(value)).toBe('ORIGINAL');
-    },
+test('getTotalsMetrics overrides the aggregate on simple (adhoc) metrics', () => {
+  const [result] = getTotalsMetrics([simpleMetric('SUM')], 'AVG');
+  expect(result).toEqual(
+    expect.objectContaining({ aggregate: 'AVG', expressionType: 'SIMPLE' }),
   );
 });
+
+test('getTotalsMetrics is a no-op when the simple metric already uses the requested aggregate', () => {
+  const [result] = getTotalsMetrics([simpleMetric('SUM')], 'SUM');
+  expect(result).toEqual(
+    expect.objectContaining({ aggregate: 'SUM', expressionType: 'SIMPLE' }),
+  );
+});
+
+test('getTotalsMetrics leaves custom SQL metrics unchanged', () => {
+  const metric = sqlMetric();
+  const [result] = getTotalsMetrics([metric], 'AVG');
+  expect(result).toBe(metric);
+});
+
+test('getTotalsMetrics leaves saved (string) metrics unchanged', () => {
+  const metric = savedMetric();
+  const [result] = getTotalsMetrics([metric], 'AVG');
+  expect(result).toBe(metric);
+});
+
+test('getTotalsMetrics handles a mix of metric types, only rewriting simple metrics', () => {
+  const metrics = [simpleMetric('SUM'), sqlMetric(), savedMetric()];
+  const result = getTotalsMetrics(metrics, 'AVG');
+
+  expect(result).toHaveLength(3);
+  expect(result[0]).toEqual(expect.objectContaining({ aggregate: 'AVG' }));
+  expect(result[1]).toBe(metrics[1]);
+  expect(result[2]).toBe(metrics[2]);
+});
+
+test('getTotalsMetrics returns an empty array when given no metrics', () => {
+  expect(getTotalsMetrics([], 'AVG')).toEqual([]);
+});
+
+test("getTotalsMetrics ORIGINAL keeps each metric's own aggregate", () => {
+  const metrics = [simpleMetric('COUNT_DISTINCT'), sqlMetric(), savedMetric()];
+  const result = getTotalsMetrics(metrics, 'ORIGINAL');
+
+  expect(result).toBe(metrics);
+  expect(result[0]).toEqual(
+    expect.objectContaining({ aggregate: 'COUNT_DISTINCT' }),
+  );
+});
+
+test.each(['SUM', 'AVG'] as const)(
+  'toTotalsAggregate passes %s through',
+  value => {
+    expect(toTotalsAggregate(value)).toBe(value);
+  },
+);
+
+test.each([undefined, null, '', 'MEDIAN', 'sum'])(
+  'toTotalsAggregate falls back to ORIGINAL for %p',
+  value => {
+    expect(toTotalsAggregate(value)).toBe('ORIGINAL');
+  },
+);

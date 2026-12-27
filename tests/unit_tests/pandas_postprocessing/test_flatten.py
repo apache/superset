@@ -15,7 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 import pandas as pd
+import pytest
 
+from superset.exceptions import InvalidPostProcessingError
 from superset.utils import pandas_postprocessing as pp
 from superset.utils.pandas_postprocessing.utils import FLAT_COLUMN_SEPARATOR
 from tests.unit_tests.fixtures.dataframes import timeseries_df
@@ -197,3 +199,10 @@ def test_flat_should_reset_every_index_level():
             }
         )
     )
+
+
+def test_flat_should_raise_on_index_column_name_collision():
+    index = pd.Index(["a", "b", "c"], name="planned")
+    df = pd.DataFrame(index=index, data={"planned": [1, 2, 3], "metric": [4, 5, 6]})
+    with pytest.raises(InvalidPostProcessingError, match='"planned"'):
+        pp.flatten(df)

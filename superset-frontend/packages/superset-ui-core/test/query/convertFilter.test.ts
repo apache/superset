@@ -18,69 +18,67 @@
  */
 import { convertFilter, TimeGranularity } from '@superset-ui/core';
 
-describe('convertFilter', () => {
-  test('should handle unary filter', () => {
-    expect(
-      convertFilter({
-        expressionType: 'SIMPLE',
-        clause: 'WHERE',
-        subject: 'topping',
-        operator: 'IS NOT NULL',
-      }),
-    ).toEqual({
-      col: 'topping',
-      op: 'IS NOT NULL',
-    });
+test('convertFilter should handle unary filter', () => {
+  expect(
+    convertFilter({
+      expressionType: 'SIMPLE',
+      clause: 'WHERE',
+      subject: 'topping',
+      operator: 'IS NOT NULL',
+    }),
+  ).toEqual({
+    col: 'topping',
+    op: 'IS NOT NULL',
   });
+});
 
-  test('should convert binary filter', () => {
-    expect(
-      convertFilter({
-        expressionType: 'SIMPLE',
-        clause: 'WHERE',
-        subject: 'topping',
-        operator: '==',
-        comparator: 'grass jelly',
-      }),
-    ).toEqual({
-      col: 'topping',
-      op: '==',
-      val: 'grass jelly',
-    });
+test('convertFilter should convert binary filter', () => {
+  expect(
+    convertFilter({
+      expressionType: 'SIMPLE',
+      clause: 'WHERE',
+      subject: 'topping',
+      operator: '==',
+      comparator: 'grass jelly',
+    }),
+  ).toEqual({
+    col: 'topping',
+    op: '==',
+    val: 'grass jelly',
   });
+});
 
-  test('should keep the time grain of a binary filter', () => {
-    expect(
-      convertFilter({
-        expressionType: 'SIMPLE',
-        clause: 'WHERE',
-        subject: 'order_date',
-        operator: '==',
-        comparator: 1727740800000 as unknown as string,
-        timeGrain: TimeGranularity.MONTH,
-      }),
-    ).toEqual({
-      col: 'order_date',
-      op: '==',
-      val: 1727740800000,
-      grain: TimeGranularity.MONTH,
-    });
+test('convertFilter should keep the time grain of a binary filter', () => {
+  expect(
+    convertFilter({
+      expressionType: 'SIMPLE',
+      clause: 'WHERE',
+      subject: 'order_date',
+      operator: '==',
+      comparator: 1727740800000 as unknown as string,
+      timeGrain: TimeGranularity.MONTH,
+    }),
+  ).toEqual({
+    col: 'order_date',
+    op: '==',
+    val: 1727740800000,
+    grain: TimeGranularity.MONTH,
   });
+});
 
-  test('should convert set filter', () => {
-    expect(
-      convertFilter({
-        expressionType: 'SIMPLE',
-        clause: 'WHERE',
-        subject: 'toppings',
-        operator: 'IN',
-        comparator: ['boba', 'grass jelly'],
-      }),
-    ).toEqual({
-      col: 'toppings',
-      op: 'IN',
-      val: ['boba', 'grass jelly'],
-    });
+test('convertFilter should convert set filter', () => {
+  expect(
+    convertFilter({
+      expressionType: 'SIMPLE',
+      clause: 'WHERE',
+      subject: 'toppings',
+      operator: 'IN',
+      comparator: ['boba', 'grass jelly'],
+    }),
+  ).toEqual({
+    col: 'toppings',
+    op: 'IN',
+    val: ['boba', 'grass jelly'],
   });
 });
 

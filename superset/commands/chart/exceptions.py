@@ -45,9 +45,12 @@ class TimeRangeAmbiguousError(ValidationError):
         )
 
 
-class TimeRangeParseFailError(ValidationError):
+class TimeRangeParseFailError(ValidationError, ValueError):
+    # Also a ValueError so existing callers that catch the date parser's
+    # ValueError keep handling malformed time ranges.
     def __init__(self, human_readable: str) -> None:
-        super().__init__(
+        ValidationError.__init__(
+            self,
             _(
                 "Cannot parse time string [%(human_readable)s]",
                 human_readable=human_readable,
@@ -130,6 +133,17 @@ class ChartCreateFailedError(CreateFailedError):
 
 class ChartUpdateFailedError(UpdateFailedError):
     message = _("Chart could not be updated.")
+
+
+class ChartQueryContextBasisChangedError(ChartUpdateFailedError):
+    """
+    Raised when the chart changed after the caller built its query context.
+
+    This is an expected outcome of Explore's background query-context save (for
+    example, two sessions opening the same chart), not a failure to update.
+    """
+
+    message = "Chart changed; reload before retrying."
 
 
 class ChartDeleteFailedError(DeleteFailedError):

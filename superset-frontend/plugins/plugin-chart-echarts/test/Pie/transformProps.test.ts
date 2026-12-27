@@ -46,7 +46,185 @@ const getGraphic = (transformed: ReturnType<typeof transformProps>) =>
     style: { text: string; align: string; verticalAlign: string };
   };
 
-describe('Pie transformProps', () => {
+const formData: SqlaFormData = {
+  colorScheme: 'bnbColors',
+  datasource: '3__table',
+  granularity_sqla: 'ds',
+  metric: 'sum__num',
+  groupby: ['foo', 'bar'],
+  viz_type: 'my_viz',
+};
+const chartProps = new ChartProps({
+  formData,
+  width: 800,
+  height: 600,
+  queriesData: [
+    {
+      data: [
+        {
+          foo: 'Sylvester',
+          bar: 1,
+          sum__num: 10,
+          sum__num__contribution: 0.8,
+        },
+        { foo: 'Arnold', bar: 2, sum__num: 2.5, sum__num__contribution: 0.2 },
+      ],
+    },
+  ],
+  theme: supersetTheme,
+});
+
+test('Pie transformProps should transform chart props for viz', () => {
+  expect(transformProps(chartProps as EchartsPieChartProps)).toEqual(
+    expect.objectContaining({
+      width: 800,
+      height: 600,
+      echartOptions: expect.objectContaining({
+        series: [
+          expect.objectContaining({
+            avoidLabelOverlap: true,
+            data: expect.arrayContaining([
+              expect.objectContaining({
+                name: 'Arnold, 2',
+                value: 2.5,
+              }),
+              expect.objectContaining({
+                name: 'Sylvester, 1',
+                value: 10,
+              }),
+            ]),
+          }),
+        ],
+      }),
+    }),
+  );
+});
+
+test('Pie transformProps renders every slice when a NULL group value is mixed with named ones', () => {
+  // Regression guard for https://github.com/apache/superset/issues/33174:
+  // a Pie chart whose groupby dimension contains a NULL/empty value alongside
+  // named values reportedly dropped the named slices (or rendered only the
+  // NULL one). This asserts the transform keeps one slice per row, mapping the
+  // NULL group to the `<NULL>` placeholder and preserving every other slice.
+  const nullMixedChartProps = new ChartProps({
+    formData: {
+      colorScheme: 'bnbColors',
+      datasource: '3__table',
+      granularity_sqla: 'ds',
+      metric: 'sum__num',
+      groupby: ['region'],
+      viz_type: 'pie',
+    } as SqlaFormData,
+    width: 800,
+    height: 600,
+    queriesData: [
+      {
+        data: [
+          { region: '국내', sum__num: 817280006121 },
+          { region: '해외', sum__num: 118777753521 },
+          { region: null, sum__num: 20596314924 },
+        ],
+      },
+    ],
+    theme: supersetTheme,
+  });
+
+  const [series] = transformProps(nullMixedChartProps as EchartsPieChartProps)
+    .echartOptions.series as PieSeriesOption[];
+  const data = series.data as PieChartDataItem[];
+
+  // every input row must still produce a slice -- none are dropped
+  expect(data).toHaveLength(3);
+  expect(data.map(d => d.name)).toEqual(['국내', '해외', '<NULL>']);
+  expect(data.map(d => d.value)).toEqual([
+    817280006121, 118777753521, 20596314924,
+  ]);
+});
+
+test('Pie transformProps honors an explicit List selection for plain legends with overlong labels', () => {
+  const longLegendChartProps = new ChartProps({
+    formData: {
+      colorScheme: 'bnbColors',
+      datasource: '3__table',
+      granularity_sqla: 'ds',
+      metric: 'sum__num',
+      groupby: ['category'],
+      viz_type: 'pie',
+      legendType: LegendType.Plain,
+      legendOrientation: LegendOrientation.Top,
+      showLegend: true,
+    } as SqlaFormData,
+    width: 320,
+    height: 600,
+    queriesData: [
+      {
+        data: [
+          {
+            category: 'This is a very long pie legend label one',
+            sum__num: 10,
+          },
+          {
+            category: 'This is a very long pie legend label two',
+            sum__num: 20,
+          },
+          {
+            category: 'This is a very long pie legend label three',
+            sum__num: 30,
+          },
+        ],
+      },
+    ],
+    theme: supersetTheme,
+  });
+
+  const transformed = transformProps(
+    longLegendChartProps as EchartsPieChartProps,
+  );
+
+  expect((transformed.echartOptions.legend as any).type).toBe(LegendType.Plain);
+});
+
+test('formatPieLabel should generate a valid pie chart label', () => {
+  const numberFormatter = getNumberFormatter();
+  const params = { name: 'My Label', value: 1234, percent: 12.34 };
+  expect(
+    parseParams({
+      params,
+      numberFormatter,
+    }),
+  ).toEqual(['My Label', '1.23k', '12.34%']);
+  expect(
+    parseParams({
+      params: { ...params, name: '<NULL>' },
+      numberFormatter,
+    }),
+  ).toEqual(['<NULL>', '1.23k', '12.34%']);
+  expect(
+    parseParams({
+      params: { ...params, name: '<NULL>' },
+      numberFormatter,
+      sanitizeName: true,
+    }),
+  ).toEqual(['&lt;NULL&gt;', '1.23k', '12.34%']);
+});
+
+const params: CallbackDataParams = {
+  componentType: '',
+  componentSubType: '',
+  componentIndex: 0,
+  seriesType: 'pie',
+  seriesIndex: 0,
+  seriesId: 'seriesId',
+  seriesName: 'test',
+  name: 'Tablet',
+  dataIndex: 0,
+  data: {},
+  value: 123456,
+  percent: 55.5,
+  $vars: [],
+};
+
+const getChartProps = (form: Partial<SqlaFormData>): EchartsPieChartProps => {
   const formData: SqlaFormData = {
     colorScheme: 'bnbColors',
     datasource: '3__table',
@@ -54,569 +232,377 @@ describe('Pie transformProps', () => {
     metric: 'sum__num',
     groupby: ['foo', 'bar'],
     viz_type: 'my_viz',
+    ...form,
   };
-  const chartProps = new ChartProps({
+
+  return new ChartProps({
     formData,
     width: 800,
     height: 600,
     queriesData: [
       {
         data: [
+          { foo: 'Sylvester', bar: 1, sum__num: 10 },
+          { foo: 'Arnold', bar: 2, sum__num: 2.5 },
+        ],
+      },
+    ],
+    theme: supersetTheme,
+  }) as EchartsPieChartProps;
+};
+
+const format = (form: Partial<SqlaFormData>) => {
+  const props = transformProps(getChartProps(form));
+  expect(props).toEqual(
+    expect.objectContaining({
+      width: 800,
+      height: 600,
+      echartOptions: expect.objectContaining({
+        series: [
+          expect.objectContaining({
+            avoidLabelOverlap: true,
+            data: expect.arrayContaining([
+              expect.objectContaining({
+                name: 'Arnold, 2',
+                value: 2.5,
+              }),
+              expect.objectContaining({
+                name: 'Sylvester, 1',
+                value: 10,
+              }),
+            ]),
+            label: expect.objectContaining({
+              formatter: expect.any(Function),
+            }),
+          }),
+        ],
+      }),
+    }),
+  );
+
+  const formatter = (props.echartOptions.series as PieSeriesOption[])[0]!.label
+    ?.formatter;
+
+  return (formatter as LabelFormatterCallback)(params);
+};
+
+test('Pie label string template should generate a valid pie chart label with template', () => {
+  expect(
+    format({
+      label_type: 'template',
+      label_template: '{name}:{value}\n{percent}',
+    }),
+  ).toEqual('Tablet:123k\n55.50%');
+});
+
+test('Pie label string template should be formatted using the number formatter', () => {
+  expect(
+    format({
+      label_type: 'template',
+      label_template: '{name}:{value}\n{percent}',
+      number_format: ',d',
+    }),
+  ).toEqual('Tablet:123,456\n55.50%');
+});
+
+test('Pie label string template should format percentages using a percentage number format', () => {
+  expect(
+    format({
+      label_type: 'template',
+      label_template: '{name}:{value}\n{percent}',
+      number_format: '.1%',
+    }),
+  ).toEqual('Tablet:12345600.0%\n55.5%');
+});
+
+test('Pie label string template should use the default percentage format when number format is absent', () => {
+  expect(
+    format({
+      label_type: 'template',
+      label_template: '{name}:{value}\n{percent}',
+      number_format: undefined,
+    }),
+  ).toEqual('Tablet:123k\n55.50%');
+});
+
+test('Pie label string template should be compatible with ECharts raw variable syntax', () => {
+  expect(
+    format({
+      label_type: 'template',
+      label_template: '{b}:{c}\n{d}',
+      number_format: ',d',
+    }),
+  ).toEqual('Tablet:123456\n55.5');
+});
+
+const getChartPropsWithLegend = (
+  showTotal = true,
+  showLegend = true,
+  legendOrientation = 'right',
+  donut = true,
+): EchartsPieChartProps => {
+  const formData: SqlaFormData = {
+    colorScheme: 'bnbColors',
+    datasource: '3__table',
+    granularity_sqla: 'ds',
+    metric: 'sum__num',
+    groupby: ['category'],
+    viz_type: 'pie',
+    show_total: showTotal,
+    show_legend: showLegend,
+    legend_orientation: legendOrientation,
+    donut,
+  };
+
+  return new ChartProps({
+    formData,
+    width: 800,
+    height: 600,
+    queriesData: [
+      {
+        data: [
+          { category: 'A', sum__num: 10, sum__num__contribution: 0.4 },
+          { category: 'B', sum__num: 15, sum__num__contribution: 0.6 },
+        ],
+      },
+    ],
+    theme: supersetTheme,
+  }) as EchartsPieChartProps;
+};
+
+test('Total value positioning with legends should center total text when legend is on the right', () => {
+  const props = getChartPropsWithLegend(true, true, 'right', true);
+  const graphic = getGraphic(transformProps(props));
+
+  expect(graphic.type).toBe('text');
+  expect(graphic.style.text).toContain('Total:');
+  expect(graphic.style.align).toBe('center');
+  expect(graphic.style.verticalAlign).toBe('middle');
+  // Anchored on the pie origin, which shifts left of the container center
+  // because the right legend narrows the series rect.
+  expect(graphic.x).toBeLessThan(400);
+  expect(graphic.y).toBe(300);
+});
+
+test('Total value positioning with legends should center total text when legend is on the left', () => {
+  const props = getChartPropsWithLegend(true, true, 'left', true);
+  const graphic = getGraphic(transformProps(props));
+
+  // The left legend pads the rect, pushing the pie origin right.
+  expect(graphic.x).toBeGreaterThan(400);
+  expect(graphic.y).toBe(300);
+});
+
+test('Total value positioning with legends should center total text when legend is on top', () => {
+  const props = getChartPropsWithLegend(true, true, 'top', true);
+  const graphic = getGraphic(transformProps(props));
+
+  expect(graphic.x).toBe(400);
+  expect(graphic.y).toBeGreaterThan(300);
+});
+
+test('Total value positioning with legends should center total text when legend is on bottom', () => {
+  const props = getChartPropsWithLegend(true, true, 'bottom', true);
+  const graphic = getGraphic(transformProps(props));
+
+  expect(graphic.x).toBe(400);
+  expect(graphic.y).toBeLessThan(300);
+});
+
+test('Total value positioning with legends should center on the pie origin when no legend is shown', () => {
+  const props = getChartPropsWithLegend(true, false, 'right', true);
+  const graphic = getGraphic(transformProps(props));
+
+  expect(graphic.x).toBe(400);
+  expect(graphic.y).toBe(300);
+  expect(graphic.style.verticalAlign).toBe('middle');
+});
+
+test('Total value positioning with legends should park total at the top of the rect for non-donut charts', () => {
+  const props = getChartPropsWithLegend(true, true, 'right', false);
+  const graphic = getGraphic(transformProps(props));
+
+  expect(graphic.y).toBe(0);
+  expect(graphic.style.verticalAlign).toBe('top');
+  // Horizontally centered over the narrowed rect, not the container.
+  expect(graphic.x).toBeLessThan(400);
+});
+
+test('Total value positioning with legends should not show total graphic when showTotal is false', () => {
+  const props = getChartPropsWithLegend(false, true, 'right', true);
+  const transformed = transformProps(props);
+
+  expect(transformed.echartOptions.graphic).toBeNull();
+});
+
+const otherDefaultFormData: SqlaFormData = {
+  colorScheme: 'bnbColors',
+  datasource: '3__table',
+  granularity_sqla: 'ds',
+  metric: 'metric',
+  groupby: ['foo', 'bar'],
+  viz_type: 'my_viz',
+};
+
+const getOtherChartProps = (formData: Partial<SqlaFormData>) =>
+  new ChartProps({
+    formData: {
+      ...otherDefaultFormData,
+      ...formData,
+    },
+    width: 800,
+    height: 600,
+    queriesData: [
+      {
+        data: [
           {
-            foo: 'Sylvester',
-            bar: 1,
-            sum__num: 10,
-            sum__num__contribution: 0.8,
+            foo: 'foo 1',
+            bar: 'bar 1',
+            metric: 1,
+            metric__contribution: 1 / 15, // 6.7%
           },
-          { foo: 'Arnold', bar: 2, sum__num: 2.5, sum__num__contribution: 0.2 },
+          {
+            foo: 'foo 2',
+            bar: 'bar 2',
+            metric: 2,
+            metric__contribution: 2 / 15, // 13.3%
+          },
+          {
+            foo: 'foo 3',
+            bar: 'bar 3',
+            metric: 3,
+            metric__contribution: 3 / 15, // 20%
+          },
+          {
+            foo: 'foo 4',
+            bar: 'bar 4',
+            metric: 4,
+            metric__contribution: 4 / 15, // 26.7%
+          },
+          {
+            foo: 'foo 5',
+            bar: 'bar 5',
+            metric: 5,
+            metric__contribution: 5 / 15, // 33.3%
+          },
         ],
       },
     ],
     theme: supersetTheme,
   });
 
-  test('should transform chart props for viz', () => {
-    expect(transformProps(chartProps as EchartsPieChartProps)).toEqual(
-      expect.objectContaining({
-        width: 800,
-        height: 600,
-        echartOptions: expect.objectContaining({
-          series: [
-            expect.objectContaining({
-              avoidLabelOverlap: true,
-              data: expect.arrayContaining([
-                expect.objectContaining({
-                  name: 'Arnold, 2',
-                  value: 2.5,
-                }),
-                expect.objectContaining({
-                  name: 'Sylvester, 1',
-                  value: 10,
-                }),
-              ]),
-            }),
-          ],
-        }),
-      }),
-    );
+test('Other category generates Other category', () => {
+  const chartProps = getOtherChartProps({
+    threshold_for_other: 20,
   });
-
-  test('renders every slice when a NULL group value is mixed with named ones', () => {
-    // Regression guard for https://github.com/apache/superset/issues/33174:
-    // a Pie chart whose groupby dimension contains a NULL/empty value alongside
-    // named values reportedly dropped the named slices (or rendered only the
-    // NULL one). This asserts the transform keeps one slice per row, mapping the
-    // NULL group to the `<NULL>` placeholder and preserving every other slice.
-    const nullMixedChartProps = new ChartProps({
-      formData: {
-        colorScheme: 'bnbColors',
-        datasource: '3__table',
-        granularity_sqla: 'ds',
-        metric: 'sum__num',
-        groupby: ['region'],
-        viz_type: 'pie',
-      } as SqlaFormData,
-      width: 800,
-      height: 600,
-      queriesData: [
-        {
-          data: [
-            { region: '국내', sum__num: 817280006121 },
-            { region: '해외', sum__num: 118777753521 },
-            { region: null, sum__num: 20596314924 },
-          ],
-        },
-      ],
-      theme: supersetTheme,
-    });
-
-    const [series] = transformProps(nullMixedChartProps as EchartsPieChartProps)
-      .echartOptions.series as PieSeriesOption[];
-    const data = series.data as PieChartDataItem[];
-
-    // every input row must still produce a slice -- none are dropped
-    expect(data).toHaveLength(3);
-    expect(data.map(d => d.name)).toEqual(['국내', '해외', '<NULL>']);
-    expect(data.map(d => d.value)).toEqual([
-      817280006121, 118777753521, 20596314924,
-    ]);
-  });
-
-  test('honors an explicit List selection for plain legends with overlong labels', () => {
-    const longLegendChartProps = new ChartProps({
-      formData: {
-        colorScheme: 'bnbColors',
-        datasource: '3__table',
-        granularity_sqla: 'ds',
-        metric: 'sum__num',
-        groupby: ['category'],
-        viz_type: 'pie',
-        legendType: LegendType.Plain,
-        legendOrientation: LegendOrientation.Top,
-        showLegend: true,
-      } as SqlaFormData,
-      width: 320,
-      height: 600,
-      queriesData: [
-        {
-          data: [
-            {
-              category: 'This is a very long pie legend label one',
-              sum__num: 10,
-            },
-            {
-              category: 'This is a very long pie legend label two',
-              sum__num: 20,
-            },
-            {
-              category: 'This is a very long pie legend label three',
-              sum__num: 30,
-            },
-          ],
-        },
-      ],
-      theme: supersetTheme,
-    });
-
-    const transformed = transformProps(
-      longLegendChartProps as EchartsPieChartProps,
-    );
-
-    expect((transformed.echartOptions.legend as any).type).toBe(
-      LegendType.Plain,
-    );
-  });
+  const transformed = transformProps(chartProps as EchartsPieChartProps);
+  const series = transformed.echartOptions.series as PieSeriesOption[];
+  const data = series[0].data as PieChartDataItem[];
+  expect(data).toHaveLength(4);
+  expect(data[0].value).toBe(3);
+  expect(data[1].value).toBe(4);
+  expect(data[2].value).toBe(5);
+  expect(data[3].value).toBe(1 + 2);
+  expect(data[3].name).toBe('Other');
+  expect(data[3].isOther).toBe(true);
 });
 
-describe('formatPieLabel', () => {
-  test('should generate a valid pie chart label', () => {
-    const numberFormatter = getNumberFormatter();
-    const params = { name: 'My Label', value: 1234, percent: 12.34 };
-    expect(
-      parseParams({
-        params,
-        numberFormatter,
-      }),
-    ).toEqual(['My Label', '1.23k', '12.34%']);
-    expect(
-      parseParams({
-        params: { ...params, name: '<NULL>' },
-        numberFormatter,
-      }),
-    ).toEqual(['<NULL>', '1.23k', '12.34%']);
-    expect(
-      parseParams({
-        params: { ...params, name: '<NULL>' },
-        numberFormatter,
-        sanitizeName: true,
-      }),
-    ).toEqual(['&lt;NULL&gt;', '1.23k', '12.34%']);
-  });
-});
+const legendDefaultFormData: SqlaFormData = {
+  colorScheme: 'bnbColors',
+  datasource: '3__table',
+  granularity_sqla: 'ds',
+  metric: 'metric',
+  groupby: ['foo', 'bar'],
+  viz_type: 'my_viz',
+};
 
-describe('Pie label string template', () => {
-  const params: CallbackDataParams = {
-    componentType: '',
-    componentSubType: '',
-    componentIndex: 0,
-    seriesType: 'pie',
-    seriesIndex: 0,
-    seriesId: 'seriesId',
-    seriesName: 'test',
-    name: 'Tablet',
-    dataIndex: 0,
-    data: {},
-    value: 123456,
-    percent: 55.5,
-    $vars: [],
-  };
+const getLegendChartProps = (formData: Partial<SqlaFormData>) =>
+  new ChartProps({
+    formData: {
+      ...legendDefaultFormData,
+      ...formData,
+    },
+    width: 800,
+    height: 600,
+    queriesData: [
+      {
+        data: [
+          {
+            foo: 'A foo',
+            bar: 'A bar',
+            metric: 1,
+          },
+          {
+            foo: 'D foo',
+            bar: 'D bar',
+            metric: 2,
+          },
 
-  const getChartProps = (form: Partial<SqlaFormData>): EchartsPieChartProps => {
-    const formData: SqlaFormData = {
-      colorScheme: 'bnbColors',
-      datasource: '3__table',
-      granularity_sqla: 'ds',
-      metric: 'sum__num',
-      groupby: ['foo', 'bar'],
-      viz_type: 'my_viz',
-      ...form,
-    };
+          {
+            foo: 'C foo',
+            bar: 'C bar',
+            metric: 3,
+          },
+          {
+            foo: 'B foo',
+            bar: 'B bar',
+            metric: 4,
+          },
 
-    return new ChartProps({
-      formData,
-      width: 800,
-      height: 600,
-      queriesData: [
-        {
-          data: [
-            { foo: 'Sylvester', bar: 1, sum__num: 10 },
-            { foo: 'Arnold', bar: 2, sum__num: 2.5 },
-          ],
-        },
-      ],
-      theme: supersetTheme,
-    }) as EchartsPieChartProps;
-  };
-
-  const format = (form: Partial<SqlaFormData>) => {
-    const props = transformProps(getChartProps(form));
-    expect(props).toEqual(
-      expect.objectContaining({
-        width: 800,
-        height: 600,
-        echartOptions: expect.objectContaining({
-          series: [
-            expect.objectContaining({
-              avoidLabelOverlap: true,
-              data: expect.arrayContaining([
-                expect.objectContaining({
-                  name: 'Arnold, 2',
-                  value: 2.5,
-                }),
-                expect.objectContaining({
-                  name: 'Sylvester, 1',
-                  value: 10,
-                }),
-              ]),
-              label: expect.objectContaining({
-                formatter: expect.any(Function),
-              }),
-            }),
-          ],
-        }),
-      }),
-    );
-
-    const formatter = (props.echartOptions.series as PieSeriesOption[])[0]!
-      .label?.formatter;
-
-    return (formatter as LabelFormatterCallback)(params);
-  };
-
-  test('should generate a valid pie chart label with template', () => {
-    expect(
-      format({
-        label_type: 'template',
-        label_template: '{name}:{value}\n{percent}',
-      }),
-    ).toEqual('Tablet:123k\n55.50%');
-  });
-
-  test('should be formatted using the number formatter', () => {
-    expect(
-      format({
-        label_type: 'template',
-        label_template: '{name}:{value}\n{percent}',
-        number_format: ',d',
-      }),
-    ).toEqual('Tablet:123,456\n55.50%');
-  });
-
-  test('should format percentages using a percentage number format', () => {
-    expect(
-      format({
-        label_type: 'template',
-        label_template: '{name}:{value}\n{percent}',
-        number_format: '.1%',
-      }),
-    ).toEqual('Tablet:12345600.0%\n55.5%');
-  });
-
-  test('should use the default percentage format when number format is absent', () => {
-    expect(
-      format({
-        label_type: 'template',
-        label_template: '{name}:{value}\n{percent}',
-        number_format: undefined,
-      }),
-    ).toEqual('Tablet:123k\n55.50%');
-  });
-
-  test('should be compatible with ECharts raw variable syntax', () => {
-    expect(
-      format({
-        label_type: 'template',
-        label_template: '{b}:{c}\n{d}',
-        number_format: ',d',
-      }),
-    ).toEqual('Tablet:123456\n55.5');
-  });
-});
-
-describe('Total value positioning with legends', () => {
-  const getChartPropsWithLegend = (
-    showTotal = true,
-    showLegend = true,
-    legendOrientation = 'right',
-    donut = true,
-  ): EchartsPieChartProps => {
-    const formData: SqlaFormData = {
-      colorScheme: 'bnbColors',
-      datasource: '3__table',
-      granularity_sqla: 'ds',
-      metric: 'sum__num',
-      groupby: ['category'],
-      viz_type: 'pie',
-      show_total: showTotal,
-      show_legend: showLegend,
-      legend_orientation: legendOrientation,
-      donut,
-    };
-
-    return new ChartProps({
-      formData,
-      width: 800,
-      height: 600,
-      queriesData: [
-        {
-          data: [
-            { category: 'A', sum__num: 10, sum__num__contribution: 0.4 },
-            { category: 'B', sum__num: 15, sum__num__contribution: 0.6 },
-          ],
-        },
-      ],
-      theme: supersetTheme,
-    }) as EchartsPieChartProps;
-  };
-
-  test('should center total text when legend is on the right', () => {
-    const props = getChartPropsWithLegend(true, true, 'right', true);
-    const graphic = getGraphic(transformProps(props));
-
-    expect(graphic.type).toBe('text');
-    expect(graphic.style.text).toContain('Total:');
-    expect(graphic.style.align).toBe('center');
-    expect(graphic.style.verticalAlign).toBe('middle');
-    // Anchored on the pie origin, which shifts left of the container center
-    // because the right legend narrows the series rect.
-    expect(graphic.x).toBeLessThan(400);
-    expect(graphic.y).toBe(300);
-  });
-
-  test('should center total text when legend is on the left', () => {
-    const props = getChartPropsWithLegend(true, true, 'left', true);
-    const graphic = getGraphic(transformProps(props));
-
-    // The left legend pads the rect, pushing the pie origin right.
-    expect(graphic.x).toBeGreaterThan(400);
-    expect(graphic.y).toBe(300);
-  });
-
-  test('should center total text when legend is on top', () => {
-    const props = getChartPropsWithLegend(true, true, 'top', true);
-    const graphic = getGraphic(transformProps(props));
-
-    expect(graphic.x).toBe(400);
-    expect(graphic.y).toBeGreaterThan(300);
-  });
-
-  test('should center total text when legend is on bottom', () => {
-    const props = getChartPropsWithLegend(true, true, 'bottom', true);
-    const graphic = getGraphic(transformProps(props));
-
-    expect(graphic.x).toBe(400);
-    expect(graphic.y).toBeLessThan(300);
-  });
-
-  test('should center on the pie origin when no legend is shown', () => {
-    const props = getChartPropsWithLegend(true, false, 'right', true);
-    const graphic = getGraphic(transformProps(props));
-
-    expect(graphic.x).toBe(400);
-    expect(graphic.y).toBe(300);
-    expect(graphic.style.verticalAlign).toBe('middle');
-  });
-
-  test('should park total at the top of the rect for non-donut charts', () => {
-    const props = getChartPropsWithLegend(true, true, 'right', false);
-    const graphic = getGraphic(transformProps(props));
-
-    expect(graphic.y).toBe(0);
-    expect(graphic.style.verticalAlign).toBe('top');
-    // Horizontally centered over the narrowed rect, not the container.
-    expect(graphic.x).toBeLessThan(400);
-  });
-
-  test('should not show total graphic when showTotal is false', () => {
-    const props = getChartPropsWithLegend(false, true, 'right', true);
-    const transformed = transformProps(props);
-
-    expect(transformed.echartOptions.graphic).toBeNull();
-  });
-});
-
-describe('Other category', () => {
-  const defaultFormData: SqlaFormData = {
-    colorScheme: 'bnbColors',
-    datasource: '3__table',
-    granularity_sqla: 'ds',
-    metric: 'metric',
-    groupby: ['foo', 'bar'],
-    viz_type: 'my_viz',
-  };
-
-  const getChartProps = (formData: Partial<SqlaFormData>) =>
-    new ChartProps({
-      formData: {
-        ...defaultFormData,
-        ...formData,
+          {
+            foo: 'E foo',
+            bar: 'E bar',
+            metric: 5,
+          },
+        ],
       },
-      width: 800,
-      height: 600,
-      queriesData: [
-        {
-          data: [
-            {
-              foo: 'foo 1',
-              bar: 'bar 1',
-              metric: 1,
-              metric__contribution: 1 / 15, // 6.7%
-            },
-            {
-              foo: 'foo 2',
-              bar: 'bar 2',
-              metric: 2,
-              metric__contribution: 2 / 15, // 13.3%
-            },
-            {
-              foo: 'foo 3',
-              bar: 'bar 3',
-              metric: 3,
-              metric__contribution: 3 / 15, // 20%
-            },
-            {
-              foo: 'foo 4',
-              bar: 'bar 4',
-              metric: 4,
-              metric__contribution: 4 / 15, // 26.7%
-            },
-            {
-              foo: 'foo 5',
-              bar: 'bar 5',
-              metric: 5,
-              metric__contribution: 5 / 15, // 33.3%
-            },
-          ],
-        },
-      ],
-      theme: supersetTheme,
-    });
-
-  test('generates Other category', () => {
-    const chartProps = getChartProps({
-      threshold_for_other: 20,
-    });
-    const transformed = transformProps(chartProps as EchartsPieChartProps);
-    const series = transformed.echartOptions.series as PieSeriesOption[];
-    const data = series[0].data as PieChartDataItem[];
-    expect(data).toHaveLength(4);
-    expect(data[0].value).toBe(3);
-    expect(data[1].value).toBe(4);
-    expect(data[2].value).toBe(5);
-    expect(data[3].value).toBe(1 + 2);
-    expect(data[3].name).toBe('Other');
-    expect(data[3].isOther).toBe(true);
+    ],
+    theme: supersetTheme,
   });
+
+test('legend sorting sort legend by data', () => {
+  const chartProps = getLegendChartProps({
+    legendSort: null,
+  });
+  const transformed = transformProps(chartProps as EchartsPieChartProps);
+
+  expect((transformed.echartOptions.legend as any).data).toEqual([
+    'A foo, A bar',
+    'D foo, D bar',
+    'C foo, C bar',
+    'B foo, B bar',
+    'E foo, E bar',
+  ]);
 });
 
-describe('legend sorting', () => {
-  const defaultFormData: SqlaFormData = {
-    colorScheme: 'bnbColors',
-    datasource: '3__table',
-    granularity_sqla: 'ds',
-    metric: 'metric',
-    groupby: ['foo', 'bar'],
-    viz_type: 'my_viz',
-  };
-
-  const getChartProps = (formData: Partial<SqlaFormData>) =>
-    new ChartProps({
-      formData: {
-        ...defaultFormData,
-        ...formData,
-      },
-      width: 800,
-      height: 600,
-      queriesData: [
-        {
-          data: [
-            {
-              foo: 'A foo',
-              bar: 'A bar',
-              metric: 1,
-            },
-            {
-              foo: 'D foo',
-              bar: 'D bar',
-              metric: 2,
-            },
-
-            {
-              foo: 'C foo',
-              bar: 'C bar',
-              metric: 3,
-            },
-            {
-              foo: 'B foo',
-              bar: 'B bar',
-              metric: 4,
-            },
-
-            {
-              foo: 'E foo',
-              bar: 'E bar',
-              metric: 5,
-            },
-          ],
-        },
-      ],
-      theme: supersetTheme,
-    });
-
-  test('sort legend by data', () => {
-    const chartProps = getChartProps({
-      legendSort: null,
-    });
-    const transformed = transformProps(chartProps as EchartsPieChartProps);
-
-    expect((transformed.echartOptions.legend as any).data).toEqual([
-      'A foo, A bar',
-      'D foo, D bar',
-      'C foo, C bar',
-      'B foo, B bar',
-      'E foo, E bar',
-    ]);
+test('legend sorting sort legend by label ascending', () => {
+  const chartProps = getLegendChartProps({
+    legendSort: 'asc',
   });
+  const transformed = transformProps(chartProps as EchartsPieChartProps);
 
-  test('sort legend by label ascending', () => {
-    const chartProps = getChartProps({
-      legendSort: 'asc',
-    });
-    const transformed = transformProps(chartProps as EchartsPieChartProps);
+  expect((transformed.echartOptions.legend as any).data).toEqual([
+    'A foo, A bar',
+    'B foo, B bar',
+    'C foo, C bar',
+    'D foo, D bar',
+    'E foo, E bar',
+  ]);
+});
 
-    expect((transformed.echartOptions.legend as any).data).toEqual([
-      'A foo, A bar',
-      'B foo, B bar',
-      'C foo, C bar',
-      'D foo, D bar',
-      'E foo, E bar',
-    ]);
+test('legend sorting sort legend by label descending', () => {
+  const chartProps = getLegendChartProps({
+    legendSort: 'desc',
   });
+  const transformed = transformProps(chartProps as EchartsPieChartProps);
 
-  test('sort legend by label descending', () => {
-    const chartProps = getChartProps({
-      legendSort: 'desc',
-    });
-    const transformed = transformProps(chartProps as EchartsPieChartProps);
-
-    expect((transformed.echartOptions.legend as any).data).toEqual([
-      'E foo, E bar',
-      'D foo, D bar',
-      'C foo, C bar',
-      'B foo, B bar',
-      'A foo, A bar',
-    ]);
-  });
+  expect((transformed.echartOptions.legend as any).data).toEqual([
+    'E foo, E bar',
+    'D foo, D bar',
+    'C foo, C bar',
+    'B foo, B bar',
+    'A foo, A bar',
+  ]);
 });
 
 const LONG_CATEGORY = 'A very long category name that keeps on going';
