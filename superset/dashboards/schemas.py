@@ -15,7 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 import re
-from typing import Any, Mapping, Union
+from collections.abc import Mapping
+from typing import Any, Union
 
 from flask_babel import lazy_gettext as _
 from marshmallow import (

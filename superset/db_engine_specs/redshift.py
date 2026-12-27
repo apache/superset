@@ -19,8 +19,9 @@ from __future__ import annotations
 import logging
 import re
 import warnings
+from collections.abc import Callable
 from re import Pattern
-from typing import Any, Callable
+from typing import Any
 
 import humanize
 import pandas as pd
