@@ -47,10 +47,13 @@ async def restore_canvas_version(
 ) -> RestoreVersionResponse:
     """Restore a canvas to one of its earlier versions.
 
-    Get ``version_uuid`` from list_canvas_versions; never restore the
-    current version. The restore replaces the canvas' definition, title
-    and settings with that version's (sharing stays as it is) and is
-    saved as a new version, so it can be undone too. Placements whose
+    This publishes right away, without a draft, so call it only when the
+    user asks to restore. Get ``version_uuid`` from
+    list_canvas_versions; never restore the current version. The restore
+    replaces the canvas' definition, title and settings with that
+    version's (sharing stays as it is, and saved widgets keep their
+    current content) and is saved as a new version, so it can be undone
+    too. Placements whose
     widgets no longer exist or cannot be placed by you are left out and
     listed in ``skipped_placements``. Only editors of the canvas can
     restore it, and only when version history is enabled. A

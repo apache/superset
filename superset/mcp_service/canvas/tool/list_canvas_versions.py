@@ -45,11 +45,13 @@ async def list_canvas_versions(
     Identify the canvas by numeric ID or UUID (not slug). Only editors of
     the canvas (owners and Admins) can see its history, and only when
     version history is enabled. Pass a version's ``version_uuid`` to
-    restore_canvas_version. A restore replaces the whole canvas
-    definition, so restoring a version's ``previous_version_uuid``
-    discards that version and every later one; to undo only the latest
-    save, use the ``is_current`` version's ``previous_version_uuid``.
-    A null ``changed_by`` is a system change.
+    restore_canvas_version, if available. A restore replaces the whole
+    canvas definition, so restoring a version's
+    ``previous_version_uuid`` discards that version and every later one;
+    to undo only the latest save, use the ``is_current`` version's
+    ``previous_version_uuid``. Versions don't include saved widgets'
+    content, so a restore can't undo an edit to a widget. A null
+    ``changed_by`` is a system change.
 
     Example:
     ```json

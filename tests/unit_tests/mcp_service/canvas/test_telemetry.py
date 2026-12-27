@@ -67,10 +67,6 @@ def test_widget_tools_are_not_canvas_tools() -> None:
         ({"canvas_id": None}, None),
         ({}, None),
         ({"canvas_id": True}, None),
-        # The version tools' shared request shape.
-        ({"request": {"identifier": 7}}, 7),
-        ({"request": {"identifier": "7"}}, 7),
-        ({"request": {"identifier": "exec-overview"}}, None),
         ({"request": "not a mapping"}, None),
         ("not a mapping", None),
         (None, None),
@@ -80,6 +76,24 @@ def test_a_canvas_id_is_read_from_params_only_when_it_is_one(
     params: object, expected: int | None
 ) -> None:
     assert canvas_id_from_params(params) == expected
+
+
+@pytest.mark.parametrize(
+    "tool_name,expected",
+    [
+        # The version tools' shared request shape, read only for a
+        # canvas tool: get_chart_info's identifier is a chart.
+        ("list_canvas_versions", 7),
+        ("restore_canvas_version", 7),
+        ("get_chart_info", None),
+        ("list_chart_versions", None),
+        (None, None),
+    ],
+)
+def test_a_request_identifier_is_a_canvas_id_only_for_canvas_tools(
+    tool_name: str | None, expected: int | None
+) -> None:
+    assert canvas_id_from_params({"request": {"identifier": 7}}, tool_name) == expected
 
 
 @pytest.mark.parametrize(

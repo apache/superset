@@ -26,12 +26,14 @@ import pytest
 from fastmcp import Client
 from sqlalchemy.exc import OperationalError
 
+from superset.canvas.definition.validation import Issue
 from superset.canvas.definition.versions import DefinitionVersionError
 from superset.commands.canvas.exceptions import (
     CanvasForbiddenError,
     CanvasNotFoundError,
     CanvasUpdateFailedError,
     CanvasVersionNotFoundError,
+    DefinitionInvalidError,
 )
 from superset.commands.canvas.restore_version import RestoreResult
 from superset.mcp_service.app import mcp
@@ -272,6 +274,15 @@ async def test_externally_managed_canvas_is_forbidden(env: dict[str, Mock]) -> N
             False,
             True,
         ),
+        (
+            DefinitionInvalidError(
+                "invalid",
+                issues=[Issue("/nodes/chart", "Unknown placement")],
+            ),
+            "RestoreRefused",
+            False,
+            False,
+        ),
         (CanvasUpdateFailedError(), "InternalError", False, False),
         # The real command wraps SQLAlchemy errors in failed_exc; this case
         # guards the fallback for any exception it does not wrap.
@@ -301,6 +312,11 @@ async def test_command_failures_map_to_stable_error_types(
     assert content["new_version"] is None
     if passes_text:
         assert content["error"] == str(raised)
+    if isinstance(raised, DefinitionInvalidError):
+        assert content["error"] == (
+            "That version's definition is no longer valid: "
+            "/nodes/chart: Unknown placement"
+        )
     assert "secret dsn" not in content["error"]
     if error_type == "InternalError":
         env["rollback"].assert_called()

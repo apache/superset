@@ -534,6 +534,7 @@ def _restore_refusal(obj: VersionedObject, ex: Exception) -> Refusal | None:
     """
     # pylint: disable=import-outside-toplevel
     from superset.canvas.definition.versions import DefinitionVersionError
+    from superset.commands.canvas.exceptions import DefinitionInvalidError
     from superset.commands.exceptions import TimeRangeLimitsRestoreError
     from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
     from superset.versioning.restore import (
@@ -557,6 +558,12 @@ def _restore_refusal(obj: VersionedObject, ex: Exception) -> Refusal | None:
             f"This {obj.noun} cannot be restored by you: you are not an editor, "
             "or it is managed outside Superset. Do not retry.",
             permission_denied=True,
+        )
+    if isinstance(ex, DefinitionInvalidError):
+        issues: str = "; ".join(f"{issue.path}: {issue.message}" for issue in ex.issues)
+        return Refusal(
+            "RestoreRefused",
+            f"That version's definition is no longer valid: {issues or ex}",
         )
     if isinstance(ex, DefinitionVersionError):
         # A canvas version saved under a definition version this Superset
