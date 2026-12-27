@@ -16,19 +16,17 @@
 # under the License.
 from __future__ import annotations
 
+import builtins
 import logging
 import uuid as uuid_lib
+from collections.abc import Sequence
 from enum import Enum
 from typing import (
     Any,
     ClassVar,
-    Dict,
     Generic,
     get_args,
-    List,
     Optional,
-    Sequence,
-    Tuple,
     TypeVar,
 )
 
@@ -116,7 +114,7 @@ def _like_op(template: str, case_insensitive: bool = False) -> Any:
 
 
 # Define operator_map as a module-level dict after the enum is defined
-operator_map: Dict[ColumnOperatorEnum, Any] = {
+operator_map: dict[ColumnOperatorEnum, Any] = {
     ColumnOperatorEnum.eq: lambda col, val: col == val,
     ColumnOperatorEnum.ne: lambda col, val: col != val,
     ColumnOperatorEnum.sw: _like_op("{}%"),
@@ -647,7 +645,9 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
 
     @classmethod
     def apply_column_operators(
-        cls, query: Any, column_operators: Optional[List[ColumnOperator]] = None
+        cls,
+        query: Any,
+        column_operators: Optional[builtins.list[ColumnOperator]] = None,
     ) -> Any:
         """
         Apply column operators (list of ColumnOperator) to the query using
@@ -799,7 +799,7 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
         return (related_cls.deleted_at.is_(None),)
 
     @classmethod
-    def get_filterable_columns_and_operators(cls) -> Dict[str, List[str]]:
+    def get_filterable_columns_and_operators(cls) -> dict[str, builtins.list[str]]:
         """
         Returns a dict mapping filterable columns (including hybrid/computed fields if
         present) to their supported operators. Used by MCP tools to dynamically expose
@@ -828,7 +828,7 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
         }
         # You may add custom fields here, e.g.:
         # custom_fields = {"tags": ["eq", "in_", "like"], ...}
-        custom_fields: Dict[str, List[str]] = {}
+        custom_fields: dict[str, list[str]] = {}
 
         # Operators apply_relationship_filter supports for collection
         # relationships. Keep in sync with that method.
@@ -841,7 +841,7 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
             ColumnOperatorEnum.is_not_null,
         ]
 
-        filterable: Dict[str, Any] = {}
+        filterable: dict[str, Any] = {}
         for name, col in columns.items():
             if isinstance(col.type, (sa.String, sa.Text)):
                 filterable[name] = TYPE_OPERATOR_MAP["string"]
@@ -869,7 +869,7 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
         filterable.update(custom_fields)
 
         # Convert enum values to strings for the return type
-        result: Dict[str, List[str]] = {}
+        result: dict[str, list[str]] = {}
         for key, operators in filterable.items():
             if isinstance(operators, list):
                 # Convert enums to strings
@@ -885,10 +885,10 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
     @classmethod
     def _build_query(
         cls,
-        column_operators: Optional[List[ColumnOperator]] = None,
+        column_operators: Optional[builtins.list[ColumnOperator]] = None,
         search: Optional[str] = None,
-        search_columns: Optional[List[str]] = None,
-        custom_filters: Optional[Dict[str, BaseFilter]] = None,
+        search_columns: Optional[builtins.list[str]] = None,
+        custom_filters: Optional[dict[str, BaseFilter]] = None,
         skip_base_filter: bool = False,
         data_model: Optional[SQLAInterface] = None,
     ) -> Any:
@@ -924,17 +924,17 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
     @classmethod
     def list(  # noqa: C901
         cls,
-        column_operators: Optional[List[ColumnOperator]] = None,
+        column_operators: Optional[builtins.list[ColumnOperator]] = None,
         order_column: str = "changed_on",
         order_direction: str = "desc",
         page: int = 0,
         page_size: int = 100,
         search: Optional[str] = None,
-        search_columns: Optional[List[str]] = None,
-        custom_filters: Optional[Dict[str, BaseFilter]] = None,
-        columns: Optional[List[str]] = None,
+        search_columns: Optional[builtins.list[str]] = None,
+        custom_filters: Optional[dict[str, BaseFilter]] = None,
+        columns: Optional[builtins.list[str]] = None,
         with_count: bool = True,
-    ) -> Tuple[List[Any], int]:
+    ) -> tuple[builtins.list[Any], int]:
         """
         Generic list method for filtered, sorted, and paginated results.
         If columns is specified, returns a list of tuples (one per row),
@@ -1033,7 +1033,7 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
     @classmethod
     def count(
         cls,
-        column_operators: Optional[List[ColumnOperator]] = None,
+        column_operators: Optional[builtins.list[ColumnOperator]] = None,
         skip_base_filter: bool = False,
     ) -> int:
         """
