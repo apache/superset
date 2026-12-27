@@ -1380,13 +1380,17 @@ SCOPE_NEUTRAL_TOOLS = frozenset(
         "list_canvases",
         "list_widget_types",
         "update_canvas",
+        "create_annotation_layer",
         "create_dataset",
+        "create_layer_annotation",
         "create_theme",
+        "delete_annotation_layer",
         "delete_chart",
         "delete_dashboard",
         "delete_dataset",
         "delete_dataset_column",
         "delete_dataset_metric",
+        "delete_layer_annotation",
         "duplicate_dashboard",
         "find_users",
         "generate_bug_report",
@@ -1447,6 +1451,8 @@ SCOPE_NEUTRAL_TOOLS = frozenset(
         "remove_chart_from_dashboard",
         "restore_dashboard",
         "save_sql_query",
+        "update_annotation_layer",
+        "update_layer_annotation",
     }
 )
 

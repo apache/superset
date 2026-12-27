@@ -204,6 +204,12 @@ Annotation Layers:
 - get_annotation_layer_info: Get annotation layer details by ID
 - list_layer_annotations: List annotations within a layer (requires layer_id, 1-based pagination)
 - get_layer_annotation_info: Get annotation details by layer_id and annotation_id
+- create_annotation_layer: Create an annotation layer (requires write access)
+- update_annotation_layer: Update an annotation layer's name/description (requires write access)
+- delete_annotation_layer: Delete an annotation layer by ID (requires write access; destructive; fails while it has annotations)
+- create_layer_annotation: Create an annotation in a layer (requires write access)
+- update_layer_annotation: Update an annotation in a layer (requires write access)
+- delete_layer_annotation: Delete an annotation from a layer (requires write access; destructive)
 
 Tag Management:
 - list_tags: List tags with advanced filters (1-based pagination)
@@ -957,10 +963,16 @@ warnings.filterwarnings(
 # with the MCP instance.
 import superset.mcp_service.chart.plugins  # noqa: F401, E402  — registers all chart type plugins
 from superset.mcp_service.annotation_layer.tool import (  # noqa: F401, E402
+    create_annotation_layer,
+    create_layer_annotation,
+    delete_annotation_layer,
+    delete_layer_annotation,
     get_annotation_layer_info,
     get_layer_annotation_info,
     list_annotation_layers,
     list_layer_annotations,
+    update_annotation_layer,
+    update_layer_annotation,
 )
 from superset.mcp_service.canvas.tool import (  # noqa: F401, E402
     apply_canvas_draft_ops,
