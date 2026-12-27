@@ -1360,21 +1360,22 @@ def merge_extra_filters(form_data: dict[str, Any]) -> None:  # noqa: C901
                 if time_extra_value and time_extra_value != NO_TIME_RANGE:
                     form_data[time_extra] = time_extra_value
                     form_data["applied_time_extras"][filter_column] = time_extra_value
-            elif filtr["val"]:
-                # Merge column filters
+            elif (val := filtr["val"]) is not None and val != "" and val != []:
+                # Merge column filters. Only empty selections are skipped:
+                # 0 and False are real values and must reach the query.
                 if (filter_key := get_filter_key(filtr)) in existing_filters:
                     # Check if the filter already exists
-                    if isinstance(filtr["val"], list):
+                    if isinstance(val, list):
                         if isinstance(existing_filters[filter_key], list):
                             # Add filters for unequal lists
                             # order doesn't matter
-                            if set(existing_filters[filter_key]) != set(filtr["val"]):
+                            if set(existing_filters[filter_key]) != set(val):
                                 adhoc_filters.append(simple_filter_to_adhoc(filtr))
                         else:
                             adhoc_filters.append(simple_filter_to_adhoc(filtr))
                     else:
                         # Do not add filter if same value already exists
-                        if filtr["val"] != existing_filters[filter_key]:
+                        if val != existing_filters[filter_key]:
                             adhoc_filters.append(simple_filter_to_adhoc(filtr))
                 else:
                     # Filter not found, add it

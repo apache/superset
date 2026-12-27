@@ -241,3 +241,41 @@ test('Modal keeps its close icon out of the accessible name of the close button'
   expect(icon).toHaveStyle({ fontSize: `${supersetTheme.fontSizeLG}px` });
   expect(screen.getByRole('button', { name: 'Close' })).toContainElement(icon);
 });
+
+test.each([{ draggable: false }, { draggable: true }])(
+  'Modal keeps interactive title content mounted across re-renders (draggable: $draggable)',
+  ({ draggable }) => {
+    const renderModal = (content: string) => (
+      <Modal
+        show
+        onHide={() => {}}
+        title={<Input data-test="title-input" defaultValue="" />}
+        draggable={draggable}
+        name="test"
+      >
+        {content}
+      </Modal>
+    );
+    const { rerender } = render(renderModal('before'));
+
+    const input = screen.getByTestId('title-input');
+    input.focus();
+    fireEvent.change(input, { target: { value: 'New name' } });
+    rerender(renderModal('after'));
+
+    expect(screen.getByText('after')).toBeInTheDocument();
+    expect(screen.getByTestId('title-input')).toBe(input);
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue('New name');
+  },
+);
+
+test('Modal renders its header when the title is empty', () => {
+  render(
+    <Modal show onHide={() => {}} title="" name="test">
+      content
+    </Modal>,
+  );
+
+  expect(document.querySelector('.ant-modal-header')).toBeInTheDocument();
+});
