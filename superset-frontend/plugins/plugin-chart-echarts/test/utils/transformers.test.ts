@@ -372,9 +372,7 @@ test('should stagger labels for multiple events', () => {
     10, 13, 16, 19,
   ]);
 
-  expect(
-    result[0].markLine.data.map(item => item.label?.distance),
-  ).toEqual([
+  expect(result[0].markLine.data.map(item => item.label?.distance)).toEqual([
     [5, 5],
     [5, 23],
     [5, 41],
