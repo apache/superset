@@ -11482,10 +11482,8 @@ msgstr ""
 msgid "If table already exists"
 msgstr "Si la table existe déjà"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid "If you delete this item, you won't be able to recover it."
-msgstr "Si vous supprimez cet élément, vous ne pourrez pas le récupérer."
+msgstr "Si vous supprimez cet élément, vous ne pourrez plus le restaurer."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -16522,20 +16520,14 @@ msgstr "Les destinataires sont séparés par « , » ou « ; »"
 msgid "Records"
 msgstr "Enregistrements"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid "Recover"
-msgstr "Récupérer"
+msgstr "Restaurer"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid "Recover this item"
-msgstr "Récupérer cet élément"
+msgstr "Restaurer cet élément"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid "Recover this item to open it"
-msgstr "Récupérer cet élément pour l'ouvrir"
+msgstr "Restaurez cet élément pour l'ouvrir"
 
 msgid "Rectangle"
 msgstr "Rectangle"
@@ -22249,14 +22241,13 @@ msgid ""
 "recovered."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "The selected %(type)s are used by %(charts)s. Archiving them will make "
 "dependent charts unavailable until they are recovered."
 msgstr ""
 "Les %(type)s sélectionnés sont utilisés par %(charts)s. Leur archivage "
-"rendra les graphiques dépendants indisponibles jusqu'à leur récupération."
+"rendra les graphiques dépendants indisponibles jusqu'à leur restauration."
 
 #, python-format
 msgid ""
@@ -23180,8 +23171,7 @@ msgstr ""
 "Ces %(type)s seront déplacés vers « Archivés récemment » et pourront être"
 " supprimés définitivement lors du prochain nettoyage."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "These %(type)s will be moved to Recently Archived. You can recover them "
 "there within %(days)s day."
@@ -23189,20 +23179,19 @@ msgid_plural ""
 "These %(type)s will be moved to Recently Archived. You can recover them "
 "there within %(days)s days."
 msgstr[0] ""
-"Ces %(type)s seront déplacés vers « Archivés récemment ». Vous pouvez les"
-" y récupérer dans un délai de %(days)s jour."
+"Ces %(type)s seront déplacés vers « Archivés récemment », d'où vous "
+"pourrez les restaurer pendant %(days)s jour."
 msgstr[1] ""
-"Ces %(type)s seront déplacés vers « Archivés récemment ». Vous pouvez les"
-" y récupérer dans un délai de %(days)s jours."
+"Ces %(type)s seront déplacés vers « Archivés récemment », d'où vous "
+"pourrez les restaurer pendant %(days)s jours."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "These %(type)s will be moved to Recently Archived. You can recover them "
 "there."
 msgstr ""
-"Ces %(type)s seront déplacés vers « Archivés récemment ». Vous pouvez les"
-" y récupérer."
+"Ces %(type)s seront déplacés vers « Archivés récemment », d'où vous "
+"pourrez les restaurer."
 
 msgid "These are the datasets this filter will be applied to."
 msgstr "Ce sont les jeux de données sur lesquelles vont s'appliquer les filtres."
@@ -23266,14 +23255,13 @@ msgid ""
 "will make dependent charts unavailable until it is recovered."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "This %(type)s is used by %(charts)s. Archiving it will make dependent "
 "charts unavailable until it is recovered."
 msgstr ""
-"Cet élément (%(type)s) est utilisé par %(charts)s. L'archiver rendra les "
-"graphiques dépendants indisponibles jusqu'à sa récupération."
+"Cet élément (%(type)s) est utilisé par %(charts)s. Son archivage rendra "
+"les graphiques dépendants indisponibles jusqu'à sa restauration."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -23284,8 +23272,7 @@ msgstr ""
 "Cet élément (%(type)s) sera déplacé vers « Archivés récemment » et pourra"
 " être supprimé définitivement lors du prochain nettoyage."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "This %(type)s will be moved to Recently Archived. You can recover it "
 "there within %(days)s day."
@@ -23293,20 +23280,19 @@ msgid_plural ""
 "This %(type)s will be moved to Recently Archived. You can recover it "
 "there within %(days)s days."
 msgstr[0] ""
-"Cet élément (%(type)s) sera déplacé vers « Archivés récemment ». Vous "
-"pouvez l'y récupérer dans un délai de %(days)s jour."
+"Cet élément (%(type)s) sera déplacé vers « Archivés récemment », d'où "
+"vous pourrez le restaurer pendant %(days)s jour."
 msgstr[1] ""
-"Cet élément (%(type)s) sera déplacé vers « Archivés récemment ». Vous "
-"pouvez l'y récupérer dans un délai de %(days)s jours."
+"Cet élément (%(type)s) sera déplacé vers « Archivés récemment », d'où "
+"vous pourrez le restaurer pendant %(days)s jours."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "This %(type)s will be moved to Recently Archived. You can recover it "
 "there."
 msgstr ""
-"Cet élément (%(type)s) sera déplacé vers « Archivés récemment ». Vous "
-"pouvez l'y récupérer."
+"Cet élément (%(type)s) sera déplacé vers « Archivés récemment », d'où "
+"vous pourrez le restaurer."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
