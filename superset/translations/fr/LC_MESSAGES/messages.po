@@ -281,8 +281,7 @@ msgstr ""
 " sur ce mappage échoueraient dans la base de données. Mappez plutôt une "
 "colonne de partition scalaire."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "%(count)s %(label)s"
 msgstr "%(count)s %(label)s"
 
@@ -2795,8 +2794,6 @@ msgstr "Tous les enregistrements"
 msgid "All selected tables already have datasets."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid "All time"
 msgstr "Toute la période"
 
@@ -12284,18 +12281,12 @@ msgstr "Dernier"
 msgid "Last %(duration)s"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid "Last 30 days"
 msgstr "30 derniers jours"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid "Last 7 days"
 msgstr "7 derniers jours"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid "Last 90 days"
 msgstr "90 derniers jours"
 
@@ -19257,8 +19248,6 @@ msgstr ""
 "numériques en mode enregistrements bruts. Notez que la limite de lignes "
 "ne s'applique pas au résultat."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Show all"
 msgstr "Tout afficher"
 
@@ -19303,8 +19292,6 @@ msgstr "Afficher les colonnes vides"
 msgid "Show entries per page"
 msgstr "Afficher le nombre d'éléments par page"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Show fewer"
 msgstr "Afficher moins"
 
@@ -26092,10 +26079,9 @@ msgstr "Vertical (gauche)"
 msgid "View"
 msgstr "Voir"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
+#, python-format
 msgid "View %(type)s"
-msgstr "Afficher %(type)s"
+msgstr "Afficher l'élément (%(type)s)"
 
 msgid "View All »"
 msgstr "Tout voir »"
