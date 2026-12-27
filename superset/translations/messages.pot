@@ -524,6 +524,10 @@ msgid "%s (copy from %s)"
 msgstr ""
 
 #, python-format
+msgid "%s (deleted)"
+msgstr ""
+
+#, python-format
 msgid "%s (missing)"
 msgstr ""
 
@@ -1301,6 +1305,13 @@ msgid "A configured Teams destination key is required"
 msgstr ""
 
 msgid "A dashboard filter or display control has incompatible semantic selections. Dynamic group-by is unsupported on versioned semantic views; remove this chart from that control's scope. For other filters or controls, reset and reselect fields or saved values. If it targets another semantic view, remove this chart from its scope."
+msgstr ""
+
+msgid "A dashboard filter this report refers to no longer exists. Update the report to refer to active filters."
+msgstr ""
+
+#, python-format
+msgid "A dashboard filter this report uses no longer exists: %(filters)s. The report will not be sent until you remove or replace it."
 msgstr ""
 
 msgid "A database error occurred. Please try again shortly."
@@ -3605,6 +3616,10 @@ msgstr ""
 
 #, python-format
 msgid "Cannot find the table (%s) metadata."
+msgstr ""
+
+#, python-format
+msgid "Cannot flatten the result: the column(s) %(names)s are present both as an index level and as a column. Rename or remove the duplicate column or dimension."
 msgstr ""
 
 msgid "Cannot have multiple credentials for the SSH Tunnel"
@@ -6801,6 +6816,9 @@ msgstr ""
 msgid "Drag columns and metrics here to customize tooltip content. Order matters - items will appear in the same order in tooltips. Click the button to manually select columns and metrics."
 msgstr ""
 
+msgid "Drag to move"
+msgstr ""
+
 msgid "Drag to reorder"
 msgstr ""
 
@@ -8074,6 +8092,10 @@ msgid "Failed to export chart data. Please try again or contact your administrat
 msgstr ""
 
 msgid "Failed to fetch API keys"
+msgstr ""
+
+#, python-format
+msgid "Failed to fetch user info: %s"
 msgstr ""
 
 msgid "Failed to generate chart edit URL"
@@ -11169,6 +11191,9 @@ msgstr ""
 msgid "New"
 msgstr ""
 
+msgid "New canvas"
+msgstr ""
+
 msgid "New chart"
 msgstr ""
 
@@ -12064,9 +12089,6 @@ msgid "Options"
 msgstr ""
 
 msgid "Options outside the time range limit are disabled."
-msgstr ""
-
-msgid "Options unavailable: the semantic view has changed"
 msgstr ""
 
 msgid "Or choose from all databases"
@@ -16581,6 +16603,13 @@ msgstr ""
 msgid "The canvas was replaced since this draft started, so all your changes were reapplied to it without checking what they overwrite. Review them, then save."
 msgstr ""
 
+msgid "The canvas was saved after its history loaded, so the restore was cancelled to keep that save. Reload the history and choose the version to restore again."
+msgstr ""
+
+#, python-format
+msgid "The canvas could not be renamed: %s"
+msgstr ""
+
 #, python-format
 msgid "The canvas will be restored to %s."
 msgstr ""
@@ -16707,6 +16736,9 @@ msgid "The dashboard has been saved"
 msgstr ""
 
 msgid "The dashboard layout (position_json) is not a JSON object"
+msgstr ""
+
+msgid "The dashboard tab this report was sending no longer exists. Select a tab before saving, or the report will send the whole dashboard."
 msgstr ""
 
 msgid "The dashboard this report targets was deleted. Restore the dashboard, or update the report to point at an active dashboard."
@@ -17544,6 +17576,9 @@ msgstr ""
 msgid "The values overlap other breakpoint values"
 msgstr ""
 
+msgid "The version list could not be reloaded, so Restore is unavailable."
+msgstr ""
+
 msgid "The version of the service"
 msgstr ""
 
@@ -18262,6 +18297,9 @@ msgid_plural "These filters need a value before the changes can be applied: %s"
 msgstr[0] ""
 msgstr[1] ""
 
+msgid "This filter's semantic view changed; an editor has to update the filter."
+msgstr ""
+
 msgid "This folder is currently empty"
 msgstr ""
 
@@ -18392,6 +18430,10 @@ msgid "This placement has no data binding."
 msgstr ""
 
 msgid "This query asks for more rows than this semantic provider can return. Request fewer rows, add filters, or go back to an earlier page."
+msgstr ""
+
+#, python-format
+msgid "This report refers to %(missing)s, which no longer exists on the dashboard. Update the report to refer to active filters."
 msgstr ""
 
 #, python-format
@@ -19396,6 +19438,9 @@ msgid "Unknown user"
 msgstr ""
 
 msgid "Unknown value"
+msgstr ""
+
+msgid "Unnamed filter"
 msgstr ""
 
 msgid "Unpin"

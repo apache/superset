@@ -45,7 +45,11 @@ export function colorFromBounds(
         .domain([min, (max + min) / 2, max])
         .range([minColor, 'grey', maxColor]);
 
-      return colorScale(value || 0) || null;
+      if (value === null || value === undefined) {
+        return null;
+      }
+
+      return colorScale(value) || null;
     }
 
     if (min !== null && min !== undefined)

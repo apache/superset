@@ -34,11 +34,16 @@
     "oxlint": "^1.95.0",
     "oxlint-tsgolint": "^7.0.2007",
     "tscw-config": "^1.1.2",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   },
   "engines": {
     "node": "^26.14.0",
     "npm": "^11.21.3"
+  },
+  "allowScripts": {
+    "esbuild": false,
+    "fsevents": false,
+    "unix-dgram": false
   }
 }
