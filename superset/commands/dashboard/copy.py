@@ -59,12 +59,11 @@ class CopyDashboardCommand(BaseCommand):
             self._properties.pop("adjust_time_ranges", False)
         )
         self._fingerprint: str | None = self._properties.pop(FINGERPRINT_KEY, None)
-        self._adjustments: list[TimeRangeAdjustment] = []
         self._source_key = str(original_dash.uuid) if original_dash.uuid else ""
 
     @transaction(on_error=partial(on_error, reraise=DashboardCopyError))
     def run(self) -> Dashboard:
-        self.validate()
+        properties, adjustments = self._load_properties()
         # Declare the high-level avenue before the copy touches the
         # session. The change-record listener stamps
         # ``version_transaction.action_kind = 'clone'`` so the new
@@ -78,15 +77,24 @@ class CopyDashboardCommand(BaseCommand):
         from superset.versioning.changes import ACTION_KIND_CLONE, ACTION_KIND_KEY
 
         db.session.info[ACTION_KIND_KEY] = ACTION_KIND_CLONE
-        dashboard = DashboardDAO.copy_dashboard(self._original_dash, self._properties)
+        dashboard = DashboardDAO.copy_dashboard(self._original_dash, properties)
         if errors := fit_copy_filter_defaults(
-            dashboard, datetime.now(), self._adjustments, self._source_key
+            dashboard, datetime.now(), adjustments, self._source_key
         ):
             raise DashboardInvalidError(exceptions=[ValidationError(errors)])
-        check_consent(self._adjustments, self._adjust_time_ranges, self._fingerprint)
+        check_consent(adjustments, self._adjust_time_ranges, self._fingerprint)
         return dashboard
 
     def validate(self) -> None:
+        self._load_properties()
+
+    def _load_properties(self) -> tuple[dict[str, Any], list[TimeRangeAdjustment]]:
+        """
+        Check the submitted data and return what the copy is made from.
+
+        The time range limits are clamped on a copy of ``self._properties``,
+        returned with the limits that changed.
+        """
         if not self._properties.get("dashboard_title") or not self._properties.get(
             "json_metadata"
         ):
@@ -115,7 +123,7 @@ class CopyDashboardCommand(BaseCommand):
             )
         if errors:
             raise DashboardInvalidError(exceptions=[ValidationError(errors)])
-        self._adjustments = []
+        adjustments: list[TimeRangeAdjustment] = []
         if TIME_RANGE_LIMITS_KEY in metadata:
             raw = metadata[TIME_RANGE_LIMITS_KEY]
             try:
@@ -129,10 +137,11 @@ class CopyDashboardCommand(BaseCommand):
                 raise DashboardInvalidError(
                     exceptions=[ValidationError(errors)]
                 ) from ex
-            self._adjustments = limit_adjustments(
+            adjustments = limit_adjustments(
                 self._properties["dashboard_title"],
                 raw,
                 metadata[TIME_RANGE_LIMITS_KEY],
                 self._source_key,
             )
-        self._properties["json_metadata"] = json.dumps(metadata)
+        properties = {**self._properties, "json_metadata": json.dumps(metadata)}
+        return properties, adjustments

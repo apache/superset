@@ -181,6 +181,45 @@ def test_copy_dashboard_asks_before_adjusting_time_ranges(
 
 
 @with_feature_flags(TIME_RANGE_LIMITS=True)
+def test_copy_dashboard_validate_does_not_change_command_state(
+    session: Session, mocker: MockerFixture
+) -> None:
+    """Clamping the limits in ``validate()`` leaves the submitted data alone."""
+    source = stale_source(session)
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": span_policy(12)})
+    mocker.patch.object(security_manager, "is_editor", return_value=True)
+    command = CopyDashboardCommand(source, COPY_DATA)
+    before = dict(vars(command))
+
+    command.validate()
+
+    assert vars(command) == before
+    assert command._properties == {
+        "dashboard_title": "Copy",
+        "json_metadata": '{"positions": {}}',
+    }
+
+
+@with_feature_flags(TIME_RANGE_LIMITS=True)
+def test_copy_dashboard_asks_for_every_change_after_a_separate_validate(
+    session: Session, mocker: MockerFixture
+) -> None:
+    """Calling ``validate()`` first doesn't hide the clamped limit from the
+    changes the user is asked to agree to."""
+    source = stale_source(session)
+    expected = copy_adjustments(source)
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": span_policy(12)})
+    mocker.patch.object(security_manager, "is_editor", return_value=True)
+    command = CopyDashboardCommand(source, COPY_DATA)
+
+    command.validate()
+    with pytest.raises(TimeRangeAdjustmentsRequiredError) as excinfo:
+        command.run()
+
+    assert excinfo.value.payload() == expected
+
+
+@with_feature_flags(TIME_RANGE_LIMITS=True)
 def test_copy_dashboard_asks_again_when_the_changes_differ_from_the_preview(
     session: Session, mocker: MockerFixture
 ) -> None:
