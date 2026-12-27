@@ -6622,7 +6622,7 @@ msgid "Create or select schema..."
 msgstr "Créer ou sélectionner schéma..."
 
 msgid "Created"
-msgstr "Crée"
+msgstr "Créé"
 
 msgid "Created by"
 msgstr "Créé par"
@@ -22868,7 +22868,7 @@ msgstr "Il y a eu un problème lors de la suppression du thème sélectionnée: 
 
 #, python-format
 msgid "There was an issue deleting: %s"
-msgstr "Il y a eu un problème lors de la suppression de : %s"
+msgstr "Il y a eu un problème lors de la suppression : %s"
 
 #, python-format
 msgid "There was an issue duplicating the %s."
