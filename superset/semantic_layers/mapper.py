@@ -25,11 +25,11 @@ single dataframe.
 """
 
 import logging
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, tzinfo
 from time import time as current_time
-from typing import Any, cast, ParamSpec, Sequence, TypeGuard, TypeVar
+from typing import Any, cast, ParamSpec, TypeGuard, TypeVar
 from zoneinfo import ZoneInfo
 
 import isodate

@@ -17,7 +17,8 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Iterable, Optional, TYPE_CHECKING
+from collections.abc import Iterable
+from typing import Any, Optional, TYPE_CHECKING
 
 import pandas as pd
 from flask import current_app as app
