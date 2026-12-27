@@ -94,23 +94,27 @@ class ExcelReader(BaseDataReader):
             raise DatabaseUploadFailed(_("Error reading Excel file")) from ex
 
     def file_metadata(self, file: FileStorage) -> FileMetadata:
+        """
+        Read the sheet names and column names of each sheet of an Excel file
+
+        :return: file metadata
+        :throws DatabaseUploadFailed: if there is an error reading the file
+        """
         try:
             excel_file = pd.ExcelFile(file)
+            result: FileMetadata = {"items": []}
+            for sheet in excel_file.sheet_names:
+                df = excel_file.parse(sheet, nrows=ROWS_TO_READ_METADATA)
+                result["items"].append(
+                    {
+                        "sheet_name": sheet,
+                        "column_names": df.columns.tolist(),
+                    }
+                )
         except (ValueError, AssertionError) as ex:
             raise DatabaseUploadFailed(
                 message=_("Excel file format cannot be determined")
             ) from ex
-
-        sheet_names = excel_file.sheet_names
-
-        result: FileMetadata = {"items": []}
-        for sheet in sheet_names:
-            df = excel_file.parse(sheet, nrows=ROWS_TO_READ_METADATA)
-            column_names = df.columns.tolist()
-            result["items"].append(
-                {
-                    "sheet_name": sheet,
-                    "column_names": column_names,
-                }
-            )
+        except Exception as ex:
+            raise DatabaseUploadFailed(_("Error reading Excel file")) from ex
         return result

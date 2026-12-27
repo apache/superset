@@ -24,15 +24,13 @@ import re
 import secrets
 import time
 from collections import defaultdict
-from collections.abc import Set as AbstractSet
+from collections.abc import Callable, Iterator, Set as AbstractSet
 from contextlib import contextmanager
 from math import ceil
 from types import SimpleNamespace
 from typing import (
     Any,
-    Callable,
     cast,
-    Iterator,
     Literal,
     NamedTuple,
     Optional,

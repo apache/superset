@@ -22,12 +22,13 @@ Tests for the get_chart_data request schema and chart type fallback handling.
 import asyncio
 import importlib
 import logging
+from collections.abc import Callable
 from contextlib import nullcontext
 from datetime import datetime, time as dt_time, timezone
 from decimal import Decimal
 from enum import Enum
 from types import SimpleNamespace
-from typing import Any, Callable, cast
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 from uuid import UUID
 
@@ -1937,7 +1938,7 @@ async def test_get_chart_data_explore_state_ignores_saved_chart_labels(
         cached_form_data={**_UNSAVED_TABLE_FORM_DATA, "datasource": "2__table"},
     )
     assert data["columns"][0]["name"] == "sum__net"
-    assert data["columns"][0]["display_name"] == "Sum  Net"
+    assert data["columns"][0]["display_name"] == "Sum Net"
 
 
 @pytest.mark.asyncio
@@ -1953,7 +1954,7 @@ async def test_get_chart_data_stale_query_context_ignores_saved_chart_labels(
         labels={"sum__net": "Net Revenue (USD)"},
         query_datasource={"id": 2, "type": "table"},
     )
-    assert data["columns"][0]["display_name"] == "Sum  Net"
+    assert data["columns"][0]["display_name"] == "Sum Net"
 
 
 @pytest.mark.asyncio
@@ -1966,7 +1967,7 @@ async def test_get_chart_data_semantic_view_keeps_title_case(
         datasource=SimpleNamespace(),
         labels={"sum__net": "Net Revenue (USD)"},
     )
-    assert data["columns"][0]["display_name"] == "Sum  Net"
+    assert data["columns"][0]["display_name"] == "Sum Net"
 
 
 @pytest.mark.asyncio

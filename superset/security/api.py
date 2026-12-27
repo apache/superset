@@ -16,8 +16,9 @@
 # under the License.
 import logging
 import threading
+from collections.abc import Callable
 from dataclasses import asdict
-from typing import Any, Callable
+from typing import Any
 
 from flask import after_this_request, current_app, g, request, Response, session
 from flask_appbuilder import expose
