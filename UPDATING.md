@@ -89,6 +89,22 @@ assists people when migrating to a new version.
   selection can reach no temporal dimension, the refusal reports
   `error_code="UNRELATED_FIELDS"`. `time_range="No filter"` filters nothing and
   is not applied to any dimension.
+- [48510](https://github.com/apache/superset/pull/48510): **Breaking:** an
+  overwrite import refused because it changes a database's connection without
+  the database password, or its SSH tunnel endpoint without the tunnel
+  credentials, returns HTTP 400 instead of 500, as the Secure Extra refusal
+  already did. This applies to database import (`/api/v1/database/import/`),
+  assets import (`/api/v1/assets/import/`) and dashboard import with
+  `overwrite_all` (`/api/v1/dashboard/import/`). An OAuth2 endpoint change
+  without the client secret still returns 422 from these routes. An import
+  whose database file has a masked value in a plain `encrypted_extra` ("Must
+  provide value for masked_encrypted_extra field") also returns 400 instead of
+  500, with or without overwrite, from those three routes and from chart,
+  dataset and saved query import (`/api/v1/chart/import/`,
+  `/api/v1/dataset/import/`, `/api/v1/saved_query/import/`). Code that calls
+  the lower-level `import_database` helper directly gets `ImportRefusedError`,
+  a subclass of `ImportFailedError`, for all five refusals. What gets refused
+  is unchanged.
 - [48373](https://github.com/apache/superset/pull/48373): On a dataset with a
   timezone (`"timezone"` in its extra settings), relative time ranges such as
   `Current day`, `Last week` or `now` are now resolved on that timezone's clock
@@ -133,8 +149,9 @@ assists people when migrating to a new version.
 - [48287](https://github.com/apache/superset/pull/48287): An overwrite import
   that changes only a database's engine parameters (`engine_params` in `extra`,
   for example `pool_size` or a timeout) with no database password supplied is
-  now refused, as one that changes the SQLAlchemy URI already was. Supply the
-  password with the import, or update the connection first.
+  now refused, as one that changes the SQLAlchemy URI already was. A stored
+  `extra` that isn't a JSON object counts as changed. Supply the password with
+  the import, or update the connection first.
 - [48425](https://github.com/apache/superset/pull/48425): **Breaking:** when
   Superset builds a chart's query on the server from saved form data (the MCP
   chart tools, the dashboard Excel export, and the query context generated for
@@ -149,6 +166,26 @@ assists people when migrating to a new version.
   `superset charts backfill-query-context`) are not rewritten: paths that read
   the stored context keep the ascending order until the chart is re-saved in
   Explore.
+- [48608](https://github.com/apache/superset/pull/48608): **Breaking:** two
+  sort-direction defaults change:
+  - The Table and Table V2 `buildQuery` (`@superset-ui/plugin-chart-table`,
+    `@superset-ui/plugin-chart-ag-grid-table`) now sort a Sort-by metric
+    descending when the form data has no `order_desc`, the control's default.
+    They used to sort ascending. Explore and dashboards fill in the control's
+    default before building the query, so they are unaffected. Code that
+    calls `buildQuery` directly, or `ChartClient` / `ChartDataProvider` with
+    form data that leaves `order_desc` out, gets descending order now (and,
+    with a row limit, possibly different rows). Pass `order_desc: false` to
+    keep ascending.
+  - On the server paths listed under 48425 above, a Pivot Table, Handlebars,
+    Bubble or ECharts timeseries chart saved with `order_desc: null` now sorts
+    its sort metric ascending, and a timeseries series limit keeps the lowest
+    series, as on dashboards and from a direct `buildQuery`. It used to be
+    descending. Explore replaces a null with the control's default, so it
+    shows descending there, and saving the chart from Explore stores `true`.
+    A missing `order_desc` still sorts descending. On a Mixed Chart, query B
+    with no saved `order_desc_b` now takes that control's default,
+    descending, as on dashboards, rather than query A's direction.
 - [47012](https://github.com/apache/superset/pull/47012): Custom dashboard CSS
   can no longer reference absolute or protocol-relative URLs (`url(https://...)`,
   `url(//...)`, or a string URL inside `image-set(...)`), matching the existing
@@ -242,7 +279,12 @@ assists people when migrating to a new version.
   autocommit on, so turn off any client setting that opens a transaction
   automatically. If the metadata tables aren't on the default `search_path`,
   use the schema-qualified name the check prints in the `DROP`, and
-  `ON <schema>.ab_user` in the `CREATE`.
+  `ON <schema>.ab_user` in the `CREATE`. Installs that track `master` and are
+  already stamped at `f72b6e9c104a` can have the same problem with
+  `idx_oauth2_tokens_database_id`: if the check lists it, drop it the same way
+  and run
+  `CREATE INDEX CONCURRENTLY idx_oauth2_tokens_database_id ON database_user_oauth2_tokens (database_id)`
+  (`ON <schema>.database_user_oauth2_tokens` if the tables aren't on the default `search_path`).
 - **Breaking:** Import failures on the chart, dataset, database and saved-query
   `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
   one of those bundles, are reported the way dashboard imports have been since
@@ -250,9 +292,10 @@ assists people when migrating to a new version.
   connection, credential or catalog problem) now returns 400 instead of 500,
   and a permission failure returns 403. The message names the failing file or
   import step (charts are imported together and reported as `chart bundle`; a
-  data load that fails unexpectedly after a bundle's files are imported is
-  reported against the bundle, such as `dataset bundle` or `database bundle`),
-  says how to recover, and carries a reference to the server log entry.
+  dataset's data load that fails after a bundle's files are imported is
+  reported against that dataset's file, and a database error there returns 400
+  like one during the import step), says how to recover, and carries a
+  reference to the server log entry.
   Unexpected errors still return 500. The dataset endpoint still returns 422
   for a catalog its connection does not allow; the same failure inside a chart
   or database bundle returns 400. Code calling the import commands directly
@@ -266,7 +309,19 @@ assists people when migrating to a new version.
   `DataError` (#47356), or a driver error the database's engine spec maps to an
   unknown column, table, schema or object or a syntax error, such as SQLite's
   `no such column` (#47987). The 422 body carries the driver's message.
-  Connection and other server-side failures still return 500.
+  Connection and other server-side failures while running the dataset's SQL
+  still return 500. A failure to read a physical table's metadata (for example
+  a SQLite database file that can't be opened) returns 422 "Dataset could not
+  be updated.", as it did before.
+- `PUT /api/v1/dataset/<pk>?override_columns=true` saves the update before it
+  refreshes the columns. When that refresh fails on the dataset's own SQL, the
+  response is now the same 422 `/refresh` returns, instead of 400, and when it
+  fails to read the table's metadata it is still 422. Both say the dataset was
+  saved but its columns were not refreshed, carry `"saved": true`, and send
+  the saved version's `ETag`, which a client can use as `If-Match` on its next
+  save. Any other refresh failure, such as a connection failure, keeps its
+  previous status and message, and its response also carries `"saved": true`
+  and that `ETag`.
 - Strict table-name matching (SQL Lab, alert/report SQL, MCP `execute_sql` and
   the Superset meta database) now considers only physical datasets. A role
   whose only grant on a table is `datasource_access` on a virtual (SQL-backed)
@@ -569,6 +624,14 @@ assists people when migrating to a new version.
   users who had chosen dark mode are returned to light mode. Define
   `THEME_DARK` again to keep dark mode available.
 
+- A report whose dashboard native filter was deleted no longer delivers
+  anyway. Such a report is refused at execution time and its run is recorded as
+  an error rather than a success that quietly sends the unfiltered dashboard.
+  Switching a report back on is also rejected until it refers to filters and
+  tabs that still exist. Reports carrying a stale filter that previously
+  appeared to succeed will start reporting the error instead; repoint or remove
+  the filter to restore delivery.
+
 - The default Superset Docker image now uses Python 3.12.
 - [47111](https://github.com/apache/superset/pull/47111): The `pip` bundled with the system Python is
   removed from the Docker images, and the `lean` and default (`superset`) images no longer ship `pip` at
@@ -860,6 +923,13 @@ assists people when migrating to a new version.
   The old `"Query execution failed:"` and `"Database error:"` message prefixes
   are removed. Clients matching error types or message prefixes should handle
   these changes.
+
+- Chart-data requests with `result_type=samples` on a semantic view return
+  HTTP 400 instead of returning rows where the provider previously allowed it.
+  Semantic views do not expose raw row samples; use a dataset for raw rows.
+  Unsupported `samples` and `drill_detail` requests, including per-query
+  overrides, are refused before contribution totals or async task submission
+  rather than accepting async work with HTTP 202 and failing later.
 
 - Some semantic view refusals now say what to change. A query that groups,
   orders or ranks by a dimension its metrics can't be combined with names that

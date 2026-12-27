@@ -75,6 +75,26 @@ test.each([
   },
 );
 
+// A missing direction takes the control's default, descending, as on the
+// server. Saved charts can carry a null, which sorts ascending like false.
+test.each([
+  { orderDesc: true, expectedAscending: false },
+  { orderDesc: false, expectedAscending: true },
+  { orderDesc: undefined, expectedAscending: false },
+  { orderDesc: null, expectedAscending: true },
+])(
+  'orders by the sort-by metric in aggregate mode when order_desc is $orderDesc',
+  ({ orderDesc, expectedAscending }) => {
+    const [query] = buildQueryUncached({
+      ...basicFormData,
+      metrics: ['count', 'sort_metric'],
+      timeseries_limit_metric: 'sort_metric',
+      order_desc: orderDesc as boolean | undefined,
+    }).queries;
+    expect(query.orderby).toEqual([['sort_metric', expectedAscending]]);
+  },
+);
+
 test('preserves saved semantic pagination offsets and ordering', () => {
   const saved: TableChartFormData = Object.freeze({
     ...basicFormData,
