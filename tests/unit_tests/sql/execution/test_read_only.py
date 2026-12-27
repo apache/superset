@@ -208,8 +208,8 @@ def test_read_only_survives_celery_submission_and_worker_mutation(
     mock_database.allow_dml = True
     mock_database.db_engine_spec.run_multiple_statements_as_one = as_one
     mocker.patch.dict(current_app.config, {"MUTATE_AFTER_SPLIT": after_split})
-    mock_database.mutate_sql_based_on_config.side_effect = (
-        lambda sql, is_split: final_sql if is_split == after_split else sql
+    mock_database.mutate_sql_based_on_config.side_effect = lambda sql, is_split: (
+        final_sql if is_split == after_split else sql
     )
     conn = setup_mock_raw_connection(mock_database)
     mocker.patch.object(celery_task, "_get_query", return_value=mock_query)

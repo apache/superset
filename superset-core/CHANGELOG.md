@@ -99,6 +99,9 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 - `superset_core.widgets.base.PARTIAL_VALUES`, set in the validation context while
   `Widget.get_control_schema` parses a form being edited, so a controls model can
   hold a cross-field rule for `validate_control_values` alone.
+- `Widget.stacks_children(props)`: whether a container, as its props set it, stacks
+  its children one to a row of its own height, as a vertical filter bar does. Its
+  children's row span limits don't apply there. No by default.
 - `x-preserve-on-omit` in a control field's `json_schema_extra` dict: a
   replacement write that leaves that top-level control out keeps its saved
   value. With `x-hidden` as well, `Widget.get_control_schema(for_mcp=True)`

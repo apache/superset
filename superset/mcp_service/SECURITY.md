@@ -228,8 +228,10 @@ MCP-specific guest secret or audience is introduced.
 
 ```python
 # superset_config.py
-FEATURE_FLAGS = {"EMBEDDED_SUPERSET": True}   # prerequisite — guest tokens only exist here
-MCP_EMBEDDED_GUEST_AUTH_ENABLED = True        # opt-in for the MCP transport (default False)
+FEATURE_FLAGS = {
+    "EMBEDDED_SUPERSET": True
+}  # prerequisite — guest tokens only exist here
+MCP_EMBEDDED_GUEST_AUTH_ENABLED = True  # opt-in for the MCP transport (default False)
 ```
 
 **How it works**
@@ -408,6 +410,7 @@ All listing operations automatically filter by user access:
 ```python
 from superset import security_manager
 
+
 def has_dataset_access(dataset: SqlaTable) -> bool:
     """Check if g.user can access dataset."""
     if hasattr(g, "user") and g.user:
@@ -487,8 +490,8 @@ The MCP service configures sessions for authentication context:
 ```python
 # superset_config.py
 MCP_SESSION_CONFIG = {
-    "SESSION_COOKIE_HTTPONLY": True,      # Prevent JavaScript access
-    "SESSION_COOKIE_SECURE": True,        # HTTPS only (production)
+    "SESSION_COOKIE_HTTPONLY": True,  # Prevent JavaScript access
+    "SESSION_COOKIE_SECURE": True,  # HTTPS only (production)
     "SESSION_COOKIE_SAMESITE": "Strict",  # CSRF protection
     "SESSION_COOKIE_NAME": "superset_session",
     "PERMANENT_SESSION_LIFETIME": 86400,  # 24 hours
@@ -579,10 +582,10 @@ Without HTTPS:
 **Recommended Production Settings**:
 ```python
 MCP_SESSION_CONFIG = {
-    "SESSION_COOKIE_HTTPONLY": True,      # Always
-    "SESSION_COOKIE_SECURE": True,        # Always (HTTPS required)
+    "SESSION_COOKIE_HTTPONLY": True,  # Always
+    "SESSION_COOKIE_SECURE": True,  # Always (HTTPS required)
     "SESSION_COOKIE_SAMESITE": "Strict",  # Recommended
-    "PERMANENT_SESSION_LIFETIME": 3600,   # 1 hour (adjust as needed)
+    "PERMANENT_SESSION_LIFETIME": 3600,  # 1 hour (adjust as needed)
 }
 ```
 
@@ -594,11 +597,7 @@ The MCP service logs basic authentication events:
 
 ```python
 # In @mcp_auth_hook
-logger.debug(
-    "MCP tool call: user=%s, tool=%s",
-    user.username,
-    tool_func.__name__
-)
+logger.debug("MCP tool call: user=%s, tool=%s", user.username, tool_func.__name__)
 ```
 
 **What's Logged**:
@@ -622,6 +621,7 @@ For production deployments, implement structured logging:
 import logging
 import json
 
+
 class StructuredFormatter(logging.Formatter):
     def format(self, record):
         log_data = {
@@ -638,6 +638,7 @@ class StructuredFormatter(logging.Formatter):
             "error": getattr(record, "error", None),
         }
         return json.dumps(log_data)
+
 
 # Apply formatter
 handler = logging.StreamHandler()
@@ -685,9 +686,7 @@ logging.getLogger("superset.mcp_service").addHandler(handler)
 ```python
 import logging.handlers
 
-syslog_handler = logging.handlers.SysLogHandler(
-    address=("syslog.company.com", 514)
-)
+syslog_handler = logging.handlers.SysLogHandler(address=("syslog.company.com", 514))
 logging.getLogger("superset.mcp_service").addHandler(syslog_handler)
 ```
 
@@ -707,8 +706,7 @@ handler.setFormatter(StructuredFormatter())
 import watchtower
 
 handler = watchtower.CloudWatchLogHandler(
-    log_group="/superset/mcp",
-    stream_name="mcp-service"
+    log_group="/superset/mcp", stream_name="mcp-service"
 )
 logging.getLogger("superset.mcp_service").addHandler(handler)
 ```
