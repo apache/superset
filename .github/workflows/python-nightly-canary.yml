@@ -64,7 +64,7 @@ jobs:
         run: uv pip install --system -e ".[hive,impala]"
       # Same suite as Python-Unit, whose babel_update.sh tests need gettext.
       - name: Install gettext tools
-        uses: awalsh128/cache-apt-pkgs-action@54581a8d1a80cd2e5c3a14980b06d1d12531a9a0 # v2.0.1
+        uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82 # v2.0.4
         with:
           packages: gettext
           version: 1.0
@@ -142,7 +142,7 @@ jobs:
           ./scripts/python_tests.sh --no-cov
 
   # superset-extensions-cli's package tests on "next". Otherwise the same as
-  # superset-extensions-cli.yml, without its change detection (a nightly run
+  # superset-python-checks.yml, without its change detection (a nightly run
   # checks everything) and without the coverage uploads.
   extensions-cli:
     if: github.event_name != 'schedule' || github.repository == 'apache/superset'

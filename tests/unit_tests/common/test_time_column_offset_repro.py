@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""Regression test for SC-111332.
+"""Regression test for time offsets with an overridden time column.
 
 When a chart has a Time Comparison (time offset, e.g. ``1 year ago``) and the
 Time Column driving the temporal x-axis is overridden on a dashboard to a

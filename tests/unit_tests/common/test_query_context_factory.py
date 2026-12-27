@@ -422,7 +422,7 @@ class TestQueryContextFactory:
         # Only the underlying expression is swapped to the overridden Time
         # Column; the column keeps its original label so the offset join, the
         # post-processing pivot and the frontend continue to reference it by the
-        # label the saved chart advertises (see SC-111332).
+        # label the saved chart advertises (see test_time_column_offset_repro.py).
         assert query_object.columns[0]["sqlExpression"] == "P1D"
         assert query_object.columns[0]["label"] == "ds"
 

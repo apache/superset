@@ -29,11 +29,11 @@ export const Basic: StoryFn<typeof TimeCell> = args => <TimeCell {...args} />;
 
 Basic.args = {
   value: new Date('2015-07-02T16:16:00Z').getTime(),
+  format: TimeFormats.DATABASE_DATETIME,
 };
 
 Basic.argTypes = {
   format: {
-    defaultValue: TimeFormats.DATABASE_DATETIME,
     control: 'select',
     options: Object.values(TimeFormats),
   },

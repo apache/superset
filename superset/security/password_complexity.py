@@ -18,9 +18,12 @@
 
 Wired in via ``FAB_PASSWORD_COMPLEXITY_VALIDATOR`` (with
 ``FAB_PASSWORD_COMPLEXITY_ENABLED``). Flask-AppBuilder runs this callable from
-both the WTForms password fields (self-registration, user edit, reset password)
-and the User REST API, so a single function enforces the policy across all
-password-setting flows.
+both the WTForms password fields (user add, reset password) and the User REST
+API, and Superset runs it on the profile and password-recovery endpoints.
+
+It is not run for self-registration (FAB's ``RegisterUserDBForm`` has no
+complexity validator) or for the ``superset fab create-admin``,
+``create-user`` and ``reset-password`` CLI commands.
 
 The default policy is a minimum length plus a common-password blocklist —
 intentionally less draconian than FAB's built-in ``default_password_complexity``

@@ -16,8 +16,17 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ChartProps } from '@superset-ui/core';
+import {
+  ChartProps,
+  QueryMode,
+  SMART_DATE_ID,
+  TimeGranularity,
+} from '@superset-ui/core';
 import { supersetTheme } from '@apache-superset/core/theme';
+import {
+  ColorSchemeEnum,
+  getBasicColorStyle,
+} from '@superset-ui/chart-controls';
 import { render, screen } from '@superset-ui/core/spec';
 import { withChartDisplayLabels } from 'src/dashboard/util/withChartDisplayLabels';
 import TableChart from '../src/TableChart';
@@ -54,5 +63,60 @@ test('renders authorized chart display labels in table headers without changing 
   );
   expect(transformed.data[0]).toEqual(
     expect.objectContaining({ name: 'Michael', sum__num: 2467063 }),
+  );
+});
+
+test.each([
+  [QueryMode.Aggregate, SMART_DATE_ID, '2020-05-10 08:35:05 — 08:35:09'],
+  [QueryMode.Aggregate, '%H:%M:%S', '08:35:05'],
+  [QueryMode.Raw, SMART_DATE_ID, '2020-05-10T08:35:05'],
+] as const)(
+  'formats PT5S with query mode %s and format %s',
+  (queryMode, format, expected) => {
+    const transformed = transformProps({
+      ...testData.basic,
+      formData: {
+        ...testData.basic.formData,
+        queryMode,
+        timeGrainSqla: TimeGranularity.FIVE_SECONDS,
+        tableTimestampFormat: format,
+      },
+      rawFormData: {
+        ...testData.basic.rawFormData,
+        query_mode: queryMode,
+        time_grain_sqla: TimeGranularity.FIVE_SECONDS,
+        table_timestamp_format: format,
+      },
+      queriesData: [
+        {
+          ...testData.basic.queriesData[0],
+          data: [
+            {
+              ...testData.basic.queriesData[0].data[0],
+              __timestamp: '2020-05-10T08:35:05',
+            },
+          ],
+        },
+      ],
+    });
+    expect(String(transformed.data[0].__timestamp)).toBe(expected);
+  },
+);
+
+test('time-comparison cell backgrounds come from the theme', () => {
+  const props = transformProps(testData.comparison);
+  const green = transformProps({
+    ...testData.comparison,
+    theme: { ...supersetTheme, colorSuccess: '#00ff00' },
+  });
+  // metric_1 went from 10 to 100, an increase, with the Green scheme
+  expect(props.basicColorFormatters?.[0]?.metric_1).toEqual({
+    backgroundColor: getBasicColorStyle(1, ColorSchemeEnum.Green, supersetTheme)
+      .backgroundColor,
+    arrowColor: 'Green',
+    mainArrow: '↑',
+  });
+  expect(green.basicColorFormatters?.[0]?.metric_1?.backgroundColor).toBe(
+    'rgba(0, 255, 0, 0.3)',
   );
 });

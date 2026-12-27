@@ -14,11 +14,41 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from functools import partial
+
+import pandas as pd
 import pytest
 
+from superset.common.query_object import QueryObject
 from superset.exceptions import InvalidPostProcessingError
 from superset.utils.pandas_postprocessing.select import select
 from tests.unit_tests.fixtures.dataframes import timeseries_df
+
+
+@pytest.mark.parametrize("mapping", [{"a": "b"}, {"a": "c", "b": "c"}])
+@pytest.mark.parametrize("via_query", [False, True])
+def test_select_rejects_new_duplicate_labels(
+    mapping: dict[str, str], via_query: bool
+) -> None:
+    df = pd.DataFrame({"a": [1], "b": [2]})
+    original = df.copy()
+    operation = (
+        QueryObject(
+            post_processing=[{"operation": "select", "options": {"rename": mapping}}]
+        ).exec_post_processing
+        if via_query
+        else partial(select, rename=mapping)
+    )
+    with pytest.raises(InvalidPostProcessingError, match="Label already exists"):
+        operation(df)
+    pd.testing.assert_frame_equal(df, original)
+
+
+def test_select_rename_allows_vacated_and_excluded_targets() -> None:
+    df = pd.DataFrame({"a": [1], "b": [2]})
+    assert select(df, rename={"a": "b", "b": "a"}).columns.tolist() == ["b", "a"]
+    assert select(df, exclude=["b"], rename={"a": "b"}).columns.tolist() == ["b"]
+    assert select(df, columns=["a"], rename={"b": "unused"}).columns.tolist() == ["a"]
 
 
 def test_select():

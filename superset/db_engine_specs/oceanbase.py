@@ -16,8 +16,9 @@
 # under the License.
 import logging
 import re
+from collections.abc import Callable
 from re import Pattern
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from flask_babel import gettext as __
 from sqlalchemy import Numeric, TEXT, types
@@ -92,6 +93,13 @@ class OceanBaseEngineSpec(MySQLEngineSpec):
     # disable it here until someone confirms the same expressions against a live
     # OceanBase instance.
     _extended_aggregations: dict[str, Callable[[ColumnElement], ColumnElement]] = {}
+
+    @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # ``MySQLEngineSpec``'s millisecond template is verified against
+        # MySQL only, so keep the generic one until it is confirmed on
+        # OceanBase.
+        return cls.epoch_to_dttm().replace("{col}", "(({col})/1000)")
 
     metadata = {
         "description": "OceanBase is a distributed relational database.",

@@ -177,6 +177,49 @@ def test_native_filter_access_requires_typed_target(
             manager.raise_for_access(query_context=context)
 
 
+@pytest.mark.parametrize(
+    "native_filters,allowed",
+    [
+        pytest.param(None, False, id="null-filter-list"),
+        pytest.param([{"id": "F1", "targets": None}], False, id="null-targets"),
+        pytest.param(
+            [
+                {"id": "F0", "targets": None},
+                {
+                    "id": "F1",
+                    "targets": [{"datasetId": 7, "column": {"name": "region"}}],
+                },
+            ],
+            True,
+            id="null-targets-on-another-filter",
+        ),
+    ],
+)
+@pytest.mark.parametrize("guest", [False, True])
+def test_native_filter_access_with_null_lists(
+    manager: SupersetSecurityManager,
+    mocker: MockerFixture,
+    native_filters: list[dict[str, Any]] | None,
+    allowed: bool,
+    guest: bool,
+) -> None:
+    """A null filter or target list matches nothing instead of failing the
+    request, and does not affect access through another filter."""
+    context: MagicMock = native_filter_context(mocker, manager, "table", None)
+    dashboard: Dashboard = (
+        manager.session.query.return_value.filter.return_value.one_or_none.return_value
+    )
+    dashboard.json_metadata = json.dumps(
+        {"native_filter_configuration": native_filters}
+    )
+    mocker.patch.object(manager, "is_guest_user", return_value=guest)
+    if allowed:
+        manager.raise_for_access(query_context=context)
+    else:
+        with pytest.raises(SupersetSecurityException):
+            manager.raise_for_access(query_context=context)
+
+
 @pytest.mark.parametrize("requested_type", ["table", "semantic_view"])
 @pytest.mark.parametrize("target_type", [None, "table", "semantic_view"])
 def test_native_filter_sort_metric_requires_matching_target(

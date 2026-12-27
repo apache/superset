@@ -1158,9 +1158,6 @@ async def test_get_dashboard_info_embedded_uuid_none_when_not_embedded(
         assert result.structured_content.get("embedded_uuid") is None
 
 
-# TODO (Phase 3+): Add tests for get_dashboard_available_filters tool
-
-
 @patch("superset.mcp_service.mcp_core.ModelGetInfoCore._find_object")
 @pytest.mark.asyncio
 async def test_get_dashboard_info_by_uuid(mock_find_object, mcp_server):
@@ -2630,8 +2627,10 @@ async def test_get_dashboard_info_tab_on_untabbed_dashboard(
         (["TAB-1"], f"{TAB_DASHBOARD_URL}?active_tabs=overview"),
         # A stale nested ID does not change the explicitly selected top-level tab.
         (["TAB-1", "TAB-3"], f"{TAB_DASHBOARD_URL}?active_tabs=overview"),
-        # A nested tab whose enclosing tab is not active is not on screen.
-        (["TAB-3"], None),
+        # A lone nested ID opens its enclosing tabs too, as in the browser.
+        (["TAB-3"], f"{TAB_DASHBOARD_URL}?active_tabs=regions/emea"),
+        (["TAB-4"], f"{TAB_DASHBOARD_URL}?active_tabs=regions/overview"),
+        (["TAB-unknown"], None),
         ("TAB-1", None),
     ],
 )

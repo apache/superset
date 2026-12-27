@@ -37,7 +37,7 @@ export interface SupersetTextConfig {
     };
     /**
      * Addresses to allow, keyed by a regular expression matched against the
-     * hostname; the first matching pattern wins (`default` otherwise). Values
+     * hostname; the last matching pattern wins (`default` otherwise). Values
      * accept strings or lists. Separate addresses with " / ", commas or new
      * lines; CIDR ranges are kept whole.
      */

@@ -135,344 +135,332 @@ const mockProps = {
   emitCrossFilters: false,
 };
 
-describe('DeckGLPolygon renderer propagation', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    mockGetBuckets.mockReturnValue({});
-    mockGetColorBreakpointsBuckets.mockReturnValue({});
-  });
+const renderWithTheme = (component: ReactElement) =>
+  render(<ThemeProvider theme={supersetTheme}>{component}</ThemeProvider>);
 
-  const renderWithTheme = (component: ReactElement) =>
-    render(<ThemeProvider theme={supersetTheme}>{component}</ThemeProvider>);
-
-  const lastDeckGLContainerProps = () =>
-    mockDeckGLContainerProps
-      .slice()
-      .reverse()
-      .find(props => props?.viewport !== undefined);
-
-  test('passes selected MapLibre renderer props to the container', () => {
-    mockDeckGLContainerProps.length = 0;
-
-    renderWithTheme(
-      <DeckGLPolygon
-        {...mockProps}
-        formData={{
-          ...mockProps.formData,
-          map_renderer: 'maplibre',
-          maplibre_style: 'https://example.com/polygon-maplibre-style.json',
-          mapbox_style: 'mapbox://styles/mapbox/dark-v9',
-        }}
-      />,
-    );
-
-    expect(lastDeckGLContainerProps()).toEqual(
-      expect.objectContaining({
-        mapProvider: 'maplibre',
-        mapStyle: 'https://example.com/polygon-maplibre-style.json',
-        mapboxApiKey: 'bootstrap-mapbox-key',
-      }),
-    );
-  });
-
-  test('passes selected Mapbox renderer props to the container', () => {
-    mockDeckGLContainerProps.length = 0;
-
-    renderWithTheme(
-      <DeckGLPolygon
-        {...mockProps}
-        formData={{
-          ...mockProps.formData,
-          map_renderer: 'mapbox',
-          maplibre_style: 'https://example.com/polygon-maplibre-style.json',
-          mapbox_style: 'mapbox://styles/mapbox/satellite-v9',
-        }}
-      />,
-    );
-
-    expect(lastDeckGLContainerProps()).toEqual(
-      expect.objectContaining({
-        mapProvider: 'mapbox',
-        mapStyle: 'mapbox://styles/mapbox/satellite-v9',
-        mapboxApiKey: 'bootstrap-mapbox-key',
-      }),
-    );
-  });
-
-  test('falls back to legacy map_style when provider-specific style is absent', () => {
-    mockDeckGLContainerProps.length = 0;
-
-    renderWithTheme(
-      <DeckGLPolygon
-        {...mockProps}
-        formData={{
-          ...mockProps.formData,
-          map_renderer: 'maplibre',
-          maplibre_style: undefined,
-          map_style: 'legacy-map-style',
-        }}
-      />,
-    );
-
-    expect(lastDeckGLContainerProps()).toEqual(
-      expect.objectContaining({
-        mapProvider: 'maplibre',
-        mapStyle: 'legacy-map-style',
-        mapboxApiKey: 'bootstrap-mapbox-key',
-      }),
-    );
-  });
+const rangeBuckets = (): ReturnType<typeof utils.getBuckets> => ({
+  '100000 - 150000': { color: [0, 100, 200], enabled: true },
+  '150000 - 200000': { color: [50, 150, 250], enabled: true },
 });
 
-describe('DeckGLPolygon bucket generation logic', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    mockGetBuckets.mockReturnValue({
-      '100000 - 150000': { color: [0, 100, 200], enabled: true },
-      '150000 - 200000': { color: [50, 150, 250], enabled: true },
-    });
-    mockGetColorBreakpointsBuckets.mockReturnValue({});
-  });
+const resetMocksWithEmptyBuckets = () => {
+  jest.clearAllMocks();
+  mockGetBuckets.mockReturnValue({});
+  mockGetColorBreakpointsBuckets.mockReturnValue({});
+};
 
-  const renderWithTheme = (component: ReactElement) =>
-    render(<ThemeProvider theme={supersetTheme}>{component}</ThemeProvider>);
+const resetMocksWithRangeBuckets = () => {
+  jest.clearAllMocks();
+  mockGetBuckets.mockReturnValue(rangeBuckets());
+  mockGetColorBreakpointsBuckets.mockReturnValue({});
+};
 
-  test('should use getBuckets for linear_palette color scheme', () => {
-    const propsWithLinearPalette = {
-      ...mockProps,
-      formData: {
+// Leaves the getColorBreakpointsBuckets return value as earlier tests set it.
+const resetMocksWithLegendBuckets = () => {
+  jest.clearAllMocks();
+  mockGetBuckets.mockReturnValue(rangeBuckets());
+};
+
+const lastDeckGLContainerProps = () =>
+  mockDeckGLContainerProps
+    .slice()
+    .reverse()
+    .find(props => props?.viewport !== undefined);
+
+test('DeckGLPolygon renderer propagation passes selected MapLibre renderer props to the container', () => {
+  resetMocksWithEmptyBuckets();
+  mockDeckGLContainerProps.length = 0;
+
+  renderWithTheme(
+    <DeckGLPolygon
+      {...mockProps}
+      formData={{
         ...mockProps.formData,
-        color_scheme_type: COLOR_SCHEME_TYPES.linear_palette,
-      },
-    };
+        map_renderer: 'maplibre',
+        maplibre_style: 'https://example.com/polygon-maplibre-style.json',
+        mapbox_style: 'mapbox://styles/mapbox/dark-v9',
+      }}
+    />,
+  );
 
-    renderWithTheme(<DeckGLPolygon {...propsWithLinearPalette} />);
-
-    // Should call getBuckets, not getColorBreakpointsBuckets
-    expect(mockGetBuckets).toHaveBeenCalled();
-    expect(mockGetColorBreakpointsBuckets).not.toHaveBeenCalled();
-  });
-
-  test('should use getBuckets for fixed_color color scheme', () => {
-    const propsWithFixedColor = {
-      ...mockProps,
-      formData: {
-        ...mockProps.formData,
-        color_scheme_type: COLOR_SCHEME_TYPES.fixed_color,
-      },
-    };
-
-    renderWithTheme(<DeckGLPolygon {...propsWithFixedColor} />);
-
-    // Should call getBuckets, not getColorBreakpointsBuckets
-    expect(mockGetBuckets).toHaveBeenCalled();
-    expect(mockGetColorBreakpointsBuckets).not.toHaveBeenCalled();
-  });
-
-  test('should use getColorBreakpointsBuckets for color_breakpoints scheme', () => {
-    const propsWithBreakpoints = {
-      ...mockProps,
-      formData: {
-        ...mockProps.formData,
-        color_scheme_type: COLOR_SCHEME_TYPES.color_breakpoints,
-        color_breakpoints: [
-          {
-            minValue: 0,
-            maxValue: 100000,
-            color: { r: 255, g: 0, b: 0, a: 100 },
-          },
-          {
-            minValue: 100001,
-            maxValue: 200000,
-            color: { r: 0, g: 255, b: 0, a: 100 },
-          },
-        ],
-      },
-    };
-
-    mockGetColorBreakpointsBuckets.mockReturnValue({
-      '0 - 100000': { color: [255, 0, 0], enabled: true },
-      '100001 - 200000': { color: [0, 255, 0], enabled: true },
-    });
-
-    renderWithTheme(<DeckGLPolygon {...propsWithBreakpoints} />);
-
-    // Should call getColorBreakpointsBuckets, not getBuckets
-    expect(mockGetColorBreakpointsBuckets).toHaveBeenCalled();
-    expect(mockGetBuckets).not.toHaveBeenCalled();
-  });
-
-  test('should use getBuckets when color_scheme_type is undefined (backward compatibility)', () => {
-    const propsWithUndefinedScheme = {
-      ...mockProps,
-      formData: {
-        ...mockProps.formData,
-        color_scheme_type: undefined,
-      },
-    };
-
-    renderWithTheme(<DeckGLPolygon {...propsWithUndefinedScheme} />);
-
-    // Should call getBuckets for backward compatibility
-    expect(mockGetBuckets).toHaveBeenCalled();
-    expect(mockGetColorBreakpointsBuckets).not.toHaveBeenCalled();
-  });
-
-  test('should use getBuckets for unsupported color schemes (categorical_palette)', () => {
-    const propsWithUnsupportedScheme = {
-      ...mockProps,
-      formData: {
-        ...mockProps.formData,
-        color_scheme_type: COLOR_SCHEME_TYPES.categorical_palette,
-      },
-    };
-
-    renderWithTheme(<DeckGLPolygon {...propsWithUnsupportedScheme} />);
-
-    // Should fall back to getBuckets for unsupported color schemes
-    expect(mockGetBuckets).toHaveBeenCalled();
-    expect(mockGetColorBreakpointsBuckets).not.toHaveBeenCalled();
-  });
-});
-
-describe('DeckGLPolygon Error Handling and Edge Cases', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    mockGetBuckets.mockReturnValue({});
-    mockGetColorBreakpointsBuckets.mockReturnValue({});
-  });
-
-  const renderWithTheme = (component: ReactElement) =>
-    render(<ThemeProvider theme={supersetTheme}>{component}</ThemeProvider>);
-
-  test('handles empty features data gracefully', () => {
-    const propsWithEmptyData = {
-      ...mockProps,
-      payload: {
-        ...mockProps.payload,
-        data: {
-          ...mockProps.payload.data,
-          features: [],
-        },
-      },
-    };
-
-    renderWithTheme(<DeckGLPolygon {...propsWithEmptyData} />);
-
-    // Should still call getBuckets with empty data
-    expect(mockGetBuckets).toHaveBeenCalled();
-    expect(mockGetColorBreakpointsBuckets).not.toHaveBeenCalled();
-  });
-
-  test('handles missing color_breakpoints for color_breakpoints scheme', () => {
-    const propsWithMissingBreakpoints = {
-      ...mockProps,
-      formData: {
-        ...mockProps.formData,
-        color_scheme_type: COLOR_SCHEME_TYPES.color_breakpoints,
-        color_breakpoints: undefined,
-      },
-    };
-
-    renderWithTheme(<DeckGLPolygon {...propsWithMissingBreakpoints} />);
-
-    // Should call getColorBreakpointsBuckets even with undefined breakpoints
-    expect(mockGetColorBreakpointsBuckets).toHaveBeenCalledWith(undefined);
-    expect(mockGetBuckets).not.toHaveBeenCalled();
-  });
-
-  // The layer forwards formData.legend_position to the Legend's position prop
-  // unchanged; hiding for the "none" sentinel is the Legend's responsibility
-  // (covered in Legend.test.tsx). Asserting the wiring here avoids
-  // re-implementing the hide gate in the mock.
-  test.each(['none', 'tr'])(
-    'forwards legend_position "%s" to the Legend',
-    legendPosition => {
-      const props = {
-        ...mockProps,
-        formData: { ...mockProps.formData, legend_position: legendPosition },
-      };
-
-      renderWithTheme(<DeckGLPolygon {...props} />);
-
-      expect(screen.getByTestId('legend')).toHaveAttribute(
-        'data-position',
-        legendPosition,
-      );
-    },
+  expect(lastDeckGLContainerProps()).toEqual(
+    expect.objectContaining({
+      mapProvider: 'maplibre',
+      mapStyle: 'https://example.com/polygon-maplibre-style.json',
+      mapboxApiKey: 'bootstrap-mapbox-key',
+    }),
   );
 });
 
-describe('DeckGLPolygon Legend Integration', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    mockGetBuckets.mockReturnValue({
-      '100000 - 150000': { color: [0, 100, 200], enabled: true },
-      '150000 - 200000': { color: [50, 150, 250], enabled: true },
-    });
-  });
+test('DeckGLPolygon renderer propagation passes selected Mapbox renderer props to the container', () => {
+  resetMocksWithEmptyBuckets();
+  mockDeckGLContainerProps.length = 0;
 
-  const renderWithTheme = (component: ReactElement) =>
-    render(<ThemeProvider theme={supersetTheme}>{component}</ThemeProvider>);
-
-  test('renders legend with non-empty categories when metric and linear_palette are defined', () => {
-    renderWithTheme(<DeckGLPolygon {...mockProps} />);
-
-    // Verify the component renders and calls the correct bucket function
-    expect(mockGetBuckets).toHaveBeenCalled();
-    expect(mockGetColorBreakpointsBuckets).not.toHaveBeenCalled();
-
-    // Verify the legend mock was rendered with non-empty categories
-    const legendElement = screen.getByTestId('legend');
-    expect(legendElement).toBeInTheDocument();
-    const categoriesAttr = legendElement.getAttribute('data-categories');
-    const categoriesData = JSON.parse(categoriesAttr || '{}');
-    expect(Object.keys(categoriesData)).toHaveLength(2);
-  });
-
-  test('does not render legend when metric is null', () => {
-    const propsWithoutMetric = {
-      ...mockProps,
-      formData: {
+  renderWithTheme(
+    <DeckGLPolygon
+      {...mockProps}
+      formData={{
         ...mockProps.formData,
-        metric: null,
-      },
-    };
+        map_renderer: 'mapbox',
+        maplibre_style: 'https://example.com/polygon-maplibre-style.json',
+        mapbox_style: 'mapbox://styles/mapbox/satellite-v9',
+      }}
+    />,
+  );
 
-    renderWithTheme(<DeckGLPolygon {...propsWithoutMetric} />);
-
-    // Legend should not be rendered when no metric is defined
-    expect(screen.queryByTestId('legend')).not.toBeInTheDocument();
-  });
+  expect(lastDeckGLContainerProps()).toEqual(
+    expect.objectContaining({
+      mapProvider: 'mapbox',
+      mapStyle: 'mapbox://styles/mapbox/satellite-v9',
+      mapboxApiKey: 'bootstrap-mapbox-key',
+    }),
+  );
 });
 
-describe('getPoints utility', () => {
-  test('extracts points from polygon data', () => {
-    const data = [
-      {
-        polygon: [
-          [0, 0],
-          [1, 0],
-          [1, 1],
-          [0, 1],
-        ],
-      },
-      {
-        polygon: [
-          [2, 2],
-          [3, 2],
-          [3, 3],
-          [2, 3],
-        ],
-      },
-    ];
+test('DeckGLPolygon renderer propagation falls back to legacy map_style when provider-specific style is absent', () => {
+  resetMocksWithEmptyBuckets();
+  mockDeckGLContainerProps.length = 0;
 
-    const points = getPoints(data);
+  renderWithTheme(
+    <DeckGLPolygon
+      {...mockProps}
+      formData={{
+        ...mockProps.formData,
+        map_renderer: 'maplibre',
+        maplibre_style: undefined,
+        map_style: 'legacy-map-style',
+      }}
+    />,
+  );
 
-    expect(points).toHaveLength(8); // 4 points per polygon * 2 polygons
-    expect(points[0]).toEqual([0, 0]);
-    expect(points[4]).toEqual([2, 2]);
+  expect(lastDeckGLContainerProps()).toEqual(
+    expect.objectContaining({
+      mapProvider: 'maplibre',
+      mapStyle: 'legacy-map-style',
+      mapboxApiKey: 'bootstrap-mapbox-key',
+    }),
+  );
+});
+
+test('DeckGLPolygon bucket generation logic should use getBuckets for linear_palette color scheme', () => {
+  resetMocksWithRangeBuckets();
+  const propsWithLinearPalette = {
+    ...mockProps,
+    formData: {
+      ...mockProps.formData,
+      color_scheme_type: COLOR_SCHEME_TYPES.linear_palette,
+    },
+  };
+
+  renderWithTheme(<DeckGLPolygon {...propsWithLinearPalette} />);
+
+  // Should call getBuckets, not getColorBreakpointsBuckets
+  expect(mockGetBuckets).toHaveBeenCalled();
+  expect(mockGetColorBreakpointsBuckets).not.toHaveBeenCalled();
+});
+
+test('DeckGLPolygon bucket generation logic should use getBuckets for fixed_color color scheme', () => {
+  resetMocksWithRangeBuckets();
+  const propsWithFixedColor = {
+    ...mockProps,
+    formData: {
+      ...mockProps.formData,
+      color_scheme_type: COLOR_SCHEME_TYPES.fixed_color,
+    },
+  };
+
+  renderWithTheme(<DeckGLPolygon {...propsWithFixedColor} />);
+
+  // Should call getBuckets, not getColorBreakpointsBuckets
+  expect(mockGetBuckets).toHaveBeenCalled();
+  expect(mockGetColorBreakpointsBuckets).not.toHaveBeenCalled();
+});
+
+test('DeckGLPolygon bucket generation logic should use getColorBreakpointsBuckets for color_breakpoints scheme', () => {
+  resetMocksWithRangeBuckets();
+  const propsWithBreakpoints = {
+    ...mockProps,
+    formData: {
+      ...mockProps.formData,
+      color_scheme_type: COLOR_SCHEME_TYPES.color_breakpoints,
+      color_breakpoints: [
+        {
+          minValue: 0,
+          maxValue: 100000,
+          color: { r: 255, g: 0, b: 0, a: 100 },
+        },
+        {
+          minValue: 100001,
+          maxValue: 200000,
+          color: { r: 0, g: 255, b: 0, a: 100 },
+        },
+      ],
+    },
+  };
+
+  mockGetColorBreakpointsBuckets.mockReturnValue({
+    '0 - 100000': { color: [255, 0, 0], enabled: true },
+    '100001 - 200000': { color: [0, 255, 0], enabled: true },
   });
+
+  renderWithTheme(<DeckGLPolygon {...propsWithBreakpoints} />);
+
+  // Should call getColorBreakpointsBuckets, not getBuckets
+  expect(mockGetColorBreakpointsBuckets).toHaveBeenCalled();
+  expect(mockGetBuckets).not.toHaveBeenCalled();
+});
+
+test('DeckGLPolygon bucket generation logic should use getBuckets when color_scheme_type is undefined (backward compatibility)', () => {
+  resetMocksWithRangeBuckets();
+  const propsWithUndefinedScheme = {
+    ...mockProps,
+    formData: {
+      ...mockProps.formData,
+      color_scheme_type: undefined,
+    },
+  };
+
+  renderWithTheme(<DeckGLPolygon {...propsWithUndefinedScheme} />);
+
+  // Should call getBuckets for backward compatibility
+  expect(mockGetBuckets).toHaveBeenCalled();
+  expect(mockGetColorBreakpointsBuckets).not.toHaveBeenCalled();
+});
+
+test('DeckGLPolygon bucket generation logic should use getBuckets for unsupported color schemes (categorical_palette)', () => {
+  resetMocksWithRangeBuckets();
+  const propsWithUnsupportedScheme = {
+    ...mockProps,
+    formData: {
+      ...mockProps.formData,
+      color_scheme_type: COLOR_SCHEME_TYPES.categorical_palette,
+    },
+  };
+
+  renderWithTheme(<DeckGLPolygon {...propsWithUnsupportedScheme} />);
+
+  // Should fall back to getBuckets for unsupported color schemes
+  expect(mockGetBuckets).toHaveBeenCalled();
+  expect(mockGetColorBreakpointsBuckets).not.toHaveBeenCalled();
+});
+
+test('DeckGLPolygon Error Handling and Edge Cases handles empty features data gracefully', () => {
+  resetMocksWithEmptyBuckets();
+  const propsWithEmptyData = {
+    ...mockProps,
+    payload: {
+      ...mockProps.payload,
+      data: {
+        ...mockProps.payload.data,
+        features: [],
+      },
+    },
+  };
+
+  renderWithTheme(<DeckGLPolygon {...propsWithEmptyData} />);
+
+  // Should still call getBuckets with empty data
+  expect(mockGetBuckets).toHaveBeenCalled();
+  expect(mockGetColorBreakpointsBuckets).not.toHaveBeenCalled();
+});
+
+test('DeckGLPolygon Error Handling and Edge Cases handles missing color_breakpoints for color_breakpoints scheme', () => {
+  resetMocksWithEmptyBuckets();
+  const propsWithMissingBreakpoints = {
+    ...mockProps,
+    formData: {
+      ...mockProps.formData,
+      color_scheme_type: COLOR_SCHEME_TYPES.color_breakpoints,
+      color_breakpoints: undefined,
+    },
+  };
+
+  renderWithTheme(<DeckGLPolygon {...propsWithMissingBreakpoints} />);
+
+  // Should call getColorBreakpointsBuckets even with undefined breakpoints
+  expect(mockGetColorBreakpointsBuckets).toHaveBeenCalledWith(undefined);
+  expect(mockGetBuckets).not.toHaveBeenCalled();
+});
+
+// The layer forwards formData.legend_position to the Legend's position prop
+// unchanged; hiding for the "none" sentinel is the Legend's responsibility
+// (covered in Legend.test.tsx). Asserting the wiring here avoids
+// re-implementing the hide gate in the mock.
+test.each(['none', 'tr'])(
+  'DeckGLPolygon Error Handling and Edge Cases forwards legend_position "%s" to the Legend',
+  legendPosition => {
+    resetMocksWithEmptyBuckets();
+    const props = {
+      ...mockProps,
+      formData: { ...mockProps.formData, legend_position: legendPosition },
+    };
+
+    renderWithTheme(<DeckGLPolygon {...props} />);
+
+    expect(screen.getByTestId('legend')).toHaveAttribute(
+      'data-position',
+      legendPosition,
+    );
+  },
+);
+
+test('DeckGLPolygon Legend Integration renders legend with non-empty categories when metric and linear_palette are defined', () => {
+  resetMocksWithLegendBuckets();
+  renderWithTheme(<DeckGLPolygon {...mockProps} />);
+
+  // Verify the component renders and calls the correct bucket function
+  expect(mockGetBuckets).toHaveBeenCalled();
+  expect(mockGetColorBreakpointsBuckets).not.toHaveBeenCalled();
+
+  // Verify the legend mock was rendered with non-empty categories
+  const legendElement = screen.getByTestId('legend');
+  expect(legendElement).toBeInTheDocument();
+  const categoriesAttr = legendElement.getAttribute('data-categories');
+  const categoriesData = JSON.parse(categoriesAttr || '{}');
+  expect(Object.keys(categoriesData)).toHaveLength(2);
+});
+
+test('DeckGLPolygon Legend Integration does not render legend when metric is null', () => {
+  resetMocksWithLegendBuckets();
+  const propsWithoutMetric = {
+    ...mockProps,
+    formData: {
+      ...mockProps.formData,
+      metric: null,
+    },
+  };
+
+  renderWithTheme(<DeckGLPolygon {...propsWithoutMetric} />);
+
+  // Legend should not be rendered when no metric is defined
+  expect(screen.queryByTestId('legend')).not.toBeInTheDocument();
+});
+
+test('getPoints utility extracts points from polygon data', () => {
+  const data = [
+    {
+      polygon: [
+        [0, 0],
+        [1, 0],
+        [1, 1],
+        [0, 1],
+      ],
+    },
+    {
+      polygon: [
+        [2, 2],
+        [3, 2],
+        [3, 3],
+        [2, 3],
+      ],
+    },
+  ];
+
+  const points = getPoints(data);
+
+  expect(points).toHaveLength(8); // 4 points per polygon * 2 polygons
+  expect(points[0]).toEqual([0, 0]);
+  expect(points[4]).toEqual([2, 2]);
 });
 
 test('autozoom refits the map when a refresh brings rows in another place', () => {

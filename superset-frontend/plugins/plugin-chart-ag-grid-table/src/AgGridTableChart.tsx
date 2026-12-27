@@ -457,6 +457,13 @@ export default function TableChart<D extends DataRecord = DataRecord>(
 
   const activeColumnRef = useRef<string | null>(null);
 
+  const isTemporalColumn = useCallback(
+    (key: string) =>
+      (columns as InputColumn[]).find(col => col.key === key)?.dataType ===
+      GenericDataType.Temporal,
+    [columns],
+  );
+
   const handleCellClicked = useCallback(
     (event: CellClickedEvent) => {
       const clickTarget = event.event?.target ?? null;
@@ -485,6 +492,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             timeGrain,
             grainColumns,
             timestampFormatter,
+            isTemporalColumn,
           }).dataMask,
         );
       }
@@ -497,6 +505,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       timeGrain,
       grainColumns,
       timestampFormatter,
+      isTemporalColumn,
     ],
   );
 
@@ -527,6 +536,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
           timeGrain,
           grainColumns,
           timestampFormatter,
+          isTemporalColumn,
         }).dataMask,
       );
     },
@@ -536,6 +546,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       timeGrain,
       timestampFormatter,
       grainColumns,
+      isTemporalColumn,
     ],
   );
 
@@ -636,6 +647,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
               grainColumns,
               isActiveFilterValue,
               timestampFormatter,
+              isTemporalColumn,
             }),
         drillBy: isMetric
           ? undefined
@@ -663,6 +675,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       filters,
       isActiveFilterValue,
       timestampFormatter,
+      isTemporalColumn,
     ],
   );
 

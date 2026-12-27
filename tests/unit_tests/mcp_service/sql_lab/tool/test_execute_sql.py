@@ -22,8 +22,10 @@ These tests mock Database.execute() to test the MCP tool's parameter mapping
 and response conversion logic.
 """
 
+import asyncio
 import base64
 import logging
+import threading
 from decimal import Decimal
 from typing import Any
 from unittest.mock import MagicMock, Mock, patch
@@ -32,18 +34,26 @@ import pandas as pd
 import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
-from jinja2.exceptions import TemplateSyntaxError
+from jinja2.exceptions import TemplateSyntaxError, UndefinedError
 from superset_core.queries.types import QueryResult, QueryStatus, StatementResult
 
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     SupersetParseError,
     SupersetSecurityException,
+    SupersetTemplateEngineException,
     SupersetTemplateException,
 )
+from superset.jinja_context import UndefinedTemplateFunctionException
 from superset.mcp_service.app import mcp
 from superset.mcp_service.sql_lab.schemas import ColumnInfo
+from superset.mcp_service.sql_lab.tool.execute_sql import (
+    _malformed_template_response,
+    _render_failure_response,
+)
 from superset.mcp_service.utils.serialization import BINARY_PREFIX
+from superset.mcp_service.utils.tool_errors import MAX_MESSAGE_BYTES
+from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
 
 logging.basicConfig(level=logging.DEBUG)
 logger = logging.getLogger(__name__)
@@ -160,6 +170,61 @@ async def test_execute_sql_limit_schema_is_a_safety_cap(mcp_server: FastMCP) -> 
     assert "overrides any SQL LIMIT" not in description
 
 
+@patch("superset.security_manager")
+@patch("superset.db")
+@pytest.mark.asyncio
+async def test_execute_sql_concurrent_calls_do_not_block_event_loop(
+    mock_db: Mock, mock_security_manager: Mock, mcp_server: FastMCP
+) -> None:
+    """A blocking ``Database.execute()`` must not hold the server's event loop.
+
+    Both calls must be inside ``Database.execute()`` at once (a barrier), and
+    the transport loop must keep running while they block there (#47714).
+    Neither check reads a clock; the timeouts only stop a regression hanging.
+    """
+    loop_thread = threading.get_ident()
+    execute_threads: list[int] = []
+    both_executing = threading.Barrier(2)
+    loop_ran_during_execute = threading.Event()
+
+    def slow_execute(sql: str, options: Any) -> QueryResult:
+        execute_threads.append(threading.get_ident())
+        # Breaks (and fails the call) unless the other call is executing too.
+        both_executing.wait(timeout=5)
+        # Fails the call if the loop never ran while both calls were blocked here.
+        assert loop_ran_during_execute.wait(timeout=5)
+        return _create_select_result(rows=[{"id": 1}], columns=["id"])
+
+    mock_database = _mock_database()
+    mock_database.execute.side_effect = slow_execute
+    mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
+        mock_database
+    )
+
+    async def ticker() -> None:
+        while True:
+            await asyncio.sleep(0.01)
+            if both_executing.n_waiting == 0 and len(execute_threads) == 2:
+                loop_ran_during_execute.set()
+
+    request = {"database_id": 1, "sql": "SELECT 1", "timeout": 5}
+    async with Client(mcp_server) as client:
+        ticking = asyncio.create_task(ticker())
+        try:
+            results = await asyncio.gather(
+                client.call_tool("execute_sql", {"request": request}),
+                client.call_tool("execute_sql", {"request": request}),
+            )
+        finally:
+            ticking.cancel()
+
+    assert all(result.structured_content["success"] for result in results)
+    assert len(execute_threads) == 2
+    assert loop_thread not in execute_threads
+    assert not both_executing.broken
+    assert loop_ran_during_execute.is_set()
+
+
 class TestExecuteSql:
     """Tests for execute_sql MCP tool."""
 
@@ -202,7 +267,6 @@ class TestExecuteSql:
             assert data["statements"][0]["data"] is None
             assert data["statements"][0]["executed_sql"] is None
 
-            # Verify Database.execute() was called with correct QueryOptions
             mock_database.execute.assert_called_once()
             call_args = mock_database.execute.call_args
             assert call_args[0][0] == request["sql"]
@@ -490,22 +554,84 @@ class TestExecuteSql:
     @patch("superset.security_manager", new_callable=MagicMock)
     @patch("superset.db")
     @pytest.mark.asyncio
+    async def test_execute_sql_parse_error_keeps_invalid_sql_response(
+        self, mock_db, mock_security_manager, mcp_server
+    ):
+        """SQL the access check cannot parse is reported as invalid SQL, with
+        the generic text and without the parser's own message."""
+        mock_database = _mock_database()
+        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
+            mock_database
+        )
+        mock_security_manager.raise_for_access.side_effect = SupersetParseError(
+            "SELECT", "postgresql", message="cannot parse"
+        )
+
+        request = {"database_id": 1, "sql": "SELECT FROM WHERE", "limit": 10}
+
+        async with Client(mcp_server) as client:
+            result = await client.call_tool("execute_sql", {"request": request})
+            data = result.structured_content
+            assert data["success"] is False
+            assert data["error_type"] == SupersetErrorType.INVALID_SQL_ERROR.value
+            assert data["error"] == (
+                "SQL could not be parsed for security validation. "
+                "Please check your SQL syntax and try again."
+            )
+
+        mock_database.execute.assert_not_called()
+
+    @patch("superset.security_manager", new_callable=MagicMock)
+    @patch("superset.db")
+    @pytest.mark.asyncio
+    async def test_execute_sql_template_error_returns_its_message(
+        self, mock_db, mock_security_manager, mcp_server
+    ):
+        """A template error raised while rendering (by a macro such as
+        ``metric()``, or by an expression given the wrong kind of value) is
+        answered with its own message, as SQL Lab answers it, and the query
+        does not run."""
+        mock_database = _mock_database()
+        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
+            mock_database
+        )
+        mock_security_manager.raise_for_access.side_effect = SupersetTemplateException(
+            "Please specify the Dataset ID"
+        )
+        mock_security_manager.is_guest_user.return_value = False
+
+        request = {"database_id": 1, "sql": "SELECT 1", "limit": 10}
+
+        async with Client(mcp_server) as client:
+            result = await client.call_tool("execute_sql", {"request": request})
+            data = result.structured_content
+            assert data["success"] is False
+            assert data["error"] == "Please specify the Dataset ID"
+            assert (
+                data["error_type"]
+                == SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR.value
+            )
+
+        mock_database.execute.assert_not_called()
+
+    @patch("superset.security_manager", new_callable=MagicMock)
+    @patch("superset.db")
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "side_effect",
         [
             TemplateSyntaxError("unexpected end of template", 1),
-            # raised by macros such as ``metric()`` while rendering; a
-            # SupersetException rather than a jinja2 one, so it needs
-            # catching separately to avoid surfacing as a crash
-            SupersetTemplateException("Please specify the Dataset ID"),
-            SupersetParseError("SELECT", "postgresql", message="cannot parse"),
+            UndefinedError("'secret_internal_name' is undefined"),
+            # SQL Lab does not return this one's message either: it runs the
+            # unrendered SQL instead, which this tool has not authorized
+            UndefinedTemplateFunctionException("'my_macro' is undefined"),
         ],
     )
-    async def test_execute_sql_malformed_template(
+    async def test_execute_sql_jinja_error_returns_malformed_template_message(
         self, mock_db, mock_security_manager, mcp_server, side_effect
     ):
-        """Malformed Jinja is reported as invalid SQL, not as a crash: the
-        access check renders the template, so it fails there first."""
+        """A jinja2 error gets the same fixed message SQL Lab gives it, not
+        jinja2's own text, and the query does not run."""
         mock_database = _mock_database()
         mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
             mock_database
@@ -522,7 +648,123 @@ class TestExecuteSql:
             result = await client.call_tool("execute_sql", {"request": request})
             data = result.structured_content
             assert data["success"] is False
-            assert data["error_type"] == SupersetErrorType.INVALID_SQL_ERROR.value
+            assert data["error"].startswith(
+                "The query contains one or more malformed template parameters."
+            )
+            assert "undefined" not in data["error"]
+            assert "unexpected end" not in data["error"]
+            assert (
+                data["error_type"]
+                == SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR.value
+            )
+
+        mock_database.execute.assert_not_called()
+
+    @patch("superset.jinja_context.feature_flag_manager")
+    @patch("superset.security_manager", new_callable=MagicMock)
+    @patch("superset.db")
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("sql", "expected"),
+        [
+            (
+                "SELECT * FROM {{ table",
+                "The query contains one or more malformed template parameters.",
+            ),
+            (
+                "SELECT {{ 1 / 0 }}",
+                "Jinja2 template error (ZeroDivisionError): division by zero",
+            ),
+        ],
+        ids=["does_not_compile", "fails_while_rendering"],
+    )
+    async def test_execute_sql_renders_real_template_errors(
+        self,
+        mock_db,
+        mock_security_manager,
+        mock_feature_flags,
+        mcp_server,
+        sql,
+        expected,
+    ):
+        """Templates that fail in the template processor itself are answered as
+        template errors, not as SQL that could not be parsed."""
+        mock_database = _mock_database()
+        mock_database.backend = "sqlite"
+        mock_feature_flags.is_feature_enabled.return_value = True
+        mock_security_manager.is_guest_user.return_value = False
+        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
+            mock_database
+        )
+
+        request = {"database_id": 1, "sql": sql, "limit": 10}
+
+        async with Client(mcp_server) as client:
+            result = await client.call_tool("execute_sql", {"request": request})
+            data = result.structured_content
+            assert data["success"] is False
+            assert data["error"].startswith(expected)
+            assert (
+                data["error_type"]
+                == SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR.value
+            )
+
+        mock_database.execute.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("guest", "message", "expected"),
+        [
+            (False, "x" * 100_000, "x" * MAX_MESSAGE_BYTES + "..."),
+            (True, "'secret_key' is not in list", str(GENERIC_ERROR_MESSAGE)),
+            (False, "", _malformed_template_response().error),
+        ],
+        ids=["bounded", "guest", "empty"],
+    )
+    def test_template_error_message_is_safe_to_return(
+        self, guest: bool, message: str, expected: str
+    ) -> None:
+        """The template error's message is cut to the MCP limit, is generic for
+        an embedded guest, and is never empty."""
+        with patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ):
+            response = _render_failure_response(SupersetTemplateException(message))
+
+        assert response.error == expected
+        assert (
+            response.error_type == SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR.value
+        )
+
+    @patch("superset.security_manager", new_callable=MagicMock)
+    @patch("superset.db")
+    @pytest.mark.asyncio
+    async def test_execute_sql_template_engine_failure_omits_details(
+        self, mock_db, mock_security_manager, mcp_server
+    ):
+        """A failure inside the template engine is the server's, so the
+        response says so without the engine's message, and the query does not
+        run."""
+        mock_database = _mock_database()
+        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
+            mock_database
+        )
+        mock_security_manager.raise_for_access.side_effect = (
+            SupersetTemplateEngineException(
+                "Internal Jinja2 template error (RuntimeError): /srv/app/x.py"
+            )
+        )
+
+        request = {"database_id": 1, "sql": "SELECT {{ 1 }}", "limit": 10}
+
+        async with Client(mcp_server) as client:
+            result = await client.call_tool("execute_sql", {"request": request})
+            data = result.structured_content
+            assert data["success"] is False
+            assert data["error"] == (
+                "The query's template could not be rendered because of a server error."
+            )
+            assert data["error_type"] == SupersetErrorType.GENERIC_BACKEND_ERROR.value
 
         mock_database.execute.assert_not_called()
 
@@ -534,8 +776,8 @@ class TestExecuteSql:
         self, mock_db, mock_security_manager, mock_feature_flags, mcp_server
     ):
         """A user with database access passes the access checks, so a Jinja
-        syntax error first surfaces when the template renders. It is still
-        reported as invalid SQL rather than raised as a tool error."""
+        syntax error first surfaces when the template renders. It is
+        reported as a malformed template rather than raised as a tool error."""
         mock_database = _mock_database()
         mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
             mock_database
@@ -553,7 +795,10 @@ class TestExecuteSql:
             result = await client.call_tool("execute_sql", {"request": request})
             data = result.structured_content
             assert data["success"] is False
-            assert data["error_type"] == SupersetErrorType.INVALID_SQL_ERROR.value
+            assert (
+                data["error_type"]
+                == SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR.value
+            )
 
         mock_database.execute.assert_not_called()
 
@@ -655,7 +900,6 @@ class TestExecuteSql:
             data = result.structured_content
             assert data["success"] is True
 
-            # Verify schema and catalog were passed to QueryOptions
             call_args = mock_database.execute.call_args
             options = call_args[0][1]
             assert options.schema == "sales"
@@ -703,7 +947,6 @@ class TestExecuteSql:
             # Use structured_content for dictionary access (Pydantic model responses)
             data = result.structured_content
             assert data["success"] is True
-            # Verify dry_run was passed
             call_args = mock_database.execute.call_args
             options = call_args[0][1]
             assert options.dry_run is True
@@ -1063,7 +1306,6 @@ class TestExecuteSql:
     @pytest.mark.asyncio
     async def test_execute_sql_invalid_limit(self, mcp_server):
         """Test validation of invalid limit values."""
-        # Test limit too low
         request = {
             "database_id": 1,
             "sql": "SELECT 1",
@@ -1074,7 +1316,6 @@ class TestExecuteSql:
             with pytest.raises(ToolError, match="greater than or equal to 1"):
                 await client.call_tool("execute_sql", {"request": request})
 
-        # Test limit too high
         request = {
             "database_id": 1,
             "sql": "SELECT 1",
@@ -1148,7 +1389,6 @@ class TestExecuteSql:
             data = result.structured_content
             assert data["success"] is True
 
-            # Verify force_refresh was passed to CacheOptions
             call_args = mock_database.execute.call_args
             options = call_args[0][1]
             assert options.cache is not None

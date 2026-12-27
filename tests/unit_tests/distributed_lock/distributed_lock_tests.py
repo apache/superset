@@ -356,3 +356,42 @@ def test_distributed_lock_fallback_to_kv_when_redis_not_configured() -> None:
 
             # Lock should be released
             assert _get_lock(test_key, session) is None
+
+
+def test_distributed_lock_kv_conflict_inside_outer_transaction_keeps_outer_writes() -> (
+    None
+):
+    """
+    A lock conflict raised inside an outer transaction surfaces as a lock error
+    at the acquire call, and rolls back only the lock's own savepoint, so the
+    outer transaction's earlier writes are still pending and usable.
+    """
+    from flask import g
+
+    from superset.commands.distributed_lock.acquire import AcquireDistributedLock
+    from superset.exceptions import LockAlreadyHeldException
+    from superset.key_value.models import KeyValueEntry
+
+    outer_uuid = UUID("00000000-0000-0000-0000-0000000000aa")
+
+    with patch(BACKEND_DEFINED, return_value=False):
+        with DistributedLock("nested_ns", a=1):
+            g.in_transaction = True
+            try:
+                db.session.add(
+                    KeyValueEntry(
+                        resource="app", uuid=outer_uuid, value=b"{}", id=987654
+                    )
+                )
+                db.session.flush()
+
+                with pytest.raises(LockAlreadyHeldException):
+                    AcquireDistributedLock("nested_ns", {"a": 1}).run()
+
+                assert (
+                    db.session.query(KeyValueEntry).filter_by(uuid=outer_uuid).first()
+                    is not None
+                )
+            finally:
+                g.in_transaction = False
+                db.session.rollback()

@@ -28,11 +28,11 @@ import inspect
 from collections import Counter
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 from unittest.mock import MagicMock, patch
 
 import pytest
-from pydantic import TypeAdapter
+from pydantic import BaseModel, TypeAdapter
 
 from superset.mcp_service.chart import (
     chart_helpers,
@@ -247,9 +247,11 @@ def test_query_construction_contract(
     for query in queries:
         assert isinstance(query, dict)
         assert isinstance(query["columns"], list)
-        assert isinstance(query["metrics"], list)
+        # Unaggregated queries (raw tables, histograms) leave metrics unset:
+        # an empty list would make ``get_sqla_query`` GROUP BY the columns.
+        assert isinstance(query.get("metrics", []), list)
         assert isinstance(query["filters"], list)
-        assert query["columns"] or query["metrics"], "query selects nothing"
+        assert query["columns"] or query.get("metrics"), "query selects nothing"
 
     # A plugin-built query set is exactly what the shared builder returns.
     prepared = deepcopy(form_data)
@@ -1003,3 +1005,54 @@ def test_every_declared_plugin_class_flag_is_read() -> None:
     unread_upstream = {"requires_compile_check", "requires_config_for_dataset_rebind"}
     assert declared
     assert sorted(declared - read - unread_upstream) == []
+
+
+# Chart configs that rely on the shared update overlay without a
+# ``_MODELED_UPDATE_CONTROL_PATHS`` entry or ``owns_update_merge``. Each needs
+# a reason, since an unregistered config resets every control an update omits.
+_UPDATE_MERGE_ALLOWLIST: dict[str, str] = {
+    # Restores omitted fields in its finalize_update_form_data hook using
+    # _SUNBURST_UPDATE_FIELD_KEYS.
+    "SunburstChartConfig": "finalize hook",
+}
+
+
+def _chart_config_members() -> list[type[BaseModel]]:
+    return list(get_args(get_args(ChartConfig)[0]))
+
+
+@pytest.mark.parametrize(
+    "config_cls", _chart_config_members(), ids=lambda cls: cls.__name__
+)
+def test_chart_config_has_update_merge_coverage(
+    config_cls: type[BaseModel],
+) -> None:
+    """Every ChartConfig keeps omitted controls on update one way or another.
+
+    Without a modeled-path entry, a plugin-owned merge, or an allowlisted
+    hook, ``update_chart`` silently resets every control the caller omits to
+    the mapper default.
+    """
+    name = config_cls.__name__
+    if name in chart_utils._MODELED_UPDATE_CONTROL_PATHS:
+        return
+    if name in _UPDATE_MERGE_ALLOWLIST:
+        return
+    (chart_type,) = get_args(config_cls.model_fields["chart_type"].annotation)
+    plugin = get_registry().get(chart_type, include_disabled=True)
+    assert plugin is not None, f"no plugin registered for {chart_type!r}"
+    assert plugin.owns_update_merge, (
+        f"{name} has no _MODELED_UPDATE_CONTROL_PATHS entry and its plugin does "
+        "not set owns_update_merge, so update_chart resets omitted controls. "
+        "Register its modeled controls in chart_utils."
+    )
+
+
+def test_update_merge_allowlist_is_current() -> None:
+    """Allowlisted configs must still exist and still lack a registry entry."""
+    members = {cls.__name__ for cls in _chart_config_members()}
+    for name in _UPDATE_MERGE_ALLOWLIST:
+        assert name in members, f"{name} is no longer a ChartConfig member"
+        assert name not in chart_utils._MODELED_UPDATE_CONTROL_PATHS, (
+            f"{name} is registered now; remove it from _UPDATE_MERGE_ALLOWLIST"
+        )

@@ -237,3 +237,60 @@ class TestFunnelRecommendationCategory:
         )
 
         assert "funnel" in _CHART_TYPE_ADAPTERS
+
+
+def test_funnel_sort_by_metric_false_sends_no_orderby(monkeypatch) -> None:
+    """Explore's Funnel buildQuery emits no orderby when sort_by_metric is off."""
+    from superset.mcp_service.chart import chart_helpers
+
+    monkeypatch.setattr(
+        chart_helpers,
+        "resolve_datasource_engine",
+        lambda datasource_id, datasource_type: "base",
+    )
+    config = FunnelChartConfig(
+        chart_type="funnel",
+        dimension={"name": "stage"},
+        metric={"name": "leads", "aggregate": "SUM"},
+        sort_by_metric=False,
+    )
+    queries = chart_helpers.build_query_dicts_from_form_data(
+        map_funnel_config(config), 1, "table"
+    )
+    assert not queries[0].get("orderby")
+
+
+def test_funnel_metric_only_update_keeps_saved_controls() -> None:
+    """A metric-only update keeps the saved row_limit, palette and sorting."""
+    from superset.mcp_service.chart.chart_utils import merge_form_data_for_update
+
+    existing = map_funnel_config(
+        FunnelChartConfig(
+            chart_type="funnel",
+            dimension={"name": "stage"},
+            metric={"name": "leads", "aggregate": "SUM"},
+            sort_by_metric=False,
+            row_limit=25,
+            color_scheme="lyftColors",
+        )
+    )
+    update = FunnelChartConfig(
+        chart_type="funnel",
+        dimension={"name": "stage"},
+        metric={"name": "revenue", "aggregate": "SUM"},
+    )
+    merged = merge_form_data_for_update(existing, map_funnel_config(update), update)
+    assert merged["metric"]["label"] == "SUM(revenue)"
+    assert merged["row_limit"] == 25
+    assert merged["color_scheme"] == "lyftColors"
+    assert merged["sort_by_metric"] is False
+
+
+def test_funnel_rejects_bare_column_metric() -> None:
+    """A bare column metric is rejected rather than silently becoming SUM()."""
+    with pytest.raises(ValidationError, match="metric must define an aggregate"):
+        FunnelChartConfig(
+            chart_type="funnel",
+            dimension={"name": "stage"},
+            metric={"name": "leads"},
+        )

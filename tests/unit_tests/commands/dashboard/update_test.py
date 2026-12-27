@@ -29,6 +29,7 @@ from superset.commands.dashboard.update import (
     UpdateDashboardCommand,
     UpdateDashboardNativeFiltersCommand,
 )
+from superset.dashboards.schemas import DashboardPutSchema
 from superset.subjects.types import SubjectType
 from superset.utils import json
 
@@ -299,8 +300,12 @@ def test_run_repairs_a_position_json_with_a_detached_cycle(
         },
     }
     command = UpdateDashboardCommand(1, {"position_json": json.dumps(position)})
-    command._model = MagicMock()  # noqa: SLF001
-    mocker.patch.object(command, "validate")
+    model = MagicMock()
+    mocker.patch.object(
+        command,
+        "_validated_model_and_properties",
+        return_value=(model, command._properties),  # noqa: SLF001
+    )
     mocker.patch.object(command, "process_tab_diff")
     mocker.patch.object(command, "process_native_filter_diff")
     mocker.patch("superset.db")
@@ -317,9 +322,15 @@ def test_run_repairs_a_position_json_with_a_detached_cycle(
     assert saved["CHART-trapped"]["parents"] == ["ROOT_ID", "GRID_ID", new_row_id]
 
 
-def _mock_dependencies(mocker: MockerFixture, existing_css: str) -> None:
+def _mock_dependencies(
+    mocker: MockerFixture, existing_css: str = "", existing_title: str = "Sales"
+) -> None:
     model = mocker.MagicMock(
-        id=1, tags=[], css=existing_css, is_managed_externally=False
+        id=1,
+        tags=[],
+        css=existing_css,
+        dashboard_title=existing_title,
+        is_managed_externally=False,
     )
     mocker.patch(
         "superset.commands.dashboard.update.DashboardDAO.find_by_id",
@@ -399,6 +410,37 @@ def test_update_dashboard_skips_css_check_when_css_absent(
     _mock_dependencies(mocker, existing_css="@import url('https://evil.example.com');")
 
     UpdateDashboardCommand(1, {"dashboard_title": "Renamed"}).validate()
+
+
+@pytest.mark.parametrize("title", ["   ", "\t\u00a0 ", "\ufeff"])
+def test_update_dashboard_accepts_unchanged_blank_title(
+    title: str, mocker: MockerFixture
+) -> None:
+    """The dashboard header resends the stored title on every save, so a
+    dashboard whose title is already blank must stay editable. The payload
+    goes through the PUT schema first, as it does in the API."""
+    _mock_dependencies(mocker, existing_title=title)
+
+    properties = DashboardPutSchema().load(
+        {"dashboard_title": title, "position_json": "{}"}
+    )
+    UpdateDashboardCommand(1, properties).validate()
+
+
+@pytest.mark.parametrize("existing_title", ["Sales", "   "])
+def test_update_dashboard_rejects_changing_title_to_whitespace(
+    existing_title: str, mocker: MockerFixture
+) -> None:
+    """A new whitespace-only title is rejected under "dashboard_title", even
+    when it replaces a different blank one."""
+    _mock_dependencies(mocker, existing_title=existing_title)
+
+    properties = DashboardPutSchema().load({"dashboard_title": "\t\u00a0 "})
+    with pytest.raises(DashboardInvalidError) as exc_info:
+        UpdateDashboardCommand(1, properties).validate()
+    assert exc_info.value.normalized_messages() == {
+        "dashboard_title": ["Name cannot consist of whitespace only."]
+    }
 
 
 def _layout(*tab_ids: str) -> dict[str, object]:
@@ -519,7 +561,11 @@ def _run_filters_command(
 ) -> MagicMock:
     # The real DAO mutation runs so the diff sees what is actually stored.
     with (
-        patch.object(UpdateDashboardCommand, "validate"),
+        patch.object(
+            UpdateDashboardCommand,
+            "_validated_model_and_properties",
+            lambda self: (self._model, self._properties),  # noqa: SLF001
+        ),
         patch("superset.daos.dashboard.derive_metadata_scopes") as derive,
         patch("superset.commands.dashboard.update.ReportScheduleDAO") as report_dao,
         patch.object(UpdateDashboardCommand, "_send_deactivated_report_email"),
@@ -606,7 +652,11 @@ def test_native_filters_command_survives_a_failed_deactivation_email(
     report.editors = [editor]
 
     with (
-        patch.object(UpdateDashboardCommand, "validate"),
+        patch.object(
+            UpdateDashboardCommand,
+            "_validated_model_and_properties",
+            lambda self: (self._model, self._properties),  # noqa: SLF001
+        ),
         patch("superset.daos.dashboard.derive_metadata_scopes") as derive,
         patch("superset.commands.dashboard.update.ReportScheduleDAO") as report_dao,
         patch(
@@ -747,7 +797,11 @@ def test_native_filters_reject_concurrent_metadata_change(
         with (
             patch("superset.commands.dashboard.update.db.session", session),
             patch("superset.commands.dashboard.update.Dashboard", StoredDashboard),
-            patch.object(UpdateDashboardCommand, "validate"),
+            patch.object(
+                UpdateDashboardCommand,
+                "_validated_model_and_properties",
+                lambda self: (self._model, self._properties),  # noqa: SLF001
+            ),
             patch(
                 "superset.commands.dashboard.update.DashboardDAO.update_native_filters_config",
                 side_effect=update_config,

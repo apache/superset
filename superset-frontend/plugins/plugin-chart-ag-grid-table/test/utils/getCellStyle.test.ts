@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { ObjectFormattingEnum } from '@superset-ui/chart-controls';
 import getCellStyle from '../../src/utils/getCellStyle';
 
 // A standard conditional-formatting rule that paints metric_a red.
@@ -187,4 +188,68 @@ test('applies a legacy v1 toAllRow formatter to every cell in the row', () => {
     }),
   );
   expect(sourceColumnStyle.backgroundColor).toBe('#ff0000');
+});
+
+test('a rule with a second condition is matched against the whole row', () => {
+  const getColorFromRow = jest.fn((row: Record<string, unknown>) =>
+    (row.metric_b as number) > 10 ? '#00ff00' : undefined,
+  );
+  const formatter = {
+    column: 'metric_a',
+    // getColorFormatters disables the single-value matcher for such rules
+    getColorFromValue: () => undefined,
+    getColorFromRow,
+  };
+  const matching = getCellStyle(
+    buildParams({
+      hasColumnColorFormatters: true,
+      columnColorFormatters: [formatter],
+      node: { rowPinned: undefined, data: { metric_a: 100, metric_b: 20 } },
+    }),
+  );
+  expect(matching.backgroundColor).toBe('#00ff00');
+  expect(getColorFromRow).toHaveBeenCalledWith({
+    metric_a: 100,
+    metric_b: 20,
+  });
+
+  const notMatching = getCellStyle(
+    buildParams({
+      hasColumnColorFormatters: true,
+      columnColorFormatters: [formatter],
+      node: { rowPinned: undefined, data: { metric_a: 100, metric_b: 5 } },
+    }),
+  );
+  expect(notMatching.backgroundColor).toBe('');
+});
+
+test('a rule on a Main comparison column reads the prefixed row key', () => {
+  // Time-comparison rows are keyed "Main metric_a" while the field is stripped
+  const formatter = {
+    column: 'Main metric_a',
+    columnFormatting: 'metric_a',
+    getColorFromValue: (v: number) => (v === 100 ? '#ff0000' : undefined),
+  };
+  const node = { rowPinned: undefined, data: { 'Main metric_a': 100 } };
+  const targeted = getCellStyle(
+    buildParams({
+      hasColumnColorFormatters: true,
+      columnColorFormatters: [formatter],
+      node,
+    }),
+  );
+  expect(targeted.backgroundColor).toBe('#ff0000');
+
+  const entireRow = getCellStyle(
+    buildParams({
+      colDef: { field: 'metric_b' },
+      value: 1,
+      hasColumnColorFormatters: true,
+      columnColorFormatters: [
+        { ...formatter, columnFormatting: ObjectFormattingEnum.ENTIRE_ROW },
+      ],
+      node,
+    }),
+  );
+  expect(entireRow.backgroundColor).toBe('#ff0000');
 });

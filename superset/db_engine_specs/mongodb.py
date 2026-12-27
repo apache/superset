@@ -117,11 +117,15 @@ class MongoDBEngineSpec(BaseEngineSpec):
         TimeGrain.YEAR: "DATETIME({col}, 'start of year')",
         TimeGrain.WEEK_ENDING_SATURDAY: "DATETIME({col}, 'start of day', 'weekday 6')",
         TimeGrain.WEEK_ENDING_SUNDAY: "DATETIME({col}, 'start of day', 'weekday 0')",
+        # 'weekday N' leaves a date that is already weekday N unchanged, so
+        # 'weekday N', '-7 days' would put the first day of a week in the week
+        # before. Step back by the day of the week instead, as sqlite.py does.
         TimeGrain.WEEK_STARTING_SUNDAY: (
-            "DATETIME({col}, 'start of day', 'weekday 0', '-7 days')"
+            "DATETIME({col}, 'start of day', -strftime('%w', {col}) || ' days')"
         ),
         TimeGrain.WEEK_STARTING_MONDAY: (
-            "DATETIME({col}, 'start of day', 'weekday 1', '-7 days')"
+            "DATETIME({col}, 'start of day', "
+            "'-' || ((strftime('%w', {col}) + 6) % 7) || ' days')"
         ),
     }
 

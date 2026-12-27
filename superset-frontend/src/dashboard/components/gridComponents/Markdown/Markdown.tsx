@@ -18,9 +18,16 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ErrorInfo } from 'react';
-import { connect } from 'react-redux';
+import {
+  connect,
+  shallowEqual,
+  useDispatch,
+  useSelector,
+  useStore,
+} from 'react-redux';
 import cx from 'classnames';
-import type { JsonObject } from '@superset-ui/core';
+import { isEmpty, isEqual, isPlainObject } from 'lodash-es';
+import type { DataMaskWithId, Filter, JsonObject } from '@superset-ui/core';
 import type { ResizeStartCallback, ResizeCallback } from 're-resizable';
 import { ErrorBoundary } from 'src/components';
 
@@ -28,6 +35,11 @@ import { t } from '@apache-superset/core/translation';
 import { css, styled } from '@apache-superset/core/theme';
 import { SafeMarkdown } from '@superset-ui/core/components';
 import { EditorHost } from 'src/core/editors';
+import { URL_PARAMS } from 'src/constants';
+import { updateDataMask } from 'src/dataMask/actions';
+import { getInitialDataMask } from 'src/dataMask/reducer';
+import { getUrlParam } from 'src/utils/urlUtils';
+import { releaseFilterKeyPublish } from 'src/dashboard/util/sharedFilterStateHold';
 import { Logger, LOG_ACTIONS_RENDER_CHART } from 'src/logger/LogUtils';
 
 import DeleteComponentButton from 'src/dashboard/components/DeleteComponentButton';
@@ -36,7 +48,14 @@ import HoverMenu from 'src/dashboard/components/menu/HoverMenu';
 import ResizableContainer from 'src/dashboard/components/resizable/ResizableContainer';
 import MarkdownModeDropdown from 'src/dashboard/components/menu/MarkdownModeDropdown';
 import WithPopoverMenu from 'src/dashboard/components/menu/WithPopoverMenu';
-import type { LayoutItem } from 'src/dashboard/types';
+import { resolveTransitiveChildIds } from 'src/dashboard/components/nativeFilters/dependencyGraph';
+import {
+  getCascadeStagedState,
+  isCascadeExempt,
+  requestCascadeReinit,
+  withNativeFilterProvenance,
+} from 'src/dashboard/components/nativeFilters/utils';
+import type { LayoutItem, RootState } from 'src/dashboard/types';
 import type { DropResult } from 'src/dashboard/components/dnd/dragDroppableConfig';
 import { ROW_TYPE, COLUMN_TYPE } from 'src/dashboard/util/componentTypes';
 import {
@@ -230,6 +249,18 @@ function Markdown({
   const [editor, setEditorState] = useState<EditorInstance | null>(null);
   const [editorMode, setEditorMode] = useState<'preview' | 'edit'>('preview');
   const [hasError, setHasError] = useState(false);
+  const dispatch = useDispatch();
+  const store = useStore<RootState>();
+  const { dashboardId, dashboardSlug } = useSelector<
+    { dashboardInfo: { id?: number; slug?: string | null } },
+    { dashboardId?: number; dashboardSlug?: string | null }
+  >(
+    ({ dashboardInfo }) => ({
+      dashboardId: dashboardInfo?.id,
+      dashboardSlug: dashboardInfo?.slug,
+    }),
+    shallowEqual,
+  );
 
   const renderStartTimeRef = useRef(Logger.getTimestamp());
   const prevUndoLengthRef = useRef(undoLength);
@@ -426,6 +457,146 @@ function Markdown({
     [hasError, markdownSource, htmlSanitization, htmlSchemaOverrides],
   );
 
+  // Links to this dashboard that carry native_filters update the filters in
+  // place instead of reloading the page, so other filters keep their values.
+  const handleLinkClick = useCallback(
+    (event: React.MouseEvent<HTMLElement>) => {
+      const anchor = (event.target as HTMLElement).closest?.('a');
+      if (
+        editMode ||
+        !anchor ||
+        // _blank, _top, _parent and named targets navigate another context.
+        (anchor.target !== '' && anchor.target.toLowerCase() !== '_self') ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      const url = new URL(anchor.href, window.location.href);
+      const [, idOrSlug] = url.pathname.match(/\/dashboard\/([^/]+)\/?$/) ?? [];
+      const filters = getUrlParam(URL_PARAMS.nativeFilters, url.search);
+      if (
+        url.origin !== window.location.origin ||
+        // Tab anchors and in-page links need the browser's own navigation.
+        url.hash !== '' ||
+        // So do other params (standalone and the like), which only page load
+        // applies.
+        [...url.searchParams.keys()].some(
+          key => key !== URL_PARAMS.nativeFilters.name,
+        ) ||
+        !idOrSlug ||
+        ![String(dashboardId), dashboardSlug].includes(
+          decodeURIComponent(idOrSlug),
+        ) ||
+        typeof filters !== 'object' ||
+        filters === null
+      ) {
+        return;
+      }
+      const { nativeFilters, dataMask: appliedDataMask } = store.getState();
+      // Like page-load hydration, ignore ids this dashboard does not
+      // configure, such as an old link to a deleted filter, and entries that
+      // are not masks.
+      const linked = Object.entries(filters).flatMap(([filterId, mask]) => {
+        if (
+          !Object.prototype.hasOwnProperty.call(
+            nativeFilters.filters,
+            filterId,
+          ) ||
+          !isPlainObject(mask)
+        ) {
+          return [];
+        }
+        const fields = Object.fromEntries(
+          ['extraFormData', 'filterState', 'ownState']
+            .filter(key => isPlainObject(mask[key]))
+            .map(key => [key, mask[key]]),
+        );
+        // Like page load, read a pre-2021 link's currentState as filterState.
+        if (!fields.filterState && isPlainObject(mask.currentState)) {
+          fields.filterState = mask.currentState;
+        }
+        return [[filterId, fields] as const];
+      });
+      // A mask missing filterState or extraFormData, or with an empty
+      // extraFormData (a cleared filter included), goes through page load:
+      // in place, the filter bar and the charts could disagree, since the
+      // plugins do not re-derive one from the other. So does a link with no
+      // usable entries. Full masks replace the applied one, so nothing stale
+      // from the old mask is left behind.
+      if (
+        !linked.length ||
+        linked.some(
+          ([, fields]) => !fields.filterState || isEmpty(fields.extraFormData),
+        )
+      ) {
+        return;
+      }
+      event.preventDefault();
+      releaseFilterKeyPublish();
+      const linkedMasks = linked.map(
+        ([filterId, fields]) =>
+          [
+            filterId,
+            {
+              ...getInitialDataMask(filterId),
+              ...fields,
+              id: filterId,
+            } as DataMaskWithId,
+          ] as const,
+      );
+      // Like FilterBar, a parent whose extraFormData changes re-initializes
+      // its dependent filters, except time filters. The linked masks are
+      // applied after, so a dependent the link sets still ends up with the
+      // link's value.
+      const clearedIds = new Set<string>();
+      linkedMasks.forEach(([filterId, dataMask]) => {
+        const applied = appliedDataMask[filterId]?.extraFormData;
+        if (isEqual(applied ?? {}, dataMask.extraFormData)) return;
+        resolveTransitiveChildIds(filterId, nativeFilters.filters).forEach(
+          childId => {
+            if (
+              appliedDataMask[childId] &&
+              !isCascadeExempt(nativeFilters.filters[childId])
+            ) {
+              clearedIds.add(childId);
+            }
+          },
+        );
+      });
+      clearedIds.forEach(childId => {
+        const child = nativeFilters.filters[childId] as Filter;
+        dispatch(
+          updateDataMask(childId, {
+            extraFormData: withNativeFilterProvenance(
+              { extraFormData: {} },
+              child.filterType ?? '',
+              child.targets?.[0],
+            ).extraFormData,
+            filterState: {
+              ...appliedDataMask[childId].filterState,
+              // extractLabel prefers a label over the value.
+              label: undefined,
+              ...getCascadeStagedState(child),
+            },
+          }),
+        );
+      });
+      linkedMasks.forEach(([filterId, dataMask]) =>
+        dispatch(updateDataMask(filterId, dataMask)),
+      );
+      // FilterBar re-initializes the cleared dependents the link does not set.
+      const linkedIds = new Set(linkedMasks.map(([filterId]) => filterId));
+      requestCascadeReinit(
+        [...clearedIds].filter(childId => !linkedIds.has(childId)),
+      );
+    },
+    [dashboardId, dashboardSlug, dispatch, editMode, store],
+  );
+
   // inherit the size of parent columns
   const widthMultiple =
     parentComponent.type === COLUMN_TYPE
@@ -471,6 +642,7 @@ function Markdown({
               isEditing && 'dashboard-markdown--editing',
             )}
             id={component.id}
+            onClick={handleLinkClick}
           >
             <ResizableContainer
               id={component.id}

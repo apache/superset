@@ -17,7 +17,9 @@
  * under the License.
  */
 import fetchMock from 'fetch-mock';
+import { ThemeProvider, supersetTheme } from '@apache-superset/core/theme';
 import {
+  render,
   screen,
   userEvent,
   waitFor,
@@ -31,6 +33,7 @@ import {
   fastRender,
   dismissDatasourceWarning,
 } from './DatasourceEditor.test.utils';
+import DatasourceEditor from '..';
 
 beforeEach(() => {
   fetchMock.get(DATASOURCE_ENDPOINT, [], { name: DATASOURCE_ENDPOINT });
@@ -76,4 +79,47 @@ test('resets the default time filter to the instance default and keeps other met
   expect(
     within(settings).queryByRole('button', { name: 'Use instance default' }),
   ).not.toBeInTheDocument();
+});
+
+const routeProps = { history: {}, location: {}, match: {} };
+
+test('sizes the default time filter button from theme tokens to match the Select', async () => {
+  const props = createProps();
+  const theme = {
+    ...supersetTheme,
+    controlHeight: 48,
+    fontSize: 16,
+    lineHeight: 1.5,
+  };
+  render(
+    <ThemeProvider theme={theme}>
+      <DatasourceEditor {...props} {...routeProps} />
+    </ThemeProvider>,
+    {
+      useRedux: true,
+      initialState: { common: { currencies: ['USD', 'GBP', 'EUR'] } },
+      useRouter: true,
+    },
+  );
+  await dismissDatasourceWarning();
+  await userEvent.click(await screen.findByTestId('collection-tab-Columns'));
+  const settings = screen.getByTestId('default-column-settings');
+  const button = within(settings).getByRole('button', {
+    name: 'Default time filter',
+  });
+
+  // Emotion injects one rule per distinct theme; only the one matching the
+  // rendered button reflects the theme provided to this render.
+  const heights = Array.from(document.styleSheets)
+    .flatMap(sheet => Array.from(sheet.cssRules))
+    .filter(
+      (rule): rule is CSSStyleRule =>
+        rule instanceof CSSStyleRule &&
+        rule.selectorText.includes('default_time_filter') &&
+        button.matches(rule.selectorText),
+    )
+    .map(rule => rule.style.height)
+    .filter(Boolean);
+  // sizeXL 32 + controlHeight 48 - round(16 * 1.5) = 56
+  expect(heights).toEqual(['56px']);
 });

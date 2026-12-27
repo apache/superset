@@ -121,8 +121,9 @@ def test_column_metadata_preserves_declared_default(
         for ordering in permutations(dimensions):
             implementation.get_dimensions.return_value = ordering
             implementation.get_compatible_dimensions.side_effect = (
-                lambda selected_metrics,
-                selected_dimensions: implementation.get_dimensions()
+                lambda selected_metrics, selected_dimensions: (
+                    implementation.get_dimensions()
+                )
             )
             assert len(view._unique_dimensions) == 1
             assert view._unique_dimensions[0].omitted_grain == (
@@ -964,7 +965,6 @@ def test_semantic_view_data(
         assert data["database"] == {}
         assert data["parent"] == {"name": "My Semantic Layer"}
 
-        # Check columns
         assert len(data["columns"]) == 2
         assert data["columns"][0]["column_name"] == "order_date"
         assert data["columns"][0]["type"] == "date32[day]"
@@ -976,7 +976,6 @@ def test_semantic_view_data(
         assert data["columns"][1]["type_generic"] == GenericDataType.STRING
         assert data["columns"][1]["verbose_name"] == "Category"
 
-        # Check metrics
         assert len(data["metrics"]) == 2
         assert data["metrics"][0]["metric_name"] == "revenue"
         assert data["metrics"][0]["expression"] == "SUM(orders.amount)"
@@ -997,7 +996,6 @@ def test_semantic_view_data(
             "order_count": ",.0f",
         }
 
-        # Check column_types and column_names
         assert data["column_types"] == [
             GenericDataType.TEMPORAL,
             GenericDataType.STRING,
@@ -1065,8 +1063,9 @@ def test_semantic_view_data_honors_exposed_temporal_preference(
         Dimension(id="metric.time", name="metric_time", type=pa.timestamp("us")),
     ]
     mock_implementation.get_compatible_dimensions.side_effect = (
-        lambda selected_metrics,
-        selected_dimensions: mock_implementation.get_dimensions()
+        lambda selected_metrics, selected_dimensions: (
+            mock_implementation.get_dimensions()
+        )
     )
     mock_implementation.preferred_temporal_dimension = preferred
 
@@ -1099,8 +1098,9 @@ def test_semantic_view_preference_supplies_filter_granularity(
         Dimension(id="metric.time", name="metric_time", type=pa.timestamp("us")),
     ]
     mock_implementation.get_compatible_dimensions.side_effect = (
-        lambda selected_metrics,
-        selected_dimensions: mock_implementation.get_dimensions()
+        lambda selected_metrics, selected_dimensions: (
+            mock_implementation.get_dimensions()
+        )
     )
     mock_implementation.preferred_temporal_dimension = "metric_time"
     axis: dict[str, str] = {
@@ -1771,8 +1771,9 @@ def test_semantic_view_compatible_dimensions_sort_names(
     view: SemanticView = SemanticView()
     mock_implementation.get_dimensions.return_value = set(variants + [category])
     mock_implementation.get_compatible_dimensions.side_effect = (
-        lambda selected_metrics,
-        selected_dimensions: mock_implementation.get_dimensions()
+        lambda selected_metrics, selected_dimensions: (
+            mock_implementation.get_dimensions()
+        )
     )
     mock_implementation.get_compatible_dimensions.side_effect = [
         set(variants + [category]),
@@ -2750,8 +2751,9 @@ def test_values_for_column_uses_declared_omitted_grain(
         dims = list(reversed(dims))
     mock_implementation.get_dimensions.return_value = dims
     mock_implementation.get_compatible_dimensions.side_effect = (
-        lambda selected_metrics,
-        selected_dimensions: mock_implementation.get_dimensions()
+        lambda selected_metrics, selected_dimensions: (
+            mock_implementation.get_dimensions()
+        )
     )
     mock_implementation.get_values.return_value = _values_result([], name="order_date")
     view = SemanticView()
@@ -2787,8 +2789,9 @@ def test_values_for_column_uses_declared_native_default(
         dims = list(reversed(dims))
     mock_implementation.get_dimensions.return_value = dims
     mock_implementation.get_compatible_dimensions.side_effect = (
-        lambda selected_metrics,
-        selected_dimensions: mock_implementation.get_dimensions()
+        lambda selected_metrics, selected_dimensions: (
+            mock_implementation.get_dimensions()
+        )
     )
     mock_implementation.get_values.return_value = _values_result([], name="order_date")
     view = SemanticView()
@@ -3276,8 +3279,9 @@ def test_values_search_only_narrows_text_dimensions(
     view: SemanticView = SemanticView()
     mock_implementation.get_dimensions.return_value = {dimension}
     mock_implementation.get_compatible_dimensions.side_effect = (
-        lambda selected_metrics,
-        selected_dimensions: mock_implementation.get_dimensions()
+        lambda selected_metrics, selected_dimensions: (
+            mock_implementation.get_dimensions()
+        )
     )
     value_type: pa.DataType = (
         data_type.value_type if pa.types.is_dictionary(data_type) else data_type

@@ -375,6 +375,13 @@ class Slice(  # pylint: disable=too-many-public-methods
         )
 
     def clone(self) -> Slice:
+        # Carry ``query_context`` (as export/import does via
+        # ``export_fields``): without it the clone is not queryable through
+        # the chart data API or reports until it is manually re-saved.
+        # Identity, access and certification do not carry over — the clone
+        # is a new chart with its own uuid and subjects, assigned by the
+        # caller, and a copy of a certified chart is not itself certified,
+        # so inheriting the badge would mislead.
         return Slice(
             slice_name=self.slice_name,
             datasource_id=self.datasource_id,
@@ -382,6 +389,7 @@ class Slice(  # pylint: disable=too-many-public-methods
             datasource_name=self.datasource_name,
             viz_type=self.viz_type,
             params=self.params,
+            query_context=self.query_context,
             description=self.description,
             cache_timeout=self.cache_timeout,
         )
@@ -598,7 +606,7 @@ class Slice(  # pylint: disable=too-many-public-methods
     def icons(self) -> str:
         # Escape the data-controlled datasource name and edit URL before they
         # are interpolated into HTML attributes.
-        url = escape(self.datasource_edit_url)
+        url = escape(self.datasource_edit_url or "")
         datasource = escape(self.datasource_name_text() or "")
         return f"""
         <a

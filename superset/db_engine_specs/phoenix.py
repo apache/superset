@@ -65,7 +65,24 @@ class PhoenixEngineSpec(BaseEngineSpec):  # pylint: disable=abstract-method
         TimeGrain.DAY: "CAST(TRUNC(CAST({col} AS TIMESTAMP), 'DAY') AS DATE)",
         TimeGrain.WEEK: "CAST(TRUNC(CAST({col} AS TIMESTAMP), 'WEEK') AS DATE)",
         TimeGrain.MONTH: ("CAST(TRUNC(CAST({col} AS TIMESTAMP), 'MONTH') AS DATE)"),
-        TimeGrain.QUARTER: ("CAST(TRUNC(CAST({col} AS TIMESTAMP), 'QUARTER') AS DATE)"),
+        # Phoenix's TRUNC/FLOOR has no QUARTER unit, so build the first day of
+        # the quarter from YEAR() and MONTH(), which, like TRUNC, work in GMT.
+        TimeGrain.QUARTER: (
+            "CASE"
+            " WHEN MONTH(CAST({col} AS TIMESTAMP)) <= 3 THEN TO_DATE("
+            "TO_CHAR(YEAR(CAST({col} AS TIMESTAMP)), '0') || '-01-01',"
+            " 'yyyy-MM-dd', 'GMT')"
+            " WHEN MONTH(CAST({col} AS TIMESTAMP)) <= 6 THEN TO_DATE("
+            "TO_CHAR(YEAR(CAST({col} AS TIMESTAMP)), '0') || '-04-01',"
+            " 'yyyy-MM-dd', 'GMT')"
+            " WHEN MONTH(CAST({col} AS TIMESTAMP)) <= 9 THEN TO_DATE("
+            "TO_CHAR(YEAR(CAST({col} AS TIMESTAMP)), '0') || '-07-01',"
+            " 'yyyy-MM-dd', 'GMT')"
+            " WHEN MONTH(CAST({col} AS TIMESTAMP)) >= 10 THEN TO_DATE("
+            "TO_CHAR(YEAR(CAST({col} AS TIMESTAMP)), '0') || '-10-01',"
+            " 'yyyy-MM-dd', 'GMT')"
+            " END"
+        ),
         TimeGrain.YEAR: "CAST(TRUNC(CAST({col} AS TIMESTAMP), 'YEAR') AS DATE)",
     }
 

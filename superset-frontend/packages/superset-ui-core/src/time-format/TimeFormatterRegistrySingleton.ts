@@ -19,8 +19,10 @@
 import { makeSingleton } from '../utils';
 import TimeFormatterRegistry from './TimeFormatterRegistry';
 import TimeFormatter from './TimeFormatter';
-import TimeFormatsForGranularity from './TimeFormatsForGranularity';
-import { LOCAL_PREFIX } from './TimeFormats';
+import TimeFormatsForGranularity, {
+  TimeRangeEndFormatsForGranularity,
+} from './TimeFormatsForGranularity';
+import TimeFormats, { LOCAL_PREFIX } from './TimeFormats';
 import { TimeGranularity } from './types';
 import createTimeRangeFromGranularity from './utils/createTimeRangeFromGranularity';
 import TimeRangeFormatter from './TimeRangeFormatter';
@@ -29,15 +31,39 @@ const getInstance = makeSingleton(TimeFormatterRegistry);
 
 export default getInstance;
 
-export function getTimeRangeFormatter(formatId?: string) {
+/**
+ * Format ranges, optionally shortening same-day ends in the start format's timezone.
+ * A `local!` prefix on endFormatId is ignored: the end and the same-day check
+ * follow formatId's timezone.
+ */
+export function getTimeRangeFormatter(formatId?: string, endFormatId?: string) {
+  const useLocalTime = formatId?.startsWith(LOCAL_PREFIX);
+  const prefix = useLocalTime ? LOCAL_PREFIX : '';
   return new TimeRangeFormatter({
-    id: formatId || 'undefined',
+    id: endFormatId
+      ? [formatId || 'undefined', 'end', endFormatId].join('/')
+      : formatId || 'undefined',
     formatFunc: (range: (Date | number | null | undefined)[]) => {
       const format = getInstance().get(formatId);
       const [start, end] = range.map(value => format(value));
-      return start === end ? start : [start, end].join(' — ');
+      if (start === end) {
+        return start;
+      }
+      const [startValue, endValue] = range;
+      if (endFormatId && startValue != null && endValue != null) {
+        const formatDate = getInstance().get(
+          `${prefix}${TimeFormats.DATABASE_DATE}`,
+        );
+        if (formatDate(startValue) === formatDate(endValue)) {
+          const formatEnd = getInstance().get(
+            `${prefix}${endFormatId.replace(LOCAL_PREFIX, '')}`,
+          );
+          return [start, formatEnd(endValue)].join(' — ');
+        }
+      }
+      return [start, end].join(' — ');
     },
-    useLocalTime: formatId?.startsWith(LOCAL_PREFIX),
+    useLocalTime,
   });
 }
 
@@ -54,10 +80,20 @@ export function getTimeFormatter(
 ) {
   if (granularity) {
     const formatString = formatId || TimeFormatsForGranularity[granularity];
-    const timeRangeFormatter = getTimeRangeFormatter(formatString);
+    const endFormatString = !formatId
+      ? TimeRangeEndFormatsForGranularity[granularity]
+      : undefined;
+    const timeRangeFormatter = getTimeRangeFormatter(
+      formatString,
+      endFormatString,
+    );
 
     return new TimeFormatter({
-      id: [formatString, granularity].join('/'),
+      id: [
+        formatString,
+        granularity,
+        ...(endFormatString ? [endFormatString] : []),
+      ].join('/'),
       formatFunc: (value: Date) =>
         timeRangeFormatter.format(
           createTimeRangeFromGranularity(

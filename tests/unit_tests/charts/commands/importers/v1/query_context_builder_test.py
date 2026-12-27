@@ -32,11 +32,13 @@ import pytest
 from superset.commands.chart.query_context_builder import (
     _preserve_adhoc_temporal_range,
     bind_slice_id,
+    bind_slice_id_to_stored_context,
     build_query_context_config,
 )
+from superset.utils import json
 
 
-@pytest.mark.parametrize("viz_type", ["sankey_v2", "graph_chart", "sankey", "nope"])
+@pytest.mark.parametrize("viz_type", ["graph_chart", "sankey", "nope"])
 def test_non_mapped_viz_type_is_non_derivable(viz_type: str) -> None:
     """
     A viz type the canonical builder has no explicit adapter for is left NULL.
@@ -48,6 +50,27 @@ def test_non_mapped_viz_type_is_non_derivable(viz_type: str) -> None:
     """
     params = {"viz_type": viz_type, "metric": "count", "groupby": ["source"]}
     assert build_query_context_config(params, viz_type, 1, "table") is None
+
+
+@pytest.mark.parametrize(
+    "nodes",
+    [
+        {},
+        {"source": "origin_country"},
+        {"target": "destination_country"},
+    ],
+)
+def test_sankey_v2_without_both_nodes_is_non_derivable(
+    app_context: None, nodes: dict[str, str]
+) -> None:
+    """
+    A ``sankey_v2`` chart missing its source or target control is left NULL.
+
+    The canonical builder would group by whichever node columns exist, giving an
+    aggregate (one row, or one per node) instead of source-to-target edges.
+    """
+    params = {"viz_type": "sankey_v2", "metric": "count", "row_limit": 100, **nodes}
+    assert build_query_context_config(params, "sankey_v2", 1, "table") is None
 
 
 @pytest.mark.parametrize(
@@ -154,6 +177,27 @@ def test_bind_slice_id_sets_local_id_in_embedded_form_data() -> None:
     context: dict[str, Any] = {"form_data": {"viz_type": "table"}, "queries": [{}]}
     assert bind_slice_id(context, 4242) is context
     assert context["form_data"]["slice_id"] == 4242
+
+
+def test_bind_slice_id_to_stored_context_binds_embedded_form_data() -> None:
+    raw = json.dumps({"form_data": {"viz_type": "table", "slice_id": 1}})
+    bound = bind_slice_id_to_stored_context(raw, 4242)
+    assert bound is not None
+    assert json.loads(bound)["form_data"]["slice_id"] == 4242
+
+
+def test_bind_slice_id_to_stored_context_without_form_data() -> None:
+    raw = json.dumps({"queries": [{}]})
+    bound = bind_slice_id_to_stored_context(raw, 4242)
+    assert bound is not None
+    assert json.loads(bound) == {"queries": [{}]}
+
+
+@pytest.mark.parametrize("raw", [None, "", "{not json", "[1, 2]", "null", "42"])
+def test_bind_slice_id_to_stored_context_leaves_unbindable_input(
+    raw: str | None,
+) -> None:
+    assert bind_slice_id_to_stored_context(raw, 4242) == raw
 
 
 def test_build_config_preserves_bound_temporal_range(app_context: None) -> None:

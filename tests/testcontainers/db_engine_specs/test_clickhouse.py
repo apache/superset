@@ -166,8 +166,8 @@ def test_physical_table_metadata_serializes_expression_columns(
     database.db_engine_spec = ClickHouseConnectEngineSpec
     database.get_dialect.return_value = engine.dialect
     database.get_extra.return_value = {}
-    database.get_columns.side_effect = (
-        lambda table: ClickHouseConnectEngineSpec.get_columns(inspect(engine), table)
+    database.get_columns.side_effect = lambda table: (
+        ClickHouseConnectEngineSpec.get_columns(inspect(engine), table)
     )
 
     columns = get_physical_table_metadata(
@@ -580,3 +580,50 @@ def test_uploaded_uint64_values_read_back_unchanged(engine: Engine) -> None:
 
     assert [int(value) for value in rows] == values
     assert all(int(value) >= 0 for value in rows)
+
+
+def test_estimate_statement_cost_reads_real_explain_estimate(engine: Engine) -> None:
+    """
+    ``estimate_statement_cost`` reads ``EXPLAIN ESTIMATE`` columns by position
+    (database, table, parts, rows, marks). A mocked cursor fixes that order
+    itself, so only a real driver/server pair can show it still matches.
+    """
+    from tests.integration_tests.test_app import app
+
+    with app.app_context():
+        from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+
+    metadata = MetaData()
+    t = SATable(
+        "pilot_cost_estimate",
+        metadata,
+        Column("id", Integer, primary_key=True, autoincrement=False),
+        MergeTree(order_by="id"),
+    )
+    metadata.create_all(engine)
+    row_count = 1000
+    with engine.begin() as conn:
+        conn.execute(insert(t), [{"id": i} for i in range(row_count)])
+
+    connection = engine.raw_connection()
+    try:
+        cursor = connection.cursor()
+        estimate = ClickHouseConnectEngineSpec.estimate_statement_cost(
+            MagicMock(), "SELECT * FROM pilot_cost_estimate", cursor
+        )
+        # No MergeTree table is read, so ClickHouse reports nothing: unknown,
+        # not zero.
+        no_table_estimate = ClickHouseConnectEngineSpec.estimate_statement_cost(
+            MagicMock(), "SELECT 1", cursor
+        )
+    finally:
+        connection.close()
+
+    assert estimate["rows_scanned"] == row_count
+    assert estimate["parts_scanned"] >= 1
+    assert estimate["marks_scanned"] >= 1
+    assert no_table_estimate == {
+        "parts_scanned": None,
+        "rows_scanned": None,
+        "marks_scanned": None,
+    }
