@@ -23,7 +23,12 @@ Revises: 3740c7bcb2c6
 
 from alembic import op
 
-from superset.migrations.shared.utils import create_index, drop_index, is_mysql
+from superset.migrations.shared.utils import (
+    create_index,
+    create_index_concurrently,
+    drop_index,
+    is_mysql,
+)
 
 revision: str = "f72b6e9c104a"
 down_revision: str = "3740c7bcb2c6"
@@ -39,16 +44,7 @@ def upgrade() -> None:
         return
     context = op.get_context()
     if context.dialect.name == "postgresql":
-        if context.as_sql:
-            op.execute(
-                f"CREATE INDEX IF NOT EXISTS {INDEX_NAME} ON {TABLE_NAME} (database_id)"
-            )
-        else:
-            with context.autocommit_block():
-                op.execute(
-                    f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {INDEX_NAME} "
-                    f"ON {TABLE_NAME} (database_id)"
-                )
+        create_index_concurrently(TABLE_NAME, INDEX_NAME, "database_id")
     else:
         create_index(TABLE_NAME, INDEX_NAME, ["database_id"])
 

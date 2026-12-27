@@ -154,12 +154,6 @@ MAX_VIZ_TYPE_ORDER_LENGTH = 256
 MAX_VIZ_TYPE_LENGTH = 250
 
 
-def validate_chart_name(value: str) -> None:
-    """Reject chart names that contain only whitespace."""
-    if value and not value.replace("\ufeff", "").strip():
-        raise ValidationError([_("Name cannot consist of whitespace only.")])
-
-
 chart_get_list_schema = {
     **get_list_schema,
     "properties": {
@@ -341,7 +335,7 @@ class ChartPostSchema(Schema):
     slice_name = fields.String(
         metadata={"description": slice_name_description},
         required=True,
-        validate=[Length(1, 250), validate_chart_name],
+        validate=[Length(1, 250), utils.validate_not_whitespace_only],
     )
     description = fields.String(
         metadata={"description": description_description}, allow_none=True
@@ -408,7 +402,9 @@ class ChartPutSchema(utils.DiscardIsManagedExternallyMixin, Schema):
     slice_name = fields.String(
         metadata={"description": slice_name_description},
         allow_none=True,
-        validate=[Length(0, 250), validate_chart_name],
+        # Whitespace-only names are refused by UpdateChartCommand, and only when
+        # the name changes: clients resend the stored name, which can be blank.
+        validate=Length(0, 250),
     )
     description = fields.String(
         metadata={"description": description_description}, allow_none=True
