@@ -68,6 +68,25 @@ const isId = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value > 0;
 
 /**
+ * The source a filter widget's props name, with only the id it queries and,
+ * for a semantic view, the version its members were selected under.
+ */
+export function filterSourceOf(
+  props: Record<string, unknown> | undefined,
+): DataSource {
+  const datasetId = Number(props?.datasetId);
+  if (datasetId > 0) return { datasetId };
+  const semanticViewId = Number(props?.semanticViewId);
+  const version = props?.semanticSelectionVersion;
+  return {
+    semanticViewId,
+    ...(typeof version === 'string'
+      ? { semanticSelectionVersion: version }
+      : {}),
+  };
+}
+
+/**
  * The source as Superset names datasources, e.g. `13__table` or
  * `4__semantic_view`; undefined when none is set.
  */
@@ -101,18 +120,24 @@ export interface DataBinding extends DataSource {
 export interface SelectFilterValue {
   datasetId?: number;
   semanticViewId?: number;
+  /** For a semantic view: the version `column` was picked under. */
+  semanticSelectionVersion?: string;
   column: string;
   values: string[];
 }
 
 /**
  * The value a `filter.time_range` widget publishes to the widgets in its
- * scope. Without a dataset and column it is a global range: saved charts take
- * it as their `time_range`, on each chart's own time column, and widgets
- * querying a binding ignore it.
+ * scope, on its dataset (`datasetId`) or semantic view (`semanticViewId`).
+ * Without a source and column it is a global range: saved charts take it as
+ * their `time_range`, on each chart's own time column, and widgets querying
+ * a binding ignore it.
  */
 export interface TimeRangeFilterValue {
   datasetId?: number;
+  semanticViewId?: number;
+  /** For a semantic view: the version `column` was picked under. */
+  semanticSelectionVersion?: string;
   column?: string;
   /** A time range as Explore spells it, e.g. `Last month`. */
   timeRange: string;
@@ -136,9 +161,11 @@ export function globalTimeRange(
 /** A filter value sent with a widget's data request: always on a column. */
 export type RuntimeFilterValue =
   | SelectFilterValue
-  | (TimeRangeFilterValue & { datasetId: number; column: string });
+  | (TimeRangeFilterValue & FilterSource & { column: string });
 
-type FilterSource = { datasetId: number } | { semanticViewId: number };
+type FilterSource =
+  | { datasetId: number }
+  | { semanticViewId: number; semanticSelectionVersion?: string };
 
 // A filter needs exactly one source and a column: sent without them, the
 // server refuses the whole request and every widget in its scope fails.
@@ -146,12 +173,20 @@ const columnFilterSource = (
   value: unknown,
 ): (FilterSource & { column: string }) | null => {
   if (typeof value !== 'object' || value === null) return null;
-  const { datasetId, semanticViewId, column } = value as SelectFilterValue;
+  const { datasetId, semanticViewId, semanticSelectionVersion, column } =
+    value as SelectFilterValue;
   if (typeof column !== 'string' || column === '') return null;
   if (isId(datasetId) === isId(semanticViewId)) return null;
-  return isId(datasetId)
-    ? { datasetId, column }
-    : { semanticViewId: semanticViewId as number, column };
+  if (isId(datasetId)) return { datasetId, column };
+  return {
+    semanticViewId: semanticViewId as number,
+    // The server holds a filter to its view's current version, so a column
+    // picked under an older one can't name a different member.
+    ...(typeof semanticSelectionVersion === 'string'
+      ? { semanticSelectionVersion }
+      : {}),
+    column,
+  };
 };
 
 const toRuntimeFilter = (value: unknown): RuntimeFilterValue | null => {
@@ -162,8 +197,7 @@ const toRuntimeFilter = (value: unknown): RuntimeFilterValue | null => {
     return values.length ? { ...source, values } : null;
   }
   const { timeRange } = value as Partial<TimeRangeFilterValue>;
-  // Time range filters are on datasets only.
-  return 'datasetId' in source && typeof timeRange === 'string' && timeRange
+  return typeof timeRange === 'string' && timeRange
     ? { ...source, timeRange }
     : null;
 };
@@ -189,6 +223,9 @@ export interface FieldMetadata {
     Partial<Pick<Currency, 'symbolPosition'>>;
 }
 
+/** Client-side presentation hints, separate from canonical row values. */
+export type MonthlyFormats = Record<string, '%b %Y'>;
+
 export interface PlacementData {
   /** Temporal values arrive as epoch ms and are turned into date strings. */
   rows: DataRow[];
@@ -196,6 +233,8 @@ export interface PlacementData {
   coltypes?: Record<string, GenericDataType>;
   /** Optional for older servers; absence means no saved display hints. */
   fields?: Record<string, FieldMetadata>;
+  /** Derived from the binding and result types, not inferred from date-like strings. */
+  monthlyFormats?: MonthlyFormats;
   /** The query that ran; only for users who can view queries. */
   query?: string;
   language?: string;
@@ -306,6 +345,11 @@ export async function fetchPlacementData({
     rows: withTemporalValues(dataset?.inline_data ?? [], coltypes, grained),
     coltypes,
     fields: dataset?.fields,
+    monthlyFormats:
+      grained?.grain === 'P1M' &&
+      coltypes[grained.column] === GenericDataType.Temporal
+        ? { [grained.column]: '%b %Y' }
+        : undefined,
     query: dataset?.query,
     language: dataset?.language,
   };

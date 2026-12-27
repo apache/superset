@@ -24,8 +24,9 @@ import os
 import re
 import traceback
 import unicodedata
+from collections.abc import Callable
 from datetime import datetime
-from typing import Any, Callable, cast
+from typing import Any, cast
 from urllib.parse import quote, SplitResult, urlsplit
 
 from flask import (
