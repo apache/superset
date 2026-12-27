@@ -22,6 +22,8 @@ import {
   fireEvent,
   render,
   screen,
+  selectOption,
+  userEvent,
   waitFor,
 } from 'spec/helpers/testing-library';
 import { DndColumnMetricSelect } from 'src/explore/components/controls/DndColumnSelectControl/DndColumnMetricSelect';
@@ -56,6 +58,13 @@ beforeEach(() => {
     captureDroppableData(captured),
   );
   (useSortable as jest.Mock).mockImplementation(captureSortableData(sortables));
+});
+
+// How the control stores a saved metric; a plain string means a column
+const metricItem = (name: string) => ({
+  item_type: 'metric',
+  metric_name: name,
+  label: name,
 });
 
 const defaultProps = {
@@ -118,13 +127,15 @@ test('renders with default props and multi = true', () => {
 });
 
 test('render selected columns and metrics correctly', () => {
-  const values = ['column_a', 'metric_a'];
+  const values = ['column_a', metricItem('metric_a'), metricItem('metric_b')];
   render(<DndColumnMetricSelect {...defaultProps} value={values} multi />, {
     useDndKit: true,
     useRedux: true,
   });
   expect(screen.getByText('column_a')).toBeVisible();
   expect(screen.getByText('metric_a')).toBeVisible();
+  // the dataset's verbose name, not the stored one
+  expect(screen.getByText('Metric B')).toBeVisible();
 });
 
 // Drop behavior is exercised through `resolveDragEnd` (the production drag-end
@@ -136,7 +147,7 @@ test('can drop columns and metrics', () => {
   render(
     <DndColumnMetricSelect
       {...defaultProps}
-      value={['column_a', 'metric_a']}
+      value={['column_a', metricItem('metric_a')]}
       onChange={onChange}
       multi
     />,
@@ -149,7 +160,7 @@ test('can drop columns and metrics', () => {
   });
   expect(onChange).toHaveBeenLastCalledWith([
     'column_a',
-    'metric_a',
+    metricItem('metric_a'),
     'column_b',
   ]);
 
@@ -159,17 +170,17 @@ test('can drop columns and metrics', () => {
   });
   expect(onChange).toHaveBeenLastCalledWith([
     'column_a',
-    'metric_a',
-    'metric_b',
+    metricItem('metric_a'),
+    metricItem('metric_b'),
   ]);
 });
 
-test('cannot drop duplicate items', () => {
+test('turns a metric that an older chart stored as a string into a metric item', () => {
   const onChange = jest.fn();
   render(
     <DndColumnMetricSelect
       {...defaultProps}
-      value={['column_a', 'metric_a']}
+      value={['metric_a']}
       onChange={onChange}
       multi
     />,
@@ -180,12 +191,90 @@ test('cannot drop duplicate items', () => {
     type: DndItemType.Column,
     value: { column_name: 'column_a' } as any,
   });
+
+  expect(onChange).toHaveBeenLastCalledWith([
+    metricItem('metric_a'),
+    'column_a',
+  ]);
+});
+
+test('keeps a string as a column when a saved metric has the same name', () => {
+  const onChange = jest.fn();
+  render(
+    <DndColumnMetricSelect
+      {...defaultProps}
+      savedMetrics={[
+        ...defaultProps.savedMetrics,
+        { metric_name: 'column_a', expression: 'expression_column_a' },
+      ]}
+      value={['column_a']}
+      onChange={onChange}
+      multi
+    />,
+    { useDndKit: true, useRedux: true },
+  );
+
   simulateDrop(captured, {
-    type: DndItemType.Metric,
-    value: { metric_name: 'metric_a' } as any,
+    type: DndItemType.Column,
+    value: { column_name: 'column_b' } as any,
   });
 
-  expect(onChange).not.toHaveBeenCalled();
+  expect(onChange).toHaveBeenLastCalledWith(['column_a', 'column_b']);
+});
+
+test.each([
+  ['a metric item', metricItem('metric_a')],
+  ['a string', 'metric_a'],
+])(
+  'cannot drop duplicate items when the metric is stored as %s',
+  (_, metric) => {
+    const onChange = jest.fn();
+    render(
+      <DndColumnMetricSelect
+        {...defaultProps}
+        value={['column_a', metric]}
+        onChange={onChange}
+        multi
+      />,
+      { useDndKit: true, useRedux: true },
+    );
+
+    simulateDrop(captured, {
+      type: DndItemType.Column,
+      value: { column_name: 'column_a' } as any,
+    });
+    simulateDrop(captured, {
+      type: DndItemType.Metric,
+      value: { metric_name: 'metric_a' } as any,
+    });
+
+    expect(onChange).not.toHaveBeenCalled();
+  },
+);
+
+test('stores a metric item when a selected metric is changed to another one', async () => {
+  const onChange = jest.fn();
+  render(
+    <DndColumnMetricSelect
+      {...defaultProps}
+      value={['column_a', metricItem('metric_a')]}
+      onChange={onChange}
+      multi
+    />,
+    { useDndKit: true, useRedux: true },
+  );
+
+  await userEvent.click(screen.getByText('metric_a'));
+  await userEvent.click(
+    await screen.findByRole('combobox', { name: 'Select saved metrics' }),
+  );
+  await selectOption('Metric B');
+  await userEvent.click(screen.getByTestId('AdhocMetricEdit#save'));
+
+  expect(onChange).toHaveBeenLastCalledWith([
+    'column_a',
+    metricItem('metric_b'),
+  ]);
 });
 
 test('can drop only selected metrics', () => {
@@ -212,7 +301,10 @@ test('can drop only selected metrics', () => {
     type: DndItemType.Metric,
     value: { metric_name: 'metric_a' } as any,
   });
-  expect(onChange).toHaveBeenLastCalledWith(['column_a', 'metric_a']);
+  expect(onChange).toHaveBeenLastCalledWith([
+    'column_a',
+    metricItem('metric_a'),
+  ]);
 });
 
 test('can drag and reorder items', () => {
@@ -220,7 +312,7 @@ test('can drag and reorder items', () => {
   render(
     <DndColumnMetricSelect
       {...defaultProps}
-      value={['column_a', 'metric_a', 'column_b']}
+      value={['column_a', metricItem('metric_a'), 'column_b']}
       onChange={onChange}
       multi
     />,
@@ -233,7 +325,7 @@ test('can drag and reorder items', () => {
   // removed from the front and reinserted at index 2, shifting the rest left.
   simulateReorder(sortables, 0, 2);
   expect(onChange).toHaveBeenLastCalledWith([
-    'metric_a',
+    metricItem('metric_a'),
     'column_b',
     'column_a',
   ]);
@@ -289,7 +381,7 @@ test('handles custom ghost button text', () => {
 });
 
 test('can remove items by clicking close button', () => {
-  const values = ['column_a', 'metric_a'];
+  const values = ['column_a', metricItem('metric_a')];
   const onChange = jest.fn();
 
   render(
@@ -308,7 +400,7 @@ test('can remove items by clicking close button', () => {
 
   fireEvent.click(closeButtons[0]);
 
-  expect(onChange).toHaveBeenCalledWith(['metric_a']);
+  expect(onChange).toHaveBeenCalledWith([metricItem('metric_a')]);
 });
 
 test('handles adhoc metric with error', () => {
@@ -374,7 +466,11 @@ test('folder drop appends all accepted columns and metrics for a multi control',
     { type: DndItemType.Metric, value: { metric_name: 'metric_a' } as any },
   ]);
 
-  expect(onChange).toHaveBeenCalledWith(['column_a', 'column_b', 'metric_a']);
+  expect(onChange).toHaveBeenCalledWith([
+    'column_a',
+    'column_b',
+    metricItem('metric_a'),
+  ]);
 });
 
 test('folder drop replaces (not appends) the existing value for a single-value control', () => {
@@ -398,14 +494,14 @@ test('folder drop replaces (not appends) the existing value for a single-value c
     { type: DndItemType.Metric, value: { metric_name: 'metric_a' } as any },
   ]);
 
-  expect(onChange).toHaveBeenCalledWith('metric_a');
+  expect(onChange).toHaveBeenCalledWith(metricItem('metric_a'));
 });
 
 test('folder drop deduplicates a column and same-named metric within the batch', () => {
   // Regression test: canDrop gates each folder item against the pre-drop
   // value, so a column and a same-named metric both pass individually. If
   // onDropFolder doesn't dedupe as it builds the batch, the value ends up
-  // with two identical strings, both rendered as the column.
+  // with two items that a tooltip template cannot tell apart.
   const onChange = jest.fn();
   render(
     <DndColumnMetricSelect
@@ -438,7 +534,7 @@ test('folder drop is a no-op when no item is accepted', () => {
   render(
     <DndColumnMetricSelect
       {...defaultProps}
-      value={['column_a', 'metric_a']}
+      value={['column_a', metricItem('metric_a')]}
       onChange={onChange}
       multi
     />,
@@ -621,6 +717,6 @@ test('Cube saved metrics remain listed and selectable when Simple is disabled', 
   fireEvent.click(saveButton);
 
   await waitFor(() => {
-    expect(onChange).toHaveBeenCalledWith(['metric_b']);
+    expect(onChange).toHaveBeenCalledWith([metricItem('metric_b')]);
   });
 });

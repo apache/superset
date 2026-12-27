@@ -123,6 +123,30 @@ test('Scatter transformProps should use metric value for radius when point_radiu
   expect(features[1]?.metric).toBe(200);
 });
 
+test('Scatter transformProps should keep the radius metric under its label for tooltips', () => {
+  const result = transformProps({
+    ...mockChartProps,
+    rawFormData: {
+      ...mockChartProps.rawFormData,
+      point_radius_fixed: { type: 'metric', value: 'sum__sales' },
+    },
+    queriesData: [
+      {
+        data: [
+          { LATITUDE: 37.8, LONGITUDE: -122.4, sum__sales: 0 },
+          { LATITUDE: 37.9, LONGITUDE: -122.3, sum__sales: 300 },
+        ],
+      },
+    ],
+  } as ChartProps);
+  const features = result.payload.data.features as ScatterFeature[];
+
+  expect(features.map(feature => feature.extraProps)).toEqual([
+    { sum__sales: 0 },
+    { sum__sales: 300 },
+  ]);
+});
+
 test('Scatter transformProps should handle numeric fixed radius value', () => {
   const fixedProps = {
     ...mockChartProps,
