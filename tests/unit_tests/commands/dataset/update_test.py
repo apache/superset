@@ -3907,7 +3907,7 @@ def test_validate_folders_preserve_existing_columns_keeps_stored_uuids(
 
 
 @with_feature_flags(DATASET_FOLDERS=True)
-@pytest.mark.parametrize("uuid_payload", [{}, {"uuid": None}])
+@pytest.mark.parametrize("uuid_payload", [{}])
 def test_validate_folders_existing_items_without_uuid_resolve_from_model(
     mocker: MockerFixture,
     uuid_payload: dict[str, Any],
@@ -4207,6 +4207,37 @@ def test_validate_folders_preserve_existing_columns_replaces_uuid(
     )
     with pytest.raises(DatasetInvalidError) as excinfo:
         stale_command.validate()
+    assert f"Invalid UUID: {_TEST_FOLDER_UUIDS['col1_uuid']}" in str(
+        excinfo.value._exceptions[0]
+    )
+
+
+@with_feature_flags(DATASET_FOLDERS=True)
+def test_validate_folders_rejects_uuid_cleared_to_none(
+    mocker: MockerFixture,
+) -> None:
+    """An explicit uuid=None clears the stored UUID, so folders can't keep it."""
+    command = _folders_command(
+        mocker,
+        {
+            "columns": [
+                {"id": 1, "column_name": "ds", "uuid": None},
+                {"id": 2, "column_name": "amount"},
+            ],
+            "folders": [
+                {
+                    "uuid": _TEST_FOLDER_UUIDS["folder_uuid"],
+                    "type": "folder",
+                    "name": "F",
+                    "children": [
+                        {"type": "column", "uuid": _TEST_FOLDER_UUIDS["col1_uuid"]},
+                    ],
+                }
+            ],
+        },
+    )
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        command.validate()
     assert f"Invalid UUID: {_TEST_FOLDER_UUIDS['col1_uuid']}" in str(
         excinfo.value._exceptions[0]
     )

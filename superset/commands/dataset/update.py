@@ -668,8 +668,9 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             if existing is not None:
                 matched_keys.add(key)
 
-            if (uuid := entry.get("uuid")) is not None:
-                valid_uuids.add(uuid)
+            if "uuid" in entry:
+                if entry["uuid"] is not None:
+                    valid_uuids.add(entry["uuid"])
             elif existing is not None and existing.uuid is not None:
                 valid_uuids.add(existing.uuid)
 
