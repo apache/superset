@@ -3737,3 +3737,23 @@ def test_data_for_slices_builds_verbose_map_once(mocker: MockerFixture) -> None:
 
     assert reads.call_count == 1
     assert [metric["metric_name"] for metric in result["metrics"]] == ["cnt", "total"]
+
+
+def test_interval_is_not_the_default_time_column(
+    mocker: MockerFixture, session: Session
+) -> None:
+    SqlaTable.metadata.create_all(session.get_bind())
+    table = SqlaTable(
+        table_name="t",
+        database=Database(database_name="db", sqlalchemy_uri="duckdb://"),
+    )
+    mocker.patch.object(
+        table,
+        "external_metadata",
+        return_value=[
+            {"column_name": "duration", "type": "INTERVAL"},
+            {"column_name": "ts", "type": "TIMESTAMP"},
+        ],
+    )
+    table.fetch_metadata()
+    assert table.main_dttm_col == "ts"

@@ -247,14 +247,15 @@ def test_cte_query_parsing(original: types.TypeEngine, expected: str) -> None:
         ("TIMESTAMP", types.TIMESTAMP, None, GenericDataType.TEMPORAL, True),
         ("DATETIME", types.DateTime, None, GenericDataType.TEMPORAL, True),
         # INTERVAL starts with "int", so it must not be claimed by the
-        # integer pattern above
-        ("INTERVAL", types.Interval, None, GenericDataType.TEMPORAL, True),
+        # integer pattern above. Like TIME, it is not temporal: a duration
+        # cannot be a dataset's time column.
+        ("INTERVAL", types.Interval, None, GenericDataType.STRING, False),
         (
             "INTERVAL DAY TO SECOND",
             types.Interval,
             None,
-            GenericDataType.TEMPORAL,
-            True,
+            GenericDataType.STRING,
+            False,
         ),
         # Time of day only: no date part, so not usable as a time column
         ("TIME", types.Time, None, GenericDataType.STRING, False),

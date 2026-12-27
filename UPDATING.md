@@ -25,13 +25,12 @@ assists people when migrating to a new version.
 ## Next
 
 - `INTERVAL` columns on engines that rely on the default column type mappings
-  (for example DuckDB, Oracle and ClickHouse) are now classified as temporal
-  with the SQLAlchemy `Interval` type, as the default mapping always intended.
-  They were previously claimed by the integer pattern, since "interval" starts
-  with "int", so they were treated as numeric `Integer` columns. New datasets
-  and column syncs will mark such columns "Is temporal"; existing dataset
-  column metadata is unchanged until it is re-synced. Engines with their own
-  interval mapping (Postgres, Presto/Trino) are unaffected.
+  (for example DuckDB and Oracle) are no longer classified as numeric `Integer`
+  columns. They use the SQLAlchemy `Interval` type and, like `TIME`, are not
+  treated as temporal. Filter values on them are passed as text (for example
+  `1 hour` on DuckDB). This applies to existing datasets without a re-sync.
+  Engines with their own interval mapping (ClickHouse, Postgres, Presto/Trino)
+  are unaffected.
 - With the `CANVAS` flag enabled (off by default), new or changed format-bearing widget props reject
   malformed literal d3 number formats and `formatDate` arguments without a
   percent directive or a supported named format (an empty format still means

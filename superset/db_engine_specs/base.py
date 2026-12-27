@@ -534,7 +534,7 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             GenericDataType.NUMERIC,
         ),
         # The negative lookahead keeps INTERVAL (which starts with "int")
-        # from being claimed here; it has its own temporal mapping below.
+        # from being claimed here; it has its own mapping below.
         # Digits are still allowed so INT64/INT4 keep matching.
         (
             re.compile(r"^int(eger)?(?![a-z])", re.IGNORECASE),
@@ -623,7 +623,7 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         (
             re.compile(r"^interval", re.IGNORECASE),
             types.Interval(),
-            GenericDataType.TEMPORAL,
+            GenericDataType.STRING,
         ),
         (
             re.compile(r"^bool(ean)?", re.IGNORECASE),

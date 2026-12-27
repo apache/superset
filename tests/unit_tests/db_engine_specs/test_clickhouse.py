@@ -28,7 +28,6 @@ from sqlalchemy.types import (
     DECIMAL,
     Float,
     Integer,
-    Interval,
     String,
     TypeEngine,
 )
@@ -266,9 +265,8 @@ def test_connect_convert_dttm(
         ("Datetime('UTC')", DateTime, None, GenericDataType.TEMPORAL, True),
         ("Datetime64(3)", DateTime, None, GenericDataType.TEMPORAL, True),
         ("Datetime64(3, 'UTC')", DateTime, None, GenericDataType.TEMPORAL, True),
-        # IntervalDay starts with "Int", so it must not be claimed by the
-        # default integer pattern
-        ("IntervalDay", Interval, None, GenericDataType.TEMPORAL, True),
+        # ClickHouse compares intervals with plain numbers
+        ("IntervalDay", Integer, None, GenericDataType.NUMERIC, False),
     ],
 )
 def test_connect_get_column_spec(
