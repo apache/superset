@@ -103,28 +103,69 @@ class KeyValueDAO(BaseDAO[KeyValueEntry]):
         return deleted == 1
 
     @staticmethod
-    def delete_expired_entries(
-        resource: KeyValueResource, key: Key | None = None
-    ) -> None:
+    def delete_expired_entries(resource: KeyValueResource) -> None:
         """
-        Delete expired entries for a resource, optionally limited to one key.
-
-        Key-scoped cleanup avoids locking unrelated rows during lock acquisition.
+        Bulk-delete every expired entry for the given resource.
 
         Callers that pass an explicit ``key`` to ``create_entry`` along with an
         ``expires_on`` must invoke this once before their ``create_entry`` call(s);
         see :meth:`create_entry` for the rationale. Expired entries are also removed
         in bulk across all resources by the scheduled ``prune_key_value`` task.
         """
-        query = db.session.query(KeyValueEntry).filter(
-            and_(
-                KeyValueEntry.resource == resource.value,
-                KeyValueEntry.expires_on <= datetime.now(),
+        (
+            db.session.query(KeyValueEntry)
+            .filter(
+                and_(
+                    KeyValueEntry.resource == resource.value,
+                    KeyValueEntry.expires_on <= datetime.now(),
+                )
             )
+            .delete()
         )
-        if key is not None:
-            query = query.filter_by(**get_filter(resource, key))
-        query.delete()
+
+    @staticmethod
+    def delete_expired_entry(resource: KeyValueResource, key: Key) -> None:
+        """
+        Delete the entry for ``key`` if it has expired.
+
+        Use this instead of :meth:`delete_expired_entries` before creating a
+        single keyed entry. It locks only that key's row. The bulk delete locks
+        every expired row of the resource and waits on rows other transactions
+        hold, so on MySQL two transactions running it can deadlock.
+
+        The row is looked up first and deleted by primary key, so transactions
+        replacing the same expired entry don't wait on each other's locks in the
+        unique ``uuid`` index, which the following insert also needs. The delete
+        checks the expiry again in case the row changed after the lookup.
+
+        SQLite skips the lookup and deletes by key. A transaction that has
+        already read can't wait for another connection's write: its own first
+        write fails at once with "database is locked". Starting with the delete
+        makes it wait. SQLite has one writer at a time and no index locks, so the
+        deadlock above can't happen there.
+        """
+        now = datetime.now()
+        if db.session.get_bind().dialect.name == "sqlite":
+            (
+                db.session.query(KeyValueEntry)
+                .filter_by(**get_filter(resource, key))
+                .filter(KeyValueEntry.expires_on <= now)
+                .delete(synchronize_session=False)
+            )
+            return
+
+        entry_id = (
+            db.session.query(KeyValueEntry.id)
+            .filter_by(**get_filter(resource, key))
+            .filter(KeyValueEntry.expires_on <= now)
+            .scalar()
+        )
+        if entry_id is not None:
+            (
+                db.session.query(KeyValueEntry)
+                .filter(KeyValueEntry.id == entry_id, KeyValueEntry.expires_on <= now)
+                .delete(synchronize_session=False)
+            )
 
     @staticmethod
     def create_entry(
@@ -141,7 +182,8 @@ class KeyValueDAO(BaseDAO[KeyValueEntry]):
             This method intentionally does **not** purge expired entries. Callers
             that pass an explicit ``key`` along with an ``expires_on`` must call
             :meth:`delete_expired_entries` for the same ``resource`` once before
-            creating their entries. Purging is deliberately hoisted out of this
+            creating their entries (or :meth:`delete_expired_entry` for a single
+            key). Purging is deliberately hoisted out of this
             method so that a transaction creating many entries pays the cleanup cost
             only once up front rather than on every insert. An expired entry still
             occupying the same ``key`` would otherwise cause this insert to fail the
