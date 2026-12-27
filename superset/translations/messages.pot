@@ -11819,9 +11819,6 @@ msgstr ""
 msgid "Off"
 msgstr ""
 
-msgid "Offline"
-msgstr ""
-
 msgid "Older history exists but is beyond what can be shown here."
 msgstr ""
 
@@ -15975,6 +15972,9 @@ msgid "Stop running (Ctrl + e)"
 msgstr ""
 
 msgid "Stop running (Ctrl + x)"
+msgstr ""
+
+msgid "Stopped"
 msgstr ""
 
 msgid "Stopped an unsafe database connection"
