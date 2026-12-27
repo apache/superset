@@ -611,6 +611,12 @@ also have `data: null`. For each statement, `executed_sql` is `null` when it equ
 | `get_annotation_layer_info` | Get an annotation layer's details by ID                  |
 | `list_layer_annotations`    | List the annotations in a layer (takes `layer_id`)       |
 | `get_layer_annotation_info` | Get one annotation's details by `layer_id` and annotation ID |
+| `create_annotation_layer`   | Create an annotation layer (requires write access)       |
+| `update_annotation_layer`   | Update an annotation layer's name or description (requires write access) |
+| `delete_annotation_layer`   | Delete an annotation layer (requires write access; fails while it has annotations) |
+| `create_layer_annotation`   | Create an annotation in a layer (requires write access)  |
+| `update_layer_annotation`   | Update an annotation in a layer (requires write access)  |
+| `delete_layer_annotation`   | Delete an annotation from a layer (requires write access) |
 
 ### Alerts and reports
 

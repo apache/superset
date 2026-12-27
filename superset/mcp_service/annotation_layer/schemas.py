@@ -26,6 +26,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    field_validator,
 )
 
 from superset.daos.base import ColumnOperator, ColumnOperatorEnum
@@ -33,6 +34,7 @@ from superset.mcp_service.common.pagination_schemas import (
     PaginatedListRequest,
     PaginatedResponse,
 )
+from superset.mcp_service.utils.schema_utils import OmittedMeansUnchanged
 from superset.utils import json as json_utils
 
 DEFAULT_LAYER_COLUMNS = ["id", "name", "descr"]
@@ -125,6 +127,181 @@ class GetLayerAnnotationInfoRequest(BaseModel):
 
     layer_id: Annotated[int, Field(description="Annotation layer ID.")]
     annotation_id: Annotated[int, Field(description="Annotation ID.")]
+
+
+def _validate_json_metadata(value: str | None) -> str | None:
+    """Mirror the REST annotation schemas: json_metadata must be valid JSON."""
+    if value is not None:
+        try:
+            json_utils.validate_json(value)
+        except json_utils.JSONDecodeError as ex:
+            raise ValueError("JSON not valid") from ex
+    return value
+
+
+class CreateAnnotationLayerRequest(BaseModel):
+    """Request schema for create_annotation_layer."""
+
+    name: Annotated[
+        str,
+        Field(
+            description="Annotation layer name. Must be unique.",
+            min_length=1,
+            max_length=250,
+        ),
+    ]
+    descr: Annotated[
+        str | None,
+        Field(description="Annotation layer description.", default=None),
+    ]
+
+
+class UpdateAnnotationLayerRequest(OmittedMeansUnchanged):
+    """Request schema for update_annotation_layer (partial update)."""
+
+    id: Annotated[int, Field(description="Annotation layer ID.")]
+    name: Annotated[
+        str | None,
+        Field(
+            description="New annotation layer name. Must be unique. "
+            "Omit to leave unchanged.",
+            default=None,
+            min_length=1,
+            max_length=250,
+        ),
+    ]
+    descr: Annotated[
+        str | None,
+        Field(
+            description="New annotation layer description. Omit to leave "
+            "unchanged; pass null to clear it.",
+            default=None,
+        ),
+    ]
+
+
+class DeleteAnnotationLayerRequest(BaseModel):
+    """Request schema for delete_annotation_layer."""
+
+    id: Annotated[int, Field(description="Annotation layer ID.")]
+
+
+class CreateLayerAnnotationRequest(BaseModel):
+    """Request schema for create_layer_annotation."""
+
+    layer_id: Annotated[int, Field(description="Annotation layer ID.")]
+    short_descr: Annotated[
+        str,
+        Field(
+            description="Short description. Must be unique within the layer.",
+            min_length=1,
+            max_length=500,
+        ),
+    ]
+    long_descr: Annotated[
+        str | None,
+        Field(description="Long description.", default=None),
+    ]
+    start_dttm: Annotated[
+        datetime,
+        Field(description="Annotation start datetime (ISO 8601)."),
+    ]
+    end_dttm: Annotated[
+        datetime,
+        Field(description="Annotation end datetime (ISO 8601)."),
+    ]
+    json_metadata: Annotated[
+        str | None,
+        Field(
+            description="JSON metadata as a JSON string.",
+            default=None,
+        ),
+    ]
+
+    @field_validator("json_metadata")
+    @classmethod
+    def validate_json_metadata(cls, value: str | None) -> str | None:
+        return _validate_json_metadata(value)
+
+
+class UpdateLayerAnnotationRequest(OmittedMeansUnchanged):
+    """Request schema for update_layer_annotation (partial update)."""
+
+    layer_id: Annotated[int, Field(description="Annotation layer ID.")]
+    annotation_id: Annotated[int, Field(description="Annotation ID.")]
+    short_descr: Annotated[
+        str | None,
+        Field(
+            description="New short description. Must be unique within the "
+            "layer. Omit to leave unchanged.",
+            default=None,
+            min_length=1,
+            max_length=500,
+        ),
+    ]
+    long_descr: Annotated[
+        str | None,
+        Field(
+            description="New long description. Omit to leave unchanged; "
+            "pass null to clear it.",
+            default=None,
+        ),
+    ]
+    start_dttm: Annotated[
+        datetime | None,
+        Field(
+            description="New start datetime (ISO 8601). Omit to leave unchanged.",
+            default=None,
+        ),
+    ]
+    end_dttm: Annotated[
+        datetime | None,
+        Field(
+            description="New end datetime (ISO 8601). Omit to leave unchanged.",
+            default=None,
+        ),
+    ]
+    json_metadata: Annotated[
+        str | None,
+        Field(
+            description="New JSON metadata as a JSON string. Omit to leave "
+            "unchanged; pass null to clear it.",
+            default=None,
+        ),
+    ]
+
+    @field_validator("json_metadata")
+    @classmethod
+    def validate_json_metadata(cls, value: str | None) -> str | None:
+        return _validate_json_metadata(value)
+
+
+class DeleteLayerAnnotationRequest(BaseModel):
+    """Request schema for delete_layer_annotation."""
+
+    layer_id: Annotated[int, Field(description="Annotation layer ID.")]
+    annotation_id: Annotated[int, Field(description="Annotation ID.")]
+
+
+class DeleteAnnotationLayerResponse(BaseModel):
+    """Response schema for delete_annotation_layer."""
+
+    success: bool = Field(..., description="Whether the layer was deleted")
+    deleted_id: int | None = Field(None, description="ID of the deleted layer")
+    message: str | None = Field(None, description="Human-readable success message")
+    error: str | None = Field(None, description="Error message if deletion failed")
+    error_type: str | None = Field(None, description="Type of error if it failed")
+
+
+class DeleteLayerAnnotationResponse(BaseModel):
+    """Response schema for delete_layer_annotation."""
+
+    success: bool = Field(..., description="Whether the annotation was deleted")
+    deleted_id: int | None = Field(None, description="ID of the deleted annotation")
+    layer_id: int | None = Field(None, description="Parent annotation layer ID")
+    message: str | None = Field(None, description="Human-readable success message")
+    error: str | None = Field(None, description="Error message if deletion failed")
+    error_type: str | None = Field(None, description="Type of error if it failed")
 
 
 class AnnotationLayerError(BaseModel):
