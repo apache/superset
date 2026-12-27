@@ -30,6 +30,7 @@ import { css, SupersetTheme, styled } from '@apache-superset/core/theme';
 import { Button, Tooltip, Icons, Flex } from '@superset-ui/core/components';
 import { colord } from 'colord';
 import { FilterBarOrientation, RootState } from 'src/dashboard/types';
+import { getRunningChartQuery } from 'src/components/Chart/useStopChartQueriesOnLeave';
 import { getFilterBarTestId } from '../utils';
 import { isChartCustomization } from '../../FiltersConfigModal/utils';
 
@@ -135,11 +136,11 @@ const ActionButtons = ({
 }: ActionButtonsProps) => {
   const isVertical = filterBarOrientation === FilterBarOrientation.Vertical;
 
-  // Charts on tabs that were never opened also report 'loading', so only count
-  // the ones with a request in flight.
+  // 'loading' alone is not enough: unopened tabs report it, and so does a
+  // finished chart that is queued again but deferred until scrolled into view.
   const isLoadingCharts = useSelector((state: RootState) =>
-    Object.values(state.charts ?? {}).some(
-      chart => chart.chartStatus === 'loading' && !!chart.queryController,
+    Object.values(state.charts ?? {}).some(chart =>
+      getRunningChartQuery(chart),
     ),
   );
 

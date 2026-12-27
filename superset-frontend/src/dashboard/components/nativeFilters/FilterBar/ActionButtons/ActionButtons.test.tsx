@@ -160,7 +160,11 @@ test('shows a notice while a chart request is in flight', () => {
     useRedux: true,
     initialState: {
       charts: {
-        1: { chartStatus: 'loading', queryController: new AbortController() },
+        1: {
+          chartStatus: 'loading',
+          chartUpdateEndTime: null,
+          queryController: new AbortController(),
+        },
       },
     },
   });
@@ -176,6 +180,12 @@ test('shows no notice for finished charts or charts not yet requested', () => {
       charts: {
         1: { chartStatus: 'rendered', queryController: new AbortController() },
         2: { chartStatus: 'loading', queryController: null },
+        // queued again but not sent, with the previous run's controller
+        3: {
+          chartStatus: 'loading',
+          chartUpdateEndTime: 1,
+          queryController: new AbortController(),
+        },
       },
     },
   });
