@@ -151,6 +151,7 @@ def contribution(
     rename_columns: list[str] | None = None,
     contribution_totals: dict[str, float] | None = None,
     window_row_limit: int | None = None,
+    window_metrics: list[Any] | None = None,  # pylint: disable=unused-argument
 ) -> DataFrame:
     """
     Calculate cell contribution to row/column total for numeric columns.
@@ -172,6 +173,8 @@ def contribution(
                              this many rows: the shares are of that whole
                              window, so ``contribution_totals`` (the window's
                              sums) are required. Part of the cache key.
+    :param window_metrics: The metrics that window sums. Unused here: set by the
+                           server so the page's cache key names them.
     :return: DataFrame with contributions.
     """
     if window_row_limit is not None and contribution_totals is None:

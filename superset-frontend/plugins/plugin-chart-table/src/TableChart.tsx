@@ -1255,6 +1255,18 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         column.label,
       );
 
+      // With server pagination the "#", "△" and "%" columns can't be sorted:
+      // they are computed after the query runs, so the server can't order by
+      // them. "Main" is the metric itself and sorts on the server as usual.
+      // Only metric columns are comparison columns: a dimension can carry
+      // one of these labels too, and it still sorts.
+      const disableSortBy =
+        serverPagination &&
+        isUsingTimeComparison &&
+        (isMetric || isPercentMetric) &&
+        isComparisonColumn &&
+        column.label !== t('Main');
+
       if (isComparisonColumn) {
         if (column.label === t('Main')) {
           displayLabel = config.customColumnName || column.originalLabel || '';
@@ -1675,7 +1687,10 @@ export default function TableChart<D extends DataRecord = DataRecord>(
           <th
             id={`header-${headerId}`}
             title={
-              description || t('Shift + Click to sort by multiple columns')
+              description ||
+              (col.canSort
+                ? t('Shift + Click to sort by multiple columns')
+                : undefined)
             }
             className={[className, col.isSorted ? 'is-sorted' : ''].join(' ')}
             style={{
@@ -1684,7 +1699,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             }}
             onKeyDown={(e: ReactKeyboardEvent<HTMLElement>) => {
               // programatically sort column on keypress
-              if (Object.values(ACTION_KEYS).includes(e.key)) {
+              if (col.canSort && Object.values(ACTION_KEYS).includes(e.key)) {
                 col.toggleSortBy();
               }
             }}
@@ -1717,7 +1732,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
               }}
             >
               <span data-column-name={col.id}>{displayLabel}</span>
-              <SortIcon column={col} />
+              {col.canSort && <SortIcon column={col} />}
             </div>
           </th>
         ),
@@ -1756,6 +1771,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
           )
         ) : undefined,
         sortDescFirst: sortDesc,
+        disableSortBy,
         // Metrics and percent metrics always have numeric values; use numeric sort
         // even if the backend reports the column type as String.
         sortType:
@@ -1787,6 +1803,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       toggleFilter,
       handleContextMenu,
       allowRearrangeColumns,
+      serverPagination,
     ],
   );
 
