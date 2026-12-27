@@ -7436,9 +7436,8 @@ msgstr "Le jeu de données n'a pas pu être créé."
 msgid "Dataset could not be duplicated."
 msgstr "Le jeu de données n'a pas pu être dupliqué."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 msgid "Dataset could not be restored."
-msgstr "Le jeu de données n'a pas pu être restauré"
+msgstr "Le jeu de données n'a pas pu être restauré."
 
 msgid "Dataset could not be updated."
 msgstr "Le jeu de données n'a pas pu être mis à jour."
@@ -21066,13 +21065,12 @@ msgstr ""
 "Le graphique est toujours en chargement. Merci de patienter et de "
 "réessayer."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 msgid ""
 "The chart this report targets was deleted. Restore the chart, or update "
 "the report to point at an active chart."
 msgstr ""
 "Le graphique ciblé par ce rapport a été supprimé. Restaurez le graphique,"
-" ou mettez à jour le rapport utiliser un graphique actif."
+" ou mettez à jour le rapport pour utiliser un graphique actif."
 
 msgid ""
 "The chart was changed by another user or browser tab after you opened it."
@@ -23288,7 +23286,7 @@ msgid "This action will permanently delete the group."
 msgstr "Cette action supprimera définitivement le groupe."
 
 msgid "This action will permanently delete the layer."
-msgstr "Cette action supprimera définitivement la couche ."
+msgstr "Cette action supprimera définitivement la couche."
 
 msgid "This action will permanently delete the role."
 msgstr "Cette action supprimera définitivement le rôle."
@@ -23297,7 +23295,7 @@ msgid "This action will permanently delete the saved query."
 msgstr "Cette action supprimera définitivement la requête sauvegardée."
 
 msgid "This action will permanently delete the template."
-msgstr "Cette acion supprimera définitivement le modèle."
+msgstr "Cette action supprimera définitivement le modèle."
 
 msgid "This action will permanently delete the theme."
 msgstr "Cette action supprimera définitivement le thème."
