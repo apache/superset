@@ -45,16 +45,16 @@ import { chat, setActiveCanvas, setWidgets, useChat } from 'src/core';
 import CrudThemeProvider from 'src/components/CrudThemeProvider';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
 import injectCustomCss from 'src/dashboard/util/injectCustomCss';
-import { useApiV1Resource } from 'src/hooks/apiResources';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
 import {
   emptyScopeValues,
   EventValues,
   ScopeValues,
 } from 'src/features/canvas/CanvasGrid';
-import { CanvasMetadata } from 'src/features/canvas/types';
 import CanvasShareModal from 'src/features/canvas/CanvasShareModal';
 import { useCanvasDefinition } from 'src/features/canvas/useCanvasDefinition';
+import { useCanvasMetadata } from 'src/features/canvas/useCanvasMetadata';
+import type { CanvasMetadata } from 'src/features/canvas/types';
 import { useDraftToken } from 'src/features/canvas/useDraftToken';
 import { registerBuiltinRenderers } from 'src/features/canvas/builtinRenderers';
 import { useCanvasId } from 'src/features/canvas/useCanvasId';
@@ -179,7 +179,7 @@ function CanvasBodyWithValues(
 }
 
 function CanvasContent({ id }: { id: number }) {
-  const metadata = useApiV1Resource<CanvasMetadata>(`/api/v1/canvas/${id}`);
+  const metadata = useCanvasMetadata(id);
   const draft = useDraftToken();
   // `reload` is how a rejected layout write resyncs (see `useCanvasLayout`).
   const { state, reload } = useCanvasDefinition(id, draft.token);
@@ -221,8 +221,13 @@ function CanvasContent({ id }: { id: number }) {
     [customCss],
   );
 
-  // The metadata resource has no refetch; a rename shows what was saved.
-  const [renamed, setRenamed] = useState<{ id: number; title: string }>();
+  // A rename shows what was saved until the canvas is next read, which only
+  // its change nudge does, so a later rename from elsewhere still shows.
+  const [renamed, setRenamed] = useState<{
+    id: number;
+    title: string;
+    over: CanvasMetadata | null;
+  }>();
   // Shown while its PUT is in flight; only the latest rename may settle it.
   const [pendingTitle, setPendingTitle] = useState<{
     id: number;
@@ -231,7 +236,9 @@ function CanvasContent({ id }: { id: number }) {
   const renameSeq = useRef(0);
   const confirmedSeq = useRef(0);
   const savedTitle =
-    renamed?.id === id ? renamed.title : metadata.result?.title;
+    renamed?.id === id && renamed.over === metadata.result
+      ? renamed.title
+      : metadata.result?.title;
   const title = pendingTitle?.id === id ? pendingTitle.title : savedTitle;
   // The title input keeps what was typed; remounting it shows the saved title
   // again when a rename is refused or fails.
@@ -254,7 +261,7 @@ function CanvasContent({ id }: { id: number }) {
         });
         if (seq > confirmedSeq.current) {
           confirmedSeq.current = seq;
-          setRenamed({ id, title: trimmed });
+          setRenamed({ id, title: trimmed, over: metadata.result });
         }
         if (seq === renameSeq.current) setPendingTitle(undefined);
       } catch (response) {
@@ -266,7 +273,7 @@ function CanvasContent({ id }: { id: number }) {
         setTitleInput(key => key + 1);
       }
     },
-    [addDangerToast, id, title],
+    [addDangerToast, id, metadata.result, title],
   );
   const revision =
     state.status === 'complete' ? state.result.revision : undefined;
