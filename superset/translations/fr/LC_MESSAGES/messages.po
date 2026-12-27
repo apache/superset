@@ -286,10 +286,9 @@ msgstr ""
 msgid "%(count)s %(label)s"
 msgstr "%(count)s %(label)s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "%(count)s additional restricted %(label)s"
-msgstr "%(count)s %(label)s restreint supplémentaire"
+msgstr "%(count)s %(label)s de plus en accès restreint"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -820,16 +819,15 @@ msgid_plural "%s days ago"
 msgstr[0] "Il y a %s jour"
 msgstr[1] "Il y a %s jours"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy, python-format
+#, python-format
 msgid "%s dependent asset is one you can't see. Ask an admin for help."
 msgid_plural "%s dependent assets are ones you can't see. Ask an admin for help."
 msgstr[0] ""
-"%s ressource dépendante est une ressource que vous ne pouvez pas voir. "
-"Demandez de l'aide à un administrateur."
+"%s ressource dépendante ne vous est pas accessible. Demandez de l'aide à "
+"un administrateur."
 msgstr[1] ""
-"%s ressources dépendantes sont des ressources que vous ne pouvez pas "
-"voir. Demandez de l'aide à un administrateur."
+"%s ressources dépendantes ne vous sont pas accessibles. Demandez de "
+"l'aide à un administrateur."
 
 #, python-format
 msgid "%s details"
@@ -3608,10 +3606,9 @@ msgstr "Arc"
 msgid "Archive"
 msgstr "Archiver"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
+#, python-format
 msgid "Archive %(name)s?"
-msgstr "Archiver %(name)s ?"
+msgstr "Archiver %(name)s ?"
 
 #, python-format
 msgid "Archive selected %s?"
@@ -3669,10 +3666,9 @@ msgstr ""
 "Les éléments archivés doivent être restaurés avant de pouvoir être "
 "ouverts."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
+#, python-format
 msgid "Archived: %s"
-msgstr "Archivé : %s"
+msgstr "Archivé : %s"
 
 msgid ""
 "Archiving is blocked while an alert or report uses a selected semantic "
@@ -5188,12 +5184,10 @@ msgstr ""
 msgid "Check your email"
 msgstr "Consultez votre messagerie"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Checking charts and dashboards that use this dataset…"
 msgstr ""
-"Vérification des graphiques et des tableaux de bord qui utilisent ce jeu "
-"de données…"
+"Recherche des graphiques et des tableaux de bord qui utilisent ce jeu de "
+"données…"
 
 msgid "Checking for affected charts and dashboards…"
 msgstr "Recherche des graphiques et des tableaux de bord impactés…"
@@ -7948,10 +7942,9 @@ msgstr ""
 msgid "Delete permanently"
 msgstr "Supprimer définitivement"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
+#, python-format
 msgid "Delete permanently %(name)s?"
-msgstr "Supprimer définitivement %(name)s ?"
+msgstr "Supprimer définitivement %(name)s ?"
 
 msgid "Delete query"
 msgstr "Supprimer la requête"
@@ -8131,24 +8124,21 @@ msgstr ""
 " à nouveau cette connexion. Les jetons ne sont pas révoqués auprès du "
 "fournisseur OAuth2."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
 "Deleting this dataset is permanent. The affected charts and dashboards "
 "will remain, but they may no longer work."
 msgstr ""
 "La suppression de ce jeu de données est définitive. Les graphiques et "
-"tableaux de bord concernés seront conservés, mais ils risquent de ne plus"
-" fonctionner."
+"tableaux de bord impactés seront conservés, mais ils risquent de ne plus "
+"fonctionner."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "Deletion is blocked by %s dependent assets (%s archived). Remove or "
 "repoint them before deleting."
 msgstr ""
-"La suppression est bloquée par %s objets dépendants (%s archivés). "
-"Supprimez-les ou réassignez-les avant de supprimer."
+"La suppression est bloquée par %s ressources dépendantes (%s archivées). "
+"Supprimez-les ou réassignez-les d'abord."
 
 msgid ""
 "Deletion is blocked while any assets depend on the selected semantic "
@@ -10132,10 +10122,9 @@ msgstr "Échec de la création du rapport"
 msgid "Failed to delete %(name)s"
 msgstr "Échec de la suppression de %(name)s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
+#, python-format
 msgid "Failed to delete %(name)s: %(errMsg)s"
-msgstr "Échec de la suppression de %(name)s : %(errMsg)s"
+msgstr "Échec de la suppression de %(name)s : %(errMsg)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -10244,10 +10233,9 @@ msgstr "Supprimer le thème par défaut du système: %s"
 msgid "Failed to restore %(name)s"
 msgstr "Échec de la restauration de %(name)s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
+#, python-format
 msgid "Failed to restore %(name)s: %(errMsg)s"
-msgstr "Échec de la restauration de %(name)s : %(errMsg)s"
+msgstr "Échec de la restauration de %(name)s : %(errMsg)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -14135,10 +14123,9 @@ msgstr "Aucune action"
 msgid "No actions found"
 msgstr "Aucune action trouvée"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "No affected %(label)s."
-msgstr "Aucun(e) %(label)s affecté(e)."
+msgstr "Aucun impact sur les %(label)s."
 
 msgid "No annotation layers"
 msgstr "Aucune couche d'annotations"
@@ -16734,12 +16721,10 @@ msgstr "Supprimer le mappage"
 msgid "Remove notification method"
 msgstr "Supprimer le mode de notification"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Remove or repoint these assets before deleting the semantic source."
 msgstr ""
-"Supprimez ces ressources ou modifiez leur cible avant de supprimer la "
-"source sémantique."
+"Supprimez ou réassignez ces ressources avant de supprimer la source "
+"sémantique."
 
 msgid "Remove query from log"
 msgstr "Supprimer la requête des journaux"
@@ -20992,14 +20977,12 @@ msgid ""
 "level that is not in the query result: %(name)s"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
 "The affected charts or dashboards changed. Review the updated impact and "
 "type DELETE again to continue."
 msgstr ""
-"Les graphiques ou tableaux de bord concernés ont changé. Vérifiez "
-"l'impact mis à jour et saisissez à nouveau DELETE pour continuer."
+"La liste des graphiques ou tableaux de bord impactés a changé. Vérifiez "
+"l'impact mis à jour, puis saisissez à nouveau DELETE pour continuer."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22971,10 +22954,9 @@ msgstr "Désolé, une erreur s'est produite lors de la récupération des utilis
 msgid "There was an error with your request"
 msgstr "Il y avait une erreur avec vore requête"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
+#, python-format
 msgid "There was an issue archiving %s: %s"
-msgstr "Un problème est survenu lors de l'archivage de %s : %s"
+msgstr "Il y a eu un problème lors de l'archivage de %s : %s"
 
 #, python-format
 msgid "There was an issue archiving the selected %s"
@@ -22990,10 +22972,9 @@ msgstr ""
 "Il y a eu un problème lors de l'archivage des tableaux de bord "
 "sélectionnés : %s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
+#, python-format
 msgid "There was an issue archiving: %s"
-msgstr "Un problème est survenu lors de l'archivage : %s"
+msgstr "Il y a eu un problème lors de l'archivage : %s"
 
 #, python-format
 msgid "There was an issue cancelling the task: %s"
@@ -23162,13 +23143,12 @@ msgstr ""
 msgid "There was an issue previewing the selected query. %s"
 msgstr "Il y a eu un problème de prévisualisation de la requête sélectionnée. %s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "These %(type)s will be moved to Recently Archived and may be permanently "
 "deleted on the next cleanup run."
 msgstr ""
-"Ces %(type)s seront déplacés vers « Archivés récemment » et pourront être"
+"Ces %(type)s seront déplacés vers « Archivés récemment » et pourront être"
 " supprimés définitivement lors du prochain nettoyage."
 
 #, python-format
@@ -23263,13 +23243,12 @@ msgstr ""
 "Cet élément (%(type)s) est utilisé par %(charts)s. Son archivage rendra "
 "les graphiques dépendants indisponibles jusqu'à sa restauration."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "This %(type)s will be moved to Recently Archived and may be permanently "
 "deleted on the next cleanup run."
 msgstr ""
-"Cet élément (%(type)s) sera déplacé vers « Archivés récemment » et pourra"
+"Cet élément (%(type)s) sera déplacé vers « Archivés récemment » et pourra"
 " être supprimé définitivement lors du prochain nettoyage."
 
 #, python-format
@@ -27380,10 +27359,8 @@ msgstr "Vous n'avez pas les permissions suffisantes pour réaliser cette opérat
 msgid "You do not have permission to read tags"
 msgstr "Vous n'avez pas la permission de lire les étiquettes"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "You do not have permission to view any archived object types."
-msgstr "Vous n'avez pas l'autorisation de consulter les types d'objets archivés."
+msgstr "Vous n'avez la permission de consulter aucun type d'objet archivé."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
