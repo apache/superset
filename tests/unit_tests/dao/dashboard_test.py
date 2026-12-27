@@ -43,6 +43,7 @@ from superset.daos.dashboard import (
     reconcile_position_json,
 )
 from superset.dashboards.filter_scope import derive_metadata_scopes
+from superset.models.core import Theme
 from superset.models.dashboard import Dashboard, dashboard_slices
 from superset.models.helpers import skip_visibility_filter
 from superset.models.slice import Slice
@@ -1254,6 +1255,29 @@ def test_copy_dashboard_leaves_source_audit_fields_alone(
     source = session.query(Dashboard).filter_by(slug="copy-source").one()
     assert source.changed_on == changed_on
     assert source.changed_by_fk == changed_by_fk
+
+
+def test_copy_dashboard_keeps_description_and_theme(session: Session) -> None:
+    """The slug is unique, so it is the one property that must not be copied."""
+    Dashboard.metadata.create_all(session.get_bind())
+    theme = Theme(theme_name="brand", json_data="{}")
+    source = _make_dashboard("copy-properties", 1)
+    source.description = "Quarterly revenue"
+    source.theme = theme
+    session.commit()
+
+    with (
+        patch.object(security_manager, "is_editor", return_value=True),
+        patch.object(security_manager, "is_admin", return_value=True),
+        patch.object(dashboard_dao, "g", MagicMock(user=None)),
+    ):
+        copy = DashboardDAO.copy_dashboard(
+            source, {"dashboard_title": "copy", "json_metadata": "{}"}
+        )
+
+    assert copy.description == "Quarterly revenue"
+    assert copy.theme_id == theme.id
+    assert copy.slug is None
 
 
 def _make_dataset_dashboard(slug: str, n_datasets: int) -> Dashboard:
