@@ -339,6 +339,14 @@ def test_extract_tables_copy_unload_reads() -> None:
     assert extract_tables_from_sql(
         "COPY INTO @my_stage FROM sch.secret_table", "snowflake"
     ) == {Table("secret_table", "sch")}
+    # A quoted unload target (external location / stage path) parses as a
+    # literal rather than a stage variable; the read table still counts.
+    assert extract_tables_from_sql(
+        "COPY INTO 's3://bucket/x' FROM secret_table", "snowflake"
+    ) == {Table("secret_table")}
+    assert extract_tables_from_sql(
+        "COPY INTO '@my_stage/a b' FROM secret_table", "snowflake"
+    ) == {Table("secret_table")}
     # Query form keeps working.
     assert extract_tables_from_sql(
         "COPY (SELECT * FROM secret_table) TO '/tmp/out.csv'", "postgresql"
