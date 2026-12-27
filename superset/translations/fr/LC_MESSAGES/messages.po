@@ -11035,13 +11035,11 @@ msgstr ""
 msgid "Global"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
 "Go to Recently Archived to restore and repoint archived assets, or delete"
 " them permanently, or ask an admin for help."
 msgstr ""
-"Accédez à « Récemment archivés » pour restaurer et réassigner les "
+"Accédez à « Archivés récemment » pour restaurer et réassigner les "
 "ressources archivées, ou les supprimer définitivement, ou demandez de "
 "l'aide à un administrateur."
 
@@ -26176,10 +26174,8 @@ msgstr "Voir en tant que table"
 msgid "View datasets"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "View in Recently Archived →"
-msgstr "Afficher dans « Récemment archivés » →"
+msgstr "Afficher dans « Archivés récemment » →"
 
 msgid "View in SQL Lab"
 msgstr "Voir dans SQL Lab"
