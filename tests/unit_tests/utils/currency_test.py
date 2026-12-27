@@ -344,6 +344,7 @@ def test_has_auto_currency_in_column_config_handles_no_currency_format() -> None
         (["US DOLLAR"], None),
         ([840], None),
         (["USD", "EUR", ""], None),
+        (["USD", {"code": "EUR"}], "USD"),
     ],
 )
 def test_detect_currency_from_df_skips_blank_and_invalid_codes(

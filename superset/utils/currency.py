@@ -98,7 +98,7 @@ def detect_currency_from_df(
     if currency_column not in df.columns:
         return None
 
-    return _single_currency(df[currency_column].dropna().unique())
+    return _single_currency(df[currency_column].dropna().astype(str).unique())
 
 
 def detect_currency(
@@ -156,7 +156,9 @@ def detect_currency(
         if currency_column not in result.df.columns:
             return None
 
-        return _single_currency(result.df[currency_column].dropna().unique())
+        return _single_currency(
+            result.df[currency_column].dropna().astype(str).unique()
+        )
 
     except Exception:  # pylint: disable=broad-except
         logger.warning(
