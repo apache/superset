@@ -17,8 +17,16 @@
  * under the License.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSelector } from 'react-redux';
 import { getClientErrorObject } from '@superset-ui/core';
-import { fetchActivity } from './api';
+import { useAppDispatch } from 'src/views/store';
+import { fetchActivity, type FetchActivityResult } from './api';
+import {
+  selectVersionActivityStaleCount,
+  selectVersionActivityStaleUuid,
+  versionEtagLoaded,
+  type VersionHistoryRootState,
+} from './reducer';
 import { buildTimeline, mergeActivityPages } from './grouping';
 import type {
   ActivityInclude,
@@ -53,6 +61,13 @@ export interface UseVersionActivityResult {
    * visible timeline may be filtered and cannot safely stand in for it.
    */
   currentVersionStatus: 'loading' | 'known' | 'unavailable' | 'empty';
+  /**
+   * Whether the first page has loaded since the last reset. While false, any
+   * rows still shown predate the reset and may be missing a newer save, so
+   * Restore must not be offered on them. A failed "Load more" doesn't change
+   * it: the rows already loaded are still good.
+   */
+  isListCurrent: boolean;
   count: number;
   isLoading: boolean;
   error: string | null;
@@ -77,10 +92,12 @@ export function useVersionActivity(
   // value omits the filter.
   q = '',
 ): UseVersionActivityResult {
+  const dispatch = useAppDispatch();
   const [records, setRecords] = useState<ActivityRecord[]>([]);
   const [newestGroup, setNewestGroup] = useState<SaveGroup | null>(null);
   const [currentVersionStatus, setCurrentVersionStatus] =
     useState<UseVersionActivityResult['currentVersionStatus']>('loading');
+  const [isListCurrent, setIsListCurrent] = useState(false);
   const [count, setCount] = useState(0);
   const [truncated, setTruncated] = useState(false);
   const [page, setPage] = useState(0);
@@ -91,8 +108,8 @@ export function useVersionActivity(
   // The newest-self probe gets its own staleness counter: loadMore bumps
   // fetchIdRef, and a click landing between a reset's page-0 response and
   // its probe's response would otherwise discard the probe permanently —
-  // leaving the newest save untagged. Only a newer reset (or a uuid clear)
-  // supersedes a probe.
+  // leaving the newest save untagged. Only a newer reset, a uuid clear or
+  // unmount supersedes a probe.
   const probeIdRef = useRef(0);
   // Mirror of `records` so the chained loadMore loop can see the merged
   // result immediately. Kept in lock-step with setRecords by applyRecords —
@@ -104,11 +121,26 @@ export function useVersionActivity(
   }, []);
 
   // The cached newest group describes one entity's history; a different
-  // entity must not inherit it.
+  // entity must not inherit it. Neither may its ETag: drop it until this
+  // entity's probe lands. Filter and search resets keep it, since they
+  // write nothing and the validator already held stays a safe precondition.
   useEffect(() => {
     setNewestGroup(null);
     setCurrentVersionStatus(uuid ? 'loading' : 'empty');
-  }, [entityType, uuid]);
+    if (uuid) {
+      dispatch(versionEtagLoaded(uuid, undefined));
+    }
+  }, [dispatch, entityType, uuid]);
+
+  // Responses landing after unmount must not write: the ETag lives in the
+  // global store, so another entity's restore would read it.
+  useEffect(
+    () => () => {
+      fetchIdRef.current += 1;
+      probeIdRef.current += 1;
+    },
+    [],
+  );
 
   const fetchPage = useCallback(
     async (pageToLoad: number, reset: boolean) => {
@@ -128,6 +160,18 @@ export function useVersionActivity(
         setIsLoading(false);
         return;
       }
+      // The probe's ETag is the live version the panel shows as current,
+      // which a restore sends as If-Match. It is stored only once this
+      // reset's list has loaded too: with the list missing, a restore from
+      // the rows (or the preview) already on screen has to keep the older
+      // ETag, which can only 412 if a save has landed since.
+      let probe: FetchActivityResult | undefined;
+      let listLoaded = false;
+      const storeEtag = () => {
+        if (probe && listLoaded) {
+          dispatch(versionEtagLoaded(uuid, probe.etag));
+        }
+      };
       if (reset) {
         const probeId = probeIdRef.current;
         // A reset can follow a save or restore, so the previous newest group
@@ -136,20 +180,23 @@ export function useVersionActivity(
         // other's result.
         setNewestGroup(null);
         setCurrentVersionStatus('loading');
+        setIsListCurrent(false);
         fetchActivity(entityType, uuid, {
           include: 'self',
           page: 0,
           pageSize: 1,
         })
-          .then(probe => {
+          .then(response => {
             if (probeId !== probeIdRef.current) {
               return;
             }
-            const group = buildTimeline(probe.result).find(
+            const group = buildTimeline(response.result).find(
               entry => entry.type === 'group',
             ) as SaveGroup | undefined;
             setNewestGroup(group ?? null);
             setCurrentVersionStatus(group ? 'known' : 'empty');
+            probe = response;
+            storeEtag();
           })
           .catch(() => {
             if (probeId !== probeIdRef.current) {
@@ -178,6 +225,11 @@ export function useVersionActivity(
           ? response.result
           : mergeActivityPages(recordsRef.current, response.result);
         applyRecords(next);
+        if (reset) {
+          setIsListCurrent(true);
+          listLoaded = true;
+          storeEtag();
+        }
       } catch (response) {
         if (fetchId !== fetchIdRef.current) {
           return;
@@ -192,7 +244,7 @@ export function useVersionActivity(
         }
       }
     },
-    [entityType, uuid, include, q],
+    [dispatch, entityType, uuid, include, q],
   );
 
   useEffect(() => {
@@ -205,6 +257,12 @@ export function useVersionActivity(
 
   const loadMore = useCallback(async () => {
     if (!uuid) {
+      return;
+    }
+    if (!isListCurrent) {
+      // The rows on screen predate a reload that didn't land. Paging on from
+      // them would leave out whatever was saved since, so reload instead.
+      fetchPage(0, true);
       return;
     }
     fetchIdRef.current += 1;
@@ -254,11 +312,46 @@ export function useVersionActivity(
         setIsLoading(false);
       }
     }
-  }, [applyRecords, count, entityType, include, page, q, uuid]);
+  }, [
+    applyRecords,
+    count,
+    entityType,
+    fetchPage,
+    include,
+    isListCurrent,
+    page,
+    q,
+    uuid,
+  ]);
 
+  // A refresh follows a write (save, restore, or a 412 restore). The
+  // validator held stays until the new probe and list replace it: if it is
+  // outdated, a restore sent with it can only 412. Dropping it would let a
+  // restore made while either is in flight, or after one fails, go out
+  // without If-Match and overwrite the save a 412 just reported.
   const refresh = useCallback(() => {
     fetchPage(0, true);
   }, [fetchPage]);
+
+  // A restore from this entity's history came back 412: reload so the
+  // "Current version" label and the ETag a retry sends are current. The
+  // 412's own ETag is never adopted, or a blind retry would overwrite.
+  const staleCount = useSelector<VersionHistoryRootState, number>(
+    selectVersionActivityStaleCount,
+  );
+  const staleUuid = useSelector<VersionHistoryRootState, string | null>(
+    selectVersionActivityStaleUuid,
+  );
+  const lastStaleCountRef = useRef(staleCount);
+  useEffect(() => {
+    if (staleCount === lastStaleCountRef.current) {
+      return;
+    }
+    lastStaleCountRef.current = staleCount;
+    if (uuid && staleUuid === uuid) {
+      refresh();
+    }
+  }, [refresh, staleCount, staleUuid, uuid]);
 
   const timeline = useMemo(() => buildTimeline(records), [records]);
 
@@ -267,6 +360,7 @@ export function useVersionActivity(
     timeline,
     newestGroup,
     currentVersionStatus,
+    isListCurrent,
     count,
     isLoading,
     error,

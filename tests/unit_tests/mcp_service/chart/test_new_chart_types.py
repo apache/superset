@@ -1016,7 +1016,7 @@ class TestSchemaValidatorNewTypes:
 
 
 # ============================================================
-# Chart Formatting Options Tests (sc-102806 follow-up)
+# Chart Formatting Options Tests
 # ============================================================
 
 

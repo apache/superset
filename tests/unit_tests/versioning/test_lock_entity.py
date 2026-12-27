@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""sc-120014: the conditional-write row lock must also refresh the entity.
+"""The conditional-write row lock must also refresh the entity.
 
 Dialect-independent statement-shape guards for ``lock_entity_for_update``:
 the lock must be taken as a full-entity ORM read carrying BOTH

@@ -30,6 +30,9 @@ class FirebirdEngineSpec(BaseEngineSpec):
     engine = "firebird"
     engine_name = "Firebird"
 
+    # Firebird has no schemas, and the SQLAlchemy dialect doesn't list any
+    supports_schemas = False
+
     metadata = {
         "description": "Firebird is an open-source relational database.",
         "logo": "firebird.png",
@@ -83,6 +86,12 @@ class FirebirdEngineSpec(BaseEngineSpec):
             "CAST(EXTRACT(YEAR FROM {col}) "
             "|| '-' "
             "|| EXTRACT(MONTH FROM {col}) "
+            "|| '-01' AS DATE)"
+        ),
+        TimeGrain.QUARTER: (
+            "CAST(EXTRACT(YEAR FROM {col}) "
+            "|| '-' "
+            "|| (EXTRACT(MONTH FROM {col}) - MOD(EXTRACT(MONTH FROM {col}) - 1, 3)) "
             "|| '-01' AS DATE)"
         ),
         TimeGrain.YEAR: "CAST(EXTRACT(YEAR FROM {col}) || '-01-01' AS DATE)",

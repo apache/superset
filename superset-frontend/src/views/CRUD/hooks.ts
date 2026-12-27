@@ -23,6 +23,7 @@ import {
   makeApi,
   SupersetClient,
   JsonObject,
+  ErrorTypeEnum,
   getClientErrorObject,
 } from '@superset-ui/core';
 
@@ -35,8 +36,11 @@ import {
   getSSHPrivateKeysNeeded,
   getSSHPrivateKeyPasswordsNeeded,
   getEncryptedExtraFieldsNeeded,
+  getTimeRangeAdjustments,
+  getTimeRangeAdjustmentsFingerprint,
   getUnknownFields,
 } from 'src/views/CRUD/utils';
+import type { TimeRangeAdjustment } from 'src/components/TimeRangeAdjustmentList/types';
 import type {
   ListViewFetchDataConfig as FetchDataConfig,
   ListViewFilterValue as FilterValue,
@@ -611,6 +615,9 @@ interface ImportResourceState {
   sshPrivateKeyNeeded: string[];
   sshPrivateKeyPasswordNeeded: string[];
   encryptedExtraFieldsNeeded: FileEncryptedExtraFields[];
+  timeRangeAdjustments: TimeRangeAdjustment[];
+  timeRangeAdjustmentsFingerprint?: string;
+  timeRangeAdjustmentsChanged?: boolean;
   /** Fields the server does not recognise, as `<file>: <field path>`. */
   unknownFields: string[];
   /** Fields skipped by the last successful import, as `<file>: <field path>`. */
@@ -622,6 +629,16 @@ interface ImportResponseJson {
   message?: string;
   warnings?: string[];
 }
+
+// Resources whose import errors already end with a recovery step and a
+// log reference from the server, so the generic recovery text is left off.
+const SERVER_RECOVERY_RESOURCES = new Set<ImportResourceName>([
+  'chart',
+  'dashboard',
+  'database',
+  'dataset',
+  'saved_query',
+]);
 
 export function useImportResource(
   resourceName: ImportResourceName,
@@ -636,6 +653,7 @@ export function useImportResource(
     sshPrivateKeyNeeded: [],
     sshPrivateKeyPasswordNeeded: [],
     encryptedExtraFieldsNeeded: [],
+    timeRangeAdjustments: [],
     unknownFields: [],
     importWarnings: [],
     failed: false,
@@ -656,6 +674,7 @@ export function useImportResource(
       overwrite = false,
       overwriteAll = false,
       ignoreUnknownFields = false,
+      timeRangeAdjustmentsFingerprint?: string,
     ) => {
       // Set loading state
       updateState({
@@ -685,6 +704,13 @@ export function useImportResource(
         // this will be rechecked in the backend
         // but no harm to only send it if overwrite is true
         formData.append('overwrite_all', overwriteAll ? 'true' : 'false');
+      }
+      if (timeRangeAdjustmentsFingerprint) {
+        formData.append('adjust_time_ranges', 'true');
+        formData.append(
+          'time_range_adjustments_fingerprint',
+          timeRangeAdjustmentsFingerprint,
+        );
       }
       /* The import bundle may contain ssh tunnel passwords; if required
        * they should be provided by the user during import.
@@ -746,6 +772,9 @@ export function useImportResource(
             sshPrivateKeyNeeded: [],
             sshPrivateKeyPasswordNeeded: [],
             encryptedExtraFieldsNeeded: [],
+            timeRangeAdjustments: [],
+            timeRangeAdjustmentsFingerprint: undefined,
+            timeRangeAdjustmentsChanged: false,
             unknownFields: [],
             importWarnings: warnings,
             failed: false,
@@ -774,7 +803,9 @@ export function useImportResource(
                   resourceLabel,
                   [
                     ...error.errors.map(payload => payload.message),
-                    ...(resourceName !== 'dashboard' ? [RECOVERY_TEXT] : []),
+                    ...(SERVER_RECOVERY_RESOURCES.has(resourceName)
+                      ? []
+                      : [RECOVERY_TEXT]),
                   ].join('\n'),
                 ),
               );
@@ -790,6 +821,12 @@ export function useImportResource(
                   error.errors,
                 ),
                 alreadyExists: getAlreadyExists(error.errors),
+                timeRangeAdjustments: getTimeRangeAdjustments(error.errors),
+                timeRangeAdjustmentsFingerprint:
+                  getTimeRangeAdjustmentsFingerprint(error.errors),
+                timeRangeAdjustmentsChanged: Boolean(
+                  timeRangeAdjustmentsFingerprint,
+                ),
                 unknownFields: getUnknownFields(error.errors),
               });
             }
@@ -813,6 +850,9 @@ export function useImportResource(
       sshPrivateKeyNeeded: [],
       sshPrivateKeyPasswordNeeded: [],
       encryptedExtraFieldsNeeded: [],
+      timeRangeAdjustments: [],
+      timeRangeAdjustmentsFingerprint: undefined,
+      timeRangeAdjustmentsChanged: false,
       unknownFields: [],
       importWarnings: [],
     });
@@ -987,23 +1027,36 @@ export const testDatabaseConnection = (
       addSuccessToast(t('Connection looks good!'));
     },
     createErrorHandler((errMsg: Record<string, string[] | string> | string) => {
-      handleErrorMsg(t('ERROR: %s', parsedErrorMessage(errMsg)));
+      handleErrorMsg(parsedErrorMessage(errMsg));
     }),
   );
 };
 
 export function useAvailableDatabases() {
   const [availableDbs, setAvailableDbs] = useState<JsonObject | null>(null);
+  const [failed, setFailed] = useState(false);
+  // Only the latest request may update the list.
+  const latestRequest = useRef(0);
 
   const getAvailable = useCallback(() => {
+    latestRequest.current += 1;
+    const request = latestRequest.current;
+    setFailed(false);
     SupersetClient.get({
       endpoint: `/api/v1/database/available/`,
-    }).then(({ json }) => {
-      setAvailableDbs(json);
-    });
-  }, [setAvailableDbs]);
+    })
+      .then(({ json }) => {
+        if (request === latestRequest.current) setAvailableDbs(json);
+      })
+      .catch(() => {
+        if (request !== latestRequest.current) return;
+        // An empty list ends the loading state; the flag says why it's empty.
+        setFailed(true);
+        setAvailableDbs({ databases: [] });
+      });
+  }, []);
 
-  return [availableDbs, getAvailable] as const;
+  return [availableDbs, getAvailable, failed] as const;
 }
 
 const transformDB = (db: Partial<DatabaseObject> | null) => {
@@ -1020,6 +1073,29 @@ const transformDB = (db: Partial<DatabaseObject> | null) => {
   }
   return db;
 };
+
+// Types that say the connection doesn't work (rejected credentials, an
+// unreachable host or port), whether a connection was tried or an engine
+// spec's pre-check found it; as opposed to missing or malformed values.
+const CONNECTION_FAILURE_TYPES = new Set<string>([
+  ErrorTypeEnum.CONNECTION_INVALID_USERNAME_ERROR,
+  ErrorTypeEnum.CONNECTION_INVALID_PASSWORD_ERROR,
+  ErrorTypeEnum.CONNECTION_INVALID_HOSTNAME_ERROR,
+  ErrorTypeEnum.CONNECTION_PORT_CLOSED_ERROR,
+  ErrorTypeEnum.CONNECTION_HOST_DOWN_ERROR,
+  ErrorTypeEnum.CONNECTION_ACCESS_DENIED_ERROR,
+  ErrorTypeEnum.CONNECTION_UNKNOWN_DATABASE_ERROR,
+  ErrorTypeEnum.CONNECTION_DATABASE_PERMISSIONS_ERROR,
+  ErrorTypeEnum.CONNECTION_DATABASE_TIMEOUT,
+]);
+
+/** The connection doesn't work, as opposed to a value that must change. */
+const isAttemptFailure = (err: JsonObject) =>
+  !err.extra?.missing &&
+  !err.extra?.ssh_tunnel &&
+  !err.extra?.catalog &&
+  !err.extra?.credential_required &&
+  (CONNECTION_FAILURE_TYPES.has(err.error_type) || !err.extra?.invalid);
 
 export function useDatabaseValidation() {
   const [validationErrors, setValidationErrors] = useState<JsonObject | null>(
@@ -1052,8 +1128,8 @@ export function useDatabaseValidation() {
       } catch (error) {
         if (typeof error.json === 'function') {
           return error.json().then(({ errors = [] }) => {
-            const parsedErrors = errors
-              .filter((err: { error_type: string; extra?: JsonObject }) => {
+            const shownErrors = errors.filter(
+              (err: { error_type: string; extra?: JsonObject }) => {
                 const allowed = [
                   'CONNECTION_MISSING_PARAMETERS_ERROR',
                   'CONNECTION_ACCESS_DENIED_ERROR',
@@ -1066,8 +1142,15 @@ export function useDatabaseValidation() {
                 // hint about why).
                 if (err.extra?.ssh_tunnel) return true;
                 return allowed.includes(err.error_type) || onCreate;
-              })
-              .reduce((acc: JsonObject, err2: any) => {
+              },
+            );
+            // When nothing else is wrong (no missing or malformed values),
+            // the fields a connection failure blames are hints, not blockers:
+            // the user may retry as is, e.g. after a server-side fix.
+            const attemptFailed =
+              shownErrors.length > 0 && shownErrors.every(isAttemptFailure);
+            const parsedErrors = shownErrors.reduce(
+              (acc: JsonObject, err2: any) => {
                 const { message, extra } = err2;
 
                 if (extra?.catalog) {
@@ -1114,12 +1197,39 @@ export function useDatabaseValidation() {
                   });
                 }
 
-                if (extra?.issue_codes?.length) {
+                // A connection-wide reason, once found, is what the alert shows.
+                if (extra?.issue_codes?.length && !acc.error_type) {
                   acc.description = message || extra.issue_codes[0]?.message;
                 }
 
+                // An error that names no field (e.g. a driver's
+                // ``GENERIC_DB_ENGINE_ERROR``) is about the connection as a
+                // whole, and so is a failed attempt that blames some fields
+                // (e.g. a wrong password) or a refusal to reuse a stored
+                // credential. Keep its type and reason so the modal can
+                // show them.
+                if (
+                  (attemptFailed ||
+                    extra?.credential_required ||
+                    (!extra?.invalid && !extra?.missing)) &&
+                  !acc.error_type
+                ) {
+                  acc.error_type = err2.error_type;
+                  acc.description = message || extra?.issue_codes?.[0]?.message;
+                  // Nothing was tried: the stored credential can't be reused
+                  // for a changed destination.
+                  if (extra?.credential_required) {
+                    acc.credential_required = extra.credential_required;
+                  }
+                }
+
                 return acc;
-              }, {});
+              },
+              {},
+            );
+            if (attemptFailed && parsedErrors.error_type) {
+              parsedErrors.connection_failed = true;
+            }
 
             if (!isLatest()) return null;
             setValidationErrors(parsedErrors);

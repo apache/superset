@@ -27,6 +27,7 @@ from cachelib import SimpleCache
 from flask import Flask
 
 from superset.common.chart_data import ChartDataResultType
+from superset.common.query_context_factory import QueryContextFactory
 from superset.common.query_object import QueryObject
 from superset.common.query_object_factory import QueryObjectFactory
 from superset.common.utils.time_range_utils import get_since_until_from_query_object
@@ -1552,3 +1553,80 @@ def test_review_inherited_temporal_filter_uses_dataset_sql_bounds(app: Flask) ->
         )
     assert "2024-03-31 22:00:00" in sql
     assert "2024-04-01 00:00:00" not in sql
+
+
+_EXPRESSION_AXIS = {
+    "columnType": "BASE_AXIS",
+    "expressionType": "SQL",
+    "label": "DATE_TRUNC('day', event_date)",
+    "sqlExpression": "DATE_TRUNC('day', event_date)",
+    "timeGrain": "P1D",
+}
+
+
+@pytest.mark.parametrize(
+    "time_range", ["2026-12-01 : 2026-12-12", "2026-12-01 : tomorrow"]
+)
+@pytest.mark.parametrize(
+    "x_axis,main_dttm_col",
+    [
+        pytest.param(_EXPRESSION_AXIS, "event_date", id="expression-axis-main-column"),
+        pytest.param(_EXPRESSION_AXIS, "other_date", id="expression-axis-other-column"),
+        pytest.param("event_date", "event_date", id="physical-axis"),
+    ],
+)
+def test_comparison_keeps_closed_range_through_query_context_factory(
+    app: Flask,
+    x_axis: object,
+    main_dttm_col: str,
+    time_range: str,
+) -> None:
+    """A closed range on the time column survives the context factory's rewrites.
+
+    The factory moves a bounded expression axis's range onto the dataset's main
+    datetime column; the comparison must still find both bounds afterwards.
+    """
+    table = SqlaTable(
+        table_name="events",
+        columns=[
+            TableColumn(column_name="event_date", type="TIMESTAMP", is_dttm=True),
+            TableColumn(column_name="other_date", type="TIMESTAMP", is_dttm=True),
+        ],
+        main_dttm_col=main_dttm_col,
+        database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
+    )
+    with app.app_context():
+        query = QueryObjectFactory(app.config, Mock()).create(
+            ChartDataResultType.FULL,
+            datasource_model_instance=table,
+            columns=[x_axis],
+            filters=[{"col": "event_date", "op": "TEMPORAL_RANGE", "val": time_range}],
+            extras={"time_grain_sqla": "P1D"},
+            time_offsets=["1 year ago"],
+            metrics=[
+                {
+                    "expressionType": "SQL",
+                    "sqlExpression": "SUM(value)",
+                    "label": "total",
+                }
+            ],
+        )
+        QueryContextFactory()._process_query_object(table, {"x_axis": x_axis}, query)
+        main = pd.DataFrame({"total": [1]})
+        with (
+            patch(
+                "superset.common.utils.query_cache_manager.QueryCacheManager.get",
+                return_value=SimpleNamespace(is_loaded=False),
+            ),
+            patch.object(table, "join_offset_dfs", return_value=main),
+            patch.object(
+                table,
+                "query",
+                return_value=SimpleNamespace(df=pd.DataFrame(), query="comparison"),
+            ) as run_query,
+        ):
+            table.processing_time_offsets(main, query)
+
+    request = run_query.call_args.args[0]
+    assert request["from_dttm"] == datetime(2025, 12, 1)
+    assert request["to_dttm"] is not None

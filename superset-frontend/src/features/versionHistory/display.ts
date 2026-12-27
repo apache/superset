@@ -323,7 +323,7 @@ export const CREATION_LABELS: Record<CreationKind, string> = {
 
 export function groupHeadline(group: SaveGroup): string {
   if (group.creationKind) {
-    // The starting-version row (sc-120488) — oldest entry, one label.
+    // The starting-version row — oldest entry, one label.
     return CREATION_LABELS[group.creationKind];
   }
   if (group.actionKind === 'restore') {

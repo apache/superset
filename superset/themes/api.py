@@ -679,7 +679,6 @@ class ThemeRestApi(BaseSupersetModelRestApi):
                 403, message="Only administrators can set system themes"
             )
 
-        # Check if UI theme administration is enabled
         if not app.config.get("ENABLE_UI_THEME_ADMINISTRATION", False):
             return self.response(403, message="UI theme administration is not enabled")
 
@@ -749,7 +748,6 @@ class ThemeRestApi(BaseSupersetModelRestApi):
                 403, message="Only administrators can set system themes"
             )
 
-        # Check if UI theme administration is enabled
         if not app.config.get("ENABLE_UI_THEME_ADMINISTRATION", False):
             return self.response(403, message="UI theme administration is not enabled")
 
@@ -805,7 +803,6 @@ class ThemeRestApi(BaseSupersetModelRestApi):
                 403, message="Only administrators can set system themes"
             )
 
-        # Check if UI theme administration is enabled
         if not app.config.get("ENABLE_UI_THEME_ADMINISTRATION", False):
             return self.response(403, message="UI theme administration is not enabled")
 
@@ -858,7 +855,6 @@ class ThemeRestApi(BaseSupersetModelRestApi):
                 403, message="Only administrators can set system themes"
             )
 
-        # Check if UI theme administration is enabled
         if not app.config.get("ENABLE_UI_THEME_ADMINISTRATION", False):
             return self.response(403, message="UI theme administration is not enabled")
 

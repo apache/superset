@@ -32,8 +32,11 @@ exported from `superset_core.semantic_layers`). It is a plain Enum, not a string
 ```python
 @classmethod
 def get_configuration_schema(
-    cls, configuration: MyConfig | None = None, *,
-    transport: ProviderTransport, readiness: SemanticCredentialReadiness,
+    cls,
+    configuration: MyConfig | None = None,
+    *,
+    transport: ProviderTransport,
+    readiness: SemanticCredentialReadiness,
 ) -> dict[str, Any]:
     schema: dict[str, Any] = MyConfig.model_json_schema()
     if readiness is not SemanticCredentialReadiness.RESOLVED:

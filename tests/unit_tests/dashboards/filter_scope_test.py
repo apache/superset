@@ -16,6 +16,7 @@
 # under the License.
 
 import logging
+from copy import deepcopy
 from types import SimpleNamespace
 from typing import Any
 
@@ -27,6 +28,7 @@ from superset.dashboards.filter_scope import (
     derive_metadata_scopes,
     derive_scopes,
     get_chart_ids_in_scope,
+    remap_selected_layers,
 )
 from superset.utils import json
 
@@ -337,3 +339,137 @@ def test_selected_layers_ignore_charts_missing_from_the_layout() -> None:
         get_chart_ids_in_scope(scope, [9], build_chart_layout_items(POSITION_DATA))
         == []
     )
+
+
+def test_remap_selected_layers_rewrites_only_the_chart_id() -> None:
+    """The layer index is positional and must survive the chart id rewrite."""
+    container = {
+        "scope": {
+            "rootPath": ["ROOT_ID"],
+            "selectedLayers": [
+                "chart-101-layer-0",
+                "chart-101-layer-2",
+                "chart-102-layer-1",
+            ],
+        }
+    }
+
+    remap_selected_layers(container, {101: 1, 102: 2})
+
+    assert container["scope"] == {
+        "rootPath": ["ROOT_ID"],
+        "selectedLayers": ["chart-1-layer-0", "chart-1-layer-2", "chart-2-layer-1"],
+    }
+
+
+def test_remap_selected_layers_drops_layers_of_unknown_charts() -> None:
+    """A stale id could otherwise bind to an unrelated chart that reuses it."""
+    container = {"scope": {"selectedLayers": ["chart-101-layer-0", "chart-9-layer-0"]}}
+
+    remap_selected_layers(container, {101: 1})
+
+    assert container["scope"]["selectedLayers"] == ["chart-1-layer-0"]
+
+
+def test_remap_selected_layers_keeps_values_that_are_not_layer_keys() -> None:
+    container = {"scope": {"selectedLayers": ["custom", None, 7]}}
+
+    remap_selected_layers(container, {7: 1})
+
+    assert container["scope"]["selectedLayers"] == ["custom", None, 7]
+
+
+def test_remap_selected_layers_rewrites_the_keys_of_a_mapping() -> None:
+    """The UI stores a list, but the scope readers also accept a mapping."""
+    container = {
+        "scope": {
+            "selectedLayers": {
+                "chart-101-layer-0": {"enabled": True},
+                "chart-9-layer-0": {"enabled": True},
+                "custom-selector": {"enabled": False},
+            }
+        }
+    }
+
+    remap_selected_layers(container, {101: 1})
+
+    assert container["scope"]["selectedLayers"] == {
+        "chart-1-layer-0": {"enabled": True},
+        "custom-selector": {"enabled": False},
+    }
+
+
+def test_remap_selected_layers_keeps_layers_of_unknown_charts_on_request() -> None:
+    container = {"scope": {"selectedLayers": ["chart-101-layer-0", "chart-9-layer-0"]}}
+
+    remap_selected_layers(container, {101: 1}, keep_unknown=True)
+
+    assert container["scope"]["selectedLayers"] == [
+        "chart-1-layer-0",
+        "chart-9-layer-0",
+    ]
+
+
+def test_remap_selected_layers_rewrites_any_suffix_on_request() -> None:
+    """By default only the keys that the scope readers understand are rewritten."""
+    layers = ["chart-101-layer-custom", "chart-9-layer-custom", "custom-selector"]
+    default = {"scope": {"selectedLayers": list(layers)}}
+    any_suffix = {"scope": {"selectedLayers": list(layers)}}
+
+    remap_selected_layers(default, {101: 1})
+    remap_selected_layers(any_suffix, {101: 1}, any_suffix=True)
+
+    assert default["scope"]["selectedLayers"] == layers
+    assert any_suffix["scope"]["selectedLayers"] == [
+        "chart-1-layer-custom",
+        "custom-selector",
+    ]
+
+
+@pytest.mark.parametrize("as_mapping", [False, True])
+def test_remap_selected_layers_with_the_options_of_a_dashboard_copy(
+    as_mapping: bool,
+) -> None:
+    layers = {
+        "chart-10-layer-0": True,
+        "chart-20-layer-sub1": False,
+        "chart-30-layer-0": "unmapped",
+        "custom-key": 123,
+    }
+    expected = {
+        "chart-100-layer-0": True,
+        "chart-200-layer-sub1": False,
+        "chart-30-layer-0": "unmapped",
+        "custom-key": 123,
+    }
+    container = {"scope": {"selectedLayers": layers if as_mapping else list(layers)}}
+
+    remap_selected_layers(
+        container, {10: 100, 20: 200}, keep_unknown=True, any_suffix=True
+    )
+
+    assert container["scope"]["selectedLayers"] == (
+        expected if as_mapping else list(expected)
+    )
+
+
+@pytest.mark.parametrize(
+    "container",
+    [
+        None,
+        {},
+        {"scope": None},
+        {"scope": "global"},
+        {"scope": {"rootPath": []}},
+        {"scope": {"selectedLayers": None}},
+    ],
+)
+def test_remap_selected_layers_leaves_scopes_without_layers_alone(
+    container: Any,
+) -> None:
+    """Cross-filter scopes can be the string ``global``, and dividers have none."""
+    expected = deepcopy(container)
+
+    remap_selected_layers(container, {1: 2})
+
+    assert container == expected

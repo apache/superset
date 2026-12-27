@@ -17,6 +17,7 @@
  * under the License.
  */
 import { useMemo, useState, useCallback, ReactElement, useEffect } from 'react';
+import { useSelector } from 'react-redux';
 import { Link, useHistory } from 'react-router-dom';
 import { t } from '@apache-superset/core/translation';
 import { QueryState, SupersetClient } from '@superset-ui/core';
@@ -50,6 +51,8 @@ import { Icons } from '@superset-ui/core/components/Icons';
 import QueryPreviewModal from 'src/features/queries/QueryPreviewModal';
 import { addSuccessToast } from 'src/components/MessageToasts/actions';
 import getUserName from 'src/utils/getUserName';
+import { findPermission } from 'src/utils/findPermission';
+import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
 import { extendedDayjs } from '@superset-ui/core/utils/dates';
 
 const PAGE_SIZE = 25;
@@ -114,6 +117,196 @@ const TimerLabel = styled(Label)`
   font-family: ${({ theme }) => theme.fontFamilyCode};
 `;
 
+// Defined at module scope so the cells keep a stable component type across
+// renders; nested definitions would remount the cells on every render
+// (see #45312).
+function QueryStatusCell({
+  row: {
+    original: { status },
+  },
+}: {
+  row: {
+    original: {
+      status: QueryState;
+    };
+  };
+}) {
+  const theme = useTheme();
+  const statusConfig: {
+    name: ReactElement | null;
+    label: string;
+  } = {
+    name: null,
+    label: '',
+  };
+  if (status === QueryState.Success) {
+    statusConfig.name = (
+      <Icons.CheckOutlined
+        iconSize="m"
+        iconColor={theme.colorSuccess}
+        css={css`
+          vertical-align: -webkit-baseline-middle;
+        `}
+      />
+    );
+    statusConfig.label = t('Success');
+  } else if (status === QueryState.Failed || status === QueryState.Stopped) {
+    statusConfig.name = (
+      <Icons.CloseOutlined
+        iconSize="m"
+        iconColor={
+          status === QueryState.Failed ? theme.colorError : theme.colorIcon
+        }
+      />
+    );
+    statusConfig.label = t('Failed');
+  } else if (status === QueryState.Running) {
+    statusConfig.name = (
+      <Icons.LoadingOutlined iconSize="m" iconColor={theme.colorPrimary} />
+    );
+    statusConfig.label = t('Running');
+  } else if (status === QueryState.TimedOut) {
+    statusConfig.name = (
+      <Icons.CircleSolid iconSize="m" iconColor={theme.colorIcon} />
+    );
+    statusConfig.label = t('Offline');
+  } else if (status === QueryState.Scheduled || status === QueryState.Pending) {
+    statusConfig.name = <Icons.Queued iconSize="m" />;
+    statusConfig.label = t('Scheduled');
+  }
+  return (
+    <Tooltip title={statusConfig.label} placement="bottom">
+      <span>{statusConfig.name}</span>
+    </Tooltip>
+  );
+}
+
+function QueryStartTimeCell({
+  row: {
+    original: { start_time },
+  },
+}: any) {
+  const start = extendedDayjs.utc(start_time).local();
+  const formattedStartTimeData = start
+    .format(DATETIME_WITH_TIME_ZONE)
+    .split(' ');
+
+  return (
+    <>
+      {formattedStartTimeData[0]} <br />
+      {formattedStartTimeData[1]}
+    </>
+  );
+}
+
+function QueryDurationCell({
+  row: {
+    original: { status, start_time, start_running_time, end_time },
+  },
+}: any) {
+  const timerType = status === QueryState.Failed ? 'danger' : status;
+  // Use start_running_time if available for more accurate duration
+  const startTime = start_running_time || start_time;
+  const timerTime =
+    end_time && startTime
+      ? extendedDayjs(extendedDayjs.utc(end_time - startTime)).format(
+          TIME_WITH_MS,
+        )
+      : '00:00:00.000';
+  return (
+    <TimerLabel type={timerType} role="timer">
+      {timerTime}
+    </TimerLabel>
+  );
+}
+
+function QueryTablesCell({
+  row: {
+    original: { sql_tables: tables = [] },
+  },
+}: any) {
+  const names = tables.map((table: any) => table.table);
+  const main = names.length > 0 ? names.shift() : '';
+
+  if (names.length) {
+    return (
+      <StyledTableLabel>
+        <span className="table-name">{main}</span>
+        <Popover
+          placement="right"
+          title={t('TABLES')}
+          trigger="click"
+          content={
+            <>
+              {names.map((name: string) => (
+                <StyledPopoverItem key={name}>{name}</StyledPopoverItem>
+              ))}
+            </>
+          }
+        >
+          <span className="count">(+{names.length})</span>
+        </Popover>
+      </StyledTableLabel>
+    );
+  }
+
+  return main;
+}
+
+function QuerySqlCell({
+  query,
+  rowId,
+  onPreview,
+}: {
+  query: QueryObject;
+  rowId: string;
+  onPreview: (query: QueryObject) => void;
+}) {
+  return (
+    <button
+      type="button"
+      data-test={`open-sql-preview-${rowId}`}
+      onClick={() => onPreview(query)}
+      css={css`
+        appearance: none;
+        border: none;
+        background: none;
+        padding: 0;
+        margin: 0;
+        font: inherit;
+        display: block;
+        width: 100%;
+        text-align: left;
+        cursor: pointer;
+      `}
+    >
+      <StyledCodeSyntaxHighlighter
+        language="sql"
+        customStyle={{
+          cursor: 'pointer',
+          userSelect: 'none',
+        }}
+      >
+        {shortenSQL(query.sql, SQL_PREVIEW_MAX_LINES)}
+      </StyledCodeSyntaxHighlighter>
+    </button>
+  );
+}
+
+function QueryActionsCell({
+  row: {
+    original: { id },
+  },
+}: any) {
+  return (
+    <Tooltip title={t('Open query in SQL Lab')} placement="bottom">
+      <Link to={`/sqllab?queryId=${id}`}>
+        <Icons.Full iconSize="l" />
+      </Link>
+    </Tooltip>
+  );
+}
+
 function QueryList({ addDangerToast }: QueryListProps) {
   const {
     state: { loading, resourceCount: queryCount, resourceCollection: queries },
@@ -124,11 +317,14 @@ function QueryList({ addDangerToast }: QueryListProps) {
     addDangerToast,
     false,
   );
+  const roles = useSelector(
+    (state: { user: UserWithPermissionsAndRoles }) => state.user.roles,
+  );
+  const canSqlLab = findPermission('can_sqllab', 'Superset', roles);
 
   const [queryCurrentlyPreviewing, setQueryCurrentlyPreviewing] =
     useState<QueryObject>();
 
-  const theme = useTheme();
   const history = useHistory();
 
   // Preload SQL language since this component will definitely display SQL
@@ -160,79 +356,29 @@ function QueryList({ addDangerToast }: QueryListProps) {
   };
 
   const initialSort = [{ id: QueryObjectColumns.StartTime, desc: true }];
+
+  const renderSqlCell = useCallback(
+    ({ row: { original, id } }: any) => (
+      <QuerySqlCell
+        query={original}
+        rowId={id}
+        onPreview={setQueryCurrentlyPreviewing}
+      />
+    ),
+    [],
+  );
+
+  const renderStatusCell = useCallback(
+    (props: Parameters<typeof QueryStatusCell>[0]) => (
+      <QueryStatusCell {...props} />
+    ),
+    [],
+  );
+
   const columns = useMemo<ListViewColumn[]>(
     () => [
       {
-        Cell: ({
-          row: {
-            original: { status },
-          },
-        }: {
-          row: {
-            original: {
-              status: QueryState;
-            };
-          };
-        }) => {
-          const statusConfig: {
-            name: ReactElement | null;
-            label: string;
-          } = {
-            name: null,
-            label: '',
-          };
-          if (status === QueryState.Success) {
-            statusConfig.name = (
-              <Icons.CheckOutlined
-                iconSize="m"
-                iconColor={theme.colorSuccess}
-                css={css`
-                  vertical-align: -webkit-baseline-middle;
-                `}
-              />
-            );
-            statusConfig.label = t('Success');
-          } else if (
-            status === QueryState.Failed ||
-            status === QueryState.Stopped
-          ) {
-            statusConfig.name = (
-              <Icons.CloseOutlined
-                iconSize="m"
-                iconColor={
-                  status === QueryState.Failed
-                    ? theme.colorError
-                    : theme.colorIcon
-                }
-              />
-            );
-            statusConfig.label = t('Failed');
-          } else if (status === QueryState.Running) {
-            statusConfig.name = (
-              <Icons.LoadingOutlined
-                iconSize="m"
-                iconColor={theme.colorPrimary}
-              />
-            );
-            statusConfig.label = t('Running');
-          } else if (status === QueryState.TimedOut) {
-            statusConfig.name = (
-              <Icons.CircleSolid iconSize="m" iconColor={theme.colorIcon} />
-            );
-            statusConfig.label = t('Offline');
-          } else if (
-            status === QueryState.Scheduled ||
-            status === QueryState.Pending
-          ) {
-            statusConfig.name = <Icons.Queued iconSize="m" />;
-            statusConfig.label = t('Scheduled');
-          }
-          return (
-            <Tooltip title={statusConfig.label} placement="bottom">
-              <span>{statusConfig.name}</span>
-            </Tooltip>
-          );
-        },
+        Cell: renderStatusCell,
         accessor: QueryObjectColumns.Status,
         layout: 'statusIcon',
         disableSortBy: true,
@@ -242,49 +388,13 @@ function QueryList({ addDangerToast }: QueryListProps) {
         accessor: QueryObjectColumns.StartTime,
         Header: t('Time'),
         layout: 'dateTwoLine',
-        Cell: ({
-          row: {
-            original: { start_time },
-          },
-        }: any) => {
-          const start = extendedDayjs.utc(start_time).local();
-          const formattedStartTimeData = start
-            .format(DATETIME_WITH_TIME_ZONE)
-            .split(' ');
-
-          const formattedStartTime = (
-            <>
-              {formattedStartTimeData[0]} <br />
-              {formattedStartTimeData[1]}
-            </>
-          );
-          return formattedStartTime;
-        },
+        Cell: QueryStartTimeCell,
         id: QueryObjectColumns.StartTime,
       },
       {
         Header: t('Duration'),
         layout: 'timer',
-        Cell: ({
-          row: {
-            original: { status, start_time, start_running_time, end_time },
-          },
-        }: any) => {
-          const timerType = status === QueryState.Failed ? 'danger' : status;
-          // Use start_running_time if available for more accurate duration
-          const startTime = start_running_time || start_time;
-          const timerTime =
-            end_time && startTime
-              ? extendedDayjs(extendedDayjs.utc(end_time - startTime)).format(
-                  TIME_WITH_MS,
-                )
-              : '00:00:00.000';
-          return (
-            <TimerLabel type={timerType} role="timer">
-              {timerTime}
-            </TimerLabel>
-          );
-        },
+        Cell: QueryDurationCell,
         id: 'duration',
       },
       {
@@ -311,38 +421,7 @@ function QueryList({ addDangerToast }: QueryListProps) {
         id: QueryObjectColumns.Schema,
       },
       {
-        Cell: ({
-          row: {
-            original: { sql_tables: tables = [] },
-          },
-        }: any) => {
-          const names = tables.map((table: any) => table.table);
-          const main = names.length > 0 ? names.shift() : '';
-
-          if (names.length) {
-            return (
-              <StyledTableLabel>
-                <span className="table-name">{main}</span>
-                <Popover
-                  placement="right"
-                  title={t('TABLES')}
-                  trigger="click"
-                  content={
-                    <>
-                      {names.map((name: string) => (
-                        <StyledPopoverItem key={name}>{name}</StyledPopoverItem>
-                      ))}
-                    </>
-                  }
-                >
-                  <span className="count">(+{names.length})</span>
-                </Popover>
-              </StyledTableLabel>
-            );
-          }
-
-          return main;
-        },
+        Cell: QueryTablesCell,
         accessor: QueryObjectColumns.SqlTables,
         Header: t('Tables'),
         layout: 'identifier',
@@ -374,35 +453,7 @@ function QueryList({ addDangerToast }: QueryListProps) {
       {
         accessor: QueryObjectColumns.Sql,
         Header: t('SQL'),
-        Cell: ({ row: { original, id } }: any) => (
-          <button
-            type="button"
-            data-test={`open-sql-preview-${id}`}
-            onClick={() => setQueryCurrentlyPreviewing(original)}
-            css={css`
-              appearance: none;
-              border: none;
-              background: none;
-              padding: 0;
-              margin: 0;
-              font: inherit;
-              display: block;
-              width: 100%;
-              text-align: left;
-              cursor: pointer;
-            `}
-          >
-            <StyledCodeSyntaxHighlighter
-              language="sql"
-              customStyle={{
-                cursor: 'pointer',
-                userSelect: 'none',
-              }}
-            >
-              {shortenSQL(original.sql, SQL_PREVIEW_MAX_LINES)}
-            </StyledCodeSyntaxHighlighter>
-          </button>
-        ),
+        Cell: renderSqlCell,
         layout: 'longtext',
         id: QueryObjectColumns.Sql,
       },
@@ -411,20 +462,11 @@ function QueryList({ addDangerToast }: QueryListProps) {
         id: 'actions',
         disableSortBy: true,
         layout: 'actions',
-        Cell: ({
-          row: {
-            original: { id },
-          },
-        }: any) => (
-          <Tooltip title={t('Open query in SQL Lab')} placement="bottom">
-            <Link to={`/sqllab?queryId=${id}`}>
-              <Icons.Full iconSize="l" />
-            </Link>
-          </Tooltip>
-        ),
+        hidden: !canSqlLab,
+        Cell: QueryActionsCell,
       },
     ],
-    [theme], // Add theme to dependencies since it's used in the columns
+    [canSqlLab, renderSqlCell, renderStatusCell],
   );
 
   const filters: ListViewFilters = useMemo(
@@ -510,7 +552,11 @@ function QueryList({ addDangerToast }: QueryListProps) {
           query={queryCurrentlyPreviewing}
           queries={queries}
           fetchData={handleQueryPreview}
-          openInSqlLab={(id: number) => history.push(`/sqllab?queryId=${id}`)}
+          openInSqlLab={
+            canSqlLab
+              ? (id: number) => history.push(`/sqllab?queryId=${id}`)
+              : undefined
+          }
           show
         />
       )}

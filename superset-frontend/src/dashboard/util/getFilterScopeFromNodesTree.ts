@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+// oxlint-disable-next-line no-restricted-imports - lodash/fp usage is needed
 import { flow, keyBy, mapValues } from 'lodash/fp';
 import { flatMap, isEmpty } from 'lodash-es';
 

@@ -101,7 +101,15 @@ const renderList = () =>
     {
       useRedux: true,
       initialState: {
-        user: { ...mockUser, roles: { Admin: [['can_write', 'SavedQuery']] } },
+        user: {
+          ...mockUser,
+          roles: {
+            Admin: [
+              ['can_write', 'SavedQuery'],
+              ['can_sqllab', 'Superset'],
+            ],
+          },
+        },
       },
     },
   );

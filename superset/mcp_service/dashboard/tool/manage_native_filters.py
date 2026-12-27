@@ -69,6 +69,7 @@ if TYPE_CHECKING:
 _CONTROL_VALUE_FIELDS: dict[str, str] = {
     "multi_select": "multiSelect",
     "default_to_first_item": "defaultToFirstItem",
+    "auto_select_single_value": "autoSelectSingleValue",
     "enable_empty_filter": "enableEmptyFilter",
     "sort_ascending": "sortAscending",
     "search_all_options": "searchAllOptions",
@@ -130,7 +131,7 @@ def _select_data_mask(
             f"Filter '{conf.get('name') or conf.get('id')}' enables inverse "
             "selection, which this tool does not support."
         )
-    if (operator := control_values.get("operatorType", "exact")) != "exact":
+    if (operator := control_values.get("operatorType")) not in (None, "exact"):
         raise _FilterValidationError(
             f"Filter '{conf.get('name') or conf.get('id')}' uses matching "
             f"operator '{operator}', which this tool does not support. "
@@ -312,6 +313,8 @@ def _build_new_filter_config(
             "enableEmptyFilter": spec.enable_empty_filter,
             "searchAllOptions": spec.search_all_options,
         }
+        if "auto_select_single_value" in spec.model_fields_set:
+            control_values["autoSelectSingleValue"] = spec.auto_select_single_value
         if spec.sort_ascending is not None:
             control_values["sortAscending"] = spec.sort_ascending
         config: dict[str, Any] = {
@@ -332,6 +335,9 @@ def _build_new_filter_config(
             config["defaultDataMask"] = _default_data_mask(
                 config, spec.default_value or []
             )
+        if spec.auto_select_single_value and spec.default_value is None:
+            # Leave the selection unset for the option loader to evaluate.
+            config["defaultDataMask"] = {"filterState": {}, "extraFormData": {}}
         return config
 
     if isinstance(spec, FilterRangeSpec):
@@ -528,6 +534,24 @@ def _merge_default_data_mask(
             if existing.get("filterType") == "filter_select"
             else _empty_data_mask()
         )
+
+    stored_value = (
+        (existing.get("defaultDataMask") or {}).get("filterState") or {}
+    ).get("value")
+    if (
+        existing.get("filterType") == "filter_select"
+        and (merged.get("controlValues") or {}).get("autoSelectSingleValue")
+        and spec.default_value is None
+        and (
+            stored_value is None
+            or stored_value == []
+            or _stored_default_is_stale(spec, existing, target_changed)
+        )
+    ):
+        # Match the editor's !ensureIsArray(value).length: missing, None, and
+        # [] are empty defaults; other scalars and non-empty lists are not.
+        # Auto-select distinguishes unset defaults from a viewer's clear.
+        merged["defaultDataMask"] = {"filterState": {}, "extraFormData": {}}
 
 
 def _merge_filter_update(  # noqa: C901
@@ -957,6 +981,7 @@ def manage_native_filters(
     )
     from superset.commands.exceptions import TagForbiddenError
     from superset.daos.dashboard import DashboardDAO
+    from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
 
     try:
         with event_logger.log_context(action="mcp.manage_native_filters.validation"):
@@ -1039,6 +1064,11 @@ def manage_native_filters(
             "Failed to update native filters",
             exc,
             dashboard_id=request.dashboard_id,
+        )
+    except TimeRangeLimitsUnavailableError as exc:
+        return ManageNativeFiltersResponse(
+            dashboard_id=request.dashboard_id,
+            error=exc.error.message,
         )
     except Exception as exc:
         logger.exception(

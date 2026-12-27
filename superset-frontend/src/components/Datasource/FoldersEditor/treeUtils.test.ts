@@ -454,7 +454,6 @@ test('buildTree handles reordered array correctly after drag', () => {
 
   const tree = buildTree(flatItems);
 
-  // Verify structure
   expect(tree).toHaveLength(2);
 
   // Find nestedFolder in tree
@@ -575,7 +574,6 @@ test('flattenTree and buildTree roundtrip preserves nested folder structure', ()
   // Flatten the tree
   const flattened = flattenTree(originalTree);
 
-  // Verify flattened structure
   expect(flattened).toHaveLength(3);
   expect(flattened[0]).toMatchObject({
     uuid: 'parentFolder',
@@ -607,7 +605,6 @@ test('flattenTree and buildTree roundtrip preserves nested folder structure', ()
   // Rebuild tree
   const rebuiltTree = buildTree(modifiedFlattened);
 
-  // Verify rebuilt structure
   expect(rebuiltTree).toHaveLength(2);
 
   const parentFolder = rebuiltTree.find(

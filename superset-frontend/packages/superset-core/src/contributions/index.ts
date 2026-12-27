@@ -42,7 +42,9 @@ export type SqlLabLocation =
   | 'editor'
   | 'statusBar'
   | 'results'
-  | 'queryHistory';
+  | 'queryHistory'
+  | 'northPane'
+  | 'newTab';
 
 /**
  * Valid locations within a dashboard.

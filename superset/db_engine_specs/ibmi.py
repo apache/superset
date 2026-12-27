@@ -61,10 +61,12 @@ class IBMiEngineSpec(Db2EngineSpec):
         " - SECOND({col}) SECONDS"
         " - MICROSECOND({col}) MICROSECONDS ",
         TimeGrain.DAY: "DATE({col})",
-        TimeGrain.WEEK: "{col} - (DAYOFWEEK_ISO({col})-1) DAYS",
-        TimeGrain.MONTH: "{col} - (DAY({col})-1) DAYS",
-        TimeGrain.QUARTER: "{col} - (DAY({col})-1) DAYS"
+        # Subtracting labeled durations from a TIMESTAMP keeps its time of day,
+        # so start from DATE({col}) to put a whole period in one bucket.
+        TimeGrain.WEEK: "DATE({col}) - (DAYOFWEEK_ISO({col})-1) DAYS",
+        TimeGrain.MONTH: "DATE({col}) - (DAY({col})-1) DAYS",
+        TimeGrain.QUARTER: "DATE({col}) - (DAY({col})-1) DAYS"
         " - (MONTH({col})-1) MONTHS"
         " + ((QUARTER({col})-1) * 3) MONTHS",
-        TimeGrain.YEAR: "{col} - (DAY({col})-1) DAYS - (MONTH({col})-1) MONTHS",
+        TimeGrain.YEAR: "DATE({col}) - (DAY({col})-1) DAYS - (MONTH({col})-1) MONTHS",
     }

@@ -246,6 +246,7 @@ async def measure_inventory() -> dict[str, Any]:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("unprivileged_user")
 async def test_native_inventory_report_matches_registered_tools() -> None:
     """The recorded report covers every tool and bounds every measured size."""
     measured = await measure_inventory()
@@ -289,6 +290,7 @@ async def test_native_inventory_report_matches_registered_tools() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", OUTPUT_MODES)
+@pytest.mark.usefixtures("unprivileged_user")
 async def test_largest_native_entry_fits_one_gateway_page(mode: str) -> None:
     """Any single tool definition fits a gateway list page on its own."""
     listing = await list_native(OUTPUT_MODES[mode])
@@ -299,6 +301,7 @@ async def test_largest_native_entry_fits_one_gateway_page(mode: str) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", OUTPUT_MODES)
+@pytest.mark.usefixtures("unprivileged_user")
 async def test_compatibility_listing_fits_one_gateway_page(mode: str) -> None:
     """The default compatibility ``tools/list`` is one page under the gateway cap."""
     server = await build_server(
@@ -313,6 +316,7 @@ async def test_compatibility_listing_fits_one_gateway_page(mode: str) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", OUTPUT_MODES)
+@pytest.mark.usefixtures("unprivileged_user")
 async def test_native_list_exposes_every_registered_tool_by_name(mode: str) -> None:
     """Native discovery advertises the canonical definitions.
 
@@ -347,6 +351,7 @@ async def test_native_list_exposes_every_registered_tool_by_name(mode: str) -> N
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("unprivileged_user")
 async def test_native_schemas_are_valid_and_self_contained() -> None:
     """Every advertised schema is valid JSON Schema with resolvable references."""
     listing = await list_native(structured_output_enabled=True)
@@ -364,6 +369,7 @@ async def test_native_schemas_are_valid_and_self_contained() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("unprivileged_user")
 async def test_compatibility_mode_lists_search_interface_and_keeps_names() -> None:
     """Compatibility mode lists the search interface; real names stay callable."""
     server = await build_server(structured_output_enabled=False, compatibility=True)
@@ -542,6 +548,14 @@ def assert_denied_everywhere(results: dict[str, CallToolResult], marker: str) ->
     text = results["native"].content[0]
     assert isinstance(text, mt.TextContent)
     assert marker in text.text
+
+
+@pytest.mark.asyncio
+async def test_discovery_without_credentials_lists_only_public_tools() -> None:
+    native, compatibility = await build_both()
+    visible = await visible_tools(native, compatibility)
+    assert visible["native"] == ALLOWED_UNPROTECTED
+    assert visible["compatibility"] == ALLOWED_UNPROTECTED
 
 
 @pytest.mark.asyncio
@@ -787,6 +801,7 @@ def test_compact_listing_is_off_by_default() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", OUTPUT_MODES)
 @pytest.mark.parametrize("max_description_length", [150, 250, 300])
+@pytest.mark.usefixtures("unprivileged_user")
 async def test_compact_listing_only_bounds_descriptions(
     mode: str, max_description_length: int
 ) -> None:
@@ -829,6 +844,7 @@ async def test_compact_listing_only_bounds_descriptions(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("unprivileged_user")
 async def test_compact_schemas_keep_nullability_constraints_and_definitions() -> None:
     """Nullable unions, constraints, and definitions are served unchanged."""
     default = await list_native(structured_output_enabled=True)

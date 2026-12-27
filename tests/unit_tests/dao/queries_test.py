@@ -63,13 +63,14 @@ def test_query_dao_get_queries_changed_after(session: Session) -> None:
     from superset import db
     from superset.models.core import Database
     from superset.models.sql_lab import Query
+    from superset.tasks.utils import naive_utcnow
 
     engine = db.session.get_bind()
     Query.metadata.create_all(engine)  # pylint: disable=no-member
 
     database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
 
-    now = datetime.utcnow()
+    now = naive_utcnow()
 
     old_query_obj = Query(
         client_id="foo",
