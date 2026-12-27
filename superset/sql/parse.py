@@ -1974,6 +1974,18 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # statistics, like ANALYZE. (Teradata `COMMENT` is handled in
             # is_mutating(), since one of its forms is a read.)
             "COLLECT",
+            # Keyword-only session and server commands. Older sqlglot parsed
+            # them as a bare column or alias, which is_mutating() treats as a
+            # command; newer releases fall back to an opaque exp.Command, so
+            # the head has to be listed. `LISTEN`/`NOTIFY`/`UNLISTEN` change
+            # notification state shared across sessions, `DISCARD` resets
+            # session state, and `DEALLOCATE` drops a prepared statement or
+            # cursor.
+            "LISTEN",
+            "NOTIFY",
+            "UNLISTEN",
+            "DISCARD",
+            "DEALLOCATE",
             # NOTE: `SHOW` is intentionally NOT included. It is a read (mutates
             # nothing), so classifying it as mutating would be wrong for every
             # is_mutating()/has_mutation() consumer (the commit decision, the
