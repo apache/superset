@@ -474,7 +474,6 @@ test('should render CC and BCC fields when method is Email and visibility flags 
 
   const { getByTestId } = render(<NotificationMethod {...defaultProps} />);
 
-  // Check if CC and BCC fields are rendered
   expect(getByTestId('cc')).toBeInTheDocument();
   expect(getByTestId('bcc')).toBeInTheDocument();
 });
@@ -498,7 +497,6 @@ test('should render CC and BCC fields with correct values when method is Email',
 
   const { getByTestId } = render(<NotificationMethod {...defaultProps} />);
 
-  // Check if CC and BCC fields are rendered with correct values
   expect(getByTestId('cc')).toHaveValue('cc1@example.com');
   expect(getByTestId('bcc')).toHaveValue('bcc1@example.com');
 });
@@ -522,7 +520,6 @@ test('should not render CC and BCC fields when method is not Email', () => {
 
   const { queryByTestId } = render(<NotificationMethod {...defaultProps} />);
 
-  // Check if CC and BCC fields are not rendered
   expect(queryByTestId('cc')).not.toBeInTheDocument();
   expect(queryByTestId('bcc')).not.toBeInTheDocument();
 });
@@ -547,7 +544,6 @@ test('should handle empty recipients list gracefully', () => {
 
   const { queryByTestId } = render(<NotificationMethod {...defaultProps} />);
 
-  // Check if CC and BCC fields are not rendered
   expect(queryByTestId('cc')).not.toBeInTheDocument();
   expect(queryByTestId('bcc')).not.toBeInTheDocument();
 });

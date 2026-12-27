@@ -15,9 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from functools import partial, wraps
-from typing import Any, Callable
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -93,10 +93,12 @@ ALLOWLIST_CUMULATIVE_FUNCTIONS = (
 )
 
 # Month, quarter and year buckets are truncated to the start of the period, so
-# forecasts use start-anchored frequencies; the forecast keeps the history's
-# offset from the nearest period start (see `prophet._future_dates`). P1W is
-# truncated to Monday by some engines and to Sunday by others, so it steps a
-# fixed seven days from whatever weekday the history is aligned to.
+# forecasts use start-anchored frequencies. History labelled just ahead of the
+# next period start keeps its offset from each following period start; any other
+# history steps whole calendar months and keeps its day of the month (see
+# `prophet._future_dates`). P1W is truncated to Monday by some engines and to
+# Sunday by others, so it steps a fixed seven days from whatever weekday the
+# history is aligned to.
 PROPHET_TIME_GRAIN_MAP: dict[str, str] = {
     TimeGrain.SECOND: "s",
     TimeGrain.FIVE_SECONDS: "5s",

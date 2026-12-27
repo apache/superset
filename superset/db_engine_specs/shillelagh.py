@@ -58,6 +58,13 @@ class ShillelaghEngineSpec(SqliteEngineSpec):
             "Shillelagh uses virtual tables to query external data sources. "
             "Google Sheets requires OAuth credentials configured."
         ),
+        "warnings": [
+            "The Generic JSON adapter (shillelagh[genericjsonapi]) needs the "
+            "python-jsonpath package. If the unrelated jsonpath package is "
+            "installed, it takes over the same module name and queries fail "
+            "with a jsonpath error. Run pip uninstall jsonpath, then reinstall "
+            "shillelagh[genericjsonapi].",
+        ],
     }
 
     @classmethod

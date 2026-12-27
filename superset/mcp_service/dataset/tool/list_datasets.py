@@ -132,8 +132,11 @@ async def list_datasets(
         list_datasets(search="sales", page=1)  # DO NOT DO THIS
 
     Valid filter columns for ``filters[].col``:
-        ``uuid``, ``table_name``, ``schema``, ``database_name``,
-        ``created_by_fk``, ``changed_by_fk``
+        ``uuid``, ``table_name``, ``schema``, ``database_name``, ``editor``,
+        ``created_by_fk``, ``changed_by_fk``, ``certified``
+
+    ``certified`` takes ``eq`` with ``true`` or ``false``, matching
+    ``request.certified``.
 
     Sortable columns for ``order_column``:
         ``id``, ``table_name``, ``schema``, ``changed_on``,

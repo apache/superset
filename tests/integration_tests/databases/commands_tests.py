@@ -38,6 +38,7 @@ from superset.commands.database.test_connection import TestConnectionDatabaseCom
 from superset.commands.database.validate import ValidateDatabaseParametersCommand
 from superset.commands.exceptions import CommandInvalidError
 from superset.commands.importers.exceptions import IncorrectVersionError
+from superset.commands.importers.v1.errors import ImportAssetError
 from superset.connectors.sqla.models import SqlaTable
 from superset.databases.schemas import DatabaseTestConnectionSchema  # noqa: F401
 from superset.databases.ssh_tunnel.models import SSHTunnel
@@ -126,11 +127,14 @@ class TestExportDatabasesCommand(SupersetTestCase):
 
         # TODO: this list shouldn't depend on the order in which unit tests are run
         # or on the backend; for now use a stable subset
+        tables_by_name = {table.table_name: table for table in example_db.tables}
         core_files = {
             "metadata.yaml",
-            "databases/examples.yaml",
-            "datasets/examples/energy_usage.yaml",
-            "datasets/examples/birth_names.yaml",
+            f"databases/examples_{example_db.id}.yaml",
+            f"datasets/examples_{example_db.id}"
+            f"/energy_usage_{tables_by_name['energy_usage'].id}.yaml",
+            f"datasets/examples_{example_db.id}"
+            f"/birth_names_{tables_by_name['birth_names'].id}.yaml",
         }
         expected_extra = {
             "engine_params": {},
@@ -157,7 +161,9 @@ class TestExportDatabasesCommand(SupersetTestCase):
             big_int_type = "BIGINT(20)"
         else:
             big_int_type = "BIGINT"
-        metadata = yaml.safe_load(contents["databases/examples.yaml"]())
+        metadata = yaml.safe_load(
+            contents[f"databases/examples_{example_db.id}.yaml"]()
+        )
         assert metadata == (
             {
                 "allow_csv_upload": True,
@@ -175,7 +181,12 @@ class TestExportDatabasesCommand(SupersetTestCase):
             }
         )
 
-        metadata = yaml.safe_load(contents["datasets/examples/birth_names.yaml"]())
+        metadata = yaml.safe_load(
+            contents[
+                f"datasets/examples_{example_db.id}"
+                f"/birth_names_{tables_by_name['birth_names'].id}.yaml"
+            ]()
+        )
         metadata.pop("uuid")
 
         # Datasets in a database bundle are exported with ``export_uuids=True``,
@@ -382,7 +393,9 @@ class TestExportDatabasesCommand(SupersetTestCase):
         command = ExportDatabasesCommand([example_db.id])
         contents = dict(command.run())
 
-        metadata = yaml.safe_load(contents["databases/examples.yaml"]())
+        metadata = yaml.safe_load(
+            contents[f"databases/examples_{example_db.id}.yaml"]()
+        )
         assert list(metadata.keys()) == [
             "database_name",
             "sqlalchemy_uri",
@@ -919,10 +932,16 @@ class TestImportDatabasesCommand(SupersetTestCase):
             }
         }
 
+    @patch("superset.security.manager.g")
     @patch("superset.commands.database.importers.v1.import_dataset")
     @patch("superset.commands.database.importers.v1.utils.add_permissions")
-    def test_import_v1_rollback(self, mock_add_permissions, mock_import_dataset):
+    def test_import_v1_rollback(
+        self, mock_add_permissions, mock_import_dataset, mock_g
+    ):
         """Test than on an exception everything is rolled back"""
+        # The database import checks permissions, so it needs a user to reach
+        # the dataset import below.
+        mock_g.user = security_manager.find_user("admin")
         num_databases = db.session.query(Database).count()
 
         # raise an exception when importing the dataset, after the database has
@@ -935,9 +954,18 @@ class TestImportDatabasesCommand(SupersetTestCase):
             "metadata.yaml": yaml.safe_dump(database_metadata_config),
         }
         command = ImportDatabasesCommand(contents)
-        with pytest.raises(Exception) as excinfo:  # noqa: PT011
+        with pytest.raises(ImportAssetError) as excinfo:
             command.run()
-        assert str(excinfo.value) == "Import database failed for an unknown reason"
+        # The unexpected failure names the dataset file and gives a log reference.
+        assert excinfo.value.status == 500
+        message = str(excinfo.value)
+        assert message.startswith(
+            "Could not import datasets/imported_dataset.yaml "
+            '(database "imported_database"). An unexpected error occurred.'
+        )
+        assert "A wild exception appears!" not in message
+        assert "Reference: " in message
+        mock_import_dataset.assert_called_once()
 
         # verify that the database was not added
         new_num_databases = db.session.query(Database).count()

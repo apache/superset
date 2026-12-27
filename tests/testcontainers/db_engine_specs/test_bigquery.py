@@ -31,6 +31,7 @@ against a real engine instead.
 """
 
 from collections.abc import Iterator
+from unittest import mock
 
 import pytest
 import sqlalchemy as sa
@@ -48,7 +49,7 @@ from sqlalchemy_bigquery import BigQueryDialect  # noqa: E402
 
 # Importing this triggers _monkeypatch_bigquery_string_literal(), exactly as
 # it runs in a real Superset process.
-import superset.db_engine_specs.bigquery  # noqa: E402, F401
+from superset.db_engine_specs.bigquery import BigQueryEngineSpec  # noqa: E402
 
 from ._bigquery_container import BigQueryContainer  # noqa: E402
 
@@ -77,41 +78,41 @@ def engine(bq_client) -> Engine:
 
 
 def _compiled_literal(expr: sa.ColumnElement) -> str:
-    """Render ``expr`` exactly as Superset's actual code path does: compiled
-    with ``literal_binds=True``, then executed as a plain string with no
-    separate bind parameters (superset.db_engine_specs.base.BaseEngineSpec
-    .execute() calls ``cursor.execute(query)``, nothing else).
+    """Render ``expr`` the way Superset's Jinja macros and RLS predicates do:
+    compiled with ``literal_binds=True`` on a dialect that has no DB-API, so
+    nothing doubles the percent signs.
 
-    This does not replicate ``Database.compile_sqla_query``'s ``%%`` -> ``%``
-    undo (applied because the BigQuery dialect doubles percents), so values
-    containing consecutive percent signs can differ from the full Superset
-    path; ``test_doubled_percent_value_is_collapsed_by_bigquery_dbapi`` pins
-    the behavior of this helper only."""
+    Chart queries compile on the engine's dialect instead, which doubles them,
+    and ``Database.compile_sqla_query`` halves them again; the unit tests cover
+    that this ends up as the same SQL."""
     return str(
         expr.compile(dialect=BigQueryDialect(), compile_kwargs={"literal_binds": True})
     )
 
 
 def _insert_and_find(engine: Engine, value: str) -> list[str]:
-    """Round-trips ``value`` through the exact call superset.db_engine_specs.
-    base.BaseEngineSpec.execute() makes: ``cursor.execute(query)`` on a raw
-    DBAPI cursor, with no separate ``parameters`` argument and no SQLAlchemy
-    ``Connection``/``text()`` layer in between. Going through ``conn.execute
-    (sa.text(...))`` instead (as this helper used to) lets SQLAlchemy's own
-    text-clause compiler double every literal ``%`` to ``%%`` before the
-    DBAPI's unconditional ``%%`` -> ``%`` de-escaping runs, which can mask or
-    alter percent-sign handling that the raw cursor path would not."""
+    """Round-trips ``value`` through ``BigQueryEngineSpec.execute`` on a raw
+    DBAPI cursor, which is how Superset runs SQL: final SQL, with no separate
+    ``parameters`` argument and no SQLAlchemy ``Connection``/``text()`` layer
+    in between."""
     t = sa.table(TABLE, sa.column("name"))
+    database = mock.MagicMock()
     raw_conn = engine.raw_connection()
     try:
         cursor = raw_conn.cursor()
         cursor.execute(f"DELETE FROM {DATASET}.{TABLE} WHERE TRUE")  # noqa: S608
         insert_literal = _compiled_literal(sa.literal(value))
-        cursor.execute(
-            f"INSERT INTO {DATASET}.{TABLE} (name) VALUES ({insert_literal})"  # noqa: S608
+        BigQueryEngineSpec.execute(
+            cursor,
+            f"INSERT INTO {DATASET}.{TABLE} (name) VALUES ({insert_literal})",  # noqa: S608
+            database,
         )
         where = _compiled_literal(t.c.name == value)
-        cursor.execute(f"SELECT name FROM {DATASET}.{TABLE} WHERE {where}")  # noqa: S608
+        BigQueryEngineSpec.execute(
+            cursor,
+            f"SELECT name FROM {DATASET}.{TABLE} WHERE {where}",  # noqa: S608
+            database,
+        )
         return [row[0] for row in cursor.fetchall()]
     finally:
         raw_conn.close()
@@ -126,17 +127,11 @@ def test_apostrophe_value_round_trips(engine: Engine) -> None:
 
 def test_percent_sign_value_round_trips(engine: Engine) -> None:
     """
-    A literal percent sign must survive Superset's actual execution path
-    unchanged. Superset's literal_processor does not double it (unlike the
-    upstream sqlalchemy-bigquery function it replaces), which is correct
-    specifically because Superset always executes via cursor.execute(query)
-    with no separate `parameters` -- the BigQuery DBAPI's own pyformat
-    handling only applies `%%` -> `%` de-escaping in that case
-    (google.cloud.bigquery.dbapi.cursor._format_operation), so a lone `%`
-    passes through untouched either way. A doubled `%%` would also survive
-    (de-escaped back to one `%`), so this test would not by itself catch a
-    regression toward doubling -- it exists to pin the actually-shipped
-    behavior, not to distinguish the two.
+    A literal percent sign must survive Superset's execution path unchanged.
+    Superset's literal_processor leaves it alone on a dialect that does not
+    double percent signs, and ``BigQueryEngineSpec.execute`` doubles it for
+    the BigQuery DBAPI, which halves it again
+    (google.cloud.bigquery.dbapi.cursor._format_operation).
     """
     assert _insert_and_find(engine, "100% sure") == ["100% sure"]
 
@@ -146,19 +141,15 @@ def test_combined_percent_and_apostrophe_round_trips(engine: Engine) -> None:
     assert _insert_and_find(engine, "50% off for O'Brien") == ["50% off for O'Brien"]
 
 
-def test_doubled_percent_value_is_collapsed_by_bigquery_dbapi(engine: Engine) -> None:
+def test_doubled_percent_value_round_trips(engine: Engine) -> None:
     """
-    Pins a lossy interaction between Superset's literal_processor, which
-    does not double `%`, and google.cloud.bigquery.dbapi.cursor.
-    _format_operation, which runs `operation.replace("%%", "%")` whenever
-    it is called with no `parameters` (always true for Superset's
-    cursor.execute(query) path), so one of two consecutive percent signs
-    is silently lost. It depends on the escaping under test: with
-    _monkeypatch_bigquery_string_literal removed, upstream doubles `%` and
-    this test fails. The full Superset path also collapses `%%` in
-    Database.compile_sqla_query; see _compiled_literal.
+    Two consecutive percent signs survive as well. The BigQuery DBAPI runs
+    ``operation.replace("%%", "%")`` even when it is called with no
+    ``parameters``, so without the doubling in ``BigQueryEngineSpec.execute``
+    one of them is lost.
     """
-    assert _insert_and_find(engine, "a%%b") == ["a%b"]
+    assert _insert_and_find(engine, "a%%b") == ["a%%b"]
+    assert _insert_and_find(engine, "%%%") == ["%%%"]
 
 
 def test_doubled_single_quotes_are_rejected_by_bigquery(
