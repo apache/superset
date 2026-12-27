@@ -19,10 +19,11 @@ from __future__ import annotations
 import inspect
 import logging
 import pickle
+from collections.abc import Callable
 from contextlib import nullcontext
 from datetime import datetime, timedelta
 from functools import wraps
-from typing import Any, Callable
+from typing import Any
 
 from flask import current_app as app, request
 from flask_caching import Cache

@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-from typing import Any, cast, Dict
+from typing import Any, cast
 from urllib.parse import urlparse
 
 from flask import current_app
@@ -111,7 +111,7 @@ def enforce_theme_algorithm(theme: Theme, mode: ThemeMode) -> Theme:
     )
 
 
-def is_valid_theme(theme: Dict[str, Any]) -> bool:
+def is_valid_theme(theme: dict[str, Any]) -> bool:
     """Validate theme dictionary structure and types.
 
     A valid theme can be empty or must contain properly typed fields:
@@ -153,7 +153,7 @@ def is_valid_theme(theme: Dict[str, Any]) -> bool:
         return False
 
 
-def sanitize_theme_tokens(theme_config: Dict[str, Any]) -> Dict[str, Any]:
+def sanitize_theme_tokens(theme_config: dict[str, Any]) -> dict[str, Any]:
     """Sanitize theme configuration, focusing on potentially dangerous content.
 
     Sanitizes both brandSpinnerSvg content and brandSpinnerUrl values to prevent XSS.

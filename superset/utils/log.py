@@ -23,10 +23,10 @@ import re
 import textwrap
 import uuid
 from abc import ABC, abstractmethod
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
-from typing import Any, Callable, cast, Literal
+from typing import Any, cast, Literal
 
 import marshmallow
 from flask import g, has_request_context, request

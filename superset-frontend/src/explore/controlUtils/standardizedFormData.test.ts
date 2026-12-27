@@ -1045,3 +1045,35 @@ test.each(rawOrderingCharts)(
     expect(controlsState.order_by_cols.choices).toBeUndefined();
   },
 );
+
+test('transform derives datasource type from form_data when datasource is omitted', () => {
+  const formData: QueryFormData = {
+    datasource: '30__table',
+    viz_type: 'source_viz',
+    metrics: ['count'],
+  };
+  const { formData: transformed, controlsState } = new StandardizedFormData(
+    formData,
+  ).transform('target_viz', {
+    form_data: formData,
+    controls: {},
+  });
+
+  expect(transformed.viz_type).toBe('target_viz');
+  expect(controlsState).toHaveProperty('granularity_sqla');
+});
+
+test('transform falls back to empty datasource type when both datasource fields are absent', () => {
+  const formData = {
+    viz_type: 'source_viz',
+    metrics: ['count'],
+  } as unknown as QueryFormData;
+  const { formData: transformed } = new StandardizedFormData(
+    formData,
+  ).transform('target_viz', {
+    form_data: formData,
+    controls: {},
+  });
+
+  expect(transformed.viz_type).toBe('target_viz');
+});
