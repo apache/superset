@@ -34,6 +34,7 @@ import {
   ColorSchemeEnum,
   ConditionalFormattingConfig,
   getColorFormatters,
+  getIconFormatters,
 } from '@superset-ui/chart-controls';
 import { DateFormatter, PivotTableQueryFormData, QueryData } from '../types';
 import { getResultAggregation } from './resultAggregation';
@@ -270,6 +271,10 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     colorScaleRows,
     theme,
   );
+  const metricIconFormatters = getIconFormatters(
+    pivotConditionalFormatting,
+    colorScaleRows,
+  );
 
   // AUTO symbol passed through - PivotTableChart handles per-cell currency detection
 
@@ -307,6 +312,7 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     showValuesAs,
     aggregateFunction,
     metricColorFormatters,
+    metricIconFormatters,
     dateFormatters,
     onContextMenu,
     timeGrainSqla,

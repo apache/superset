@@ -45,6 +45,7 @@ import {
   ColorFormatters,
   ConditionalFormattingConfig,
   getColorFormatters,
+  getIconFormatters,
   ColorSchemeEnum,
   getBasicColorStyle,
   normalizeColumnConfigKeys,
@@ -519,6 +520,17 @@ const getPageSize = (
 
 const defaultServerPaginationData = {};
 const defaultColorFormatters = [] as ColorFormatters;
+// Green/Red rules are time-comparison trend rules, handled separately. Memoized
+// so that unchanged rules keep the same reference and the formatters built
+// from them stay stable.
+const getColumnConditionalFormatting = memoizeOne(
+  (conditionalFormatting?: ConditionalFormattingConfig[]) =>
+    (conditionalFormatting || []).filter(
+      config =>
+        config.colorScheme !== ColorSchemeEnum.Green &&
+        config.colorScheme !== ColorSchemeEnum.Red,
+    ),
+);
 const transformProps = (
   chartProps: TableChartProps,
 ): TableChartTransformedProps => {
@@ -778,18 +790,21 @@ const transformProps = (
 
   const basicColorFormatters =
     comparisonColorEnabled && getBasicColorFormatter(baseQuery?.data, columns);
+  const columnConditionalFormatting = getColumnConditionalFormatting(
+    conditionalFormatting,
+  );
   const columnColorFormatters =
     getColorFormatters(
-      (conditionalFormatting || []).filter(
-        (config: ConditionalFormattingConfig) =>
-          config.colorScheme !== ColorSchemeEnum.Green &&
-          config.colorScheme !== ColorSchemeEnum.Red,
-      ),
+      columnConditionalFormatting,
       passedData,
       theme,
       undefined,
       serverPagination,
     ) ?? defaultColorFormatters;
+  const columnIconFormatters = getIconFormatters(
+    columnConditionalFormatting,
+    passedData,
+  );
 
   const basicColorColumnFormatters = getBasicColorFormatterForColumn(
     baseQuery?.data,
@@ -858,6 +873,7 @@ const transformProps = (
     emitCrossFilters,
     onChangeFilter,
     columnColorFormatters,
+    columnIconFormatters,
     timeGrain,
     timeGrainColumns,
     allowRearrangeColumns,
