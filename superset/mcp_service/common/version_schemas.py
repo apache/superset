@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Response models shared by the chart and dashboard version tools."""
+"""Response models shared by the version-history tools."""
 
 from datetime import datetime
 from uuid import UUID
@@ -77,7 +77,7 @@ class VersionSummary(BaseModel):
 
 
 class VersionListResponse(BaseModel):
-    """Result of list_chart_versions or list_dashboard_versions."""
+    """Result of the list_*_versions tools."""
 
     success: bool = Field(description="Whether the history was read")
     object_id: int | None = Field(None, description="Chart or dashboard id")
@@ -104,7 +104,7 @@ class VersionListResponse(BaseModel):
 
 
 class RestoreVersionResponse(BaseModel):
-    """Result of restore_chart_version or restore_dashboard_version."""
+    """Result of the restore_*_version tools."""
 
     success: bool = Field(description="Whether the restore was saved")
     object_id: int | None = Field(None, description="Chart or dashboard id")
@@ -123,6 +123,13 @@ class RestoreVersionResponse(BaseModel):
     skipped_chart_ids: list[int] | None = Field(
         None,
         description="Dashboard only: charts in that version that no longer exist",
+    )
+    skipped_placements: list[str] | None = Field(
+        None,
+        description=(
+            "Canvas only: placements left out because their widgets no "
+            "longer exist or cannot be placed by the caller"
+        ),
     )
     message: str | None = Field(None, description="Human-readable outcome")
     error: str | None = Field(None, description="Error message if failed")

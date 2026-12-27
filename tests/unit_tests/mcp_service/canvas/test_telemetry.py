@@ -67,6 +67,11 @@ def test_widget_tools_are_not_canvas_tools() -> None:
         ({"canvas_id": None}, None),
         ({}, None),
         ({"canvas_id": True}, None),
+        # The version tools' shared request shape.
+        ({"request": {"identifier": 7}}, 7),
+        ({"request": {"identifier": "7"}}, 7),
+        ({"request": {"identifier": "exec-overview"}}, None),
+        ({"request": "not a mapping"}, None),
         ("not a mapping", None),
         (None, None),
     ],
@@ -85,6 +90,8 @@ def test_a_canvas_id_is_read_from_params_only_when_it_is_one(
         # get_canvas / create_canvas / update_canvas expose it as ``id``.
         ({"id": 42, "title": "Exec overview"}, 42),
         ({"canvas_id": 42, "id": 99}, 42),
+        # The version tools expose it as ``object_id``.
+        ({"object_id": 42, "success": True}, 42),
         ({"id": None}, None),
         ({}, None),
         ([], None),
