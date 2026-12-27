@@ -34,20 +34,19 @@ const formData: SqlaFormData = {
   colorPicker: { r: 0, g: 122, b: 135, a: 1 },
 };
 
-const chartProps = (overrides: Partial<SqlaFormData> = {}) =>
+const chartProps = (
+  overrides: Partial<SqlaFormData> = {},
+  data: Record<string, unknown>[] = [
+    { __timestamp: MONDAY_1, sum__num: 10 },
+    { __timestamp: MONDAY_2, sum__num: 20 },
+  ],
+) =>
   new ChartProps({
     width: 800,
     height: 400,
     formData: { ...formData, ...overrides },
     theme: supersetTheme,
-    queriesData: [
-      {
-        data: [
-          { __timestamp: MONDAY_1, sum__num: 10 },
-          { __timestamp: MONDAY_2, sum__num: 20 },
-        ],
-      },
-    ],
+    queriesData: [{ data }],
     hooks: {},
   }) as unknown as EchartsTimePivotChartProps;
 
@@ -162,4 +161,31 @@ test('handles an empty result without crashing', () => {
   }) as unknown as EchartsTimePivotChartProps;
   const { echartOptions } = transformProps(props);
   expect((echartOptions as any).series).toEqual([]);
+});
+
+test('monthly data by year draws every line without null gaps', () => {
+  // 2003-01 to 2005-05 by month, compared by year
+  const data = Array.from({ length: 29 }, (_, i) => ({
+    __timestamp: Date.UTC(2003, i, 1),
+    sum__num: i + 1,
+  }));
+  const { series } = transformProps(chartProps({ freq: 'AS' }, data))
+    .echartOptions as any;
+
+  expect(series.map((s: any) => [s.name, s.data.length])).toEqual([
+    ['-2', 12],
+    ['-1', 12],
+    ['current', 5],
+  ]);
+  series.forEach((s: any) => {
+    expect(s.data.every(([, y]: [number, number | null]) => y != null)).toBe(
+      true,
+    );
+  });
+  // March lands on March of the current year in every line
+  expect(series.map((s: any) => s.data[2][0])).toEqual([
+    Date.UTC(2005, 2, 1),
+    Date.UTC(2005, 2, 1),
+    Date.UTC(2005, 2, 1),
+  ]);
 });
