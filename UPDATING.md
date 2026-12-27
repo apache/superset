@@ -36,6 +36,12 @@ assists people when migrating to a new version.
   the referenced saved view clears the preference. API responses still include
   the computed `is_default` flag. Both tables are new in this unreleased migration.
 
+- Amazon Redshift columns whose date format is `epoch_ms` or `epoch_us` now
+  keep their sub-second part when converted to timestamps. Previously an
+  integer column was divided by 1000 in integer arithmetic (twice for
+  `epoch_us`), which kept whole seconds only. Existing charts on such columns may show different timestamps or
+  groupings, and cached results may show the old values until they expire.
+
 - With the `CANVAS` flag enabled (off by default), new or changed format-bearing widget props reject
   malformed literal d3 number formats and `formatDate` arguments without a
   percent directive or a supported named format (an empty format still means
@@ -1415,6 +1421,14 @@ assists people when migrating to a new version.
   row into the next bucket (with a Month grain, `2026-01-20` showed up under
   February). Existing time-series charts on Ocient will regroup, and cached
   results may show the old buckets until they expire.
+
+- YugabyteDB columns whose date format is `epoch_ms` or `epoch_us` are now
+  converted to timestamps the same way as on PostgreSQL. Previously the value
+  was integer-divided by 1000, which dropped the milliseconds and moved every
+  pre-1970 value into the next second, so `-1` ms showed up as
+  `1970-01-01 00:00:00` instead of `1969-12-31 23:59:59.999`. Existing charts
+  on such columns may regroup at fine time grains and before 1970, and cached
+  results may show the old values until they expire.
 
 - [45929](https://github.com/apache/superset/pull/45929): Partition filter
   mapping (`PARTITION_FILTER_MAPPING`) only applies on engines whose spec sets
@@ -4128,7 +4142,7 @@ The migration is transactional (all-or-nothing) and idempotent — it can be saf
 
 **Flag-toggle caveat:** the soft-delete visibility filter is evaluated per query while the flag is on. If datasets are soft-deleted during a flag-on window and the flag is later turned **off**, those rows reappear as live datasets in all lists, lookups, and relationship loads (including charts that reference them). The `POST /<uuid>/restore` endpoint and the `dataset_deleted_state` list filter remain functional regardless of the flag, deliberately, so rows soft-deleted during a flag-on window stay discoverable and restorable after a rollback of the flag.
 
-**Flag-independent parts of this work** (active even with `SOFT_DELETE` off): the restore endpoint and deleted-state filter (above); the database-deletion guard counting soft-deleted datasets; the `get_or_create_dataset` soft-deleted-twin pre-check; the combined datasource listing (`GET /api/v1/datasource/...`) always excluding soft-deleted datasets; the chart list's text search (`chart_all_text`) never matching a chart by the name of an archived semantic view (so after turning the flag off, an archived view reappears in lists but searching charts by its name does not find them); and the two uniqueness-validation changes documented at the end of this section. Everything else — the soft DELETE itself and the visibility filtering — is flag-gated.
+**Flag-independent parts of this work** (active even with `SOFT_DELETE` off): the restore endpoint and deleted-state filter (above); the database-deletion guard counting soft-deleted datasets; the `get_or_create_dataset` soft-deleted-twin pre-check; the combined datasource listing (`GET /api/v1/datasource/...`) always excluding soft-deleted datasets; the chart list's text search (`chart_all_text`) never matching a chart by the name of a soft-deleted dataset or an archived semantic view (so after turning the flag off, such a dataset or view is queryable again, but searching charts by its name still does not find them); and the two uniqueness-validation changes documented at the end of this section. Everything else — the soft DELETE itself and the visibility filtering — is flag-gated.
 
 With the flag enabled: `DELETE /api/v1/dataset/<id>` no longer hard-deletes the dataset (the bulk-delete endpoint behaves the same way). The row is marked with a `deleted_at` timestamp and hidden from all list, detail, and lookup endpoints. Datasets in this state are excluded from default queries and from relationship loads (e.g. `database.tables`).
 

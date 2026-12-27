@@ -10075,6 +10075,10 @@
           "end_time": {
             "type": "number"
           },
+          "error_message": {
+            "nullable": true,
+            "type": "string"
+          },
           "executed_sql": {
             "type": "string"
           },

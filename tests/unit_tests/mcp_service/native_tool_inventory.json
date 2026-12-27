@@ -24,10 +24,10 @@
         "readOnlyHint": false
       },
       "compact_description_chars": 292,
-      "description_chars": 2324,
+      "description_chars": 2424,
       "entry_bytes": {
-        "structured": 12529,
-        "text_only": 7950
+        "structured": 12631,
+        "text_only": 8052
       },
       "input_schema_bytes": 5300,
       "output_schema_bytes": 4563
@@ -56,10 +56,10 @@
         "readOnlyHint": false
       },
       "compact_description_chars": 282,
-      "description_chars": 515,
+      "description_chars": 631,
       "entry_bytes": {
-        "structured": 9982,
-        "text_only": 1755
+        "structured": 10100,
+        "text_only": 1873
       },
       "input_schema_bytes": 963,
       "output_schema_bytes": 8211
@@ -794,11 +794,11 @@
       "compact_description_chars": 251,
       "description_chars": 354,
       "entry_bytes": {
-        "structured": 3340,
+        "structured": 3350,
         "text_only": 907
       },
       "input_schema_bytes": 304,
-      "output_schema_bytes": 2417
+      "output_schema_bytes": 2427
     },
     "get_report_info": {
       "annotations": {
@@ -1178,11 +1178,11 @@
       "compact_description_chars": 193,
       "description_chars": 432,
       "entry_bytes": {
-        "structured": 7648,
-        "text_only": 2791
+        "structured": 7754,
+        "text_only": 2839
       },
-      "input_schema_bytes": 2129,
-      "output_schema_bytes": 4841
+      "input_schema_bytes": 2177,
+      "output_schema_bytes": 4899
     },
     "list_reports": {
       "annotations": {
@@ -1242,11 +1242,11 @@
       "compact_description_chars": 231,
       "description_chars": 252,
       "entry_bytes": {
-        "structured": 6590,
-        "text_only": 2538
+        "structured": 6688,
+        "text_only": 2587
       },
-      "input_schema_bytes": 2040,
-      "output_schema_bytes": 4036
+      "input_schema_bytes": 2089,
+      "output_schema_bytes": 4085
     },
     "list_saved_views": {
       "annotations": {
@@ -1352,10 +1352,10 @@
         "readOnlyHint": true
       },
       "compact_description_chars": 294,
-      "description_chars": 1137,
+      "description_chars": 1245,
       "entry_bytes": {
-        "structured": 2500,
-        "text_only": 1478
+        "structured": 2610,
+        "text_only": 1588
       },
       "input_schema_bytes": 62,
       "output_schema_bytes": 1006
@@ -1763,12 +1763,12 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 735757,
-      "text_only": 302652
+      "structured": 736301,
+      "text_only": 303079
     },
     "compact_catalog_bytes": {
-      "structured": 659170,
-      "text_only": 226065
+      "structured": 659384,
+      "text_only": 226162
     },
     "largest_entry": {
       "structured": {
