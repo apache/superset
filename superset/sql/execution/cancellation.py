@@ -22,9 +22,10 @@ can register cancellation while keeping its async runtime out of model code.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
-from typing import Any, Callable, Iterator, TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 
 from sqlalchemy import event
 from sqlalchemy.engine import Engine

@@ -17,8 +17,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from enum import Enum
-from typing import Any, get_args, get_origin, Iterator
+from typing import Any, get_args, get_origin
 
 from pydantic import BaseModel
 

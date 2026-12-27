@@ -28,7 +28,7 @@ import threading
 import time
 import weakref
 from ast import literal_eval
-from collections.abc import Collection
+from collections.abc import Callable, Collection, Iterator
 from contextlib import (
     AbstractContextManager,
     contextmanager,
@@ -44,9 +44,7 @@ from inspect import signature
 from time import monotonic
 from typing import (
     Any,
-    Callable,
     cast,
-    Iterator,
     NoReturn,
     Optional,
     TYPE_CHECKING,
@@ -1508,6 +1506,32 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         Return the default configured catalog for the database.
         """
         return self.db_engine_spec.get_default_catalog(self)
+
+    def folds_catalog_spellings(self) -> bool:
+        """
+        Whether this connection can know its default catalog under several
+        stored spellings: its engine folds them (see ``normalize_catalog``) and
+        it is limited to its default catalog. Checked before anything that would
+        resolve the default catalog, which can open a connection on some engines.
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset.db_engine_specs.base import BaseEngineSpec
+
+        return not self.allow_multi_catalog and (
+            self.db_engine_spec.normalize_catalog.__func__  # type: ignore[attr-defined]
+            is not BaseEngineSpec.normalize_catalog.__func__  # type: ignore[attr-defined]
+        )
+
+    def normalize_catalog(self, catalog: str | None) -> str | None:
+        """
+        Return the stored name of a catalog; see ``BaseEngineSpec.normalize_catalog``.
+
+        Only a connection limited to its default catalog folds: with multi-catalog
+        enabled another spelling may name a distinct, case-sensitive catalog.
+        """
+        if not catalog or self.allow_multi_catalog:
+            return catalog
+        return self.db_engine_spec.normalize_catalog(self, catalog)
 
     def get_default_schema(self, catalog: str | None) -> str | None:
         """
