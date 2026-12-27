@@ -21,9 +21,10 @@ import os
 import tempfile
 import time
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from io import BytesIO
-from typing import Any, Callable, cast, ClassVar
+from typing import Any, cast, ClassVar
 from zipfile import is_zipfile, ZipFile
 
 import rison

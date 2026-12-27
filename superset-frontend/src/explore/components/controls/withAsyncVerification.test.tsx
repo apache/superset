@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { render } from 'spec/helpers/testing-library';
+import { render, waitFor } from 'spec/helpers/testing-library';
 import withAsyncVerification, {
   ControlPropsWithExtras,
   WithAsyncVerificationOptions,
@@ -121,4 +121,28 @@ test('should trigger onChange event', async () => {
 
   expect(mockOnChange).toHaveBeenCalledTimes(1);
   expect(mockOnChange).toHaveBeenCalledWith(['sum__value'], props);
+});
+
+test.each([
+  ['the error message', new Error('Bad metric'), 'Bad metric'],
+  ['a fallback when there is no message', new Error(''), '[unknown error]'],
+])('should warn with %s when verification fails', async (_, error, reason) => {
+  const addWarningToast = jest.fn();
+  const VerifiedControl = withAsyncVerification({
+    baseControl: MetricsControl as WithAsyncVerificationOptions['baseControl'],
+    verify: jest.fn().mockRejectedValue(error),
+  });
+  render(
+    <VerifiedControl
+      {...defaultProps}
+      actions={{ ...defaultProps.actions, addWarningToast }}
+    />,
+  );
+
+  await waitFor(() =>
+    expect(addWarningToast).toHaveBeenCalledWith(
+      `Failed to verify select options: ${reason}`,
+      { noDuplicate: true },
+    ),
+  );
 });

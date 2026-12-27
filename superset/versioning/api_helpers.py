@@ -521,7 +521,7 @@ def _time_range_limits_response(
     return json_error_response([ex.error], status=ex.status)
 
 
-def _stale_restore_message(model_cls: type[Model]) -> str:
+def stale_restore_message(model_cls: type[Model]) -> str:
     """User-facing 412 text for a restore refused by a stale ``If-Match``.
 
     Whole sentences per entity, rather than one template with the noun
@@ -542,6 +542,11 @@ def _stale_restore_message(model_cls: type[Model]) -> str:
             "The dataset was changed by another user or browser tab after you "
             "opened it. Reopen it to pick up the latest version, then choose "
             "the version to restore again."
+        ),
+        "Canvas": _(
+            "The canvas was saved after its history loaded, so the restore was "
+            "cancelled to keep that save. Reload the history and choose the "
+            "version to restore again."
         ),
     }
     return messages.get(
@@ -617,7 +622,7 @@ def restore_version_endpoint(
         return set_version_etag(
             api.response(
                 412,
-                message=_stale_restore_message(model_cls),
+                message=stale_restore_message(model_cls),
             ),
             ex.current_version_uuid,
         )
