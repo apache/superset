@@ -17,7 +17,7 @@
  * under the License.
  */
 
-import memoizeOne from 'memoize-one';
+import { memoizeOne } from 'memoize-one';
 import { DataRecord, SuperChart, VizType } from '@superset-ui/core';
 import TableChartPlugin, {
   TableChartProps,
