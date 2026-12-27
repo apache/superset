@@ -133,9 +133,9 @@ class AcquireDistributedLock(BaseDistributedLockCommand):
             # larger transaction the caller's earlier writes survive, and the
             # lock error is raised here rather than at some later autoflush.
             with db.session.begin_nested():
-                # Delete expired entries first to prevent stale locks from
-                # blocking
-                KeyValueDAO.delete_expired_entries(self.resource)
+                # Only reclaim this key: a resource-wide DELETE locks unrelated
+                # requests' rows and can deadlock concurrent MySQL acquisitions.
+                KeyValueDAO.delete_expired_entries(self.resource, key=self.key)
 
                 # Create entry - unique constraint will raise if lock already
                 # exists. The value carries this acquisition's ownership token

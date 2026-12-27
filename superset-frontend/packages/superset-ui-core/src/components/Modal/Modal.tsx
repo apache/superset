@@ -314,6 +314,9 @@ const CustomModal = ({
 
   const theme = useTheme();
 
+  // Restore focus after the dialog releases its focus trap, including saves.
+  const handleAfterClose = () => openerRef?.current?.focus();
+
   const handleOnHide = () => {
     openerRef?.current?.focus();
     onHide();
@@ -395,6 +398,7 @@ const CustomModal = ({
       centered={!!centered}
       onOk={onHandledPrimaryAction}
       onCancel={handleOnHide}
+      afterClose={handleAfterClose}
       width={modalWidth}
       maxWidth={maxWidth}
       responsive={responsive}

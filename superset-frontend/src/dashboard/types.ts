@@ -43,6 +43,7 @@ import Subject from 'src/types/Subject';
 import { TagType } from 'src/components/Tag/TagType';
 import { ChartState } from '../explore/types';
 import { AutoRefreshStatus } from './types/autoRefresh';
+import type { SavedViewsState } from './components/nativeFilters/FilterBar/SavedViews/types';
 import type { TimeRangeLimitsState } from './reducers/timeRangeLimits';
 import type { TimeRangeAdjustment } from 'src/components/TimeRangeAdjustmentList/types';
 
@@ -301,6 +302,7 @@ export type RootState = {
   dataMask: DataMaskStateWithId;
   impressionId: string;
   nativeFilters: NativeFiltersState;
+  dashboardSavedViews?: SavedViewsState;
   timeRangeLimits: TimeRangeLimitsState;
   user: UserWithPermissionsAndRoles;
   common?: { conf: JsonObject };

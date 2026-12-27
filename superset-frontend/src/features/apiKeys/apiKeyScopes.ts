@@ -22,6 +22,7 @@ const API_KEY_SCOPE_RESOURCES = [
   'annotation',
   'chart',
   'dashboard',
+  'saved_view',
   'database',
   'dataset',
   'explore',

@@ -310,6 +310,7 @@ def _column_values(
     """
     from superset.datasource.api import (
         _column_values_cache_key,
+        as_json_values,
         cache_manager,
         get_cached_column_values,
         SEARCH_CACHE_TIMEOUT,
@@ -332,7 +333,7 @@ def _column_values(
     # Match the JSON scalar options the column-values API sends to the UI,
     # rather than returning driver-specific date/decimal/numpy objects to the
     # response schema or using their differing Python display labels.
-    candidates = json.loads(json.dumps(values))
+    candidates = as_json_values(values)
     if any(
         v is not None and not isinstance(v, (str, int, float, bool)) for v in candidates
     ):
