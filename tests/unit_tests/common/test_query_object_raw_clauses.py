@@ -35,11 +35,9 @@ def test_raw_clauses_keep_the_sql_as_written_after_validation() -> None:
         extras={"where": where, "having": having},
     )
     processor = MagicMock()
-    processor.process_template.side_effect = lambda sql, **kwargs: (
-        sql.replace("{{ current_user_email() }}", "admin@example.com").replace(
-            "{{ 500 }}", "500"
-        )
-    )
+    processor.process_template.side_effect = lambda sql, **kwargs: sql.replace(
+        "{{ current_user_email() }}", "admin@example.com"
+    ).replace("{{ 500 }}", "500")
 
     with patch("superset.jinja_context.get_template_processor", return_value=processor):
         # Validation runs more than once per request; the copy must survive it.
