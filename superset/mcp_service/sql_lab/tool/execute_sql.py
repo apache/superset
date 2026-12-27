@@ -23,7 +23,8 @@ Database.execute() API with RLS, template rendering, and security validation.
 """
 
 import logging
-from typing import Any
+import re
+from typing import Any, TYPE_CHECKING
 
 import pandas as pd
 from fastmcp import Context
@@ -60,6 +61,9 @@ from superset.mcp_service.utils.oauth2_utils import (
 )
 from superset.mcp_service.utils.tool_errors import report_tool_error, safe_error
 from superset.sql.parse import SQLScript, SQLStatement
+
+if TYPE_CHECKING:
+    from superset.models.core import Database
 
 logger = logging.getLogger(__name__)
 
@@ -172,32 +176,59 @@ async def _validate_non_destructive_sql(
     return None
 
 
-def _cast_round_arguments_for_postgres(database: Any, sql: str) -> str:
-    """Return ``sql`` with ``ROUND(value, n)`` made valid on PostgreSQL.
+def _round_retry_sql(database: "Database", sql: str, result: QueryResult) -> str | None:
+    """Return a single read-only retry for a missing floating-point ROUND.
 
-    PostgreSQL has no ``ROUND(double precision, integer)``, so a generated
-    ``ROUND(SUM(float_col), 2)`` fails there. Cast the value to ``NUMERIC``
-    on databases reached through the PostgreSQL driver, and leave the SQL
-    untouched everywhere else, when there is no two-argument ``ROUND``, or
-    when the SQL cannot be parsed (execution then reports the real error).
-
-    The SQL has already been authorized and checked for destructive
-    statements; this only wraps ``ROUND`` values in a cast, so it reads no
-    other tables and runs no other statements.
+    Never change successful SQL, replay scripts, or infer which of multiple
+    ROUND operands has the type reported by the server. Engine capability and
+    the specific missing signature are both required, since a PostgreSQL URI
+    can connect to a server whose unqualified DECIMAL defaults to scale zero.
     """
-    if getattr(database, "backend", None) != "postgresql":
-        return sql
-    if "round" not in sql.lower():
-        return sql
+    if (
+        result.status != QueryStatus.FAILED
+        or database.db_engine_spec.supports_round_numeric_retry is not True
+    ):
+        return None
+    if not (
+        match := re.search(
+            r"\bfunction round\((double precision|real), integer\) does not exist\b",
+            result.error_message or "",
+        )
+    ):
+        return None
     try:
         script = SQLScript(sql, database.db_engine_spec.engine)
+        if len(script.statements) != 1 or script.has_mutation():
+            return None
+        statement = script.statements[0]
+        if (
+            not isinstance(statement, SQLStatement)
+            or not statement.is_select()
+            or not statement.cast_round_arguments_to_numeric(
+                widen_real=match.group(1) == "real"
+            )
+        ):
+            return None
+        return script.format()
     except SupersetParseError:
-        return sql
-    changed = False
-    for statement in script.statements:
-        if isinstance(statement, SQLStatement):
-            changed = statement.cast_round_arguments_to_numeric() or changed
-    return script.format() if changed else sql
+        return None
+
+
+def _execute_with_round_retry(
+    database: "Database", sql: str, options: QueryOptions, original_sql: str
+) -> tuple[QueryResult, str | None]:
+    """Execute unchanged SQL first and disclose at most one numeric-cast retry."""
+    result = database.execute(sql, options)
+    rewritten_sql = None
+    if not options.dry_run and (
+        rewritten_sql := _round_retry_sql(database, sql, result)
+    ):
+        result = database.execute(rewritten_sql, options)
+        # The retry is a single statement; preserve its actual executed SQL
+        # (including RLS/limits) but label the original accurately.
+        for statement in result.statements:
+            statement.original_sql = original_sql
+    return result, rewritten_sql
 
 
 @tool(
@@ -318,13 +349,23 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
         )
 
         # 4. Execute query
-        executable_sql = _cast_round_arguments_for_postgres(database, rendered_sql)
         with event_logger.log_context(action="mcp.execute_sql.query_execution"):
-            result = database.execute(executable_sql, options)
+            result, rewritten_sql = _execute_with_round_retry(
+                database, rendered_sql, options, request.sql
+            )
 
         # 5. Convert to MCP response format
         with event_logger.log_context(action="mcp.execute_sql.response_conversion"):
             response = _convert_to_response(result)
+            if rewritten_sql:
+                response.rewritten_sql = rewritten_sql
+                response.sql_rewrite_warning = (
+                    "The database rejected floating-point ROUND(value, n). "
+                    "A single read-only retry cast the value to NUMERIC. "
+                    "The original attempt and retry have separate query history "
+                    "entries. Use rewritten_sql when saving or reusing this query; "
+                    "executed_sql also includes execution-time RLS and limits."
+                )
 
         # Surface a warning when template_params is supplied but Jinja
         # rendering is disabled — otherwise the params are silently dropped.

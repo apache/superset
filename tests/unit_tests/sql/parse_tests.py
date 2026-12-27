@@ -13725,3 +13725,19 @@ def test_cast_round_arguments_to_numeric(
 
     assert statement.cast_round_arguments_to_numeric() is changed
     assert statement.format(comments=False).split() == expected_sql.split()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT ROUND((x::numeric(10,4)), 2) FROM t",
+        "SELECT ROUND(x, 2), ROUND(y, 3) FROM t",
+        "SELECT ROUND(ROUND(x, 3), 2) FROM t",
+    ],
+)
+def test_cast_round_does_not_guess_ambiguous_or_explicit_types(sql: str) -> None:
+    """A server signature must map to one uncast operand, not a guess."""
+    statement = SQLStatement(sql, "postgresql")
+    before = statement.format()
+    assert not statement.cast_round_arguments_to_numeric(widen_real=True)
+    assert statement.format() == before

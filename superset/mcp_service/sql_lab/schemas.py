@@ -227,6 +227,16 @@ class ExecuteSqlResponse(BaseModel):
             "statement's data is null to avoid duplicating the top-level result."
         ),
     )
+    rewritten_sql: str | None = Field(
+        None,
+        description=(
+            "SQL used for a floating-point ROUND retry, before execution-time "
+            "RLS and limits. Use this SQL when saving or reusing the query."
+        ),
+    )
+    sql_rewrite_warning: str | None = Field(
+        None, description="Explanation when a failed query was retried with a cast"
+    )
     template_warning: str | None = Field(
         None,
         description=(

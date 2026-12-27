@@ -4232,34 +4232,41 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         else:
             super().cap_limit_value(limit, method)
 
-    def cast_round_arguments_to_numeric(self) -> bool:
-        """
-        Cast the value of every two-argument `ROUND` to `NUMERIC` inplace.
+    def cast_round_arguments_to_numeric(self, *, widen_real: bool = False) -> bool:
+        """Cast one two-argument ROUND for a missing PostgreSQL signature.
 
-        PostgreSQL only defines `ROUND(numeric, integer)`. There is no
-        `ROUND(double precision, integer)`, so `ROUND(SUM(float_col), 2)` fails
-        with "function round(double precision, integer) does not exist". The
-        cast keeps integer and numeric values exact and makes floating point
-        values valid. One-argument `ROUND` is defined for every numeric type
-        and is left as is, as is a value already cast to `NUMERIC`.
+        Call only after the server rejects ROUND(real/double precision, integer)
+        and the engine spec opts into unconstrained NUMERIC. A successful query
+        must never be rewritten: other servers can default DECIMAL to scale zero.
+        Multiple ROUND operands are ambiguous without database type information,
+        so leave those queries unchanged. Widen real to double precision first
+        to avoid PostgreSQL's six-significant-digit real-to-numeric conversion.
 
-        :returns: True if any `ROUND` was changed, False otherwise.
+        :returns: Whether the statement was changed.
         """
-        changed = False
-        for node in self._parsed.find_all(exp.Round):
-            value = node.this
-            if node.args.get("decimals") is None or value is None:
-                continue
-            if isinstance(value, exp.Cast) and value.to.is_type(
-                exp.DataType.Type.DECIMAL
-            ):
-                continue
-            node.set(
-                "this",
-                exp.Cast(this=value, to=exp.DataType.build(exp.DataType.Type.DECIMAL)),
+        rounds = [
+            node
+            for node in self._parsed.find_all(exp.Round)
+            if node.args.get("decimals") is not None
+        ]
+        if len(rounds) != 1 or (value := rounds[0].this) is None:
+            return False
+        unwrapped = value
+        while isinstance(unwrapped, exp.Paren):
+            unwrapped = unwrapped.this
+        if isinstance(unwrapped, exp.Cast) and unwrapped.to.is_type(
+            exp.DataType.Type.DECIMAL
+        ):
+            return False
+        if widen_real:
+            value = exp.Cast(
+                this=value, to=exp.DataType.build(exp.DataType.Type.DOUBLE)
             )
-            changed = True
-        return changed
+        rounds[0].set(
+            "this",
+            exp.Cast(this=value, to=exp.DataType.build(exp.DataType.Type.DECIMAL)),
+        )
+        return True
 
     def set_limit_value(
         self,
