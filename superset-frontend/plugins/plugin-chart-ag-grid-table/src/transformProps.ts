@@ -52,8 +52,8 @@ import {
   toTotalsAggregate,
 } from '@superset-ui/chart-controls';
 import getColumnLabelToNameMap from './utils/getColumnLabelToNameMap';
+import { setRowBasicColorFormatter } from './utils/getRowBasicColorFormatter';
 import isEqualColumns from './utils/isEqualColumns';
-import { BASIC_COLOR_FORMATTERS_ROW_KEY } from './consts';
 import { getPercentWindowRowLimit } from './buildQuery';
 import {
   DataColumnMeta,
@@ -852,21 +852,15 @@ const transformProps = (
         }))
       : comparisonColorFormatters;
 
-  // Attach each row's basic (increase/decrease) color formatter to the row data
+  // Store each row's basic (increase/decrease) color formatter by the row data
   // object so it travels with the row through AG Grid client-side sorting.
   // basicColorFormatters is built in the original query order and was previously
   // read positionally by the displayed rowIndex, which applied colors to the
-  // wrong rows once the table was sorted (#105973). The key is a Symbol so it
-  // can never collide with a real dataset column and never leaks into exports,
-  // cross-filters or spreads.
+  // wrong rows once the table was sorted (#105973). The row itself stays
+  // untouched: it is memoized, and may be frozen by the next render.
   if (basicColorFormatters) {
     passedData.forEach((row, index) => {
-      Object.defineProperty(row, BASIC_COLOR_FORMATTERS_ROW_KEY, {
-        value: basicColorFormatters[index],
-        enumerable: false,
-        configurable: true,
-        writable: true,
-      });
+      setRowBasicColorFormatter(row, basicColorFormatters[index]);
     });
   }
 

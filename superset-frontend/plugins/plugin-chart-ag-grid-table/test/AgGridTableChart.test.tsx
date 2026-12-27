@@ -716,6 +716,39 @@ test('AgGridTableChart keeps Main columns when a comparison type is selected', a
   });
 });
 
+test('AgGridTableChart shows comparison colors again after its rows were stored', async () => {
+  // The grid publishes its row objects in ownState, and the app's store
+  // freezes what it keeps. The next render then gets the frozen rows back,
+  // because they are memoized per chart.
+  const storedRows: object[] = [];
+  const setDataMask = jest.fn(({ ownState }: JsonObject) =>
+    ownState?.clientView?.rows.forEach((row: object) =>
+      storedRows.push(Object.freeze(row)),
+    ),
+  );
+  const renderedChart = (width: number) =>
+    ProviderWrapper({
+      children: (
+        <AgGridTableChart
+          {...transformProps({
+            ...testData.comparison,
+            rawFormData: { ...testData.comparison.rawFormData, slice_id: 9201 },
+            width,
+          })}
+          setDataMask={setDataMask}
+          slice_id={9201}
+        />
+      ),
+    });
+
+  const { rerender } = render(renderedChart(800));
+  await waitFor(() => expect(storedRows).toHaveLength(2), { timeout: 5000 });
+
+  rerender(renderedChart(600));
+
+  expect(screen.getAllByText('↑').length).toBeGreaterThan(0);
+});
+
 test('AgGridTableChart handles raw records mode', async () => {
   const rawRecordsProps = {
     ...testData.basic,
