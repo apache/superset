@@ -657,8 +657,7 @@ msgstr "%s CHIFFREMENT SUPPLEMENTAIRE"
 msgid "%s Error"
 msgstr "Erreur %s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "%s MCP scopes"
 msgstr "%s portées MCP"
 
@@ -717,15 +716,13 @@ msgstr "%s URL"
 msgid "%s Virtual"
 msgstr "%s Virtuel"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "%s additional restricted chart"
 msgid_plural "%s additional restricted charts"
 msgstr[0] "%s graphique restreint supplémentaire"
 msgstr[1] "%s graphiques restreints supplémentaires"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "%s additional restricted dashboard"
 msgid_plural "%s additional restricted dashboards"
 msgstr[0] "%s tableau de bord restreint supplémentaire"
@@ -754,8 +751,7 @@ msgstr ""
 msgid "%s change(s) no longer apply to the latest canvas and were left out: %s"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "%s chart"
 msgid_plural "%s charts"
 msgstr[0] "%s graphique"
@@ -798,8 +794,7 @@ msgstr "%s colonne(s)"
 msgid "%s created, %s skipped, %s failed"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "%s dashboard"
 msgid_plural "%s dashboards"
 msgstr[0] "%s tableau de bord"
@@ -1158,8 +1153,7 @@ msgstr ""
 msgid "... and %d more"
 msgstr "... et %d autres"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "... and %s more"
 msgid_plural "... and %s more"
 msgstr[0] "... et %s autre"
@@ -1169,8 +1163,7 @@ msgstr[1] "... et %s autres"
 msgid "... and %s more records"
 msgstr "... et %s autres enregistrements"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "... and %s other"
 msgid_plural "... and %s others"
 msgstr[0] "... et %s autre"
@@ -2548,10 +2541,8 @@ msgstr "Graphiques impactés"
 msgid "Affected Dashboards"
 msgstr "Tableaux de bord impactés"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Affected Datasets"
-msgstr "Jeux de données concernés"
+msgstr "Jeux de données impactés"
 
 msgid "After"
 msgstr "Après"
@@ -3622,20 +3613,15 @@ msgstr "Archiver"
 msgid "Archive %(name)s?"
 msgstr "Archiver %(name)s ?"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
+#, python-format
 msgid "Archive selected %s?"
-msgstr "Archiver les %s sélectionnés ?"
+msgstr "Archiver les %s sélectionnés ?"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid "Archive selected charts?"
-msgstr "Archiver les graphiques sélectionnés ?"
+msgstr "Archiver les graphiques sélectionnés ?"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid "Archive selected dashboards?"
-msgstr "Archiver les tableaux de bord sélectionnés ?"
+msgstr "Archiver les tableaux de bord sélectionnés ?"
 
 #, python-format
 msgid ""
@@ -3655,8 +3641,7 @@ msgstr ""
 msgid "Archived"
 msgstr "Archivé"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
+#, python-format
 msgid "Archived %s item(s)"
 msgstr "%s élément(s) archivé(s)"
 
@@ -3695,15 +3680,12 @@ msgid ""
 "until the views are restored."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
 "Archiving or deleting this chart will be blocked while the following "
 "alerts or reports use it. Detach or delete them first."
 msgstr ""
-"L'archivage ou la suppression de ce graphique sera bloqué tant que les "
-"alertes ou rapports suivants l'utilisent. Détachez-les ou supprimez-les "
-"d'abord."
+"Impossible d'archiver ou de supprimer ce graphique tant que les alertes "
+"ou rapports suivants l'utilisent. Détachez-les ou supprimez-les d'abord."
 
 msgid "Are you sure you intend to overwrite the following values?"
 msgstr "Voulez-vous vraiment remplacer les valeurs suivantes ?"
@@ -3842,8 +3824,6 @@ msgstr "Affecter un jeu de paramètres à."
 msgid "Assist"
 msgstr "Assiste"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Associated alerts and reports"
 msgstr "Alertes et rapports associés"
 
@@ -3998,8 +3978,6 @@ msgstr ""
 msgid "Back to execution log"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Back to sign in"
 msgstr "Retour à la connexion"
 
@@ -5207,10 +5185,8 @@ msgstr ""
 "Cochez cette case pour forcer les partitions de date à avoir la même "
 "hauteur"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Check your email"
-msgstr "Vérifiez votre e-mail"
+msgstr "Consultez votre messagerie"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -5219,10 +5195,8 @@ msgstr ""
 "Vérification des graphiques et des tableaux de bord qui utilisent ce jeu "
 "de données…"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Checking for affected charts and dashboards…"
-msgstr "Recherche des graphiques et des tableaux de bord concernés…"
+msgstr "Recherche des graphiques et des tableaux de bord impactés…"
 
 msgid "Checking what uses these columns..."
 msgstr ""
@@ -5270,8 +5244,6 @@ msgstr ""
 msgid "Choose a metric for right axis"
 msgstr "Choisissez une mesure pour l'axe de droite"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Choose a new password"
 msgstr "Choisissez un nouveau mot de passe"
 
@@ -6190,8 +6162,6 @@ msgstr "Confirmer"
 msgid "Confirm Password"
 msgstr "Confirmer le mot de passe"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Confirm new password"
 msgstr "Confirmer le nouveau mot de passe"
 
@@ -6204,8 +6174,6 @@ msgstr "Confirmer le mot de passe"
 msgid "Confirm save"
 msgstr "Confirmer la sauvegarde"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Confirm the new password"
 msgstr "Confirmer le nouveau mot de passe"
 
@@ -6469,8 +6437,7 @@ msgstr ""
 msgid "Could not check what uses these columns."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "Could not check which charts and dashboards depend on the selected %s. "
 "Archiving them may make charts unavailable."
@@ -6479,8 +6446,7 @@ msgstr ""
 " %s sélectionnés. Leur archivage peut rendre des graphiques "
 "indisponibles."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "Could not check which charts and dashboards depend on the selected %s. "
 "Deleting them may break charts and dashboards."
@@ -6811,8 +6777,6 @@ msgstr "Aujourd'hui"
 msgid "Current month"
 msgstr "Ce mois"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Current password"
 msgstr "Mot de passe actuel"
 
@@ -7971,15 +7935,13 @@ msgstr "Supprimer le groupe"
 msgid "Delete item"
 msgstr "Supprimer l'élément"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy
 msgid ""
 "Delete or move active datasets. To remove archived datasets, open "
 "Recently Archived and select Delete permanently."
 msgstr ""
 "Supprimez ou déplacez les jeux de données actifs. Pour supprimer les jeux"
-" de données archivés, ouvrez « Archivés récemment » et sélectionnez « "
-"Supprimer définitivement »."
+" de données archivés, ouvrez « Archivés récemment » et sélectionnez « "
+"Supprimer définitivement »."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -8188,19 +8150,17 @@ msgstr ""
 "La suppression est bloquée par %s objets dépendants (%s archivés). "
 "Supprimez-les ou réassignez-les avant de supprimer."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
 "Deletion is blocked while any assets depend on the selected semantic "
 "views, including archived assets. Remove or repoint them first. Use "
 "Recently Archived to restore and repoint archived assets, or delete them "
 "permanently, or ask an admin for help."
 msgstr ""
-"La suppression est bloquée tant que des objets dépendent des vues "
-"sémantiques sélectionnées, y compris les objets archivés. Supprimez-les "
-"ou réassignez-les d'abord. Utilisez « Archivés récemment » pour restaurer"
-" et réassigner les objets archivés, ou les supprimer définitivement, ou "
-"demandez de l'aide à un administrateur."
+"La suppression est bloquée tant que des ressources dépendent des vues "
+"sémantiques sélectionnées, y compris les ressources archivées. Supprimez-"
+"les ou réassignez-les d'abord. Utilisez « Archivés récemment » pour "
+"restaurer et réassigner les ressources archivées, ou les supprimer "
+"définitivement, ou demandez de l'aide à un administrateur."
 
 msgid "Delimited long & lat single column"
 msgstr "Colonne unique délimitée en long et en lat"
@@ -9367,10 +9327,8 @@ msgstr "Saisir les informations d'identification principales"
 msgid "Enter a name for this sheet"
 msgstr "Saisir un nom pour cette feuille"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Enter a new password"
-msgstr "Saisissez un nouveau mot de passe"
+msgstr "Saisir un nouveau mot de passe"
 
 msgid "Enter a part of the object name"
 msgstr "Saisir une partie du nom de l'objet"
@@ -9438,14 +9396,12 @@ msgstr "Saisissez les clés de partition epoch stockées, et non des horodatages
 msgid "Enter the database passwords to import them."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
 "Enter the email address of your account and we will send you a link to "
 "reset your password."
 msgstr ""
-"Saisissez l'adresse e-mail de votre compte et nous vous enverrons un lien"
-" pour réinitialiser votre mot de passe."
+"Saisissez l'adresse courriel de votre compte et nous vous enverrons un "
+"lien pour réinitialiser votre mot de passe."
 
 msgid "Enter the group's description"
 msgstr "Saisir la description du groupe"
@@ -9500,10 +9456,8 @@ msgstr ""
 msgid "Enter your %(provider)s connection details"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Enter your current password"
-msgstr "Saisissez votre mot de passe actuel"
+msgstr "Saisir votre mot de passe actuel"
 
 msgid "Enter your login and password below:"
 msgstr "Saisir votre identifiant et votre mot de passe ci-dessous :"
@@ -10883,15 +10837,11 @@ msgstr "Clé étrangère"
 msgid "Forest Green"
 msgstr "Vert forêt"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Forgot password"
 msgstr "Mot de passe oublié"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Forgot password?"
-msgstr "Mot de passe oublié ?"
+msgstr "Mot de passe oublié ?"
 
 msgid "Form data not found in cache, reverting to chart metadata."
 msgstr ""
@@ -11098,8 +11048,6 @@ msgstr ""
 msgid "Go to Secure extra"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Go to Welcome Page"
 msgstr "Aller à la page d'accueil"
 
@@ -11499,15 +11447,13 @@ msgstr ""
 msgid "If a metric is specified, sorting will be done based on the metric value"
 msgstr "Si une mesure est définie, le tri sera basé sur sa valeur"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
 "If an account exists for that email address, a link to reset your "
 "password has been sent to it. If no email arrives, check your spam folder"
 " or contact your administrator."
 msgstr ""
-"Si un compte existe pour cette adresse e-mail, un lien de "
-"réinitialisation de votre mot de passe y a été envoyé. Si aucun e-mail "
+"Si un compte existe pour cette adresse courriel, un lien de "
+"réinitialisation de votre mot de passe y a été envoyé. Si aucun courriel "
 "n'arrive, vérifiez votre dossier de courrier indésirable ou contactez "
 "votre administrateur."
 
@@ -12509,8 +12455,6 @@ msgstr "Dernière modification en date"
 msgid "Leave a bound empty for an unbounded range."
 msgstr "Laissez une borne vide pour obtenir une plage illimitée."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Leave blank to keep the current password"
 msgstr "Laissez vide pour conserver le mot de passe actuel"
 
@@ -12721,8 +12665,6 @@ msgstr ""
 msgid "Limit type"
 msgstr "Type de limite"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
 "Limit which MCP resources and actions this key can access. These scopes "
 "do not restrict REST API requests and never grant permissions the user "
@@ -12730,8 +12672,8 @@ msgid ""
 msgstr ""
 "Limite les ressources et actions MCP auxquelles cette clé peut accéder. "
 "Ces portées ne restreignent pas les requêtes de l'API REST et n'accordent"
-" jamais d'autorisations que l'utilisateur n'a pas déjà. Laissez vide pour"
-" conserver l'ancien comportement basé uniquement sur le RBAC."
+" jamais de permissions que l'utilisateur n'a pas déjà. Laissez vide pour "
+"conserver l'ancien comportement basé uniquement sur le RBAC."
 
 msgid ""
 "Limits of a day or longer count whole calendar days, from midnight in the"
@@ -13088,8 +13030,6 @@ msgstr "MAR"
 msgid "MAY"
 msgstr "MAI"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "MCP scopes"
 msgstr "Portées MCP"
 
@@ -13129,8 +13069,6 @@ msgstr ""
 msgid "Manage"
 msgstr "Gérer"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Manage OAuth2 tokens"
 msgstr "Gérer les jetons OAuth2"
 
@@ -13453,8 +13391,6 @@ msgstr "Taux de transfert mémoire en bytes - binaire (1024B => 1KiB/s)"
 msgid "Memory transfer rate in bytes - decimal (1024B => 1.024kB/s)"
 msgstr "Taux de transfert mémoire en bytes - décimal (1024B => 1,024kB/s)"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Menu"
 msgstr "Menu"
 
@@ -14132,8 +14068,6 @@ msgstr "Nom du jeu de données"
 msgid "New header"
 msgstr "Nouvel en-tête"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "New password"
 msgstr "Nouveau mot de passe"
 
@@ -14240,8 +14174,7 @@ msgstr ""
 msgid "No available filters."
 msgstr "Aucun filtre disponible."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "No charts or dashboards depend on the selected %s."
 msgstr "Aucun graphique ni tableau de bord ne dépend des %s sélectionnés."
 
@@ -15979,8 +15912,6 @@ msgstr "Veuillez confirmer votre mot de passe"
 msgid "Please enter a SQLAlchemy URI to test"
 msgstr "Veuillez saisir un URI SQLAlchemy à tester"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Please enter a new password"
 msgstr "Veuillez saisir un nouveau mot de passe"
 
@@ -16416,8 +16347,6 @@ msgstr "La requête a été arrêtée."
 msgid "Queued"
 msgstr "En file d'attente"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "RBAC only"
 msgstr "RBAC uniquement"
 
@@ -16580,8 +16509,6 @@ msgstr ""
 "séries temporelles. Faites glisser la ligne de base verticale sur le "
 "graphique pour réindexer."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid "Recently Archived"
 msgstr "Archivés récemment"
 
@@ -17127,13 +17054,9 @@ msgstr "Force de répulsion entre les nœuds"
 msgid "Request Access"
 msgstr "Demander l'accès"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Request a new link"
 msgstr "Demander un nouveau lien"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Request a new link to reset your password."
 msgstr "Demandez un nouveau lien pour réinitialiser votre mot de passe."
 
@@ -17187,8 +17110,6 @@ msgstr ""
 "Requis pour les colonnes non temporelles. Utilisez :value pour chaque "
 "valeur."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Required if your account already has a password"
 msgstr "Requis si votre compte possède déjà un mot de passe"
 
@@ -18189,8 +18110,6 @@ msgstr[1] "Rechercher dans %s enregistrements"
 msgid "Search / Filter"
 msgstr "Rechercher / Filtrer"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Search Dashboards"
 msgstr "Rechercher des tableaux de bord"
 
@@ -18379,8 +18298,6 @@ msgstr "Sélectionner la méthode de livraison"
 msgid "Select Filter"
 msgstr "Sélectionner un filtre"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Select MCP resource scopes (optional)"
 msgstr "Sélectionner les portées de ressources MCP (facultatif)"
 
@@ -19045,8 +18962,6 @@ msgstr "Envoyer comme PNG"
 msgid "Send as text"
 msgstr "Envoyer comme fichier texte"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Send reset link"
 msgstr "Envoyer le lien de réinitialisation"
 
@@ -19649,8 +19564,6 @@ msgstr "Se connecter"
 msgid "Sign in with"
 msgstr "Se connecter avec"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Sign in with your new password."
 msgstr "Connectez-vous avec votre nouveau mot de passe."
 
@@ -19798,8 +19711,6 @@ msgstr ""
 msgid "Some extensions failed to load: %s"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
 "Some features require a larger screen. Try viewing dashboards for the "
 "best mobile experience."
@@ -19888,8 +19799,6 @@ msgstr ""
 msgid "Something went wrong."
 msgstr "Une erreur est survenue."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Something went wrong. Please try again later."
 msgstr "Une erreur s'est produite. Veuillez réessayer plus tard."
 
@@ -21789,10 +21698,9 @@ msgstr ""
 msgid "The layer attribution"
 msgstr "L'attribution de la couche"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "The link was generated but could not be copied: %s"
-msgstr "Le lien a été généré mais n'a pas pu être copié : %s"
+msgstr "Le lien a été généré mais n'a pas pu être copié : %s"
 
 msgid "The lower limit of the threshold range of the Isoband"
 msgstr "La limite inférieure de la plage de seuil de l'isobande"
@@ -23079,24 +22987,19 @@ msgstr "Il y avait une erreur avec vore requête"
 msgid "There was an issue archiving %s: %s"
 msgstr "Un problème est survenu lors de l'archivage de %s : %s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
+#, python-format
 msgid "There was an issue archiving the selected %s"
-msgstr "Un problème est survenu lors de l'archivage des %s sélectionnés"
+msgstr "Il y a eu un problème lors de l'archivage des %s sélectionnés"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
+#, python-format
 msgid "There was an issue archiving the selected charts: %s"
-msgstr ""
-"Un problème est survenu lors de l'archivage des graphiques sélectionnés :"
-" %s"
+msgstr "Il y a eu un problème lors de l'archivage des graphiques sélectionnés : %s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
+#, python-format
 msgid "There was an issue archiving the selected dashboards: %s"
 msgstr ""
-"Un problème est survenu lors de l'archivage des tableaux de bord "
-"sélectionnés : %s"
+"Il y a eu un problème lors de l'archivage des tableaux de bord "
+"sélectionnés : %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
@@ -23157,12 +23060,11 @@ msgstr ""
 "Il y a eu un problème lors de la suppression des graphiques sélectionnés "
 ": %s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
+#, python-format
 msgid "There was an issue deleting the selected dashboards: %s"
 msgstr ""
-"Un problème est survenu lors de la suppression des tableaux de bord "
-"sélectionnés : %s"
+"Il y a eu un problème lors de la suppression des tableaux de bord "
+"sélectionnés : %s"
 
 #, python-format
 msgid "There was an issue deleting the selected layers: %s"
@@ -23491,8 +23393,6 @@ msgid ""
 "SQLAlchemy URI instead."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy
 msgid "This cannot be undone."
 msgstr "Cette action est irréversible."
 
@@ -24182,8 +24082,6 @@ msgstr ""
 "Ce mot de passe est trop courant ; veuillez en choisir un moins facile à "
 "deviner."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "This password reset link is invalid or has expired"
 msgstr "Ce lien de réinitialisation du mot de passe est invalide ou a expiré"
 
@@ -24462,8 +24360,6 @@ msgstr ""
 "Cette version n'enregistre ni type de visualisation ni jeu de données, "
 "elle ne peut donc pas être prévisualisée"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "This view isn't available on mobile"
 msgstr "Cette vue n'est pas disponible sur mobile"
 
@@ -24910,8 +24806,6 @@ msgstr ""
 msgid "Too many preview requests. Wait a moment and try again."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Too many requests. Please wait and try again."
 msgstr "Trop de requêtes. Veuillez patienter et réessayer."
 
@@ -25413,8 +25307,6 @@ msgstr ""
 msgid "Unable to load Teams destinations. Try reopening this dialog."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Unable to load columns for the selected table."
 msgstr "Impossible de charger les colonnes de la table sélectionnée."
 
@@ -26269,8 +26161,6 @@ msgstr "Afficher %(type)s"
 msgid "View All »"
 msgstr "Tout voir »"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "View Dashboards"
 msgstr "Afficher les tableaux de bord"
 
@@ -27651,15 +27541,13 @@ msgstr ""
 "éditeur de %s pour demander des modifications ou un accès en "
 "modification."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
 "You must be a chart editor in order to archive. Please reach out to a "
 "chart editor to request modifications or edit access."
 msgstr ""
-"Vous devez être éditeur du graphique pour l'archiver. Veuillez contacter "
-"un éditeur du graphique pour demander des modifications ou un accès en "
-"édition."
+"Vous devez être éditeur du graphique pour l'archiver. Contactez un "
+"éditeur du graphique pour demander des modifications ou un accès en "
+"modification."
 
 msgid ""
 "You must be a chart editor in order to delete. Please reach out to a "
@@ -27677,15 +27565,13 @@ msgstr ""
 "éditeur du graphique pour demander des modifications ou un accès en "
 "modification."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
 "You must be a dashboard editor in order to archive. Please reach out to a"
 " dashboard editor to request modifications or edit access."
 msgstr ""
-"Vous devez être éditeur du tableau de bord pour l'archiver. Veuillez "
-"contacter un éditeur du tableau de bord pour demander des modifications "
-"ou un accès en édition."
+"Vous devez être éditeur du tableau de bord pour l'archiver. Contactez un "
+"éditeur du tableau de bord pour demander des modifications ou un accès en"
+" modification."
 
 msgid ""
 "You must be a dashboard editor in order to delete. Please reach out to a "
@@ -27703,15 +27589,13 @@ msgstr ""
 "Contactez un éditeur du tableau de bord pour demander des modifications "
 "ou un accès en modification."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
 "You must be a dataset editor in order to archive. Please reach out to a "
 "dataset editor to request modifications or edit access."
 msgstr ""
-"Vous devez être éditeur du jeu de données pour l'archiver. Veuillez "
-"contacter un éditeur du jeu de données pour demander des modifications ou"
-" un accès en édition."
+"Vous devez être éditeur du jeu de données pour l'archiver. Contactez un "
+"éditeur du jeu de données pour demander des modifications ou un accès en "
+"modification."
 
 msgid ""
 "You must be a dataset editor in order to delete. Please reach out to a "
@@ -27918,15 +27802,11 @@ msgstr "L'exportation de \"%(title)s\" est prête."
 msgid "Your filter changes were not saved: %s"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Your password could not be reset. Please try again later."
 msgstr ""
 "Votre mot de passe n'a pas pu être réinitialisé. Veuillez réessayer plus "
 "tard."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Your password has been reset"
 msgstr "Votre mot de passe a été réinitialisé"
 
@@ -28230,12 +28110,11 @@ msgstr "(cmd + z) jusqu'à ce que vous sauvegardiez vos modifications."
 msgid "by using"
 msgstr "en utilisant"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "cannot be deleted because %s dataset is still attached to it."
 msgid_plural "cannot be deleted because %s datasets are still attached to it."
-msgstr[0] "ne peut pas être supprimé car %s jeu de données y est encore rattaché."
-msgstr[1] "ne peut pas être supprimé car %s jeux de données y sont encore rattachés."
+msgstr[0] "ne peut pas être supprimée car %s jeu de données y est encore rattaché."
+msgstr[1] "ne peut pas être supprimée car %s jeux de données y sont encore rattachés."
 
 msgid "cannot be empty"
 msgstr "ne peut pas être vide"
