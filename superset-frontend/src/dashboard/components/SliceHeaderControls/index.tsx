@@ -291,12 +291,9 @@ const SliceHeaderControls = (
     }
 
     chartHolder.requestFullscreen().catch(error => {
-      props.addDangerToast(
-        t(
-          'Error enabling fullscreen: %s',
-          error instanceof Error ? error.message : t('Unknown error'),
-        ),
-      );
+      const reason =
+        error instanceof Error ? error.message : t('Unknown error');
+      props.addDangerToast(t('Error enabling fullscreen: %s', reason));
     });
   };
 
@@ -308,12 +305,9 @@ const SliceHeaderControls = (
     }
 
     document.exitFullscreen().catch(error => {
-      props.addDangerToast(
-        t(
-          'Error disabling fullscreen: %s',
-          error instanceof Error ? error.message : t('Unknown error'),
-        ),
-      );
+      const reason =
+        error instanceof Error ? error.message : t('Unknown error');
+      props.addDangerToast(t('Error disabling fullscreen: %s', reason));
     });
   };
 
