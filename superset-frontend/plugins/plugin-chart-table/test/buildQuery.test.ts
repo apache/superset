@@ -509,7 +509,8 @@ test('semantic aggregate retains an explicit sort-by metric outside selected met
     timeseries_limit_metric: 'count',
   }).queries;
 
-  expect(query.orderby).toEqual([['count', true]]);
+  // No saved order_desc, so the default direction applies: descending.
+  expect(query.orderby).toEqual([['count', false]]);
 });
 
 test.each([
@@ -666,9 +667,13 @@ test('plugin-chart-table buildQuery should not add post-processing in raw record
   expect(query.post_processing).toEqual([]);
 });
 
+// A missing direction takes the control's default, descending, as on the
+// server. Saved charts can carry a null, which sorts ascending like false.
 test.each([
   { orderDesc: true, expectedAscending: false },
   { orderDesc: false, expectedAscending: true },
+  { orderDesc: undefined, expectedAscending: false },
+  { orderDesc: null, expectedAscending: true },
 ])(
   'plugin-chart-table buildQuery orders by the sort-by metric in aggregate mode when order_desc is $orderDesc',
   ({ orderDesc, expectedAscending }) => {
@@ -678,7 +683,7 @@ test.each([
       groupby: ['col1'],
       metrics: ['first_metric', 'sort_metric'],
       timeseries_limit_metric: 'sort_metric',
-      order_desc: orderDesc,
+      order_desc: orderDesc as boolean | undefined,
     }).queries;
     expect(query.orderby).toEqual([['sort_metric', expectedAscending]]);
   },
