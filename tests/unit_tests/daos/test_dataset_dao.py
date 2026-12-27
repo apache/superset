@@ -583,6 +583,57 @@ def test_update_children_translates_name_conflicts(
 
 
 @pytest.mark.parametrize(
+    ("attribute", "domain_error", "cause"),
+    [
+        (
+            "columns",
+            DatasetColumnUniqueConstraintError,
+            _postgres_error("uq_table_columns_column_name"),
+        ),
+        (
+            "columns",
+            DatasetColumnUniqueConstraintError,
+            _mysql_error("uq_table_columns_column_name"),
+        ),
+        (
+            "metrics",
+            DatasetMetricUniqueConstraintError,
+            _postgres_error("uq_sql_metrics_metric_name"),
+        ),
+        (
+            "metrics",
+            DatasetMetricUniqueConstraintError,
+            _mysql_error("uq_sql_metrics_metric_name"),
+        ),
+    ],
+)
+def test_update_translates_driver_name_conflicts(
+    mocker: MockerFixture,
+    attribute: str,
+    domain_error: type[Exception],
+    cause: IntegrityError,
+) -> None:
+    """DatasetDAO.update maps PostgreSQL and MySQL child-name violations."""
+    db_mock: MagicMock = mocker.patch("superset.daos.dataset.db")
+    db_mock.session.flush.side_effect = cause
+    mocker.patch(
+        "superset.daos.dataset.follow_partition_column_renames",
+        side_effect=lambda _item, attributes: attributes,
+    )
+    mocker.patch.object(DatasetDAO, "clear_unmapped_partition_transforms")
+    mocker.patch(
+        "superset.daos.dataset.drop_unmapped_value_transforms", return_value=[]
+    )
+    mocker.patch.object(DatasetDAO, "update_columns", return_value=set())
+    mocker.patch.object(DatasetDAO, "update_metrics")
+
+    with pytest.raises(domain_error) as excinfo:
+        DatasetDAO.update(MagicMock(), {attribute: []})
+
+    assert excinfo.value.__cause__ is cause
+
+
+@pytest.mark.parametrize(
     ("attribute", "uuid_column"),
     [
         ("columns", "table_columns.uuid"),
