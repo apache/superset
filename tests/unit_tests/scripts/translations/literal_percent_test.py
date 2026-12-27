@@ -174,3 +174,28 @@ def test_committed_catalogs_have_no_literal_percent_python_format(
         "scripts/translations/babel_update.sh, or "
         "scripts/translations/literal_percent.py on its own"
     )
+
+
+@pytest.mark.parametrize(
+    ("msgid", "flag"),
+    [
+        ("% of row total", "no-python-format"),
+        ("% of column total", "no-python-format"),
+        ("Saves: %s", "python-format"),
+        ("Set %s as default", "python-format"),
+        ("View: %s", "python-format"),
+    ],
+)
+def test_saved_view_catalog_preserves_format_flags(msgid: str, flag: str) -> None:
+    """Saved-view extraction must preserve literal labels and real placeholders."""
+    catalog = (_TRANSLATIONS_DIR / "messages.pot").read_text(encoding="utf-8")
+    entries = catalog.split("\n\n")
+    entry = next(entry for entry in entries if f'msgid "{msgid}"\n' in entry)
+    flags = {
+        value.strip()
+        for line in entry.splitlines()
+        if line.startswith("#, ")
+        for value in line[3:].split(",")
+    }
+    assert flag in flags
+    assert ({"python-format", "no-python-format"} - {flag}).isdisjoint(flags)
