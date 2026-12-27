@@ -723,12 +723,11 @@ msgid_plural "%s additional restricted dashboards"
 msgstr[0] "%s tableau de bord restreint supplémentaire"
 msgstr[1] "%s tableaux de bord restreints supplémentaires"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "%s affected chart"
 msgid_plural "%s affected charts"
-msgstr[0] "%s graphique concerné"
-msgstr[1] "%s graphiques concernés"
+msgstr[0] "%s graphique impacté"
+msgstr[1] "%s graphiques impactés"
 
 #, python-format
 msgid "%s aggregates(s)"
@@ -2388,10 +2387,9 @@ msgstr "Ajouter aux onglets"
 msgid "Added"
 msgstr "Ajouté"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Added %s '%s'"
-msgstr "%s « %s » ajouté"
+msgstr "Ajout : %s « %s »"
 
 #, python-format
 msgid "Added %s widget"
@@ -2399,10 +2397,9 @@ msgid_plural "Added %s widgets"
 msgstr[0] ""
 msgstr[1] ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Added '%s' dimension"
-msgstr "Dimension « %s » ajoutée"
+msgstr "Dimension « %s » ajoutée"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, ja, lv, mi, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -2412,10 +2409,9 @@ msgid_plural "Added %s new columns to the dataset"
 msgstr[0] "1 nouvelle colonne ajoutée au jeu de données"
 msgstr[1] "%s nouvelles colonnes ajoutées au jeu de données"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Added a %s"
-msgstr "%s ajouté"
+msgstr "Ajout : %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -2427,10 +2423,9 @@ msgstr "Dimension ajoutée"
 msgid "Added a filter"
 msgstr "Filtre ajouté"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Added filter on '%s'"
-msgstr "Filtre ajouté sur « %s »"
+msgstr "Filtre sur « %s » ajouté"
 
 #, python-format
 msgid "Added to 1 dashboard"
@@ -3511,15 +3506,12 @@ msgstr ""
 msgid "Application default"
 msgstr "Valeur par défaut de l'application"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Applied '%s' metric"
-msgstr "Métrique « %s » appliquée"
+msgstr "Mesure « %s » appliquée"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Applied a metric"
-msgstr "Une métrique appliquée"
+msgstr "Mesure appliquée"
 
 #, python-format
 msgid "Applied cross-filters (%d)"
@@ -4752,45 +4744,34 @@ msgstr "Modifier l'ordre des colonnes."
 msgid "Change order of rows."
 msgstr "Modifier l'ordre des lignes."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Changed %s '%s'"
-msgstr "%s « %s » modifié"
+msgstr "Modification : %s « %s »"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Changed '%s'"
-msgstr "« %s » modifié"
+msgstr "« %s » modifié"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Changed '%s' dimension"
-msgstr "Dimension « %s » modifiée"
+msgstr "Dimension « %s » modifiée"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Changed '%s' metric"
-msgstr "Métrique '%s' modifiée"
+msgstr "Mesure « %s » modifiée"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Changed a %s"
-msgstr "%s modifié"
+msgstr "Modification : %s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Changed a dimension"
-msgstr "Une dimension a été modifiée"
+msgstr "Dimension modifiée"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Changed a filter"
-msgstr "Un filtre a été modifié"
+msgstr "Filtre modifié"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Changed a metric"
-msgstr "Une métrique a été modifiée"
+msgstr "Mesure modifiée"
 
 #, python-format
 msgid "Changed access to: %s"
@@ -4807,10 +4788,9 @@ msgstr "Palette de couleurs modifiée"
 msgid "Changed details"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Changed filter on '%s'"
-msgstr "Filtre sur '%s' modifié"
+msgstr "Filtre sur « %s » modifié"
 
 msgid "Changed filter scopes"
 msgstr ""
@@ -4821,15 +4801,12 @@ msgstr "Modifié le"
 msgid "Changed settings"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Changed the time range"
-msgstr "Plage de temps modifiée"
+msgstr "Intervalle de temps modifié"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Changed time range to '%s'"
-msgstr "Plage de temps modifiée en '%s'"
+msgstr "Nouvel intervalle : « %s »"
 
 #, python-format
 msgid "Changed: %s"
@@ -5077,10 +5054,9 @@ msgstr "Propriétés du graphique mises à jour"
 msgid "Chart renamed"
 msgstr "Graphique renommé"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Chart renamed to '%s'"
-msgstr "Graphique renommé en '%s'"
+msgstr "Graphique renommé en « %s »"
 
 msgid "Chart size"
 msgstr "Taille du graphique"
@@ -5094,10 +5070,9 @@ msgstr "Type de graphique"
 msgid "Chart type must be a string."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Chart updated: %s"
-msgstr "Graphique mis à jour : %s"
+msgstr "Graphique mis à jour : %s"
 
 msgid "Chart was saved but could not be added to the selected tab."
 msgstr ""
@@ -5432,10 +5407,9 @@ msgstr ""
 msgid "Clear the selection to revert to the system default theme"
 msgstr "Effacer la sélection pour revenir au thème par défaut du système"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Cleared '%s'"
-msgstr "'%s' réinitialisé"
+msgstr "« %s » effacé"
 
 msgid ""
 "Click on \"Add or edit filters and controls\" option in Settings to "
@@ -7170,10 +7144,9 @@ msgstr "Propriétés du tableau de bord mises à jour"
 msgid "Dashboard renamed"
 msgstr "Tableau de bord renommé"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Dashboard renamed to '%s'"
-msgstr "Tableau de bord renommé en « %s »"
+msgstr "Tableau de bord renommé en « %s »"
 
 msgid "Dashboard scheme"
 msgstr "Schéma du tableau de bord"
@@ -7199,10 +7172,9 @@ msgstr "Titre du tableau de bord"
 msgid "Dashboard updated %s"
 msgstr "Tableau de bord mis à jour %s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Dashboard updated: %s"
-msgstr "Tableau de bord mis à jour : %s"
+msgstr "Tableau de bord mis à jour : %s"
 
 msgid "Dashboard usage"
 msgstr "Utilisation du tableau de bord"
@@ -7480,10 +7452,9 @@ msgstr ""
 msgid "Dataset renamed"
 msgstr "Jeu de données renommé"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Dataset renamed to '%s'"
-msgstr "Jeu de données renommé en « %s »"
+msgstr "Jeu de données renommé en « %s »"
 
 #, python-format
 msgid "Dataset schema is invalid, caused by: %(error)s"
@@ -7492,17 +7463,15 @@ msgstr "Le schéma du jeu de données n'est pas valide : %(error)s"
 msgid "Dataset time range limits could not be saved."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Dataset updated: %s"
-msgstr "Jeu de données mis à jour : %s"
+msgstr "Jeu de données mis à jour : %s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Dataset used by %s chart updated: %s"
 msgid_plural "Dataset used by %s charts updated: %s"
-msgstr[0] "Jeu de données utilisé par %s graphique mis à jour : %s"
-msgstr[1] "Jeu de données utilisé par %s graphiques mis à jour : %s"
+msgstr[0] "Jeu de données utilisé par %s graphique mis à jour : %s"
+msgstr[1] "Jeu de données utilisé par %s graphiques mis à jour : %s"
 
 msgid "Datasets"
 msgstr "Jeux de données"
@@ -10638,10 +10607,8 @@ msgstr "Prénom"
 msgid "First name is required"
 msgstr "Le prénom est obligatoire"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "First tracked save"
-msgstr "Première sauvegarde suivie"
+msgstr "Premier enregistrement suivi"
 
 msgid "Fit columns dynamically"
 msgstr "Ajuster les colonnes dynamiquement"
@@ -12077,10 +12044,9 @@ msgstr ""
 "Il ne sera pas supprimé même s'il est vide. Il ne sera pas affiché dans "
 "la vue d'édition du graphique s'il est vide."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Item updated: %s"
-msgstr "Élément mis à jour : %s"
+msgstr "Élément mis à jour : %s"
 
 msgid "It’s not recommended to truncate Y axis in Bar chart."
 msgstr "Il n'est pas recommandé de tronquer l'axe Y dans le graphique à barres."
@@ -13787,15 +13753,13 @@ msgstr ""
 msgid "Moved"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Moved %s '%s'"
-msgstr "%s « %s » déplacé"
+msgstr "Déplacement : %s « %s »"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Moved a %s"
-msgstr "%s déplacé"
+msgstr "Déplacement : %s"
 
 msgid "Moves the given set of dates by a specified interval."
 msgstr "Décale l'ensemble de dates d'un intervalle spécifié."
@@ -16711,10 +16675,9 @@ msgstr ""
 msgid "Removed"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Removed %s '%s'"
-msgstr "%s « %s » supprimé"
+msgstr "Suppression : %s « %s »"
 
 #, python-format
 msgid "Removed %s widget"
@@ -16722,15 +16685,13 @@ msgid_plural "Removed %s widgets"
 msgstr[0] ""
 msgstr[1] ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Removed '%s' dimension"
-msgstr "Dimension « %s » supprimée"
+msgstr "Dimension « %s » supprimée"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Removed '%s' metric"
-msgstr "Métrique « %s » supprimée"
+msgstr "Mesure « %s » supprimée"
 
 #, fuzzy, python-format
 msgid "Removed 1 column from the dataset"
@@ -16738,30 +16699,22 @@ msgid_plural "Removed %s columns from the dataset"
 msgstr[0] "%s colonne supprimée du jeu de données"
 msgstr[1] "%s colonnes supprimées du jeu de données"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Removed a %s"
-msgstr "%s supprimé"
+msgstr "Suppression : %s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Removed a dimension"
-msgstr "Une dimension supprimée"
+msgstr "Dimension supprimée"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Removed a filter"
-msgstr "Un filtre supprimé"
+msgstr "Filtre supprimé"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Removed a metric"
-msgstr "Une métrique supprimée"
+msgstr "Mesure supprimée"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Removed filter on '%s'"
-msgstr "Filtre sur « %s » supprimé"
+msgstr "Filtre sur « %s » supprimé"
 
 #, python-format
 msgid "Removed: %s"
@@ -18991,10 +18944,9 @@ msgstr "Compte de service"
 msgid "Service version"
 msgstr "Version du service"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "Set '%s'"
-msgstr "Définir « %s »"
+msgstr "« %s » défini"
 
 msgid "Set System Dark Theme"
 msgstr "Définir le thème sombre du système"
