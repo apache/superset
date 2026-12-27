@@ -1,15 +1,15 @@
 {
-  "generated": "2026-12-10T07:41:13.421Z",
+  "generated": "2026-12-29T09:44:25.810Z",
   "statistics": {
-    "totalDatabases": 85,
-    "withDocumentation": 85,
-    "withConnectionString": 85,
-    "withDrivers": 27,
+    "totalDatabases": 86,
+    "withDocumentation": 86,
+    "withConnectionString": 86,
+    "withDrivers": 28,
     "withAuthMethods": 5,
-    "supportsJoins": 78,
-    "supportsSubqueries": 81,
+    "supportsJoins": 79,
+    "supportsSubqueries": 82,
     "supportsDynamicSchema": 32,
-    "supportsCatalog": 21,
+    "supportsCatalog": 22,
     "averageScore": 55,
     "maxScore": 201,
     "byCategory": {
@@ -96,6 +96,7 @@
         "Databricks Interactive Cluster",
         "Databricks SQL Endpoint",
         "DuckDB",
+        "DuckDB (Quack)",
         "Exasol",
         "Firebolt",
         "Google BigQuery",
@@ -130,6 +131,7 @@
         "CrateDB",
         "Databend",
         "DuckDB",
+        "DuckDB (Quack)",
         "Elasticsearch",
         "Firebird",
         "Greenplum",
@@ -4328,19 +4330,19 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 48,
+      "score": 52,
       "max_score": 201,
       "documentation": {
         "description": "DuckDB is an in-process OLAP database designed for fast analytical queries on local data. Supports CSV, Parquet, JSON, and many other file formats.",
         "logo": "duckdb.png",
         "homepage_url": "https://duckdb.org/",
         "categories": ["Analytical Databases", "Open Source"],
-        "pypi_packages": ["duckdb-engine"],
+        "pypi_packages": ["duckdb-sqlalchemy"],
         "connection_string": "duckdb:////path/to/duck.db",
         "drivers": [
           {
-            "name": "duckdb-engine",
-            "pypi_package": "duckdb-engine",
+            "name": "duckdb-sqlalchemy",
+            "pypi_package": "duckdb-sqlalchemy",
             "connection_string": "duckdb:////path/to/duck.db",
             "is_recommended": true
           }
@@ -4352,7 +4354,7 @@
             "description": "MotherDuck is a serverless cloud analytics platform built on DuckDB, offering collaborative data sharing and cloud-native scalability.",
             "logo": "motherduck.png",
             "homepage_url": "https://motherduck.com/",
-            "pypi_packages": ["duckdb", "duckdb-engine"],
+            "pypi_packages": ["duckdb", "duckdb-sqlalchemy"],
             "connection_string": "duckdb:///md:{database}?motherduck_token={token}",
             "parameters": {
               "database": "MotherDuck database name",
@@ -4371,17 +4373,150 @@
             "category": "Query",
             "description": "Column not found",
             "issue_codes": [1003, 1004]
+          },
+          {
+            "regex_name": "QUACK_SESSION_CHANGE_REGEX",
+            "message_template": "Can not disconnect from a proxied quack session.",
+            "error_type": "GENERIC_DB_ENGINE_ERROR",
+            "category": "General",
+            "description": "Database engine error",
+            "issue_codes": [1002]
           }
         ]
       },
       "engine": "duckdb",
       "engine_name": "DuckDB",
       "engine_aliases": [],
-      "default_driver": "duckdb_engine",
+      "default_driver": "duckdb_sqlalchemy",
       "supports_file_upload": true,
       "supports_dynamic_schema": false,
       "supports_catalog": false,
       "supports_dynamic_catalog": false
+    },
+    "DuckDB (Quack)": {
+      "time_grains": {
+        "SECOND": true,
+        "FIVE_SECONDS": false,
+        "THIRTY_SECONDS": false,
+        "MINUTE": true,
+        "FIVE_MINUTES": true,
+        "TEN_MINUTES": true,
+        "FIFTEEN_MINUTES": true,
+        "THIRTY_MINUTES": true,
+        "HALF_HOUR": false,
+        "HOUR": true,
+        "SIX_HOURS": false,
+        "DAY": true,
+        "WEEK": true,
+        "WEEK_STARTING_SUNDAY": false,
+        "WEEK_STARTING_MONDAY": false,
+        "WEEK_ENDING_SATURDAY": false,
+        "WEEK_ENDING_SUNDAY": false,
+        "MONTH": true,
+        "QUARTER": true,
+        "QUARTER_YEAR": false,
+        "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": true,
+        "STDDEV_SAMP": true,
+        "VAR_SAMP": true
+      },
+      "module": "superset.db_engine_specs.duckdb",
+      "limit_method": 1,
+      "limit_clause": true,
+      "joins": true,
+      "subqueries": true,
+      "alias_in_select": true,
+      "alias_in_orderby": true,
+      "time_groupby_inline": false,
+      "alias_to_source_column": false,
+      "order_by_not_in_select": true,
+      "expressions_in_orderby": false,
+      "cte_in_subquery": true,
+      "max_column_name": null,
+      "sql_comments": true,
+      "escaped_colons": true,
+      "masked_encrypted_extra": false,
+      "column_type_mapping": true,
+      "function_names": false,
+      "user_impersonation": true,
+      "file_upload": true,
+      "get_extra_table_metadata": false,
+      "dbapi_exception_mapping": false,
+      "custom_errors": false,
+      "dynamic_schema": false,
+      "catalog": true,
+      "dynamic_catalog": true,
+      "ssh_tunneling": true,
+      "query_cancelation": false,
+      "get_metrics": false,
+      "where_latest_partition": false,
+      "expand_data": false,
+      "query_cost_estimation": false,
+      "sql_validation": false,
+      "score": 72,
+      "max_score": 201,
+      "documentation": {
+        "description": "DuckDB is an in-process OLAP database designed for fast analytical queries on local data. Supports CSV, Parquet, JSON, and many other file formats.",
+        "logo": "duckdb.png",
+        "homepage_url": "https://duckdb.org/",
+        "categories": ["Analytical Databases", "Open Source"],
+        "pypi_packages": ["duckdb-sqlalchemy"],
+        "connection_string": "duckdb:////path/to/duck.db",
+        "drivers": [
+          {
+            "name": "duckdb-sqlalchemy",
+            "pypi_package": "duckdb-sqlalchemy",
+            "connection_string": "duckdb:////path/to/duck.db",
+            "is_recommended": true
+          }
+        ],
+        "notes": "DuckDB supports both local file and in-memory databases. Use `:memory:` for in-memory database.",
+        "compatible_databases": [
+          {
+            "name": "MotherDuck",
+            "description": "MotherDuck is a serverless cloud analytics platform built on DuckDB, offering collaborative data sharing and cloud-native scalability.",
+            "logo": "motherduck.png",
+            "homepage_url": "https://motherduck.com/",
+            "pypi_packages": ["duckdb", "duckdb-sqlalchemy"],
+            "connection_string": "duckdb:///md:{database}?motherduck_token={token}",
+            "parameters": {
+              "database": "MotherDuck database name",
+              "motherduck_token": "Service token from MotherDuck dashboard"
+            },
+            "notes": "Cloud-hosted DuckDB with collaboration features.",
+            "categories": ["Hosted Open Source"]
+          }
+        ],
+        "category": "Other Databases",
+        "custom_errors": [
+          {
+            "regex_name": "COLUMN_DOES_NOT_EXIST_REGEX",
+            "message_template": "We can't seem to resolve the column \"%(column_name)s\"",
+            "error_type": "COLUMN_DOES_NOT_EXIST_ERROR",
+            "category": "Query",
+            "description": "Column not found",
+            "issue_codes": [1003, 1004]
+          },
+          {
+            "regex_name": "QUACK_SESSION_CHANGE_REGEX",
+            "message_template": "Can not disconnect from a proxied quack session.",
+            "error_type": "GENERIC_DB_ENGINE_ERROR",
+            "category": "General",
+            "description": "Database engine error",
+            "issue_codes": [1002]
+          }
+        ]
+      },
+      "engine": "duckdb",
+      "engine_name": "DuckDB (Quack)",
+      "engine_aliases": [],
+      "default_driver": "duckdb_sqlalchemy",
+      "supports_file_upload": true,
+      "supports_dynamic_schema": false,
+      "supports_catalog": true,
+      "supports_dynamic_catalog": true
     },
     "Elasticsearch": {
       "time_grains": {
@@ -6366,7 +6501,7 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 68,
+      "score": 72,
       "max_score": 201,
       "documentation": {
         "description": "MotherDuck is a serverless cloud analytics platform built on DuckDB. It combines the simplicity of DuckDB with cloud-scale data sharing and collaboration.",
@@ -6377,7 +6512,7 @@
           "Cloud Data Warehouses",
           "Hosted Open Source"
         ],
-        "pypi_packages": ["duckdb", "duckdb-engine"],
+        "pypi_packages": ["duckdb", "duckdb-sqlalchemy"],
         "connection_string": "duckdb:///md:{database}?motherduck_token={token}",
         "parameters": {
           "database": "MotherDuck database name",
@@ -6386,8 +6521,8 @@
         "docs_url": "https://motherduck.com/docs/getting-started/",
         "drivers": [
           {
-            "name": "duckdb-engine",
-            "pypi_package": "duckdb-engine",
+            "name": "duckdb-sqlalchemy",
+            "pypi_package": "duckdb-sqlalchemy",
             "connection_string": "duckdb:///md:{database}?motherduck_token={token}",
             "is_recommended": true
           }
@@ -6401,13 +6536,21 @@
             "category": "Query",
             "description": "Column not found",
             "issue_codes": [1003, 1004]
+          },
+          {
+            "regex_name": "QUACK_SESSION_CHANGE_REGEX",
+            "message_template": "Can not disconnect from a proxied quack session.",
+            "error_type": "GENERIC_DB_ENGINE_ERROR",
+            "category": "General",
+            "description": "Database engine error",
+            "issue_codes": [1002]
           }
         ]
       },
       "engine": "motherduck",
       "engine_name": "MotherDuck",
       "engine_aliases": ["duckdb"],
-      "default_driver": "duckdb_engine",
+      "default_driver": "duckdb_sqlalchemy",
       "supports_file_upload": true,
       "supports_dynamic_schema": false,
       "supports_catalog": true,

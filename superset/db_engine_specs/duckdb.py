@@ -27,7 +27,7 @@ import sqlalchemy as sa
 from apispec import APISpec
 from apispec.ext.marshmallow import MarshmallowPlugin
 from flask import current_app as app
-from flask_babel import gettext as __
+from flask_babel import gettext as __, lazy_gettext as _
 from marshmallow import fields, Schema
 from sqlalchemy import text, types
 from sqlalchemy.dialects import registry
@@ -72,12 +72,19 @@ QUACK_CERTIFICATE_REGEX = re.compile(
 # The connection URL sets disable_ssl=true, so the client connects over plain
 # HTTP, but the Quack server has SSL enabled and returns nothing. Removing
 # disable_ssl=true from the URL fixes it.
-QUACK_PLAIN_HTTP_REGEX = re.compile("Server returned nothing")
+QUACK_SERVER_REQUIRES_SSL_REGEX = re.compile("Server returned nothing")
 # The client is trying to connect over SSL, but the Quack server does not have SSL
 # enabled. disable_ssl defaults to false, so this happens whenever the connection
 # URL does not set disable_ssl=true against a server without SSL. Adding
 # disable_ssl=true to the URL fixes it.
-QUACK_SSL_CONNECT_REGEX = re.compile("SSL connect error")
+QUACK_SERVER_WITHOUT_SSL_REGEX = re.compile("SSL connect error")
+# The Quack server could not be reached at all, for example because it is shut
+# down or the host or port in the connection URL is wrong. The driver's error
+# names the server's host and port, which the message shown to the user leaves
+# out. Matching the whole phrase keeps it from matching the SSL errors above.
+QUACK_SERVER_UNREACHABLE_REGEX = re.compile(
+    "Failed to send message: IO Error: Could not connect to server"
+)
 # The token in the connection URL (the password part) is not accepted by the Quack
 # server. Correcting the password in the URL fixes it.
 QUACK_AUTHENTICATION_REGEX = re.compile("Authentication failed")
@@ -88,26 +95,31 @@ QUACK_AUTHORIZATION_REGEX = re.compile(
     "Authorization callback failed: (?:Invalid Input Error: )?(?P<reason>.+)"
 )
 # Shown for the scenario described above QUACK_CERTIFICATE_REGEX.
-QUACK_CERTIFICATE_MESSAGE = __(
+QUACK_CERTIFICATE_MESSAGE = _(
     "The Quack server's SSL certificate could not be verified. If it is "
     "self-signed, add its fingerprint to the connection URL as ssl_fingerprint."
 )
-# Shown for the scenario described above QUACK_PLAIN_HTTP_REGEX.
-QUACK_PLAIN_HTTP_MESSAGE = __(
+# Shown for the scenario described above QUACK_SERVER_REQUIRES_SSL_REGEX.
+QUACK_SERVER_REQUIRES_SSL_MESSAGE = _(
     "The Quack server did not accept an unencrypted connection. If it has SSL "
     "enabled, remove disable_ssl=true from the connection URL."
 )
-# Shown for the scenario described above QUACK_SSL_CONNECT_REGEX.
-QUACK_SSL_CONNECT_MESSAGE = __(
+# Shown for the scenario described above QUACK_SERVER_WITHOUT_SSL_REGEX.
+QUACK_SERVER_WITHOUT_SSL_MESSAGE = _(
     "Could not establish an SSL connection to the Quack server. If it does not "
     "have SSL enabled, add disable_ssl=true to the connection URL."
 )
+# Shown for the scenario described above QUACK_SERVER_UNREACHABLE_REGEX.
+QUACK_SERVER_UNREACHABLE_MESSAGE = _(
+    "Could not connect to the Quack server. Check that it is running and that "
+    "the host and port in the connection URL are correct."
+)
 # Shown for the scenario described above QUACK_AUTHENTICATION_REGEX.
-QUACK_INVALID_TOKEN_MESSAGE = __(
+QUACK_INVALID_TOKEN_MESSAGE = _(
     "The Quack token is not valid. Check the password in the connection URL."
 )
 # Shown for the scenario described above QUACK_AUTHORIZATION_REGEX.
-QUACK_AUTHORIZATION_MESSAGE = __("Not authorized by the Quack server: %(reason)s")
+QUACK_AUTHORIZATION_MESSAGE = _("Not authorized by the Quack server: %(reason)s")
 DEFAULT_ACCESS_TOKEN_URL = (
     "https://app.motherduck.com/token-request?appName=Superset&close=y"  # noqa: S105
 )
@@ -509,11 +521,12 @@ class QuackEngineSpec(DuckDBEngineSpec):
 
     supports_catalog = True
     supports_dynamic_catalog = True
+    supports_cross_catalog_queries = True
 
     custom_errors: dict[Pattern[str], tuple[str, SupersetErrorType, dict[str, Any]]] = {
         **DuckDBEngineSpec.custom_errors,
         QUACK_SESSION_CHANGE_REGEX: (
-            __("Can not disconnect from a proxied quack session."),
+            _("Can not disconnect from a proxied quack session."),
             SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
             {},
         ),
@@ -522,14 +535,19 @@ class QuackEngineSpec(DuckDBEngineSpec):
             SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
             {},
         ),
-        QUACK_PLAIN_HTTP_REGEX: (
-            QUACK_PLAIN_HTTP_MESSAGE,
+        QUACK_SERVER_REQUIRES_SSL_REGEX: (
+            QUACK_SERVER_REQUIRES_SSL_MESSAGE,
             SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
             {},
         ),
-        QUACK_SSL_CONNECT_REGEX: (
-            QUACK_SSL_CONNECT_MESSAGE,
+        QUACK_SERVER_WITHOUT_SSL_REGEX: (
+            QUACK_SERVER_WITHOUT_SSL_MESSAGE,
             SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+            {},
+        ),
+        QUACK_SERVER_UNREACHABLE_REGEX: (
+            QUACK_SERVER_UNREACHABLE_MESSAGE,
+            SupersetErrorType.CONNECTION_HOST_DOWN_ERROR,
             {},
         ),
         QUACK_AUTHENTICATION_REGEX: (
@@ -589,6 +607,24 @@ class QuackEngineSpec(DuckDBEngineSpec):
                     )
                 )
             }
+
+    @classmethod
+    def get_schema_names(cls, inspector: Inspector) -> set[str]:
+        """
+        The schemas of the selected catalog, which the inspector is connected to.
+
+        The dialect lists the schemas of every attached catalog, as
+        `<catalog>.<schema>`.
+        """
+        with inspector.engine.connect() as conn:
+            current = conn.execute(text("SELECT current_database()")).scalar()
+
+        prefix = f"{inspector.dialect.identifier_preparer.quote(current)}."
+        return {
+            schema
+            for schema in super().get_schema_names(inspector)
+            if schema.startswith(prefix)
+        }
 
 
 class MotherDuckEngineSpec(DuckDBEngineSpec):

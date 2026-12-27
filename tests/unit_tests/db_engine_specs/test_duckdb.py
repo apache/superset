@@ -34,8 +34,9 @@ from superset.db_engine_specs.duckdb import (
     QUACK_AUTHORIZATION_MESSAGE,
     QUACK_CERTIFICATE_MESSAGE,
     QUACK_INVALID_TOKEN_MESSAGE,
-    QUACK_PLAIN_HTTP_MESSAGE,
-    QUACK_SSL_CONNECT_MESSAGE,
+    QUACK_SERVER_REQUIRES_SSL_MESSAGE,
+    QUACK_SERVER_UNREACHABLE_MESSAGE,
+    QUACK_SERVER_WITHOUT_SSL_MESSAGE,
 )
 from superset.utils import json
 from superset.utils.core import GenericDataType
@@ -1326,13 +1327,13 @@ def test_get_engine_spec_selects_by_driver(
         pytest.param(
             {"disable_ssl": False},
             "disable_ssl=true",
-            QUACK_PLAIN_HTTP_MESSAGE,
+            QUACK_SERVER_REQUIRES_SSL_MESSAGE,
             id="plain_http_to_ssl_server",
         ),
         pytest.param(
             {"disable_ssl": True},
             "disable_ssl=false",
-            QUACK_SSL_CONNECT_MESSAGE,
+            QUACK_SERVER_WITHOUT_SSL_MESSAGE,
             id="ssl_to_plain_server",
         ),
     ],
@@ -1401,3 +1402,177 @@ def test_invalid_token_on_test_connection(
     error = response.json["errors"][0]
     assert error["error_type"] == SupersetErrorType.CONNECTION_INVALID_PASSWORD_ERROR
     assert error["message"] == QUACK_INVALID_TOKEN_MESSAGE
+
+
+def test_unreachable_server_on_test_connection(
+    mocker: MockerFixture,
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+    quack_server: tuple[int, str],
+) -> None:
+    """
+    Connecting to a port where no Quack server listens is reported as a host-down
+    error that leaves out the host and port.
+    """
+    from superset.databases.api import DatabaseRestApi
+    from superset.errors import SupersetErrorType
+    from superset.models.core import Database
+
+    mocker.patch.object(DatabaseRestApi.datamodel, "_session", session)
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+
+    # Binding to port 0 makes the OS pick a free port, and closing the socket
+    # leaves nothing listening on it.
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        unused_port = sock.getsockname()[1]
+
+    _, token = quack_server
+    response = client.post(
+        "/api/v1/database/test_connection/",
+        json={
+            "database_name": "quack",
+            "sqlalchemy_uri": (
+                f"duckdb+quack://:{token}@localhost:{unused_port}/t?disable_ssl=true"
+            ),
+        },
+    )
+
+    error = response.json["errors"][0]
+    assert error["error_type"] == SupersetErrorType.CONNECTION_HOST_DOWN_ERROR
+    assert error["message"] == QUACK_SERVER_UNREACHABLE_MESSAGE
+    assert "localhost" not in error["message"]
+    assert str(unused_port) not in error["message"]
+
+
+def test_quack_get_schema_names_limits_to_selected_catalog(tmp_path: Path) -> None:
+    """
+    The dialect lists the schemas of every attached catalog, including DuckDB's
+    internal `system` and `temp` ones. `get_schema_names` keeps only those of the
+    catalog the inspector is connected to.
+    """
+    from sqlalchemy import create_engine, inspect, text
+
+    from superset.db_engine_specs.duckdb import QuackEngineSpec
+
+    engine = create_engine(f"duckdb:///{tmp_path / 'sales.duckdb'}")
+    with engine.begin() as conn:
+        conn.execute(text("CREATE SCHEMA s"))
+    with engine.begin() as conn:
+        conn.execute(text(f"ATTACH '{tmp_path / 'other.duckdb'}' AS other"))
+    with engine.begin() as conn:
+        conn.execute(text("CREATE SCHEMA other.o"))
+
+    inspector = inspect(engine)
+    assert set(inspector.get_schema_names()) == {
+        "other.main",
+        "other.o",
+        "sales.main",
+        "sales.s",
+        "system.information_schema",
+        "system.main",
+        "temp.main",
+    }
+    assert QuackEngineSpec.get_schema_names(inspector) == {"sales.main", "sales.s"}
+
+
+def test_quack_get_default_catalog_asks_server_without_url_path(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """
+    With no database in the URL path, `get_default_catalog` asks the server for
+    the catalog it is currently on.
+    """
+    from sqlalchemy import create_engine
+
+    from superset.db_engine_specs.duckdb import QuackEngineSpec
+
+    engine = create_engine(f"duckdb:///{tmp_path / 'sales.duckdb'}")
+    database = mocker.MagicMock()
+    database.url_object.database = None
+    database.get_sqla_engine.return_value.__enter__.return_value = engine
+
+    assert QuackEngineSpec.get_default_catalog(database) == "sales"
+
+
+def test_quack_get_catalog_names_skips_internal_catalogs(tmp_path: Path) -> None:
+    """
+    `get_catalog_names` lists the attached catalogs and leaves out DuckDB's
+    internal `system` and `temp` ones.
+    """
+    from sqlalchemy import create_engine, inspect, text
+
+    from superset.db_engine_specs.duckdb import QuackEngineSpec
+
+    engine = create_engine(f"duckdb:///{tmp_path / 'sales.duckdb'}")
+    with engine.begin() as conn:
+        conn.execute(text(f"ATTACH '{tmp_path / 'other.duckdb'}' AS other"))
+
+    assert QuackEngineSpec.get_catalog_names(None, inspect(engine)) == {  # type: ignore[arg-type]
+        "sales",
+        "other",
+    }
+
+
+def test_quack_select_star_keeps_the_catalog(mocker: MockerFixture) -> None:
+    """
+    Quack supports cross-catalog queries, so `select_star` writes the table as
+    `catalog.schema.table` and the query reaches a catalog other than the one
+    the connection is on.
+    """
+    from sqlalchemy import create_engine
+
+    from superset.db_engine_specs.duckdb import QuackEngineSpec
+    from superset.sql.parse import Table
+
+    database = mocker.MagicMock()
+    database.compile_sqla_query = lambda query, catalog, schema: str(
+        query.compile(compile_kwargs={"literal_binds": True})
+    )
+
+    sql = QuackEngineSpec.select_star(
+        database=database,
+        table=Table("orders", "main", "sales"),
+        dialect=create_engine("duckdb:///:memory:").dialect,
+        limit=10,
+        show_cols=False,
+        indent=False,
+        latest_partition=False,
+        cols=[],
+    )
+
+    assert QuackEngineSpec.supports_cross_catalog_queries
+    assert "sales.main.orders" in sql
+
+
+def test_duckdb_select_star_drops_the_catalog(mocker: MockerFixture) -> None:
+    """
+    The file-based DuckDB spec does not support cross-catalog queries, so
+    `select_star` leaves the catalog out of the table name.
+    """
+    from sqlalchemy import create_engine
+
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+    from superset.sql.parse import Table
+
+    database = mocker.MagicMock()
+    database.compile_sqla_query = lambda query, catalog, schema: str(
+        query.compile(compile_kwargs={"literal_binds": True})
+    )
+
+    sql = DuckDBEngineSpec.select_star(
+        database=database,
+        table=Table("orders", "main", "sales"),
+        dialect=create_engine("duckdb:///:memory:").dialect,
+        limit=10,
+        show_cols=False,
+        indent=False,
+        latest_partition=False,
+        cols=[],
+    )
+
+    assert not DuckDBEngineSpec.supports_cross_catalog_queries
+    assert "sales" not in sql
+    assert "main.orders" in sql

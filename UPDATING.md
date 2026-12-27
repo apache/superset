@@ -361,6 +361,13 @@ assists people when migrating to a new version.
   masked is now refused, the same way an edit through the database API is. In
   the import dialog the client secret is asked for instead. CLI and API imports
   need a bundle that supplies the client secret again.
+- The `duckdb` extra now installs `duckdb-sqlalchemy` instead of `duckdb-engine`.
+  Existing DuckDB connections need no changes. If you install `duckdb-engine`
+  yourself instead of through the extra, install `duckdb-sqlalchemy` in its
+  place.
+- DuckDB connections can now point at a remote Quack server, using
+  `duckdb+quack://:token@host:port/database`. The server's token goes in the
+  password part of the URL.
 - [47805](https://github.com/apache/superset/pull/47805): An overwrite import
   that changes a database's connection (the SQLAlchemy URI or engine
   parameters) without Secure Extra in the file is now refused when the stored

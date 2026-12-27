@@ -3571,6 +3571,9 @@ msgstr ""
 msgid "Can make limits stricter, never looser"
 msgstr ""
 
+msgid "Can not disconnect from a proxied quack session."
+msgstr ""
+
 msgid "Can not move top level tab into nested tabs"
 msgstr ""
 
@@ -5175,7 +5178,13 @@ msgstr ""
 msgid "Could not connect to database: \"%(database)s\""
 msgstr ""
 
+msgid "Could not connect to the Quack server. Check that it is running and that the host and port in the connection URL are correct."
+msgstr ""
+
 msgid "Could not enrich the controls for this widget; showing the default form. See the server logs for details."
+msgstr ""
+
+msgid "Could not establish an SSL connection to the Quack server. If it does not have SSL enabled, add disable_ssl=true to the connection URL."
 msgstr ""
 
 msgid "Could not fetch all saved charts"
@@ -11776,6 +11785,10 @@ msgstr ""
 msgid "Not authorized"
 msgstr ""
 
+#, python-format
+msgid "Not authorized by the Quack server: %(reason)s"
+msgstr ""
+
 msgid "Not available"
 msgstr ""
 
@@ -16727,6 +16740,15 @@ msgstr ""
 
 #, python-format
 msgid "The PDF shows %s of %s rows. Use CSV or Excel export to get all the data."
+msgstr ""
+
+msgid "The Quack server did not accept an unencrypted connection. If it has SSL enabled, remove disable_ssl=true from the connection URL."
+msgstr ""
+
+msgid "The Quack server's SSL certificate could not be verified. If it is self-signed, add its fingerprint to the connection URL as ssl_fingerprint."
+msgstr ""
+
+msgid "The Quack token is not valid. Check the password in the connection URL."
 msgstr ""
 
 msgid "The SQL query mutator removed all executable statements from this query."
