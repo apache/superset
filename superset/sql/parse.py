@@ -3786,6 +3786,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         {
             "AND",
             "BY",
+            "CASE",
             "GROUP",
             "HAVING",
             "NOT",

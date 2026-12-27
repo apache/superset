@@ -166,6 +166,13 @@ def test_export_sql_allows_fully_parsed_read_only_blocks() -> None:
         ("OPEN c; DELETE FROM t", False),
         ("SET NOCOUNT ON SELECT move conversation FROM t", True),
         ("SET NOCOUNT ON SELECT rename object FROM t", True),
+        ("SET NOCOUNT ON SELECT CASE receive WHEN 1 THEN 2 END FROM t", True),
+        ("BEGIN SELECT CASE receive WHEN 1 THEN 2 END FROM t END", False),
+        (
+            "SET NOCOUNT ON SELECT CASE receive WHEN 1 THEN 2 END FROM t "
+            "RECEIVE * FROM q",
+            False,
+        ),
         ("BEGIN SELECT move conversation FROM t END", False),
         ("BEGIN SELECT rename object FROM t END", False),
         ("BEGIN MOVE CONVERSATION @h TO @g END", False),

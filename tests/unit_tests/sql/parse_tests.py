@@ -4195,6 +4195,42 @@ def test_tsql_read_body_fallback_preserves_validation(
 
 
 @pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "body",
+    [
+        "IF SELECT 1",
+        "IF 1 + SELECT 1",
+        "IF 1=1 SELECT 1 END",
+        "IF 1=1 SELECT 1 )",
+        "IF 1=1 SELECT (1",
+        "IF 1=1 SELECT 1 ELSE",
+    ],
+)
+def test_tsql_malformed_if_body_is_not_read_only(engine: str, body: str) -> None:
+    """Missing predicates and unbalanced branches must fail closed when peeled."""
+    statement = SQLStatement("SELECT 1", engine)
+    assert statement._tsql_read_body_leaves(body) is None
+    assert not statement._is_tsql_read(body)
+
+
+def test_tsql_read_leaf_recursion_error_fails_closed(mocker: MockerFixture) -> None:
+    """A parser recursion limit must not turn an unclassified body into a read."""
+    statement = SQLStatement("SELECT 1", "mssql")
+    mocker.patch("superset.sql.parse.SQLScript", side_effect=RecursionError)
+    assert not statement._is_tsql_read_leaf("SELECT 1")
+
+
+def test_sybase_if_inside_procedure_uses_structured_parser() -> None:
+    """Only a leading IF is opaque; a procedure body keeps the nested AST."""
+    statement = SQLStatement("CREATE PROCEDURE p AS IF 1=1 SELECT 1", "sybase")
+    assert isinstance(statement._parsed, exp.Create)
+    branch = statement._parsed.find(exp.IfBlock)
+    assert branch is not None
+    assert branch.find(exp.Select) is not None
+    assert statement.is_mutating()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
 def test_tsql_long_mixed_prefix_chain_parses_each_segment_once(
     mocker: MockerFixture, engine: str
 ) -> None:

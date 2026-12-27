@@ -267,6 +267,55 @@ def test_tsql_mutating_phrase_heads_as_operands_are_read_only(
     assert not SQLScript(sql, engine).has_mutation()
 
 
+@pytest.mark.parametrize("name", ["receive", "rename", "reorg"])
+@pytest.mark.parametrize(
+    "engine, batch",
+    [
+        ("mssql", "{query}"),
+        ("mssql", "SET NOCOUNT ON {query}"),
+        ("mssql", "BEGIN {query} END"),
+        ("sybase", "{query}"),
+        ("sybase", "SET NOCOUNT ON {query}"),
+        ("sybase", "BEGIN {query} END"),
+        ("sybase_sqlany", "{query}"),
+        ("sybase_sqlany", "SET NOCOUNT ON {query}"),
+    ],
+)
+def test_tsql_simple_case_command_name_is_read_only(
+    engine: str, name: str, batch: str
+) -> None:
+    """A simple CASE operand is a column, even inside an opaque batch."""
+    from superset.sql.parse import SQLStatement
+
+    query = f"SELECT CASE {name} WHEN 1 THEN 2 ELSE 3 END FROM t"  # noqa: S608
+    sql = batch.format(query=query)
+    statement = SQLStatement(sql, engine)
+    assert not statement._has_tsql_unmodeled_write()
+    assert not statement.is_mutating()
+    assert not SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SET NOCOUNT ON RECEIVE CASE message_type_name "
+        "WHEN 'x' THEN 1 ELSE 2 END FROM q",
+        "BEGIN SELECT CASE receive WHEN 1 THEN 2 END FROM t RECEIVE * FROM q END",
+        "BEGIN IF 1=1 SELECT CASE receive WHEN 1 THEN 2 END FROM t "
+        "ELSE RECEIVE message_body FROM q END",
+    ],
+)
+def test_tsql_receive_around_case_remains_mutating(engine: str, sql: str) -> None:
+    """CASE expressions must not hide a real queue-removing RECEIVE."""
+    from superset.sql.parse import SQLStatement
+
+    statement = SQLStatement(sql, engine)
+    assert statement._has_tsql_unmodeled_write()
+    assert statement.is_mutating()
+    assert SQLScript(sql, engine).has_mutation()
+
+
 @pytest.mark.parametrize("engine", ["mssql", "sybase"])
 @pytest.mark.parametrize(
     "sql",
@@ -422,6 +471,12 @@ def test_ase_virtual_dataset_normalizer_keeps_existing_policy() -> None:
     ("sql", "mutating"),
     [
         ("SELECT receive * 2 FROM t", False),
+        ("SET NOCOUNT ON SELECT CASE receive WHEN 1 THEN 2 END FROM t", False),
+        ("BEGIN SELECT CASE receive WHEN 1 THEN 2 END FROM t END", False),
+        (
+            "BEGIN SELECT CASE receive WHEN 1 THEN 2 END FROM t RECEIVE * FROM q END",
+            True,
+        ),
         ("BEGIN RECEIVE * FROM q END", True),
         ("SET NOCOUNT ON SELECT move conversation FROM t", False),
         ("BEGIN SELECT rename object FROM t END", False),
