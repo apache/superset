@@ -17,6 +17,7 @@
 import pandas as pd
 import pytest
 
+from superset.dataframe import df_to_records
 from superset.exceptions import InvalidPostProcessingError
 from superset.utils import pandas_postprocessing as pp
 from superset.utils.pandas_postprocessing.utils import FLAT_COLUMN_SEPARATOR
@@ -209,16 +210,29 @@ def test_flat_should_raise_on_index_column_name_collision():
 
 
 @pytest.mark.parametrize(
-    ("labels", "drop_levels"),
+    ("labels", "drop_levels", "expected"),
     [
-        ([("sales", 1), ("sales", "1")], ()),
-        ([("sales", None, "x"), ("sales", "x", None)], ()),
-        ([("sales", "a"), ("sales", "b")], (1,)),
+        ([("sales", 1), ("sales", "1")], (), ["sales, 1", "sales, 1__1"]),
+        (
+            [("sales", None, "x"), ("sales", "x", None)],
+            (),
+            ["sales, x", "sales, x__1"],
+        ),
+        ([("sales", "a"), ("sales", "b")], (1,), ["sales", "sales__1"]),
+        (
+            [("sales", 1), ("sales", "1"), ("sales", "1__1")],
+            (),
+            ["sales, 1", "sales, 1__2", "sales, 1__1"],
+        ),
     ],
 )
-def test_flat_should_raise_on_duplicate_flattened_labels(
-    labels: list[tuple[object, ...]], drop_levels: tuple[int, ...]
+def test_flat_preserves_values_with_duplicate_flattened_labels(
+    labels: list[tuple[object, ...]],
+    drop_levels: tuple[int, ...],
+    expected: list[str],
 ) -> None:
-    df = pd.DataFrame([[10, 20]], columns=pd.MultiIndex.from_tuples(labels))
-    with pytest.raises(InvalidPostProcessingError, match="Label already exists"):
-        pp.flatten(df, drop_levels=drop_levels)
+    values = list(range(10, 10 + len(labels)))
+    df = pd.DataFrame([values], columns=pd.MultiIndex.from_tuples(labels))
+    result = pp.flatten(df, drop_levels=drop_levels)
+    assert result.columns.tolist() == expected
+    assert df_to_records(result) == [dict(zip(expected, values, strict=True))]

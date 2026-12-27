@@ -22,6 +22,7 @@ import pandas as pd
 from flask_babel import gettext as _
 
 from superset.exceptions import InvalidPostProcessingError
+from superset.result_set import dedup
 from superset.utils.pandas_postprocessing.utils import (
     _is_multi_index_on_columns,
     escape_separator,
@@ -100,9 +101,7 @@ def flatten(
                     _cells.append(escape_separator(str(cell)))
             _columns.append(FLAT_COLUMN_SEPARATOR.join(_cells))
 
-        if pd.Index(_columns).duplicated().sum() > df.columns.duplicated().sum():
-            raise InvalidPostProcessingError(_("Label already exists"))
-        df.columns = _columns
+        df.columns = dedup(_columns)
 
     if reset_index and not isinstance(df.index, pd.RangeIndex):
         # every level of a MultiIndex, e.g. a pivot with several index columns
