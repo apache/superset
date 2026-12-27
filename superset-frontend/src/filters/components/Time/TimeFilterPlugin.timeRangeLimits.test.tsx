@@ -38,6 +38,7 @@ import TimeFilterPlugin from './TimeFilterPlugin';
 import { PluginFilterTimeProps } from './types';
 import {
   CHECK_ROUTE,
+  checkRequests,
   lookBackFailure,
   mockTimeRangeCheck,
   type CheckAnswer,
@@ -97,9 +98,14 @@ const LIMITS: TimeRangeLimits = {
 function renderPlugin(
   timeRangeLimits?: TimeRangeLimits,
   filterState: FilterState = { value: undefined },
+  timeRangeDatasource?: { id: number; type: string },
 ) {
   const setDataMask = jest.fn();
-  const propsOf = (limits: TimeRangeLimits | undefined, state: FilterState) =>
+  const propsOf = (
+    limits: TimeRangeLimits | undefined,
+    state: FilterState,
+    datasource = timeRangeDatasource,
+  ) =>
     ({
       behaviors: [Behavior.NativeFilter],
       data: [],
@@ -109,6 +115,7 @@ function renderPlugin(
         inView: true,
         nativeFilterId: 'NATIVE_FILTER-1',
         timeRangeLimits: limits,
+        timeRangeDatasource: datasource,
       },
       filterState: state,
       height: 32,
@@ -127,8 +134,11 @@ function renderPlugin(
   );
   return {
     setDataMask,
-    rerender: (limits?: TimeRangeLimits, state = filterState) =>
-      rerender(<TimeFilterPlugin {...propsOf(limits, state)} />),
+    rerender: (
+      limits?: TimeRangeLimits,
+      state = filterState,
+      datasource = timeRangeDatasource,
+    ) => rerender(<TimeFilterPlugin {...propsOf(limits, state, datasource)} />),
   };
 }
 
@@ -282,6 +292,39 @@ test('limits on: a checked result is still reused for the same value', async () 
   await waitFor(() => expect(setDataMask).toHaveBeenCalledTimes(2));
   expect(post.mock.calls.length).toBe(requests);
   post.mockRestore();
+});
+
+test('a new datasource object with the same id and type does not recheck', async () => {
+  const post = jest.spyOn(SupersetClient, 'post');
+  const state: FilterState = { value: 'Last month' };
+  const { setDataMask, rerender } = renderPlugin(LIMITS, state, {
+    id: 7,
+    type: 'table',
+  });
+
+  await waitFor(() => expect(setDataMask).toHaveBeenCalledTimes(1));
+  const requests = post.mock.calls.length;
+  expect(checkRequests().at(-1)?.datasource).toEqual({ id: 7, type: 'table' });
+
+  rerender(LIMITS, { ...state, limitInvalid: true }, { id: 7, type: 'table' });
+
+  await waitFor(() => expect(setDataMask).toHaveBeenCalledTimes(2));
+  expect(post.mock.calls.length).toBe(requests);
+  post.mockRestore();
+});
+
+test('a datasource that arrives after mount is used for the next check', async () => {
+  const state: FilterState = { value: 'Last month' };
+  const { setDataMask, rerender } = renderPlugin(LIMITS, state);
+
+  await waitFor(() => expect(setDataMask).toHaveBeenCalledTimes(1));
+  expect(checkRequests().at(-1)?.datasource).toBeUndefined();
+  const requests = checkRequests().length;
+
+  rerender(LIMITS, state, { id: 7, type: 'table' });
+
+  await waitFor(() => expect(checkRequests().length).toBeGreaterThan(requests));
+  expect(checkRequests().at(-1)?.datasource).toEqual({ id: 7, type: 'table' });
 });
 
 test('limits on: the filter error shows under the picker', async () => {

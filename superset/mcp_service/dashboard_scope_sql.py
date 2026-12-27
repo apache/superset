@@ -479,6 +479,7 @@ def _time_clause(
     datasets: list[SqlaTable], table: Table, constraints: DashboardConstraints
 ) -> Any:
     from superset.common.utils.time_range_utils import (
+        get_dataset_parser_now,
         get_since_until_from_time_range,
     )
 
@@ -493,7 +494,8 @@ def _time_clause(
         for column in dataset.columns:
             if column.column_name == name and column.is_dttm and not column.expression:
                 since, until = get_since_until_from_time_range(
-                    time_range=constraints.time_range
+                    time_range=constraints.time_range,
+                    now=get_dataset_parser_now(dataset),
                 )
                 clause = dataset.get_time_filter(
                     time_col=column, start_dttm=since, end_dttm=until

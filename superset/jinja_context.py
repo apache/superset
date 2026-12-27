@@ -43,7 +43,10 @@ from superset.commands.dataset.exceptions import (
     DatasetInvalidError,
     DatasetNotFoundError,
 )
-from superset.common.utils.time_range_utils import get_since_until_from_time_range
+from superset.common.utils.time_range_utils import (
+    get_dataset_parser_now,
+    get_since_until_from_time_range,
+)
 from superset.constants import LRU_CACHE_MAX_SIZE, NO_TIME_RANGE
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
@@ -878,7 +881,7 @@ class ExtraCache:
         time_range = time_range or NO_TIME_RANGE
         if time_range == NO_TIME_RANGE and default:
             time_range = default
-        from_expr, to_expr = self._resolve_since_until(time_range)
+        from_expr, to_expr = self._resolve_since_until(time_range, self.table)
         from_expr, to_expr = self._normalize_time_filter_bounds(
             from_expr, to_expr, column, target_type
         )
@@ -901,12 +904,16 @@ class ExtraCache:
     @staticmethod
     def _resolve_since_until(
         time_range: str,
+        table: SqlaTable | None = None,
     ) -> tuple[datetime | None, datetime | None]:
         # A ValueError from the date parser (e.g. a deeply nested expression)
         # must surface as a handled template error instead of escaping the
         # render as a 500.
         try:
-            return get_since_until_from_time_range(time_range)
+            return get_since_until_from_time_range(
+                time_range,
+                now=get_dataset_parser_now(table) if table is not None else None,
+            )
         except ValueError as ex:
             raise SupersetTemplateException(str(ex)) from ex
 

@@ -18,7 +18,11 @@
  */
 import type { ReactNode } from 'react';
 import type { PartitionFilterMapping } from '@superset-ui/chart-controls';
-import type { TimeRangeLimits } from '@superset-ui/core';
+import type {
+  QueryFormData,
+  TimeRangeDatasource,
+  TimeRangeLimits,
+} from '@superset-ui/core';
 import type { Dayjs } from '@superset-ui/core/utils/dates';
 
 export type SelectOptionType = {
@@ -182,4 +186,11 @@ export interface DateFilterControlProps {
    */
   onDraftInvalidChange?: (invalid: boolean) => void;
   customTimePresets?: string[];
+  /** Explore form data, used to resolve the range on the dataset clock. */
+  formData?: QueryFormData | null;
+  /**
+   * The dataset whose timezone clock resolves the range. Dashboard pickers
+   * pass this only when the filter's scope is a single dataset.
+   */
+  datasource?: TimeRangeDatasource;
 }

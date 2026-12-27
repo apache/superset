@@ -83,6 +83,8 @@ import {
 } from '../../utils';
 import {
   limitFailureMessage,
+  selectChartDatasetIds,
+  singleScopeDatasource,
   useFilterTimeRangeLimits,
   useOptionQueryHeld,
   useServerMarks,
@@ -397,6 +399,17 @@ const FilterValue: FC<FilterValueProps> = ({
     filterType,
     isCustomization ? undefined : filter.chartsInScope,
   );
+  const chartDatasetIds = useSelector(selectChartDatasetIds, shallowEqual);
+  const parsedTimeRangeDatasource = isTimeRangeFilter
+    ? singleScopeDatasource(
+        chartDatasetIds,
+        isCustomization ? undefined : filter.chartsInScope,
+      )
+    : undefined;
+  const timeRangeDatasource = useMemo(
+    () => parsedTimeRangeDatasource,
+    [parsedTimeRangeDatasource?.id, parsedTimeRangeDatasource?.type],
+  );
   const limitsLoading =
     limitsMode === 'loading' && isTimeRangeFilter && !timeRangeLimits;
   const serverMark = useServerMarks()[id];
@@ -538,6 +551,7 @@ const FilterValue: FC<FilterValueProps> = ({
           dashboardId,
         }),
         ...(timeRangeLimits && { timeRangeLimits }),
+        ...(timeRangeDatasource && { timeRangeDatasource }),
       },
       ownState: filter.dataMask?.ownState || {},
     }),
@@ -555,6 +569,7 @@ const FilterValue: FC<FilterValueProps> = ({
       semantic_selection_version,
       timeRange,
       timeRangeLimits,
+      timeRangeDatasource,
     ],
   );
 

@@ -16,11 +16,15 @@
 # under the License.
 from datetime import datetime, timedelta, timezone
 from unittest import mock
+from zoneinfo import ZoneInfo
 
 import pytest
 from freezegun import freeze_time
 
 from superset.common.utils.time_range_utils import (
+    format_time_range,
+    get_offset_custom_or_inherit,
+    get_shift_zone,
     get_since_until_from_query_object,
     get_since_until_from_temporal_filter,
     get_since_until_from_time_range,
@@ -403,3 +407,98 @@ def test_processing_time_offsets_queries_the_shifted_range(
     assert (clone.from_dttm, clone.to_dttm) == shifted
     assert (clone.inner_from_dttm, clone.inner_to_dttm) == inner
     assert [flt["val"] for flt in clone.filter] == [filter_value]
+
+
+CHICAGO = ZoneInfo("America/Chicago")
+
+
+@pytest.mark.parametrize(
+    ("since", "until", "offset", "expected_since", "expected_until"),
+    [
+        # A day or longer is compared with the calendar days before it, though the
+        # clocks change and those days don't last as long.
+        (
+            datetime(2026, 11, 1),
+            datetime(2026, 11, 2),
+            "86400 seconds ago",
+            datetime(2026, 10, 31),
+            datetime(2026, 11, 1),
+        ),
+        (
+            datetime(2026, 10, 28),
+            datetime(2026, 11, 4),
+            "604800 seconds ago",
+            datetime(2026, 10, 21),
+            datetime(2026, 10, 28),
+        ),
+        (
+            datetime(2026, 3, 8),
+            datetime(2026, 3, 9),
+            "86400 seconds ago",
+            datetime(2026, 3, 7),
+            datetime(2026, 3, 8),
+        ),
+        (
+            datetime(2026, 3, 5),
+            datetime(2026, 3, 12),
+            "604800 seconds ago",
+            datetime(2026, 2, 26),
+            datetime(2026, 3, 5),
+        ),
+        # Under a day it is the same elapsed time, ending where the range starts.
+        (
+            datetime(2026, 11, 1, 1, 30),
+            datetime(2026, 11, 1, 1, 30, fold=1),
+            "3600 seconds ago",
+            datetime(2026, 11, 1, 0, 30),
+            datetime(2026, 11, 1, 1, 30),
+        ),
+        (
+            datetime(2026, 11, 1, 0, 30),
+            datetime(2026, 11, 1, 3, 30),
+            "14400 seconds ago",
+            datetime(2026, 10, 31, 20, 30),
+            datetime(2026, 11, 1, 0, 30),
+        ),
+        (
+            datetime(2026, 3, 8, 1, 30),
+            datetime(2026, 3, 8, 3, 30),
+            "3600 seconds ago",
+            datetime(2026, 3, 8, 0, 30),
+            datetime(2026, 3, 8, 1, 30),
+        ),
+    ],
+)
+def test_inherit_ends_where_the_range_starts_across_a_dst_change(
+    since: datetime,
+    until: datetime,
+    offset: str,
+    expected_since: datetime,
+    expected_until: datetime,
+) -> None:
+    zone = get_shift_zone("inherit", since, until, CHICAGO)
+    shifted = get_time_offset_range("inherit", since, until, CHICAGO)
+
+    assert get_offset_custom_or_inherit("inherit", since, until, zone) == offset
+    assert shifted == (expected_since, expected_until)
+    assert [bound.fold for bound in shifted if bound is not None] == [0, 0]
+    # The chart query shifts the filter's own text by that offset instead.
+    assert (
+        get_since_until_from_time_range(
+            time_range=format_time_range(since, until, CHICAGO),
+            time_shift=offset,
+            now=datetime(2026, 11, 5, tzinfo=CHICAGO),
+            wall_clock_shift=zone is None,
+        )[0]
+        == expected_since
+    )
+
+
+def test_format_time_range_keeps_open_bounds_and_the_second_pass() -> None:
+    second = datetime(2026, 11, 1, 1, 30, fold=1)
+    assert format_time_range(None, second, CHICAGO) == (
+        "None : 2026-11-01 01:30:00-06:00"
+    )
+    assert format_time_range(datetime(2026, 7, 1), second, None, sep="T") == (
+        "2026-07-01T00:00:00 : 2026-11-01T01:30:00"
+    )

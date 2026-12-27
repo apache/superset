@@ -54,6 +54,7 @@ export type CheckRequest = {
   levels: Level[];
   ranges: { key: string; time_range: string }[];
   on_dashboard: boolean;
+  datasource?: { id: number; type: string };
 };
 
 export type CheckFailure = {
@@ -71,6 +72,8 @@ export type CheckRange =
   | {
       since: string | null;
       until: string | null;
+      since_offset?: string;
+      until_offset?: string;
       line?: string;
       failures?: CheckFailure[];
     }
@@ -283,6 +286,8 @@ export function checkResult(request: CheckRequest, answer: CheckAnswer) {
           status: 'ok',
           since: range.since,
           until: range.until,
+          since_offset: range.since_offset,
+          until_offset: range.until_offset,
           line: range.line ?? limits.line,
           failures: range.failures ?? [],
         };

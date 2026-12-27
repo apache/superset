@@ -22,16 +22,20 @@ import copy
 import logging
 import re
 from collections.abc import Callable, Iterator, Mapping
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, cast, NamedTuple, TYPE_CHECKING
 
 from marshmallow import ValidationError
+from sqlalchemy.dialects.mssql.base import SMALLDATETIME
 
 from superset.common.chart_data import ChartDataResultType
 from superset.common.utils.time_range_utils import (
+    format_time_range,
     get_dataset_now,
+    get_dataset_parser_now,
     get_dataset_zone,
     get_offset_custom_or_inherit,
+    get_shift_zone,
     get_since_until_from_query_object,
     get_since_until_from_time_range,
     get_time_offset_range,
@@ -51,6 +55,7 @@ from superset.time_range_limits.policy import (
     date_range_failure,
     FEATURE_FLAG,
     get_effective_time_range_limits,
+    is_empty_window,
     load_global,
     load_level,
     naive_bound,
@@ -70,12 +75,14 @@ from superset.utils.core import (
     FilterOperator,
     is_adhoc_column,
 )
-from superset.utils.dates import normalize_time_bound
+from superset.utils.dates import format_time_bound, instant_key, local_wall_time
 
 if TYPE_CHECKING:
+    from zoneinfo import ZoneInfo
+
     from superset.common.query_context import QueryContext
     from superset.common.query_object import QueryObject
-    from superset.connectors.sqla.models import SqlaTable
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
     from superset.explorables.base import Explorable
     from superset.models.dashboard import Dashboard
     from superset.models.slice import Slice
@@ -159,17 +166,134 @@ def _grain_ceil(value: datetime, grain: str, weekday: int) -> datetime:
     return start if start == value else start + timedelta(days=7)
 
 
+def _small_datetime(value: datetime, engine: str, *, end: bool) -> datetime:
+    """
+    ``value`` as a server reads it into a ``SMALLDATETIME``, which holds whole minutes.
+
+    SQL Server rounds it to the nearest minute, 30 seconds up. Other engines have the
+    type too, but may not round it: SAP ASE does, and SQL Anywhere keeps the seconds.
+    There a start goes back to its minute and an end on to the next one, so the range
+    misses no period the server reads.
+    """
+    minute = value.replace(second=0, microsecond=0)
+    if value == minute:
+        return value
+    up = value.second >= 30 if engine == "mssql" else end
+    return minute + timedelta(minutes=1) if up else minute
+
+
+class _SqlClock(NamedTuple):
+    """
+    The clock the SQL of a time filter truncates its column on: that of the stored
+    values, UTC for a dataset with a timezone. The filter's own bounds, and the
+    limits, are on the clock the dataset shows.
+    """
+
+    datasource: SqlaTable
+    column: TableColumn
+    zone: ZoneInfo | None
+
+    def stored(self, value: datetime) -> datetime:
+        """``value`` as the time filter compares it, see ``adjust_time_bounds``."""
+        stored, _open = self.datasource.adjust_time_bounds(value, None, self.column)
+        return cast(datetime, stored)
+
+    def compared(self, value: datetime, *, end: bool) -> datetime:
+        """
+        ``value`` as the server compares it: what the text of the SQL carries, in the
+        precision of the column's type.
+        """
+        bound = self.carried(value, end=end)
+        spec = self.datasource.db_engine_spec
+        if isinstance(spec.get_sqla_column_type(self.column.type), SMALLDATETIME):
+            return _small_datetime(bound, spec.engine, end=end)
+        return bound
+
+    def carried(self, value: datetime, *, end: bool) -> datetime:
+        """
+        ``value`` as the text of the SQL carries it, which can be less than
+        ``stored`` gives: SQLite writes whole seconds, and a text column what its
+        format holds. The earliest time with the same text makes the same query.
+
+        A start always loses its fraction of a second. Some servers round it after
+        reading the text, and a start that is too early only makes the range longer.
+        """
+        bound = self.stored(value)
+        if not end:
+            bound = bound.replace(microsecond=0)
+        text = self.datasource.time_filter_literal(bound, self.column)
+        second = bound.replace(microsecond=0)
+        minute = second.replace(second=0)
+        hour = minute.replace(minute=0)
+        millisecond = bound.replace(microsecond=bound.microsecond // 1000 * 1000)
+        for cut in (hour.replace(hour=0), hour, minute, second, millisecond):
+            if self.datasource.time_filter_literal(cut, self.column) == text:
+                return cut
+        return bound
+
+    def shown(self, bucket: datetime, value: datetime) -> datetime:
+        """``bucket``, which ``value`` was rounded to, back on the limits' clock."""
+        if self.zone is not None:
+            return local_wall_time(bucket.replace(tzinfo=timezone.utc), self.zone)
+        # The Hours offset moves a naive bound, not one with a UTC offset.
+        return bucket + (cast(datetime, naive_bound(value)) - self.stored(value))
+
+    @property
+    def may_compare_dates(self) -> bool:
+        """
+        Whether the engine may compare a bucket of days with the date of a bound.
+
+        Some engines truncate to a ``DATE``, and convert a bound written as plain
+        text to match, which drops its time. SQLite compares both as text, time
+        included.
+        """
+        from superset.db_engine_specs.sqlite import SqliteEngineSpec
+
+        if issubclass(self.datasource.db_engine_spec, SqliteEngineSpec):
+            return False
+        literal = self.datasource.time_filter_literal(datetime(2000, 1, 1), self.column)
+        return literal.startswith("'")
+
+
+def _sql_clock(datasource: Explorable | None, column: str) -> _SqlClock | None:
+    """
+    The clock the SQL truncates ``column`` on, or ``None`` when it is the clock the
+    limits use: the dataset has no timezone or Hours offset, or the column holds
+    calendar dates, which neither moves.
+    """
+    zone = get_dataset_zone(datasource)
+    if zone is None and not getattr(datasource, "offset", 0):
+        return None
+    if not callable(getattr(datasource, "adjust_time_bounds", None)):
+        return None
+    table = cast("SqlaTable", datasource)
+    time_column = next(
+        (col for col in table.columns if col.column_name == column), None
+    )
+    if time_column is None or table.is_calendar_date_column(time_column):
+        return None
+    return _SqlClock(table, time_column, zone)
+
+
 def _with_grain(
-    grain: Any, since: datetime | None, until: datetime | None
+    grain: Any,
+    since: datetime | None,
+    until: datetime | None,
+    datasource: Explorable | None,
+    column: str,
 ) -> tuple[datetime | None, datetime | None]:
     """
-    The range a filter covers when the SQL compares its column truncated to
+    The range a filter covers when the SQL compares its ``column`` truncated to
     ``grain``: every row whose period starts in ``[since, until)``. An unknown grain
     is open on both sides, so ``_combine`` drops it when the same comparison has a
-    closed range. For a day or coarser grain ``since`` starts at midnight, as engines
-    that truncate to a ``DATE`` compare it. An end past the calendar's edge is open.
-    A bound with a UTC offset is bucketed as its naive UTC time, as the SQL buckets
-    it, see ``naive_bound``.
+    closed range. An end past the calendar's edge is open.
+
+    The periods are those of the SQL, which start on the clock of the stored values,
+    see ``_sql_clock``: the bounds, as the server compares them, are rounded on it and
+    converted back. Both go to the next period, where the rows really start and end.
+    ``since`` stays where it is, or starts at midnight for a day or coarser grain,
+    when that clock is the limits' own, and on engines that may compare the dates
+    alone.
     """
     if not grain:
         return since, until
@@ -182,23 +306,31 @@ def _with_grain(
     else:
         return None, None
     shift = timedelta(days=label)
-    if since is not None:
+    whole_days = _FIXED_GRAINS.get(grain, timedelta(days=1)) >= timedelta(days=1)
+    clock = _sql_clock(datasource, column)
+    zone = get_dataset_zone(datasource)
+
+    def rounded(value: datetime | None, *, end: bool) -> datetime | None:
+        if value is None:
+            return None
         try:
-            since = normalize_time_bound(since)
-            if _FIXED_GRAINS.get(grain, timedelta(days=1)) >= timedelta(days=1):
-                since = since.replace(hour=0, minute=0, second=0, microsecond=0)
-            since = min(
-                [since, *(_grain_ceil(since - shift, grain, w) for w in weekdays)]
+            bound = cast(
+                datetime,
+                clock.compared(value, end=end) if clock else naive_bound(value, zone),
             )
+            keeps_start = clock is None or (whole_days and clock.may_compare_dates)
+            if not end and keeps_start and whole_days:
+                bound = bound.replace(hour=0, minute=0, second=0, microsecond=0)
+            starts = [_grain_ceil(bound - shift, grain, day) for day in weekdays]
+            if end:
+                bucket = max(starts)
+            else:
+                bucket = min([bound, *starts] if keeps_start else starts)
+            return clock.shown(bucket, value) if clock else bucket
         except (OverflowError, ValueError):
-            since = None
-    if until is not None:
-        try:
-            until = normalize_time_bound(until)
-            until = max(_grain_ceil(until - shift, grain, w) for w in weekdays)
-        except (OverflowError, ValueError):
-            until = None
-    return since, until
+            return None
+
+    return rounded(since, end=False), rounded(until, end=True)
 
 
 def _bounding_filters(
@@ -326,7 +458,8 @@ def get_sourced_query_ranges(
     column_names = {col.column_name for col in datasource.columns}
     dttm_col = granularity if granularity in column_names else None
 
-    now = get_dataset_now(datasource)
+    now = get_dataset_parser_now(datasource)
+    zone = get_dataset_zone(datasource)
     ranges: list[ColumnRange] = []
     if granularity and result_type != ChartDataResultType.SAMPLES:
         since, until = query.get("from_dttm"), query.get("to_dttm")
@@ -352,6 +485,7 @@ def get_sourced_query_ranges(
             filters,
             lambda flt: ((kind, positions.get(id(flt))), *shifted),
             now,
+            zone,
         )
     )
 
@@ -364,10 +498,10 @@ def get_sourced_query_ranges(
         ranges.extend(_time_offset_ranges(query_object, filters, now))
     if _is_templated(datasource):
         return [
-            (naive_bound(since), naive_bound(until), offset, origins)
+            (naive_bound(since, zone), naive_bound(until, zone), offset, origins)
             for _column, since, until, offset, origins in ranges
         ] + ranking_ranges
-    return [*_combine(ranges), *ranking_ranges]
+    return [*_combine(ranges, zone), *ranking_ranges]
 
 
 def _filter_ranges(
@@ -376,13 +510,14 @@ def _filter_ranges(
     filters: list[tuple[str, dict[str, Any]]],
     origins_of: Callable[[dict[str, Any]], tuple[Origin, ...]],
     now: datetime | None,
+    zone: ZoneInfo | None,
 ) -> list[ColumnRange]:
     """
     The range of each bounding filter, on its column. The pair an Interval
     annotation layer's overlap wrote gives one range, ``[since, until)`` on the
     start column, see ``_interval_overlap_pair``.
     """
-    overlap = _interval_overlap_pair(query_object, filters)
+    overlap = _interval_overlap_pair(query_object, filters, zone)
     ranges: list[ColumnRange] = []
     for column, flt in filters:
         value = flt.get("val")
@@ -398,7 +533,9 @@ def _filter_ranges(
             ranges.append(
                 (
                     column,
-                    *_with_grain(flt.get("grain"), since, until),
+                    *_with_grain(
+                        flt.get("grain"), since, until, query_object.datasource, column
+                    ),
                     None,
                     origins_of(flt),
                 )
@@ -427,7 +564,9 @@ def mark_interval_overlap(
 
 
 def _interval_overlap_pair(
-    query_object: QueryObject, filters: list[tuple[str, dict[str, Any]]]
+    query_object: QueryObject,
+    filters: list[tuple[str, dict[str, Any]]],
+    zone: ZoneInfo | None,
 ) -> tuple[dict[str, Any], dict[str, Any]] | None:
     """
     The ``(start, end)`` filters of a query marked by ``mark_interval_overlap``,
@@ -448,8 +587,8 @@ def _interval_overlap_pair(
         len(start) == 1
         and len(end) == 1
         and start[0] is not end[0]
-        and start[0].get("val") == f" : {until}"
-        and end[0].get("val") == f"{since} : "
+        and start[0].get("val") == f" : {format_time_bound(until, zone)}"
+        and end[0].get("val") == f"{format_time_bound(since, zone)} : "
     ):
         return start[0], end[0]
     return None
@@ -475,7 +614,7 @@ def _inline_series_ranges(
         and spec.time_groupby_inline
     ):
         ranking_filters = [entry for entry in ranges if entry[4][0][0] != "granularity"]
-        return _combine(ranking_filters) or (
+        return _combine(ranking_filters, get_dataset_zone(datasource)) or (
             [(None, None, None, ())] if has_temporal_column(datasource) else []
         )
 
@@ -712,6 +851,7 @@ def _semantic_query_ranges(  # pylint: disable=too-many-arguments
         since, until = get_since_until_from_time_range(
             time_range=value,
             time_shift=offset if not is_time_series else None,
+            now=get_dataset_parser_now(query_object.datasource),
         )
         if since is not None or until is not None:
             ranges.append((column, since, until, offset, ((kind, index), *comparison)))
@@ -756,7 +896,9 @@ def _granularity(datasource: Explorable, query: Mapping[str, Any]) -> str | None
     return granularity
 
 
-def _combine(ranges: list[ColumnRange]) -> list[SourcedRange]:
+def _combine(
+    ranges: list[ColumnRange], zone: ZoneInfo | None = None
+) -> list[SourcedRange]:
     """
     The overlap of the ranges on each column, per time comparison, in the order
     each column first appears.
@@ -766,14 +908,18 @@ def _combine(ranges: list[ColumnRange]) -> list[SourcedRange]:
     comparison has a closed range: it adds no clause to the SQL. A column whose
     ranges don't overlap gives its ranges each alone. A range with no column stays
     on its own. A combined range names the origins of every range in it. A
-    bound with a UTC offset is combined as its naive UTC time, see
-    ``naive_bound``.
+    bound with a UTC offset is combined as its naive UTC time, or as local time in
+    ``zone``, see ``naive_bound``.
     """
+
+    def instant(value: datetime) -> timedelta:
+        return instant_key(value, zone)
+
     groups: dict[Any, list[SourcedRange]] = {}
     for index, (column, since, until, offset, origins) in enumerate(ranges):
         key = index if column is None else (column, offset)
         groups.setdefault(key, []).append(
-            (naive_bound(since), naive_bound(until), offset, origins)
+            (naive_bound(since, zone), naive_bound(until, zone), offset, origins)
         )
 
     combined: dict[Any, SourcedRange] = {}
@@ -781,8 +927,8 @@ def _combine(ranges: list[ColumnRange]) -> list[SourcedRange]:
         sinces = [since for since, _until, _offset, _o in group if since is not None]
         untils = [until for _since, until, _offset, _o in group if until is not None]
         combined[key] = (
-            max(sinces) if sinces else None,
-            min(untils) if untils else None,
+            max(sinces, key=instant) if sinces else None,
+            min(untils, key=instant) if untils else None,
             group[0][2],
             tuple(
                 dict.fromkeys(origin for *_r, origins in group for origin in origins)
@@ -796,7 +942,7 @@ def _combine(ranges: list[ColumnRange]) -> list[SourcedRange]:
 
     result: list[SourcedRange] = []
     for key, (since, until, offset, origins) in combined.items():
-        if since is not None and until is not None and since > until:
+        if since is not None and until is not None and instant(since) > instant(until):
             result.extend(groups[key])
         elif not (
             isinstance(key, tuple)
@@ -817,43 +963,59 @@ def _time_offset_ranges(
     if not outer_since or not outer_until:
         return []
 
+    zone = get_dataset_zone(query_object.datasource)
     ranges: list[ColumnRange] = []
     for position, name in enumerate(query_object.time_offsets):
         origins: tuple[Origin, ...] = (("time_comparison", position),)
         offset = name
         try:
             is_date_range = is_valid_date_range(offset)
+            shift_zone = get_shift_zone(offset, outer_since, outer_until, zone)
             if not is_date_range and (is_valid_date(offset) or offset == "inherit"):
-                offset = get_offset_custom_or_inherit(offset, outer_since, outer_until)
-            since, until = get_time_offset_range(offset, outer_since, outer_until)
+                offset = get_offset_custom_or_inherit(
+                    offset, outer_since, outer_until, shift_zone
+                )
+            since, until = get_time_offset_range(
+                offset, outer_since, outer_until, shift_zone
+            )
         except (ValueError, QueryObjectValidationError):
             continue
         ranges.append((None, since, until, name, origins))
-        # The helper range and its rewrites bound no column of their own.
-        rewritten: list[tuple[str | None, Any, datetime | None, datetime | None]] = (
-            [(None, None, since, until)] if query_object.time_shift else []
-        )
+        # The helper range and its rewrites bound no column of their own. A rewrite
+        # is still truncated as the column of the filter it was written to.
+        rewritten: list[
+            tuple[str | None, str, Any, datetime | None, datetime | None]
+        ] = [(None, "", None, since, until)] if query_object.time_shift else []
         for column, flt in [] if is_date_range else filters:
             if grain := flt.get("grain"):
-                rewritten.append((None, grain, since, until))
+                rewritten.append((None, column, grain, since, until))
             if isinstance(value := flt.get("val"), str):
                 rewritten.append(
                     (
                         column,
+                        column,
                         grain,
                         *get_since_until_from_time_range(
-                            time_range=value, time_shift=offset, now=now
+                            time_range=value,
+                            time_shift=offset,
+                            now=now,
+                            wall_clock_shift=shift_zone is None,
                         ),
                     )
                 )
         ranges.extend(
             (
                 column,
-                *_with_grain(grain, *_as_filter(query_object, *pair)),
+                *_with_grain(
+                    grain,
+                    *_as_filter(query_object, *pair),
+                    query_object.datasource,
+                    truncated,
+                ),
                 name,
                 origins,
             )
-            for column, grain, *pair in rewritten
+            for column, truncated, grain, *pair in rewritten
         )
     return ranges
 
@@ -870,9 +1032,12 @@ def _as_filter(
     if since is None or until is None:
         return since, until
     return get_since_until_from_time_range(
-        time_range=f"{since} : {until}",
+        time_range=format_time_range(
+            since, until, get_dataset_zone(query_object.datasource)
+        ),
         time_shift=query_object.time_shift,
         extras=query_object.extras,
+        now=get_dataset_parser_now(query_object.datasource),
     )
 
 
@@ -1468,12 +1633,14 @@ def _bound_value_lists(
             and all(entry == (None, None, None) for entry in ranges)
             and (column := _value_list_column(datasource, query_object)) is not None
         ):
-            if since == until:
+            if is_empty_window(window, limits.zone):
                 is_native = False
             else:
                 query_object.granularity = column
                 query_object.from_dttm, query_object.to_dttm = since, until
-                query_object.time_range = f"{since.isoformat()} : {until.isoformat()}"
+                query_object.time_range = format_time_range(
+                    since, until, get_dataset_zone(datasource), sep="T"
+                )
                 query_object.folded_time_range_filters = []
                 query_context.limit_value_list_window = True
                 ranges = get_query_ranges(datasource, query_object, result_type)
@@ -1517,7 +1684,7 @@ def column_values_window(datasource: Explorable) -> TimeWindow | None:
         if limits is None or (window := value_list_window(limits, now)) is None:
             return None
         since, until = window
-        if since == until:
+        if is_empty_window(window, limits.zone):
             validate_date_range(
                 None, None, limits, timezone=_limits_timezone(datasource, now)
             )
@@ -1706,7 +1873,6 @@ def _check_limits(
 
     dashboard_id = dashboard.id if dashboard is not None else None
     timezone = _limits_timezone(datasource, now)
-    zone = get_dataset_zone(datasource)
     for ranges, allow_open in checks:
         for since, until, offset in ranges:
             if allow_open and since is None and until is None:
@@ -1719,7 +1885,6 @@ def _check_limits(
                 dashboard_id=dashboard_id,
                 filter_preview=filter_preview,
                 timezone=timezone,
-                zone=zone,
             )
 
 

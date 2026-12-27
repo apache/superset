@@ -663,7 +663,11 @@ With a dataset timezone set:
   to UTC before they are compared with the stored values.
 - Relative ranges such as `Current day`, `Last week` or `now` are resolved on
   that zone's clock, so "today" is the local date even when the server's date
-  differs.
+  differs. The Explore filter pill and **Actual time range** use the same
+  clock.
+- Ranges in hours, minutes and seconds are the time that really passes, so
+  "Last hour" is one hour when the clocks change. In the hour that repeats when
+  they go back, **Actual time range** adds the UTC offset to tell the two apart.
 - Timestamps in the results are shown in that zone. Values stored without a
   timezone are treated as UTC.
 - Charts with a time grain still group in UTC, and only the bucket labels move

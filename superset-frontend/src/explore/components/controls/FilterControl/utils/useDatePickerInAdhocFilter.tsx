@@ -16,10 +16,13 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ReactElement } from 'react';
+import { ReactElement, useMemo } from 'react';
 
 import { t } from '@apache-superset/core/translation';
-import { getExtensionsRegistry } from '@superset-ui/core';
+import {
+  getExtensionsRegistry,
+  parseTimeRangeDatasource,
+} from '@superset-ui/core';
 import { Dataset, isTemporalColumn } from '@superset-ui/chart-controls';
 import DateFilterControl from 'src/explore/components/controls/DateFilterControl/DateFilterLabel';
 import ControlHeader from 'src/explore/components/ControlHeader';
@@ -40,6 +43,10 @@ export const useDatePickerInAdhocFilter = ({
 }: DatePickerInFilterProps): ReactElement | undefined => {
   const onTimeRangeChange = (val: string) => onChange(columnName ?? '', val);
   const timeRangeLimits = useExploreTimeRangeLimits();
+  const rangeDatasource = useMemo(
+    () => parseTimeRangeDatasource(datasource),
+    [datasource.id, datasource.type],
+  );
 
   const extensionsRegistry = getExtensionsRegistry();
 
@@ -55,6 +62,7 @@ export const useDatePickerInAdhocFilter = ({
         value={timeRange}
         name="time_range"
         onChange={onTimeRangeChange}
+        datasource={rangeDatasource}
         {...(timeRangeLimits && { timeRangeLimits })}
       />
     </>

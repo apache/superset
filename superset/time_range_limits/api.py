@@ -34,7 +34,12 @@ from superset.commands.chart.exceptions import (
     TimeRangeParseFailError,
 )
 from superset.commands.exceptions import CommandException, CommandInvalidError
-from superset.common.utils.time_range_utils import get_dataset_now
+from superset.common.utils.time_range_utils import (
+    get_dataset_now,
+    get_dataset_parser_now,
+    get_dataset_zone,
+    load_optional_datasource,
+)
 from superset.daos.exceptions import DatasourceNotFound
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
@@ -77,7 +82,8 @@ from superset.time_range_limits.schemas import (
     TimeRangeLimitsResponseSchema,
 )
 from superset.utils.core import DatasourceType, error_msg_from_exception, get_user_id
-from superset.utils.date_parser import get_since_until
+from superset.utils.date_parser import get_since_until, reference_now
+from superset.utils.dates import repeated_bound_offsets
 from superset.utils.error_sanitization import sanitize_superset_errors
 from superset.views.base_api import (
     BaseSupersetApi,
@@ -90,6 +96,8 @@ from superset.views.error_handling import (
 )
 
 if TYPE_CHECKING:
+    from zoneinfo import ZoneInfo
+
     from superset.explorables.base import Explorable
 
 logger = logging.getLogger(__name__)
@@ -200,11 +208,14 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 
 
-def _range(query_index: int, sourced: SourcedRange) -> dict[str, Any]:
+def _range(
+    query_index: int, sourced: SourcedRange, zone: ZoneInfo | None
+) -> dict[str, Any]:
     since, until, offset, origins = sourced
     return {
         "since": _iso(since),
         "until": _iso(until),
+        **repeated_bound_offsets(since, until, zone),
         "time_offset": offset,
         "source": [
             {"kind": kind, "query_index": query_index, "index": index}
@@ -227,10 +238,11 @@ def _answer(
             503,
             _errors([unavailable_error(source="dashboard", field="dashboardId")]),
         )
+    zone = get_dataset_zone(datasource)
     return {
         "key": key,
         "status": "ok",
-        "ranges": [_range(index, sourced) for index, sourced in found.ranges],
+        "ranges": [_range(index, sourced, zone) for index, sourced in found.ranges],
         "dataset_id": datasource.id
         if datasource.type == DatasourceType.TABLE
         else None,
@@ -283,7 +295,10 @@ _OPEN_TIME_FILTER_RANGE: dict[str, Any] = {
 
 
 def _judged_limits(
-    answer: dict[str, Any], levels: dict[str, Any], now: datetime
+    answer: dict[str, Any],
+    levels: dict[str, Any],
+    now: datetime,
+    zone: ZoneInfo | None,
 ) -> ResolvedTimeRangeLimits | None:
     """
     The limits the query check holds one chart to: the global policy, the
@@ -307,11 +322,14 @@ def _judged_limits(
     ]
     if answer["dashboard_id"] is not None:
         chart_levels.append({"source": "dashboard", "policy": levels["dashboard"]})
-    return resolve_time_range_limits(parse_check_levels(chart_levels), now)
+    return resolve_time_range_limits(parse_check_levels(chart_levels), now, zone)
 
 
-def _parse(value: str | None) -> datetime | None:
-    return datetime.fromisoformat(value) if value else None
+def _parse(chart_range: dict[str, Any], bound: str) -> datetime | None:
+    """A bound of one of ``_range``'s answers, on the pass its offset names."""
+    if not (value := chart_range[bound]):
+        return None
+    return datetime.fromisoformat(value + chart_range.get(f"{bound}_offset", ""))
 
 
 def _judge(
@@ -321,6 +339,7 @@ def _judge(
     *,
     open_time_filter: bool,
     explore: bool,
+    zone: ZoneInfo | None = None,
 ) -> dict[str, Any]:
     """
     One chart's ranges judged as the query check would: every failure of every
@@ -335,7 +354,7 @@ def _judge(
         "limits": {"earliest_start": None},
     }
     try:
-        limits = _judged_limits(answer, levels, now)
+        limits = _judged_limits(answer, levels, now, zone)
     except TimeRangeLimitsInvalidError:
         return unavailable
     if limits is None:
@@ -348,8 +367,8 @@ def _judge(
             failures += [
                 {**failure_payload(failure), "range": chart_range}
                 for failure in date_range_failures(
-                    _parse(chart_range["since"]),
-                    _parse(chart_range["until"]),
+                    _parse(chart_range, "since"),
+                    _parse(chart_range, "until"),
                     limits,
                     time_offset=chart_range["time_offset"],
                     dashboard_id=answer["dashboard_id"],
@@ -460,6 +479,7 @@ class ChartRangesRestApi(BaseSupersetApi):
                             get_dataset_now(datasource) or now,
                             open_time_filter=entry.get("open_time_filter") is True,
                             explore=entry.get("wording") == "explore",
+                            zone=get_dataset_zone(datasource),
                         )
                     )
         return self.response(
@@ -473,15 +493,21 @@ class ChartRangesRestApi(BaseSupersetApi):
         )
 
 
-def _checked_range(key: str, time_range: str) -> CheckedRange:
+def _checked_range(
+    key: str,
+    time_range: str,
+    now: datetime | None = None,
+    zone: ZoneInfo | None = None,
+) -> CheckedRange:
     """One range resolved as ``/api/v1/time_range/`` resolves it, or its error."""
     try:
-        since, until = get_since_until(
-            relative_start=current_app.config["DEFAULT_RELATIVE_START_TIME"],
-            relative_end=current_app.config["DEFAULT_RELATIVE_END_TIME"],
-            time_range=time_range,
-        )
-        since, until = naive_bound(since), naive_bound(until)
+        with reference_now(now):
+            since, until = get_since_until(
+                relative_start=current_app.config["DEFAULT_RELATIVE_START_TIME"],
+                relative_end=current_app.config["DEFAULT_RELATIVE_END_TIME"],
+                time_range=time_range,
+            )
+        since, until = naive_bound(since, zone), naive_bound(until, zone)
     except (
         ValueError,
         OverflowError,
@@ -561,17 +587,41 @@ class TimeRangeCheckRestApi(BaseSupersetApi):
             data = TimeRangeCheckRequestSchema().load(body)
         except ValidationError as error:
             return self.response_400(message=error.messages)
+        datasource = None
+        if (requested := data.get("datasource")) is not None:
+            try:
+                datasource = load_optional_datasource(
+                    requested.get("id"), requested.get("type")
+                )
+            except QueryObjectValidationError as error:
+                return self.response_400(message=error.message)
+            except DatasourceNotFound:
+                return self.response_404()
+        parser_now = (
+            get_dataset_parser_now(datasource) if datasource is not None else None
+        )
+        zone = get_dataset_zone(datasource) if datasource is not None else None
         ranges = [
-            _checked_range(entry["key"], entry["time_range"])
+            _checked_range(entry["key"], entry["time_range"], parser_now, zone)
             for entry in data["ranges"]
         ]
         # Read after every range is resolved, as chart_ranges does, so the
         # call's own run time never breaks a look-forward bound.
-        now = datetime.now()
+        now = (
+            get_dataset_now(datasource) or datetime.now()
+            if datasource is not None
+            else datetime.now()
+        )
+        timezone = zone.key if zone is not None else None
         return self.response(
             200,
             result=check_time_ranges(
-                data["levels"], ranges, now, on_dashboard=data["on_dashboard"]
+                data["levels"],
+                ranges,
+                now,
+                on_dashboard=data["on_dashboard"],
+                timezone=timezone,
+                zone=zone,
             ),
         )
 

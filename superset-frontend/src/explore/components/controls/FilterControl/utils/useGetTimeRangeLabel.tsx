@@ -17,7 +17,12 @@
  * under the License.
  */
 import { useEffect, useState } from 'react';
-import { NO_TIME_RANGE, fetchTimeRange } from '@superset-ui/core';
+import {
+  NO_TIME_RANGE,
+  fetchTimeRange,
+  parseTimeRangeDatasource,
+  type TimeRangeDatasource,
+} from '@superset-ui/core';
 import { Operators } from 'src/explore/constants';
 import AdhocFilter from '../AdhocFilter';
 import { ExpressionTypes } from '../types';
@@ -27,50 +32,70 @@ interface Results {
   title?: string;
 }
 
-export const useGetTimeRangeLabel = (adhocFilter: AdhocFilter): Results => {
+export const useGetTimeRangeLabel = (
+  adhocFilter: AdhocFilter,
+  datasource?: TimeRangeDatasource | Record<string, unknown>,
+): Results => {
+  const { id: datasourceId, type: datasourceType } =
+    parseTimeRangeDatasource(datasource) ?? {};
+  const { comparator, expressionType, operator, subject } = adhocFilter;
   const [actualTimeRange, setActualTimeRange] = useState<Results>({});
 
+  // Keyed by what the label is resolved from, not by the objects that carry it:
+  // the same dataset passed as a new object must not fetch again, and another
+  // dataset must, as its timezone can resolve the same range differently.
   useEffect(() => {
     if (
-      adhocFilter.operator !== Operators.TemporalRange ||
-      adhocFilter.expressionType !== ExpressionTypes.Simple
+      operator !== Operators.TemporalRange ||
+      expressionType !== ExpressionTypes.Simple
     ) {
       setActualTimeRange({});
+      return undefined;
     }
-    if (
-      adhocFilter.operator === Operators.TemporalRange &&
-      adhocFilter.comparator === NO_TIME_RANGE
-    ) {
+    if (comparator === NO_TIME_RANGE) {
       setActualTimeRange({
-        actualTimeRange: `${adhocFilter.subject} (${NO_TIME_RANGE})`,
+        actualTimeRange: `${subject} (${NO_TIME_RANGE})`,
         title: NO_TIME_RANGE,
       });
+      return undefined;
     }
 
-    if (
-      adhocFilter.operator === Operators.TemporalRange &&
-      adhocFilter.expressionType === ExpressionTypes.Simple &&
-      adhocFilter.comparator !== NO_TIME_RANGE &&
-      actualTimeRange.title !== adhocFilter.comparator
-    ) {
-      fetchTimeRange(
-        adhocFilter.comparator as string,
-        adhocFilter.subject as string,
-      ).then(({ value, error }) => {
-        if (error) {
-          setActualTimeRange({
-            actualTimeRange: `${adhocFilter.subject} (${adhocFilter.comparator})`,
-            title: error,
-          });
-        } else {
-          setActualTimeRange({
-            actualTimeRange: value ?? '',
-            title: adhocFilter.comparator as string | undefined,
-          });
-        }
-      });
-    }
-  }, [adhocFilter]);
+    let cancelled = false;
+    fetchTimeRange(
+      comparator as string,
+      subject as string,
+      undefined,
+      undefined,
+      ...(datasourceId !== undefined && datasourceType !== undefined
+        ? [{ id: datasourceId, type: datasourceType }]
+        : []),
+    ).then(({ value, error }) => {
+      if (cancelled) {
+        return;
+      }
+      if (error) {
+        setActualTimeRange({
+          actualTimeRange: `${subject} (${comparator})`,
+          title: error,
+        });
+      } else {
+        setActualTimeRange({
+          actualTimeRange: value ?? '',
+          title: comparator as string | undefined,
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    comparator,
+    datasourceId,
+    datasourceType,
+    expressionType,
+    operator,
+    subject,
+  ]);
 
   return actualTimeRange;
 };

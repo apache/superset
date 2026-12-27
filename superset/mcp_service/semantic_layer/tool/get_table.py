@@ -42,6 +42,7 @@ from superset.common.tabular_query import (
     execute_tabular_query,
     validate_query_names,
 )
+from superset.common.utils.time_range_utils import get_dataset_parser_now
 from superset.exceptions import OAuth2Error, OAuth2RedirectError, SupersetException
 from superset.extensions import event_logger
 from superset.mcp_service.chart.query_result import validate_query_result_envelope
@@ -117,6 +118,7 @@ class _ResolvedDatasource:
     grain_column: str | None = None
     valid_grains: dict[str, dict[str, str]] | None = None
     temporal_columns: set[str] = field(default_factory=set)
+    datasource: Any = None
 
 
 def _time_column_error(
@@ -200,6 +202,7 @@ def _resolve_builtin_dataset(
         valid_columns,
         valid_metrics,
         temporal_columns=valid_dttm_columns,
+        datasource=dataset,
     )
 
 
@@ -603,6 +606,7 @@ def _build_query_dict(
     request: GetTableRequest,
     time_col: str | None,
     grain_column: str | None = None,
+    datasource: Any = None,
 ) -> dict[str, Any]:
     """Assemble the query dict for QueryContextFactory."""
     query: dict[str, Any] = build_query_dict(
@@ -626,6 +630,7 @@ def _build_query_dict(
         order=[(name, request.order_desc) for name in request.order_by],
         order_desc=request.order_desc,
         rewrite_one_sided_time_range=request.view_id is not None,
+        now=get_dataset_parser_now(datasource) if datasource is not None else None,
     )
 
     # Preserve explicit null separately from Explore's cleared BASE_AXIS grain.
@@ -787,7 +792,9 @@ async def _run_get_table_query(
             )
 
     await ctx.report_progress(3, 5, "Building query")
-    query_dict = _build_query_dict(request, resolved.time_col, resolved.grain_column)
+    query_dict = _build_query_dict(
+        request, resolved.time_col, resolved.grain_column, resolved.datasource
+    )
 
     await ctx.debug("Query dict: %s" % (sorted(query_dict.keys()),))
     await ctx.report_progress(4, 5, "Executing query")

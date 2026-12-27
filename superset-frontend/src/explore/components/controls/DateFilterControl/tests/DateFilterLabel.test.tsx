@@ -1787,6 +1787,31 @@ test('with limits on, an empty range that fits the limits warns without blocking
   expect(onChange).toHaveBeenCalledWith('2025-05-01 : 2025-05-01');
 });
 
+test('with limits on, both passes of a repeated hour are not an empty range', async () => {
+  const lastHour = 'DATEADD(DATETIME("now"), -1, hour) : now';
+  const bounds = {
+    since: '2026-11-01T01:30:00',
+    until: '2026-11-01T01:30:00',
+    until_offset: '-06:00',
+  };
+  mockTimeRangeCheck({
+    ranges: { [lastHour]: { ...bounds, since_offset: '-05:00' } },
+  });
+  renderPicker(lastHour, limitsOn());
+  await openPicker();
+
+  await waitFor(() =>
+    expect(
+      within(row()).getByText(
+        '2026-11-01T01:30:00 (UTC-05:00) ≤ col < 2026-11-01T01:30:00 (UTC-06:00)',
+      ),
+    ).toBeVisible(),
+  );
+  expect(
+    within(row()).queryByText(EMPTY_TIME_RANGE_WARNING),
+  ).not.toBeInTheDocument();
+});
+
 test('with limits on, the empty range warning clears once the end is corrected', async () => {
   const onChange = renderPicker('2025-05-01 : 2025-05-01', limitsOn());
   await openPicker();
@@ -4051,4 +4076,58 @@ test('limits that stay the same while the picker is open move nothing', async ()
   rerender(seventyFiveDays(spanDays(60)));
 
   expect(other).toHaveFocus();
+});
+
+test('a passed dataset does not retrigger fetches on rerender', async () => {
+  const { rerender } = render(
+    setup({
+      ...defaultProps,
+      value: 'Last week',
+      datasource: { id: 7, type: 'table' },
+    }),
+  );
+  await waitFor(() => expect(mockedFetchTimeRange).toHaveBeenCalled());
+  const calls = mockedFetchTimeRange.mock.calls.length;
+
+  rerender(
+    setup({
+      ...defaultProps,
+      value: 'Last week',
+      datasource: { id: 7, type: 'table' },
+    }),
+  );
+  await act(async () => {
+    await new Promise(done => setTimeout(done, 0));
+  });
+  expect(mockedFetchTimeRange.mock.calls.length).toBe(calls);
+  expect(mockedFetchTimeRange).toHaveBeenCalledWith(
+    'Last week',
+    'col',
+    undefined,
+    undefined,
+    { id: 7, type: 'table' },
+  );
+});
+
+test('a passed dataset does not retrigger limit checks on rerender', async () => {
+  mockServer();
+  const props = {
+    ...defaultProps,
+    value: 'Last week',
+    timeRangeLimits: limitsOn(),
+    datasource: { id: 7, type: 'table' },
+  };
+  const { rerender } = render(setup(props));
+  await waitFor(() => expect(timeRangeRequests().length).toBeGreaterThan(0));
+  await settled();
+  const count = timeRangeRequests().length;
+
+  rerender(
+    setup({
+      ...props,
+      datasource: { id: 7, type: 'table' },
+    }),
+  );
+  await settled();
+  expect(timeRangeRequests().length).toBe(count);
 });

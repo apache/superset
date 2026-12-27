@@ -154,6 +154,7 @@ as `('50%', '%%')`, not as a `LIKE` pattern.
 ### Time Filters
 
 `get_time_filter()` is the standard way to reference the selected time range in a virtual dataset.
+When the dataset has a timezone, relative ranges such as `Current day` resolve on that zone's clock.
 It returns a `TimeFilter` object with `from_expr` and `to_expr` — fully-formatted SQL expressions
 that should be used directly in `WHERE` clauses without quoting.
 

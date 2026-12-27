@@ -127,6 +127,15 @@ import {
   useScopedTimeRangeLimits,
 } from './useFilterTimeRangeLimits';
 import {
+  singleScopeDatasource,
+  useChartDatasetIds,
+} from 'src/dashboard/components/nativeFilters/FilterBar/utils';
+import { useChartIds } from 'src/dashboard/util/charts/useChartIds';
+import {
+  createChartLayoutItemMap,
+  getChartIdsInFilterScope,
+} from 'src/dashboard/util/getChartIdsInFilterScope';
+import {
   DefaultLimitsAlert,
   LimitsUnavailableAlert,
   PreviewAfterSaveAlert,
@@ -483,9 +492,31 @@ const FiltersConfigForm = (
       ? customizationToEdit?.filterType
       : filterToEdit?.filterType || 'filter_select');
 
+  const filterScope = formFilter?.scope ?? filterToEdit?.scope;
   const scopedTimeRangeLimits = useScopedTimeRangeLimits(
     timeRangeLimits,
-    formFilter?.scope ?? filterToEdit?.scope,
+    filterScope,
+  );
+  const chartDatasetIds = useChartDatasetIds();
+  const chartIds = useChartIds();
+  const layout = useSelector(
+    (state: RootState) => state.dashboardLayout.present,
+  );
+  const chartsInScope =
+    filterScope && Array.isArray(filterScope.excluded) && chartIds
+      ? getChartIdsInFilterScope(
+          filterScope,
+          chartIds,
+          createChartLayoutItemMap(Object.values(layout)),
+        )
+      : undefined;
+  const parsedTimeRangeDatasource = singleScopeDatasource(
+    chartDatasetIds,
+    chartsInScope,
+  );
+  const timeRangeDatasource = useMemo(
+    () => parsedTimeRangeDatasource,
+    [parsedTimeRangeDatasource?.id, parsedTimeRangeDatasource?.type],
   );
   const limitsStatus = useFilterLimitsStatus({
     timeRangeLimits: scopedTimeRangeLimits,
@@ -870,9 +901,13 @@ const FiltersConfigForm = (
     form,
     filterId,
     setErroredFilters,
+    datasource: timeRangeDatasource,
   });
   if (pickerLimits) {
     newFormData.timeRangeLimits = pickerLimits;
+  }
+  if (timeRangeDatasource) {
+    newFormData.timeRangeDatasource = timeRangeDatasource;
   }
   const {
     preFilterPickerLimits,
@@ -2082,6 +2117,7 @@ const FiltersConfigForm = (
                                         >
                                           <DateFilterComponent
                                             name="time_range"
+                                            datasource={timeRangeDatasource}
                                             timeRangeLimits={
                                               preFilterPickerLimits
                                             }

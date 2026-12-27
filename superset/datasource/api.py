@@ -41,6 +41,7 @@ from superset.common.tabular_query import (
     validate_names,
     validate_query_names,
 )
+from superset.common.utils.time_range_utils import get_dataset_parser_now
 from superset.connectors.sqla.models import BaseDatasource, SqlaTable
 from superset.constants import CACHE_DISABLED_TIMEOUT
 from superset.daos.datasource import DatasourceDAO
@@ -1310,6 +1311,7 @@ class DatasourceRestApi(BaseSupersetApi):
             rewrite_one_sided_time_range=(
                 resolved.explorable.type == DatasourceType.SEMANTIC_VIEW.value
             ),
+            now=get_dataset_parser_now(resolved.explorable),
             limit=payload["limit"],
             offset=payload["offset"],
             order=[(term["column"], term["descending"]) for term in payload["order"]],

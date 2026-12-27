@@ -294,11 +294,13 @@ export function useDefaultTimeRangeCheck({
   form,
   filterId,
   setErroredFilters,
+  datasource,
 }: {
   status: ReturnType<typeof useFilterLimitsStatus>;
   form: FormInstance<NativeFiltersForm>;
   filterId: string;
   setErroredFilters: SetErroredFilters;
+  datasource?: { id: number; type: string };
 }) {
   const {
     checkDefaultTimeRange,
@@ -326,6 +328,7 @@ export function useDefaultTimeRangeCheck({
       timeRange,
       check: checkTimeRange(timeRange, loadedLimits.levels, {
         onDashboard: true,
+        datasource,
       }),
     };
     defaultCheckRequest.current = request;
@@ -344,6 +347,8 @@ export function useDefaultTimeRangeCheck({
     };
   }, [
     checkDefaultTimeRange,
+    datasource?.id,
+    datasource?.type,
     defaultTimeRange,
     defaultValuePath,
     form,
@@ -359,7 +364,7 @@ export function useDefaultTimeRangeCheck({
   const checkStoredTimeRange = (timeRange: string) =>
     defaultCheckRequest.current?.timeRange === timeRange
       ? defaultCheckRequest.current.check
-      : checkTimeRange(timeRange, loadedLimits?.levels ?? []);
+      : checkTimeRange(timeRange, loadedLimits?.levels ?? [], { datasource });
 
   let defaultValueMessage: string | undefined;
   if (limitsFailed) {

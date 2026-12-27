@@ -22,6 +22,7 @@ import {
   ensureIsArray,
   fetchTimeRange,
   getTimeOffset,
+  parseTimeRangeDatasource,
 } from '@superset-ui/core';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
 import { Tooltip } from '@superset-ui/core/components';
@@ -110,7 +111,13 @@ export default function PopKPI(props: PopKPIProps) {
     subtitleFontSize,
     dashboardTimeRange,
     showMetricName,
+    datasource,
   } = props;
+  const parsedDatasource = parseTimeRangeDatasource(datasource);
+  const rangeDatasource = useMemo(
+    () => parsedDatasource,
+    [parsedDatasource?.id, parsedDatasource?.type],
+  );
   const [comparisonRange, setComparisonRange] = useState<string>('');
 
   useEffect(() => {
@@ -120,6 +127,9 @@ export default function PopKPI(props: PopKPIProps) {
       const promise: any = fetchTimeRange(
         dashboardTimeRange ?? (currentTimeRangeFilter as any).comparator,
         currentTimeRangeFilter.subject,
+        undefined,
+        undefined,
+        ...(rangeDatasource ? [rangeDatasource] : []),
       );
       Promise.resolve(promise).then((res: any) => {
         const dates = res?.value?.match(DEFAULT_DATE_PATTERN);
@@ -136,6 +146,8 @@ export default function PopKPI(props: PopKPIProps) {
           dashboardTimeRange ?? (currentTimeRangeFilter as any).comparator,
           currentTimeRangeFilter.subject,
           ensureIsArray(newShift),
+          undefined,
+          ...(rangeDatasource ? [rangeDatasource] : []),
         ).then(res => {
           const response: string[] = ensureIsArray(res.value);
           const firstRange: string = response.flat()[0];
@@ -146,7 +158,13 @@ export default function PopKPI(props: PopKPIProps) {
         });
       });
     }
-  }, [currentTimeRangeFilter, shift, startDateOffset, dashboardTimeRange]);
+  }, [
+    currentTimeRangeFilter,
+    dashboardTimeRange,
+    rangeDatasource,
+    shift,
+    startDateOffset,
+  ]);
 
   const theme = useTheme();
   const flexGap = theme.sizeUnit * 5;

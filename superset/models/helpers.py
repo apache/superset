@@ -98,8 +98,11 @@ from superset.common.grouping_sets import (
 )
 from superset.common.utils import dataframe_utils
 from superset.common.utils.time_range_utils import (
-    get_dataset_now,
+    format_time_range,
+    get_dataset_parser_now,
+    get_dataset_zone,
     get_offset_custom_or_inherit,
+    get_shift_zone,
     get_since_until_from_query_object,
     get_since_until_from_temporal_filter,
     get_time_offset_range,
@@ -2545,10 +2548,14 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
         ``extra_dict`` is provided by concrete datasources (e.g. ``SqlaTable``)
         rather than this mixin, so read it defensively: subclasses without it
-        simply have no configured timezone.
+        simply have no configured timezone, and neither does a dataset whose
+        ``extra`` isn't a readable JSON object.
         """
-        extra = getattr(self, "extra_dict", None) or {}
-        dataset_timezone = extra.get("timezone")
+        try:
+            extra = getattr(self, "extra_dict", None)
+        except (ValueError, RecursionError):
+            return None
+        dataset_timezone = extra.get("timezone") if isinstance(extra, dict) else None
         return dataset_timezone if isinstance(dataset_timezone, str) else None
 
     def _has_valid_dataset_timezone(self) -> bool:
@@ -3682,6 +3689,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         join_keys = [col for col in df.columns if col not in metric_names]
         index = (get_base_axis_labels(query_object.columns) or [DTTM_ALIAS])[0]
         sql_buckets = df.attrs.get("_sql_time_columns", {}).get(index)
+        zone = get_dataset_zone(self)
 
         for offset in query_object.time_offsets:
             # Clone per offset so filter and time-bound mutations never leak
@@ -3710,6 +3718,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             None,
                         ),
                     )
+                shift_zone = get_shift_zone(
+                    offset, shift_from_dttm, shift_to_dttm, zone
+                )
                 if not is_date_range_offset and (
                     self.is_valid_date(offset) or offset == "inherit"
                 ):
@@ -3717,9 +3728,15 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         offset,
                         shift_from_dttm,
                         shift_to_dttm,
+                        shift_zone,
                     )
                 query_object_clone.from_dttm, query_object_clone.to_dttm = (
-                    get_time_offset_range(offset, shift_from_dttm, shift_to_dttm)
+                    get_time_offset_range(
+                        offset, shift_from_dttm, shift_to_dttm, shift_zone
+                    )
+                )
+                shifted_time_range = format_time_range(
+                    query_object_clone.from_dttm, query_object_clone.to_dttm, zone
                 )
                 if is_date_range_offset:
                     # For date range offsets, we must NOT set inner bounds
@@ -3782,10 +3799,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     new_temporal_filter: QueryObjectFilterClause = {
                         "col": temporal_col,
                         "op": FilterOperator.TEMPORAL_RANGE,
-                        "val": (
-                            f"{query_object_clone.from_dttm} : "
-                            f"{query_object_clone.to_dttm}"
-                        ),
+                        "val": shifted_time_range,
                     }
                     query_object_clone.filter.append(new_temporal_filter)
 
@@ -3818,10 +3832,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                                     or outer_to_dttm.utcoffset() is not None
                                 )
                             ):
-                                flt["val"] = (
-                                    f"{query_object_clone.from_dttm} : "
-                                    f"{query_object_clone.to_dttm}"
-                                )
+                                flt["val"] = shifted_time_range
                                 continue
                             time_range = cast(str, flt.get("val"))
                             (
@@ -3831,9 +3842,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                                 time_range=time_range,
                                 column=str(flt.get("col")),
                                 time_shift=offset,
-                                now=get_dataset_now(self),
+                                now=get_dataset_parser_now(self),
+                                wall_clock_shift=shift_zone is None,
                             )
-                            flt["val"] = f"{new_outer_from_dttm} : {new_outer_to_dttm}"
+                            flt["val"] = format_time_range(
+                                new_outer_from_dttm, new_outer_to_dttm, zone
+                            )
                 else:
                     # Match against the column of the existing TEMPORAL_RANGE
                     # filter rather than the X-axis label so adhoc Custom SQL
@@ -3848,10 +3862,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             flt.get("op") == FilterOperator.TEMPORAL_RANGE
                             and flt.get("col") == temporal_col
                         ):
-                            flt["val"] = (
-                                f"{query_object_clone.from_dttm} : "
-                                f"{query_object_clone.to_dttm}"
-                            )
+                            flt["val"] = shifted_time_range
 
             # Remove non-temporal x-axis filters (but keep temporal ones)
             query_object_clone.filter = [
@@ -4125,8 +4136,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         offset: str,
         outer_from_dttm: datetime,
         outer_to_dttm: datetime,
+        zone: ZoneInfo | None = None,
     ) -> str:
-        return get_offset_custom_or_inherit(offset, outer_from_dttm, outer_to_dttm)
+        return get_offset_custom_or_inherit(
+            offset, outer_from_dttm, outer_to_dttm, zone
+        )
 
     def _get_temporal_column_for_filter(  # noqa: C901
         self, query_object: QueryObject, x_axis_label: str | None
@@ -7279,14 +7293,14 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
         start_dttm, end_dttm = self.adjust_time_bounds(start_dttm, end_dttm, time_col)
 
-        literal = self.dttm_sql_literal
-        if string_to_timestamp := self.string_time_filter_template(time_col):
-            # The grain path has already parsed the column; without a grain,
-            # parse it here. Either way the bounds are timestamps too.
-            if not time_grain:
-                col = TimestampExpression(string_to_timestamp, col, type_=sa.DateTime())
-            literal = self._timestamp_sql_literal
+        # The grain path has already parsed a string column; without a grain, parse
+        # it here. Either way the bounds are timestamps too.
+        if not time_grain and (
+            string_to_timestamp := self.string_time_filter_template(time_col)
+        ):
+            col = TimestampExpression(string_to_timestamp, col, type_=sa.DateTime())
 
+        literal = self.time_filter_literal
         l = []  # noqa: E741
         if start_dttm:
             l.append(
@@ -7300,6 +7314,16 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if not l:
             return None
         return and_(True, *l)
+
+    def time_filter_literal(self, dttm: datetime, time_col: "TableColumn") -> str:
+        """
+        The SQL a time range filter on ``time_col`` compares with for ``dttm``, a
+        bound from ``adjust_time_bounds``. It may carry less than ``dttm`` does, such
+        as whole seconds.
+        """
+        if self.string_time_filter_template(time_col):
+            return self._timestamp_sql_literal(dttm, time_col)
+        return self.dttm_sql_literal(dttm, time_col)
 
     def string_time_filter_template(self, time_col: "TableColumn") -> str | None:
         """
@@ -8953,7 +8977,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             time_range_normalizer=get_time_range_normalizer(
                                 self, col_obj.column_name
                             ),
-                            now=get_dataset_now(self),
+                            now=get_dataset_parser_now(self),
                         )
                         _temporal_filter = self.get_time_filter(
                             time_col=col_obj,

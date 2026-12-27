@@ -316,6 +316,102 @@ def get_zone(name: object) -> ZoneInfo | None:
         return None
 
 
+def local_wall_time(instant: datetime, zone: tzinfo) -> datetime:
+    """
+    An aware ``instant`` as naive wall time in ``zone``.
+
+    ``fold`` is 1 for the second pass of an hour the clocks repeat. It is worked
+    out here because a frozen test clock drops it from ``astimezone``.
+    """
+    utc = instant.astimezone(timezone.utc)
+    wall = utc.astimezone(zone).replace(tzinfo=None, fold=0)
+    first_pass = wall.replace(tzinfo=zone).astimezone(timezone.utc)
+    return wall if first_pass == utc else wall.replace(fold=1)
+
+
+def instant_key(value: datetime, zone: tzinfo | None) -> timedelta:
+    """
+    A key that orders bounds, and measures between them, as instants.
+
+    A naive bound is wall time in ``zone``, on the pass its ``fold`` names, which
+    comparing the datetimes themselves ignores. Without a zone the wall clock is
+    all there is. The offset is subtracted instead of converting to UTC, which
+    would overflow for bounds near year 1 or 9999.
+    """
+    if zone is not None and value.utcoffset() is None:
+        value = value.replace(tzinfo=zone)
+    offset = value.utcoffset() or timedelta(0)
+    return value.replace(tzinfo=None) - datetime.min - offset
+
+
+def elapsed_between(since: datetime, until: datetime, zone: tzinfo) -> timedelta:
+    """
+    The time that passes from ``since`` to ``until``, negative when reversed. It
+    differs from ``until - since`` when the clocks change in between.
+    """
+    return instant_key(until, zone) - instant_key(since, zone)
+
+
+def shift_elapsed(value: datetime, delta: timedelta, zone: tzinfo) -> datetime:
+    """
+    ``value`` moved by ``delta`` of elapsed time.
+
+    An aware value keeps its own offset. A naive one is read, and returned, as
+    wall time in ``zone``.
+    """
+    if value.utcoffset() is not None:
+        moved = value.astimezone(timezone.utc) + delta
+        return moved.astimezone(value.tzinfo)
+    aware = value.replace(tzinfo=zone)
+    return local_wall_time(aware.astimezone(timezone.utc) + delta, zone)
+
+
+def is_repeated_wall_time(value: datetime, zone: tzinfo) -> bool:
+    """
+    Whether the clocks in ``zone`` show the naive ``value`` twice.
+
+    The first pass is then on the larger offset. In the hour the clocks skip it
+    is the other way round, and an aware value is never ambiguous.
+    """
+    if value.utcoffset() is not None:
+        return False
+    first = value.replace(tzinfo=zone, fold=0).utcoffset()
+    second = value.replace(tzinfo=zone, fold=1).utcoffset()
+    return first is not None and second is not None and first > second
+
+
+def format_time_bound(value: datetime, zone: tzinfo | None, sep: str = " ") -> str:
+    """
+    ``value`` as text that parses back to the same instant.
+
+    Text has no ``fold``, so a naive bound on the second pass of a repeated hour
+    carries its UTC offset. Every other bound is written as it is.
+    """
+    if zone is not None and value.fold and is_repeated_wall_time(value, zone):
+        value = value.replace(tzinfo=zone)
+    return value.isoformat(sep=sep)
+
+
+def repeated_bound_offsets(
+    since: datetime | None, until: datetime | None, zone: tzinfo | None
+) -> dict[str, str]:
+    """
+    ``since_offset`` and ``until_offset``, such as ``-05:00``, of the bounds whose
+    wall time the clocks in ``zone`` show twice.
+
+    The ISO text of both passes is the same, so an answer that gives bounds as
+    naive wall time adds these to say which pass each is on. A bound that is not
+    ambiguous has no entry.
+    """
+    if zone is None:
+        return {}
+    return {
+        name: value.replace(tzinfo=zone).isoformat()[len(value.isoformat()) :]
+        for name, value in (("since_offset", since), ("until_offset", until))
+        if value is not None and is_repeated_wall_time(value, zone)
+    }
+
+
 def to_naive_utc(value: datetime | None) -> datetime | None:
     """Convert a datetime to the naive-UTC form stored in DateTime columns.
 

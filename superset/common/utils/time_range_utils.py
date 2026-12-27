@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import partial
 from typing import Any, cast
 from zoneinfo import ZoneInfo
@@ -28,21 +28,30 @@ from marshmallow import ValidationError
 
 from superset.common.query_object import QueryObject
 from superset.constants import NO_TIME_RANGE
+from superset.daos.exceptions import DatasourceNotFound
 from superset.exceptions import QueryObjectValidationError
 from superset.extensions import feature_flag_manager
 from superset.superset_typing import Column
 from superset.utils.core import (
+    DatasourceType,
     FilterOperator,
     get_x_axis_label,
 )
 from superset.utils.date_parser import (
+    elapsed_shifts_in,
     get_comparable_bounds,
-    get_past_or_future,
     get_since_until,
     is_parseable_human_timedelta,
+    is_sub_day_range,
     reference_now,
+    shift_bounds,
 )
-from superset.utils.dates import get_zone
+from superset.utils.dates import (
+    elapsed_between,
+    format_time_bound,
+    get_zone,
+    local_wall_time,
+)
 
 
 def get_time_range_normalizer(
@@ -67,27 +76,89 @@ def get_time_range_normalizer(
     return partial(normalize, time_col=time_col)
 
 
+def _aware_local_now(zone: ZoneInfo) -> datetime:
+    """The current instant in ``zone``, with ``fold`` set on a repeated hour."""
+    return local_wall_time(datetime.now(timezone.utc), zone).replace(tzinfo=zone)
+
+
 def get_dataset_now(datasource: Any) -> datetime | None:
     """
     The current wall-clock time in the dataset's timezone, or ``None`` to use
     the server clock when the dataset has no timezone or it does not resolve.
 
     Time filters read naive bounds as wall time in the dataset timezone, so
-    "today" and "now" have to be read on that same clock.
-
-    Arithmetic on the result happens on naive wall time, which is exact for days
-    and longer but not for a sub-day range such as "Last hour" across a DST
-    change: the repeated hour loses its ``fold`` and the skipped hour does not
-    exist.
+    "today" and "now" have to be read on that same clock. ``fold`` is kept so
+    the repeated hour of a DST change stays distinct when the bound is later
+    converted to UTC.
     """
     zone = get_dataset_zone(datasource)
-    return datetime.now(zone).replace(tzinfo=None) if zone is not None else None
+    return _aware_local_now(zone).replace(tzinfo=None) if zone is not None else None
+
+
+def get_dataset_parser_now(datasource: Any) -> datetime | None:
+    """
+    Aware local ``now`` for relative-range resolution, or ``None`` to use the
+    server clock.
+
+    Passing the aware instant lets sub-day arithmetic run as elapsed time
+    across a DST gap or repeat; the parser then returns naive local bounds.
+    """
+    zone = get_dataset_zone(datasource)
+    return _aware_local_now(zone) if zone is not None else None
 
 
 def get_dataset_zone(datasource: Any) -> ZoneInfo | None:
     """The dataset's timezone, or ``None`` when it has none or it does not resolve."""
     get_timezone = getattr(datasource, "get_dataset_timezone", None)
     return get_zone(get_timezone() if callable(get_timezone) else None)
+
+
+def load_optional_datasource(
+    datasource_id: int | str | None,
+    datasource_type: str | None,
+) -> Any | None:
+    """
+    The datasource named by an optional request, after an access check.
+
+    ``None`` when neither id nor type is given, so a caller with no dataset
+    keeps the server clock. A missing or unauthorized datasource is a 404, so
+    the status cannot be used to tell those two cases apart. An id without a
+    type, or the reverse, is a 400.
+    """
+    if datasource_id is None and datasource_type is None:
+        return None
+    if datasource_id is None or not datasource_type:
+        raise QueryObjectValidationError(
+            _("datasource_id and datasource_type are both required")
+        )
+    # Imported here: the DAO stack imports models, which import this module.
+    from superset import security_manager
+    from superset.daos.datasource import DatasourceDAO
+    from superset.daos.exceptions import (
+        DatasourceTypeNotSupportedError,
+        DatasourceValueIsIncorrect,
+    )
+    from superset.exceptions import SupersetSecurityException
+
+    try:
+        datasource = DatasourceDAO.get_datasource(datasource_type, datasource_id)
+    except (
+        DatasourceNotFound,
+        DatasourceTypeNotSupportedError,
+        DatasourceValueIsIncorrect,
+    ) as ex:
+        raise DatasourceNotFound() from ex
+    try:
+        if (
+            datasource_type == DatasourceType.QUERY
+            or getattr(datasource, "type", None) == DatasourceType.QUERY
+        ):
+            security_manager.raise_for_access(query=datasource, allow_editorship=False)
+        else:
+            security_manager.raise_for_access(datasource=datasource)
+    except SupersetSecurityException as ex:
+        raise DatasourceNotFound() from ex
+    return datasource
 
 
 def get_time_range_from_filters(
@@ -130,6 +201,7 @@ def get_since_until_from_time_range(
     time_range_normalizer: Callable[[datetime, datetime], tuple[datetime, datetime]]
     | None = None,
     now: datetime | None = None,
+    wall_clock_shift: bool = False,
 ) -> tuple[datetime | None, datetime | None]:
     with reference_now(now):
         return get_since_until(
@@ -145,7 +217,23 @@ def get_since_until_from_time_range(
                 "instant_time_comparison_range"
             ),
             time_range_normalizer=time_range_normalizer,
+            wall_clock_shift=wall_clock_shift,
         )
+
+
+def format_time_range(
+    since: datetime | None,
+    until: datetime | None,
+    zone: ZoneInfo | None,
+    sep: str = " ",
+) -> str:
+    """
+    Resolved bounds as a range that parses back to them, see ``format_time_bound``.
+    """
+    return " : ".join(
+        str(bound) if bound is None else format_time_bound(bound, zone, sep)
+        for bound in (since, until)
+    )
 
 
 def is_valid_date(date_string: str) -> bool:
@@ -166,10 +254,27 @@ def is_valid_date_range(date_range: str) -> bool:
         return False
 
 
+def get_shift_zone(
+    offset: str, since: datetime, until: datetime, zone: ZoneInfo | None
+) -> ZoneInfo | None:
+    """
+    The zone in which a comparison ``offset`` is elapsed time, or ``None`` when it
+    moves ``since`` and ``until`` on the wall clock.
+
+    ``"inherit"`` is written in seconds whatever the length of the range, but the
+    period before a day is the calendar day before it, even when the clocks
+    change and that day lasts 23 or 25 hours.
+    """
+    if offset == "inherit" and not is_sub_day_range(since, until):
+        return None
+    return zone
+
+
 def get_offset_custom_or_inherit(
     offset: str,
     outer_from_dttm: datetime,
     outer_to_dttm: datetime,
+    zone: ZoneInfo | None = None,
 ) -> str:
     """
     Get the time offset for custom or inherit.
@@ -177,6 +282,7 @@ def get_offset_custom_or_inherit(
     :param offset: The offset string.
     :param outer_from_dttm: The outer from datetime.
     :param outer_to_dttm: The outer to datetime.
+    :param zone: The zone ``get_shift_zone`` gives for the offset.
     :returns: The time offset.
     """
     if offset == "inherit":
@@ -187,10 +293,13 @@ def get_offset_custom_or_inherit(
         # the range against itself, and a 36-hour range would shift by a
         # single day and overlap it. Whole-day ranges resolve to the same
         # instant either way.
-        from_comparison, to_comparison = get_comparable_bounds(
-            outer_from_dttm, outer_to_dttm
-        )
-        duration = to_comparison - from_comparison
+        if zone is not None:
+            duration = elapsed_between(outer_from_dttm, outer_to_dttm, zone)
+        else:
+            from_comparison, to_comparison = get_comparable_bounds(
+                outer_from_dttm, outer_to_dttm
+            )
+            duration = to_comparison - from_comparison
         return f"{int(duration.total_seconds())} seconds ago"
     if is_valid_date(offset):
         offset_date = datetime.strptime(offset, "%Y-%m-%d")
@@ -202,14 +311,16 @@ def get_offset_custom_or_inherit(
 
 
 def get_time_offset_range(
-    offset: str, since: datetime, until: datetime
+    offset: str, since: datetime, until: datetime, zone: ZoneInfo | None = None
 ) -> tuple[datetime | None, datetime | None]:
     """
     Return the range a time comparison offset compares ``since``/``until`` with.
 
     Handles a relative offset (``"1 year ago"``), a custom date (``"2025-01-01"``),
     ``"inherit"`` and, behind ``DATE_RANGE_TIMESHIFTS_ENABLED``, a date range
-    (``"2025-01-01 : 2025-03-31"``).
+    (``"2025-01-01 : 2025-03-31"``). A sub-day offset is elapsed time in ``zone``,
+    or moves the bounds on the wall clock without one, see ``get_shift_zone``. See
+    ``shift_bounds`` for a range under a day.
 
     :raises QueryObjectValidationError: if the offset is a date range and
         ``DATE_RANGE_TIMESHIFTS_ENABLED`` is off, if the date range is invalid,
@@ -228,7 +339,8 @@ def get_time_offset_range(
             raise QueryObjectValidationError(str(ex)) from ex
 
     if is_valid_date(offset) or offset == "inherit":
-        offset = get_offset_custom_or_inherit(offset, since, until)
+        zone = get_shift_zone(offset, since, until, zone)
+        offset = get_offset_custom_or_inherit(offset, since, until, zone)
     elif not is_parseable_human_timedelta(offset):
         # get_past_or_future silently returns the source time for offsets it
         # cannot parse; querying with an unshifted window would present the
@@ -243,7 +355,8 @@ def get_time_offset_range(
                 offset=offset,
             )
         )
-    return get_past_or_future(offset, since), get_past_or_future(offset, until)
+    with elapsed_shifts_in(zone):
+        return shift_bounds(offset, since, until)
 
 
 # pylint: disable=invalid-name
@@ -256,6 +369,7 @@ def get_since_until_from_temporal_filter(
     time_range_normalizer: Callable[[datetime, datetime], tuple[datetime, datetime]]
     | None = None,
     now: datetime | None = None,
+    wall_clock_shift: bool = False,
 ) -> tuple[datetime | None, datetime | None]:
     """Parse one temporal filter's range, reporting a bad range as a bad request.
 
@@ -272,6 +386,7 @@ def get_since_until_from_temporal_filter(
     :param extras: Query extras holding the relative-date anchors.
     :param time_range_normalizer: Destination column's SQL time semantics.
     :param now: Wall-clock time to resolve relative dates against.
+    :param wall_clock_shift: Apply a sub-day ``time_shift`` on the wall clock.
     :return: The parsed bounds
     :raises QueryObjectValidationError: If the range is unusable
     """
@@ -282,6 +397,7 @@ def get_since_until_from_temporal_filter(
             extras=extras,
             time_range_normalizer=time_range_normalizer,
             now=now,
+            wall_clock_shift=wall_clock_shift,
         )
     except (ValidationError, ValueError) as ex:
         # ``TimeRangeParseFailError`` and ``TimeRangeAmbiguousError`` are
@@ -318,5 +434,5 @@ def get_since_until_from_query_object(
             query_object.granularity,
             filter_column=selected.get("col") if selected is not None else None,
         ),
-        now=get_dataset_now(query_object.datasource),
+        now=get_dataset_parser_now(query_object.datasource),
     )

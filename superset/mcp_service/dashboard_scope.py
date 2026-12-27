@@ -1166,7 +1166,7 @@ def _rewrite_dataset_request(
     dataset: Any,
     make_filter: Callable[[dict[str, Any]], Any],
 ) -> Any:
-    from superset.common.utils.time_range_utils import get_dataset_now
+    from superset.common.utils.time_range_utils import get_dataset_parser_now
 
     time_col = next(
         (col for col in dataset.columns if col.column_name == constraints.time_column),
@@ -1193,7 +1193,7 @@ def _rewrite_dataset_request(
         time_range=_field(request, "time_range"),
         time_column=original_time_column,
         normalize_bound=normalize_bound,
-        now=get_dataset_now(dataset),
+        now=get_dataset_parser_now(dataset),
     )
     if (
         _field(request, "time_grain")

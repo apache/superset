@@ -42,7 +42,13 @@ from superset.exceptions import (
 )
 from superset.extensions import db, feature_flag_manager, security_manager
 from superset.utils import json
-from superset.utils.dates import normalize_time_bound
+from superset.utils.dates import (
+    instant_key,
+    local_wall_time,
+    normalize_time_bound,
+    repeated_bound_offsets,
+    shift_elapsed,
+)
 
 if TYPE_CHECKING:
     from zoneinfo import ZoneInfo
@@ -309,9 +315,18 @@ class Constraint:
     def sub_day(self) -> bool:
         return _UNIT_MEASURE[self.length[1]][0] == "seconds"
 
-    def shift(self, value: datetime, sign: int) -> datetime | None:
+    def shift(
+        self, value: datetime, sign: int, zone: ZoneInfo | None = None
+    ) -> datetime | None:
         count, unit = self.length
-        return _shift(value, sign * count * self.quantity, unit)
+        return _shift(value, sign * count * self.quantity, unit, zone)
+
+    def key(self, value: datetime, zone: ZoneInfo | None) -> timedelta:
+        """
+        A key to compare bounds by under this rule: instants for a rule under a
+        day, the calendar and wall clock for a day or longer.
+        """
+        return instant_key(value, zone if self.sub_day else None)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -341,11 +356,17 @@ class ResolvedTimeRangeLimits:
     order (global, dataset, dashboard). ``earliest_start`` is the strictest
     look-back bound and ``latest_end`` the strictest (exclusive) look-forward bound.
     ``validate_date_range`` checks a query against these limits.
+
+    ``zone`` is the dataset's timezone, when it has one: the bounds are naive wall
+    time in it. A rule in units under a day counts elapsed time in that zone, so
+    an hour is an hour when the clocks change. A rule of a day or longer counts
+    calendar days, which last 23 or 25 hours then.
     """
 
     max_span: tuple[Constraint, ...] = ()
     earliest_start: Bound | None = None
     latest_end: Bound | None = None
+    zone: ZoneInfo | None = None
 
 
 def _grain_length(grain: str) -> tuple[int, str] | None:
@@ -362,10 +383,18 @@ def _is_quarter(grain: str) -> bool:
     return _ALIASES.get(grain, grain) == _QUARTER
 
 
-def _shift(value: datetime, amount: int, unit: str) -> datetime | None:
-    """``value`` moved by ``amount`` units, or ``None`` outside the calendar."""
+def _shift(
+    value: datetime, amount: int, unit: str, zone: ZoneInfo | None = None
+) -> datetime | None:
+    """
+    ``value`` moved by ``amount`` units, or ``None`` outside the calendar. A unit
+    under a day is elapsed time in ``zone``, when given.
+    """
     try:
-        return value + _OFFSETS[unit](amount)
+        offset = _OFFSETS[unit](amount)
+        if zone is not None and isinstance(offset, timedelta):
+            return shift_elapsed(value, offset, zone)
+        return value + offset
     except (ValueError, OverflowError):
         return None
 
@@ -1021,18 +1050,23 @@ def json_text_limits_errors(
 
 
 def midnight(value: datetime) -> datetime:
-    return value.replace(hour=0, minute=0, second=0, microsecond=0)
+    # A day starts on the first pass, even when the clocks repeat midnight.
+    return value.replace(hour=0, minute=0, second=0, microsecond=0, fold=0)
 
 
-def _look_back_bound(limit: Constraint, now: datetime) -> Bound | None:
+def _look_back_bound(
+    limit: Constraint, now: datetime, zone: ZoneInfo | None = None
+) -> Bound | None:
     anchor = now.replace(microsecond=0) if limit.sub_day else midnight(now)
-    value = limit.shift(anchor, -1)
+    value = limit.shift(anchor, -1, zone)
     return Bound(value, limit) if value is not None else None
 
 
-def _look_forward_bound(limit: Constraint, now: datetime) -> Bound | None:
+def _look_forward_bound(
+    limit: Constraint, now: datetime, zone: ZoneInfo | None = None
+) -> Bound | None:
     if limit.sub_day:
-        value = limit.shift(now.replace(microsecond=0), 1)
+        value = limit.shift(now.replace(microsecond=0), 1, zone)
     elif (end := limit.shift(midnight(now), 1)) is not None:
         value = _shift(end, 1, "day")
     else:
@@ -1054,8 +1088,10 @@ def get_effective_time_range_limits(
     dataset or dashboard can tighten the limits but never loosen or remove them.
     Returns ``None`` when no level sets a rule. Raises
     ``TimeRangeLimitsInvalidError`` if any level is invalid, so callers can fail
-    closed. The feature flag is the caller's concern.
+    closed. The feature flag is the caller's concern. The limits carry the
+    timezone of ``datasource``, whose clock ``now`` is read on.
     """
+    from superset.common.utils.time_range_utils import get_dataset_zone
     from superset.connectors.sqla.models import SqlaTable
 
     levels: list[tuple[str, TimeRangeLimits | None]] = [("global", load_global())]
@@ -1068,7 +1104,7 @@ def get_effective_time_range_limits(
                 load_level(dashboard.json_metadata, "Dashboard json_metadata"),
             )
         )
-    return resolve_time_range_limits(levels, now)
+    return resolve_time_range_limits(levels, now, get_dataset_zone(datasource))
 
 
 def level_constraints(
@@ -1083,12 +1119,15 @@ def level_constraints(
 
 
 def resolve_time_range_limits(
-    levels: Sequence[tuple[str, TimeRangeLimits | None]], now: datetime
+    levels: Sequence[tuple[str, TimeRangeLimits | None]],
+    now: datetime,
+    zone: ZoneInfo | None = None,
 ) -> ResolvedTimeRangeLimits | None:
     """
     Merge already-loaded levels, each ``(source, policy or None)`` in level order
     (global, dataset, dashboard), as ``get_effective_time_range_limits`` does.
-    Returns ``None`` when no level sets a rule.
+    ``zone`` is the dataset's timezone when ``now`` is read on its clock. Returns
+    ``None`` when no level sets a rule.
     """
     if all(limits is None for _, limits in levels):
         return None
@@ -1096,47 +1135,90 @@ def resolve_time_range_limits(
     look_back = [
         bound
         for limit in level_constraints(levels, "max_look_back")
-        if (bound := _look_back_bound(limit, now)) is not None
+        if (bound := _look_back_bound(limit, now, zone)) is not None
     ]
     look_forward = [
         bound
         for limit in level_constraints(levels, "max_look_forward")
-        if (bound := _look_forward_bound(limit, now)) is not None
+        if (bound := _look_forward_bound(limit, now, zone)) is not None
     ]
+
+    def instant(bound: Bound) -> timedelta:
+        return instant_key(bound.value, zone)
+
     # max/min return the first of equal values, so a tie keeps the lower level.
     return ResolvedTimeRangeLimits(
         max_span=tuple(level_constraints(levels, "max_span")),
-        earliest_start=max(look_back, key=attrgetter("value"), default=None),
-        latest_end=min(look_forward, key=attrgetter("value"), default=None),
+        earliest_start=max(look_back, key=instant) if look_back else None,
+        latest_end=min(look_forward, key=instant) if look_forward else None,
+        zone=zone,
     )
 
 
+def _span_starts(
+    until: datetime, max_span: tuple[Constraint, ...], zone: ZoneInfo | None
+) -> list[tuple[Constraint, datetime]]:
+    """
+    Each span constraint with the earliest start it allows, in level order. One
+    whose start would fall before year 1 can't bind, so it is left out.
+    """
+    return [
+        (limit, start)
+        for limit in max_span
+        if (start := limit.shift(until, -1, zone)) is not None
+    ]
+
+
+def _latest_start(
+    starts: list[tuple[Constraint, datetime]], zone: ZoneInfo | None
+) -> tuple[Constraint, datetime] | None:
+    """The one with the latest start; a tie keeps the first, the lower level."""
+    if not starts:
+        return None
+    return max(starts, key=lambda item: instant_key(item[1], zone))
+
+
 def _binding_span(
-    until: datetime, max_span: tuple[Constraint, ...]
+    until: datetime, max_span: tuple[Constraint, ...], zone: ZoneInfo | None = None
 ) -> tuple[Constraint, datetime] | None:
     """
-    Return the span constraint that binds and the earliest start it allows.
-
-    That is the one with the latest ``until - duration``; a tie keeps the first,
-    which is the lower level. A constraint whose start would fall before year 1
-    can't bind.
+    Return the span constraint that binds and the earliest start it allows: the
+    one with the latest ``until - duration``.
     """
-    binding: tuple[Constraint, datetime] | None = None
-    for limit in max_span:
-        start = limit.shift(until, -1)
-        if start is not None and (binding is None or start > binding[1]):
-            binding = (limit, start)
-    return binding
+    return _latest_start(_span_starts(until, max_span, zone), zone)
 
 
-def _step_floor(value: datetime, step: timedelta) -> datetime:
+def _broken_span(
+    since: datetime, until: datetime, limits: ResolvedTimeRangeLimits
+) -> tuple[Constraint, datetime] | None:
+    """The span constraint ``since`` is too early for that binds, if any."""
+    return _latest_start(
+        [
+            (limit, start)
+            for limit, start in _span_starts(until, limits.max_span, limits.zone)
+            if limit.key(since, limits.zone) < limit.key(start, limits.zone)
+        ],
+        limits.zone,
+    )
+
+
+def _step_floor(
+    value: datetime, step: timedelta, zone: ZoneInfo | None = None
+) -> datetime:
     day = midnight(value)
-    return day + (value - day) // step * step
+    steps = (instant_key(value, zone) - instant_key(day, zone)) // step
+    if zone is None or not steps:
+        return day + steps * step
+    return shift_elapsed(day, steps * step, zone)
 
 
-def _step_ceil(value: datetime, step: timedelta) -> datetime:
-    floor = _step_floor(value, step)
-    return floor if floor == value else floor + step
+def _step_ceil(
+    value: datetime, step: timedelta, zone: ZoneInfo | None = None
+) -> datetime:
+    floor = _step_floor(value, step, zone)
+    if instant_key(floor, zone) == instant_key(value, zone):
+        return floor
+    return shift_elapsed(floor, step, zone) if zone else floor + step
 
 
 def _value_list_step(rules: list[Constraint], now: datetime) -> timedelta | None:
@@ -1169,19 +1251,34 @@ def _fit_window(
     (``since == until``) when no positive range fits; ``None`` when no rule
     gives a start.
     """
-    if limits.latest_end is not None and until > limits.latest_end.value:
+    zone = limits.zone
+
+    def instant(value: datetime) -> timedelta:
+        return instant_key(value, zone)
+
+    # Also when they are the same instant: a day that starts at a midnight the
+    # clocks skip is written 00:00, which the check compares on the wall clock.
+    if limits.latest_end is not None and instant(until) >= instant(
+        limits.latest_end.value
+    ):
         latest = limits.latest_end.value
-        until = _step_floor(latest, step) if step else latest
+        until = _step_floor(latest, step, zone) if step else latest
     starts = []
-    if (binding := _binding_span(until, limits.max_span)) is not None:
+    if (binding := _binding_span(until, limits.max_span, zone)) is not None:
         starts.append(binding[1])
     if limits.earliest_start is not None:
         earliest = limits.earliest_start.value
-        starts.append(_step_ceil(earliest, step) if step else earliest)
+        starts.append(_step_ceil(earliest, step, zone) if step else earliest)
     if not starts:
         return None
-    since = max(starts)
-    return (since, until) if since < until else (until, until)
+    since = max(starts, key=instant)
+    return (since, until) if instant(since) < instant(until) else (until, until)
+
+
+def is_empty_window(window: tuple[datetime, datetime], zone: ZoneInfo | None) -> bool:
+    """Whether a value list window has no length. The same wall time on both
+    passes of a repeated hour is an hour apart."""
+    return instant_key(window[0], zone) == instant_key(window[1], zone)
 
 
 def value_list_window(
@@ -1210,8 +1307,10 @@ def value_list_window(
         if (until := _shift(midnight(now), 1, "day")) is None:
             return None
         return _fit_window(limits, until, None)
-    window = _fit_window(limits, _step_ceil(now.replace(microsecond=0), step), step)
-    if window is not None and window[0] == window[1]:
+    window = _fit_window(
+        limits, _step_ceil(now.replace(microsecond=0), step, limits.zone), step
+    )
+    if window is not None and is_empty_window(window, limits.zone):
         # Steps must never empty a window the exact limits allow.
         window = _fit_window(limits, now.replace(microsecond=0), None)
     return window
@@ -1427,13 +1526,18 @@ def describe_time_range(value: str | None) -> str:
     return value
 
 
-def _describe_length(since: datetime, until: datetime, unit: str) -> str:
+def _describe_length(
+    since: datetime, until: datetime, limit: Constraint, zone: ZoneInfo | None
+) -> str:
     """
-    Describe the range in whole units, rounded up. Calendar months, quarters
-    and years count back from ``until``, as the span check does.
+    Describe the range in whole units of ``limit``, rounded up. Units under a day
+    count elapsed time, and calendar months, quarters and years count back from
+    ``until``, as the span check does.
     """
+    unit = _length_unit(limit)
     if unit not in {"month", "quarter", "year"}:
-        return _UNIT_NAMES[unit](-(-(until - since) // timedelta(**{f"{unit}s": 1})))
+        length = limit.key(until, zone) - limit.key(since, zone)
+        return _UNIT_NAMES[unit](-(-length // timedelta(**{f"{unit}s": 1})))
     months = (until.year - since.year) * 12 + until.month - since.month
     count = months // {"month": 1, "quarter": 3, "year": 12}[unit]
     while count > 0 and not _fits(since, until, count, unit):
@@ -1539,12 +1643,20 @@ class DateRangeFailure:
     length_text: str | None = None
 
 
-def naive_bound(value: datetime | None) -> datetime | None:
+def naive_bound(
+    value: datetime | None, zone: ZoneInfo | None = None
+) -> datetime | None:
     """
     A range bound on the naive clock the limits use. A bound with a UTC offset
-    is its naive UTC time, as the chart query reads it; a naive bound is kept.
+    is its naive UTC time, as the chart query reads it, or its naive local time
+    in ``zone`` when the dataset has a timezone; a naive bound is kept.
     """
-    return normalize_time_bound(value) if value is not None else None
+    if value is None:
+        return None
+    if value.utcoffset() is None:
+        # Kept as it is: any arithmetic would drop its ``fold``.
+        return value
+    return local_wall_time(value, zone) if zone else normalize_time_bound(value)
 
 
 def date_range_failures(
@@ -1564,16 +1676,26 @@ def date_range_failures(
     ``ValueError`` when ``since > until``, before any other check.
     ``filter_preview`` marks a new native filter's preview in the filter
     settings, which gets the editor's open-range message even with a dashboard.
-    A bound with a UTC offset is judged as its naive UTC time, see
-    ``naive_bound``.
+    A bound with a UTC offset is judged as its naive UTC time, or as naive
+    local time in ``limits.zone`` when the dataset has a timezone, see
+    ``naive_bound``. In that zone, rules under a day compare instants.
     """
-    since, until = naive_bound(since), naive_bound(until)
-    if since is not None and until is not None and since > until:
+    zone = limits.zone
+    since, until = naive_bound(since, zone), naive_bound(until, zone)
+    if (
+        since is not None
+        and until is not None
+        and instant_key(since, zone) > instant_key(until, zone)
+    ):
         raise ValueError("since must not be later than until")
 
     failures: list[DateRangeFailure] = []
     start, end = limits.earliest_start, limits.latest_end
-    if start is not None and end is not None and start.value >= end.value:
+    if (
+        start is not None
+        and end is not None
+        and instant_key(start.value, zone) >= instant_key(end.value, zone)
+    ):
         failures.append(
             DateRangeFailure(
                 reason_code="NO_VALID_RANGE",
@@ -1601,10 +1723,9 @@ def date_range_failures(
             )
         )
     else:
-        binding = _binding_span(until, limits.max_span)
-        if binding is not None and since < binding[1]:
-            limit, bound = binding
-            length = _describe_length(since, until, _length_unit(limit))
+        if (broken := _broken_span(since, until, limits)) is not None:
+            limit, bound = broken
+            length = _describe_length(since, until, limit, zone)
             failures.append(
                 DateRangeFailure(
                     reason_code="MAX_SPAN_EXCEEDED",
@@ -1620,7 +1741,9 @@ def date_range_failures(
                     length_text=length,
                 )
             )
-        if start is not None and since < start.value - start.slack:
+        if start is not None and start.limit.key(since, zone) < (
+            start.limit.key(start.value, zone) - start.slack
+        ):
             failures.append(
                 DateRangeFailure(
                     reason_code="MAX_LOOK_BACK_EXCEEDED",
@@ -1635,7 +1758,9 @@ def date_range_failures(
                     bound=start.value,
                 )
             )
-        if end is not None and until > end.value + end.slack:
+        if end is not None and end.limit.key(until, zone) > (
+            end.limit.key(end.value, zone) + end.slack
+        ):
             failures.append(
                 DateRangeFailure(
                     reason_code="MAX_LOOK_FORWARD_EXCEEDED",
@@ -1700,7 +1825,6 @@ def validate_date_range(
     dashboard_id: int | None = None,
     filter_preview: bool = False,
     timezone: str | None,
-    zone: ZoneInfo | None = None,
 ) -> None:
     """
     Check one time range against resolved limits. Never reads the clock.
@@ -1715,8 +1839,8 @@ def validate_date_range(
     ``time_offset`` names a time comparison range, for the message and ``extra``
     only. ``dashboard_id`` is the request's verified dashboard, for the message
     and ``extra``; ``timezone`` is the time zone the range is in, for ``extra``
-    only, and ``zone`` the dataset's zone when it has one, for the offsets of
-    ``extra``'s bounds (the server's otherwise).
+    only. The bounds in ``extra`` have the offsets of ``limits.zone``, or the
+    server's without one.
     ``filter_preview`` is as in ``date_range_failure``, for the message only.
     """
     failure = date_range_failure(
@@ -1729,6 +1853,8 @@ def validate_date_range(
     )
     if failure is None:
         return
+    zone = limits.zone
+    local_since, local_until = naive_bound(since, zone), naive_bound(until, zone)
     raise TimeRangeLimitError(
         failure.reason_code,
         failure.message,
@@ -1736,7 +1862,10 @@ def validate_date_range(
             "rule": failure.rule,
             "source": failure.source,
             "limit": failure.limit.as_dict() if failure.limit is not None else None,
-            "actual": {"start": _iso(since, zone), "end": _iso(until, zone)},
+            "actual": {
+                "start": _iso(local_since, zone),
+                "end": _iso(local_until, zone),
+            },
             "timezone": timezone,
             "dashboard_id": dashboard_id,
             "filter_id": None,
@@ -1804,7 +1933,7 @@ def use_last(limits: ResolvedTimeRangeLimits, today: datetime) -> dict[str, str]
     ``today`` (sub-day limits end now), e.g.
     ``DATEADD(DATETIME("today"), -90, day) : today``, with its length in words.
     """
-    if (binding := _binding_span(today, limits.max_span)) is None:
+    if (binding := _binding_span(today, limits.max_span, limits.zone)) is None:
         return None
     limit = binding[0]
     count, unit = limit.length
@@ -1834,7 +1963,9 @@ def _limit_parts(
     limits: ResolvedTimeRangeLimits, until: datetime | None, today: datetime
 ) -> list[tuple[str, str]]:
     parts: list[tuple[str, str]] = []
-    if (span := _binding_span(until or today, limits.max_span)) is not None:
+    if (
+        span := _binding_span(until or today, limits.max_span, limits.zone)
+    ) is not None:
         parts.append(
             (span[0].source, _("up to %(limit)s", limit=_describe_limit(span[0])))
         )
@@ -1928,6 +2059,8 @@ def check_time_ranges(
     now: datetime,
     *,
     on_dashboard: bool = False,
+    timezone: str | None = None,
+    zone: ZoneInfo | None = None,
 ) -> dict[str, Any]:
     """
     Check resolved time ranges against the levels a caller sends, at ``now``.
@@ -1941,11 +2074,11 @@ def check_time_ranges(
     """
     today = midnight(now)
     try:
-        resolved = resolve_time_range_limits(parse_check_levels(levels), now)
+        resolved = resolve_time_range_limits(parse_check_levels(levels), now, zone)
         status = "ok" if resolved is not None else "none"
     except TimeRangeLimitsInvalidError:
         resolved, status = None, "unavailable"
-    limits = resolved or ResolvedTimeRangeLimits()
+    limits = resolved or ResolvedTimeRangeLimits(zone=zone)
     answer_limits: dict[str, Any] = {
         "status": status,
         "earliest_start": bound_payload(limits.earliest_start, end=False),
@@ -1955,7 +2088,7 @@ def check_time_ranges(
         "line_parts": describe_limit_parts(limits, None, today),
         "line": describe_limits(limits, None, today, on_dashboard),
     }
-    if (span := _binding_span(today, limits.max_span)) is not None:
+    if (span := _binding_span(today, limits.max_span, limits.zone)) is not None:
         answer_limits["today_span"] = limit_payload(span[0])
 
     answers: list[dict[str, Any]] = []
@@ -1970,12 +2103,16 @@ def check_time_ranges(
                 }
             )
             continue
-        since, until = naive_bound(checked.since), naive_bound(checked.until)
+        since, until = (
+            naive_bound(checked.since, zone),
+            naive_bound(checked.until, zone),
+        )
         answer: dict[str, Any] = {
             "key": checked.key,
             "status": "ok",
             "since": since.isoformat() if since else None,
             "until": until.isoformat() if until else None,
+            **repeated_bound_offsets(since, until, zone),
             "line": describe_limits(limits, until, today, on_dashboard),
             "failures": [],
         }
@@ -1997,7 +2134,7 @@ def check_time_ranges(
     return {
         "now": now.isoformat(),
         "today": today.isoformat(),
-        "timezone": server_timezone(now),
+        "timezone": timezone or server_timezone(now),
         "limits": answer_limits,
         "ranges": answers,
     }

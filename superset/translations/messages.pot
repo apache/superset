@@ -21498,6 +21498,9 @@ msgstr ""
 msgid "datasource"
 msgstr ""
 
+msgid "datasource_id and datasource_type are both required"
+msgstr ""
+
 msgid "datasources"
 msgstr ""
 

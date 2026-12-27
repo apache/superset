@@ -23,6 +23,7 @@ import {
   NO_TIME_RANGE,
   useCSSTextTruncation,
   fetchTimeRange,
+  parseTimeRangeDatasource,
 } from '@superset-ui/core';
 import {
   css,
@@ -167,6 +168,12 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     timeRangeLimits: limits,
     customTimePresets,
   } = props;
+  const parsedDatasource =
+    props.datasource ?? parseTimeRangeDatasource(props.formData?.datasource);
+  const datasource = useMemo(
+    () => parsedDatasource,
+    [parsedDatasource?.id, parsedDatasource?.type],
+  );
   const defaultTimeFilter = useDefaultTimeFilter();
 
   const value = props.value ?? defaultTimeFilter;
@@ -207,6 +214,7 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     limits,
     show,
     customPresets: customTimePresets,
+    datasource,
   });
   const {
     limitsOn,
@@ -229,18 +237,23 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     }
     latestValueRequestId.current += 1;
     const requestId = latestValueRequestId.current;
-    fetchTimeRange(value, 'col', undefined, displayFormat).then(
-      ({ value: actualRange, error, isEmpty }) => {
-        if (requestId !== latestValueRequestId.current) return;
-        setEmptyTimeRange(prev =>
-          !error && isEmpty ? value : prev === value ? null : prev,
-        );
-        if (error) {
-          setEvalResponse(error || '');
-          setValidTimeRange(false);
-          setTooltipTitle(t(value) || null);
-        } else {
-          /*
+    fetchTimeRange(
+      value,
+      'col',
+      undefined,
+      displayFormat,
+      ...(datasource ? [datasource] : []),
+    ).then(({ value: actualRange, error, isEmpty }) => {
+      if (requestId !== latestValueRequestId.current) return;
+      setEmptyTimeRange(prev =>
+        !error && isEmpty ? value : prev === value ? null : prev,
+      );
+      if (error) {
+        setEvalResponse(error || '');
+        setValidTimeRange(false);
+        setTooltipTitle(t(value) || null);
+      } else {
+        /*
             HRT == human readable text
             ADR == actual datetime range
             +--------------+------+----------+--------+----------+-----------+
@@ -251,29 +264,29 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
             | tooltip      | ADR  | ADR      | HRT    | HRT      |   ADR     |
             +--------------+------+----------+--------+----------+-----------+
           */
-          if (
-            guessedFrame === 'Common' ||
-            guessedFrame === 'Calendar' ||
-            guessedFrame === 'Current' ||
-            guessedFrame === 'No filter'
-          ) {
-            setActualTimeRange(value);
-            setTooltipTitle(
-              getTooltipTitle(labelIsTruncated, value, actualRange),
-            );
-          } else {
-            setActualTimeRange(actualRange || '');
-            setTooltipTitle(
-              getTooltipTitle(labelIsTruncated, actualRange, value),
-            );
-          }
-          setValidTimeRange(true);
+        if (
+          guessedFrame === 'Common' ||
+          guessedFrame === 'Calendar' ||
+          guessedFrame === 'Current' ||
+          guessedFrame === 'No filter'
+        ) {
+          setActualTimeRange(value);
+          setTooltipTitle(
+            getTooltipTitle(labelIsTruncated, value, actualRange),
+          );
+        } else {
+          setActualTimeRange(actualRange || '');
+          setTooltipTitle(
+            getTooltipTitle(labelIsTruncated, actualRange, value),
+          );
         }
-        setLastFetchedTimeRange(value);
-        setEvalResponse(actualRange || value);
-      },
-    );
+        setValidTimeRange(true);
+      }
+      setLastFetchedTimeRange(value);
+      setEvalResponse(actualRange || value);
+    });
   }, [
+    datasource,
     displayFormat,
     guessedFrame,
     labelIsTruncated,
@@ -292,6 +305,7 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     setActualTimeRange,
     setTooltipTitle,
     tooltipTitle: getTooltipTitle,
+    datasource,
   });
 
   useDebouncedEffect(
@@ -308,30 +322,34 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
       if (lastFetchedTimeRange !== timeRangeValue) {
         latestDraftRequestId.current += 1;
         const requestId = latestDraftRequestId.current;
-        fetchTimeRange(timeRangeValue, 'col', undefined, displayFormat).then(
-          ({ value: actualRange, error, isEmpty }) => {
-            if (requestId !== latestDraftRequestId.current) return;
-            setEmptyTimeRange(prev =>
-              !error && isEmpty
-                ? timeRangeValue
-                : prev === timeRangeValue
-                  ? null
-                  : prev,
-            );
-            if (error) {
-              setEvalResponse(error || '');
-              setValidTimeRange(false);
-            } else {
-              setEvalResponse(actualRange || '');
-              setValidTimeRange(true);
-            }
-            setLastFetchedTimeRange(timeRangeValue);
-          },
-        );
+        fetchTimeRange(
+          timeRangeValue,
+          'col',
+          undefined,
+          displayFormat,
+          ...(datasource ? [datasource] : []),
+        ).then(({ value: actualRange, error, isEmpty }) => {
+          if (requestId !== latestDraftRequestId.current) return;
+          setEmptyTimeRange(prev =>
+            !error && isEmpty
+              ? timeRangeValue
+              : prev === timeRangeValue
+                ? null
+                : prev,
+          );
+          if (error) {
+            setEvalResponse(error || '');
+            setValidTimeRange(false);
+          } else {
+            setEvalResponse(actualRange || '');
+            setValidTimeRange(true);
+          }
+          setLastFetchedTimeRange(timeRangeValue);
+        });
       }
     },
     Constants.SLOW_DEBOUNCE,
-    [displayFormat, timeRangeValue],
+    [datasource, displayFormat, timeRangeValue],
   );
 
   function onSave() {

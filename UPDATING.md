@@ -74,6 +74,19 @@ assists people when migrating to a new version.
   Affected charts are recomputed once after upgrading; subsequent requests reuse
   the new cache entry while the schema and other cache-key inputs remain unchanged.
 
+- [48767](https://github.com/apache/superset/pull/48767): On a dataset with a
+  timezone, Explore's time range label, the time range limits `/check/`
+  preview, Jinja `get_time_filter()`, Tree CSV/Excel fold bounds, MCP dashboard
+  SQL, and a native Time Range filter whose scope is a single dataset now
+  resolve and judge relative ranges on that dataset's clock, matching the chart
+  query. A Time Range filter whose scope covers datasets in several zones still
+  uses the server clock. Sub-day ranges such as "Last hour" and "2 hours ago"
+  now keep the elapsed time across a DST change on these datasets, and time
+  range limits in units under a day are measured the same way; limits of a day
+  or longer still count calendar days. `/api/v1/time_range/`,
+  `/api/v1/time_range_limits/check/` and `/chart_ranges/` add `since_offset` or
+  `until_offset` to a bound in the hour the clocks repeat.
+
 - [47807](https://github.com/apache/superset/pull/47807): **Breaking:** JWT access and
   refresh tokens, API keys and MCP bearer tokens follow a user's sign-out time
   the way browser sessions do: after a password change or reset, an admin

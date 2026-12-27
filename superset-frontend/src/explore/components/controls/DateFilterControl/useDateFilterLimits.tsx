@@ -24,7 +24,9 @@ import {
   NO_TIME_RANGE,
   SEPARATOR,
   formatResolvedTimeRange,
+  isEmptyResolvedTimeRange,
   type Level,
+  type TimeRangeDatasource,
   type TimeRangeLimits,
 } from '@superset-ui/core';
 import type { RefSelectProps } from '@superset-ui/core/components/Select/types';
@@ -67,8 +69,12 @@ async function presetReasons(
   levels: Level[],
   onDashboard: boolean,
   withLength: (value: string) => boolean,
+  datasource?: TimeRangeDatasource,
 ): Promise<Record<string, string | undefined> | undefined> {
-  const checks = await checkTimeRanges(values, levels, { onDashboard });
+  const checks = await checkTimeRanges(values, levels, {
+    onDashboard,
+    datasource,
+  });
   if (checks.some(check => check.status !== 'checked')) {
     return undefined;
   }
@@ -94,6 +100,7 @@ async function checkPresets(
   levels: Level[],
   onDashboard: boolean,
   customPresets: string[],
+  datasource?: TimeRangeDatasource,
 ): Promise<Record<string, string | undefined> | undefined> {
   const builtIn = new Set(PRESET_VALUES);
   const custom = Array.from(new Set(customPresets)).filter(
@@ -105,9 +112,10 @@ async function checkPresets(
       levels,
       onDashboard,
       value => !COMMON_RANGE_VALUES_SET.has(value),
+      datasource,
     ),
     custom.length
-      ? presetReasons(custom, levels, onDashboard, () => false)
+      ? presetReasons(custom, levels, onDashboard, () => false, datasource)
       : undefined,
   ]);
   return builtInReasons && { ...customReasons, ...builtInReasons };
@@ -118,10 +126,12 @@ export function useDateFilterLimitsState({
   limits,
   show,
   customPresets,
+  datasource,
 }: {
   limits: TimeRangeLimits | undefined;
   show: boolean;
   customPresets?: string[];
+  datasource?: TimeRangeDatasource;
 }) {
   const levels = limits?.levels;
   const limitsOn = !!levels && hasLimits(levels);
@@ -135,6 +145,8 @@ export function useDateFilterLimitsState({
   showRef.current = show;
   const customPresetsRef = useRef<string[]>([]);
   customPresetsRef.current = customPresets ?? [];
+  const datasourceRef = useRef(datasource);
+  datasourceRef.current = datasource;
   const [ids] = useState(() => {
     const base = uniqueId('date-filter-');
     return {
@@ -164,13 +176,14 @@ export function useDateFilterLimitsState({
   function checkDraft(timeRange: string) {
     const request = { timeRange };
     draftRequest.current = request;
-    checkTimeRange(timeRange, levelsRef.current, { onDashboard }).then(
-      check => {
-        if (draftRequest.current === request) {
-          setDraftCheck(check);
-        }
-      },
-    );
+    checkTimeRange(timeRange, levelsRef.current, {
+      onDashboard,
+      datasource: datasourceRef.current,
+    }).then(check => {
+      if (draftRequest.current === request) {
+        setDraftCheck(check);
+      }
+    });
   }
 
   /**
@@ -205,13 +218,16 @@ export function useDateFilterLimitsState({
     setPresets(undefined);
     presetRequest.current += 1;
     const request = presetRequest.current;
-    checkPresets(levelsRef.current, onDashboard, customPresetsRef.current).then(
-      reasons => {
-        if (presetRequest.current === request) {
-          setPresets(reasons);
-        }
-      },
-    );
+    checkPresets(
+      levelsRef.current,
+      onDashboard,
+      customPresetsRef.current,
+      datasourceRef.current,
+    ).then(reasons => {
+      if (presetRequest.current === request) {
+        setPresets(reasons);
+      }
+    });
   }
 
   return {
@@ -257,6 +273,7 @@ export function useDateFilterChecks({
   setActualTimeRange,
   setTooltipTitle,
   tooltipTitle,
+  datasource,
 }: {
   picker: PickerLimits;
   value: string;
@@ -271,6 +288,7 @@ export function useDateFilterChecks({
     label: string | undefined,
     range: string | undefined,
   ) => ReactNode;
+  datasource?: TimeRangeDatasource;
 }) {
   const {
     limitsOn,
@@ -289,7 +307,10 @@ export function useDateFilterChecks({
       return undefined;
     }
     let cancelled = false;
-    checkTimeRange(value, levelsRef.current, { onDashboard }).then(check => {
+    checkTimeRange(value, levelsRef.current, {
+      onDashboard,
+      datasource,
+    }).then(check => {
       if (cancelled) {
         return;
       }
@@ -312,6 +333,7 @@ export function useDateFilterChecks({
       cancelled = true;
     };
   }, [
+    datasource,
     displayFormat,
     guessedFrame,
     labelIsTruncated,
@@ -388,9 +410,7 @@ export function useDateFilterLimitsView({
   const failures = checked?.failures ?? [];
   const draftValid = !draftPending && !!checked && !failures.length;
   const emptyRange =
-    !draftPending &&
-    !!checked?.range.since &&
-    checked.range.since === checked.range.until;
+    !draftPending && !!checked && isEmptyResolvedTimeRange(checked.range);
   const fieldFrame = frame === 'Custom' || frame === 'Advanced';
   const fieldMessage = (field: 'start' | 'end') => {
     const messages = fieldFrame
