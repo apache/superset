@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useState, useEffect, FC } from 'react';
+import { useState, useEffect, useRef, FC } from 'react';
 import { ModalTitleWithIcon } from 'src/components/ModalTitleWithIcon';
 import { t, tn } from '@apache-superset/core/translation';
 import { SupersetClient } from '@superset-ui/core';
@@ -71,6 +71,9 @@ const BulkTagModal: FC<BulkTagModalProps> = ({
 }) => {
   useEffect(() => {}, []);
   const [tags, setTags] = useState<TaggableResourceOption[]>([]);
+  // The server commits each tag separately, so a failed save may still have
+  // applied some. Refresh on close: doing it earlier drops the row selection.
+  const saveFailed = useRef(false);
 
   const onSave = async () => {
     await SupersetClient.post({
@@ -102,17 +105,22 @@ const BulkTagModal: FC<BulkTagModalProps> = ({
             t('Tagged %s', objectCount(resourceName, tagged.length)),
           );
         }
+        saveFailed.current = false;
+        refreshData();
+        onHide();
+        setTags([]);
       })
       .catch(() => {
+        saveFailed.current = true;
         addDangerToast(t('Failed to tag items'));
       });
-
-    refreshData();
-    onHide();
-    setTags([]);
   };
 
   const handleHide = () => {
+    if (saveFailed.current) {
+      saveFailed.current = false;
+      refreshData();
+    }
     setTags([]);
     onHide();
   };

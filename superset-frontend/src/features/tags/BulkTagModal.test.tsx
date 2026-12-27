@@ -208,20 +208,70 @@ test('shows no success message when every object was skipped', async () => {
   expect(mockedProps.addSuccessToast).not.toHaveBeenCalled();
 });
 
-test('handles API errors gracefully', async () => {
+test.each([
+  ['the request fails', 500],
+  ['the response has no result', {}],
+])(
+  'keeps the modal open with the chosen tags when %s',
+  async (_, failedResponse) => {
+    fetchMock.get('glob:*/api/v1/tag/?q=*', {
+      count: 1,
+      result: [{ id: 1, name: 'Finance' }],
+    });
+    fetchMock.post('glob:*/api/v1/tag/bulk_create', failedResponse);
+
+    render(<BulkTagModal {...mockedProps} />);
+
+    await userEvent.click(screen.getByRole('combobox', { name: /tags/i }));
+    await userEvent.click(await screen.findByText('Finance'));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(mockedProps.addDangerToast).toHaveBeenCalledWith(
+        'Failed to tag items',
+      ),
+    );
+    expect(mockedProps.onHide).not.toHaveBeenCalled();
+    // a refetch of the list would drop the selected rows needed for a retry
+    expect(mockedProps.refreshData).not.toHaveBeenCalled();
+    expect(
+      within(screen.getByRole('dialog')).getByText('Finance'),
+    ).toBeInTheDocument();
+  },
+);
+
+const saveAndFail = async () => {
   fetchMock.post('glob:*/api/v1/tag/bulk_create', 500);
-
   render(<BulkTagModal {...mockedProps} />);
+  fireEvent.click(screen.getByText('Save'));
+  await waitFor(() => expect(mockedProps.addDangerToast).toHaveBeenCalled());
+};
 
-  const tagsInput = await screen.findByRole('combobox', { name: /tags/i });
-  fireEvent.change(tagsInput, { target: { value: 'Test Tag' } });
-  fireEvent.keyDown(tagsInput, { key: 'Enter', code: 'Enter' });
+test('refreshes the list once when closed after a failed save', async () => {
+  await saveAndFail();
+
+  fireEvent.click(screen.getByText('Cancel'));
+  fireEvent.click(screen.getByText('Cancel'));
+
+  expect(mockedProps.refreshData).toHaveBeenCalledTimes(1);
+});
+
+test('does not refresh the list when closed without a failed save', () => {
+  render(<BulkTagModal {...mockedProps} />);
+  fireEvent.click(screen.getByText('Cancel'));
+  expect(mockedProps.refreshData).not.toHaveBeenCalled();
+});
+
+test('does not refresh again on close after a successful retry', async () => {
+  await saveAndFail();
+  fetchMock.removeRoutes();
+  fetchMock.post('glob:*/api/v1/tag/bulk_create', {
+    result: { objects_tagged: [], objects_skipped: [] },
+  });
 
   fireEvent.click(screen.getByText('Save'));
+  await waitFor(() => expect(mockedProps.onHide).toHaveBeenCalled());
+  fireEvent.click(screen.getByText('Cancel'));
 
-  await waitFor(() => {
-    expect(mockedProps.addDangerToast).toHaveBeenCalledWith(
-      'Failed to tag items',
-    );
-  });
+  expect(mockedProps.refreshData).toHaveBeenCalledTimes(1);
 });
