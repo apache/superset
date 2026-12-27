@@ -22635,9 +22635,6 @@ msgstr ""
 msgid "Timed Out"
 msgstr "Noildze"
 
-msgid "Timed out"
-msgstr ""
-
 msgid "Timeline"
 msgstr "Laika skala"
 

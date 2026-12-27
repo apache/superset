@@ -21238,9 +21238,6 @@ msgstr ""
 msgid "Timed Out"
 msgstr "시간 초과"
 
-msgid "Timed out"
-msgstr ""
-
 msgid "Timeline"
 msgstr "타임라인"
 

@@ -28183,9 +28183,6 @@ msgstr ""
 msgid "Timed Out"
 msgstr "Време је истекло"
 
-msgid "Timed out"
-msgstr ""
-
 # uk]
 msgid "Timeline"
 msgstr "Временска линија"

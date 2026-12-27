@@ -28211,9 +28211,6 @@ msgstr ""
 msgid "Timed Out"
 msgstr "Vreme je isteklo"
 
-msgid "Timed out"
-msgstr ""
-
 # uk]
 msgid "Timeline"
 msgstr "Vremenska linija"

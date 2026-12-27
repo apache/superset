@@ -24782,9 +24782,6 @@ msgstr ""
 msgid "Timed Out"
 msgstr "Формат часу"
 
-msgid "Timed out"
-msgstr ""
-
 msgid "Timeline"
 msgstr "Часова шкала"
 

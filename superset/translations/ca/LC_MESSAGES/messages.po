@@ -25795,9 +25795,6 @@ msgstr ""
 msgid "Timed Out"
 msgstr "Format de temps"
 
-msgid "Timed out"
-msgstr ""
-
 #, fuzzy
 msgid "Timeline"
 msgstr "Zona horària"

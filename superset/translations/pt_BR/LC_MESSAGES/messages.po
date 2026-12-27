@@ -25992,9 +25992,6 @@ msgstr ""
 msgid "Timed Out"
 msgstr "Tempo limite esgotado"
 
-msgid "Timed out"
-msgstr ""
-
 #, fuzzy
 msgid "Timeline"
 msgstr "Linha do tempo"

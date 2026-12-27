@@ -84,7 +84,7 @@ test.each([
   ['failed', 'Failed'],
   ['stopped', 'Stopped'],
   ['running', 'Running'],
-  ['timed_out', 'Timed out'],
+  ['timed_out', 'Timed Out'],
   ['pending', 'Scheduled'],
   ['scheduled', 'Scheduled'],
 ])('labels the %s status as "%s"', async (status, label) => {
@@ -108,7 +108,7 @@ test('shows the error message next to the status label when present', async () =
   renderList();
   await hoverStatusIcon();
   const tooltip = await screen.findByRole('tooltip');
-  expect(tooltip).toHaveTextContent('Timed out');
+  expect(tooltip).toHaveTextContent('Timed Out');
   expect(tooltip).toHaveTextContent(
     'Query exceeded the deadline of 30 seconds',
   );

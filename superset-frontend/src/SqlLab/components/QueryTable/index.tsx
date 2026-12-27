@@ -212,7 +212,7 @@ const QueryTable = ({
               iconSize="m"
             />
           ),
-          label: t('Timed out'),
+          label: t('Timed Out'),
         },
       },
       scheduled: {

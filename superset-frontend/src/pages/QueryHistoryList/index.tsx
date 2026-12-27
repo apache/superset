@@ -170,7 +170,7 @@ function QueryStatusCell({
     statusConfig.name = (
       <Icons.CircleSolid iconSize="m" iconColor={theme.colorIcon} />
     );
-    statusConfig.label = t('Timed out');
+    statusConfig.label = t('Timed Out');
   } else if (status === QueryState.Scheduled || status === QueryState.Pending) {
     statusConfig.name = <Icons.Queued iconSize="m" />;
     statusConfig.label = t('Scheduled');

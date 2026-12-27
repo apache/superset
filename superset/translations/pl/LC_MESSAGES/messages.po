@@ -26707,9 +26707,6 @@ msgstr ""
 msgid "Timed Out"
 msgstr "Przekroczono limit czasu"
 
-msgid "Timed out"
-msgstr ""
-
 #, fuzzy
 msgid "Timeline"
 msgstr "Oś czasu"

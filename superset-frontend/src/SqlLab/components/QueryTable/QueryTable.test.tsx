@@ -188,7 +188,7 @@ test('modal closes when exiting', async () => {
 
 test.each([
   ['stopped', 'Stopped', 'Failed'],
-  ['timed_out', 'Timed out', 'Offline'],
+  ['timed_out', 'Timed Out', 'Offline'],
   ['failed', 'Failed', 'Stopped'],
 ])(
   'labels the %s state as "%s" with its error message',

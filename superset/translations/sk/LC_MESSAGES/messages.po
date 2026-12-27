@@ -26136,9 +26136,6 @@ msgstr ""
 msgid "Timed Out"
 msgstr "Formát času"
 
-msgid "Timed out"
-msgstr ""
-
 #, fuzzy
 msgid "Timeline"
 msgstr "Časová osa"

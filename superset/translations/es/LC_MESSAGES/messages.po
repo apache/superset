@@ -24013,9 +24013,6 @@ msgstr ""
 msgid "Timed Out"
 msgstr "Tiempo agotado"
 
-msgid "Timed out"
-msgstr ""
-
 msgid "Timeline"
 msgstr "Cronología"
 

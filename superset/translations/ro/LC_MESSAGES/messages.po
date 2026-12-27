@@ -25880,9 +25880,6 @@ msgstr ""
 msgid "Timed Out"
 msgstr "Timp expirat"
 
-msgid "Timed out"
-msgstr ""
-
 msgid "Timeline"
 msgstr "Cronologie"
 

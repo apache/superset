@@ -24608,9 +24608,6 @@ msgstr ""
 msgid "Timed Out"
 msgstr "நேர விகிதம்"
 
-msgid "Timed out"
-msgstr ""
-
 msgid "Timeline"
 msgstr "காலவரிசை"
 

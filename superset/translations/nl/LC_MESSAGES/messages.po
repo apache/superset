@@ -26379,9 +26379,6 @@ msgstr ""
 msgid "Timed Out"
 msgstr "Tijd opmaak"
 
-msgid "Timed out"
-msgstr ""
-
 #, fuzzy
 msgid "Timeline"
 msgstr "Tijdzone"

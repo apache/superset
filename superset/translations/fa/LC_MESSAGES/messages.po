@@ -25753,9 +25753,6 @@ msgstr ""
 msgid "Timed Out"
 msgstr "قالب زمان"
 
-msgid "Timed out"
-msgstr ""
-
 #, fuzzy
 msgid "Timeline"
 msgstr "منطقه زمانی"

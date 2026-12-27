@@ -24626,9 +24626,6 @@ msgstr ""
 msgid "Timed Out"
 msgstr "Časovna omejitev je potekla"
 
-msgid "Timed out"
-msgstr ""
-
 msgid "Timeline"
 msgstr "Časovnica"
 

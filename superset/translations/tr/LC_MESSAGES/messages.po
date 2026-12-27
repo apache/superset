@@ -24924,9 +24924,6 @@ msgstr ""
 msgid "Timed Out"
 msgstr "Zaman Aşımına Uğradı"
 
-msgid "Timed out"
-msgstr ""
-
 #, fuzzy
 msgid "Timeline"
 msgstr "Zaman aralığı"

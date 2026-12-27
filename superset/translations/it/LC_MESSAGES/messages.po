@@ -27343,9 +27343,6 @@ msgstr ""
 msgid "Timed Out"
 msgstr "Scaduto"
 
-msgid "Timed out"
-msgstr ""
-
 msgid "Timeline"
 msgstr "Linea temporale"
 
