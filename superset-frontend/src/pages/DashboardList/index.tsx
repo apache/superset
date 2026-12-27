@@ -271,8 +271,8 @@ function DashboardTagsCell({
     };
   };
 }) {
+  // Only show custom type tags
   return (
-    // Only show custom type tags
     <TagsList
       tags={tags.filter(
         (tag: TagType) =>
@@ -308,34 +308,45 @@ function DashboardModifiedCell({
 }
 
 function DashboardActionsCell({
-  dashboard: original,
+  original,
   user,
   canEdit,
-  canDelete,
   canExport,
+  canDelete,
   softDelete,
-  onDelete,
-  onEdit,
-  onExport,
+  refreshData,
+  addSuccessToast,
+  addDangerToast,
+  openDashboardEditModal,
+  handleBulkDashboardExport,
 }: {
-  dashboard: Dashboard;
+  original: Dashboard;
   user: DashboardListProps['user'];
   canEdit: boolean;
-  canDelete: boolean;
   canExport: boolean;
+  canDelete: boolean;
   softDelete: boolean;
-  onDelete: (dashboard: Dashboard) => void;
-  onEdit: (dashboard: Dashboard) => void;
-  onExport: (dashboard: Dashboard) => void;
+  refreshData: () => void;
+  addSuccessToast: DashboardListProps['addSuccessToast'];
+  addDangerToast: DashboardListProps['addDangerToast'];
+  openDashboardEditModal: (dashboard: Dashboard) => void;
+  handleBulkDashboardExport: (dashboardsToExport: Dashboard[]) => void;
 }) {
   const allowEdit = isUserEditorOrAdmin(
     user,
     original.editors,
     original.extra_editors,
   );
-  const handleDelete = () => onDelete(original);
-  const handleEdit = () => onEdit(original);
-  const handleExport = () => onExport(original);
+  const handleDelete = () =>
+    handleDashboardDelete(
+      original,
+      refreshData,
+      addSuccessToast,
+      addDangerToast,
+    );
+  const handleEdit = () => openDashboardEditModal(original);
+  const handleExport = () => handleBulkDashboardExport([original]);
+
   return (
     <Actions className="actions">
       {canEdit && (
@@ -651,29 +662,24 @@ function DashboardList(props: DashboardListProps) {
   const renderActionsCell = useCallback(
     ({ row: { original } }: CellProps<Dashboard>) => (
       <DashboardActionsCell
-        dashboard={original}
+        original={original}
         user={user}
         canEdit={canEdit}
-        canDelete={canDelete}
         canExport={canExport}
+        canDelete={canDelete}
         softDelete={softDelete}
-        onDelete={dashboard =>
-          handleDashboardDelete(
-            dashboard,
-            refreshData,
-            addSuccessToast,
-            addDangerToast,
-          )
-        }
-        onEdit={openDashboardEditModal}
-        onExport={dashboard => handleBulkDashboardExport([dashboard])}
+        refreshData={refreshData}
+        addSuccessToast={addSuccessToast}
+        addDangerToast={addDangerToast}
+        openDashboardEditModal={openDashboardEditModal}
+        handleBulkDashboardExport={handleBulkDashboardExport}
       />
     ),
     [
       user,
       canEdit,
-      canDelete,
       canExport,
+      canDelete,
       softDelete,
       refreshData,
       addSuccessToast,

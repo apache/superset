@@ -355,7 +355,7 @@ function ChartNameCell({
   );
 }
 
-function ChartTypeCell({
+function ChartVizTypeCell({
   row: {
     original: { viz_type: vizType, form_data: formData },
   },
@@ -384,6 +384,7 @@ function ChartDatasetCell({
       ? dsNameTxt.split('.').slice(1).join('.') // Handle names with dots
       : dsNameTxt // No schema, use the full name
     : '';
+
   return (
     <Tooltip title={dsNameTxt} placement="top">
       <GenericLink to={dsUrl}>{displayName}</GenericLink>
@@ -404,8 +405,8 @@ function ChartTagsCell({
     original: { tags = [] },
   },
 }: any) {
+  // Only show custom type tags
   return (
-    // Only show custom type tags
     <TagsList
       tags={tags.filter((tag: TagType) =>
         tag.type
@@ -433,7 +434,7 @@ function ChartViewersCell({
   return <ViewersCell viewers={viewers} />;
 }
 
-function ChartModifiedCell({
+function ChartLastModifiedCell({
   row: {
     original: { changed_on_delta_humanized: changedOn, changed_by: changedBy },
   },
@@ -441,37 +442,39 @@ function ChartModifiedCell({
   return <ModifiedInfo date={changedOn} user={changedBy} />;
 }
 
+interface ChartActionsCellProps extends CellProps<Chart> {
+  user?: UserWithPermissionsAndRoles;
+  canEdit: boolean;
+  canDelete: boolean;
+  canExport: boolean;
+  softDelete: boolean;
+  openChartEditModal: (chart: Chart) => void;
+  handleBulkChartExport: (charts: Chart[]) => void;
+  openChartDeleteModal: (chart: Chart) => void;
+}
+
 function ChartActionsCell({
-  chart: original,
+  row: { original },
   user,
   canEdit,
   canDelete,
   canExport,
   softDelete,
-  onEdit,
-  onExport,
-  onDelete,
-}: {
-  chart: Chart;
-  user: ChartListProps['user'];
-  canEdit: boolean;
-  canDelete: boolean;
-  canExport: boolean;
-  softDelete: boolean;
-  onEdit: (chart: Chart) => void;
-  onExport: (chart: Chart) => void;
-  onDelete: (chart: Chart) => void;
-}) {
+  openChartEditModal,
+  handleBulkChartExport,
+  openChartDeleteModal,
+}: ChartActionsCellProps) {
   const allowEdit = isUserEditorOrAdmin(
     user,
     original.editors,
     original.extra_editors,
   );
-  const openEditModal = () => onEdit(original);
-  const handleExport = () => onExport(original);
+  const openEditModal = () => openChartEditModal(original);
+  const handleExport = () => handleBulkChartExport([original]);
   if (!canEdit && !canDelete && !canExport) {
     return null;
   }
+
   return (
     <Actions className="actions">
       {canEdit && (
@@ -519,7 +522,7 @@ function ChartActionsCell({
           icon={<Icons.DeleteOutlined iconSize="l" />}
           dataTest="chart-row-delete"
           disabled={!allowEdit}
-          onClick={() => onDelete(original)}
+          onClick={() => openChartDeleteModal(original)}
         />
       )}
       <ViewListExtension
@@ -796,17 +799,17 @@ function ChartList(props: ChartListProps) {
   );
 
   const renderActionsCell = useCallback(
-    ({ row: { original } }: CellProps<Chart>) => (
+    (cellProps: CellProps<Chart>) => (
       <ChartActionsCell
-        chart={original}
+        {...cellProps}
         user={user}
         canEdit={canEdit}
         canDelete={canDelete}
         canExport={canExport}
         softDelete={softDelete}
-        onEdit={openChartEditModal}
-        onExport={chart => handleBulkChartExport([chart])}
-        onDelete={openChartDeleteModal}
+        openChartEditModal={openChartEditModal}
+        handleBulkChartExport={handleBulkChartExport}
+        openChartDeleteModal={openChartDeleteModal}
       />
     ),
     [
@@ -839,7 +842,7 @@ function ChartList(props: ChartListProps) {
         id: 'slice_name',
       },
       {
-        Cell: ChartTypeCell,
+        Cell: ChartVizTypeCell,
         Header: t('Type'),
         accessor: 'viz_type',
         layout: 'text',
@@ -891,7 +894,7 @@ function ChartList(props: ChartListProps) {
           ]
         : []),
       {
-        Cell: ChartModifiedCell,
+        Cell: ChartLastModifiedCell,
         Header: t('Last modified'),
         accessor: 'changed_on_delta_humanized',
         layout: 'dateRelative',
