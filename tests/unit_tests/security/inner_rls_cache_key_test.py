@@ -1097,3 +1097,87 @@ def test_embedded_credential_partitions_column_values_cache_key(
     )
 
     assert _key(datasource) != logged_in
+
+
+@pytest.mark.parametrize("datasource_type", ["virtual", "query"])
+def test_schema_less_keys_differ_by_resolved_schema(
+    virtual_dataset: SqlaTable,
+    viewer: SimpleNamespace,
+    mocker: MockerFixture,
+    datasource_type: str,
+) -> None:
+    """
+    Two queries resolving to different schemas never share a key, even when no
+    rule applies to the table in either, so nothing of the schema is in a predicate.
+    """
+    from superset.models.sql_lab import Query
+
+    virtual_dataset.schema = None
+    virtual_dataset.sql = "SELECT tenant, name FROM u"
+    datasource = (
+        virtual_dataset
+        if datasource_type == "virtual"
+        else Query(
+            database=virtual_dataset.database,
+            sql=virtual_dataset.sql,
+            client_id="client",
+        )
+    )
+    resolve = mocker.patch.object(
+        datasource.database, "resolve_query_default_schema", return_value="one"
+    )
+    first = datasource.get_inner_rls_cache_key()
+    resolve.return_value = "two"
+    second = datasource.get_inner_rls_cache_key()
+    resolve.return_value = "one"
+
+    assert first != second
+    assert datasource.get_inner_rls_cache_key() == first
+
+
+def test_chart_cache_key_differs_by_resolved_schema(
+    virtual_dataset: SqlaTable,
+    viewer: SimpleNamespace,
+    mocker: MockerFixture,
+) -> None:
+    """
+    A chart on a virtual dataset without a schema is keyed on the schema its SQL
+    resolves to, so a change to the connection's default schema starts a new entry.
+    """
+    from superset.common.query_object import QueryObject
+
+    virtual_dataset.schema = None
+    virtual_dataset.sql = "SELECT tenant, name FROM u"
+    resolve = mocker.patch.object(
+        virtual_dataset.database, "resolve_query_default_schema", return_value="one"
+    )
+
+    def chart_key() -> str:
+        query_obj = QueryObject(datasource=virtual_dataset, columns=["name"])
+        return query_obj.cache_key(
+            datasource=virtual_dataset.uid,
+            extra_cache_keys=virtual_dataset.get_extra_cache_keys(query_obj.to_dict()),
+        )
+
+    first = chart_key()
+    resolve.return_value = "two"
+    second = chart_key()
+    resolve.return_value = "one"
+
+    assert first != second
+    assert chart_key() == first
+
+
+def test_resolved_schema_is_not_added_when_a_rule_carries_it(
+    virtual_dataset: SqlaTable,
+    viewer: SimpleNamespace,
+    mocker: MockerFixture,
+) -> None:
+    """A key that already binds a rule to the resolved schema is left as it was."""
+    virtual_dataset.schema = None
+    virtual_dataset.sql = "SELECT tenant, name FROM t"
+    mocker.patch.object(
+        virtual_dataset.database, "resolve_query_default_schema", return_value="main"
+    )
+
+    assert virtual_dataset.get_inner_rls_cache_key() == [_inner_key("(tenant = 1)")]
