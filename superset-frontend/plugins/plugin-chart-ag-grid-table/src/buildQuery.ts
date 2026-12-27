@@ -95,7 +95,9 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
 ) => {
   const {
     percent_metrics: percentMetrics,
-    order_desc: orderDesc = false,
+    // A missing direction takes the control's default, descending, as the
+    // server does. A saved null stays falsy and sorts ascending.
+    order_desc: orderDesc = true,
     extra_form_data,
   } = formData;
   const queryMode = getQueryMode(formData);

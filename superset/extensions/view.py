@@ -16,7 +16,8 @@
 # under the License.
 import functools
 import logging
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from flask import redirect, render_template, request, url_for
 from flask_appbuilder import expose

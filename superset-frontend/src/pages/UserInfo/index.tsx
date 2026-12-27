@@ -28,6 +28,7 @@ import { css, useTheme, styled } from '@apache-superset/core/theme';
 import SubMenu, { SubMenuProps } from 'src/features/home/SubMenu';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
+import { createErrorHandler } from 'src/views/CRUD/utils';
 import {
   UserInfoEditModal,
   UserInfoResetPasswordModal,
@@ -113,9 +114,11 @@ export function UserInfo({ user }: { user: UserWithPermissionsAndRoles }) {
         };
         setUserDetails(transformedUser);
       })
-      .catch(error => {
-        addDangerToast(`${t('Failed to fetch user info')}:`, error);
-      });
+      .catch(
+        createErrorHandler(errMsg => {
+          addDangerToast(t('Failed to fetch user info: %s', errMsg));
+        }),
+      );
   }, [userDetails]);
 
   useEffect(() => {
