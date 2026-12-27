@@ -87,7 +87,7 @@ from superset.mcp_service.utils.cache_utils import get_cache_status_from_result
 from superset.mcp_service.utils.oauth2_utils import build_oauth2_redirect_message
 from superset.mcp_service.utils.response_utils import format_data_columns
 from superset.mcp_service.utils.tool_errors import (
-    bounded_message,
+    invalid_input_detail,
     log_tool_exception,
     raised_by_host_validation,
     tool_error_message,
@@ -100,7 +100,6 @@ from superset.time_range_limits.policy import (
 from superset.time_range_limits.telemetry import limit_path
 from superset.utils.core import apply_max_row_limit
 from superset.utils.date_parser import is_no_time_range
-from superset.utils.error_sanitization import sanitize_error_message
 
 logger = logging.getLogger(__name__)
 
@@ -915,11 +914,9 @@ def _time_range_error(
 
     Embedded guests get the generic message.
     """
-    detail: str = bounded_message(
-        sanitize_error_message(str(exc.normalized_messages()))
-    )
     return DatasetError.create(
-        error=f"Invalid request: {detail}", error_type="ValidationError"
+        error=f"Invalid request: {invalid_input_detail(exc)}",
+        error_type="ValidationError",
     )
 
 

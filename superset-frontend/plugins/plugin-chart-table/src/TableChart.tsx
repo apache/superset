@@ -201,7 +201,7 @@ export function sanitizeHeaderId(columnId: string): string {
       .replace(/△/g, 'delta')
       // Generic sanitization for remaining special characters
       .replace(/\s+/g, '_')
-      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .replace(/[^\p{L}\p{M}\p{N}_-]/gu, '_')
       .replace(/_+/g, '_') // Collapse consecutive underscores
       .replace(/^_+|_+$/g, '') // Trim leading/trailing underscores
   );
@@ -1009,6 +1009,42 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     };
   }, [filteredColumnsMeta, headerGroups]);
 
+  // Generate unique header IDs while preserving existing IDs when possible.
+  const headerIds = useMemo(() => {
+    const sanitizedIds = visibleColumnsMeta.map(column =>
+      sanitizeHeaderId(column.originalLabel ?? column.key),
+    );
+
+    const counts = new Map<string, number>();
+
+    sanitizedIds.forEach(id => {
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    });
+
+    // Reserve all original IDs to prevent generated IDs from colliding
+    // with another column's sanitized ID.
+    const reservedIds = new Set(sanitizedIds);
+    const assignedIds = new Set<string>();
+
+    return sanitizedIds.map((id, index) => {
+      if (counts.get(id) === 1) {
+        assignedIds.add(id);
+        return id;
+      }
+
+      let uniqueId = `${id}-${index}`;
+      let suffix = 1;
+
+      while (reservedIds.has(uniqueId) || assignedIds.has(uniqueId)) {
+        uniqueId = `${id}-${index}-${suffix}`;
+        suffix += 1;
+      }
+
+      assignedIds.add(uniqueId);
+      return uniqueId;
+    });
+  }, [visibleColumnsMeta]);
+
   // Use visibleColumnsMeta for groupHeaderColumns to ensure indices match the actual
   // table columns. This fixes header misalignment when columns are filtered.
   const groupHeaderColumns = useMemo(
@@ -1219,6 +1255,18 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         column.label,
       );
 
+      // With server pagination the "#", "△" and "%" columns can't be sorted:
+      // they are computed after the query runs, so the server can't order by
+      // them. "Main" is the metric itself and sorts on the server as usual.
+      // Only metric columns are comparison columns: a dimension can carry
+      // one of these labels too, and it still sorts.
+      const disableSortBy =
+        serverPagination &&
+        isUsingTimeComparison &&
+        (isMetric || isPercentMetric) &&
+        isComparisonColumn &&
+        column.label !== t('Main');
+
       if (isComparisonColumn) {
         if (column.label === t('Main')) {
           displayLabel = config.customColumnName || column.originalLabel || '';
@@ -1310,8 +1358,8 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         }
       }
 
-      // Cache sanitized header ID to avoid recomputing it multiple times
-      const headerId = sanitizeHeaderId(column.originalLabel ?? column.key);
+      // Use the precomputed unique header ID for this column.
+      const headerId = headerIds[i];
 
       return {
         id: String(i), // to allow duplicate column keys
@@ -1639,7 +1687,10 @@ export default function TableChart<D extends DataRecord = DataRecord>(
           <th
             id={`header-${headerId}`}
             title={
-              description || t('Shift + Click to sort by multiple columns')
+              description ||
+              (col.canSort
+                ? t('Shift + Click to sort by multiple columns')
+                : undefined)
             }
             className={[className, col.isSorted ? 'is-sorted' : ''].join(' ')}
             style={{
@@ -1648,7 +1699,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             }}
             onKeyDown={(e: ReactKeyboardEvent<HTMLElement>) => {
               // programatically sort column on keypress
-              if (Object.values(ACTION_KEYS).includes(e.key)) {
+              if (col.canSort && Object.values(ACTION_KEYS).includes(e.key)) {
                 col.toggleSortBy();
               }
             }}
@@ -1693,7 +1744,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
               }}
             >
               <span data-column-name={col.id}>{displayLabel}</span>
-              <SortIcon column={col} />
+              {col.canSort && <SortIcon column={col} />}
             </div>
           </th>
         ),
@@ -1732,6 +1783,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
           )
         ) : undefined,
         sortDescFirst: sortDesc,
+        disableSortBy,
         // Metrics and percent metrics always have numeric values; use numeric sort
         // even if the backend reports the column type as String.
         sortType:
@@ -1741,6 +1793,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       };
     },
     [
+      headerIds,
       getSharedStyle,
       defaultAlignPN,
       defaultColorPN,
@@ -1762,6 +1815,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       toggleFilter,
       handleContextMenu,
       allowRearrangeColumns,
+      serverPagination,
     ],
   );
 

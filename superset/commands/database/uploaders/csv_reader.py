@@ -520,7 +520,7 @@ class CSVReader(BaseDataReader):
             )
             chunks = []  # Let the first read be freed before the second one
             file.seek(start)
-            text_types = {column: "str" for column in mixed_columns}
+            text_types = dict.fromkeys(mixed_columns, "str")
             chunk_kwargs["dtype"] = {**text_types, **(chunk_kwargs.get("dtype") or {})}
             if chunk_kwargs.get("parse_dates"):
                 chunk_kwargs["parse_dates"] = [

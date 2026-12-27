@@ -94,7 +94,7 @@ export const SingleQueryResultPane = ({
       ),
     [colnames, collabels, columnDisplayNames, labelMap],
   );
-  const keywordFilter = useKeywordFilter(filterText);
+  const keywordFilter = useKeywordFilter(filterText, colnames, coltypes);
 
   const handleInputChange = useCallback(
     (input: string) => setFilterText(input),
