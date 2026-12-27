@@ -874,6 +874,97 @@ def test_stabilize_chart_ids_remaps_display_control_scope() -> None:
     assert display_control["chartsInScope"] == [new_id]
 
 
+@pytest.mark.parametrize(
+    "config_key", ["native_filter_configuration", "chart_customization_config"]
+)
+def test_stabilize_chart_ids_remaps_selected_layers(config_key: str) -> None:
+    """Layer keys embed a chart id, so they must track the stabilized id."""
+    from superset.commands.dashboard.export import stable_chart_id
+
+    chart_uuid = "812bc377-ac09-475a-8d34-a63f7f087bd7"
+    new_id = stable_chart_id(chart_uuid)
+
+    result = _export_with_chart(
+        chart_uuid,
+        392,
+        {
+            config_key: [
+                {
+                    "id": "ITEM-1",
+                    "scope": {
+                        "rootPath": ["ROOT_ID"],
+                        "excluded": [],
+                        "selectedLayers": ["chart-392-layer-1", "chart-999-layer-0"],
+                    },
+                }
+            ]
+        },
+    )
+
+    scope = result["metadata"][config_key][0]["scope"]
+    assert scope["selectedLayers"] == [f"chart-{new_id}-layer-1"]
+
+
+def test_stabilize_chart_ids_remaps_cross_filter_selected_layers() -> None:
+    """Cross-filter scopes are edited in the same tree, so they hold layers too."""
+    from superset.commands.dashboard.export import stable_chart_id
+
+    chart_uuid = "812bc377-ac09-475a-8d34-a63f7f087bd7"
+    new_id = stable_chart_id(chart_uuid)
+
+    result = _export_with_chart(
+        chart_uuid,
+        392,
+        {
+            "global_chart_configuration": {
+                "scope": {
+                    "rootPath": ["ROOT_ID"],
+                    "excluded": [],
+                    "selectedLayers": ["chart-392-layer-1"],
+                },
+            },
+        },
+    )
+
+    scope = result["metadata"]["global_chart_configuration"]["scope"]
+    assert scope["selectedLayers"] == [f"chart-{new_id}-layer-1"]
+
+
+@pytest.mark.parametrize(
+    "config_key", ["native_filter_configuration", "chart_customization_config"]
+)
+def test_selected_layers_survive_an_export_import_round_trip(config_key: str) -> None:
+    """
+    The exporter replaces the ids in the layout, so the importer can only
+    resolve a layer key when the exporter rewrote that key to the same id.
+    Remapping on one side alone leaves the selection unresolvable.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    chart_uuid = "812bc377-ac09-475a-8d34-a63f7f087bd7"
+    bundle = _export_with_chart(
+        chart_uuid,
+        392,
+        {
+            config_key: [
+                {
+                    "id": "ITEM-1",
+                    "scope": {
+                        "rootPath": ["ROOT_ID"],
+                        "excluded": [],
+                        "selectedLayers": ["chart-392-layer-1"],
+                    },
+                }
+            ]
+        },
+    )
+
+    imported = update_id_refs(bundle, {chart_uuid: 1001}, {})
+
+    scope = imported["metadata"][config_key][0]["scope"]
+    assert scope["selectedLayers"] == ["chart-1001-layer-1"]
+
+
 def test_stabilize_chart_ids_remaps_cross_filter_configuration() -> None:
     """global_chart_configuration and chart_configuration must be remapped."""
     from superset.commands.dashboard.export import stable_chart_id
@@ -1202,3 +1293,232 @@ def test_export_accepts_null_native_filter_configuration(
 
     (called_ids,), _ = mock_datasets_cls.call_args
     assert called_ids == [1]
+
+
+def test_export_multiple_dashboards_includes_every_dashboards_tags() -> None:
+    """
+    Exporting several dashboards with TAGGING_SYSTEM on writes one tags.yaml
+    holding the tags of every exported dashboard, not only the first one.
+    """
+    from superset.commands.dashboard.export import ExportDashboardsCommand
+    from superset.tags.models import TagType
+
+    def make_tag(name: str) -> MagicMock:
+        tag = MagicMock()
+        tag.name = name
+        tag.description = f"{name} description"
+        tag.type = TagType.custom
+        return tag
+
+    dashboards = {}
+    for dashboard_id, tag_name in ((1, "finance"), (2, "marketing")):
+        dashboard = _make_mock_dashboard({"native_filter_configuration": []})
+        dashboard.id = dashboard_id
+        dashboard.dashboard_title = f"Dashboard {dashboard_id}"
+        dashboard.tags = [make_tag(tag_name)]
+        dashboards[dashboard_id] = dashboard
+
+    with (
+        patch(
+            "superset.commands.dashboard.export.DashboardDAO.find_by_ids",
+            return_value=list(dashboards.values()),
+        ),
+        patch(
+            "superset.daos.dashboard.DashboardDAO.find_by_id",
+            side_effect=dashboards.get,
+        ),
+        patch(
+            "superset.commands.dashboard.export.ExportChartsCommand"
+        ) as mock_charts_cls,
+        patch(
+            "superset.commands.dashboard.export.feature_flag_manager.is_feature_enabled",
+            return_value=True,
+        ),
+    ):
+        mock_charts_cls.return_value.run.return_value = iter([])
+        mock_charts_cls.chart_ids_with_annotation_sources.return_value = []
+        files = dict(ExportDashboardsCommand([1, 2]).run())
+        tags_content = files["tags.yaml"]()
+
+    tag_names = {tag["tag_name"] for tag in yaml.safe_load(tags_content)["tags"]}
+    assert tag_names == {"finance", "marketing"}
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        pytest.param({"datasetId": 404, "column": {"name": "col"}}, id="unknown-id"),
+        pytest.param({"datasetId": "404", "column": {"name": "col"}}, id="string-id"),
+        pytest.param({"datasetId": "abc", "column": {"name": "col"}}, id="malformed"),
+    ],
+)
+def test_file_content_warns_on_native_filter_target_with_missing_dataset(
+    target: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """
+    A native filter target whose dataset isn't found (deleted, or not readable
+    by the exporting user) loses its datasetId and gets no datasetUuid. That
+    must be logged, as it already is for display control targets.
+    """
+    from superset.commands.dashboard.export import ExportDashboardsCommand
+
+    mock_dashboard = _make_mock_dashboard(
+        {
+            "native_filter_configuration": [
+                {"id": "FILTER-1", "targets": [target]},
+            ],
+            "chart_customization_config": [],
+        }
+    )
+
+    with (
+        patch(
+            "superset.commands.dashboard.export.DatasetDAO.find_by_ids",
+            return_value=[],
+        ),
+        patch(
+            "superset.commands.dashboard.export.feature_flag_manager.is_feature_enabled",
+            return_value=False,
+        ),
+        caplog.at_level("WARNING", logger="superset.commands.dashboard.export"),
+    ):
+        content = ExportDashboardsCommand._file_content(mock_dashboard)
+
+    # The exported target is unchanged by the warning: no id, no uuid.
+    exported = yaml.safe_load(content)["metadata"]["native_filter_configuration"]
+    assert exported[0]["targets"] == [{"column": {"name": "col"}}]
+
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1
+    message = warnings[0].getMessage()
+    assert "Test Dashboard" in message
+    assert "native filter target" in message
+    assert str(target["datasetId"]) in message
+
+
+def test_file_content_does_not_warn_on_native_filter_target_without_dataset(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """
+    Targets that never referenced a dataset (no datasetId, or an explicit null)
+    and targets whose dataset is found log nothing.
+    """
+    from superset.commands.dashboard.export import ExportDashboardsCommand
+
+    dataset_uuid = str(uuid.uuid4())
+    mock_dashboard = _make_mock_dashboard(
+        {
+            "native_filter_configuration": [
+                {"id": "FILTER-1", "targets": [{}]},
+                {"id": "FILTER-2", "targets": [{"datasetId": None}]},
+                {"id": "FILTER-3", "targets": [{"datasetId": 7}]},
+                {"id": "FILTER-4"},
+            ],
+            "chart_customization_config": [],
+        }
+    )
+    mock_dataset = MagicMock()
+    mock_dataset.id = 7
+    mock_dataset.uuid = dataset_uuid
+
+    with (
+        patch(
+            "superset.commands.dashboard.export.DatasetDAO.find_by_ids",
+            return_value=[mock_dataset],
+        ),
+        patch(
+            "superset.commands.dashboard.export.feature_flag_manager.is_feature_enabled",
+            return_value=False,
+        ),
+        caplog.at_level("WARNING", logger="superset.commands.dashboard.export"),
+    ):
+        content = ExportDashboardsCommand._file_content(mock_dashboard)
+
+    exported = yaml.safe_load(content)["metadata"]["native_filter_configuration"]
+    assert exported[0]["targets"] == [{}]
+    assert exported[1]["targets"] == [{}]
+    assert exported[2]["targets"] == [{"datasetUuid": dataset_uuid}]
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+
+def test_file_content_warns_on_display_control_target_with_missing_dataset(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The existing display control warning keeps its wording and its datasetId."""
+    from superset.commands.dashboard.export import ExportDashboardsCommand
+
+    mock_dashboard = _make_mock_dashboard(
+        {
+            "native_filter_configuration": [],
+            "chart_customization_config": [
+                {
+                    "id": "CUSTOMIZATION-1",
+                    "type": "CHART_CUSTOMIZATION",
+                    "targets": [{"datasetId": 404}],
+                },
+            ],
+        }
+    )
+
+    with (
+        patch(
+            "superset.commands.dashboard.export.DatasetDAO.find_by_ids",
+            return_value=[],
+        ),
+        patch(
+            "superset.commands.dashboard.export.feature_flag_manager.is_feature_enabled",
+            return_value=False,
+        ),
+        caplog.at_level("WARNING", logger="superset.commands.dashboard.export"),
+    ):
+        content = ExportDashboardsCommand._file_content(mock_dashboard)
+
+    exported = yaml.safe_load(content)["metadata"]["chart_customization_config"]
+    assert exported[0]["targets"] == [{"datasetId": 404}]
+
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert warnings == [
+        "Dashboard 'Test Dashboard': display control target references "
+        "missing dataset 404; datasetUuid will not be set"
+    ]
+
+
+def test_export_warns_on_native_filter_target_with_missing_dataset(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The warning is logged when the export renders the dashboard file."""
+    from superset.commands.dashboard.export import ExportDashboardsCommand
+
+    mock_dashboard = _make_mock_dashboard(
+        {
+            "native_filter_configuration": [
+                {"id": "FILTER-1", "targets": [{"datasetId": 404}]},
+            ],
+            "chart_customization_config": [],
+        }
+    )
+
+    with (
+        patch(
+            "superset.commands.dashboard.export.DatasetDAO.find_by_ids",
+            return_value=[],
+        ),
+        patch(
+            "superset.commands.dashboard.export.feature_flag_manager.is_feature_enabled",
+            return_value=False,
+        ),
+        caplog.at_level("WARNING", logger="superset.commands.dashboard.export"),
+    ):
+        mock_dashboard.id = 1
+        files = dict(ExportDashboardsCommand._export(mock_dashboard, False))
+        assert list(files) == ["dashboards/Test_Dashboard_1.yaml"]
+        content = files["dashboards/Test_Dashboard_1.yaml"]()
+
+    exported = yaml.safe_load(content)["metadata"]["native_filter_configuration"]
+    assert exported[0]["targets"] == [{}]
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert warnings == [
+        "Dashboard 'Test Dashboard': native filter target references "
+        "missing dataset 404; datasetUuid will not be set"
+    ]

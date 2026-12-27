@@ -316,7 +316,7 @@ pyopenssl==26.5.1
     # via
     #   -r requirements/base.in
     #   shillelagh
-pyparsing==3.3.3
+pyparsing==3.3.4
     # via apache-superset (pyproject.toml)
 python-backoff==3.1.0
     # via apache-superset (pyproject.toml)
@@ -341,7 +341,7 @@ pyyaml==6.0.3
     # via
     #   apache-superset (pyproject.toml)
     #   apispec
-redis==8.1.0
+redis==8.2.1
     # via apache-superset (pyproject.toml)
 referencing==0.36.2
     # via
@@ -378,7 +378,7 @@ six==1.17.0
     #   wtforms-json
 slack-sdk==3.46.0
     # via apache-superset (pyproject.toml)
-sqlalchemy==2.0.58
+sqlalchemy==2.0.59
     # via
     #   apache-superset (pyproject.toml)
     #   alembic
@@ -452,7 +452,7 @@ werkzeug==3.1.9
     #   flask-login
 wrapt==1.17.2
     # via deprecated
-wtforms==3.3.1
+wtforms==3.3.2
     # via
     #   apache-superset (pyproject.toml)
     #   flask-appbuilder

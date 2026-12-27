@@ -580,3 +580,85 @@ test('order_by_cols recomputes its choices at render, from the current controls'
     ),
   ).toBe(true);
 });
+
+function aggControlErrors(
+  controlName: 'groupby' | 'metrics',
+  controls: Record<string, unknown>,
+): string[] | undefined {
+  const item = (config.controlPanelSections || [])
+    .flatMap(section => section?.controlSetRows || [])
+    .flat()
+    .find(
+      c =>
+        typeof c === 'object' &&
+        c !== null &&
+        'name' in c &&
+        c.name === controlName,
+    ) as
+    | {
+        override?: {
+          mapStateToProps?: (
+            state: ControlPanelState,
+            controlState: ControlState,
+          ) => { externalValidationErrors?: string[] };
+        };
+      }
+    | undefined;
+  const mapStateToProps = item?.override?.mapStateToProps;
+  if (!mapStateToProps) {
+    throw new Error(`Control "${controlName}" has no mapStateToProps`);
+  }
+  return mapStateToProps(
+    {
+      controls,
+      datasource: { columns: [], metrics: [] },
+      form_data: {},
+    } as unknown as ControlPanelState,
+    {
+      value: (controls[controlName] as ControlState)?.value,
+    } as ControlState,
+  ).externalValidationErrors;
+}
+
+const PERCENT_ONLY = {
+  query_mode: { value: QueryMode.Aggregate },
+  groupby: { value: [] },
+  metrics: { value: [] },
+  percent_metrics: { value: ['revenue'] },
+};
+
+test.each(['groupby', 'metrics'] as const)(
+  '%s accepts a chart whose only metrics are percentage metrics',
+  controlName => {
+    expect(aggControlErrors(controlName, PERCENT_ONLY)).toEqual([]);
+  },
+);
+
+test.each(['groupby', 'metrics'] as const)(
+  '%s still flags a chart with no group by, metrics or percentage metrics',
+  controlName => {
+    expect(
+      aggControlErrors(controlName, {
+        ...PERCENT_ONLY,
+        percent_metrics: { value: [] },
+      }),
+    ).toEqual(['Group By, Metrics or Percentage Metrics must have a value']);
+  },
+);
+
+test.each(['groupby', 'metrics'] as const)(
+  '%s re-validates when percentage metrics change',
+  controlName => {
+    const item = (config.controlPanelSections || [])
+      .flatMap(section => section?.controlSetRows || [])
+      .flat()
+      .find(
+        c =>
+          typeof c === 'object' &&
+          c !== null &&
+          'name' in c &&
+          c.name === controlName,
+      ) as { override?: { rerender?: string[] } } | undefined;
+    expect(item?.override?.rerender).toContain('percent_metrics');
+  },
+);

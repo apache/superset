@@ -17,8 +17,9 @@
 """Generic Parquet example data loader."""
 
 import logging
+from collections.abc import Callable
 from functools import partial
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 import numpy as np
 from sqlalchemy import inspect
