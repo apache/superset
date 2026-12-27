@@ -419,11 +419,31 @@ def test_many_distinct_unknown_helpers_are_found_in_bounded_time() -> None:
     source = "".join(f"{{{{helper{index} value}}}}" for index in range(40_000))
     start = perf_counter()
     errors = template_errors(source)
-    # The same allowance as the megabyte scans above: the linear scan takes
-    # seconds in a parallel CI worker under branch coverage, and a quadratic
-    # search of 40,000 names takes longer than the budget.
+    # A generous limit, since the time varies a lot between CI runs. The next
+    # test checks the name lookup without a clock.
     assert perf_counter() - start < 10.0
     assert len(errors) == 40_000
+
+
+def test_unknown_helpers_does_not_compare_every_pair_of_names() -> None:
+    from superset.widgets.format_validation import HelperCall, unknown_helpers
+
+    comparisons = 0
+
+    class CountedName(str):
+        __hash__ = str.__hash__
+
+        def __eq__(self, other: object) -> bool:
+            nonlocal comparisons
+            comparisons += 1
+            return str.__eq__(self, other)
+
+    names = [CountedName(f"helper{index}") for index in range(1_000)]
+    calls = [HelperCall(name, 1, (), 0) for name in names]
+    assert len(unknown_helpers(calls)) == 1_000
+    # A lookup by hash compares almost nothing; a search of a list compares
+    # each name with all the ones before it, about 500,000 times.
+    assert comparisons < 10_000
 
 
 def test_a_template_that_does_not_parse_is_not_checked_past_the_break() -> None:
