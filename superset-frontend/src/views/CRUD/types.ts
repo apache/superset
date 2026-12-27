@@ -106,6 +106,7 @@ export interface QueryObject {
   schema: string;
   sql: string;
   executed_sql: string | null;
+  error_message?: string | null;
   sql_tables?: { catalog?: string; schema: string; table: string }[];
   status: QueryState;
   tab_name: string;
