@@ -261,9 +261,8 @@ function CanvasContent({ id }: { id: number }) {
         if (seq !== renameSeq.current) return;
         setPendingTitle(undefined);
         const { error } = await getClientErrorObject(response);
-        addDangerToast(
-          t('The canvas could not be renamed: %s', error || t('Unknown error')),
-        );
+        const reason = error || t('Unknown error');
+        addDangerToast(t('The canvas could not be renamed: %s', reason));
         setTitleInput(key => key + 1);
       }
     },
