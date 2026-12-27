@@ -569,6 +569,14 @@ assists people when migrating to a new version.
   users who had chosen dark mode are returned to light mode. Define
   `THEME_DARK` again to keep dark mode available.
 
+- A report whose dashboard native filter was deleted no longer delivers
+  anyway. Such a report is refused at execution time and its run is recorded as
+  an error rather than a success that quietly sends the unfiltered dashboard.
+  Switching a report back on is also rejected until it refers to filters and
+  tabs that still exist. Reports carrying a stale filter that previously
+  appeared to succeed will start reporting the error instead; repoint or remove
+  the filter to restore delivery.
+
 - The default Superset Docker image now uses Python 3.12.
 - [47111](https://github.com/apache/superset/pull/47111): The `pip` bundled with the system Python is
   removed from the Docker images, and the `lean` and default (`superset`) images no longer ship `pip` at
@@ -860,6 +868,13 @@ assists people when migrating to a new version.
   The old `"Query execution failed:"` and `"Database error:"` message prefixes
   are removed. Clients matching error types or message prefixes should handle
   these changes.
+
+- Chart-data requests with `result_type=samples` on a semantic view return
+  HTTP 400 instead of returning rows where the provider previously allowed it.
+  Semantic views do not expose raw row samples; use a dataset for raw rows.
+  Unsupported `samples` and `drill_detail` requests, including per-query
+  overrides, are refused before contribution totals or async task submission
+  rather than accepting async work with HTTP 202 and failing later.
 
 - Some semantic view refusals now say what to change. A query that groups,
   orders or ranks by a dimension its metrics can't be combined with names that
@@ -1306,6 +1321,13 @@ assists people when migrating to a new version.
   `'WW'` aligned weeks to the weekday of January 1. Existing Week-grain charts
   on Teradata will regroup, and cached results may show the old buckets until
   they expire.
+
+- The `Minute` and `Hour` time grains for Teradata now return a `TIMESTAMP(0)`
+  truncated to the minute or hour. Previously they used
+  `TRUNC(CAST(... AS DATE), 'MI')` and `'HH'`, and a `DATE` has no time of
+  day, so both grains grouped rows by day. Existing Minute- and Hour-grain
+  charts on Teradata will show one bucket per minute or hour instead of one per
+  day, and cached results may show the old buckets until they expire.
 
 - The `Week` time grain for Denodo now uses `TRUNC(..., 'IW')`, so weeks
   always start on Monday, as they do for Oracle and Teradata above. Previously
@@ -4460,11 +4482,11 @@ See `superset/mcp_service/PRODUCTION.md` for deployment guides.
 
   # After (Superset 6.x) - Option 1: Use theme system (recommended)
   THEME_DEFAULT = {
-    "token": {
-      "brandAppName": "My Custom App",  # Window titles
-      "brandLogoAlt": "My Custom App",  # Logo alt text
-      "brandLogoUrl": "/static/assets/images/custom_logo.png"
-    }
+      "token": {
+          "brandAppName": "My Custom App",  # Window titles
+          "brandLogoAlt": "My Custom App",  # Logo alt text
+          "brandLogoUrl": "/static/assets/images/custom_logo.png",
+      }
   }
 
   # After (Superset 6.x) - Option 2: Temporary fallback
@@ -4478,18 +4500,18 @@ See `superset/mcp_service/PRODUCTION.md` for deployment guides.
   - **Before:**
   ```python
   CUSTOM_FONT_URLS = [
-    "https://fonts.example.com/myfont.css",
+      "https://fonts.example.com/myfont.css",
   ]
   ```
   - **After:**
   ```python
   THEME_DEFAULT = {
-    "token": {
-      "fontUrls": [
-        "https://fonts.example.com/myfont.css",
-        ],
-        # ... other tokens
-    }
+      "token": {
+          "fontUrls": [
+              "https://fonts.example.com/myfont.css",
+          ],
+          # ... other tokens
+      }
   }
   ```
 

@@ -187,7 +187,7 @@ in the Superset [config.py](https://github.com/apache/superset/blob/master/super
 In this example, the configuration file includes the following setting:
 
 ```python
-GUEST_TOKEN_JWT_AUDIENCE="superset"
+GUEST_TOKEN_JWT_AUDIENCE = "superset"
 ```
 
 ### Setting the Initial Theme Mode
