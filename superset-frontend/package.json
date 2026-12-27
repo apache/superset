@@ -78,6 +78,7 @@
     "playwright:debug": "playwright test --debug",
     "playwright:report": "playwright show-report",
     "docs:screenshots": "playwright test --config=playwright/generators/playwright.config.ts docs/",
+    "thumbnails:capture": "cross-env CAPTURE_THUMBNAILS=1 playwright test --config=playwright/generators/playwright.config.ts thumbnails/",
     "prod": "npm run build",
     "prune": "rm -rf ./{packages,plugins}/*/{node_modules,lib,esm,tsconfig.tsbuildinfo,package-lock.json} ./.temp_cache ./coverage ./storybook-static",
     "storybook": "cross-env NODE_ENV=development BABEL_ENV=development storybook dev -p 6006",
@@ -184,7 +185,7 @@
     "mapbox-gl": "^3.36.1",
     "markdown-to-jsx": "^9.11.0",
     "match-sorter": "^8.3.2",
-    "memoize-one": "^6.0.0",
+    "memoize-one": "^7.0.0",
     "mousetrap": "^1.6.5",
     "mustache": "^4.2.0",
     "nanoid": "^6.0.2",
@@ -247,9 +248,9 @@
     "@oxlint/plugins": "^1.96.0",
     "@playwright/test": "^1.65.2",
     "@pmmmwh/react-refresh-webpack-plugin": "^0.6.3",
-    "@storybook/addon-docs": "10.6.9",
-    "@storybook/addon-links": "10.6.9",
-    "@storybook/react-webpack5": "10.6.9",
+    "@storybook/addon-docs": "^11.1.0",
+    "@storybook/addon-links": "^11.1.0",
+    "@storybook/react-webpack5": "^11.1.0",
     "@svgr/webpack": "^8.1.0",
     "@swc/core": "^1.16.31",
     "@swc/plugin-emotion": "^20.0.5",
@@ -303,7 +304,7 @@
     "source-map": "^0.8.0",
     "source-map-support": "^0.5.21",
     "speed-measure-webpack-plugin": "^1.6.0",
-    "storybook": "10.6.9",
+    "storybook": "^11.1.0",
     "style-loader": "^4.0.0",
     "stylelint": "^18.2.0",
     "swc-loader": "^0.2.7",
@@ -347,9 +348,6 @@
     "@luma.gl/gltf": "~9.4.0",
     "@luma.gl/shadertools": "~9.4.0",
     "@luma.gl/webgl": "~9.4.0",
-    "@storybook/react-webpack5": {
-      "webpack-dev-middleware": "^7.4.6"
-    },
     "core-js": "^3.38.1",
     "css-what": "^8.1.0",
     "fast-xml-parser": "^5.8.0",
@@ -363,8 +361,7 @@
     "tar": "^8.0.2",
     "texture-compressor": {
       "image-size": "^2.0.3"
-    },
-    "undici": "^8.12.4"
+    }
   },
   "browserslist": [
     "last 3 chrome versions",
