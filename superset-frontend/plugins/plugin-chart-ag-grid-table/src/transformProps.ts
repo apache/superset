@@ -51,6 +51,7 @@ import {
   resolveHeaderGroups,
   toTotalsAggregate,
 } from '@superset-ui/chart-controls';
+import getColumnLabelToNameMap from './utils/getColumnLabelToNameMap';
 import isEqualColumns from './utils/isEqualColumns';
 import { BASIC_COLOR_FORMATTERS_ROW_KEY } from './consts';
 import { getPercentWindowRowLimit } from './buildQuery';
@@ -418,6 +419,13 @@ const processColumns = memoizePerChart(function processColumns(
     queriesData,
   } = props;
   const granularity = extractTimegrain(props.rawFormData);
+  const filterableByColumnName = new Map(
+    (props.datasource?.columns ?? []).map(col => [
+      col.column_name,
+      col.filterable,
+    ]),
+  );
+  const columnLabelToNameMap = getColumnLabelToNameMap(props.rawFormData);
   const {
     data: records,
     colnames,
@@ -536,6 +544,10 @@ const processColumns = memoizePerChart(function processColumns(
         config,
         description,
         currencyCodeColumn,
+        // A renamed adhoc column follows the dataset column it selects.
+        isFilterable: filterableByColumnName.get(
+          columnLabelToNameMap[key] ?? key,
+        ),
       };
     })
     .sort((a, b) => {
@@ -882,6 +894,8 @@ const transformProps = (
       : totalQuery?.data[0]
     : undefined;
 
+  const columnLabelToNameMap = getColumnLabelToNameMap(formData);
+
   // Map saved metric/calculated column labels to their SQL expressions for filter resolution
   const metricSqlExpressions: Record<string, string> = {};
   (chartProps.datasource?.metrics ?? []).forEach(metric => {
@@ -963,6 +977,7 @@ const transformProps = (
     basicColorFormatters,
     formData,
     metricSqlExpressions,
+    columnLabelToNameMap,
     rawSummaryColumns,
     chartState,
     onChartStateChange,
