@@ -65,6 +65,43 @@ def get_dataset_access_filters(
     return or_(*clauses)
 
 
+def get_dataset_editors_clause(
+    base_model: type[Model],
+) -> Optional["ColumnElement[bool]"]:
+    """Clause matching the rows of ``base_model`` the current user edits, or
+    None when no editors leg applies.
+
+    The dataset list filter (``DatasourceFilter``) and the combined
+    datasource list (``DatasourceDAO.build_dataset_query``) both OR this into
+    ``get_dataset_access_filters``, so the two lists apply one definition.
+    Editors see their own datasets regardless of datasource grants:
+    ``raise_for_access`` counts editorship as datasource access (the
+    dataset-owner grant from #20382), so the lists match what the editor can
+    already open.
+
+    None is returned when ``base_model`` has no ``editors`` relationship,
+    when there is no current user id, and for a guest-token principal, which
+    is never an editor (``is_editor``).
+
+    The clause is a correlated ``EXISTS``, not a join, so a row with several
+    matching editors still comes back once and counts stay exact. It works in
+    an ORM query and in a Core ``select`` from the model's table alike.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset import security_manager
+    from superset.subjects.models import Subject
+    from superset.subjects.utils import get_user_subject_ids_subquery
+    from superset.utils.core import get_user_id
+
+    editors = getattr(base_model, "editors", None)
+    if editors is None:
+        return None
+    user_id = get_user_id()
+    if not user_id or security_manager.is_guest_user():
+        return None
+    return editors.any(Subject.id.in_(get_user_subject_ids_subquery(user_id)))
+
+
 def table_backed_slice_join(
     table_entity: Union[type["SqlaTable"], "AliasedClass"],
 ) -> BooleanClauseList:

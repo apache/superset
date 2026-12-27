@@ -20,6 +20,7 @@ import socket
 import ssl
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import partial
 from typing import Any
 from uuid import uuid4
 
@@ -41,6 +42,7 @@ from superset.commands.exceptions import (
     ForbiddenError,
     ImportFailedError,
 )
+from superset.commands.importers.v1.data_loads import data_load_error_context
 from superset.databases.error_provenance import is_database_engine_error
 from superset.databases.utils import make_url_safe
 from superset.db_engine_specs.exceptions import SupersetDBAPIError
@@ -318,7 +320,14 @@ def import_error_context(
     *,
     use_existing: bool = True,
 ) -> Iterator[None]:
-    """Add safe context while retaining validation and credential prompt contracts."""
+    """
+    Add safe context while retaining validation and credential prompt contracts.
+
+    A data load deferred inside the block (see ``deferred_data_loads``) runs
+    after the block has closed. Its failure is reported with the asset name
+    and connection resolved here, so it reads like a failure inside the block
+    and needs no further lookup when the load runs.
+    """
     # Importers consume fields such as sqlalchemy_uri from the input mapping.
     # Retain the engine identity for errors raised after that mutation.
     config = (database_config or {}).copy()
@@ -353,6 +362,16 @@ def import_error_context(
             config["sqlalchemy_uri"] = accessible.sqlalchemy_uri
         else:
             stand_in_uri = existing is not None
+    report = partial(_report_errors, asset, config, stand_in_uri)
+    with data_load_error_context(report), report():
+        yield
+
+
+@contextmanager
+def _report_errors(
+    asset: str, config: dict[str, Any], stand_in_uri: bool
+) -> Iterator[None]:
+    """Raise the block's unexpected errors and refusals as ``ImportAssetError``."""
     try:
         yield
     except CommandException as ex:
