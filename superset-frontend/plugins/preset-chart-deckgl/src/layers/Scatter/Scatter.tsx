@@ -31,8 +31,9 @@ import { isMetricValue, extractMetricKey } from '../utils/metricUtils';
 // Radius of a point that has no size of its own
 const DEFAULT_POINT_RADIUS = 10;
 
-function getPointRadius(formData: QueryFormData, size: number) {
-  const radius = unitToRadius(formData.point_unit, size);
+function getPointRadius(formData: QueryFormData, size?: number | null) {
+  // The unit conversion turns a missing size into 0, so check for one first
+  const radius = size == null ? null : unitToRadius(formData.point_unit, size);
   // 0 is a real size, so only a missing or invalid one gets the default
   const pointRadius =
     radius == null || Number.isNaN(radius) ? DEFAULT_POINT_RADIUS : radius;

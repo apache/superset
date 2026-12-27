@@ -107,9 +107,10 @@ test.each(layers)(
     const radii = getRadii(createLayer, [
       { position: [0, 0] },
       { position: [1, 1], radius: -5 },
+      { position: [2, 2], radius: null },
     ]);
 
-    expect(radii).toEqual([20, 20]);
+    expect(radii).toEqual([20, 20, 20]);
   },
 );
 
