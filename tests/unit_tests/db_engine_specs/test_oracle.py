@@ -341,6 +341,22 @@ def test_denormalize_name(name: str, expected_result: str):
         ("VARCHAR(40 CHAR)", types.String, None, GenericDataType.STRING, False),
         ("DATE", types.Date, None, GenericDataType.TEMPORAL, True),
         ("TIMESTAMP", types.TIMESTAMP, None, GenericDataType.TEMPORAL, True),
+        # INTERVAL starts with "int", so it must not be claimed by the
+        # default integer pattern
+        (
+            "INTERVAL DAY TO SECOND",
+            types.Interval,
+            None,
+            GenericDataType.TEMPORAL,
+            True,
+        ),
+        (
+            "INTERVAL YEAR TO MONTH",
+            types.Interval,
+            None,
+            GenericDataType.TEMPORAL,
+            True,
+        ),
     ],
 )
 def test_get_column_spec(
