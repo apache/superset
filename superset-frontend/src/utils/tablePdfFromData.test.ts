@@ -103,3 +103,40 @@ test('writes dates and unformatted metrics as the table does', () => {
   const aggregated = tablePdfFromData('T', result, { metrics: ['total'] });
   expect(aggregated.rows[0][1]).toBe('48.4k');
 });
+
+test('follows the table for percent metrics and lines totals up with rows', () => {
+  const table = tablePdfFromData(
+    'T',
+    {
+      colnames: ['state', 'cost', 'revenue', 'share', '%cost'],
+      coltypes: [
+        GenericDataType.String,
+        GenericDataType.Numeric,
+        GenericDataType.Numeric,
+        GenericDataType.Numeric,
+        GenericDataType.Numeric,
+      ],
+      data: [{ state: 'CA', cost: 1, revenue: 2, share: 3, '%cost': 0.5 }],
+    },
+    { metrics: ['cost', 'revenue'], percent_metrics: ['cost', 'share'] },
+    { verbose_map: { cost: 'Cost' } },
+    { cost: 10, revenue: 20, '%cost': 1 },
+  );
+  // `share` is only a percent metric, so it is not a column of its own
+  expect(table.headers).toEqual(['state', 'Cost', 'revenue', '%Cost']);
+  expect(table.rows).toEqual([['CA', '1', '2', '50.000%']]);
+  expect(table.footerRows).toEqual([['Summary', '10', '20', '100.000%']]);
+});
+
+test('keeps every digit of an integer too large for a number', () => {
+  const table = tablePdfFromData(
+    'T',
+    {
+      colnames: ['id'],
+      coltypes: [GenericDataType.Numeric],
+      data: [{ id: BigInt('9007199254740993') }],
+    },
+    {},
+  );
+  expect(table.rows).toEqual([['9007199254740993']]);
+});

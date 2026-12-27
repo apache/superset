@@ -28,3 +28,4 @@ export * from './types';
 export * from './constants';
 export { isDeferredWrite, deferredWriteMessage } from './deferredWrite';
 export type { DeferredWriteBody } from './deferredWrite';
+export { default as parseResponse } from './callApi/parseResponse';

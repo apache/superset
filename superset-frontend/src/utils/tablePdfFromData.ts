@@ -17,24 +17,30 @@
  * under the License.
  */
 import {
-  CurrencyFormatter,
+  DataRecord,
+  DataRecordValue,
+  DateWithFormatter,
   getMetricLabel,
-  getNumberFormatter,
-  getTimeFormatter,
-  getTimeFormatterForGranularity,
-  NumberFormats,
+  isProbablyHTML,
   QueryFormMetric,
+  removeHTMLTags,
   SMART_DATE_ID,
-  TimeFormats,
+  TimeFormatter,
   TimeGranularity,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
+import { t } from '@apache-superset/core/translation';
+import {
+  formatColumnValue,
+  getColumnFormatter,
+} from '@superset-ui/plugin-chart-table';
 import type { PdfTable } from './tableToPdf';
 
 export interface TableQueryResult {
   data: Record<string, unknown>[];
   colnames: string[];
   coltypes: GenericDataType[];
+  detected_currency?: string | null;
 }
 
 interface ColumnSettings {
@@ -49,15 +55,9 @@ interface DatasourceFormats {
   verbose_map?: Record<string, string>;
   column_formats?: Record<string, string>;
   currency_formats?: Record<string, ColumnSettings['currencyFormat']>;
+  currency_code_column?: string;
 }
 
-const HTML_TAG = /<\/?[a-z][^>]*>/gi;
-
-// repeats until nothing matches, so a tag split by another tag can't survive
-const stripTags = (text: string): string => {
-  const stripped = text.replace(HTML_TAG, '');
-  return stripped === text ? text : stripTags(stripped);
-};
 // outside what the built-in PDF fonts can draw (see tableToPdf)
 const UNDRAWABLE = /[^ -~\u00A0-ÿ–—‘’“”•…€]/g;
 
@@ -65,11 +65,11 @@ const drawable = (text: string) => text.replace(UNDRAWABLE, '?');
 
 /**
  * Turns the rows of a table chart's query into the text the PDF draws, with
- * the chart's column labels, number, currency and date formats.
+ * the chart's column labels, formats and summary row.
  */
 export default function tablePdfFromData(
   title: string,
-  { data, colnames, coltypes }: TableQueryResult,
+  { data, colnames, coltypes, detected_currency }: TableQueryResult,
   formData: {
     column_config?: Record<string, ColumnSettings>;
     table_timestamp_format?: string;
@@ -79,90 +79,93 @@ export default function tablePdfFromData(
     percent_metrics?: QueryFormMetric[];
   },
   datasource: DatasourceFormats = {},
+  totals?: Record<string, unknown>,
 ): PdfTable {
   const settings = formData.column_config ?? {};
   const {
     verbose_map: verboseMap = {},
     column_formats: columnFormats = {},
     currency_formats: currencyFormats = {},
+    currency_code_column: currencyCodeColumn,
   } = datasource;
-  const isRaw = formData.query_mode === 'raw';
-  const metrics = new Set(
-    isRaw ? [] : (formData.metrics ?? []).map(metric => getMetricLabel(metric)),
+  const records = data as DataRecord[];
+  const metrics = new Set((formData.metrics ?? []).map(getMetricLabel));
+  const rawPercentMetrics = new Set(
+    (formData.percent_metrics ?? []).map(getMetricLabel),
   );
-  const percentMetrics = new Set(
-    isRaw
-      ? []
-      : (formData.percent_metrics ?? []).map(
-          metric => `%${getMetricLabel(metric)}`,
-        ),
-  );
-  const columns = colnames
-    .map((name, index) => ({ name, type: coltypes[index] }))
-    .filter(({ name }) => settings[name]?.visible !== false);
 
-  // the same choice of formatter as the table chart's transformProps, so the
-  // PDF reads like the screen
-  const formatters = columns.map(({ name, type }) => {
-    const config = settings[name] ?? {};
-    const plain = (value: unknown) => stripTags(String(value));
-    if (type === GenericDataType.Temporal || config.d3TimeFormat) {
-      const custom = config.d3TimeFormat || columnFormats[name];
-      const format = custom || formData.table_timestamp_format || SMART_DATE_ID;
-      let formatTime: (date: Date) => string;
-      if (format !== SMART_DATE_ID) {
-        formatTime = getTimeFormatter(format);
-      } else if (formData.time_grain_sqla && !isRaw) {
-        formatTime = getTimeFormatterForGranularity(
-          formData.time_grain_sqla as TimeGranularity,
-        );
-      } else if (custom) {
-        formatTime = getTimeFormatter(custom);
-      } else if (data.every(row => typeof (row[name] ?? 0) === 'number')) {
-        formatTime = getTimeFormatter(TimeFormats.DATABASE_DATETIME);
-      } else {
-        return plain;
-      }
-      return (value: unknown) => formatTime(new Date(value as number));
-    }
-    const isNumber = type === GenericDataType.Numeric;
-    const numberFormat = config.d3NumberFormat || columnFormats[name];
-    const currency = config.currencyFormat?.symbol
-      ? config.currencyFormat
-      : currencyFormats[name];
-    if (percentMetrics.has(name)) {
-      const format = getNumberFormatter(
-        numberFormat || NumberFormats.PERCENT_3_POINT,
-      );
-      return (value: unknown) => format(value as number);
-    }
-    if (metrics.has(name) || (isNumber && (numberFormat || currency))) {
-      // ponytail: a currency detected from the data (AUTO) prints as a number
-      const format =
-        currency?.symbol && currency.symbol !== 'AUTO'
-          ? new CurrencyFormatter({
-              currency: currency as never,
-              d3Format: numberFormat,
-            })
-          : getNumberFormatter(numberFormat);
-      return (value: unknown) =>
-        typeof value === 'number' ? format(value) : plain(value);
-    }
-    return plain;
-  });
+  const columns = colnames
+    .map((name, index) => ({ name, dataType: coltypes[index] }))
+    .filter(
+      ({ name }) =>
+        // a metric only added to percent metrics is not a column of the table
+        !(rawPercentMetrics.has(name) && !metrics.has(name)) &&
+        settings[name]?.visible !== false,
+    )
+    .map(({ name, dataType }) => {
+      const config = settings[name] ?? {};
+      const isPercentMetric =
+        name.startsWith('%') && rawPercentMetrics.has(name.slice(1));
+      const formatter = getColumnFormatter({
+        key: name,
+        dataType,
+        config: config as never,
+        savedFormat: columnFormats[name],
+        savedCurrency: currencyFormats[name] as never,
+        isMetric:
+          metrics.has(name) &&
+          records.every(row => typeof (row[name] ?? 0) === 'number'),
+        isPercentMetric,
+        records,
+        granularity: formData.time_grain_sqla as TimeGranularity | undefined,
+        isRawMode: formData.query_mode === 'raw',
+        // the chart control's default, for forms saved without it
+        tableTimestampFormat: formData.table_timestamp_format || SMART_DATE_ID,
+        detectedCurrency: detected_currency,
+        currencyCodeColumn,
+        colnames,
+      });
+      const label =
+        isPercentMetric && verboseMap[name.slice(1)]
+          ? `%${verboseMap[name.slice(1)]}`
+          : verboseMap[name] || name;
+      return {
+        key: name,
+        label: config.customColumnName || label,
+        dataType,
+        formatter,
+        config: config as never,
+        currencyCodeColumn,
+      };
+    });
+
+  const cell = (
+    column: (typeof columns)[number],
+    value: unknown,
+    row?: DataRecord,
+  ) => {
+    const input =
+      column.dataType === GenericDataType.Temporal
+        ? (new DateWithFormatter(value as string, {
+            formatter: column.formatter as TimeFormatter,
+          }) as DataRecordValue)
+        : (value as DataRecordValue);
+    const [, text] = formatColumnValue(column, input, row);
+    return drawable(isProbablyHTML(text) ? removeHTMLTags(text) : text);
+  };
 
   return {
     title: drawable(title),
-    headers: columns.map(({ name }) =>
-      drawable(settings[name]?.customColumnName || verboseMap[name] || name),
+    headers: columns.map(({ label }) => drawable(label)),
+    rows: records.map(row =>
+      columns.map(column => cell(column, row[column.key], row)),
     ),
-    rows: data.map(row =>
-      columns.map(({ name }, index) => {
-        const value = row[name];
-        return value === null || value === undefined
-          ? 'N/A'
-          : drawable(formatters[index](value));
-      }),
-    ),
+    // the same projection as the headers and rows, so a total can't move
+    // under another column
+    footerRows: totals && [
+      columns.map((column, index) =>
+        index === 0 ? t('Summary') : cell(column, totals[column.key]),
+      ),
+    ],
   };
 }

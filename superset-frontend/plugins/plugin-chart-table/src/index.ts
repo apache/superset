@@ -32,6 +32,8 @@ import cachedBuildQueryInstance from './buildQuery';
 import { TableChartFormData, TableChartProps } from './types';
 
 export * from './types';
+export { default as getColumnFormatter } from './utils/getColumnFormatter';
+export { formatColumnValue } from './utils/formatValue';
 
 const metadata = new ChartMetadata({
   behaviors: [

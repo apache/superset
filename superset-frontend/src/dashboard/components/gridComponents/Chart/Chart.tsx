@@ -34,7 +34,7 @@ import type {
   JsonObject,
   QueryFormData,
 } from '@superset-ui/core';
-import { DatasourceType, VizType } from '@superset-ui/core';
+import { DatasourceType, parseResponse, VizType } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import { Loading } from '@superset-ui/core/components';
@@ -60,7 +60,6 @@ import {
 import { DEFAULT_CSV_STREAMING_ROW_THRESHOLD } from 'src/constants';
 import { enforceSharedLabelsColorsArray } from 'src/utils/colorScheme';
 import exportPivotExcel from 'src/utils/downloadAsPivotExcel';
-import extractPdfTable from 'src/utils/extractPdfTable';
 import { truncationWarning } from 'src/utils/preparePdfCapture';
 import { buildTablePdfWithin } from 'src/utils/tableToPdf';
 import tablePdfFromData, {
@@ -658,24 +657,38 @@ const Chart = (props: ChartProps) => {
   const saveTablePDF = useCallback(
     async (blob: Blob, filename?: string) => {
       const title = sliceSliceName || 'table';
-      const [result] = (JSON.parse(await blob.text()) as JsonObject)
-        .result as TableQueryResult[];
+      // json-bigint keeps the digits of integers too large for a JS number
+      const { json } = await parseResponse(
+        Promise.resolve(new Response(await blob.text())),
+        'json-bigint',
+      );
+      const results = (json as JsonObject).result as TableQueryResult[];
+      const [result] = results;
       showPDFProgress(
         t('Creating the PDF of %s rows…', result.data.length.toLocaleString()),
       );
       // let the message paint before the PDF work takes over the page
       await new Promise(resolve => setTimeout(resolve, 50));
-      // the totals row is already formatted on screen
-      const onScreen = document.querySelector(
-        `.dashboard-chart-id-${props.id}`,
+      // as in the chart, the summary query comes last when there is one
+      const {
+        show_totals: showTotals,
+        query_mode: queryMode,
+        metrics,
+      } = formData as JsonObject;
+      const totals =
+        showTotals &&
+        queryMode !== 'raw' &&
+        (metrics as unknown[])?.length &&
+        results.length > 1
+          ? results[results.length - 1].data[0]
+          : undefined;
+      const table = tablePdfFromData(
+        title,
+        result,
+        formData as JsonObject,
+        datasource,
+        totals,
       );
-      const footerRows = onScreen
-        ? extractPdfTable(onScreen as HTMLElement, title)?.table.footerRows
-        : undefined;
-      const table = {
-        ...tablePdfFromData(title, result, formData as JsonObject, datasource),
-        footerRows,
-      };
       // a paginated table's second query is the count of all its rows
       const totalRows: number =
         (queriesResponse?.[1] as JsonObject)?.data?.[0]?.rowcount ??
@@ -717,7 +730,6 @@ const Chart = (props: ChartProps) => {
     },
     [
       sliceSliceName,
-      props.id,
       formData,
       datasource,
       boundActionCreators.addDangerToast,
@@ -737,14 +749,17 @@ const Chart = (props: ChartProps) => {
       isPivot: boolean,
       customFilename?: string,
     ) => {
-      const logAction =
-        format === 'csv'
-          ? LOG_ACTIONS_EXPORT_CSV_DASHBOARD_CHART
-          : LOG_ACTIONS_EXPORT_XLSX_DASHBOARD_CHART;
-      boundActionCreators.logEvent(logAction, {
-        slice_id: sliceSliceId,
-        is_cached: isCached,
-      });
+      // the download menu already logs a PDF export
+      if (format !== 'pdf') {
+        const logAction =
+          format === 'csv'
+            ? LOG_ACTIONS_EXPORT_CSV_DASHBOARD_CHART
+            : LOG_ACTIONS_EXPORT_XLSX_DASHBOARD_CHART;
+        boundActionCreators.logEvent(logAction, {
+          slice_id: sliceSliceId,
+          is_cached: isCached,
+        });
+      }
 
       let exportFormData = isFullCSV
         ? { ...formData, row_limit: maxRows }

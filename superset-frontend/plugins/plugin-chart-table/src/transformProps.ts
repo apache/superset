@@ -28,15 +28,11 @@ import {
   extractTimegrain,
   getMetricLabel,
   getNumberFormatter,
-  getTimeFormatter,
-  getTimeFormatterForGranularity,
   isAdhocColumn,
   isPhysicalColumn,
   resolveDetectedCurrency,
   NumberFormats,
   QueryMode,
-  SMART_DATE_ID,
-  TimeFormats,
   TimeFormatter,
   DateWithFormatter,
 } from '@superset-ui/core';
@@ -53,6 +49,7 @@ import {
 } from '@superset-ui/chart-controls';
 
 import { isEmpty, merge } from 'lodash-es';
+import getColumnFormatter, { isNumeric } from './utils/getColumnFormatter';
 import isEqualColumns from './utils/isEqualColumns';
 import {
   BasicColorFormatterType,
@@ -63,13 +60,6 @@ import {
 } from './types';
 
 const { PERCENT_3_POINT } = NumberFormats;
-const { DATABASE_DATETIME } = TimeFormats;
-
-function isNumeric(key: string, data: DataRecord[] = []) {
-  return data.every(
-    x => x[key] === null || x[key] === undefined || typeof x[key] === 'number',
-  );
-}
 
 const processDataRecords = memoizeOne(function processDataRecords(
   data: DataRecord[] | undefined,
@@ -266,14 +256,8 @@ const processColumns = memoizeOne(function processColumns(
         isPercentMetric && verboseMap?.hasOwnProperty(key.replace('%', ''))
           ? `%${verboseMap[key.replace('%', '')]}`
           : verboseMap?.[key] || key;
-      const isTime = dataType === GenericDataType.Temporal;
-      const isNumber = dataType === GenericDataType.Numeric;
       const savedFormat = columnFormats?.[key];
       const savedCurrency = currencyFormats?.[key];
-      const numberFormat = config.d3NumberFormat || savedFormat;
-      const currency = config.currencyFormat?.symbol
-        ? config.currencyFormat
-        : savedCurrency;
 
       const description =
         rawDatasource.columns?.find((item: any) => item.column_name === key)
@@ -281,49 +265,22 @@ const processColumns = memoizeOne(function processColumns(
         rawDatasource.metrics?.find((item: any) => item.metric_name === key)
           ?.description;
 
-      let formatter;
-
-      if (isTime || config.d3TimeFormat) {
-        // string types may also apply d3-time format
-        // pick adhoc format first, fallback to column level formats defined in
-        // datasource
-        const customFormat = config.d3TimeFormat || savedFormat;
-        const timeFormat = customFormat || tableTimestampFormat;
-        // When format is "Adaptive Formatting" (smart_date)
-        if (timeFormat === SMART_DATE_ID) {
-          if (granularity && queryMode !== QueryMode.Raw) {
-            // time column use formats based on granularity
-            formatter = getTimeFormatterForGranularity(granularity);
-          } else if (customFormat) {
-            // other columns respect the column-specific format
-            formatter = getTimeFormatter(customFormat);
-          } else if (isNumeric(key, records)) {
-            // if column is numeric values, it is considered a timestamp64
-            formatter = getTimeFormatter(DATABASE_DATETIME);
-          } else {
-            // if no column-specific format, print cell as is
-            formatter = String;
-          }
-        } else if (timeFormat) {
-          formatter = getTimeFormatter(timeFormat);
-        }
-      } else if (isPercentMetric) {
-        // percent metrics have a default format
-        formatter = getNumberFormatter(numberFormat || PERCENT_3_POINT);
-      } else if (isMetric || (isNumber && (numberFormat || currency))) {
-        const resolvedCurrency = resolveDetectedCurrency(
-          currency,
-          detectedCurrency,
-          currencyCodeColumn,
-          colnames,
-        );
-        formatter = resolvedCurrency?.symbol
-          ? new CurrencyFormatter({
-              d3Format: numberFormat,
-              currency: resolvedCurrency,
-            })
-          : getNumberFormatter(numberFormat);
-      }
+      const formatter = getColumnFormatter({
+        key,
+        dataType,
+        config,
+        savedFormat,
+        savedCurrency,
+        isMetric,
+        isPercentMetric,
+        records,
+        granularity,
+        isRawMode: queryMode === QueryMode.Raw,
+        tableTimestampFormat,
+        detectedCurrency,
+        currencyCodeColumn,
+        colnames,
+      });
       return {
         key,
         label,

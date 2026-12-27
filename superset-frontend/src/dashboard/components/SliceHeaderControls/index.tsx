@@ -449,7 +449,7 @@ const SliceHeaderControls = (
           props.formData.viz_type === 'table' &&
           props.formData.server_pagination
         ) {
-          props.exportTablePDF(props.slice.slice_id);
+          props.exportTablePDF(props.slice.slice_id, getDownloadFilename());
           props.logEvent?.(LOG_ACTIONS_CHART_DOWNLOAD_AS_PDF, {
             chartId: props.slice.slice_id,
           });
