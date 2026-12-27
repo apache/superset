@@ -290,8 +290,7 @@ msgstr "%(count)s %(label)s"
 msgid "%(count)s additional restricted %(label)s"
 msgstr "%(count)s %(label)s de plus en accès restreint"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid "%(count)s dependent asset is archived."
 msgid_plural "%(count)s dependent assets are archived."
 msgstr[0] "%(count)s ressource dépendante est archivée."
@@ -389,8 +388,7 @@ msgstr ""
 msgid "%(loaded)s of %(total)s %(children)s"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
+#, python-format
 msgid "%(name)s deleted successfully"
 msgstr "%(name)s supprimé avec succès"
 
@@ -422,8 +420,7 @@ msgstr ""
 msgid "%(name)s is not a column on this dataset."
 msgstr "%(name)s n'est pas une colonne de ce jeu de données."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
+#, python-format
 msgid "%(name)s restored successfully"
 msgstr "%(name)s restauré avec succès"
 
@@ -1023,8 +1020,6 @@ msgstr "%s%s"
 msgid "(Removed)"
 msgstr "(Supprimé)"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "(archived)"
 msgstr "(archivé)"
 
@@ -3601,8 +3596,6 @@ msgstr "Avril"
 msgid "Arc"
 msgstr "Arc"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid "Archive"
 msgstr "Archiver"
 
@@ -3633,8 +3626,6 @@ msgstr[1] ""
 msgid "Archive the other semantic views?"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid "Archived"
 msgstr "Archivé"
 
@@ -3648,8 +3639,6 @@ msgid_plural "Archived %s semantic views"
 msgstr[0] ""
 msgstr[1] ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid "Archived by"
 msgstr "Archivé par"
 
@@ -3659,8 +3648,6 @@ msgid ""
 "dataset can prevent those assets from working after they are recovered."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid "Archived items must be recovered before they can be opened."
 msgstr ""
 "Les éléments archivés doivent être restaurés avant de pouvoir être "
@@ -7937,8 +7924,6 @@ msgstr ""
 " de données archivés, ouvrez « Archivés récemment » et sélectionnez « "
 "Supprimer définitivement »."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid "Delete permanently"
 msgstr "Supprimer définitivement"
 
@@ -10117,8 +10102,7 @@ msgstr ""
 msgid "Failed to create report"
 msgstr "Échec de la création du rapport"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
+#, python-format
 msgid "Failed to delete %(name)s"
 msgstr "Échec de la suppression de %(name)s"
 
@@ -10228,8 +10212,7 @@ msgstr "Supprimer le thème sombre du système: %s"
 msgid "Failed to remove system default theme: %s"
 msgstr "Supprimer le thème par défaut du système: %s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
+#, python-format
 msgid "Failed to restore %(name)s"
 msgstr "Échec de la restauration de %(name)s"
 
@@ -14142,8 +14125,6 @@ msgstr "Aucun filtre appliqué"
 msgid "No approved Teams destinations are configured. Contact your administrator."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy
 msgid "No archived items"
 msgstr "Aucun élément archivé"
 
@@ -18843,8 +18824,7 @@ msgstr "La couche sémantique a été mise à jour"
 msgid "Semantic layers"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "Semantic source is used by %(count)s dependent asset and cannot be "
 "deleted."
@@ -21430,8 +21410,6 @@ msgid ""
 "default datetime column."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
 "The deletion impact could not be determined. This dataset cannot be "
 "permanently deleted until the check succeeds."
@@ -28004,8 +27982,7 @@ msgstr "annotation_layer"
 msgid "apple"
 msgstr "pomme"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy, python-format
+#, python-format
 msgid "archived %s"
 msgstr "%s archivé"
 
