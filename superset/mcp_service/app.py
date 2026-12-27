@@ -402,10 +402,14 @@ To filter a chart or query on a text column (==, !=, IN, NOT IN):
    - query_dataset(request={{"dataset_id": <id>, "columns": ["<column>"], "metrics": ["count"], "row_limit": 50}})
    - query_dataset groups by the column only with a metric (any saved metric)
    - query_dataset without a metric returns raw rows, so values repeat
-   - or execute_sql with SELECT DISTINCT "<column>" FROM ... LIMIT 50
+   - or execute_sql with SELECT DISTINCT <column> FROM ... LIMIT 50 (quote identifiers the way this database requires)
 2. Use the returned value exactly as shown in the filter.
-3. If no returned value matches what the user asked for, tell the user and ask
-   which value to use instead of filtering on a guess.
+3. A 50-row sample is not exhaustive. If nothing matches, search for the user's
+   term and narrow the lookup before concluding that a value is absent.
+   - query_dataset: check truncated; narrow with an ILIKE filter and retry
+   - execute_sql: add a dialect-appropriate text search predicate and retry
+4. Only after a targeted lookup finds no match, explain the search limits and
+   ask which value to use instead of filtering on a guess.
 
 To find your own charts/dashboards/datasets/databases:
 - list_charts(request={{"created_by_me": true}})      — items you created
