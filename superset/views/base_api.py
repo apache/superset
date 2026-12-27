@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import functools
 import logging
-from typing import Any, Callable, cast, Optional, overload
+from collections.abc import Callable
+from typing import Any, cast, Optional, overload
 
 from flask import current_app, request, Response
 from flask_appbuilder import Model, ModelRestApi

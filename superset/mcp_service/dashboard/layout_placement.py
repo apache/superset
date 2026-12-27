@@ -27,7 +27,7 @@ without duplicating the tab-matching logic.
 
 import re
 from collections import deque
-from typing import Any, Dict, TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 
 from superset.mcp_service.dashboard.constants import (
     generate_id,
@@ -69,7 +69,7 @@ _EMOJI_RE = re.compile(
 _PRUNABLE_TYPES = ("ROW", "COLUMN")
 
 
-def find_parent_key(layout: Dict[str, Any], component_key: str) -> str | None:
+def find_parent_key(layout: dict[str, Any], component_key: str) -> str | None:
     """Find the component whose children list contains *component_key*.
 
     The reverse lookup scans children lists instead of trusting the
@@ -86,7 +86,7 @@ def find_parent_key(layout: Dict[str, Any], component_key: str) -> str | None:
 
 
 def remove_component_and_prune(
-    layout: Dict[str, Any],
+    layout: dict[str, Any],
     component_key: str,
     *,
     keep_containers: set[str] | None = None,
@@ -128,7 +128,7 @@ def remove_component_and_prune(
     return removed
 
 
-def find_next_row_position(layout: Dict[str, Any]) -> str:
+def find_next_row_position(layout: dict[str, Any]) -> str:
     """
     Generate a unique ROW ID for a new row in the dashboard layout.
 
@@ -155,7 +155,7 @@ def _normalize_tab_text(text: str | None) -> str:
 
 
 def _match_tab_in_children(
-    layout: Dict[str, Any],
+    layout: dict[str, Any],
     tabs_children: list[str],
     target_tab: str,
 ) -> str | None:
@@ -180,7 +180,7 @@ def _match_tab_in_children(
 
 
 def _collect_tabs_groups(
-    layout: Dict[str, Any], *, include_nested: bool = True
+    layout: dict[str, Any], *, include_nested: bool = True
 ) -> list[list[str]]:
     """Collect reachable TABS groups, with ROOT/GRID groups taking precedence.
 
@@ -214,7 +214,7 @@ def _collect_tabs_groups(
 
 
 def _first_tab_from_groups(
-    layout: Dict[str, Any], groups: list[list[str]]
+    layout: dict[str, Any], groups: list[list[str]]
 ) -> str | None:
     """Return the first valid TAB ID from the collected groups."""
     for tabs_children in groups:
@@ -225,7 +225,7 @@ def _first_tab_from_groups(
     return None
 
 
-def collect_available_tab_names(layout: Dict[str, Any]) -> list[str]:
+def collect_available_tab_names(layout: dict[str, Any]) -> list[str]:
     """Collect display entries (label + component ID) for all TAB components.
 
     Always includes the component ID so callers can retry unambiguously even
@@ -243,7 +243,7 @@ def collect_available_tab_names(layout: Dict[str, Any]) -> list[str]:
 
 
 def find_tab_insert_target(
-    layout: Dict[str, Any], target_tab: str | None = None
+    layout: dict[str, Any], target_tab: str | None = None
 ) -> str | None:
     """
     Detect if the dashboard uses tabs and return the appropriate tab's ID.
@@ -274,7 +274,7 @@ def find_tab_insert_target(
 
 
 def ensure_layout_structure(
-    layout: Dict[str, Any], component_key: str, parent_id: str
+    layout: dict[str, Any], component_key: str, parent_id: str
 ) -> None:
     """
     Ensure the dashboard layout has proper GRID and ROOT structure,
@@ -341,13 +341,13 @@ class ComponentPlacementError(ValueError):
     """A component destination cannot be represented by the layout tree."""
 
 
-def describe_layout_components(layout: Dict[str, Any]) -> list[Dict[str, Any]]:
+def describe_layout_components(layout: dict[str, Any]) -> list[dict[str, Any]]:
     """List reachable rendered components using edges, never stale parents metadata.
 
     The reserved HEADER_ID is dashboard title metadata, not a rendered tile.
     A visited set also makes discovery safe for malformed legacy layouts.
     """
-    result: list[Dict[str, Any]] = []
+    result: list[dict[str, Any]] = []
     pending: list[tuple[str, list[str], int]] = [("ROOT_ID", [], 0)]
     visited: set[str] = set()
     while pending:
@@ -402,7 +402,7 @@ def describe_layout_components(layout: Dict[str, Any]) -> list[Dict[str, Any]]:
     return result
 
 
-def _enclosing_section(layout: Dict[str, Any], key: str) -> str | None:
+def _enclosing_section(layout: dict[str, Any], key: str) -> str | None:
     """Find the nearest enclosing TAB or GRID through children edges."""
     while key:
         if layout[key]["type"] in {"TAB", "GRID"}:
@@ -411,7 +411,7 @@ def _enclosing_section(layout: Dict[str, Any], key: str) -> str | None:
     return None
 
 
-def _placement_section(layout: Dict[str, Any], target_tab: str | None) -> str:
+def _placement_section(layout: dict[str, Any], target_tab: str | None) -> str:
     """Resolve an explicit tab/grid selector, or the default insertion target."""
     if target_tab == "GRID_ID":
         # A ROOT -> TABS dashboard has no reachable untabbed grid.
@@ -446,7 +446,7 @@ def grid_units(value: Any) -> int | None:
     return None
 
 
-def component_width(layout: Dict[str, Any], component_id: str, default: int = 0) -> int:
+def component_width(layout: dict[str, Any], component_id: str, default: int = 0) -> int:
     """Read a grid width without allowing malformed metadata into arithmetic.
 
     Mirrors the frontend's ``meta.width || default``: a missing or zero width
@@ -462,7 +462,7 @@ def component_width(layout: Dict[str, Any], component_id: str, default: int = 0)
     return value or default
 
 
-def _check_component_width(layout: Dict[str, Any], component_id: str) -> None:
+def _check_component_width(layout: dict[str, Any], component_id: str) -> None:
     """Reject horizontal overflow in rows and their enclosing columns."""
     key = component_id
     while parent_id := find_parent_key(layout, key):
@@ -488,7 +488,7 @@ def _check_component_width(layout: Dict[str, Any], component_id: str) -> None:
         key = parent_id
 
 
-def _insert_empty_row(layout: Dict[str, Any], parent_id: str, index: int) -> str:
+def _insert_empty_row(layout: dict[str, Any], parent_id: str, index: int) -> str:
     """Create a tile wrapper at a section's post-detachment child index."""
     row_id = find_next_row_position(layout)
     layout[row_id] = {
@@ -506,7 +506,7 @@ def _insert_empty_row(layout: Dict[str, Any], parent_id: str, index: int) -> str
 
 
 def place_layout_component(  # noqa: C901
-    layout: Dict[str, Any], component_id: str, placement: "DashboardComponentPlacement"
+    layout: dict[str, Any], component_id: str, placement: "DashboardComponentPlacement"
 ) -> None:
     """Insert or move a leaf component, retaining identity, metadata and chart links.
 

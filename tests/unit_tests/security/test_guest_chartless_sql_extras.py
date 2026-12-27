@@ -70,8 +70,8 @@ class _Metadata:
         # ``new`` is explicit: patching the proxy otherwise yields an AsyncMock.
         security_manager = MagicMock()
         mocker.patch("superset.security_manager", new=security_manager)
-        security_manager.has_guest_access.side_effect = (
-            lambda dashboard: dashboard.id in self.guest_dashboard_ids
+        security_manager.has_guest_access.side_effect = lambda dashboard: (
+            dashboard.id in self.guest_dashboard_ids
         )
         security_manager._validate_child_in_parent_multilayer.side_effect = (
             lambda child_slice_id, parent_slice: (
