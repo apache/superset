@@ -28,6 +28,12 @@ import pytest
 from superset_core.canvas import StoredWidget
 
 from superset.canvas.data import PlacementData
+from superset.commands.canvas.exceptions import (
+    CanvasDraftNotFoundError,
+    CanvasForbiddenError,
+    CanvasNotFoundError,
+)
+from superset.mcp_service.canvas.schemas import GetCanvasDataResponse
 from superset.mcp_service.canvas.tool.canvas_draft_common import NOT_FOUND
 from superset.mcp_service.canvas.tool.canvas_ops_common import UNREAD_REASON
 from superset.mcp_service.canvas.tool.get_canvas_data import (
@@ -252,6 +258,30 @@ def test_entries_too_heavy_without_rows_are_dropped_into_skipped() -> None:
     assert kept == ["w0", "w1", "w2"]
     assert result["skipped"] == ["w3", "w4", "w5", "w6", "w7", "w8", "w9", "later"]
     assert result["skipped_count"] == 8
+
+
+@pytest.mark.parametrize(
+    "refusal,error",
+    [
+        (CanvasDraftNotFoundError(), NOT_FOUND),
+        (CanvasNotFoundError(), "Canvas not found, or no access to it"),
+        (CanvasForbiddenError(), "Only the canvas' editors can draft changes to it"),
+    ],
+    ids=["missing_draft", "deleted_canvas", "lost_editorship"],
+)
+def test_an_unusable_draft_token_reads_nothing(refusal: Exception, error: str) -> None:
+    """Only a missing draft is told to start a new one: a new draft of a
+    deleted canvas, or of one the caller can no longer edit, fails too."""
+    unusable = "token-load-draft-refuses"
+    with patch(f"{MODULE}.load_draft", side_effect=refusal):
+        result, run = _run(draft_token=unusable)
+
+    assert result == {"error": error}
+    assert GetCanvasDataResponse.model_validate(result).model_dump() == {
+        "widgets": [],
+        **result,
+    }
+    run.assert_not_called()
 
 
 def test_a_draft_reads_only_the_canvas_it_belongs_to() -> None:

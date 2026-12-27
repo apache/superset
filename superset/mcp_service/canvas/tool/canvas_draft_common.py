@@ -77,8 +77,15 @@ def describe(draft: CanvasDraft, include_definition: bool) -> dict[str, Any]:
     return result
 
 
-def error_result(ex: Exception) -> dict[str, Any] | None:
-    """The tool result for a draft command error, or None to re-raise."""
+def draft_refusal(
+    ex: CanvasDraftNotFoundError | CanvasNotFoundError | CanvasForbiddenError,
+) -> dict[str, str]:
+    """The tool result when ``load_draft`` refuses a token.
+
+    Only a missing draft gets ``NOT_FOUND``'s advice to start a new one: a new
+    draft of a deleted canvas, or of one the caller can no longer edit, is
+    refused too.
+    """
     if isinstance(ex, CanvasDraftNotFoundError):
         return {"error": NOT_FOUND, "error_type": "DraftUnavailable"}
     if isinstance(ex, CanvasNotFoundError):
@@ -86,11 +93,18 @@ def error_result(ex: Exception) -> dict[str, Any] | None:
             "error": "Canvas not found, or no access to it",
             "error_type": "CanvasNotFoundError",
         }
-    if isinstance(ex, CanvasForbiddenError):
-        return {
-            "error": "Only the canvas' editors can draft changes to it",
-            "error_type": "CanvasForbiddenError",
-        }
+    return {
+        "error": "Only the canvas' editors can draft changes to it",
+        "error_type": "CanvasForbiddenError",
+    }
+
+
+def error_result(ex: Exception) -> dict[str, Any] | None:
+    """The tool result for a draft command error, or None to re-raise."""
+    if isinstance(
+        ex, (CanvasDraftNotFoundError, CanvasNotFoundError, CanvasForbiddenError)
+    ):
+        return draft_refusal(ex)
     if isinstance(ex, (DraftConflictError, DefinitionInvalidError)):
         return payload_result(ex)
     return None
