@@ -45,12 +45,14 @@ from superset.sql.parse import (
     _EXPRESSION_CONTEXT,
     _find_last_token_node,
     _find_table_sources,
+    _find_unload_table_sources,
     _get_select_trailing_child,
     _is_snowflake_nextval_column,
     _projection_end,
     _public_comment_table,
     _token_gaps,
     _traverse_statement_scopes,
+    _unquote_sql_string_literal,
     BaseSQLStatement,
     count_referenced_tables,
     CTASMethod,
@@ -4295,6 +4297,111 @@ def test_redshift_unload_is_mutating() -> None:
     assert not SQLStatement(
         "SELECT * FROM my_schema.my_table", "redshift"
     ).is_mutating()
+
+    # Malformed or degenerate UNLOAD shapes stay mutating -- classification
+    # is by command name and must not depend on extraction succeeding --
+    # while table extraction simply yields nothing for them.
+    for sql in (
+        # Inner query that does not parse.
+        "UNLOAD ('SELECT FROM WHERE ((( ') TO 's3://bucket/prefix'",
+        # Empty inner literal.
+        "UNLOAD ('') TO 's3://bucket/prefix'",
+        # Star instead of a query or table name.
+        "UNLOAD (*) TO 's3://bucket/prefix'",
+        # Empty parentheses.
+        "UNLOAD () TO 's3://bucket/prefix'",
+        # Missing query/table entirely.
+        "UNLOAD TO 's3://bucket/prefix'",
+        # Bare command with no tail at all.
+        "UNLOAD",
+    ):
+        degenerate = SQLStatement(sql, "redshift")
+        assert degenerate.is_mutating(), sql
+        assert degenerate.tables == set(), sql
+
+    # The query literal without surrounding parentheses still exposes the
+    # tables it reads.
+    unparenthesized = SQLStatement(
+        "UNLOAD 'SELECT * FROM my_schema.my_table' TO 's3://bucket/prefix'",
+        "redshift",
+    )
+    assert unparenthesized.is_mutating()
+    assert unparenthesized.tables == {Table("my_table", "my_schema")}
+
+    # An escaped quote (``''``) inside the inner query is unescaped before
+    # the inner query is parsed.
+    escaped = SQLStatement(
+        "UNLOAD ('SELECT * FROM my_schema.my_table WHERE x = ''a''') "
+        "TO 's3://bucket/prefix'",
+        "redshift",
+    )
+    assert escaped.is_mutating()
+    assert escaped.tables == {Table("my_table", "my_schema")}
+
+    # The table-name form also reads catalog-qualified and quoted names,
+    # including a doubled quote inside a quoted identifier.
+    qualified = SQLStatement(
+        "UNLOAD (my_db.my_schema.my_table) TO 's3://bucket/prefix'",
+        "redshift",
+    )
+    assert qualified.is_mutating()
+    assert qualified.tables == {Table("my_table", "my_schema", "my_db")}
+
+    quoted = SQLStatement(
+        'UNLOAD ("my""schema"."my_table") TO \'s3://bucket/prefix\'',
+        "redshift",
+    )
+    assert quoted.is_mutating()
+    assert quoted.tables == {Table("my_table", 'my"schema')}
+
+
+def test_redshift_unload_table_extraction_edge_cases(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Direct coverage for ``UNLOAD`` extraction branches that a full
+    ``SQLStatement`` cannot reach: an unclosed inner literal is rejected
+    by the outer parse before extraction runs, and sqlglot raises rather
+    than returning ``None`` for an empty inner query, so that guard is
+    exercised by stubbing the inner parse.
+    """
+    assert _unquote_sql_string_literal("'SELECT * FROM my_table") is None
+    assert _unquote_sql_string_literal("'a''b'") == "a'b"
+
+    def command(text: str) -> exp.Command:
+        return exp.Command(
+            this="UNLOAD",
+            expression=exp.Literal(this=text, is_string=True),
+        )
+
+    # Unclosed inner literal: extraction yields nothing.
+    assert _find_unload_table_sources(command("('SELECT * FROM t"), None) == []
+
+    # No dialect given: extraction falls back to Redshift.
+    sources = _find_unload_table_sources(
+        command("('SELECT * FROM my_schema.my_table') TO 's3://bucket/prefix'"),
+        None,
+    )
+    assert [(source.name, source.db) for source in sources] == [
+        ("my_table", "my_schema")
+    ]
+
+    # A non-literal command tail is read through its string form.
+    sources = _find_unload_table_sources(
+        exp.Command(this="UNLOAD", expression=exp.column("my_table")),
+        None,
+    )
+    assert [source.name for source in sources] == ["my_table"]
+
+    # Defensive guard: an inner parse returning ``None`` yields nothing.
+    mocker.patch("superset.sql.parse.sqlglot.parse_one", return_value=None)
+    assert (
+        _find_unload_table_sources(
+            command("('SELECT * FROM my_table') TO 's3://bucket/prefix'"),
+            None,
+        )
+        == []
+    )
 
 
 def test_import_database_pragma_is_mutating() -> None:

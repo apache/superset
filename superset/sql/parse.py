@@ -5717,11 +5717,17 @@ def _find_unload_table_sources(
     query form carries its SELECT as a string literal, so the literal is
     unquoted (``''`` is an escaped quote) and parsed on its own, which also
     resolves CTE references to the tables behind them; the table form is
-    read as a plain qualified name. Anything unrecognized yields no tables:
+    read as a plain qualified name. The table form is kept deliberately
+    even though Redshift documents only the query form: if it ever appears,
+    the data-access check still sees the table it names, and extraction
+    staying permissive here cannot weaken the mutating classification.
+    Anything unrecognized yields no tables:
     extraction is best-effort for the data-access check, and the mutating
     classification does not depend on it.
     """
     body = statement.expression
+    if body is None:
+        return []
     text = (body.name if isinstance(body, exp.Literal) else str(body)).strip()
     if text.startswith("("):
         text = text[1:].lstrip()
