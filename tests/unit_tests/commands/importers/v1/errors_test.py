@@ -325,28 +325,79 @@ def test_trino_auth_failure_without_transport_cause() -> None:
     assert "secret-token" not in caught.value.message
 
 
-def test_metadata_database_error_is_not_a_connection_problem() -> None:
+def test_metadata_database_error_is_not_a_connection_problem(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """
     A database error that did not come from a Database connection's engine,
     such as a write timeout on Superset's metadata storage, stays a 500 with a
-    reference instead of sending the user to check the destination connection.
+    reference, logged at ERROR, instead of sending the user to check the
+    destination connection.
     """
     cause = OperationalError(
         "INSERT INTO dbs (database_name) VALUES ('secret-sql')",
         {},
         Exception("canceling statement due to statement timeout"),
     )
-    with pytest.raises(ImportAssetError) as caught:
+    with caplog.at_level(logging.WARNING), pytest.raises(ImportAssetError) as caught:
         with import_error_context(
             "databases/example.yaml", {"sqlalchemy_uri": "postgresql://user@host/db"}
         ):
             raise cause
     assert caught.value.status == 500
+    records = [r for r in caplog.records if "Import failed for" in r.getMessage()]
+    assert [r.levelno for r in records] == [logging.ERROR]
     assert "An unexpected error occurred" in caught.value.message
     assert "Reference: " in caught.value.message
     assert "connection" not in caught.value.message
     assert "secret-sql" not in caught.value.message
     assert caught.value.__cause__ is cause
+
+
+@pytest.mark.parametrize("can_access", [True, False])
+def test_unmarked_database_error_with_stored_connection_stays_500(
+    mocker: MockerFixture,
+    session: Session,
+    caplog: pytest.LogCaptureFixture,
+    can_access: bool,
+) -> None:
+    """
+    A database error no Database engine marked stays a 500 logged at ERROR when
+    the file matches a stored connection, whether or not the caller can access it.
+    """
+    from superset import db, security_manager
+    from superset.models.core import Database
+
+    Database.metadata.create_all(db.session.get_bind())
+    uuid = "b8a1ccd3-779d-4ab7-8ad8-9ab119d7fe89"
+    db.session.add(
+        Database(
+            database_name="stored-name",
+            sqlalchemy_uri="postgresql://user@stored-host/db",
+            uuid=uuid,
+        )
+    )
+    db.session.flush()
+    mocker.patch.object(
+        security_manager, "can_access_database", return_value=can_access
+    )
+    config = {
+        "uuid": uuid,
+        "database_name": "imported-name",
+        "sqlalchemy_uri": "mysql://user@host/db",
+    }
+    cause = OperationalError(
+        "INSERT INTO tables", {}, Exception("Access denied for user 'hidden-user'")
+    )
+    with caplog.at_level(logging.WARNING), pytest.raises(ImportAssetError) as caught:
+        with import_error_context("datasets/example.yaml", config):
+            raise cause
+    assert caught.value.status == 500
+    records = [r for r in caplog.records if "Import failed for" in r.getMessage()]
+    assert [r.levelno for r in records] == [logging.ERROR]
+    assert "An unexpected error occurred" in caught.value.message
+    assert "credentials" not in caught.value.message
+    assert "hidden-" not in caught.value.message
 
 
 @pytest.mark.parametrize(

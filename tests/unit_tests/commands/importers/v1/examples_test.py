@@ -418,6 +418,46 @@ def test_import_dedupes_datasets_with_same_uuid(
     mock_import_dataset.assert_called_once()
 
 
+@patch(
+    "superset.commands.importers.v1.examples.safe_insert_dashboard_chart_relationships"
+)
+@patch("superset.commands.importers.v1.examples.import_dashboard")
+@patch(
+    "superset.commands.importers.v1.examples.get_default_viewers_for_current_user",
+    return_value=[],
+)
+def test_import_skips_dashboard_charts_missing_from_bundle(
+    mock_default_viewers: MagicMock,
+    mock_import_dashboard: MagicMock,
+    mock_safe_insert: MagicMock,
+) -> None:
+    """
+    A dashboard position that names a chart the bundle doesn't hold (here on a
+    node with no ``chartId``) still imports; only the charts that were imported
+    are linked to it.
+    """
+    from superset.commands.importers.v1.examples import ImportExamplesCommand
+
+    mock_dashboard = MagicMock()
+    mock_dashboard.id = 1000
+    mock_import_dashboard.return_value = (mock_dashboard, False)
+
+    configs = {
+        "dashboards/test.yaml": {
+            "uuid": "dddddddd-dddd-dddd-dddd-dddddddddddd",
+            "position": {
+                "CHART-1": {"type": "CHART", "meta": {"uuid": "not-in-bundle"}},
+            },
+            "metadata": {},
+        },
+    }
+
+    ImportExamplesCommand._import(configs)
+
+    mock_import_dashboard.assert_called_once()
+    mock_safe_insert.assert_called_once_with([])
+
+
 # A dataset id that no import into a fresh database can assign.
 STALE_DATASET_ID = 123456789
 

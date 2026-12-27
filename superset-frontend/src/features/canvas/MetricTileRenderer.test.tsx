@@ -17,6 +17,10 @@
  * under the License.
  */
 import type { PlacementData } from './echarts/chartData';
+import {
+  getNumberFormatter,
+  getNumberFormatterRegistry,
+} from '@superset-ui/core';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import { render, screen } from 'spec/helpers/testing-library';
 import { formatMetric, MetricTileRenderer, NO_VALUE } from './dataRenderers';
@@ -225,5 +229,73 @@ test.each(['USD', 'EUR', 'GBP', ' USD', '€', '£'])(
     expect(screen.getByTestId('canvas-metric-value').textContent).toBe(
       `${prefix}1.2M`,
     );
+  },
+);
+
+test.each([true, false])(
+  'explicit compact formatting works with inheritance %s',
+  inheritMetricFormats => {
+    mockRows.rows = [{ revenue: 10032628.85 }];
+    render(
+      <MetricTileRenderer
+        {...tile({
+          dataBinding: {
+            metrics: [
+              {
+                expressionType: 'SQL',
+                sqlExpression: 'SUM(amount)',
+                label: 'revenue',
+              },
+            ],
+          },
+          inheritMetricFormats,
+          numberFormat: '$.2s',
+          decimals: 2,
+        })}
+      />,
+      { useRedux: true },
+    );
+    expect(screen.getByTestId('canvas-metric-value')).toHaveTextContent('$10M');
+  },
+);
+
+test('explicit currency wins over saved currency', () => {
+  mockRows.rows = [{ revenue: 1200000 }];
+  mockRows.fields = {
+    revenue: { role: 'metric', d3format: ',.2f', currency: { symbol: 'EUR' } },
+  };
+  render(
+    <MetricTileRenderer
+      {...tile({
+        numberFormat: '.2s',
+        currencyFormat: { symbol: 'USD', symbolPosition: 'prefix' },
+      })}
+    />,
+    { useRedux: true },
+  );
+  expect(screen.getByTestId('canvas-metric-value')).toHaveTextContent('$ 1.2M');
+});
+
+test.each([
+  ['$,.f', '$,.4f'],
+  ['$f', '$,d'],
+])(
+  'explicit registered alias %s retains its real formatter semantics',
+  (alias, canonical) => {
+    const registry = getNumberFormatterRegistry();
+    const previous = registry.has(alias) ? registry.get(alias) : undefined;
+    registry.registerValue(alias, getNumberFormatter(canonical));
+    try {
+      mockRows.rows = [{ revenue: 1200000 }];
+      render(<MetricTileRenderer {...tile({ numberFormat: alias })} />, {
+        useRedux: true,
+      });
+      expect(screen.getByTestId('canvas-metric-value').textContent).toBe(
+        getNumberFormatter(canonical)(1200000),
+      );
+    } finally {
+      registry.remove(alias);
+      if (previous) registry.registerValue(alias, previous);
+    }
   },
 );

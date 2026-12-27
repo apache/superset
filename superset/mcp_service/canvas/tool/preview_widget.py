@@ -55,6 +55,7 @@ from superset.mcp_service.canvas.tool.canvas_ops_common import (
 from superset.models.canvas import Canvas
 from superset.utils import json
 from superset.widgets.controls import FUNCTION_ALTERNATIVES, javascript_functions
+from superset.widgets.format_validation import format_warnings
 
 logger = logging.getLogger(__name__)
 
@@ -139,7 +140,7 @@ def _with_rows(
         result["query"] = data.query
         result["query_language"] = data.language
     if not rows:
-        result["warnings"] = ["The widget's query returned no rows"]
+        result.setdefault("warnings", []).append("The widget's query returned no rows")
     return rows
 
 
@@ -277,16 +278,17 @@ def _definition(
     return _PreviewSource(definition, canvas, get_widget_resolver())
 
 
-def _preview_widget_impl(
+def _preview_widget_unbounded(
     canvas_id: int | str,
     placement_id: str,
     dark: bool,
     draft_token: str | None = None,
     runtime_filters: list[RuntimeFilter] | None = None,
-) -> tuple[dict[str, Any], str | None]:
+) -> tuple[dict[str, Any], str | None, list[str]]:
+    """The preview, its image, and the widget's advisory format warnings."""
     source = _definition(canvas_id, draft_token)
     if isinstance(source, dict):
-        return source, None
+        return source, None, []
     definition = source.definition
     result: dict[str, Any] = {
         "canvas_id": source.canvas.id,
@@ -296,42 +298,55 @@ def _preview_widget_impl(
     }
     node = definition["nodes"].get(placement_id)
     if node is None:
-        return {
-            **result,
-            "error": f"No placement {placement_id!r} on this canvas",
-            "error_type": "CanvasPlacementNotFoundError",
-        }, None
+        return (
+            {
+                **result,
+                "error": f"No placement {placement_id!r} on this canvas",
+                "error_type": "CanvasPlacementNotFoundError",
+            },
+            None,
+            [],
+        )
     widget_type = node.get("widgetType")
     props = node.get("props") or {}
     version = node.get("schemaVersion")
     if widget_id := node.get("widgetId"):
         widget = source.resolver.widgets({widget_id}).get(widget_id)
         if widget is None:
-            return {
-                **result,
-                "error": f"The widget {placement_id!r} holds no longer exists",
-                "error_type": "WidgetNotFoundError",
-            }, None
+            return (
+                {
+                    **result,
+                    "error": f"The widget {placement_id!r} holds no longer exists",
+                    "error_type": "WidgetNotFoundError",
+                },
+                None,
+                [],
+            )
         widget_type, props = widget.widget_type, widget.props
         version = widget.schema_version
     props = _viewed_props(widget_type, props, version)
     result.update(placement_id=placement_id, widget_type=widget_type)
+    advisory = format_warnings(widget_type, props)
     if widget_type == "echarts" and (
         found := javascript_functions(props.get("echartsOptions"))
     ):
-        return {
-            **result,
-            "error": (
-                f"echartsOptions.{found[0]} is a JavaScript function, which a "
-                f"JSON option cannot carry; {FUNCTION_ALTERNATIVES}"
-            ),
-            "error_type": "WidgetContentError",
-        }, None
+        return (
+            {
+                **result,
+                "error": (
+                    f"echartsOptions.{found[0]} is a JavaScript function, which a "
+                    f"JSON option cannot carry; {FUNCTION_ALTERNATIVES}"
+                ),
+                "error_type": "WidgetContentError",
+            },
+            None,
+            advisory,
+        )
     try:
         rows = _with_rows(result, props, runtime_filters)
     except Exception as ex:  # pylint: disable=broad-except
         result.update(query_error(ex))
-        return result, None
+        return result, None, advisory
     if widget_type == "echarts" and not _draws_series(props):
         result.setdefault("warnings", []).append(
             "The ECharts option has no series, so the chart draws only its "
@@ -339,9 +354,31 @@ def _preview_widget_impl(
         )
     url = current_app.config.get("CANVAS_WIDGET_RENDERER_URL")
     if widget_type != "echarts" or not url:
-        return result, None
+        return result, None, advisory
     size = _pixel_size(definition, placement_id)
     image = _with_render(result, url, props, rows, definition, size, dark)
+    return result, image, advisory
+
+
+def _preview_widget_impl(
+    canvas_id: int | str,
+    placement_id: str,
+    dark: bool,
+    draft_token: str | None = None,
+    runtime_filters: list[RuntimeFilter] | None = None,
+) -> tuple[dict[str, Any], str | None]:
+    """Bound the combined query, renderer and format warning payload."""
+    result, image, advisory = _preview_widget_unbounded(
+        canvas_id, placement_id, dark, draft_token, runtime_filters
+    )
+    # The format warnings are advisory, so they come last: what the query and
+    # the renderer report (no rows, no series, a chart that was not verified)
+    # must survive the cap.
+    if warnings := [*result.get("warnings", []), *advisory]:
+        result["warnings"] = [
+            warning[:MAX_RENDER_WARNING_LENGTH]
+            for warning in warnings[:MAX_RENDER_WARNINGS]
+        ]
     return result, image
 
 
@@ -369,15 +406,17 @@ def preview_widget(
     returns the option as rendered, warnings (unbound fields, empty data,
     tooltips or labels that would print raw objects) and a PNG at the
     placement's size; ``dark`` renders it with the dark theme. Fix what it
-    reports with ``apply_canvas_draft_ops`` and preview again. With
+    reports with ``apply_canvas_draft_ops`` and preview again. ECharts and
+    bound Markdown widgets also get advisory warnings for a literal dollar
+    before a currency format, which add/set_props don't return. With
     ``draft_token``, previews the placement as it is in that draft.
 
     Also returns ``query``, the query that ran, when the user can view
     queries: use it when asked what a chart computes. ``filters`` narrows the
     query the way the canvas's filters do, one ``{datasetId, column, values}``
     per select filter value or ``{datasetId, column, timeRange}`` per time
-    range filter value (``semanticViewId`` for a semantic view); filters on
-    other sources don't apply.
+    range filter value (``semanticViewId`` and its ``semanticSelectionVersion``
+    for a semantic view); filters on other sources don't apply.
     """
     result, image = _preview_widget_impl(
         canvas_id, placement_id, dark, draft_token, filters

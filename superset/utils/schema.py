@@ -17,6 +17,7 @@
 from typing import Any, Optional, Union
 from urllib.parse import urlparse
 
+from flask_babel import gettext as _
 from marshmallow import fields, pre_load, Schema, validate, ValidationError
 
 from superset.utils import json
@@ -114,6 +115,17 @@ def validate_query_context_metadata(value: Union[bytes, bytearray, str]) -> None
             "query_context must be a JSON object with a 'datasource' object "
             "carrying a valid 'id' and 'type', and a 'queries' list of objects"
         )
+
+
+def validate_not_whitespace_only(value: Optional[str]) -> None:
+    """
+    Reject names that contain only whitespace (including a BOM).
+
+    Empty and ``None`` values pass, so untitled objects stay allowed; required
+    fields enforce a minimum length separately.
+    """
+    if value and not value.replace("\ufeff", "").strip():
+        raise ValidationError([_("Name cannot consist of whitespace only.")])
 
 
 def validate_external_url(value: Optional[str]) -> None:

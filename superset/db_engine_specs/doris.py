@@ -16,8 +16,9 @@
 # under the License.
 import logging
 import re
+from collections.abc import Callable
 from re import Pattern
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 from urllib import parse
 
 from flask_babel import gettext as __, lazy_gettext as _

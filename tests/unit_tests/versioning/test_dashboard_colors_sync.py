@@ -128,10 +128,18 @@ def test_colors_endpoint_command_without_mark_updated_stores_no_version(
     restores ``changed_on`` and commits again; neither stores a version."""
     dashboard: Dashboard = _saved_dashboard(capture_session, {})
 
-    def validate(command: UpdateDashboardColorsConfigCommand) -> None:
-        command._model = capture_session.get(Dashboard, dashboard.id)
+    def _validated_model_and_properties(
+        command: UpdateDashboardColorsConfigCommand,
+    ) -> tuple[Dashboard, dict[str, Any]]:
+        loaded = capture_session.get(Dashboard, dashboard.id)
+        assert loaded is not None
+        return loaded, command._properties  # noqa: SLF001
 
-    monkeypatch.setattr(UpdateDashboardColorsConfigCommand, "validate", validate)
+    monkeypatch.setattr(
+        UpdateDashboardColorsConfigCommand,
+        "_validated_model_and_properties",
+        _validated_model_and_properties,
+    )
 
     UpdateDashboardColorsConfigCommand(
         dashboard.id, dict(FIRST_VIEW_BODY), mark_updated=False

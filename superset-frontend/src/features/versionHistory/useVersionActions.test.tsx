@@ -26,7 +26,12 @@ import {
   restoreVersion,
 } from './api';
 import RestoreConfirmModal from './RestoreConfirmModal';
-import { versionActivityStale } from './reducer';
+import versionHistoryReducer, {
+  versionActivityStale,
+  type VersionHistoryAction,
+} from './reducer';
+import type { VersionHistoryState } from './types';
+import { useVersionActivity } from './useVersionActivity';
 import {
   useVersionActions,
   type UseVersionActionsResult,
@@ -114,6 +119,7 @@ const restoreOnce = async (entity: 'chart' | 'dashboard' = 'dashboard') => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockDispatch.mockReset();
   mockState = {
     versionHistory: { sessionLog: [] },
     dashboardState: { hasUnsavedChanges: false },
@@ -446,4 +452,61 @@ test('a 412 explains the chart moved on and refreshes the history', async () => 
   expect(mockDispatch).toHaveBeenCalledWith(
     versionActivityStale('entity-uuid'),
   );
+});
+
+test('confirming again after a 412, before the new probe lands, sends the previous ETag', async () => {
+  // Runs the panel's activity hook and the real reducer, so the ETag is the
+  // one the store holds while the refresh the 412 triggered is in flight.
+  mockDispatch.mockImplementation((action: VersionHistoryAction) => {
+    mockState = {
+      ...mockState,
+      versionHistory: versionHistoryReducer(
+        mockState.versionHistory as unknown as VersionHistoryState,
+        action,
+      ) as unknown as typeof mockState.versionHistory,
+    };
+  });
+  let refreshInFlight = false;
+  (fetchActivity as jest.Mock)
+    .mockReset()
+    .mockImplementation(() =>
+      refreshInFlight
+        ? new Promise(() => {})
+        : Promise.resolve({ count: 0, result: [], etag: '"live-1"' }),
+    );
+  (restoreVersion as jest.Mock).mockImplementation(async () => {
+    refreshInFlight = true;
+    throw new Response('{}', { status: 412 });
+  });
+  const { result, rerender } = renderHook(() => {
+    useVersionActivity('chart', 'entity-uuid', 'all');
+    return useVersionActions('chart', 'entity-uuid');
+  });
+  await waitFor(() =>
+    expect(mockState.versionHistory.currentEtag?.etag).toBe('"live-1"'),
+  );
+  rerender();
+
+  const confirm = async () => {
+    act(() => result.current.requestRestore(target));
+    await act(async () => {
+      await confirmOf(result.current)?.onConfirm();
+    });
+    rerender();
+  };
+  await confirm();
+  expect(mockDispatch).toHaveBeenCalledWith(
+    versionActivityStale('entity-uuid'),
+  );
+  // The initial probe and list, the restore's own lookup, then the refresh.
+  expect(fetchActivity).toHaveBeenCalledTimes(5);
+
+  // Only the refresh stays pending; the retry's own lookup answers.
+  refreshInFlight = false;
+  await confirm();
+
+  expect((restoreVersion as jest.Mock).mock.calls).toEqual([
+    ['chart', 'entity-uuid', 'v-1', '"live-1"'],
+    ['chart', 'entity-uuid', 'v-1', '"live-1"'],
+  ]);
 });

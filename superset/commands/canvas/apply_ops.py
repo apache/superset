@@ -273,7 +273,9 @@ class ApplyCanvasOperationsCommand(BaseCommand):
         if self._base_revision != current:
             self._check_overlap(current, applied_touches(applied))
 
-        widget_changes = save_widgets(pending, canvas, definition)
+        widget_changes = save_widgets(
+            pending, canvas, definition, previous_draft=self._widgets
+        )
         revision = current + 1
         canvas.definition = json.dumps(definition)
         canvas.definition_version = definition["version"]
@@ -325,7 +327,9 @@ class ApplyCanvasOperationsCommand(BaseCommand):
             )
 
 
-def checked_widgets(pending: dict[str, StoredWidget]) -> dict[str, StoredWidget]:
+def checked_widgets(
+    pending: dict[str, StoredWidget], previous: dict[str, dict[str, Any]] | None = None
+) -> dict[str, StoredWidget]:
     """
     ``pending`` with each widget's props at its type's current schema version,
     as its type's own ``validate_control_values`` accepts them, or
@@ -343,7 +347,12 @@ def checked_widgets(pending: dict[str, StoredWidget]) -> dict[str, StoredWidget]
                     "widget_type",
                     {"/widgetType": [f"unknown widget {stored.widget_type!r}"]},
                 )
-            props = checked_props(widget, stored.props, stored.schema_version)
+            props = checked_props(
+                widget,
+                stored.props,
+                stored.schema_version,
+                previous[widget_id] if previous and widget_id in previous else None,
+            )
         except WidgetContentError as ex:
             issues += [
                 Issue(pointer("widgets", widget_id) + path, message)
@@ -414,6 +423,8 @@ def save_widgets(
     pending: dict[str, StoredWidget],
     canvas: Canvas,
     definition: dict[str, Any] | None = None,
+    *,
+    previous_draft: dict[str, StoredWidget] | None = None,
 ) -> list[AppliedOperation]:
     """
     Create the new widgets in ``pending`` and write the changed ones, each only
@@ -440,7 +451,18 @@ def save_widgets(
         )
     updated: list[str] = []
     changes: list[AppliedOperation] = []
-    for widget_id, widget in checked_widgets(widgets_to_write(pending, rows)).items():
+    # A persisted draft is also a saved version: publishing it edits no formats.
+    # Other schema checks still run, including for drafts made before an upgrade.
+    previous_props = {widget_id: row.props for widget_id, row in rows.items()}
+    previous_props.update(
+        {
+            widget_id: stored.props
+            for widget_id, stored in (previous_draft or {}).items()
+        }
+    )
+    for widget_id, widget in checked_widgets(
+        widgets_to_write(pending, rows), previous_props
+    ).items():
         if widget.revision is None:
             db.session.add(
                 Widget(

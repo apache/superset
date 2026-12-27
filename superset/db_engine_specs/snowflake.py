@@ -18,9 +18,10 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable
 from datetime import datetime
 from re import Pattern
-from typing import Any, Callable, cast, Optional, TYPE_CHECKING, TypedDict
+from typing import Any, cast, Optional, TYPE_CHECKING, TypedDict
 from urllib import parse
 
 import humanize
@@ -727,6 +728,26 @@ class SnowflakeEngineSpec(PostgresBaseEngineSpec):
         return cls._resolve_catalog_identifier(
             database.url_object.database.split("/")[0]
         )
+
+    @classmethod
+    def normalize_catalog(cls, database: "Database", catalog: str) -> str:
+        """
+        Fold every spelling of the default catalog onto its physical name.
+
+        Snowflake returns unquoted database names in uppercase, while the URI
+        may spell the same database in any case, and earlier versions stored the
+        URI identifier verbatim. A dataset or import that spells the default
+        catalog in another case means the same database. Quoted (case-sensitive)
+        names and other catalogs are left as given.
+        """
+        default_catalog = cls.get_default_catalog(database)
+        uri_catalog = database.url_object.database.split("/")[0]
+        if cls._resolve_catalog_identifier(catalog) == default_catalog or catalog in {
+            uri_catalog,
+            parse.unquote(uri_catalog),
+        }:
+            return default_catalog
+        return catalog
 
     @staticmethod
     def _resolve_catalog_identifier(identifier: str) -> str:
