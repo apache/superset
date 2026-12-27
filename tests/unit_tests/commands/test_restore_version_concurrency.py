@@ -196,3 +196,73 @@ def test_do_restore_maps_missing_row_to_not_found(app_context: None) -> None:
         query.one_or_none.return_value = None
         with pytest.raises(cmd.not_found_exc):
             cmd._do_restore()
+
+
+@pytest.mark.parametrize("command_cls", _COMMAND_CLASSES)
+def test_do_restore_maps_missing_snapshot_to_not_found(
+    command_cls: type[BaseRestoreVersionCommand], app_context: None
+) -> None:
+    """When the snapshot fetch finds no row — it was pruned between
+    ``resolve_version`` matching it and this fetch — _do_restore raises
+    not_found_exc instead of skipping the identity check and handing the
+    engine a missing target. The engine must not be called at all."""
+    entity = MagicMock()
+    entity.id = 123
+    cmd = command_cls(uuid4(), uuid4())
+
+    with (
+        patch.object(cmd, "validate", return_value=entity),
+        patch("superset.commands.version_restore.db") as mock_db,
+        patch(
+            "superset.commands.version_restore.resolve_version",
+            return_value=(0, 5),
+        ),
+        patch("superset.commands.version_restore.restore_version") as mock_restore,
+        patch.object(cmd, "_validate_snapshot") as mock_validate_snapshot,
+    ):
+        query, _snapshot = _self_returning_query(mock_db, entity)
+        query.one_or_none.return_value = entity
+        query.filter.return_value.one_or_none.return_value = None
+        with pytest.raises(cmd.not_found_exc):
+            cmd._do_restore()
+
+    mock_validate_snapshot.assert_not_called()
+    mock_restore.assert_not_called()
+
+
+@pytest.mark.parametrize("command_cls", _COMMAND_CLASSES)
+def test_do_restore_pins_snapshot_fetch_to_entity_uuid(
+    command_cls: type[BaseRestoreVersionCommand], app_context: None
+) -> None:
+    """The snapshot fetch is pinned to ``(id, uuid, transaction_id)``.
+
+    The integer id alone is not enough: a hard delete frees it, so a
+    predecessor's version row at the same transaction could otherwise be
+    handed to the identity check and the engine. Assert the actual filter
+    predicates, not just that ``filter`` was called.
+    """
+    entity = MagicMock()
+    entity.id = 123
+    cmd = command_cls(uuid4(), uuid4())
+
+    with (
+        patch.object(cmd, "validate", return_value=entity),
+        patch("superset.commands.version_restore.db") as mock_db,
+        patch(
+            "superset.commands.version_restore.resolve_version",
+            return_value=(0, 5),
+        ),
+        patch("superset.commands.version_restore.restore_version") as mock_restore,
+    ):
+        query, _snapshot = _self_returning_query(mock_db, entity)
+        query.one_or_none.return_value = entity
+        mock_restore.return_value = MagicMock()
+        cmd._do_restore()
+
+    ver_cls = version_class(cmd.model_cls)
+    query.filter.assert_called_once()
+    predicates = query.filter.call_args.args
+    assert len(predicates) == 3
+    assert predicates[0].compare(ver_cls.id == entity.id)
+    assert predicates[1].compare(ver_cls.uuid == cmd._uuid)
+    assert predicates[2].compare(ver_cls.transaction_id == 5)
