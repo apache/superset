@@ -91,6 +91,24 @@ class OdpsEngineSpec(BasicParametersMixin, OdpsBaseEngineSpec):
             "project": "MaxCompute project name",
             "endpoint": "MaxCompute service endpoint URL",
         },
+        "connection_examples": [
+            {
+                "description": (
+                    "Project with the schema namespace (3-tier model) enabled"
+                ),
+                "connection_string": (
+                    "odps://{access_id}:{secret_access_key}@{project}/"
+                    "?endpoint={endpoint}&odps.namespace.schema=true"
+                    "&odps.sql.allow.namespace.schema=true"
+                ),
+            },
+        ],
+        "notes": (
+            "For a project with the schema namespace (3-tier model) enabled, add "
+            "odps.namespace.schema=true and odps.sql.allow.namespace.schema=true "
+            "to the URI query, as in the example; Superset doesn't add them "
+            "itself."
+        ),
         "docs_url": "https://pyodps.readthedocs.io/",
         "sqlalchemy_docs_url": (
             "https://pyodps.readthedocs.io/en/latest/sqlalchemy.html"

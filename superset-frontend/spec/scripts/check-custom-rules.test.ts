@@ -16,10 +16,10 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { spawnSync } from 'child_process';
-import fs from 'fs';
-import os from 'os';
-import path from 'path';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 const FRONTEND_ROOT = path.resolve(__dirname, '../..');
 const SCRIPT = path.join(FRONTEND_ROOT, 'scripts/check-custom-rules.js');
@@ -29,6 +29,20 @@ const QUERY_SELECTOR =
   'export const find = () => document.querySelector(\'[data-test="x"]\');\n';
 
 const tempDirs: string[] = [];
+
+function runCustomRules(source: string) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'custom-rules-'));
+  try {
+    const file = path.join(directory, 'Example.tsx');
+    fs.writeFileSync(file, source);
+    const result = spawnSync(process.execPath, [SCRIPT, file], {
+      encoding: 'utf8',
+    });
+    return { status: result.status, output: result.stdout + result.stderr };
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
 
 function checkFile(parentDir: string, filename: string, source: string) {
   const dir = fs.mkdtempSync(path.join(parentDir, 'custom-rules-'));
@@ -47,6 +61,42 @@ afterEach(() => {
   tempDirs
     .splice(0)
     .forEach(dir => fs.rmSync(dir, { recursive: true, force: true }));
+});
+
+test.each([
+  ['a direct argument', "t('%s Error', name || t('DB engine'));"],
+  ['a callback', "t('Uses %s', items.map(() => t('Item')));"],
+  ['an object value', "t('Uses %(name)s', { name: t('Item') });"],
+  ['a template literal', "t('Uses %s', `${t('Item')}!`);"],
+  ['JSX', "tct('Read [link]', { link: <a>{t('Docs')}</a> });"],
+])('reports a translation call nested in %s', (_, source) => {
+  const { status, output } = runCustomRules(`\n${source}\n`);
+  expect(status).toBe(1);
+  expect(output).toContain('Example.tsx:2: t() inside the arguments of');
+  expect(output).toContain('1 errors, 0 warnings');
+});
+
+test('names both functions when tn() is nested in t()', () => {
+  const { status, output } = runCustomRules(
+    "t('Linked to %s', tn('%s chart', '%s charts', count, count));",
+  );
+  expect(status).toBe(1);
+  expect(output).toContain('tn() inside the arguments of t()');
+});
+
+test.each([
+  [
+    'an inner string assigned first',
+    "const engine = name || t('DB engine'); t('%s Error', engine);",
+  ],
+  ['separate calls in one expression', "format(t('One'), t('Two'));"],
+  ['calls in a template literal', "`${t('One')} ${t('Two')}`;"],
+  ['a method that is also named t', "t('Uses %s', i18n.t('Item'));"],
+])('accepts %s', (_, source) => {
+  expect(runCustomRules(source)).toEqual({
+    status: 0,
+    output: expect.stringContaining('0 errors, 0 warnings'),
+  });
 });
 
 test.each([

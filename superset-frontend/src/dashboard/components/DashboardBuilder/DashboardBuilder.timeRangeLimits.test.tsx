@@ -185,6 +185,7 @@ jest.mock('src/features/versionHistory/useVersionActivity', () => ({
     timeline: [],
     newestGroup: null,
     currentVersionStatus: 'empty',
+    isListCurrent: true,
     count: 0,
     isLoading: false,
     error: null,
