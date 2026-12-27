@@ -21,7 +21,7 @@ import '@testing-library/jest-dom';
 import { supersetTheme, ThemeProvider } from '@apache-superset/core/theme';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
-import { DatasourceType, SupersetClient } from '@superset-ui/core';
+import { AdhocFilter, DatasourceType, SupersetClient } from '@superset-ui/core';
 import DeckMulti from './Multi';
 import * as fitViewportModule from '../utils/fitViewport';
 
@@ -709,4 +709,70 @@ test('falls back to a per-chart read for a layer missing from the persisted deck
   expect(SupersetClient.get).not.toHaveBeenCalledWith(
     expect.objectContaining({ endpoint: '/api/v1/chart/2' }),
   );
+});
+
+test("keeps each layer's own adhoc filters alongside the scoped parent filters in Explore", async () => {
+  resetMocksAndFetches();
+  const simpleFilter = (subject: string): AdhocFilter => ({
+    clause: 'WHERE',
+    comparator: 'x',
+    expressionType: 'SIMPLE',
+    operator: '==',
+    subject,
+  });
+  const firstLayerFilter: AdhocFilter & { layerFilterScope: number[] } = {
+    ...simpleFilter('first_layer_only'),
+    layerFilterScope: [0],
+  };
+  (SupersetClient.get as jest.Mock).mockImplementation(
+    ({ endpoint }: { endpoint: string }) => {
+      const sliceId = Number(endpoint.match(/\/chart\/(\d+)/)?.[1]);
+      const { vizType } = SUBSLICES[sliceId];
+      return Promise.resolve({
+        json: {
+          result: {
+            viz_type: vizType,
+            datasource_id: 1,
+            datasource_type: 'table',
+            params: JSON.stringify({
+              viz_type: vizType,
+              datasource: 'test_datasource',
+              adhoc_filters: [simpleFilter(`own_${vizType}`)],
+            }),
+          },
+        },
+      });
+    },
+  );
+  const originalUrl = window.location.href;
+  window.history.replaceState({}, '', '/explore/?slice_id=1');
+
+  try {
+    renderWithProviders(
+      <DeckMulti
+        {...baseMockProps}
+        formData={{
+          ...baseMockProps.formData,
+          adhoc_filters: [simpleFilter('all_layers'), firstLayerFilter],
+        }}
+      />,
+    );
+
+    await waitFor(() => expect(SupersetClient.post).toHaveBeenCalledTimes(2));
+  } finally {
+    window.history.replaceState({}, '', originalUrl);
+  }
+
+  const subjectsByVizType = Object.fromEntries(
+    (SupersetClient.post as jest.Mock).mock.calls.map(([{ jsonPayload }]) => [
+      jsonPayload.form_data.viz_type,
+      jsonPayload.form_data.adhoc_filters.map(
+        ({ subject }: { subject: string }) => subject,
+      ),
+    ]),
+  );
+  expect(subjectsByVizType).toEqual({
+    deck_scatter: ['own_deck_scatter', 'all_layers', 'first_layer_only'],
+    deck_polygon: ['own_deck_polygon', 'all_layers'],
+  });
 });
