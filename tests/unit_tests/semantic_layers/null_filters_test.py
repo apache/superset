@@ -145,8 +145,9 @@ def test_provider_receives_empty_membership_beside_other_filters(
     datasource.implementation.features = frozenset()
     datasource.implementation.get_dimensions.return_value = {CATEGORY}
     datasource.implementation.get_compatible_dimensions.side_effect = (
-        lambda selected_metrics,
-        selected_dimensions: datasource.implementation.get_dimensions()
+        lambda selected_metrics, selected_dimensions: (
+            datasource.implementation.get_dimensions()
+        )
     )
     datasource.implementation.get_metrics.return_value = set()
     datasource.implementation.get_table.return_value = SemanticResult(
@@ -215,8 +216,9 @@ def test_provider_receives_mixed_null_membership_without_opt_in(
     datasource.implementation.features = frozenset()
     datasource.implementation.get_dimensions.return_value = {CATEGORY}
     datasource.implementation.get_compatible_dimensions.side_effect = (
-        lambda selected_metrics,
-        selected_dimensions: datasource.implementation.get_dimensions()
+        lambda selected_metrics, selected_dimensions: (
+            datasource.implementation.get_dimensions()
+        )
     )
     datasource.implementation.get_metrics.return_value = set()
     datasource.implementation.get_table.return_value = SemanticResult(
@@ -320,8 +322,9 @@ def test_main_offset_and_group_limit_receive_groups_without_opt_in() -> None:
     datasource.implementation.features = frozenset()
     datasource.implementation.get_dimensions.return_value = {CATEGORY, timestamp}
     datasource.implementation.get_compatible_dimensions.side_effect = (
-        lambda selected_metrics,
-        selected_dimensions: datasource.implementation.get_dimensions()
+        lambda selected_metrics, selected_dimensions: (
+            datasource.implementation.get_dimensions()
+        )
     )
     datasource.implementation.get_metrics.return_value = set()
     query: ValidatedQueryObject = ValidatedQueryObject(

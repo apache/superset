@@ -241,8 +241,8 @@ def test_definition_reports_no_edit_without_route_write_permission(
     # check a different permission on Canvas.
     mocker.patch(
         "superset.canvas.api.security_manager.can_access",
-        side_effect=lambda permission, view: not (
-            permission == "can_write" and view == "Canvas"
+        side_effect=lambda permission, view: (
+            not (permission == "can_write" and view == "Canvas")
         ),
     )
 

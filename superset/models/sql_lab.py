@@ -20,10 +20,10 @@ import builtins
 import inspect
 import logging
 import re
-from collections.abc import Hashable
+from collections.abc import Callable, Hashable
 from datetime import datetime
 from functools import cache
-from typing import Any, Callable, cast, Optional, TYPE_CHECKING
+from typing import Any, cast, Optional, TYPE_CHECKING
 
 import sqlalchemy as sqla
 from flask import current_app as app
@@ -684,6 +684,7 @@ class SavedQuery(
         "label",
         "description",
         "sql",
+        "template_parameters",
     ]
 
     def __repr__(self) -> str:
@@ -778,12 +779,12 @@ class SavedQuery(
     @property
     def pop_tab_link(self) -> Markup:
         return Markup(
-            f"""
-            <a href="/sqllab?savedQueryId={self.id}">
+            """
+            <a href="/sqllab?savedQueryId={}">
                 <i class="fa fa-link"></i>
             </a>
         """
-        )
+        ).format(self.id)
 
     @property
     def user_email(self) -> str:

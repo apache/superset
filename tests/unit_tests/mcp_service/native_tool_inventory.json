@@ -503,13 +503,13 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "compact_description_chars": 111,
-      "description_chars": 1247,
+      "compact_description_chars": 141,
+      "description_chars": 1363,
       "entry_bytes": {
-        "structured": 12617,
-        "text_only": 3944
+        "structured": 12915,
+        "text_only": 4242
       },
-      "input_schema_bytes": 2444,
+      "input_schema_bytes": 2625,
       "output_schema_bytes": 8657
     },
     "get_chart_info": {
@@ -1699,12 +1699,12 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 719172,
-      "text_only": 297040
+      "structured": 719470,
+      "text_only": 297338
     },
     "compact_catalog_bytes": {
-      "structured": 643155,
-      "text_only": 221023
+      "structured": 643366,
+      "text_only": 221234
     },
     "largest_entry": {
       "structured": {
