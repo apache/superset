@@ -3802,7 +3802,6 @@ test.each([
     ],
   };
   const { container } = render(
-    // @ts-expect-error
     <SelectFilterPlugin
       {...(transformProps(props as any) as any)}
       setDataMask={jest.fn()}
@@ -3813,4 +3812,30 @@ test.each([
     { useRedux: true },
   );
   expect(!!container.querySelector('[data-filter-empty="true"]')).toBe(marked);
+});
+
+test('keeps an empty filter marked while its options reload', () => {
+  const props = {
+    ...selectMultipleProps,
+    filterState: { value: undefined },
+    formData: {
+      ...selectMultipleProps.formData,
+      enableEmptyFilter: false,
+      defaultValue: undefined,
+    },
+    queriesData: [{ ...selectMultipleProps.queriesData[0], data: [] }],
+  };
+  const plugin = (isRefreshing: boolean) => (
+    <SelectFilterPlugin
+      {...(transformProps(props as any) as any)}
+      setDataMask={jest.fn()}
+      isRefreshing={isRefreshing}
+      showOverflow={false}
+    />
+  );
+  const { container, rerender } = render(plugin(false), { useRedux: true });
+  rerender(plugin(true));
+  expect(
+    container.querySelector('[data-filter-empty="true"]'),
+  ).toBeInTheDocument();
 });

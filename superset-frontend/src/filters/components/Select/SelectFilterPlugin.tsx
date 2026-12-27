@@ -1152,9 +1152,8 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   // Lets dashboard CSS hide a filter that has nothing to pick, e.g. a column
   // this viewer's rows never fill:
   // form:has([data-filter-empty='true']) { display: none !important; }
-  const isEmptyFilter =
+  const isSettledEmpty =
     appSection !== AppSection.FilterConfigModal &&
-    !isRefreshing &&
     !enableEmptyFilter &&
     !isLikeOperator &&
     !(
@@ -1163,6 +1162,11 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     ) &&
     !ensureIsArray(filterState.value).length &&
     data.every(row => !String(row[col] ?? '').trim());
+  // Hold the last answer during a refetch, so that a hidden filter does not
+  // flash back each time its options reload.
+  const emptyFilterRef = useRef(false);
+  if (!isRefreshing) emptyFilterRef.current = isSettledEmpty;
+  const isEmptyFilter = emptyFilterRef.current;
 
   return (
     <FilterPluginStyle
