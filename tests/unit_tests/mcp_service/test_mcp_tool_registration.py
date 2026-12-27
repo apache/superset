@@ -1073,8 +1073,8 @@ def test_saved_view_tools_follow_feature_flag(
     gtf_ffm: MagicMock, enabled: bool
 ) -> None:
     """Disabled saved views are absent from discovery and instructions."""
-    gtf_ffm.is_feature_enabled.side_effect = (
-        lambda flag: enabled or flag != "DASHBOARD_SAVED_VIEWS"
+    gtf_ffm.is_feature_enabled.side_effect = lambda flag: (
+        enabled or flag != "DASHBOARD_SAVED_VIEWS"
     )
     names = {
         "list_saved_views",

@@ -795,8 +795,8 @@ def test_saved_view_tools_require_rest_permission(
     with patch(
         "superset.mcp_service.auth.security_manager", new=MagicMock()
     ) as manager:
-        manager.can_access.side_effect = (
-            lambda permission, resource: resource == "Dashboard"
+        manager.can_access.side_effect = lambda permission, resource: (
+            resource == "Dashboard"
         )
         with patch("superset.mcp_service.auth._get_token_scopes", return_value=None):
             assert check_tool_permission(tool) is False
