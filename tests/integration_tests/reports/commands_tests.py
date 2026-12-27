@@ -4167,6 +4167,7 @@ def test_failed_report_notifies_authors_in_editor_team(
 def test_failure_notice_skips_authors_who_left_editor_team(
     email_mock: Mock,
     report_edited_by_a_team: tuple[ReportSchedule, dict[str, User]],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Failure details are for editors, so a former member no longer gets them."""
     report_schedule, people = report_edited_by_a_team
@@ -4180,6 +4181,10 @@ def test_failure_notice_skips_authors_who_left_editor_team(
     )
 
     email_mock.assert_not_called()
+    assert (
+        "No active editor to notify about the failure of report schedule "
+        f"{report_schedule.id}"
+    ) in caplog.text
 
 
 @patch("superset.reports.notifications.email.send_email_smtp")

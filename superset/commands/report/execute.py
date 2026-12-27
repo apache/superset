@@ -2622,7 +2622,13 @@ class BaseReportState:
             include_cta=self._report_schedule.include_cta is not False and bool(url),
         )
 
-        self._send(notification_content, self._get_editor_recipients())
+        editor_recipients = self._get_editor_recipients()
+        if not editor_recipients:
+            logger.warning(
+                "No active editor to notify about the failure of report schedule %s",
+                self._report_schedule.id,
+            )
+        self._send(notification_content, editor_recipients)
 
     def is_in_grace_period(self) -> bool:
         """
