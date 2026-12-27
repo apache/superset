@@ -24,6 +24,12 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Amazon Redshift columns whose date format is `epoch_ms` or `epoch_us` now
+  keep their sub-second part when converted to timestamps. Previously an
+  integer column was divided by 1000 in integer arithmetic (twice for
+  `epoch_us`), which kept whole seconds only. Existing charts on such columns may show different timestamps or
+  groupings, and cached results may show the old values until they expire.
+
 - With the `CANVAS` flag enabled (off by default), new or changed format-bearing widget props reject
   malformed literal d3 number formats and `formatDate` arguments without a
   percent directive or a supported named format (an empty format still means
