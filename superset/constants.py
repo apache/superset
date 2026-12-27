@@ -70,6 +70,7 @@ QUERY_EARLY_CANCEL_KEY = "early_cancel_query"
 # (must fail honestly) when no cancel ID is on record.
 QUERY_DISPATCHED_KEY = "query_dispatched"
 QUERY_TARGET_COMMITTED_KEY = "target_committed"
+QUERY_EXECUTED_SCRIPT_KEY = "executed_script"
 
 LRU_CACHE_MAX_SIZE = 256
 

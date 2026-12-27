@@ -28,12 +28,17 @@ from jinja2.exceptions import TemplateError
 from superset import db
 from superset.commands.sql_lab.export import SqlResultExportCommand
 from superset.commands.streaming_export.base import BaseStreamingCSVExportCommand
+from superset.constants import QUERY_EXECUTED_SCRIPT_KEY
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetErrorException, SupersetSecurityException
 from superset.models.sql_lab import Query
 from superset.sql.parse import SQLScript
 from superset.sqllab.limiting_factor import get_export_row_limit
-from superset.sqllab.utils import is_export_sql_read_only, validate_export_sql
+from superset.sqllab.utils import (
+    get_export_sql,
+    is_export_sql_read_only,
+    validate_export_sql,
+)
 
 
 class StreamingSqlResultExportCommand(BaseStreamingCSVExportCommand):
@@ -118,10 +123,13 @@ class StreamingSqlResultExportCommand(BaseStreamingCSVExportCommand):
         return self._query
 
     def run(self) -> Callable[[], Iterator[str]]:
-        """Stream reads, but buffer stored rows for scripts unsafe to rerun."""
+        """Stream single reads; buffer stored scripts and scripts unsafe to rerun."""
         query = self._query_for_export()
-        sql = query.select_sql or query.executed_sql
-        if not is_export_sql_read_only(sql, query.database.db_engine_spec.engine):
+        sql = get_export_sql(query)
+        is_stored_script = sql == query.extra.get(QUERY_EXECUTED_SCRIPT_KEY)
+        if is_stored_script or not is_export_sql_read_only(
+            sql, query.database.db_engine_spec.engine
+        ):
             result = SqlResultExportCommand(self._client_id).run()
             encoding = app.config["CSV_EXPORT"].get("encoding", "utf-8")
             data = cast(bytes, result["data"]).decode(encoding)

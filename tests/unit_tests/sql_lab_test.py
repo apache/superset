@@ -859,6 +859,77 @@ def test_execute_sql_statements_mutates_per_statement_when_run_as_one(
     assert len(is_split_values) == 3
 
 
+@pytest.mark.parametrize(
+    ("rendered_query", "stores_script"),
+    [
+        ("SET @v = 'x'; SELECT c FROM t WHERE c = @v", True),
+        ("SELECT c FROM t WHERE c = 'x'", False),
+    ],
+)
+def test_execute_sql_statements_stores_processed_multi_statement_script(
+    mocker: MockerFixture,
+    app: SupersetApp,
+    rendered_query: str,
+    stores_script: bool,
+) -> None:
+    """The processed blocks of a multi-statement script are kept for exports."""
+    from superset.sql.parse import LimitMethod
+
+    query = mocker.MagicMock()
+    query.limit = 5
+    query.status = "RUNNING"
+    query.select_as_cta = False
+    query.select_as_cta_used = False
+    query.database.allow_run_async = False
+    query.database.allow_dml = False
+    db_engine_spec = query.database.db_engine_spec
+    db_engine_spec.engine = "mysql"
+    db_engine_spec.run_multiple_statements_as_one = False
+    db_engine_spec.allows_sql_comments = True
+    db_engine_spec.get_disallowed_sql_functions.return_value = set()
+    db_engine_spec.get_limit_method.return_value = LimitMethod.FORCE_LIMIT
+    mocker.patch.object(
+        query.database,
+        "mutate_sql_based_on_config",
+        side_effect=lambda sql, **kw: sql,
+    )
+    executed: list[str] = []
+
+    def run_block(query: Any, cursor: Any, log_params: Any) -> MagicMock:
+        executed.append(query.executed_sql)
+        return MagicMock(size=1, columns=[])
+
+    mocker.patch("superset.sql_lab.execute_query", side_effect=run_block)
+    mocker.patch("superset.sql_lab.get_query", return_value=query)
+    mocker.patch(
+        "superset.sql_lab._serialize_and_expand_data", return_value=([], [], [], [])
+    )
+    mocker.patch("superset.sql_lab.db.session.refresh", return_value=None)
+    mocker.patch("superset.sql_lab.commit_query_unless_stopped", return_value=True)
+
+    execute_sql_statements(
+        query_id=1,
+        rendered_query=rendered_query,
+        return_results=True,
+        store_results=False,
+        start_time=None,
+        expand_data=False,
+        log_params={},
+    )
+
+    stored = [
+        call.args[1]
+        for call in query.set_extra_json_key.call_args_list
+        if call.args[0] == "executed_script"
+    ]
+    assert executed[-1].endswith("LIMIT 6")
+    if stores_script:
+        assert executed[0] == "SET @v = 'x'"
+        assert stored == [";\n".join(executed)]
+    else:
+        assert stored == []
+
+
 def test_execute_sql_statements_raises_when_mutator_strips_all_statements(
     mocker: MockerFixture, app: SupersetApp
 ) -> None:

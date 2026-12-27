@@ -104,7 +104,11 @@ from werkzeug.local import LocalProxy
 
 from superset.charts.query_mode import is_tree_query_mode
 from superset.common.chart_data import ChartDataResultType
-from superset.constants import EMPTY_FILTER_SQL_EXPRESSION, RouteMethod
+from superset.constants import (
+    EMPTY_FILTER_SQL_EXPRESSION,
+    QUERY_EXECUTED_SCRIPT_KEY,
+    RouteMethod,
+)
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     DatasetInvalidPermissionEvaluationException,
@@ -7239,7 +7243,12 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 # as-is, into engine-spec schema resolution (e.g. Postgres
                 # ``search_path`` detection).
                 typed_query = cast(Query, query)
-                executed_sql = getattr(typed_query, "executed_sql", None)
+                executed_script = typed_query.extra.get(QUERY_EXECUTED_SCRIPT_KEY)
+                executed_sql = (
+                    executed_script
+                    if isinstance(executed_script, str)
+                    else getattr(typed_query, "executed_sql", None)
+                )
                 stored_executed_sql: str | None = (
                     executed_sql
                     if rendered_sql is None

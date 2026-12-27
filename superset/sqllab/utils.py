@@ -24,10 +24,11 @@ from jinja2.exceptions import TemplateError
 
 from superset import db, is_feature_enabled
 from superset.common.db_query_status import QueryStatus
+from superset.constants import QUERY_EXECUTED_SCRIPT_KEY
 from superset.daos.database import DatabaseDAO
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetErrorException, SupersetParseError
-from superset.models.sql_lab import TabState
+from superset.models.sql_lab import Query, TabState
 from superset.sql.parse import process_jinja_sql, SQLScript, Table
 
 if TYPE_CHECKING:
@@ -164,6 +165,18 @@ def validate_export_sql(sql: str, engine: str) -> None:
             ),
             status=400,
         )
+
+
+def get_export_sql(query: Query) -> str:
+    """Return the SQL an export reruns, preferring a stored read-only script."""
+    if query.select_sql:
+        return query.select_sql
+    script = query.extra.get(QUERY_EXECUTED_SCRIPT_KEY)
+    if isinstance(script, str) and is_export_sql_read_only(
+        script, query.database.db_engine_spec.engine
+    ):
+        return script
+    return query.executed_sql
 
 
 def scan_partition_macros(sql: str, database: Database) -> tuple[set[Table], bool]:
