@@ -84,10 +84,11 @@ _SNIPPET_CONNECT_GUIDANCE = (
 _SNIPPET_VERSION_AUTHOR_EXCEPTION: str = (
     "- Exception to the rule above: you may show the author name and time that\n"
     "  {tools} return for each version, next to that version, when the\n"
-    "  user asks about that specific chart's or dashboard's history (only\n"
-    "  editors can read it). Do NOT use version authors to answer who owns,\n"
-    "  edits, or can access X, do NOT aggregate them across charts or dashboards\n"
-    "  to list people, and do NOT call version tools just to identify people.\n"
+    "  user asks about that specific chart's, dashboard's, or dataset's\n"
+    "  history (only editors can read it). Do NOT use version authors to\n"
+    "  answer who owns, edits, or can access X, do NOT aggregate them across\n"
+    "  charts, dashboards, or datasets to list people, and do NOT call version\n"
+    "  tools just to identify people.\n"
 )
 
 
