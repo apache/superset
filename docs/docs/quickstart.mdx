@@ -54,6 +54,8 @@ username: admin
 password: admin
 ```
 
+To choose the initial admin password, set `ADMIN_PASSWORD` in `docker/.env-local` **before the first Compose startup**. Set `SUPERSET_SECRET_KEY` there to your own generated secret as well. The quickstart enables Flask debug mode and supplies a development key. Outside debug or test mode, Superset refuses to start with its built-in default key. For production, see [Specifying a SECRET_KEY](/admin-docs/configuration/configuring-superset#specifying-a-secret_key).
+
 The personalized Home page requires you to sign in. Opening Home from the login
 page or a public dashboard redirects you to the login page first.
 

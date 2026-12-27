@@ -186,6 +186,7 @@ export default function transformProps(
       animation: false,
       cursor: emitCrossFilters ? 'pointer' : 'default',
       data: seriesData,
+      emphasis: { focus: 'adjacency' },
       lineStyle: {
         color: 'source',
       },

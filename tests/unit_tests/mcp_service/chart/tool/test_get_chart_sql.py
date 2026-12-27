@@ -1475,6 +1475,19 @@ class TestSqlFromSavedQueryContextExtraFormData:
         assert "stale query context" in caplog.text
 
 
+def _parse_time_range(time_range: str) -> Any:
+    """Stand in for the query context builder: run the real date parser on
+    ``time_range``, as building a query object does."""
+
+    def build(*args: Any, **kwargs: Any) -> Any:
+        from superset.utils.date_parser import get_since_until
+
+        get_since_until(time_range=time_range)
+        return Mock()
+
+    return build
+
+
 class TestGetChartSqlTool:
     """Integration-style tests for the get_chart_sql MCP tool via Client."""
 
@@ -2025,6 +2038,67 @@ class TestGetChartSqlTool:
         )
 
         assert result is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("guest", [False, True], ids=["signed_in", "guest"])
+    @pytest.mark.parametrize(
+        ("bad_range", "guidance"),
+        [
+            ("foo" * 400 + " : now", "Cannot parse time string [foo"),
+            ("Last 3000 years : today", "Date arithmetic out of range"),
+        ],
+        ids=["over-long", "out-of-range"],
+    )
+    async def test_rejected_time_range_is_bounded_validation_error(
+        self, mcp_server: "FastMCP", guest: bool, bad_range: str, guidance: str
+    ) -> None:
+        """A time range the date parser rejects comes back as a ValidationError
+        with the parser's text cut to ``MAX_MESSAGE_BYTES``, as get_chart_data
+        reports it. Embedded guests get the generic message."""
+        from fastmcp import Client
+
+        from superset.mcp_service.utils.tool_errors import MAX_MESSAGE_BYTES
+        from superset.utils import json as utils_json
+        from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+        with (
+            patch.object(
+                _get_chart_sql_mod,
+                "_get_cached_form_data",
+                return_value=utils_json.dumps({"datasource": "1__table"}),
+            ),
+            patch.object(
+                _get_chart_sql_mod,
+                "resolve_form_data_datasource",
+                return_value=(1, "table"),
+            ),
+            patch.object(
+                _get_chart_sql_mod,
+                "_build_query_context_from_form_data",
+                side_effect=_parse_time_range(bad_range),
+            ),
+            patch(
+                "superset.utils.error_sanitization.is_sanitization_required",
+                return_value=guest,
+            ),
+        ):
+            async with Client(mcp_server) as client:
+                result = await client.call_tool(
+                    "get_chart_sql", {"request": {"form_data_key": "cached-key"}}
+                )
+                data = result.structured_content.get(
+                    "result", result.structured_content
+                )
+
+        assert data["error_type"] == "ValidationError"
+        if guest:
+            assert str(GENERIC_ERROR_MESSAGE) in data["error"]
+            assert guidance not in data["error"]
+        else:
+            assert data["error"].startswith("Invalid chart query data: ")
+            assert guidance in data["error"]
+        detail = data["error"].removeprefix("Invalid chart query data: ")
+        assert len(detail.encode("utf-8")) <= MAX_MESSAGE_BYTES + len("...")
 
 
 class TestRejectedFilterColumnsAreSurfaced:
