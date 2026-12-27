@@ -1726,6 +1726,8 @@ tool does not report engine enforcement. Failures are also
 flagged `isError: true`. A tool whose output schema forbids extra properties
 keeps the envelope out of `structuredContent`; it is still in the text and
 `_meta`. The envelope is added once per call, including `call_tool` proxy calls.
+An existing text envelope is replaced with the derived status so it agrees with
+the metadata and, where allowed by the output schema, structured content.
 
 A client can detect the contract at initialize, before any tool call: the server
 advertises the experimental capability `org.apache.superset/result_status` (the
@@ -1742,6 +1744,10 @@ reference implementation:
 | `filters.status: unverified` | warn | block |
 | `status: empty` | continue; report "no rows", never zero | continue |
 | missing envelope or unknown `contract_version` | warn | block |
+
+Apply all matching rules, using the most restrictive action. An empty result
+still warns (or blocks in strict reporting) when completeness is unknown or
+filters are unverified; report "no rows" rather than zero in either case.
 
 ### Error Sanitization
 

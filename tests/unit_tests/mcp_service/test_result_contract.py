@@ -35,6 +35,7 @@ from superset.mcp_service.middleware import (
 )
 from superset.mcp_service.result_contract import (
     advertise_result_contract,
+    apply_result_contract,
     build_result_status,
     client_action,
     CLIENT_RULES,
@@ -699,3 +700,43 @@ async def test_nonempty_secondary_chart_query_is_not_empty(search: bool) -> None
     envelope = payload["result_status"]
     assert envelope["status"] == "success"
     assert "no_rows" not in client_action(envelope)[1]
+
+
+@pytest.mark.parametrize("structured_status", [True, False])
+def test_existing_text_envelope_is_reclassified(structured_status: bool) -> None:
+    """Replace stale text status while respecting closed structured schemas."""
+    payload = {
+        "error": "query failed",
+        "error_type": "QueryError",
+        "result_status": {"contract_version": "1", "status": "success"},
+    }
+    original = ToolResult(
+        content=[mt.TextContent(type="text", text=json.dumps(payload))],
+        structured_content=payload,
+    )
+    result = apply_result_contract(
+        "query_dataset", {}, original, structured_status=structured_status
+    )
+    envelope = result.meta[RESULT_STATUS_META_KEY]
+    assert envelope["status"] == "failure"
+    assert json.loads(result.content[0].text)["result_status"] == envelope
+    assert result.is_error
+    if structured_status:
+        assert result.structured_content["result_status"] == envelope
+    else:
+        assert result.structured_content == payload
+    repeated = apply_result_contract(
+        "query_dataset", {}, result, structured_status=structured_status
+    )
+    assert repeated.content == result.content
+    assert repeated.meta == result.meta
+
+
+@pytest.mark.parametrize("strict, action", [(False, "warn"), (True, "block")])
+def test_empty_result_retains_uncertainty_rules(strict: bool, action: str) -> None:
+    """No rows does not establish completeness or prove filter enforcement."""
+    envelope = _env("empty", completeness=UNKNOWN, filters=UNVERIFIED)
+    assert client_action(envelope, strict=strict) == (
+        action,
+        ["completeness_unknown", "filters_unverified", "no_rows"],
+    )

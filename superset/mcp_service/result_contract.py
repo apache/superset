@@ -785,7 +785,7 @@ def apply_result_contract(
     if failure_error_code is not None and envelope["status"] == STATUS_FAILURE:
         envelope["error_code"] = failure_error_code
     content = result.content
-    if payload is not None and RESULT_STATUS_KEY not in payload:
+    if payload is not None:
         payload[RESULT_STATUS_KEY] = envelope
         text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         try:
