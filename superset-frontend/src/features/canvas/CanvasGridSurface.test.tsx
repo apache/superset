@@ -1981,6 +1981,8 @@ test("while editing, a widget's menu sits left of its handles", () => {
   // The remove button 4 units in, the grip a unit left of it, both 6 wide,
   // then a unit's gap: the top right is the handles'.
   expect(getComputedStyle(menu).right).toBe('72px');
+  // Above a container's change mark, which sits at 2 + depth.
+  expect(getComputedStyle(menu).zIndex).toBe('3');
 });
 
 test('scrolling under a held pointer does not arm a drag', () => {

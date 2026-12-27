@@ -1624,16 +1624,18 @@ def test_save_notes_come_from_the_types_of_the_widgets_a_draft_saves(
     assert elsewhere["notes"][0] == "Loads b.example.org in elsewhere-1"
 
 
-def test_open_draft_canvas_ids_names_only_the_callers_open_drafts(
+def test_open_draft_canvas_ids_names_the_callers_drafts_with_changes(
     store: Store,
 ) -> None:
-    from superset.commands.canvas.draft import (
-        CreateCanvasDraftCommand,
-        open_draft_canvas_ids,
-    )
+    from superset.commands.canvas import draft as drafts
 
-    CreateCanvasDraftCommand(7).run()
+    token = drafts.CreateCanvasDraftCommand(7).run().token
+    assert drafts.open_draft_canvas_ids([7, 8]) == set()
 
-    assert open_draft_canvas_ids([7, 8]) == {7}
+    draft = drafts.load_draft(token)
+    draft.steps = [{"label": "Added a chart"}]
+    drafts._save(draft)
+
+    assert drafts.open_draft_canvas_ids([7, 8]) == {7}
     store.user_id = 2
-    assert open_draft_canvas_ids([7, 8]) == set()
+    assert drafts.open_draft_canvas_ids([7, 8]) == set()

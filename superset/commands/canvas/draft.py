@@ -329,7 +329,12 @@ def has_open_draft(canvas: Canvas) -> bool:
 
 
 def open_draft_canvas_ids(canvas_ids: Iterable[int]) -> set[int]:
-    """Which of ``canvas_ids`` the caller has a draft of open, for a list."""
+    """
+    Which of ``canvas_ids`` the caller has unsaved changes to, for a list.
+
+    A draft with no steps is skipped: opening one, by Edit or by clicking the
+    title, changes nothing yet.
+    """
     if (user_id := get_user_id()) is None:
         return set()
     cache = cache_manager.explore_form_data_cache
@@ -342,7 +347,7 @@ def open_draft_canvas_ids(canvas_ids: Iterable[int]) -> set[int]:
             draft = load_draft(token)
         except (CanvasDraftNotFoundError, CanvasForbiddenError, CanvasNotFoundError):
             continue
-        if draft.canvas_id == canvas_id:
+        if draft.canvas_id == canvas_id and draft.steps:
             found.add(canvas_id)
     return found
 

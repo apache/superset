@@ -515,6 +515,8 @@ export function useCanvasLayout(
     before: Record<string, GridPlacement>;
   }>();
   const retrying = useRef(false);
+  // What the retry replaced, said once the retry lands rather than before.
+  const replacedNotice = useRef<string>();
   // Bumped when a refetch ends, for the retry below to run again.
   const [refetched, setRefetched] = useState(0);
   // The definition's placements, for an optimistic view that has no newer
@@ -621,6 +623,8 @@ export function useCanvasLayout(
       const era = generation.current;
       const isRetry = retrying.current;
       retrying.current = false;
+      const replacedOnSuccess = isRetry ? replacedNotice.current : undefined;
+      replacedNotice.current = undefined;
       const startedAt = Logger.getTimestamp();
       const base = baseRevision();
       const placeOps = [...ops].map(([id, write]) => asOperation(id, write));
@@ -650,6 +654,7 @@ export function useCanvasLayout(
           });
           const written = json?.result as ApplyOperationsResult | undefined;
           if (!written) return;
+          if (replacedOnSuccess) setNotice(replacedOnSuccess);
           confirmed.current = written.revision;
           ops.forEach((op, id) => {
             if (op.kind === 'remove')
@@ -1032,7 +1037,8 @@ export function useCanvasLayout(
           return Boolean(was && now && !samePlacement(was, now));
         })
         .map(([id]) => result.titles?.[id] || t('A widget'));
-      if (replaced.length > 0) setNotice(REPLACED(replaced.join(', ')));
+      if (replaced.length > 0)
+        replacedNotice.current = REPLACED(replaced.join(', '));
     }
     // Gestures made while the refetch was in flight go after the retry, so
     // each node ends up where it was dropped last.

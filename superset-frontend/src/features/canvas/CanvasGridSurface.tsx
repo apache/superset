@@ -755,8 +755,13 @@ const HANDLE_STEP_UNITS = 2 * (HANDLE_SIZE_UNITS + HANDLE_GAP_UNITS);
  * Transparent to the pointer, so it does not shadow the widget beneath it;
  * what it holds takes presses for itself.
  */
-const Chrome = styled.div<{ offset: number; editable: boolean; shift: number }>`
-  ${({ theme, offset, editable, shift }) => css`
+const Chrome = styled.div<{
+  offset: number;
+  editable: boolean;
+  shift: number;
+  depth: number;
+}>`
+  ${({ theme, offset, editable, shift, depth }) => css`
     position: absolute;
     inset: 0;
     pointer-events: none;
@@ -781,6 +786,8 @@ const Chrome = styled.div<{ offset: number; editable: boolean; shift: number }>`
           ? theme.sizeUnit * MENU_RIGHT_UNITS + shift
           : theme.sizeUnit * 4
       }px;
+      /* Over the change mark of the container around it, as the handles are. */
+      z-index: ${3 + depth};
       pointer-events: auto;
     }
 
@@ -858,6 +865,7 @@ function WidgetBody({
   editable,
   offset,
   shift,
+  depth,
   overflow,
   children,
 }: {
@@ -866,6 +874,8 @@ function WidgetBody({
   offset: number;
   /** How far the handles step aside; see `stepsAside`. */
   shift: number;
+  /** How deeply the widget is nested, for its controls to stack as its handles do. */
+  depth: number;
   /** How this widget's box treats what does not fit; see `overflowFor`. */
   overflow: string;
   children: ReactNode;
@@ -888,6 +898,7 @@ function WidgetBody({
         offset={offset}
         editable={editable}
         shift={shift}
+        depth={depth}
       />
     </>
   );
@@ -2273,6 +2284,7 @@ export default function CanvasGridSurface({
                 editable={editable}
                 offset={handlesTop}
                 shift={handleShift}
+                depth={depth}
                 overflow={overflowFor(isContainer(childId), drag.dragging)}
               >
                 {rendered.get(childId)}

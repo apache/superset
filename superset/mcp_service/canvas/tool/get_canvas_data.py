@@ -105,25 +105,39 @@ def _load(
     return definition, get_widget_resolver(), about
 
 
+#: Whether each built-in filter type publishes a time range, as opposed to values.
+_PUBLISHES_TIME_RANGE = {"filter.select": False, "filter.time_range": True}
+
+
 def _filter_reach(
     definition: dict[str, Any],
     resolver: WidgetResolver,
-    props_of: dict[str, dict[str, Any]],
+    widget_of: dict[str, tuple[str | None, dict[str, Any]]],
     runtime_filters: list[RuntimeFilter],
 ) -> list[set[str] | None]:
     """
     The placements each runtime filter may narrow, as the canvas's own filters
-    would: one matching a filter on the canvas (same source and column) reaches
-    only what that filter drives, and ``None`` -- every placement -- otherwise.
+    would: one matching a filter on the canvas (same source and column, and a
+    range only for a range filter) reaches only what that filter drives, and
+    ``None`` -- every placement -- otherwise.
     """
     scopes = resolve_scopes(definition, resolver=resolver, events=False)["filterScopes"]
+
+    def matches(filter_id: str, runtime: RuntimeFilter) -> bool:
+        widget_type, props = widget_of.get(filter_id) or (None, {})
+        ranged = _PUBLISHES_TIME_RANGE.get(widget_type or "")
+        return (
+            source_of(props) == runtime.source
+            and props.get("column") == runtime.column
+            and (ranged is None or ranged == (runtime.time_range is not None))
+        )
+
     reach: list[set[str] | None] = []
     for runtime in runtime_filters:
         matching = [
             targets
             for filter_id, targets in scopes.items()
-            if source_of(props := props_of.get(filter_id) or {}) == runtime.source
-            and props.get("column") == runtime.column
+            if matches(filter_id, runtime)
         ]
         reach.append(set().union(*matching) if matching else None)
     return reach
@@ -186,17 +200,17 @@ def _get_canvas_data_impl(
     widgets = resolver.widgets(
         {node["widgetId"] for node in nodes.values() if node.get("widgetId")}
     )
-    props_of = {
+    widget_of = {
         node_id: (
-            widget.props
+            (widget.widget_type, widget.props)
             if node.get("widgetId")
             and (widget := widgets.get(node["widgetId"])) is not None
-            else node.get("props") or {}
+            else (node.get("widgetType"), node.get("props") or {})
         )
         for node_id, node in nodes.items()
     }
     reach = (
-        _filter_reach(definition, resolver, props_of, runtime_filters)
+        _filter_reach(definition, resolver, widget_of, runtime_filters)
         if runtime_filters
         else []
     )

@@ -33,6 +33,10 @@ const renderModal = (
       onSave={onSave}
       {...props}
     />,
+    {
+      useRedux: true,
+      initialState: { common: { currencies: ['USD', 'EUR'] } },
+    },
   );
   return onSave;
 };
@@ -84,4 +88,26 @@ test('an empty title cannot be applied', async () => {
   await userEvent.clear(screen.getByRole('textbox', { name: 'Title' }));
 
   expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+});
+
+test('a currency is saved with its position', async () => {
+  const onSave = renderModal();
+
+  await userEvent.click(
+    screen.getByRole('combobox', { name: 'Currency symbol' }),
+  );
+  await userEvent.click(await screen.findByText('€ (EUR)'));
+  await userEvent.click(
+    screen.getByRole('combobox', { name: 'Currency prefix or suffix' }),
+  );
+  await userEvent.click(await screen.findByText('Suffix'));
+  await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+
+  expect(onSave).toHaveBeenCalledWith({
+    props: {
+      dataBinding: { datasetId: 1 },
+      numberFormat: '.2s',
+      currencyFormat: { symbol: 'EUR', symbolPosition: 'suffix' },
+    },
+  });
 });

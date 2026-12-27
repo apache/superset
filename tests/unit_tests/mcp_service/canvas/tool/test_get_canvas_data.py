@@ -296,3 +296,10 @@ def test_a_filter_matching_no_canvas_filter_reaches_every_widget() -> None:
     _, run = _run(definition=_scoped_canvas(), runtime_filters=[other])
 
     assert [call.args[1] for call in run.call_args_list] == [[other], [other]]
+
+
+def test_a_range_on_a_select_filters_column_reaches_every_widget() -> None:
+    ranged = RuntimeFilter(datasetId=13, column="region", timeRange="Last week")
+    _, run = _run(definition=_scoped_canvas(), runtime_filters=[ranged])
+
+    assert [call.args[1] for call in run.call_args_list] == [[ranged], [ranged]]

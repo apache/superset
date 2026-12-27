@@ -18,11 +18,11 @@
  */
 import { useMemo, useState } from 'react';
 import { t } from '@apache-superset/core/translation';
-import { getCurrencySymbol } from '@superset-ui/core';
+import type { Currency } from '@superset-ui/core';
 import { D3_FORMAT_OPTIONS } from '@superset-ui/chart-controls';
 import { Input, Modal, Select } from '@superset-ui/core/components';
 import { ModalFormField } from 'src/components/Modal';
-import getBootstrapData from 'src/utils/getBootstrapData';
+import CurrencyControl from 'src/explore/components/controls/CurrencyControl';
 
 /** Widget types whose props take `numberFormat` and `currencyFormat`. */
 export const NUMBER_FORMAT_TYPES: ReadonlySet<string> = new Set([
@@ -56,11 +56,6 @@ const asCurrency = (value: unknown): CurrencyFormat | undefined =>
     ? (value as CurrencyFormat)
     : undefined;
 
-const POSITIONS = [
-  { value: 'prefix', label: t('Prefix') },
-  { value: 'suffix', label: t('Suffix') },
-];
-
 /** A widget's title and number format, edited by hand in a draft. */
 export default function WidgetEditModal({
   title,
@@ -76,18 +71,9 @@ export default function WidgetEditModal({
     typeof props.numberFormat === 'string' ? props.numberFormat : undefined,
   );
   const initialCurrency = asCurrency(props.currencyFormat);
-  const [symbol, setSymbol] = useState(initialCurrency?.symbol);
-  const [position, setPosition] = useState(initialCurrency?.symbolPosition);
-
-  const currencyOptions = useMemo(() => {
-    const { currencies } = getBootstrapData().common as {
-      currencies?: string[];
-    };
-    return (currencies ?? []).map(code => ({
-      value: code,
-      label: `${getCurrencySymbol({ symbol: code })} (${code})`,
-    }));
-  }, []);
+  const [currency, setCurrency] = useState<Partial<Currency>>(
+    initialCurrency ?? {},
+  );
   const numberOptions = useMemo(
     () => D3_FORMAT_OPTIONS.map(([value, label]) => ({ value, label })),
     [],
@@ -104,10 +90,12 @@ export default function WidgetEditModal({
       delete next.numberFormat;
       delete next.currencyFormat;
       if (numberFormat) next.numberFormat = numberFormat;
-      if (symbol) {
+      if (currency.symbol) {
         next.currencyFormat = {
-          symbol,
-          ...(position && { symbolPosition: position }),
+          symbol: currency.symbol,
+          ...(currency.symbolPosition && {
+            symbolPosition: currency.symbolPosition,
+          }),
         };
       }
       const changed =
@@ -165,26 +153,7 @@ export default function WidgetEditModal({
             testId="canvas-widget-edit-currency"
             bottomSpacing={false}
           >
-            <Select
-              ariaLabel={t('Currency symbol')}
-              options={currencyOptions}
-              placeholder={t('Currency')}
-              value={symbol}
-              onChange={value => setSymbol(value as string)}
-              onClear={() => setSymbol(undefined)}
-              allowClear
-              allowNewOptions
-            />
-            <Select
-              ariaLabel={t('Currency prefix or suffix')}
-              options={POSITIONS}
-              placeholder={t('Prefix or suffix')}
-              value={position}
-              onChange={value => setPosition(value as 'prefix' | 'suffix')}
-              onClear={() => setPosition(undefined)}
-              disabled={!symbol}
-              allowClear
-            />
+            <CurrencyControl value={currency} onChange={setCurrency} />
           </ModalFormField>
         </>
       )}

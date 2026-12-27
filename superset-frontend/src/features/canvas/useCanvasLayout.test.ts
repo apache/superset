@@ -221,6 +221,32 @@ test('a conflict over a widget moved elsewhere says the retry replaced it', asyn
   expect(result.current.notice).toBeUndefined();
 });
 
+test('a retry that conflicts again says only that the change was undone', async () => {
+  const ELSEWHERE: GridPlacement = { col: 13, row: 1, colSpan: 6, rowSpan: 4 };
+  fetchMock.patch(endpoint, 409);
+  const reload = jest.fn();
+  const { result, rerender } = renderHook(
+    ({ revision, kpi }: { revision: number; kpi: GridPlacement }) =>
+      useCanvasLayout(
+        7,
+        {
+          ...resultAt(revision, true, { kpi, trend: TREND }),
+          titles: { kpi: 'Revenue' },
+        },
+        reload,
+      ),
+    { initialProps: { revision: 3, kpi: KPI } },
+  );
+
+  act(() => result.current.place('kpi', MOVED));
+  await waitFor(() => expect(reload).toHaveBeenCalled());
+  rerender({ revision: 4, kpi: ELSEWHERE });
+
+  await waitFor(() => expect(result.current.error).toBeDefined());
+  expect(fetchMock.callHistory.calls()).toHaveLength(2);
+  expect(result.current.notice).toBeUndefined();
+});
+
 test('a conflict elsewhere on the canvas retries without a notice', async () => {
   fetchMock.patch(endpoint, 409, { repeat: 1 });
   fetchMock.patch(endpoint, {

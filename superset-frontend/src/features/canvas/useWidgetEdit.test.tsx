@@ -98,3 +98,20 @@ test('no change sends nothing', async () => {
 
   expect(fetchMock.callHistory.calls()).toHaveLength(0);
 });
+
+test('an edit after the draft went away says so and stays open', async () => {
+  const { result } = renderHook(() =>
+    useWidgetEdit(undefined, 4, jest.fn(), jest.fn()),
+  );
+
+  let applied: boolean | undefined;
+  await act(async () => {
+    applied = await result.current.apply('kpi', { name: 'Net revenue' });
+  });
+
+  expect(applied).toBe(false);
+  expect(fetchMock.callHistory.calls()).toHaveLength(0);
+  expect(mockToasts.addDangerToast).toHaveBeenCalledWith(
+    'The widget could not be changed.',
+  );
+});

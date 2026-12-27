@@ -46,7 +46,13 @@ export function useWidgetEdit(
       if (edit.props !== undefined) {
         ops.push({ op: 'set_props', id: nodeId, props: edit.props });
       }
-      if (!draftToken || ops.length === 0) return true;
+      if (ops.length === 0) return true;
+      // The draft was discarded or published elsewhere while the modal was
+      // open; closing it as saved would drop the edit without a word.
+      if (!draftToken) {
+        addDangerToast(t('The widget could not be changed.'));
+        return false;
+      }
       setSaving(true);
       try {
         const { json } = await SupersetClient.request({
