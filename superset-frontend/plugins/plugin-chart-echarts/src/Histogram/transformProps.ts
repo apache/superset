@@ -25,6 +25,7 @@ import {
   CategoricalColorNamespace,
   DataRecordValue,
   NumberFormats,
+  ensureIsArray,
   getColumnLabel,
   getValueFormatter,
   tooltipHtml,
@@ -49,6 +50,10 @@ import {
   getHistogramCrossFilterKey,
   parseBinKey,
 } from './crossFilter';
+
+// keep in sync with COLUMN_FIELD_NAME in
+// superset/utils/pandas_postprocessing/histogram.py
+const COLUMN_FIELD_NAME = '__column__';
 
 export default function transformProps(
   chartProps: HistogramChartProps,
@@ -93,11 +98,16 @@ export default function transformProps(
   const data = queryData.data ?? [];
   const coltypeMapping = getColtypesMapping(queryData);
   const selectedKeys = getSelectedCrossFilterKeys(filterState?.selectedValues);
+  const columns = ensureIsArray(column);
+  const isMultiColumn = columns.length > 1;
+  // A bar of a multi-column chart cannot say which column it filters on, so
+  // cross-filtering is limited to single-column charts.
+  const canCrossFilter = Boolean(emitCrossFilters) && !isMultiColumn;
   const colorFn = CategoricalColorNamespace.getScale(colorScheme);
 
   const formatter = (format: string) =>
     getValueFormatter(
-      column,
+      columns[0],
       currencyFormats,
       columnFormats,
       format,
@@ -147,8 +157,16 @@ export default function transformProps(
     );
   const barSeries: BarSeriesOption[] = rows.map(({ datum, groupbyValues }) => {
     seriesGroupby.push(groupbyValues);
+    // With several columns every column becomes its own series, named after the
+    // column (prefixed by the group values when grouping).
+    const seriesNameParts = [
+      groupby.length > 0 ? groupbyValues.join(', ') : null,
+      isMultiColumn ? (datum[COLUMN_FIELD_NAME] as string) : null,
+    ].filter((part): part is string => part !== null && part !== undefined);
     const seriesName =
-      groupby.length > 0 ? groupbyValues.join(', ') : getColumnLabel(column);
+      seriesNameParts.length > 0
+        ? seriesNameParts.join(', ')
+        : getColumnLabel(columns[0]);
     const seriesData = bins.map((bin, index) => {
       const filterKey = getHistogramCrossFilterKey(bin, groupbyValues);
       const isDimmed =
@@ -161,7 +179,7 @@ export default function transformProps(
     return {
       name: seriesName,
       type: 'bar',
-      cursor: emitCrossFilters ? 'pointer' : 'default',
+      cursor: canCrossFilter ? 'pointer' : 'default',
       data: seriesData,
       itemStyle: {
         color: colorFn(seriesName, sliceId),
@@ -306,7 +324,7 @@ export default function transformProps(
     onLegendScroll,
     onContextMenu,
     setDataMask,
-    emitCrossFilters,
+    emitCrossFilters: canCrossFilter,
     filterState,
     coltypeMapping,
     bins,

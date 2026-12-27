@@ -17,7 +17,7 @@
  * under the License.
  */
 import { useMemo } from 'react';
-import { QueryFormColumn } from '@superset-ui/core';
+import { QueryFormColumn, ensureIsArray } from '@superset-ui/core';
 import { HistogramTransformedProps } from './types';
 import Echart from '../components/Echart';
 import { EventHandlers } from '../types';
@@ -51,7 +51,10 @@ export default function Histogram(props: HistogramTransformedProps) {
     setDataMask = noop,
     width,
   } = props;
-  const { column, cumulative, groupby = [] } = formData;
+  const { column: formColumn, cumulative, groupby = [] } = formData;
+  const columns = ensureIsArray(formColumn);
+  // With several columns a bar does not say which column to filter on.
+  const column = columns.length === 1 ? columns[0] : undefined;
   const groupbyColumns = groupby as QueryFormColumn[];
 
   const legendEventHandlers = useLegendEventHandlers(
@@ -65,7 +68,7 @@ export default function Histogram(props: HistogramTransformedProps) {
     );
     const maskFor = (event: HistogramBarEvent) => {
       const { seriesIndex, dataIndex } = event;
-      if (seriesIndex == null || dataIndex == null) {
+      if (column === undefined || seriesIndex == null || dataIndex == null) {
         return undefined;
       }
       const bin = bins[dataIndex];

@@ -26,7 +26,7 @@ import { HistogramBin } from './crossFilter';
 
 export type HistogramFormData = QueryFormData & {
   bins: number;
-  column: QueryFormColumn;
+  column: QueryFormColumn | QueryFormColumn[];
   colorScheme?: string;
   cumulative: boolean;
   normalize: boolean;

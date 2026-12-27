@@ -52,3 +52,23 @@ TARGET_FORM_DATA: dict[str, Any] = {
 
 def test_migration() -> None:
     migrate_and_assert(MigrateHistogramChart, SOURCE_FORM_DATA, TARGET_FORM_DATA)
+
+
+SOURCE_FORM_DATA_MULTI_COLUMN: dict[str, Any] = {
+    **SOURCE_FORM_DATA,
+    "all_columns_x": ["avg", "p90", "p99", "max"],
+}
+
+TARGET_FORM_DATA_MULTI_COLUMN: dict[str, Any] = {
+    **TARGET_FORM_DATA,
+    "column": ["avg", "p90", "p99", "max"],
+    "form_data_bak": SOURCE_FORM_DATA_MULTI_COLUMN,
+}
+
+
+def test_migration_preserves_multiple_columns() -> None:
+    migrate_and_assert(
+        MigrateHistogramChart,
+        SOURCE_FORM_DATA_MULTI_COLUMN,
+        TARGET_FORM_DATA_MULTI_COLUMN,
+    )

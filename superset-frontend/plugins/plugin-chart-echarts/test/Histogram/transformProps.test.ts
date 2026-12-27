@@ -328,3 +328,65 @@ test('tooltip total row label is translated', () => {
   expect(html).toContain('Gesamt');
   expect(html).not.toContain('Total');
 });
+
+test('a single-element column array is named after the column', () => {
+  const { series } = readChart(
+    createChartProps([{ '0 - 5': 3, '5 - 10': 7 }], { column: ['price'] }),
+  );
+
+  expect(series.map(s => s.name)).toEqual(['price']);
+});
+
+test('multiple columns: one series per column on shared bins', () => {
+  const { xAxis, series } = readChart(
+    createChartProps(
+      [
+        { __column__: 'avg', '0 - 5': 3, '5 - 10': 7 },
+        { __column__: 'p90', '0 - 5': 1, '5 - 10': 9 },
+      ],
+      { column: ['avg', 'p90'] },
+    ),
+  );
+
+  expect(xAxis.data).toHaveLength(2);
+  expect(series.map(s => s.name)).toEqual(['avg', 'p90']);
+  expect(series[1].data).toEqual([{ value: 1 }, { value: 9 }]);
+});
+
+test('multiple columns with groupby: series are named group, column', () => {
+  const { xAxis, series } = readChart(
+    createChartProps(
+      [
+        { region: 'WEST', __column__: 'avg', '0 - 5': 3, '5 - 10': 7 },
+        { region: 'WEST', __column__: 'p90', '0 - 5': 1, '5 - 10': 9 },
+      ],
+      { column: ['avg', 'p90'], groupby: ['region'] },
+    ),
+  );
+
+  expect(xAxis.data).toHaveLength(2);
+  expect(series.map(s => s.name)).toEqual(['WEST, avg', 'WEST, p90']);
+});
+
+test('multiple columns turn cross-filtering off', () => {
+  const props = new ChartProps({
+    formData: { ...formData, column: ['avg', 'p90'] },
+    width: 800,
+    height: 600,
+    queriesData: [
+      {
+        data: [
+          { __column__: 'avg', '0 - 5': 3, '5 - 10': 7 },
+          { __column__: 'p90', '0 - 5': 1, '5 - 10': 9 },
+        ],
+      },
+    ],
+    theme: supersetTheme,
+    emitCrossFilters: true,
+  });
+  const transformed = transformProps(props as HistogramChartProps);
+  const { series } = transformed.echartOptions as { series: BarSeriesOption[] };
+
+  expect(transformed.emitCrossFilters).toBe(false);
+  expect(series.every(s => s.cursor === 'default')).toBe(true);
+});

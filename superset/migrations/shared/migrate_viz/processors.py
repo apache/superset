@@ -605,7 +605,11 @@ class MigrateHistogramChart(MigrateViz):
     def _pre_action(self) -> None:
         all_columns_x = self.data.get("all_columns_x")
         if all_columns_x and len(all_columns_x) > 0:
-            self.data["column"] = all_columns_x[0]
+            # preserve every selected column so multiple metrics
+            # (e.g. avg, p90, p99, max) keep rendering as separate series
+            self.data["column"] = (
+                all_columns_x[0] if len(all_columns_x) == 1 else all_columns_x
+            )
 
         link_length = self.data.get("link_length")
         self.data["bins"] = int(link_length) if link_length else 5
@@ -617,10 +621,15 @@ class MigrateHistogramChart(MigrateViz):
     def _build_query(self) -> dict[str, Any]:
         column = self.data.get("column")
         groupby = self.data.get("groupby", [])
+        columns = (
+            column
+            if isinstance(column, list)
+            else ([column] if column is not None else [])
+        )
 
         def process(base_query_object: dict[str, Any]) -> list[dict[str, Any]]:
             result = base_query_object.copy()
-            result["columns"] = groupby + [column]
+            result["columns"] = groupby + columns
             result["post_processing"] = [
                 histogram_operator(self.data, base_query_object)
             ]
