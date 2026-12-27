@@ -94,20 +94,22 @@ const BulkTagModal: FC<BulkTagModalProps> = ({
     setTags([]);
   };
 
+  const handleHide = () => {
+    setTags([]);
+    onHide();
+  };
+
   return (
     <Modal
       title={<ModalTitleWithIcon title={t('Bulk tag')} />}
       show={show}
-      onHide={() => {
-        setTags([]);
-        onHide();
-      }}
+      onHide={handleHide}
       footer={
         <div>
           <Button
             data-test="modal-save-dashboard-button"
             buttonStyle="secondary"
-            onClick={onHide}
+            onClick={handleHide}
           >
             {t('Cancel')}
           </Button>
