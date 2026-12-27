@@ -1171,7 +1171,7 @@ def test_bullet_compile_inspects_top_level_and_query_error_envelopes() -> None:
     assert result.success is False
     assert result.error_obj is not None
     assert result.error_obj.error_type == "compile_error"
-    assert "warehouse timeout" not in repr(result)
+    assert "warehouse timeout" in result.error_obj.details
 
 
 _MALFORMED_QUERY_ENVELOPES: list[object] = [

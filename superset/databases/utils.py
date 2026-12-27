@@ -43,12 +43,21 @@ if TYPE_CHECKING:
 # established or was dropped (1040 too many connections, 2002/2003 can't
 # connect, 2006 server gone away, 2013 lost connection during query).
 _CONNECTION_FAILURE_DB_CODES = {1040, 2002, 2003, 2006, 2013}
+CONNECTION_FAILURE_PHRASES = (
+    "too many connections",
+    "too many clients",
+    "could not connect",
+    "can't connect",
+    "connection refused",
+    "connection timed out",
+    "server closed the connection",
+    "lost connection",
+    "server has gone away",
+    "remaining connection slots",
+    "authentication failed",
+)
 _CONNECTION_FAILURE_PATTERN = re.compile(
-    r"too many connections|too many clients|could not connect|can't connect|"
-    r"connection refused|connection timed out|server closed the connection|"
-    r"lost connection|server has gone away|remaining connection slots|"
-    r"authentication failed",
-    re.IGNORECASE,
+    "|".join(CONNECTION_FAILURE_PHRASES), re.IGNORECASE
 )
 
 

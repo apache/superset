@@ -443,15 +443,24 @@ def _mcp_call_id() -> str | None:
 
 
 def tool_error_message(
-    summary: str, exc: BaseException, *, query: bool = False, semantic: bool = False
+    summary: str,
+    exc: BaseException | SafeError,
+    *,
+    query: bool = False,
+    semantic: bool = False,
 ) -> str:
     """Return ``"<summary>: <safe message>"`` plus the MCP call id, if any.
 
     ``summary`` is a fixed, host-written description of the operation, such as
     ``"Failed to get dataset info"``. It must never contain exception text.
-    ``query`` and ``semantic`` are passed to :func:`safe_error`.
+    ``query`` and ``semantic`` are passed to :func:`safe_error` unless ``exc``
+    is already the safe error used for the structured response.
     """
-    safe = safe_error(exc, query=query, semantic=semantic)
+    safe = (
+        exc
+        if isinstance(exc, SafeError)
+        else safe_error(exc, query=query, semantic=semantic)
+    )
     message = f"{summary}: {safe.message}"
     if call_id := _mcp_call_id():
         message = f"{message} (Error ID: {call_id})"
