@@ -20,13 +20,14 @@ import base64
 import gc
 import logging
 import sqlite3
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from threading import Barrier, Event, Thread
-from typing import Any, Callable, Iterator
+from typing import Any
 
 import pandas as pd
 import pytest
@@ -2662,6 +2663,33 @@ def test_apply_limit_to_sql_wrap_sql_hoists_cte(
     assert limited.startswith("WITH numbers AS (")
     with sqlite3.connect(":memory:") as connection:
         assert connection.execute(limited).fetchall() == [(1,), (2,)]
+
+
+@pytest.mark.parametrize(
+    "fetch", ["FETCH FIRST 50 PERCENT ROWS ONLY", "FETCH FIRST 5 ROWS WITH TIES"]
+)
+@pytest.mark.parametrize("projection", ["a.*, b.*", "1 + 1, 1 + 1"])
+def test_apply_limit_to_sql_bounds_oracle_without_derived_tables(
+    fetch: str, projection: str, mocker: MockerFixture
+) -> None:
+    """Legacy SQL-only caps must work without relying on the executor cursor."""
+    from superset.db_engine_specs.oracle import OracleEngineSpec
+    from superset.sql.parse import SQLScript
+
+    database = Database(database_name="test_database", sqlalchemy_uri="sqlite://")
+    mocker.patch.object(database, "get_db_engine_spec", return_value=OracleEngineSpec)
+    # FETCH FIRST requires Oracle 12c+; older releases use the ROWNUM wrapper.
+    mocker.patch.object(OracleEngineSpec, "get_server_major_version", return_value=19)
+    sql = (
+        f"SELECT {projection} "  # noqa: S608
+        f"FROM a JOIN b ON a.id = b.id ORDER BY 1 {fetch}"
+    )
+    expected = (
+        f"SELECT {projection} "  # noqa: S608
+        "FROM a JOIN b ON a.id = b.id ORDER BY 1 FETCH FIRST 2 ROWS ONLY"
+    )
+
+    assert database.apply_limit_to_sql(sql, 2) == SQLScript(expected, "oracle").format()
 
 
 def test_database_execute_delegates_to_sql_executor(mocker: MockerFixture) -> None:
@@ -6162,10 +6190,15 @@ def test_default_schema_cache_outage_does_not_flood_warning_log(
     messages = [
         record
         for record in caplog.records
-        if "the default schema cache" in record.message
+        if record.levelno == logging.DEBUG
+        and "the default schema cache" in record.message
     ]
     assert len(messages) == failed.call_count
-    assert all(record.levelname == "DEBUG" for record in messages)
+    assert not [
+        record
+        for record in caplog.records
+        if record.name == "superset.models.core" and record.levelno > logging.DEBUG
+    ]
 
 
 @pytest.mark.parametrize("key_count", [2, 3])
@@ -6332,7 +6365,7 @@ def test_default_schema_worker_failure_is_logged_and_falls_back(
     )
 
     def broken() -> str | None:
-        """Raise past the operation, as an unexpected worker failure would."""
+        """Raise from the operation itself, which the backstop also catches."""
         raise RuntimeError("worker exploded")
 
     with caplog.at_level(logging.WARNING, logger="superset.models.core"):

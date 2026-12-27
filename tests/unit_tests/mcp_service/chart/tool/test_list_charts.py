@@ -885,8 +885,8 @@ async def test_reraised_response_hides_text_from_a_resolved_guest(
                 "asset_type": "dashboards",
                 "cursor": "eyJ2IjoxLCJ0IjoiY2hhcnRzIiwicyI6IiIsImEiOjF9",
             },
-            "Invalid cursor: it does not match this asset_type and search. "
-            "Restart without a cursor.",
+            "Invalid cursor for this combination of asset_type, search and "
+            "search_metadata. Restart without a cursor.",
             id="cross-asset-cursor",
         ),
     ],

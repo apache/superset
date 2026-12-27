@@ -7934,3 +7934,37 @@ def test_apply_client_processing_builds_datasource_data_once(viz_type: str) -> N
     # Outside apply_client_processing nothing is memoized.
     table(pd.DataFrame({"Sales": [1.0]}), form_data, datasource)
     assert data.call_count > 2
+
+
+@pytest.mark.parametrize(
+    "aggregate_function", ["Sum as Fraction of Total", "Count as Fraction of Total"]
+)
+def test_pivot_table_v2_fraction_of_total_without_show_values_as(
+    aggregate_function: str,
+) -> None:
+    """
+    A chart saved with a pre-SIP-216 "... as Fraction of Total" aggregate
+    function and no ``showValuesAs`` divides every cell by the grand total,
+    which is a single number rather than a Series.
+    """
+    df = pd.DataFrame(
+        {
+            "nation": ["US", "US", "UK"],
+            "gender": ["boy", "girl", "boy"],
+            "SUM(num)": [1, 3, 4],
+        }
+    )
+
+    result = pivot_table_v2(
+        df,
+        {
+            "groupbyRows": ["nation"],
+            "groupbyColumns": ["gender"],
+            "metrics": ["SUM(num)"],
+            "aggregateFunction": aggregate_function,
+        },
+    )
+
+    assert result.loc[("US",), ("SUM(num)", "boy")] == (
+        "0.125" if aggregate_function.startswith("Sum") else "0.3333"
+    )

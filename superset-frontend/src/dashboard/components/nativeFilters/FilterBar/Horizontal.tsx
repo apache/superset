@@ -116,6 +116,7 @@ const HorizontalFilterBar: FC<HorizontalBarProps> = ({
   onPendingCustomizationDataMaskChange,
   clearAllTriggers,
   onClearAllComplete,
+  onRestoreDefaults,
   cascadeReinitTriggers,
   onCascadeReinitComplete,
 }) => {
@@ -214,7 +215,7 @@ const HorizontalFilterBar: FC<HorizontalBarProps> = ({
           <Loading position="inline-centered" size="s" muted />
         ) : (
           <>
-            <FilterBarSettings />
+            <FilterBarSettings onRestoreDefaults={onRestoreDefaults} />
             {!hasFilters && (
               <FilterBarEmptyStateContainer data-test="horizontal-filterbar-empty">
                 {t('No filters are currently added to this dashboard.')}

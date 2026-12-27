@@ -131,6 +131,32 @@ def test_delete_tags_command_non_creator_non_admin_denied(
     assert db.session.query(Tag).filter_by(name="owned_tag").one_or_none() is not None
 
 
+def test_delete_tags_command_creatorless_tag_denied_without_current_user(
+    session_with_tags: Session, mocker: MockerFixture
+) -> None:
+    """A tag with no recorded creator is admin-only: a missing current user
+    must not match its missing creator."""
+    from superset.commands.tag.delete import DeleteTagsCommand
+    from superset.commands.tag.exceptions import TagInvalidError
+    from superset.tags.models import Tag, TagType
+
+    db.session.add(Tag(name="creatorless_tag", type=TagType.custom))
+    db.session.commit()
+    mocker.patch(
+        "superset.security.SupersetSecurityManager.is_admin", return_value=False
+    )
+    mocker.patch(
+        "superset.security.SupersetSecurityManager.current_user",
+        new_callable=PropertyMock,
+        return_value=None,
+    )
+
+    with pytest.raises(TagInvalidError):
+        DeleteTagsCommand(["creatorless_tag"]).run()
+
+    assert db.session.query(Tag).filter_by(name="creatorless_tag").count() == 1
+
+
 def test_delete_tags_command_refuses_system_tag_even_for_admin(
     session_with_tags: Session, mocker: MockerFixture
 ):

@@ -107,7 +107,11 @@ def discover_dataset(
         model = SqlMetric
         name = model.metric_name
         members = db.session.query(
-            model.metric_name, model.verbose_name, model.description, model.d3format
+            model.metric_name,
+            model.verbose_name,
+            model.description,
+            model.d3format,
+            model.currency,
         )
     members = members.filter(model.table_id == row.id)
     search = (discovery.search or "").lower()

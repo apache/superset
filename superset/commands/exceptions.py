@@ -104,6 +104,9 @@ class DeleteFailedError(CommandException):
 class ForbiddenError(CommandException):
     status = 403
     message = "Action is forbidden"
+    # Set on a refusal whose message already ends with its own recovery step,
+    # so that import error reporting does not append a second one.
+    includes_recovery = False
 
 
 class ImportFailedError(CommandException):
