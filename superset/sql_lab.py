@@ -338,32 +338,38 @@ def apply_ctas(query: Query, parsed_statement: S) -> S:
     return parsed_statement.as_create_table(table, method)  # type: ignore[return-value]
 
 
-def apply_limit(query: Query, parsed_statement: BaseSQLStatement[Any]) -> None:
+def apply_limit(
+    query: Query,
+    parsed_statement: BaseSQLStatement[Any],
+    *,
+    is_ctas_target: bool = False,
+) -> None:
     """
     Apply limit to the SQL statement.
     """
     sqllab_ctas_no_limit = app.config["SQLLAB_CTAS_NO_LIMIT"]
     sql_max_row = app.config["SQL_MAX_ROW"]
 
-    # Do not apply limit to the CTA queries when SQLLAB_CTAS_NO_LIMIT is set to true
-    if parsed_statement.is_mutating() or (
-        query.select_as_cta_used and sqllab_ctas_no_limit
-    ):
+    # Do not apply limit to the CTAS/CVAS target when SQLLAB_CTAS_NO_LIMIT is True
+    if parsed_statement.is_mutating() or (is_ctas_target and sqllab_ctas_no_limit):
         return
 
     if sql_max_row and (not query.limit or query.limit > sql_max_row):
         query.limit = sql_max_row
 
     if query.limit:
-        # fetch an extra row to inform user if there are more rows
-        cap = query.limit + 1
+        # Regular SELECTs fetch an extra probe row to detect truncation;
+        # CTAS/CVAS targets materialize/expose the rows directly, so they must
+        # enforce the exact effective limit without the +1 probe row.
+        cap = query.limit if is_ctas_target else query.limit + 1
         method = query.database.db_engine_spec.get_limit_method(query.database)
         current_limit = parsed_statement.get_limit_value()
         if current_limit == query.limit:
-            # The statement's own fixed limit is the binding one
-            # (``query.limit`` is the smaller of it and the dropdown), so
-            # raise it by the probe row instead of capping it away.
-            parsed_statement.set_limit_value(cap, method)
+            if not is_ctas_target:
+                # The statement's own fixed limit is the binding one
+                # (``query.limit`` is the smaller of it and the dropdown), so
+                # raise it by the probe row instead of capping it away.
+                parsed_statement.set_limit_value(cap, method)
         elif query.database.db_engine_spec.engine == "mssql" and current_limit is None:
             # SQL Server cannot wrap a ``TOP ... PERCENT`` / ``WITH TIES``
             # query in a derived table (unnamed or duplicate output
@@ -685,14 +691,24 @@ def execute_sql_statements(  # noqa: C901
         ):
             raise SupersetInvalidCVASException()
 
+    # Apply limits before wrapping the last SELECT in CREATE TABLE/VIEW AS:
+    # once wrapped as exp.Create, parsed_statement.is_mutating() returns True
+    # and apply_limit() would skip it even when SQLLAB_CTAS_NO_LIMIT is False.
+    # Only the final statement being wrapped as CTAS/CVAS uses the exact limit
+    # without the +1 probe row.
+    last_index = len(parsed_script.statements) - 1
+    for index, parsed_statement in enumerate(parsed_script.statements):
+        if query.select_as_cta and index == last_index:
+            apply_limit(query, parsed_statement, is_ctas_target=True)
+        else:
+            apply_limit(query, parsed_statement)
+
+    if query.select_as_cta:
         parsed_script.statements[-1] = apply_ctas(  # type: ignore
             query,
             parsed_script.statements[-1],
         )
         query.select_as_cta_used = True
-
-    for statement in parsed_script.statements:
-        apply_limit(query, statement)
 
     # Build the execution blocks, applying `SQL_QUERY_MUTATOR` per
     # `MUTATE_AFTER_SPLIT` (shared with the async path in `celery_task` so the
