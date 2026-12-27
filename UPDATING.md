@@ -869,8 +869,9 @@ assists people when migrating to a new version.
   are removed. Clients matching error types or message prefixes should handle
   these changes.
 
-- Chart-data requests with `result_type=samples` on a semantic view return
-  HTTP 400 instead of returning rows where the provider previously allowed it.
+- **Breaking:** Chart-data requests with `result_type=samples` on a semantic
+  view return HTTP 400 instead of returning rows where the provider previously
+  allowed it.
   Semantic views do not expose raw row samples; use a dataset for raw rows.
   Unsupported `samples` and `drill_detail` requests, including per-query
   overrides, are refused before contribution totals or async task submission
