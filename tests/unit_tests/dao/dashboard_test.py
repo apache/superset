@@ -1258,7 +1258,7 @@ def test_copy_dashboard_leaves_source_audit_fields_alone(
 
 
 def test_copy_dashboard_keeps_description_and_theme(session: Session) -> None:
-    """The slug is unique, so it is the one property that must not be copied."""
+    """Save As keeps the description and theme, but not the unique slug."""
     Dashboard.metadata.create_all(session.get_bind())
     theme = Theme(theme_name="brand", json_data="{}")
     source = _make_dashboard("copy-properties", 1)
