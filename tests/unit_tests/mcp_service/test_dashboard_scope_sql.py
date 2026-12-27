@@ -265,6 +265,18 @@ def test_template_syntax_in_filter_values_is_refused(
     assert str(excinfo.value).startswith(REFUSAL_PREFIX)
 
 
+@pytest.mark.parametrize("value", ["", "abc"])
+def test_non_numeric_value_on_numeric_column_is_refused(
+    database: Any, value: str
+) -> None:
+    """A bad numeric filter value gets the scope refusal, not a tool error."""
+    constraints = DashboardConstraints(
+        ({"col": "amount", "op": ">", "val": value},), None, None
+    )
+    with pytest.raises(MCPDashboardScopeError, match="is not a number"):
+        scoped(database, "SELECT SUM(amount) FROM orders", constraints)
+
+
 def test_template_syntax_in_rendered_predicates_is_refused(database: Any) -> None:
     """Column quoting does not hide template syntax from subsequent rendering."""
     with (

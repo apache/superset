@@ -6787,6 +6787,8 @@ def test_numeric_filter_values_still_coerced(values: Any, expected: Any) -> None
         FilterOperator.IS_NOT_NULL,
         FilterOperator.IS_TRUE,
         FilterOperator.IS_FALSE,
+        FilterOperator.IS_EMPTY,
+        FilterOperator.IS_NOT_EMPTY,
     ],
 )
 def test_valueless_operators_on_numeric_filter_are_not_rejected(

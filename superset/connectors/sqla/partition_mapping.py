@@ -203,6 +203,7 @@ from superset.constants import LRU_CACHE_MAX_SIZE, TimeGrain
 from superset.db_engine_specs import get_engine_spec
 from superset.exceptions import (
     QueryClauseValidationException,
+    QueryObjectValidationError,
     SupersetParseError,
     SupersetSecurityException,
     SupersetTimeoutException,
@@ -3839,7 +3840,15 @@ def _preview_probe(
     function's, so the chart path runs the same check -- see
     `_declined_for_reading_by_type`.
     """
-    probe_input = _probe_input(datasource, mapped_col, operator, sample_values)
+    try:
+        probe_input = _probe_input(datasource, mapped_col, operator, sample_values)
+    except QueryObjectValidationError as ex:
+        return {
+            "valid": False,
+            "reason": "validation",
+            "sample_input": sample_input,
+            "error": ex.message,
+        }
     range_input = _as_range_bound(mapped_col, operator, probe_input)
     return _preview_probe_value(
         datasource,

@@ -24,6 +24,9 @@ assists people when migrating to a new version.
 
 ## Next
 
+- A filter with an empty or non-numeric value on a numeric column (for
+  example an Explore filter like `amount > ""` typed into the free-text box)
+  now shows a validation error instead of quietly filtering on NULL.
 - With the `CANVAS` flag enabled (off by default), new or changed format-bearing widget props reject
   malformed literal d3 number formats and `formatDate` arguments without a
   percent directive or a supported named format (an empty format still means
