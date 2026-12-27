@@ -21,7 +21,7 @@ import os
 import re
 import subprocess
 import time
-from typing import Any, List, Optional
+from typing import Any, Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -256,6 +256,15 @@ PATTERNS = {
     ],
     "docs": [
         r"^docs/",
+        # Database pages are generated from the engine specs.
+        r"^superset/db_engine_specs/",
+        r"^\.github/workflows/superset-docs-verify\.yml$",
+        # The docs build compiles these, and intro.md is built from README.md.
+        r"^superset-frontend/packages/superset-ui-core/src/",
+        r"^superset-frontend/packages/superset-core/src/",
+        r"^README\.md$",
+        r"^scripts/change_detector\.py$",
+        r"^\.github/actions/",
     ],
     "superset-extensions-cli": [
         r"^\.github/workflows/superset-python-checks\.yml$",
@@ -336,7 +345,7 @@ LANGUAGE_EXTENSIONS: dict[str, str] = {
 }
 
 
-def detect_languages(files: Optional[List[str]]) -> List[str]:
+def detect_languages(files: Optional[list[str]]) -> list[str]:
     """Returns the CodeQL languages actually touched, by file extension.
 
     Unlike the PATTERNS groups above, this ignores which directory a file
@@ -446,7 +455,7 @@ def _is_shallow() -> bool:
 
 def fetch_changed_files_git(
     base: str, head: str, fetch: tuple[str, ...] = ()
-) -> Optional[List[str]]:
+) -> Optional[list[str]]:
     """Lists the files that differ between two commits, using git only.
 
     `fetch` names commits to fetch first when they are not already present.
@@ -474,7 +483,7 @@ def fetch_changed_files_git(
     return [path for path in output.split("\0") if path]
 
 
-def fetch_changed_files_pr(repo: str, pr_number: str) -> List[str]:
+def fetch_changed_files_pr(repo: str, pr_number: str) -> list[str]:
     """Fetches files changed in a PR using the GitHub API."""
 
     # NOTE: limited to 100 files ideally should page-through but instead resorting
@@ -486,7 +495,7 @@ def fetch_changed_files_pr(repo: str, pr_number: str) -> List[str]:
 
 def fetch_changed_files_push(
     repo: str, sha: str, before_sha: Optional[str] = None
-) -> List[str]:
+) -> list[str]:
     """Fetches files changed in a push event using GitHub API."""
     if before_sha:
         compare_url = (
@@ -508,7 +517,7 @@ def fetch_changed_files_push(
     return [file["filename"] for file in comparison_data["files"]]
 
 
-def changed_files_pr(repo: str, pr_number: str, sha: str) -> List[str]:
+def changed_files_pr(repo: str, pr_number: str, sha: str) -> list[str]:
     """Files a PR changes, from git when possible, else from the GitHub API.
 
     For pull_request events the checked-out SHA is GitHub's test merge
@@ -523,7 +532,7 @@ def changed_files_pr(repo: str, pr_number: str, sha: str) -> List[str]:
 
 def changed_files_push(
     repo: str, sha: str, before_sha: Optional[str] = None
-) -> List[str]:
+) -> list[str]:
     """Files a push changes, from git when possible, else from the GitHub API."""
     files = None
     if before_sha:
@@ -533,7 +542,7 @@ def changed_files_push(
     return files
 
 
-def detect_changes(files: List[str], check_patterns: List) -> bool:  # type: ignore
+def detect_changes(files: list[str], check_patterns: list) -> bool:  # type: ignore
     """Detects if any of the specified files match the provided patterns."""
     for file in files:
         for pattern in check_patterns:
@@ -542,7 +551,7 @@ def detect_changes(files: List[str], check_patterns: List) -> bool:  # type: ign
     return False
 
 
-def print_files(files: List[str]) -> None:
+def print_files(files: list[str]) -> None:
     print("\n".join([f"- {s}" for s in files]))
 
 
@@ -630,7 +639,7 @@ def last_evaluated_sha(
     return before_sha
 
 
-def push_changed_files(repo: str, sha: str) -> Optional[List[str]]:
+def push_changed_files(repo: str, sha: str) -> Optional[list[str]]:
     """Files a push event changes, or None when every group should run."""
     event = get_push_event()
     before_sha = event.get("before")
@@ -667,7 +676,7 @@ def main(event_type: str, sha: str, repo: str) -> None:
     """Main function to check for file changes based on event context."""
     print("SHA:", sha)
     print("EVENT_TYPE", event_type)
-    files: Optional[List[str]] = []
+    files: Optional[list[str]] = []
     if event_type == "pull_request":
         pr_number = os.getenv("GITHUB_REF", "").split("/")[-2]
         if is_int(pr_number):
