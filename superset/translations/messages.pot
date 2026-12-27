@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-23 18:53-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -121,30 +121,6 @@ msgid " to see details."
 msgstr ""
 
 msgid "!= (Is not equal)"
-msgstr ""
-
-msgid "A new canvas is created with the same charts, filters and layout. This dashboard is not changed."
-msgstr ""
-
-msgid "Canvas title"
-msgstr ""
-
-msgid "Create canvas"
-msgstr ""
-
-msgid "Create canvas from dashboard"
-msgstr ""
-
-msgid "Open canvas"
-msgstr ""
-
-msgid "The canvas could not be created."
-msgstr ""
-
-msgid "The canvas is ready. Everything on the dashboard was carried over."
-msgstr ""
-
-msgid "The canvas is ready. These parts of the dashboard have no canvas equivalent and were left out:"
 msgstr ""
 
 #, python-format
@@ -1379,6 +1355,9 @@ msgid "A metric to use for color"
 msgstr ""
 
 msgid "A multiplier applied to the point radius. Use this to uniformly scale all points."
+msgstr ""
+
+msgid "A new canvas is created with the same charts, filters and layout. This dashboard is not changed."
 msgstr ""
 
 msgid "A new chart and dashboard will be created."
@@ -3657,6 +3636,9 @@ msgstr ""
 msgid "Canvas parameters are invalid."
 msgstr ""
 
+msgid "Canvas title"
+msgstr ""
+
 msgid "Canvases"
 msgstr ""
 
@@ -5273,6 +5255,12 @@ msgstr ""
 msgid "Create and explore dataset"
 msgstr ""
 
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
+
 msgid "Create chart"
 msgstr ""
 
@@ -5525,6 +5513,9 @@ msgstr ""
 
 #, python-format
 msgid "DB column %(col_name)s has unknown type: %(value_type)s"
+msgstr ""
+
+msgid "DB engine"
 msgstr ""
 
 msgid "DD/MM format dates, international and European format"
@@ -5965,6 +5956,9 @@ msgstr ""
 
 #, python-format
 msgid "Dataset renamed to '%s'"
+msgstr ""
+
+msgid "Dataset saved, columns not refreshed"
 msgstr ""
 
 #, python-format
@@ -11989,6 +11983,9 @@ msgstr ""
 msgid "Open as new dashboard"
 msgstr ""
 
+msgid "Open canvas"
+msgstr ""
+
 msgid "Open chart in new tab"
 msgstr ""
 
@@ -16612,6 +16609,15 @@ msgstr ""
 msgid "The canvas changed too much since your revision; reload it."
 msgstr ""
 
+msgid "The canvas could not be created."
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid "The canvas is ready. These parts of the dashboard have no canvas equivalent and were left out:"
+msgstr ""
+
 msgid "The canvas was replaced since this draft started, so all your changes were reapplied to it without checking what they overwrite. Review them, then save."
 msgstr ""
 
@@ -16854,6 +16860,13 @@ msgid "The dataset was changed by another user or browser tab after you opened i
 msgstr ""
 
 msgid "The dataset was changed by another user or browser tab after you opened it. Reopen it to pick up the latest version, then reapply your changes."
+msgstr ""
+
+#, python-format
+msgid "The dataset was saved, but its columns could not be refreshed from its SQL: %(error)s"
+msgstr ""
+
+msgid "The dataset was saved, but its columns could not be refreshed."
 msgstr ""
 
 msgid "The datasource couldn't be loaded"
@@ -21156,6 +21169,9 @@ msgstr ""
 msgid "[optional] this secondary metric is used to define the color as a ratio against the primary metric. When omitted, the color is categorical and based on labels"
 msgstr ""
 
+msgid "[unknown error]"
+msgstr ""
+
 msgid "[untitled customization]"
 msgstr ""
 
@@ -21408,6 +21424,9 @@ msgid "css"
 msgstr ""
 
 msgid "css_template"
+msgstr ""
+
+msgid "ctrl + click"
 msgstr ""
 
 msgid "cumsum"
@@ -21925,6 +21944,9 @@ msgstr ""
 msgid "nativeFilters[%(idx)s].nativeFilterId must be a non-empty string"
 msgstr ""
 
+msgid "new label"
+msgstr ""
+
 msgid "no SQL validator is configured"
 msgstr ""
 
@@ -22355,4 +22377,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 msgid "№"
+msgstr ""
+
+msgid "⌘ + click"
 msgstr ""
