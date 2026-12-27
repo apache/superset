@@ -2049,7 +2049,8 @@ def test_import_command_reports_failed_deferred_data_load(
 ) -> None:
     """
     A data load that fails after the bundle's files are imported is reported
-    against the bundle with a reference, like a failure during the import step.
+    against its dataset file and database, like a failure during the import
+    step: a database error is a 400 with connection text and a reference.
     """
     from types import SimpleNamespace
 
@@ -2093,7 +2094,12 @@ def test_import_command_reports_failed_deferred_data_load(
 
     load_data.assert_called_once()
     assert excinfo.value.__cause__ is error
-    assert excinfo.value.status == 500
-    assert "Could not import database bundle." in excinfo.value.message
+    assert excinfo.value.status == 400
+    assert (
+        "Could not import datasets/imported_dataset.yaml "
+        '(database "imported_database").' in excinfo.value.message
+    )
+    assert "A database operation failed." in excinfo.value.message
+    assert "database bundle" not in excinfo.value.message
     assert "Reference: " in excinfo.value.message
     assert "secret-driver-text" not in excinfo.value.message

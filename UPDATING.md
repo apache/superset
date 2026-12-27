@@ -250,9 +250,10 @@ assists people when migrating to a new version.
   connection, credential or catalog problem) now returns 400 instead of 500,
   and a permission failure returns 403. The message names the failing file or
   import step (charts are imported together and reported as `chart bundle`; a
-  data load that fails unexpectedly after a bundle's files are imported is
-  reported against the bundle, such as `dataset bundle` or `database bundle`),
-  says how to recover, and carries a reference to the server log entry.
+  dataset's data load that fails after a bundle's files are imported is
+  reported against that dataset's file, and a database error there returns 400
+  like one during the import step), says how to recover, and carries a
+  reference to the server log entry.
   Unexpected errors still return 500. The dataset endpoint still returns 422
   for a catalog its connection does not allow; the same failure inside a chart
   or database bundle returns 400. Code calling the import commands directly
