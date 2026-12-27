@@ -4189,8 +4189,14 @@ def _match_table_sort_metric(
                 col.label,
                 col.name,
                 col.sql_expression,
-                f"{col.aggregate}({col.name})",
-                f"{normalize_metric_aggregate(col.aggregate)}({col.name})",
+                *(
+                    (
+                        f"{col.aggregate}({col.name})",
+                        f"{normalize_metric_aggregate(col.aggregate)}({col.name})",
+                    )
+                    if col.aggregate
+                    else ()
+                ),
             )
             if name
         }

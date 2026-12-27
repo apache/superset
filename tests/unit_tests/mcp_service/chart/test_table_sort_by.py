@@ -134,6 +134,9 @@ def test_raw_sort_supports_several_columns(
             ["sales"],
             "matches several metrics",
         ),
+        # Saved and SQL metrics have no aggregate to name them by.
+        ([REGION, MARGIN], ["SUM(margin)"], "is not a metric"),
+        ([REGION, RATIO], ["SUM(None)"], "is not a metric"),
     ],
 )
 def test_aggregate_sort_rejects_what_the_chart_cannot_express(
@@ -219,6 +222,63 @@ def test_update_drops_the_sort_with_its_metric() -> None:
         )
     )
     config = _config([REGION, SALES])
+    merged = merge_form_data_for_update(saved, map_table_config(config), config)
+    assert "timeseries_limit_metric" not in merged
+    assert _orderby(merged) == [("SUM(sales)", False)]
+
+
+def test_update_keeps_the_sort_when_its_metric_is_relabeled() -> None:
+    saved = map_table_config(
+        _config(
+            [REGION, SALES, {"name": "profit", "aggregate": "AVG"}],
+            sort_by=[{"column": "AVG(profit)", "ascending": True}],
+        )
+    )
+    config = _config([REGION, SALES, PROFIT])
+    merged = merge_form_data_for_update(saved, map_table_config(config), config)
+    assert _orderby(merged) == [("Avg Profit", True)]
+
+
+def test_update_keeps_the_sort_when_its_sql_metric_is_relabeled() -> None:
+    saved = map_table_config(
+        _config(
+            [REGION, SALES, RATIO], sort_by=[{"column": "Ratio", "ascending": True}]
+        )
+    )
+    config = _config([REGION, SALES, {**RATIO, "label": "Sales Ratio"}])
+    merged = merge_form_data_for_update(saved, map_table_config(config), config)
+    assert _orderby(merged) == [("Sales Ratio", True)]
+
+
+def test_update_follows_the_sort_metric_when_labels_are_swapped() -> None:
+    """The definition identifies the metric even if another one took its label."""
+    saved = map_table_config(
+        _config([REGION, SALES, PROFIT], sort_by=[{"column": "Avg Profit"}])
+    )
+    config = _config(
+        [REGION, {**SALES, "label": "Avg Profit"}, {**PROFIT, "label": "Profit"}]
+    )
+    merged = merge_form_data_for_update(saved, map_table_config(config), config)
+    assert _orderby(merged) == [("Profit", False)]
+
+
+@pytest.mark.parametrize(
+    "removed,kept",
+    [
+        (PROFIT, {"name": "profit", "aggregate": "MAX"}),
+        (RATIO, {**RATIO, "sql_expression": "SUM(a)", "label": "Total"}),
+    ],
+)
+def test_update_drops_the_sort_when_only_a_different_metric_remains(
+    removed: dict[str, Any], kept: dict[str, Any]
+) -> None:
+    saved = map_table_config(
+        _config(
+            [REGION, SALES, removed],
+            sort_by=[{"column": removed["label"], "ascending": True}],
+        )
+    )
+    config = _config([REGION, SALES, kept])
     merged = merge_form_data_for_update(saved, map_table_config(config), config)
     assert "timeseries_limit_metric" not in merged
     assert _orderby(merged) == [("SUM(sales)", False)]

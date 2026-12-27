@@ -89,6 +89,12 @@ assists people when migrating to a new version.
   selection can reach no temporal dimension, the refusal reports
   `error_code="UNRELATED_FIELDS"`. `time_range="No filter"` filters nothing and
   is not applied to any dimension.
+- [48642](https://github.com/apache/superset/pull/48642): **Breaking:** the MCP
+  chart tools reject a table `sort_by` that a table with metrics cannot apply,
+  such as `sort_by: ["region"]` for a dimension, a name that is not one of its
+  metrics, or more than one entry. These requests used to be accepted and the
+  sort was ignored. Sort by one metric, or use `query_mode: "raw"` to sort
+  individual rows by any column.
 - [48510](https://github.com/apache/superset/pull/48510): **Breaking:** an
   overwrite import refused because it changes a database's connection without
   the database password, or its SSH tunnel endpoint without the tunnel

@@ -38,6 +38,7 @@ from superset.mcp_service.chart.schemas import (
     ColumnRef,
     TableChartConfig,
 )
+from superset.mcp_service.chart.sunburst import _metric_query_identity
 from superset.mcp_service.chart.validation.dataset_validator import DatasetValidator
 from superset.mcp_service.common.error_schemas import (
     ChartGenerationError,
@@ -49,9 +50,10 @@ from superset.utils.core import as_list
 def _retain_sort(existing: dict[str, Any], merged: dict[str, Any]) -> None:
     """Carry a saved sort over to an update that keeps the table's query mode.
 
-    A sort metric is dropped when the update removed it from the table. A metric
-    the saved table ranked by without displaying it was never part of the
-    replaced columns, so it is kept.
+    A relabeled sort metric is recognized by its definition: its column and
+    aggregate, or its SQL. A sort metric is dropped when the update removed it
+    from the table. A metric the saved table ranked by without displaying it was
+    never part of the replaced columns, so it is kept.
     """
     if is_raw_query_mode(existing) != is_raw_query_mode(merged):
         return
@@ -63,8 +65,16 @@ def _retain_sort(existing: dict[str, Any], merged: dict[str, Any]) -> None:
     if saved is None:
         return
     label = _metric_label(saved)
+    identity = _metric_query_identity(saved)
     displayed = {_metric_label(metric): metric for metric in merged["metrics"]}
-    if label in displayed:
+    relabeled = [
+        metric
+        for metric in merged["metrics"]
+        if identity and _metric_query_identity(metric) == identity
+    ]
+    if relabeled and displayed.get(label) not in relabeled:
+        saved = relabeled[0]
+    elif label in displayed:
         saved = displayed[label]
     elif label in map(_metric_label, as_list(existing.get("metrics") or [])):
         return
