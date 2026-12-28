@@ -81,6 +81,8 @@ export type AntdExposedProps = Pick<
   | 'prefix'
   | 'showArrow'
   | 'showSearch'
+  // marks the control invalid, for a selection the form cannot accept
+  | 'status'
   | 'tokenSeparators'
   | 'virtual'
   | 'getPopupContainer'

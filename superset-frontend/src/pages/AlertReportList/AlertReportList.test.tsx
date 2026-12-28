@@ -780,3 +780,42 @@ test('every column fits at a 1440px viewport', async () => {
   expect(getPinnedEndHeaders(table)).toEqual([]);
   containerWidth.mockRestore();
 });
+
+test('a refused Active toggle names the report and shows the reason', async () => {
+  // The server explains what is wrong with this report; the generic handler
+  // used to print the raw {"extra":[...]} payload and no report name.
+  const addDangerToast = jest.fn();
+  fetchMock.removeRoute('put-alert');
+  fetchMock.put(
+    ENDPOINTS.SINGLE,
+    {
+      status: 422,
+      body: {
+        message: {
+          extra: [
+            'The dashboard filter "State" this report uses no longer exists. ' +
+              'Remove it from the report, or pick a filter the dashboard still has.',
+          ],
+        },
+      },
+    },
+    { name: 'put-refused' },
+  );
+
+  renderAlertList({ isReportEnabled: true, addDangerToast });
+  await screen.findByText('Weekly Dashboard Report');
+
+  const switches = screen.getAllByRole('switch');
+  fireEvent.click(switches[0]);
+
+  await waitFor(() => {
+    expect(addDangerToast).toHaveBeenCalledWith(
+      'Could not update report "Weekly Dashboard Report". The dashboard filter ' +
+        '"State" this report uses no longer exists. Remove it from the report, ' +
+        'or pick a filter the dashboard still has.',
+    );
+  });
+  const [[message]] = addDangerToast.mock.calls;
+  expect(message).not.toContain('extra');
+  expect(message).not.toContain('fetching');
+});

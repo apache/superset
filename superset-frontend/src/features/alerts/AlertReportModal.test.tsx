@@ -1928,9 +1928,32 @@ test('edit mode preserves extra.dashboard tab/filter state in payload', async ()
     { name: 'put-extra-dashboard' },
   );
 
-  // Provide tabs so TAB_1 is in allTabs and anchor is preserved
+  // Provide tabs so TAB_1 is in allTabs and anchor is preserved, and list the
+  // report's own filter among the dashboard's: a report pinned to a filter the
+  // dashboard does not have can no longer be saved.
   fetchMock.removeRoute(tabsEndpoint);
-  fetchMock.get(tabsEndpoint, tabsWithFilters, { name: tabsEndpoint });
+  fetchMock.get(
+    tabsEndpoint,
+    {
+      result: {
+        ...tabsWithFilters.result,
+        native_filters: {
+          ...tabsWithFilters.result.native_filters,
+          all: [
+            ...tabsWithFilters.result.native_filters.all,
+            {
+              id: 'NATIVE_FILTER-abc123',
+              name: 'Country',
+              filterType: 'filter_select',
+              targets: [{ column: { name: 'country' }, datasetId: 1 }],
+              adhoc_filters: [],
+            },
+          ],
+        },
+      },
+    },
+    { name: tabsEndpoint },
+  );
 
   const props = {
     ...generateMockedProps(true, true, true),
@@ -4100,7 +4123,7 @@ test('a filter deleted from the dashboard keeps its saved name in the row', asyn
 
   await waitFor(() => {
     expect(
-      document.querySelector(selectedValueSelector('Country (deleted)')),
+      document.querySelector(selectedValueSelector('(deleted) Country')),
     ).toBeInTheDocument();
   });
   // The raw id is what the row showed before, with nothing to explain it.
@@ -6934,4 +6957,31 @@ test('an anchor naming some of the tabs is left as it was saved', async () => {
   fetchMock.removeRoute('get-partial-anchor');
   fetchMock.removeRoute('put-partial-anchor');
   restoreEmptyTabsEndpoint();
+});
+
+test('a deleted filter blocks Save and marks the contents section', async () => {
+  // The picker is 174px wide, so the marker leads the name: on a real-length
+  // filter name the tail is what ellipsizes away.
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(tabsEndpoint, deletedFilterTabs, { name: tabsEndpoint });
+
+  const props = generateMockedProps(true, true);
+  render(<AlertReportModal {...props} alert={{ ...validAlert, id: 3 }} />, {
+    useRedux: true,
+  });
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  await waitFor(() => {
+    expect(
+      document.querySelector(selectedValueSelector('(deleted) Country')),
+    ).toBeInTheDocument();
+  });
+
+  // The row reads as invalid, not as an ordinary selection.
+  const filterSelect = screen.getByRole('combobox', { name: /select filter/i });
+  expect(filterSelect.closest('.ant-select-status-error')).toBeInTheDocument();
+
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /save/i })).toBeDisabled();
+  });
 });

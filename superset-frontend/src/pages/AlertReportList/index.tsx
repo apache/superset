@@ -166,6 +166,21 @@ function AlertModifiedCell({
   return <ModifiedInfo date={changedOn} user={changedBy} />;
 }
 
+const reasonFromError = (
+  errMsg?: string | Record<string, string[] | string>,
+): string => {
+  if (!errMsg) {
+    return t('Please try again.');
+  }
+  if (typeof errMsg === 'string') {
+    return errMsg;
+  }
+  const sentences = Object.values(errMsg)
+    .flatMap(value => (Array.isArray(value) ? value : [value]))
+    .filter(Boolean);
+  return sentences.length ? sentences.join(' ') : t('Please try again.');
+};
+
 function AlertActiveCell({
   alert,
   userSubjects,
@@ -455,16 +470,41 @@ function AlertList({
           }),
         );
 
-        updateResource(update_id, { active: checked }, false, false).then(
-          response => {
-            if (!response) {
-              setResourceCollection(original);
-            }
-          },
-        );
+        // `hideToast` so the refusal doesn't arrive as the generic
+        // "An error occurred while fetching reports: {"extra":[...]}" -- the
+        // server explains what is wrong with this report, and the row knows
+        // which report it is.
+        updateResource(
+          update_id,
+          { active: checked },
+          true,
+          false,
+          undefined,
+          true,
+        ).catch(errMsg => {
+          setResourceCollection(original);
+          const reason = reasonFromError(errMsg);
+          addDangerToast(
+            isReportEnabled
+              ? t('Could not update report "%(name)s". %(reason)s', {
+                  name: data.name,
+                  reason,
+                })
+              : t('Could not update alert "%(name)s". %(reason)s', {
+                  name: data.name,
+                  reason,
+                }),
+          );
+        });
       }
     },
-    [alerts, setResourceCollection, updateResource],
+    [
+      alerts,
+      setResourceCollection,
+      updateResource,
+      addDangerToast,
+      isReportEnabled,
+    ],
   );
 
   const renderStatusCell = useCallback(

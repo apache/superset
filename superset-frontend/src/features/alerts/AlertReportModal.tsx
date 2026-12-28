@@ -571,6 +571,10 @@ export const TRANSLATIONS = {
   ERROR_TOOLTIP_MESSAGE: t(
     'Not all required fields are complete. Please provide the following:',
   ),
+  NATIVE_FILTER_DELETED_ERROR_TEXT: t(
+    'A dashboard filter this report uses was deleted. Remove that row, or pick ' +
+      'a filter the dashboard still has.',
+  ),
   NATIVE_FILTER_COLUMN_ERROR_TEXT: t('Native filter column is required'),
   NATIVE_FILTER_NO_VALUES_ERROR_TEXT: t('Native filter values has no values'),
 };
@@ -1125,7 +1129,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
           ...options,
           {
             value: deleted.id,
-            label: t('%s (deleted)', deleted.name),
+            label: t('(deleted) %s', deleted.name),
             disabled: true,
           },
         ]
@@ -2385,6 +2389,13 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       errors.push(TRANSLATIONS.CONTENT_ERROR_TEXT);
     }
 
+    // A filter the dashboard no longer has cannot be sent and the save is
+    // refused server-side, so the section carries the error rather than
+    // showing a green tick next to a row that cannot work.
+    if (nativeFilterData.some((_filter, idx) => deletedFilterAt(idx))) {
+      errors.push(TRANSLATIONS.NATIVE_FILTER_DELETED_ERROR_TEXT);
+    }
+
     // validate native filter
     nativeFilterData.forEach(filter => {
       const columnNameCheck = !filter.columnName || filter.columnName === '';
@@ -2647,6 +2658,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     teamsSupported,
     teamsIntegrationAvailable,
     nativeFilterData,
+    liveFilterIds,
     notificationSettings,
     conditionNotNull,
     emailError,
@@ -3369,6 +3381,11 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                                             }
                                             ariaLabel={t('Select Filter')}
                                             placeholder={t('Select Filter')}
+                                            status={
+                                              deletedFilterAt(idx)
+                                                ? 'error'
+                                                : undefined
+                                            }
                                             value={
                                               nativeFilterData[idx]
                                                 ?.nativeFilterId
