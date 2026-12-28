@@ -157,14 +157,22 @@ def test_get_oauth2_access_token_commits_refreshed_token_before_returning(
 
     db = mocker.patch("superset.utils.oauth2.db")
     mocker.patch("superset.models.core.DatabaseUserOAuth2Tokens", OAuthToken)
-    mocker.patch("superset.utils.oauth2.DistributedLock")
+    lock = mocker.patch("superset.utils.oauth2.DistributedLock").return_value
     db_engine_spec = mocker.MagicMock()
     db_engine_spec.get_oauth2_fresh_token.return_value = {
         "access_token": "new-token",
         "expires_in": 3600,
     }
 
+    def assert_visible_before_unlock(*args: object) -> None:
+        """A lock waiter must see the committed token before acquiring the lock."""
+        with sessionmaker(bind=engine)() as observer:
+            assert observer.query(OAuthToken).one().access_token == "new-token"  # noqa: S105
+
+    lock.__exit__.side_effect = assert_visible_before_unlock
     request_sessions = [sessionmaker(bind=engine)(), sessionmaker(bind=engine)()]
+    cached_tokens = [session.query(OAuthToken).one() for session in request_sessions]
+    commits = [mocker.spy(session, "commit") for session in request_sessions]
     try:
         with freeze_time("2024-01-02"):
             results = []
@@ -172,6 +180,12 @@ def test_get_oauth2_access_token_commits_refreshed_token_before_returning(
                 # Each request has its own session, and none of them commits.
                 db.session = request_session
                 results.append(get_oauth2_access_token({}, 1, 2, db_engine_spec))
+            assert [token.access_token for token in cached_tokens] == [
+                "new-token",
+                "new-token",
+            ]
+            for commit in commits:
+                commit.assert_not_called()
     finally:
         for request_session in request_sessions:
             request_session.close()
@@ -542,6 +556,8 @@ def test_refresh_oauth2_token_deletes_token_on_oauth2_exception(
     ):
         refresh_oauth2_token(DUMMY_OAUTH2_CONFIG, 1, 1, db_engine_spec)
 
+    db.session.commit.assert_called_once_with()
+    db.session.close.assert_called_once_with()
     db.session.delete.assert_called_with(token)
     db.session.flush.assert_called_once()
     assert (
@@ -872,6 +888,8 @@ def test_refresh_oauth2_token_deletes_when_no_refresh_token_under_lock(
         result = refresh_oauth2_token(DUMMY_OAUTH2_CONFIG, 1, 1, db_engine_spec)
 
     assert result is None
+    db.session.commit.assert_called_once_with()
+    db.session.close.assert_called_once_with()
     db.session.delete.assert_called_with(token)
     db_engine_spec.get_oauth2_fresh_token.assert_not_called()
 
