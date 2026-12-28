@@ -41,6 +41,7 @@ import {
   getLegendScrollDataIndex,
   getColtypesMapping,
   extractGroupbyLabel,
+  sanitizeHtml,
 } from '../utils/series';
 import { resolveLegendLayout } from '../utils/legendLayout';
 import { convertInteger } from '../utils/convertInteger';
@@ -75,7 +76,7 @@ function formatTooltip(
     formatter(Math.abs(param.value as number)),
   ]);
 
-  return tooltipHtml(rows, title);
+  return tooltipHtml(rows, sanitizeHtml(title));
 }
 
 export default function transformProps(
