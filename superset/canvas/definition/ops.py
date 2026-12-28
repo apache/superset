@@ -564,6 +564,26 @@ class _Applier:
         self.tidy: set[str] = set()
         # Containers a write took content out of, shrunk back to what is left.
         self.shrink: set[str] = set()
+        # Nodes an operation gave a row span by name, which must meet the
+        # minimum where they sit; see ``grow``.
+        self.sized: set[str] = set()
+        # Nodes to grow to their row minimum though no operation touched
+        # them: the children of a container that stopped stacking them.
+        self.unstacked: set[str] = set()
+
+    def grow(self, touched: Iterable[str]) -> set[str]:
+        """
+        The nodes to grow to their row minimum where they sit, rather than
+        refuse: those the operations touched without asking for a height, as
+        a tidy would grow them, plus ``unstacked``. A node saved before its
+        widget's minimum was raised would otherwise block every edit to it.
+        """
+        return (set(touched) - self.sized) | self.unstacked
+
+    def note_sized(self, node_id: str, layout: dict[str, Any] | None) -> None:
+        """Remember ``node_id`` if ``layout`` names its row span."""
+        if layout is not None and "rowSpan" in layout:
+            self.sized.add(node_id)
 
     def is_container(self, node_id: str) -> bool:
         # Placements that no longer resolve keep their stored children but
@@ -646,6 +666,7 @@ class _Applier:
 
     def place(self, op: PlaceOp, logged: dict[str, Any]) -> AppliedOperation:
         node = self.node(op.id)
+        self.note_sized(op.id, op.layout)
         parent_id = self.parent_of(op.id)
         layout = self.grid_layout(op.id, parent_id, op.layout)
         # Logged as asked: replaying it drops it into the same row again, and
@@ -770,8 +791,13 @@ class _Applier:
         )
         props = current_props(widget, op.props, op.schema_version, previous)
         self.check_bindings(props, previous)
+        stacked = self.stacks_children(op.id)
         node["props"] = with_selection_versions(props, previous)
         node["schemaVersion"] = widget.schema_version
+        if stacked and not self.stacks_children(op.id):
+            # A vertical filter bar set horizontal: its one-row filters are
+            # under the minimum a canvas row needs.
+            self.unstacked.update(node.get("children") or [])
         return AppliedOperation(logged, [Touch(op.id, FieldGroup.PROPS)])
 
     def set_widget_props(
@@ -1001,6 +1027,7 @@ class _Applier:
         node_id = op.id or self.new_id(name, self.nodes)
         if node_id in self.nodes:
             raise ValueError(f"node {node_id!r} already exists")
+        self.note_sized(node_id, op.layout)
         self.insert(self.children(op.parent), node_id, op.index)
         layout = self.default_layout(
             widget, op.parent, self.grid_layout(node_id, op.parent, op.layout)
@@ -1083,6 +1110,7 @@ class _Applier:
             raise ValueError("cannot move a node into itself or its descendants")
         old_parent = self.parent_of(op.id)
         new_children = self.children(op.parent)
+        self.note_sized(op.id, op.layout)
         self._siblings(old_parent).remove(op.id)
         self.insert(new_children, op.id, op.index)
         if op.parent != old_parent:
@@ -1159,6 +1187,7 @@ def apply_operations(
             props_nodes=props_nodes,
             tidy=applier.tidy,
             shrink=applier.shrink,
+            grow=applier.grow(touch.node_id for touch in touches),
             # ``pending`` is still as it was before ``ops``: the applier
             # works on a copy.
             previous_props=_previous_props(

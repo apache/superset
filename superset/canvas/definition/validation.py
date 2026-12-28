@@ -35,6 +35,11 @@ never fails over props it didn't touch. Tree integrity is always checked.
 
 Grids named in ``tidy`` have their rows evened out and are compacted upward
 once resolved; see ``grid``. No other write compacts.
+
+Placements named in ``grow`` that are shorter than the minimum where they sit,
+say one saved before its widget's minimum was raised, grow to it in place
+rather than failing that check, pushing what they then overlap straight down.
+A write passes the placements it touched without asking for a height.
 """
 
 from __future__ import annotations
@@ -52,6 +57,7 @@ from superset.canvas.definition.grid import (
     compact,
     compact_grid,
     equalized,
+    grown_grid,
     Rect,
     resolve_grid,
     span_errors,
@@ -138,11 +144,13 @@ class _Validator:
         tidy: Iterable[str] = (),
         shrink: Iterable[str] = (),
         previous_props: dict[str, dict[str, Any]] | None = None,
+        grow: Iterable[str] = (),
     ) -> None:
         self.raw = raw
         self.previous_props = previous_props or {}
         self.tidy = set(tidy)
         self.shrink = set(shrink)
+        self.grow = set(grow)
         self.widget_types = widget_types
         self.resolver = resolver
         self.strict = None if strict_nodes is None else set(strict_nodes)
@@ -423,7 +431,9 @@ class _Validator:
         # Children whose stored layout no longer fits a changed rule, kept as
         # stored and auto-placed when resolving the grid.
         kept: set[str] = set()
-        for child_id, rows in zip(children, limits, strict=True):
+        # By index, the row span each child in ``grow`` grows to, or None.
+        grown: dict[int, int | None] = {}
+        for index, (child_id, rows) in enumerate(zip(children, limits, strict=True)):
             layout_path = ("nodes", child_id, "layout")
             strict = self.is_strict(child_id)
             try:
@@ -437,10 +447,11 @@ class _Validator:
                 kept.add(child_id)
                 layouts.append({})
                 continue
+            row_span = grown[index] = self._grown(child_id, layout, rows, columns)
             if columns is not None and strict:
                 for message in [
                     *span_errors(layout, columns),
-                    *self._size_errors(child_id, layout, columns, rows),
+                    *self._size_errors(child_id, layout, columns, rows, row_span),
                 ]:
                     self.fail(pointer(*layout_path), message)
             elif columns is not None and span_errors(layout, columns):
@@ -454,12 +465,31 @@ class _Validator:
 
         if columns is None or len(layouts) != len(children):
             return []
-        rects, stored = self._settle(parent_id, limits, layouts, columns, tidy=not kept)
+        rects, stored = self._settle(
+            parent_id, limits, layouts, columns, tidy=not kept, grown=grown
+        )
         self._check_rows(children, rects)
         for child_id, layout in zip(children, stored, strict=True):
             if child_id not in kept:
                 doc["nodes"][child_id]["layout"] = layout
         return rects
+
+    def _grown(
+        self,
+        child_id: str,
+        layout: dict[str, Any],
+        rows: SpanLimits,
+        columns: int | None,
+    ) -> int | None:
+        """The row span a child in ``grow`` grows to, if under its minimum."""
+        row_span = layout.get("rowSpan") or 1
+        if (
+            columns is not None
+            and child_id in self.grow
+            and row_span < (rows.min_row_span or 1)
+        ):
+            return rows.clamp(row_span)
+        return None
 
     def _settle(
         self,
@@ -468,19 +498,47 @@ class _Validator:
         layouts: list[dict[str, Any]],
         columns: int,
         tidy: bool,
+        grown: dict[int, int | None],
     ) -> tuple[list[Rect], list[dict[str, Any]]]:
-        """Resolve a grid, tidying it if a write asked to."""
+        """
+        Resolve a grid, tidying it if a write asked to, and growing the
+        children ``grown`` gives a row span (by index) to it.
+        """
+        row_spans = {index: span for index, span in grown.items() if span}
         # Not a grid holding kept children (``tidy`` false): those resolve
         # from a layout that is never stored, so tidying would not hold.
-        if not tidy or parent_id not in self.tidy:
-            return resolve_grid(layouts, columns)
-        return compact_grid(self._evened(limits, layouts, columns), columns)
+        if tidy and parent_id in self.tidy:
+            return compact_grid(
+                self._evened(limits, layouts, columns, row_spans), columns
+            )
+        if row_spans:
+            return grown_grid(layouts, columns, row_spans)
+        return resolve_grid(layouts, columns)
 
     def _evened(
-        self, limits: list[SpanLimits], layouts: list[dict[str, Any]], columns: int
+        self,
+        limits: list[SpanLimits],
+        layouts: list[dict[str, Any]],
+        columns: int,
+        row_spans: dict[int, int],
     ) -> list[dict[str, Any]]:
-        """``layouts`` with each row's heights evened out; see ``equalized``."""
+        """
+        ``layouts`` with each row's heights evened out, the children in
+        ``row_spans`` (by index) grown to theirs first; see ``equalized``.
+        """
         rects, _ = resolve_grid(layouts, columns)
+        rects = compact(
+            [
+                Rect(
+                    rect.col,
+                    rect.row,
+                    rect.col_span,
+                    row_spans.get(index, rect.row_span),
+                )
+                for index, rect in enumerate(rects)
+            ],
+            keep_gaps=True,
+        )
         # Grown in place: a taller row pushes what is under it straight down,
         # where ``resolve_grid`` would slide it sideways as it does a drop.
         # Pushed down, a widget can start a row with others, so even out again
@@ -526,8 +584,15 @@ class _Validator:
         ]
 
     def _size_errors(
-        self, node_id: str, layout: dict[str, Any], columns: int, rows: SpanLimits
+        self,
+        node_id: str,
+        layout: dict[str, Any],
+        columns: int,
+        rows: SpanLimits,
+        grown: int | None = None,
     ) -> list[str]:
+        """Reasons ``layout`` breaks its widget's span limits; ``grown`` is the
+        row span it grows to instead of its own (see ``_grown``)."""
         widget = self.node_types.get(node_id)
         if widget is None:
             return []
@@ -540,7 +605,7 @@ class _Validator:
                 ui.max_col_span,
             ),
             "rowSpan": (
-                layout.get("rowSpan") or 1,
+                grown or layout.get("rowSpan") or 1,
                 rows.min_row_span,
                 rows.max_row_span,
             ),
@@ -562,6 +627,7 @@ def normalize_definition(
     tidy: Iterable[str] = (),
     shrink: Iterable[str] = (),
     previous_props: dict[str, dict[str, Any]] | None = None,
+    grow: Iterable[str] = (),
 ) -> dict[str, Any]:
     """
     Validate ``raw`` and return the normalized canvas to store.
@@ -570,7 +636,8 @@ def normalize_definition(
     ``props_nodes`` the props checks; ``None`` checks every placement.
     ``tidy`` names the grids (``"root"`` or a container) to even out and
     compact, and ``shrink`` the containers a write took content out of, which
-    shrink back to fit.
+    shrink back to fit. Placements in ``grow`` under their row minimum grow
+    to it instead of failing.
     Raises ``DefinitionValidationError`` listing every problem found, each
     with a JSON-pointer path into the canvas.
     """
@@ -583,4 +650,5 @@ def normalize_definition(
         tidy,
         shrink,
         previous_props,
+        grow,
     ).run()
