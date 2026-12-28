@@ -39,7 +39,11 @@ from typing import Any
 
 import xlsxwriter
 
-from superset.utils.excel import looks_like_formula, NEUTRAL_DOCUMENT_PROPERTIES
+from superset.utils.excel import (
+    _large_number_as_text,
+    looks_like_formula,
+    NEUTRAL_DOCUMENT_PROPERTIES,
+)
 
 # Excel limits a sheet name to 31 characters and forbids these characters.
 MAX_SHEET_NAME_LEN = 31
@@ -80,12 +84,10 @@ def _quote_if_formula(text: str) -> str:
 
 def _coerce_float_cell(value: Any) -> Any:
     """
-    Convert a ``Decimal``/real value to something ``xlsxwriter`` accepts.
+    Convert a real value to something ``xlsxwriter`` accepts.
 
-    ``float()`` on a non-finite ``Decimal`` ("NaN"/"Infinity") yields a value
-    xlsxwriter rejects, and an over-large value can raise ``OverflowError``;
-    blank the former and stringify the latter, and stringify magnitudes Excel
-    cannot represent precisely.
+    Non-finite values are blanked, since xlsxwriter rejects them, and
+    magnitudes Excel cannot represent precisely are stringified.
     """
     try:
         number = float(value)
@@ -177,7 +179,11 @@ def _sanitize_cell(value: Any) -> Any:
     if isinstance(value, (datetime, date)):
         return value.isoformat()
     if isinstance(value, Decimal):
-        return _coerce_float_cell(value)
+        # Match the chart-level Excel export: Decimals Excel cannot hold
+        # exactly keep their exact digits as text instead of being rounded
+        # through float64 first. NaN is blanked here because xlsxwriter
+        # rejects it, where the chart path leaves it for pandas to blank.
+        return "" if value.is_nan() else _large_number_as_text(value)
     if isinstance(value, numbers.Integral):
         number = int(value)
         return str(number) if abs(number) > _MAX_EXCEL_INT else number
