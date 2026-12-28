@@ -447,8 +447,11 @@ const ridgelineApi = (category: number) => ({
 });
 
 test('ridgeline puts values on the x-axis and groups on the y-axis', () => {
-  const { series, xAxis, yAxis } = ridgelineOptions({ ridgelineOverlap: 0 });
+  const { legend, series, xAxis, yAxis } = ridgelineOptions({
+    ridgelineOverlap: 0,
+  });
   expect(series.map((s: any) => s.name)).toEqual(['ridgeline']);
+  expect(legend.show).toBe(false);
   expect(series[0].encode).toEqual({ x: [1, 2], y: 0 });
   expect(xAxis.type).toBe('value');
   expect(yAxis.type).toBe('category');

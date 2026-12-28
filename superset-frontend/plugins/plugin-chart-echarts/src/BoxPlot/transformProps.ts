@@ -517,6 +517,8 @@ export default function transformProps(
       },
     },
     series,
+    // the rows are already labelled on the axis
+    ...(isRidgeline ? { legend: { show: false } } : {}),
     toolbox: {
       show: zoomable,
       feature: {
