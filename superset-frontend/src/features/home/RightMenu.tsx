@@ -615,7 +615,13 @@ const RightMenu = ({
         });
       }
 
-      if (navbarRight.version_string || navbarRight.version_sha) {
+      // Each of these puts at least one line in the group, so it is never
+      // rendered empty. The watermark line needs no version details.
+      if (
+        navbarRight.show_watermark ||
+        navbarRight.version_string ||
+        navbarRight.version_sha
+      ) {
         items.push({ type: 'divider', key: 'version-info-divider' });
 
         const aboutItem: ItemType = {

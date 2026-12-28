@@ -339,7 +339,8 @@ def menu_data(user: User) -> dict[str, Any]:
     # build number) let a viewer map the deployment to a specific commit/build,
     # so expose them only to admins unless the deployment opts in via
     # EXPOSE_BUILD_DETAILS_TO_USERS. The release version string goes to
-    # signed-in users only, unless the deployment opts in the same way.
+    # signed-in users only, unless the deployment opts in the same way. The
+    # /version endpoint (superset/views/health.py) applies the same rules.
     expose_build_details = (
         app.config["EXPOSE_BUILD_DETAILS_TO_USERS"] or security_manager.is_admin()
     )

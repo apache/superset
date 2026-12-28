@@ -1053,3 +1053,56 @@ test('falls back to unknown values in the telemetry pixel when version details a
     expect(src).toContain('build=unknownBuild');
   });
 });
+
+const renderWithBlankVersion = (showWatermark: boolean) => {
+  resetUseSelectorMock();
+  const props = createProps();
+  return render(
+    <RightMenu
+      {...props}
+      navbarRight={{
+        ...props.navbarRight,
+        show_watermark: showWatermark,
+        version_string: '',
+        version_sha: '',
+        build_number: undefined,
+      }}
+    />,
+    { useRedux: true, useRouter: true, useQueryParams: true, useTheme: true },
+  );
+};
+
+test('keeps the About group for the watermark line when version details are blank', async () => {
+  renderWithBlankVersion(true);
+  await userEvent.hover(await screen.findByText(/Settings/i));
+  expect(await screen.findByText('About')).toBeInTheDocument();
+  const watermark = await screen.findByText(/Powered by Apache Superset/);
+  expect(watermark).toHaveTextContent(/^Powered by Apache Superset$/);
+});
+
+test('leaves the About group out when it would have no lines', async () => {
+  renderWithBlankVersion(false);
+  await userEvent.hover(await screen.findByText(/Settings/i));
+  expect(await screen.findByText('Logout')).toBeInTheDocument();
+  expect(screen.queryByText('About')).not.toBeInTheDocument();
+  expect(
+    screen.queryByText(/Powered by Apache Superset/),
+  ).not.toBeInTheDocument();
+});
+
+test('lists the watermark line and the version details together in the About group', async () => {
+  resetUseSelectorMock();
+  const props = createProps();
+  render(
+    <RightMenu
+      {...props}
+      navbarRight={{ ...props.navbarRight, show_watermark: true }}
+    />,
+    { useRedux: true, useRouter: true, useQueryParams: true, useTheme: true },
+  );
+  await userEvent.hover(await screen.findByText(/Settings/i));
+  const about = await screen.findByText(/Powered by Apache Superset/);
+  expect(about).toHaveTextContent('Version: 1.0.0');
+  expect(about).toHaveTextContent('SHA: randomSHA');
+  expect(about).toHaveTextContent('Build: randomBuildNumber');
+});
