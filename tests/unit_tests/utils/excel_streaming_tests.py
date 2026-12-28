@@ -173,11 +173,51 @@ def test_sanitize_cell_non_finite_decimals_blanked() -> None:
     assert _sanitize_cell(Decimal("-Infinity")) == ""
 
 
-def test_sanitize_cell_out_of_range_decimal_is_blanked() -> None:
+def test_sanitize_cell_out_of_range_decimal_keeps_exact_digits() -> None:
     # A Decimal too large for a float becomes inf (or, in edge cases, raises
-    # OverflowError); either way it must be neutralized rather than crash
-    # xlsxwriter or emit a bogus value.
-    assert _sanitize_cell(Decimal("1E10000")) == ""
+    # OverflowError); it must keep its exact digits as text, as the chart
+    # Excel export does, rather than blanking the cell.
+    assert _sanitize_cell(Decimal("1E10000")) == "1" + "0" * 10000
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        # Beyond Excel's 15 significant digits: exact text, not the float64
+        # rounding (9007199254740993 must not become 9007199254740992.0).
+        (Decimal("9007199254740993"), "9007199254740993"),
+        (Decimal("-9007199254740995"), "-9007199254740995"),
+        (Decimal("12345678901234567890.123"), "12345678901234567890.123"),
+        (Decimal("0.123456789012345678"), "0.123456789012345678"),
+        # Too small for float64: must not underflow to 0.0 or a subnormal.
+        (Decimal("1E-400"), "0." + "0" * 399 + "1"),
+        (Decimal("1.23456789012345E-320"), "0." + "0" * 319 + "123456789012345"),
+        # Fixed-point text past Excel's 32,767-char cell limit would be
+        # truncated to a different number; scientific form stays exact.
+        (Decimal("1E100000"), "1E+100000"),
+        (Decimal("1E-100000"), "1E-100000"),
+        # Exactly representable decimals stay numeric cells.
+        (Decimal("42.5"), 42.5),
+        (Decimal("1000000000000000"), 1000000000000000.0),
+        (Decimal("1.2300"), 1.23),
+    ],
+)
+def test_sanitize_cell_decimal_precision(value: Decimal, expected: object) -> None:
+    assert _sanitize_cell(value) == expected
+
+
+def test_writer_keeps_decimal_precision(tmp_path: Path) -> None:
+    path = str(tmp_path / "out.xlsx")
+    writer = StreamingXlsxWriter(path)
+    writer.add_sheet(
+        "data",
+        ["amount"],
+        [[Decimal("9007199254740993")], [Decimal("42.5")]],
+    )
+    writer.close()
+
+    sheets = _read_workbook(path)
+    assert sheets["data"] == [["amount"], ["9007199254740993"], [42.5]]
 
 
 @pytest.mark.parametrize(
