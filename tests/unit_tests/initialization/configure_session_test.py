@@ -24,7 +24,10 @@ from superset.extensions import db
 
 @pytest.mark.parametrize(
     "app",
-    [{"SESSION_SERVER_SIDE": True, "SESSION_TYPE": "sqlalchemy"}],
+    [
+        {"SESSION_SERVER_SIDE": True, "SESSION_TYPE": "sqlalchemy"},
+        {"SESSION_SERVER_SIDE": True, "SESSION_TYPE": "SQLAlchemy"},
+    ],
     indirect=True,
 )
 def test_sqlalchemy_sessions_use_the_metadata_database(app: Flask) -> None:
@@ -36,4 +39,5 @@ def test_sqlalchemy_sessions_use_the_metadata_database(app: Flask) -> None:
     with app.test_request_context(headers={"Cookie": response.headers["Set-Cookie"]}):
         assert session["key"] == "value"
 
-    assert "sessions" in db.metadata.tables
+    # Raises if the table is missing, and lets the next app define it again
+    db.metadata.remove(db.metadata.tables["sessions"])

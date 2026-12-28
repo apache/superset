@@ -1387,7 +1387,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
     def configure_session(self) -> None:
         if self.config["SESSION_SERVER_SIDE"]:
             if (
-                self.config.get("SESSION_TYPE") == "sqlalchemy"
+                str(self.config.get("SESSION_TYPE")).lower() == "sqlalchemy"
                 and self.config.get("SESSION_SQLALCHEMY") is None
             ):
                 # Flask-Session would create its own SQLAlchemy extension, but
