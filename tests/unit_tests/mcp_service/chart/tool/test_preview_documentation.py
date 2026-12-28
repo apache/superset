@@ -41,3 +41,16 @@ def test_preview_documentation_excludes_row_completeness() -> None:
         "Use `get_chart_data` to check whether a chart result is complete."
         in normalized
     )
+
+
+def test_dashboard_strict_filter_documentation_is_per_chart() -> None:
+    """The guide must distinguish chart refusal from dashboard-call refusal."""
+    docs = (
+        Path(__file__).resolve().parents[5]
+        / "docs/admin_docs/configuration/mcp-server.mdx"
+    ).read_text(encoding="utf-8")
+    section = docs.split("### Result evidence in the other data tools", 1)[1]
+    normalized = " ".join(section.split("\n### ", 1)[0].split())
+    assert "`get_dashboard_data` applies it per chart:" in normalized
+    assert '`error_type: "FilterNotApplied"` and no rows' in normalized
+    assert "the other charts are still returned." in normalized
