@@ -677,17 +677,31 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
     # "... as Fraction of ..." aggregate functions, and is applied after the
     # totals below so each total divides by its own rollup, as the chart does.
     if not percent_mode:
-        if aggfunc.endswith(" as Fraction of Total"):
-            # The grand total is a single number, so there are no per-column
-            # dtypes to cast to; dividing already gives fractions
-            total = df.sum().sum()
-            df = df / total
-        elif aggfunc.endswith(" as Fraction of Columns"):
-            total = df.sum(axis=axis["rows"])
-            df = df.astype(total.dtypes).div(total, axis=axis["columns"])
-        elif aggfunc.endswith(" as Fraction of Rows"):
-            total = df.sum(axis=axis["columns"])
-            df = df.astype(total.dtypes).div(total, axis=axis["rows"])
+        legacy_fraction_modes = {
+            " as Fraction of Total": ShowValuesAs.PERCENT_OF_TOTAL,
+            " as Fraction of Columns": ShowValuesAs.PERCENT_OF_COLUMN,
+            " as Fraction of Rows": ShowValuesAs.PERCENT_OF_ROW,
+        }
+        for suffix, mode in legacy_fraction_modes.items():
+            if aggfunc.endswith(suffix):
+                # The legacy fraction aggregators divide within a single
+                # metric, like the client's `fractionOf` and the
+                # `showValuesAs` percent modes: with more than one metric, a
+                # denominator summed over the whole frame mixes metrics that
+                # share no unit. The cells are already sums (or counts), so
+                # the denominator always sums them, whatever reducer a
+                # metric's rollup would use under a percent mode.
+                df = _apply_show_values_as(
+                    df,
+                    mode,
+                    axis,
+                    metrics,
+                    combine_metrics,
+                    inserted_rows,
+                    inserted_columns,
+                    {},
+                )
+                break
 
     # convert to a MultiIndex to simplify logic
     if not isinstance(df.index, pd.MultiIndex):
