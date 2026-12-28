@@ -209,7 +209,7 @@ class ChartInfo(BaseModel):
     editors: list[SubjectInfo] = Field(
         default_factory=list, description="Chart editors"
     )
-    dashboards: List[ChartDashboardInfo] | None = Field(
+    dashboards: list[ChartDashboardInfo] | None = Field(
         None,
         description=(
             "Dashboards that contain the saved chart and that the current user "
