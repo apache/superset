@@ -1076,7 +1076,10 @@ def test_send_logs_only_scheme_and_host(
             pass
 
     messages = [record.getMessage() for record in caplog.records]
-    assert any("https://hooks.example.com" in message for message in messages)
+    assert (
+        f"Webhook sent to https://hooks.example.com, status code: {status_code}"
+        in messages
+    )
     for message in messages:
         _assert_no_secret(message)
 
