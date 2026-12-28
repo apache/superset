@@ -17,7 +17,7 @@
  * under the License.
  */
 import { useEffect } from 'react';
-import { act, fireEvent, render } from 'spec/helpers/testing-library';
+import { act, fireEvent, render, waitFor } from 'spec/helpers/testing-library';
 import {
   DatasourceType,
   FeatureFlag,
@@ -32,6 +32,7 @@ import { convertAgGridStateToOwnState } from '../../../../../plugins/plugin-char
 import buildTreeQuery from '../../../../../plugins/plugin-chart-ag-grid-table/src/TreeTable/buildQuery';
 import { TreeTableOwnState } from '../../../../../plugins/plugin-chart-ag-grid-table/src/TreeTable/types';
 
+import * as toasts from 'src/components/MessageToasts/actions';
 import * as exploreUtils from 'src/explore/exploreUtils';
 import * as chartStateConverter from '../../../util/chartStateConverter';
 import { sliceEntitiesForChart as sliceEntities } from 'spec/fixtures/mockSliceEntities';
@@ -184,6 +185,9 @@ beforeAll(() => {
     changeFilter,
     addSuccessToast,
     addDangerToast,
+    addWarningToast: jest.fn(),
+    addInfoToast: jest.fn(() => ({ payload: { id: 'progress' } })),
+    removeToast: jest.fn(),
     toggleExpandSlice,
     setFocusedFilterField,
     unsetFocusedFilterField,
@@ -1698,3 +1702,64 @@ test('dashboard Chart omits SQL cross-filter using the emitter datasource in Red
   expect(formData.extra_form_data?.filters ?? []).toEqual([]);
   expect(formData.semantic_selection_version).toBe('cube-member-id-v1');
 });
+test.each([
+  [{ rowcount: 10, total_rowcount: 40 }, 'the first 10 of 40 rows'],
+  [{ rowcount: 10 }, 'only the first 10 rows'],
+  [{ rowcount: 8, total_rowcount: 8 }, null],
+])(
+  'warns when a CSV download is cut at the row limit: %o',
+  async (count, text) => {
+    // earlier tests in this file leave the action binding mocked
+    jest.spyOn(redux, 'bindActionCreators').mockRestore();
+    const exportChart = jest
+      .spyOn(exploreUtils, 'exportChart')
+      .mockImplementation((() => {}) as any);
+    const addWarningToast = jest.spyOn(toasts, 'addWarningToast');
+    const formData = {
+      ...chartQueries[queryId].form_data,
+      viz_type: VizType.Table,
+      server_pagination: true,
+      row_limit: 10,
+    };
+    const { findByText, getByRole } = setup(
+      {},
+      {
+        charts: {
+          [queryId]: {
+            ...chartQueries[queryId],
+            form_data: formData,
+            queriesResponse: [{ data: [] }, { data: [count] }],
+          },
+        },
+        sliceEntities: {
+          ...sliceEntities,
+          slices: {
+            [queryId]: {
+              ...sliceEntities.slices[queryId],
+              viz_type: VizType.Table,
+              form_data: formData,
+            },
+          },
+        },
+        dashboardInfo: {
+          ...defaultState.dashboardInfo,
+          superset_can_download: true,
+        },
+      },
+    );
+    fireEvent.click(getByRole('button', { name: 'More Options' }));
+    fireEvent.mouseOver(getByRole('menuitem', { name: 'Download right' }));
+    fireEvent.click(await findByText('Export to .CSV', {}, { timeout: 5000 }));
+    await waitFor(() => expect(exportChart).toHaveBeenCalled());
+    if (text) {
+      expect(addWarningToast).toHaveBeenCalledWith(
+        expect.stringContaining(text),
+        expect.anything(),
+      );
+    } else {
+      expect(addWarningToast).not.toHaveBeenCalled();
+    }
+    exportChart.mockRestore();
+    addWarningToast.mockRestore();
+  },
+);

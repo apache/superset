@@ -45,7 +45,11 @@ import {
 } from '@superset-ui/core';
 import { logging } from '@apache-superset/core/utils';
 import { css, useTheme, styled } from '@apache-superset/core/theme';
-import { useSelector } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
+import {
+  addInfoToast,
+  removeToast,
+} from 'src/components/MessageToasts/actions';
 import { Menu, MenuItem } from '@superset-ui/core/components/Menu';
 import {
   NoAnimationDropdown,
@@ -246,6 +250,15 @@ const SliceHeaderControls = (
     [],
   );
   const theme = useTheme();
+  const dispatch = useDispatch();
+  // the same waiting notice as the CSV, Excel and table PDF downloads
+  const withProgress = (message: string, work: () => unknown) => {
+    const toast = addInfoToast(message, { duration: 0, loading: true });
+    dispatch(toast);
+    return Promise.resolve(work()).finally(() =>
+      dispatch(removeToast(toast.payload.id)),
+    );
+  };
 
   const canEditCrossFilters =
     useSelector<RootState, boolean>(
@@ -380,7 +393,7 @@ const SliceHeaderControls = (
         if (menu) {
           menu.style.visibility = 'hidden';
         }
-        Promise.resolve(
+        withProgress(t('Creating the screenshot…'), () =>
           downloadAsImage(
             getScreenshotNodeSelector(props.slice.slice_id),
             props.slice.slice_name,
@@ -412,7 +425,7 @@ const SliceHeaderControls = (
         const backgroundType =
           key === MenuKeys.DownloadAsPngTransparent ? 'transparent' : 'solid';
 
-        Promise.resolve(
+        withProgress(t('Creating the screenshot…'), () =>
           downloadAsImage(
             getScreenshotNodeSelector(props.slice.slice_id),
             props.slice.slice_name,
@@ -442,7 +455,7 @@ const SliceHeaderControls = (
           menu.style.visibility = 'hidden';
         }
 
-        Promise.resolve(
+        withProgress(t('Creating the PDF…'), () =>
           downloadAsPdf(
             getScreenshotNodeSelector(props.slice.slice_id),
             props.slice.slice_name,

@@ -22399,3 +22399,27 @@ msgstr ""
 
 msgid "⌘ + click"
 msgstr ""
+
+msgid "%s limit reached: it has only the first %s rows. Narrow the filters to get the rest."
+msgstr ""
+
+msgid "%s limit reached: it has the first %s of %s rows. Narrow the filters to get the rest."
+msgstr ""
+
+msgid "Fetching %s rows for the %s file…"
+msgstr ""
+
+msgid "Fetching rows for the %s file…"
+msgstr ""
+
+msgid "Downloading the %s file…"
+msgstr ""
+
+msgid "Creating the screenshot…"
+msgstr ""
+
+msgid "Creating the PDF…"
+msgstr ""
+
+msgid "%s s · please keep this page open"
+msgstr ""
