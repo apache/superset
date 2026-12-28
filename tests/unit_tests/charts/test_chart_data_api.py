@@ -44,13 +44,16 @@ from superset.common.chart_data_timing import (
     QueryDataResult,
     QueryTiming,
 )
+from superset.common.query_context import QueryContext
 from superset.common.query_context_factory import QueryContextFactory
+from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.constants import CACHE_DISABLED_TIMEOUT
 from superset.exceptions import QueryObjectValidationError, SupersetException
 from superset.jinja_context import ExtraCache
 from superset.models.core import Database
 from superset.semantic_layers.exceptions import SemanticLayerQueryRejectedError
+from superset.semantic_layers.models import SemanticView
 from superset.superset_typing import AdhocColumn
 from superset.utils import json
 from superset.utils.core import DatasourceType
@@ -1090,6 +1093,109 @@ def test_get_data_response_returns_400_for_query_object_validation_error(
     assert json.loads(response.get_data(as_text=True))["message"] == (
         "Invalid time range: start is after end"
     )
+
+
+@pytest.mark.parametrize("forced_async", [False, True])
+@pytest.mark.parametrize(
+    ("result_type", "message"),
+    [
+        (
+            ChartDataResultType.SAMPLES,
+            "Samples are not available for this datasource type.",
+        ),
+        (
+            ChartDataResultType.DRILL_DETAIL,
+            "Drill to detail is not available for this datasource type.",
+        ),
+    ],
+)
+def test_raw_rows_refused_before_totals_or_async_submission(
+    app: SupersetApp, forced_async: bool, result_type: ChartDataResultType, message: str
+) -> None:
+    """Validate raw-row capabilities before either execution path starts."""
+    queries: list[QueryObject] = [
+        QueryObject(
+            columns=["region"],
+            metrics=["count"],
+            result_type=result_type,
+            post_processing=[{"operation": "contribution"}],
+        ),
+        QueryObject(columns=[], metrics=["count"]),
+    ]
+    context: QueryContext = QueryContext(
+        datasource=SemanticView(),
+        queries=queries,
+        slice_=None,
+        form_data=None,
+        result_type=(ChartDataResultType.FULL if forced_async else result_type),
+        result_format=ChartDataResultFormat.JSON,
+        cache_values={"queries": [{}, {}]},
+    )
+    api: ChartDataRestApi = ChartDataRestApi()
+    access: MagicMock
+    totals: MagicMock
+    submit: MagicMock
+    with (
+        app.test_request_context(
+            "/api/v1/chart/data",
+            method="POST",
+            json={"force": forced_async, "async_mode": forced_async},
+        ),
+        patch.object(api, "_create_query_context_from_form", return_value=context),
+        patch.object(context, "raise_for_access") as access,
+        patch.object(api, "_should_run_async", return_value=forced_async),
+        patch(
+            "superset.common.query_context_processor.QueryContextProcessor"
+            ".ensure_totals_available"
+        ) as totals,
+        patch(
+            "superset.charts.data.api.submit_chart_data_query_tasks", return_value={}
+        ) as submit,
+    ):
+        response: Response = inspect.unwrap(ChartDataRestApi.data)(api)
+
+    assert response.status_code == 400
+    assert response.json == {"message": message}
+    access.assert_called_once_with()
+    totals.assert_not_called()
+    submit.assert_not_called()
+
+
+@pytest.mark.parametrize("async_request", [False, True])
+def test_semantic_samples_refusal_reaches_http_response(
+    app: SupersetApp, async_request: bool
+) -> None:
+    """The real command/processor refusal is a plain 400, not provider guidance."""
+    context: QueryContext = QueryContext(
+        datasource=SemanticView(),
+        queries=[QueryObject(columns=["region"], metrics=["count"])],
+        slice_=None,
+        form_data=None,
+        result_type=ChartDataResultType.SAMPLES,
+        result_format=ChartDataResultFormat.JSON,
+        cache_values={"queries": [{}]},
+    )
+    command: ChartDataCommand = ChartDataCommand(context)
+    api: ChartDataRestApi = ChartDataRestApi()
+    submit: MagicMock
+    acquire: MagicMock
+    with (
+        app.test_request_context("/api/v1/chart/data", method="POST"),
+        patch("superset.charts.data.api.submit_chart_data_query_tasks") as submit,
+        patch("superset.common.query_actions._get_full_with_timing") as acquire,
+    ):
+        response: Response = (
+            api._run_async({"force": False}, command)
+            if async_request
+            else api._get_data_response(command)
+        )
+
+    assert response.status_code == 400
+    assert json.loads(response.get_data(as_text=True)) == {
+        "message": "Samples are not available for this datasource type."
+    }
+    submit.assert_not_called()
+    acquire.assert_not_called()
 
 
 @pytest.mark.parametrize(
