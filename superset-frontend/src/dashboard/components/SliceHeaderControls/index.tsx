@@ -68,6 +68,7 @@ import {
   LOG_ACTIONS_CHART_DOWNLOAD_AS_PNG,
   LOG_ACTIONS_CHART_DOWNLOAD_AS_PDF,
 } from 'src/logger/LogUtils';
+import { isDownloadReasonRequired } from 'src/utils/downloadReason';
 import { MenuKeys, RootState } from 'src/dashboard/types';
 import DrillDetailModal from 'src/components/Chart/DrillDetail/DrillDetailModal';
 import { openInNewTab } from 'src/utils/navigationUtils';
@@ -444,9 +445,12 @@ const SliceHeaderControls = (
           props.formData.server_pagination
         ) {
           props.exportTablePDF(props.slice.slice_id, getDownloadFilename());
-          props.logEvent?.(LOG_ACTIONS_CHART_DOWNLOAD_AS_PDF, {
-            chartId: props.slice.slice_id,
-          });
+          // with a download reason, the export logs it once one is given
+          if (!isDownloadReasonRequired()) {
+            props.logEvent?.(LOG_ACTIONS_CHART_DOWNLOAD_AS_PDF, {
+              chartId: props.slice.slice_id,
+            });
+          }
           break;
         }
         const menu = document.querySelector(

@@ -114,7 +114,7 @@ const calculateDifferences = (
   return { valueDifference, percentDifferenceNum };
 };
 
-const processComparisonTotals = (
+export const processComparisonTotals = (
   comparisonSuffix: string,
   totals?: DataRecord[],
 ): DataRecord | undefined => {
@@ -147,7 +147,7 @@ const processComparisonTotals = (
   return transformedTotals;
 };
 
-const processComparisonDataRecords = memoizeOne(
+export const processComparisonDataRecords = memoizeOne(
   function processComparisonDataRecords(
     originalData: DataRecord[] | undefined,
     originalColumns: DataColumnMeta[],
@@ -354,7 +354,7 @@ const getComparisonColFormatter = (
   return formatter;
 };
 
-const processComparisonColumns = (
+export const processComparisonColumns = (
   columns: DataColumnMeta[],
   props: TableChartProps,
   comparisonSuffix: string,

@@ -164,3 +164,51 @@ test('keeps every digit of an integer too large for a number', () => {
   );
   expect(table.rows).toEqual([['9007199254740993']]);
 });
+
+test('splits a compared metric into the columns the table shows', () => {
+  const table = tablePdfFromData(
+    'T',
+    {
+      colnames: ['state', 'sales', 'sales__1 year ago'],
+      coltypes: [
+        GenericDataType.String,
+        GenericDataType.Numeric,
+        GenericDataType.Numeric,
+      ],
+      data: [{ state: 'CA', sales: 30, 'sales__1 year ago': 20 }],
+    },
+    {
+      metrics: ['sales'],
+      time_compare: ['1 year ago'],
+      comparison_type: 'values',
+    },
+    {},
+    { sales: 30, 'sales__1 year ago': 20 },
+  );
+  expect(table.headers).toEqual([
+    'state',
+    'Main sales',
+    '# sales',
+    '+/- sales',
+    '% sales',
+  ]);
+  expect(table.rows).toEqual([['CA', '30', '20', '10', '50.000%']]);
+  expect(table.footerRows).toEqual([['Summary', '30', '20', '10', '50.000%']]);
+});
+
+test('formats dates by the dashboard time grain over the saved one', () => {
+  const table = tablePdfFromData(
+    'T',
+    {
+      colnames: ['day'],
+      coltypes: [GenericDataType.Temporal],
+      data: [{ day: Date.UTC(2026, 0, 1) }],
+    },
+    {
+      time_grain_sqla: 'P1D',
+      extra_form_data: { time_grain_sqla: 'P1Y' },
+      table_timestamp_format: 'smart_date',
+    } as never,
+  );
+  expect(table.rows).toEqual([['2026']]);
+});

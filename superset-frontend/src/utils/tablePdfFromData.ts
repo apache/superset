@@ -20,13 +20,15 @@ import {
   DataRecord,
   DataRecordValue,
   DateWithFormatter,
+  ensureIsArray,
+  extractTimegrain,
   getMetricLabel,
   isProbablyHTML,
   QueryFormMetric,
   removeHTMLTags,
   SMART_DATE_ID,
+  QueryFormData,
   TimeFormatter,
-  TimeGranularity,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import { t } from '@apache-superset/core/translation';
@@ -37,8 +39,11 @@ import {
 import {
   formatColumnValue,
   getColumnFormatter,
+  processComparisonColumns,
+  processComparisonDataRecords,
+  processComparisonTotals,
 } from '@superset-ui/plugin-chart-table';
-import type { PdfTable } from './tableToPdf';
+import { drawable, PdfTable } from './tableToPdf';
 
 export interface TableQueryResult {
   data: Record<string, unknown>[];
@@ -64,11 +69,6 @@ interface DatasourceFormats {
   metrics?: { metric_name?: string }[];
 }
 
-// outside what the built-in PDF fonts can draw (see tableToPdf)
-const UNDRAWABLE = /[^ -~\u00A0-ÿ–—‘’“”•…€]/g;
-
-const drawable = (text: string) => text.replace(UNDRAWABLE, '?');
-
 /**
  * Turns the rows of a table chart's query into the text the PDF draws, with
  * the chart's column labels, formats and summary row.
@@ -80,6 +80,9 @@ export default function tablePdfFromData(
     column_config?: Record<string, ColumnSettings>;
     table_timestamp_format?: string;
     time_grain_sqla?: string;
+    time_compare?: string | string[];
+    comparison_type?: string;
+    start_date_offset?: string;
     query_mode?: string;
     metrics?: QueryFormMetric[];
     percent_metrics?: QueryFormMetric[];
@@ -105,14 +108,13 @@ export default function tablePdfFromData(
     (formData.percent_metrics ?? []).map(getMetricLabel),
   );
 
-  const columns = colnames
+  // a dashboard's Time Grain filter wins over the saved one, as in the chart
+  const granularity = extractTimegrain(formData as unknown as QueryFormData);
+
+  const queryColumns = colnames
     .map((name, index) => ({ name, dataType: coltypes[index] }))
-    .filter(
-      ({ name }) =>
-        // a metric only added to percent metrics is not a column of the table
-        !(rawPercentMetrics.has(name) && !metrics.has(name)) &&
-        settings[name]?.visible !== false,
-    )
+    // a metric only added to percent metrics is not a column of the table
+    .filter(({ name }) => !(rawPercentMetrics.has(name) && !metrics.has(name)))
     .map(({ name, dataType }) => {
       const config = settings[name] ?? {};
       const isPercentMetric =
@@ -128,7 +130,7 @@ export default function tablePdfFromData(
           records.every(row => typeof (row[name] ?? 0) === 'number'),
         isPercentMetric,
         records,
-        granularity: formData.time_grain_sqla as TimeGranularity | undefined,
+        granularity,
         isRawMode: formData.query_mode === 'raw',
         // the chart control's default, for forms saved without it
         tableTimestampFormat: formData.table_timestamp_format || SMART_DATE_ID,
@@ -144,14 +146,70 @@ export default function tablePdfFromData(
         key: name,
         label: config.customColumnName || label,
         dataType,
+        isNumeric: dataType === GenericDataType.Numeric,
+        isMetric: metrics.has(name),
+        isPercentMetric,
         formatter,
         config: config as never,
         currencyCodeColumn,
       };
     });
 
+  // time comparison as actual values: each metric becomes four columns
+  const shifts = ensureIsArray(formData.time_compare);
+  const offsets = [
+    ...shifts.filter(shift => shift !== 'custom' && shift !== 'inherit'),
+    ...(shifts.includes('custom') ? [formData.start_date_offset] : []),
+    ...(shifts.includes('inherit') ? ['inherit'] : []),
+  ];
+  const suffix =
+    formData.comparison_type === 'values' && formData.query_mode !== 'raw'
+      ? offsets[0]
+      : undefined;
+
+  let tableColumns = queryColumns;
+  let tableRecords = records;
+  let tableTotals = totals;
+  if (suffix) {
+    tableColumns = processComparisonColumns(
+      queryColumns as never,
+      {
+        datasource: {
+          columnFormats,
+          currencyFormats,
+          currencyCodeColumn,
+        },
+        rawFormData: { column_config: formData.column_config },
+        queriesData: [{ colnames, detected_currency }],
+      } as never,
+      suffix,
+    ).map((column: any) => ({
+      ...column,
+      // one header row here, so the metric's name joins each of its columns;
+      // the PDF fonts have no △
+      label: column.originalLabel
+        ? `${column.label === '△' ? '+/-' : column.label} ${column.originalLabel}`
+        : column.label,
+    }));
+    // the labels above are built before a custom name replaces them
+    tableColumns = tableColumns.map(column => ({
+      ...column,
+      label: (column.config as ColumnSettings).customColumnName || column.label,
+    }));
+    tableRecords = processComparisonDataRecords(
+      records,
+      queryColumns as never,
+      suffix,
+    ) as DataRecord[];
+    tableTotals =
+      totals && processComparisonTotals(suffix, [totals as DataRecord]);
+  }
+  const columns = tableColumns.filter(
+    column => (column.config as ColumnSettings).visible !== false,
+  );
+
   const cell = (
-    column: (typeof columns)[number],
+    column: (typeof queryColumns)[number],
     value: unknown,
     row?: DataRecord,
   ) => {
@@ -168,14 +226,16 @@ export default function tablePdfFromData(
   return {
     title: drawable(title),
     headers: columns.map(({ label }) => drawable(label)),
-    rows: records.map(row =>
+    rows: tableRecords.map(row =>
       columns.map(column => cell(column, row[column.key], row)),
     ),
     // the same projection as the headers and rows, so a total can't move
     // under another column
-    footerRows: totals && [
+    footerRows: tableTotals && [
       columns.map((column, index) =>
-        index === 0 ? t('Summary') : cell(column, totals[column.key]),
+        index === 0
+          ? drawable(t('Summary'))
+          : cell(column, tableTotals[column.key]),
       ),
     ],
   };

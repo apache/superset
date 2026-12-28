@@ -1505,6 +1505,29 @@ test('paged row-limit percentages request the totals of the row-limit window', (
   ).not.toHaveProperty('window_row_limit');
 });
 
+test('a download below the row limit keeps percentages over the chart window', () => {
+  const { queries } = buildQueryUncached(
+    {
+      ...basicFormData,
+      ...pagedPercentFormData,
+      row_limit: 50,
+      percent_window_row_limit: 100,
+      result_format: 'json',
+      result_type: 'results',
+    } as TableChartFormData,
+    { ownState: {} },
+  );
+
+  // [rows, window totals, summary row]: no row count, the file is not paged
+  expect(queries).toHaveLength(3);
+  const [rows, window] = queries;
+  expect(rows).toMatchObject({ row_limit: 50, row_offset: 0 });
+  expect(rows.post_processing?.[0]).toMatchObject({
+    options: { window_row_limit: 100 },
+  });
+  expect(window).toMatchObject({ is_window_totals: true, row_limit: 100 });
+});
+
 test.each([
   ['unpaged', { server_pagination: false }],
   ['all records', { percent_metric_calculation: 'all_records' }],

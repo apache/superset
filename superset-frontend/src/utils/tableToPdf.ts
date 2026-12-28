@@ -33,6 +33,11 @@ export interface TablePdf {
   shownColumns: number;
 }
 
+// outside what the built-in PDF fonts can draw
+const UNDRAWABLE = /[^ -~\u00A0-ÿ–—‘’“”•…€]/g;
+
+export const drawable = (text: string) => text.replace(UNDRAWABLE, '?');
+
 /**
  * A table is cut to what fits legibly on this many A4 pages. The PDF is for
  * reading; CSV or Excel export carries the full data.
@@ -281,10 +286,12 @@ export default function buildTablePdf(
   const pages = doc.getNumberOfPages();
   const limitNote =
     totalRows > shownRows
-      ? t(
-          'Limit reached: first %s of %s rows',
-          shownRows.toLocaleString(),
-          totalRows.toLocaleString(),
+      ? drawable(
+          t(
+            'Limit reached: first %s of %s rows',
+            shownRows.toLocaleString(),
+            totalRows.toLocaleString(),
+          ),
         )
       : '';
   for (let page = 1; page <= pages; page += 1) {

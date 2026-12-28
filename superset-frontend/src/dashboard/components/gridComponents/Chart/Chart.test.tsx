@@ -34,6 +34,7 @@ import { TreeTableOwnState } from '../../../../../plugins/plugin-chart-ag-grid-t
 
 import * as toasts from 'src/components/MessageToasts/actions';
 import * as exploreUtils from 'src/explore/exploreUtils';
+import * as downloadReason from 'src/utils/downloadReason';
 import * as tableToPdf from 'src/utils/tableToPdf';
 import * as chartStateConverter from '../../../util/chartStateConverter';
 import { sliceEntitiesForChart as sliceEntities } from 'spec/fixtures/mockSliceEntities';
@@ -1807,3 +1808,73 @@ test('builds a paginated table PDF from all the rows of its query and warns when
   build.mockRestore();
   addWarningToast.mockRestore();
 });
+
+test.each([
+  [null, 0],
+  ['audit', 1],
+])(
+  'asks for a download reason before the PDF fetches rows (%s)',
+  async (reason, fetches) => {
+    jest.spyOn(redux, 'bindActionCreators').mockRestore();
+    jest
+      .spyOn(downloadReason, 'isDownloadReasonRequired')
+      .mockReturnValue(true);
+    const ask = jest
+      .spyOn(downloadReason, 'requestDownloadReason')
+      .mockResolvedValue(reason);
+    const exportChart = jest
+      .spyOn(exploreUtils, 'exportChart')
+      .mockResolvedValue(undefined);
+    exportChart.mockClear();
+    const formData = {
+      ...chartQueries[queryId].form_data,
+      viz_type: VizType.Table,
+      server_pagination: true,
+      show_totals: true,
+      metrics: ['sum'],
+      row_limit: 5000,
+      adhoc_filters: [],
+    };
+    const { findByText, getByRole } = setup(
+      {},
+      {
+        charts: {
+          [queryId]: {
+            ...chartQueries[queryId],
+            form_data: formData,
+            queriesResponse: [{ data: [] }, { data: [{ rowcount: 40 }] }],
+          },
+        },
+        sliceEntities: {
+          ...sliceEntities,
+          slices: {
+            [queryId]: {
+              ...sliceEntities.slices[queryId],
+              viz_type: VizType.Table,
+              form_data: formData,
+            },
+          },
+        },
+        dataMask: { [queryId]: { ownState: { currentPage: 1, pageSize: 1 } } },
+        dashboardInfo: {
+          ...defaultState.dashboardInfo,
+          superset_can_download: true,
+          common: {
+            ...defaultState.dashboardInfo.common,
+            conf: {
+              ...defaultState.dashboardInfo.common?.conf,
+              // below the chart's row limit, so it is what the query asks for
+              TABLE_PDF_EXPORT_MAX_ROWS: 3000,
+            },
+          },
+        },
+      },
+    );
+    fireEvent.click(getByRole('button', { name: 'More Options' }));
+    fireEvent.mouseOver(getByRole('menuitem', { name: 'Download right' }));
+    fireEvent.click(await findByText('Export as PDF', {}, { timeout: 5000 }));
+    await waitFor(() => expect(ask).toHaveBeenCalled());
+    await waitFor(() => expect(exportChart).toHaveBeenCalledTimes(fetches));
+    jest.mocked(downloadReason.isDownloadReasonRequired).mockRestore();
+  },
+);

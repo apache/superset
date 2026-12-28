@@ -17,6 +17,10 @@
  * under the License.
  */
 import cx from 'classnames';
+import {
+  isDownloadReasonRequired,
+  requestDownloadReason,
+} from 'src/utils/downloadReason';
 import { useAppSelector } from 'src/views/store';
 import {
   useCallback,
@@ -53,6 +57,7 @@ import {
 import {
   LOG_ACTIONS_CHANGE_DASHBOARD_FILTER,
   LOG_ACTIONS_EXPLORE_DASHBOARD_CHART,
+  LOG_ACTIONS_CHART_DOWNLOAD_AS_PDF,
   LOG_ACTIONS_EXPORT_CSV_DASHBOARD_CHART,
   LOG_ACTIONS_EXPORT_XLSX_DASHBOARD_CHART,
   LOG_ACTIONS_FORCE_REFRESH_CHART,
@@ -767,7 +772,15 @@ const Chart = (props: ChartProps) => {
         ? { ...formData, row_limit: maxRows }
         : formData;
       if (format === 'pdf') {
-        exportFormData = { ...formData, row_limit: pdfRowLimit };
+        const chartRowLimit = Number((formData as JsonObject).row_limit) || 0;
+        exportFormData = {
+          ...formData,
+          row_limit: pdfRowLimit,
+          // "Row limit" percentages stay shares of the chart's rows
+          ...(chartRowLimit !== pdfRowLimit && {
+            percent_window_row_limit: chartRowLimit,
+          }),
+        };
       }
       const resultType = isPivot ? 'post_processed' : 'full';
 
@@ -934,6 +947,15 @@ const Chart = (props: ChartProps) => {
   const exportTablePDF = useCallback(
     async (_sliceId?: number, filename?: string) => {
       if (pdfProgressId.current) return; // already exporting
+      // the rows leave as JSON, which the server does not gate, so ask here
+      if (isDownloadReasonRequired()) {
+        const reason = await requestDownloadReason();
+        if (reason === null) return;
+        boundActionCreators.logEvent(LOG_ACTIONS_CHART_DOWNLOAD_AS_PDF, {
+          chartId: sliceSliceId,
+          download_reason: reason,
+        });
+      }
       // a paginated table's second query is the count of all its rows
       const total = (queriesResponse?.[1] as JsonObject)?.data?.[0]?.rowcount;
       showPDFProgress(
@@ -950,7 +972,14 @@ const Chart = (props: ChartProps) => {
         showPDFProgress();
       }
     },
-    [exportTable, showPDFProgress, queriesResponse, pdfRowLimit],
+    [
+      exportTable,
+      showPDFProgress,
+      queriesResponse,
+      pdfRowLimit,
+      sliceSliceId,
+      boundActionCreators.logEvent,
+    ],
   );
 
   const exportXLSX = useCallback(
