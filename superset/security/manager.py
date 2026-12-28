@@ -399,6 +399,16 @@ DATABASE_PERM_REGEX = re.compile(r"^\[.+\]\.\(id\:(?P<id>\d+)\)$")
 CATALOG_SCOPED_PERMISSIONS = frozenset({"catalog_access", "schema_access"})
 
 
+def _split_perm(view_menu_name: str) -> list[str]:
+    """
+    Split a catalog or schema permission into the names it is made of.
+
+    The split is at the brackets, not at the dots, because names can contain dots:
+    ``[prod].[sales.main]`` gives ``["prod", "sales.main"]``.
+    """
+    return view_menu_name[1:-1].split("].[")
+
+
 class DatabaseCatalogSchema(NamedTuple):
     database: str
     catalog: Optional[str]
@@ -3627,7 +3637,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         """
         if not (view_menu_name.startswith("[") and view_menu_name.endswith("]")):
             return None
-        parts = view_menu_name[1:-1].split("].[")
+        parts = _split_perm(view_menu_name)
         if permission_name == "catalog_access" and len(parts) == 2:
             return parts[0], parts[1], None
         if permission_name == "schema_access" and len(parts) == 3:
@@ -4510,7 +4520,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         default_schema = database.get_default_schema(default_catalog)
 
         for perm in schema_access:
-            parts = [part[1:-1] for part in perm.split(".")]
+            parts = _split_perm(perm)
 
             if parts[0] != database.database_name:
                 continue
@@ -4579,14 +4589,14 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         default_catalog = database.get_default_catalog()
 
         for perm in catalog_access:
-            parts = [part[1:-1] for part in perm.split(".")]
+            parts = _split_perm(perm)
             if parts[0] == database.database_name:
                 accessible_catalogs.add(parts[1])
 
         # schema access
         schema_access = self.user_view_menu_names("schema_access")
         for perm in schema_access:
-            parts = [part[1:-1] for part in perm.split(".")]
+            parts = _split_perm(perm)
 
             if parts[0] != database.database_name:
                 continue
