@@ -18,6 +18,7 @@
  */
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
+import { getNumberFormatter } from '@superset-ui/core';
 import { SafeMarkdown } from '@superset-ui/core/components';
 import { extendedDayjs as dayjs } from '@superset-ui/core/utils/dates';
 import Handlebars from 'handlebars';
@@ -125,14 +126,14 @@ Handlebars.registerHelper(
     if (typeof number !== 'number') {
       return number;
     }
-    // Handlebars always passes its options object as the final argument, so a
-    // default parameter value would never apply when the locale is omitted.
-    // `toLocaleString` throws on an empty locale and on underscores (`de_DE`).
-    const resolvedLocale =
-      typeof locale === 'string' && locale
-        ? locale.replace(/_/g, '-')
-        : 'en-US';
-    return number.toLocaleString(resolvedLocale);
+    // Handlebars always passes its options object as the final argument, so
+    // `locale` is only a locale when it is a string. Without one, follow the
+    // deployment's `D3_FORMAT` config like other charts do, not the browser.
+    if (typeof locale !== 'string' || !locale) {
+      return getNumberFormatter(',.3~f')(number);
+    }
+    // `toLocaleString` throws on underscores (`de_DE`).
+    return number.toLocaleString(locale.replace(/_/g, '-'));
   },
 );
 

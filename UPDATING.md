@@ -176,6 +176,11 @@ assists people when migrating to a new version.
   kept groups rather than the whole dataset, as in 6.1.0. This applies to engines
   with native `GROUPING SETS` support and no explicit series limit; the per-level
   fallback used by other engines is unchanged for now.
+- [48602](https://github.com/apache/superset/pull/48602): In Handlebars charts,
+  `{{formatNumber value}}` without a locale now follows the deployment's
+  `D3_FORMAT` config, which is US style (`1,234.5`) when unset. It used to follow
+  each viewer's browser locale, so existing charts may show different separators.
+  To keep a specific format, pass a locale: `{{formatNumber value 'de-DE'}}`.
 - `PUT /api/v1/tag/<pk>` (and the Edit Tag modal, which calls it) now follows
   the same rules as tag deletion for a tag's name and description. Only an
   admin or the user who created a custom tag can change them: anyone else

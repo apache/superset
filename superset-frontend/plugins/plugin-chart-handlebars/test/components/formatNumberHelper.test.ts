@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { getNumberFormatterRegistry } from '@superset-ui/core';
 import Handlebars from 'handlebars';
 
 // Importing the viewer registers the `formatNumber` helper.
@@ -24,22 +25,41 @@ import '../../src/components/Handlebars/HandlebarsViewer';
 const renderTemplate = (template: string, context: Record<string, unknown>) =>
   Handlebars.compile(template)(context);
 
+// The registry keeps each formatter it has built, so the default one has to be
+// dropped for a new `D3_FORMAT` to apply. The app sets it once, at startup.
+const setD3Format = (d3Format: { decimal?: string; thousands?: string }) =>
+  getNumberFormatterRegistry().setD3Format(d3Format).remove(',.3~f');
+
 afterEach(() => {
-  jest.restoreAllMocks();
+  setD3Format({});
 });
 
-test('formats with en-US when the template passes no locale', () => {
-  // The runtime's own locale is often en-US, where the output alone cannot tell
-  // the documented default apart from falling back to the runtime's locale.
-  const toLocaleString = jest.spyOn(Number.prototype, 'toLocaleString');
-
+test('formats in US style when no locale is passed and D3_FORMAT is unset', () => {
   expect(renderTemplate('{{formatNumber value}}', { value: 1234567.891 })).toBe(
     '1,234,567.891',
   );
-  expect(toLocaleString).toHaveBeenCalledWith('en-US');
+  expect(renderTemplate('{{formatNumber value}}', { value: -1234.5 })).toBe(
+    '-1,234.5',
+  );
 });
 
-test('formats with en-US when the locale resolves to null', () => {
+test('follows D3_FORMAT when the template passes no locale', () => {
+  setD3Format({ decimal: ',', thousands: '.' });
+
+  expect(renderTemplate('{{formatNumber value}}', { value: 1234567.891 })).toBe(
+    '1.234.567,891',
+  );
+});
+
+test('prefers the locale the template passes over D3_FORMAT', () => {
+  setD3Format({ decimal: ',', thousands: '.' });
+
+  expect(
+    renderTemplate("{{formatNumber value 'en-US'}}", { value: 1234567.891 }),
+  ).toBe('1,234,567.891');
+});
+
+test('uses the default format when the locale resolves to null', () => {
   expect(
     renderTemplate('{{formatNumber value locale}}', {
       value: 1234.5,
@@ -48,7 +68,7 @@ test('formats with en-US when the locale resolves to null', () => {
   ).toBe('1,234.5');
 });
 
-test('formats with en-US when the locale resolves to an empty string', () => {
+test('uses the default format when the locale resolves to an empty string', () => {
   expect(
     renderTemplate('{{formatNumber value locale}}', {
       value: 1234.5,
