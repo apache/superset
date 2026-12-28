@@ -13727,6 +13727,20 @@ def test_cast_round_arguments_to_numeric(
     assert statement.format(comments=False).split() == expected_sql.split()
 
 
+def test_cast_round_widens_real_before_numeric() -> None:
+    """Widen REAL before NUMERIC to preserve its significant digits."""
+    statement = SQLStatement("SELECT ROUND(SUM(x), 2) FROM t", "postgresql")
+
+    assert statement.cast_round_arguments_to_numeric(widen_real=True)
+    assert (
+        statement.format(comments=False).split()
+        == (
+            "SELECT ROUND(CAST(CAST(SUM(x) AS DOUBLE PRECISION) AS DECIMAL), 2) FROM t"
+        ).split()
+    )
+    assert not statement.cast_round_arguments_to_numeric(widen_real=True)
+
+
 @pytest.mark.parametrize(
     "sql",
     [
