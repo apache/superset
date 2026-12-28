@@ -22572,5 +22572,9 @@ msgstr ""
 msgid "★ = opens by default for you. Only you see your views."
 msgstr ""
 
+#: superset/common/query_actions.py
+msgid "No numeric metric values returned for this range."
+msgstr ""
+
 msgid "⌘ + click"
 msgstr ""
