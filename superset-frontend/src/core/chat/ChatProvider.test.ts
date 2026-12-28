@@ -17,6 +17,7 @@
  * under the License.
  */
 import { createElement } from 'react';
+import { runExtensionFactory } from '../utils';
 import ChatProvider from './ChatProvider';
 
 const trigger = () => createElement('button', null, 'Bubble');
@@ -241,6 +242,137 @@ test('state reflects changes after registration and open', () => {
 
   expect(provider.isOpen()).toBe(true);
   expect(provider.getChat()?.id).toBe('acme.chat');
+});
+
+test.each([false, true])(
+  'undoes changes before registerChat without persisting them (initially open: %s)',
+  wasOpen => {
+    const provider = ChatProvider.getInstance();
+    const original = { id: 'original', name: 'Original' };
+    provider.registerChat(original, trigger, panel);
+    if (wasOpen) provider.open();
+    const changed = jest.fn();
+    provider.onDidChangeDisplayMode(changed);
+    const observed = jest.fn();
+    provider.subscribe(() =>
+      observed(provider.isOpen(), provider.getDisplayMode()),
+    );
+    const write = jest.spyOn(Storage.prototype, 'setItem');
+    const warn = jest.spyOn(console, 'warn').mockImplementation();
+    try {
+      expect(() =>
+        runExtensionFactory(() => {
+          provider.setDisplayMode('panel');
+          if (wasOpen) provider.close();
+          else provider.open();
+          provider.registerChat(
+            { id: 'broken', name: 'Broken' },
+            () => null,
+            () => null,
+          );
+          throw new Error('entry point failed');
+        }),
+      ).toThrow('entry point failed');
+
+      expect(provider.getChat()).toBe(original);
+      expect(provider.isOpen()).toBe(wasOpen);
+      expect(provider.getDisplayMode()).toBe('floating');
+      expect(changed.mock.calls).toEqual([['panel'], ['floating']]);
+      expect(observed).toHaveBeenLastCalledWith(wasOpen, 'floating');
+      expect(write).not.toHaveBeenCalled();
+    } finally {
+      write.mockRestore();
+      warn.mockRestore();
+    }
+  },
+);
+
+test('rollback restores the open chat before notifying unregister and close listeners', () => {
+  const provider = ChatProvider.getInstance();
+  const original = { id: 'original', name: 'Original' };
+  const failed = { id: 'broken', name: 'Broken' };
+  provider.registerChat(original, trigger, panel);
+  provider.open();
+  // A host listener opens the replacement independently of its entry point.
+  provider.onDidRegisterChat(chat => {
+    if (chat === failed) provider.open();
+  });
+  const unregistered = jest.fn();
+  provider.onDidUnregisterChat(chat => {
+    if (chat === failed) {
+      unregistered(
+        provider.getChat(),
+        provider.getTrigger(),
+        provider.getPanel(),
+        provider.isOpen(),
+      );
+    }
+  });
+  const closed = jest.fn();
+  provider.onDidClose(() => closed(provider.getChat(), provider.isOpen()));
+  const warn = jest.spyOn(console, 'warn').mockImplementation();
+  try {
+    expect(() =>
+      runExtensionFactory(() => {
+        provider.registerChat(
+          failed,
+          () => null,
+          () => null,
+        );
+        throw new Error('entry point failed');
+      }),
+    ).toThrow('entry point failed');
+    expect(unregistered).toHaveBeenCalledWith(original, trigger, panel, true);
+    expect(closed).toHaveBeenCalledTimes(2);
+    expect(closed).toHaveBeenLastCalledWith(original, true);
+    expect(provider.isOpen()).toBe(true);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test('rollback removes only the new subscription when a listener is reused', () => {
+  const provider = ChatProvider.getInstance();
+  const listener = jest.fn();
+  const context = {};
+  const chat = { id: 'temporary', name: 'Temporary' };
+  provider.onDidUnregisterChat(listener);
+  expect(() =>
+    runExtensionFactory(() => {
+      provider.onDidUnregisterChat(listener);
+      provider.onDidUnregisterChat(listener, context);
+      provider.registerChat(chat, trigger, panel).dispose();
+      throw new Error('entry point failed');
+    }),
+  ).toThrow('entry point failed');
+
+  // Disposing the temporary chat already emitted its unregistration.
+  expect(listener.mock.contexts).toEqual([undefined, context]);
+  provider.registerChat(chat, trigger, panel).dispose();
+  expect(listener.mock.contexts).toEqual([undefined, context, undefined]);
+});
+
+test('a successful activation persists only its final chat state', () => {
+  const provider = ChatProvider.getInstance();
+  const write = jest.spyOn(Storage.prototype, 'setItem');
+  try {
+    runExtensionFactory(() => {
+      provider.registerChat({ id: 'chat', name: 'Chat' }, trigger, panel);
+      provider.setDisplayMode('panel');
+      provider.open();
+      expect(write).not.toHaveBeenCalled();
+    });
+    expect(write).toHaveBeenCalledTimes(1);
+    jest.isolateModules(() => {
+      const { default: ReloadedProvider } =
+        jest.requireActual<typeof import('./ChatProvider')>('./ChatProvider');
+      const reloaded = ReloadedProvider.getInstance();
+      expect(reloaded.isOpen()).toBe(true);
+      expect(reloaded.getDisplayMode()).toBe('panel');
+    });
+  } finally {
+    write.mockRestore();
+  }
 });
 
 test('reset clears all state', () => {

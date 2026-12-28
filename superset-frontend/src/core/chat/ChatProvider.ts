@@ -100,6 +100,19 @@ class ChatProvider {
     this.stateSubscribers.forEach(fn => fn());
   }
 
+  private onStateRollback(restore: () => void): void {
+    onExtensionFailure(() => {
+      restore();
+      // The failed activation never committed its storage write.
+      this.stateSubscribers.forEach(fn => fn());
+    });
+  }
+
+  private openPanel(): void {
+    this.opened = true;
+    this.openEmitter.fire();
+  }
+
   private closePanel(): void {
     this.opened = false;
     this.closeEmitter.fire();
@@ -116,22 +129,20 @@ class ChatProvider {
       panel: previousPanel,
       opened: wasOpen,
     } = this;
-    const mode = this.getDisplayMode();
-    onExtensionFailure(() => {
-      if (this.chat) {
-        this.unregisterEmitter.fire(this.chat);
-        if (this.opened) this.closePanel();
-      }
+    this.onStateRollback(() => {
+      const { chat: failed, opened: failedOpen } = this;
       this.chat = previous;
       this.trigger = previousTrigger;
       this.panel = previousPanel;
       this.opened = wasOpen;
-      if (mode !== this.getDisplayMode()) this.modeEmitter.fire(mode);
+      if (failed) {
+        this.unregisterEmitter.fire(failed);
+        if (failedOpen) this.closeEmitter.fire();
+      }
       if (previous) {
         this.registerEmitter.fire(previous);
         if (wasOpen) this.openEmitter.fire();
       }
-      this.stateSubscribers.forEach(fn => fn());
     });
 
     if (this.chat) {
@@ -174,13 +185,14 @@ class ChatProvider {
 
   public open(): void {
     if (this.opened || !this.chat) return;
-    this.opened = true;
-    this.openEmitter.fire();
+    this.onStateRollback(() => this.closePanel());
+    this.openPanel();
     this.notifyState();
   }
 
   public close(): void {
     if (!this.opened || !this.chat) return;
+    this.onStateRollback(() => this.openPanel());
     this.closePanel();
     this.notifyState();
   }
@@ -194,7 +206,9 @@ class ChatProvider {
   }
 
   public setDisplayMode(displayMode: DisplayMode): void {
-    if (displayMode === this.modeEmitter.getCurrent()) return;
+    const previous = this.modeEmitter.getCurrent();
+    if (displayMode === previous) return;
+    this.onStateRollback(() => this.modeEmitter.fire(previous));
     this.modeEmitter.fire(displayMode);
     this.notifyState();
   }

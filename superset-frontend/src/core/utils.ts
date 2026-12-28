@@ -22,6 +22,7 @@ import { logging } from '@apache-superset/core/utils';
 type Callback = () => void;
 
 interface Activation {
+  readonly id: symbol;
   subscriptions: Callback[];
   undo: Callback[];
   commit: Set<Callback>;
@@ -35,7 +36,12 @@ let activation: Activation | undefined;
  */
 export function runExtensionFactory(factory: () => unknown): void {
   const parent = activation;
-  const scope: Activation = { subscriptions: [], undo: [], commit: new Set() };
+  const scope: Activation = {
+    id: Symbol(),
+    subscriptions: [],
+    undo: [],
+    commit: new Set(),
+  };
   activation = scope;
   try {
     factory();
@@ -87,6 +93,8 @@ export function setRegistration<K, V>(
   if (activation) {
     const previous = registry.get(key);
     activation.undo.push(() => {
+      // A listener outside this activation may have replaced the same key.
+      if (registry.get(key) !== value) return;
       if (previous === undefined) {
         registry.delete(key);
       } else {
@@ -118,30 +126,30 @@ export interface ValueEventEmitter<T> extends EventEmitter<T> {
  * every subsequent `fire`; a returned Disposable removes the listener.
  */
 export function createEventEmitter<T>(): EventEmitter<T> {
-  const listeners = new Set<Listener<T>>();
+  // A long-lived listener must not retain the activation's rollback callbacks.
+  const listeners = new Map<Listener<T>, symbol | undefined>();
   const subscribe: core.Event<T> = (listener, thisArgs) => {
     const bound = thisArgs ? listener.bind(thisArgs) : listener;
     const dispose = () => listeners.delete(bound);
     if (!listeners.has(bound)) {
+      listeners.set(bound, activation?.id);
       trackSubscription(dispose);
     }
-    listeners.add(bound);
     return { dispose };
   };
   return {
-    // Each listener is isolated. Listeners come from extensions as well as
-    // from the host, they are held in one set per event, and `fire` is called
-    // from the middle of operations that have already taken effect -- a page
-    // is in the registry before `onDidRegisterView` fires. Letting one throw
-    // would abort the rest of the notification, so a single bad listener
-    // would stop its peers being told and surface inside whichever extension
-    // happened to trigger the event, aborting that module's evaluation.
+    // A listener may contribute to its own activation. A host or sibling
+    // listener runs independently of the entry point that fired the event.
     fire: value =>
-      listeners.forEach(fn => {
+      listeners.forEach((owner, fn) => {
+        const current = activation;
+        if (owner !== current?.id) activation = undefined;
         try {
           fn(value);
         } catch (error) {
           logging.error('An event listener threw; continuing.', error);
+        } finally {
+          activation = current;
         }
       }),
     subscribe,

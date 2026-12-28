@@ -26,6 +26,7 @@ import { commands } from 'src/core/commands';
 import { deferredWrites, hasDeferralOracle } from 'src/core/deferredWrites';
 import { editors } from 'src/core/editors';
 import { menus } from 'src/core/menus';
+import { onExtensionFailure } from 'src/core/utils';
 import { views } from 'src/core/views';
 import ExtensionsLoader, { LoadedExtension } from './ExtensionsLoader';
 import type { Namespaces } from './Namespaces';
@@ -412,6 +413,103 @@ test.each([false, true])(
     }
   },
 );
+
+test.each([false, true])(
+  "a failed extension keeps another extension's listener registration (same command id: %s)",
+  async sameId => {
+    const command = { id: 'healthy.run', title: 'Run', description: '' };
+    const disposables: Array<{ dispose: () => void }> = [];
+    const logged = jest.spyOn(logging, 'error').mockImplementation();
+    const warn = jest.spyOn(logging, 'warn').mockImplementation();
+    try {
+      await loadRemote('healthy', api => {
+        disposables.push(
+          api.views.onDidRegisterView(() => {
+            disposables.push(
+              api.commands.registerCommand(command, () => 'healthy'),
+            );
+          }),
+        );
+      });
+      const loaded = await loadRemote('broken', api => {
+        if (sameId) {
+          api.commands.registerCommand(
+            { ...command, title: 'Broken' },
+            () => 'broken',
+          );
+        }
+        api.views.registerView(
+          { id: 'x', name: 'X' },
+          'sqllab.panels',
+          () => null,
+        );
+        throw new Error('entry point failed');
+      });
+
+      expect(loaded).toBe(false);
+      expect(views.getViews('sqllab.panels')).toBeUndefined();
+      expect(commands.getCommand(command.id)).toBe(command);
+      await expect(commands.executeCommand(command.id)).resolves.toBe(
+        'healthy',
+      );
+    } finally {
+      disposables.forEach(item => item.dispose());
+      logged.mockRestore();
+      warn.mockRestore();
+    }
+  },
+);
+
+test('a failed extension rolls back its own listener after a foreign listener throws', async () => {
+  const command = { id: 'broken.run', title: 'Run', description: '' };
+  const foreign = views.onDidRegisterView(() => {
+    throw new Error('listener failed');
+  });
+  const logged = jest.spyOn(logging, 'error').mockImplementation();
+  const registered = jest.fn();
+  try {
+    const loaded = await loadRemote('broken', api => {
+      api.views.onDidRegisterView(() => {
+        api.commands.registerCommand(command, () => 'broken');
+        registered();
+      });
+      api.views.registerView(
+        { id: 'x', name: 'X' },
+        'sqllab.panels',
+        () => null,
+      );
+      throw new Error('entry point failed');
+    });
+
+    expect(loaded).toBe(false);
+    expect(registered).toHaveBeenCalledTimes(1);
+    expect(commands.getCommand(command.id)).toBeUndefined();
+  } finally {
+    foreign.dispose();
+    logged.mockRestore();
+  }
+});
+
+test('a failed restore keeps the original error and does not stop rollback', async () => {
+  const failed = new Error('entry point failed');
+  const cleanup = new Error('cleanup failed');
+  const restored = jest.fn();
+  const logged = jest.spyOn(logging, 'error').mockImplementation();
+  try {
+    await loadRemote('broken', () => {
+      onExtensionFailure(restored);
+      onExtensionFailure(() => {
+        throw cleanup;
+      });
+      throw failed;
+    });
+    expect(restored).toHaveBeenCalledTimes(1);
+    expect(logged).toHaveBeenCalledWith(expect.any(String), cleanup);
+    expect(logged).toHaveBeenLastCalledWith(expect.any(String), failed);
+  } finally {
+    logged.mockRestore();
+  }
+});
 
 test('a rejected view rolls back earlier contributions and subscriptions', async () => {
   const component = () => null;
