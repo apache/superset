@@ -1471,6 +1471,9 @@ async def test_query_dataset_builds_the_scoped_query(
                         "colnames": ["count"],
                         "coltypes": [0],
                         "rowcount": 1,
+                        "applied_filters": [{"column": "client"}],
+                        "from_dttm": 1,
+                        "to_dttm": 2,
                     }
                 ]
             },

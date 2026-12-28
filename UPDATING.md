@@ -24,6 +24,13 @@ assists people when migrating to a new version.
 
 ## Next
 
+- With a dashboard filter scope active (`X-Superset-Dashboard-Scope`), the MCP
+  `query_dataset` and `get_table` tools now refuse to return rows unless the
+  query engine reports each dashboard filter as applied. A virtual dataset whose
+  Jinja template consumes a filter value previously returned rows without that
+  filter; it now fails with a `filter_not_applied` tool error. Filters the
+  caller sends to `query_dataset` keep `strict_filters` as an opt-in.
+
 - Charts backed by schema-less virtual datasets or SQL queries gain a cache-key
   entry for the resolved schema, even when no row-level security rule applies.
   Affected charts are recomputed once after upgrading; subsequent requests reuse

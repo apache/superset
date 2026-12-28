@@ -43,6 +43,9 @@ from tests.unit_tests.mcp_service.chart.query_result_fixtures import (
 query_dataset_module = importlib.import_module(
     "superset.mcp_service.dataset.tool.query_dataset"
 )
+get_table_module = importlib.import_module(
+    "superset.mcp_service.semantic_layer.tool.get_table"
+)
 
 
 @pytest.fixture(autouse=True)
@@ -424,6 +427,11 @@ def _real_sql_builder(
 
     with (
         patch.object(query_dataset_module, "resolve_dataset", return_value=dataset),
+        patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset),
+        patch.object(
+            get_table_module, "user_can_view_data_model_metadata", return_value=True
+        ),
+        patch.object(get_table_module, "execute_tabular_query", side_effect=execute),
         patch.object(database, "get_sqla_engine", return_value=engine_context),
         patch.object(dataset, "get_sqla_row_level_filters", return_value=[]),
         patch.object(
@@ -795,11 +803,17 @@ async def test_unmarked_main_time_column_warning_is_not_circular(
     "app", [{"FEATURE_FLAGS": {"ENABLE_TEMPLATE_PROCESSING": True}}], indirect=True
 )
 @pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("tool", ["query_dataset", "get_table"])
 @pytest.mark.asyncio
-async def test_dashboard_filter_consumed_by_template_is_not_reported_applied(
+async def test_dashboard_filter_consumed_by_template_is_refused(
     strict: bool,
+    tool: str,
 ) -> None:
-    """Dashboard-injected filters use the same engine evidence as caller filters."""
+    """A dashboard filter a template consumed is refused whatever the caller set.
+
+    The model cannot see the scope header, so it cannot opt into
+    ``strict_filters`` for the filter; the unscoped rows are never returned.
+    """
     from tests.unit_tests.mcp_service.test_dashboard_scope import (
         dashboard,
         encode,
@@ -818,17 +832,30 @@ async def test_dashboard_filter_consumed_by_template_is_not_reported_applied(
             side_effect=query_dataset_module.resolve_dataset,
         ),
     ):
-        payload, _ = await _call({"strict_filters": strict})
+        async with Client(mcp) as client:
+            result = await client.call_tool(
+                tool,
+                {
+                    "request": {
+                        "dataset_id": 7,
+                        "metrics": ["count"],
+                        **(
+                            {"strict_filters": strict}
+                            if tool == "query_dataset"
+                            else {}
+                        ),
+                    }
+                },
+                raise_on_error=False,
+            )
+    text = result.content[0].text
     assert "region = 'east'" not in compiled[0]
-    if strict:
-        assert payload["error_type"] == "FilterNotApplied"
-        assert "Filter region == was unresolved" in payload["error"]
-        assert "data" not in payload
-    else:
-        assert payload["data"] == ROWS
-        assert payload["filter_status"][0]["status"] == "unresolved"
-        assert "template" in payload["filter_status"][0]["reason"]
-        assert any("Filter region == was unresolved" in w for w in payload["warnings"])
+    assert result.is_error
+    assert "filter_not_applied" in text
+    assert "region == was unresolved" in text
+    assert "template" in text
+    assert "Use the dashboard's charts" in text
+    assert "west" not in text
 
 
 @pytest.mark.asyncio

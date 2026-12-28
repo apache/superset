@@ -24,6 +24,7 @@ dimensions without requiring a saved chart.
 
 import logging
 import time
+from collections.abc import Sequence
 from typing import Any, cast, Literal
 
 from fastmcp import Context
@@ -63,6 +64,10 @@ from superset.mcp_service.chart.validation.dataset_validator import (
 from superset.mcp_service.common.temporal_filter_values import (
     invalid_temporal_filter_value,
 )
+from superset.mcp_service.dashboard_scope import (
+    MCPDashboardScopeError,
+    raise_for_unapplied_scope,
+)
 from superset.mcp_service.dataset.dataset_utils import (
     resolve_dataset,
     SQL_DATASET_SOURCE_GUIDANCE,
@@ -83,6 +88,7 @@ from superset.mcp_service.privacy import (
     requires_data_model_metadata_access,
     user_can_view_data_model_metadata,
 )
+from superset.mcp_service.semantic_layer.schemas import GetTableFilter
 from superset.mcp_service.utils.cache_utils import get_cache_status_from_result
 from superset.mcp_service.utils.oauth2_utils import build_oauth2_redirect_message
 from superset.mcp_service.utils.response_utils import format_data_columns
@@ -153,7 +159,7 @@ def _time_range_status(
 
 
 def _filter_status(
-    filters: list[QueryDatasetFilter],
+    filters: Sequence[QueryDatasetFilter | GetTableFilter],
     query_result: dict[str, Any],
     *,
     time_column: str | None,
@@ -725,6 +731,13 @@ async def _query_dataset(  # noqa: C901
                     "Dataset setting always_filter_main_dttm also applies the "
                     f"primary time bounds to main datetime column '{main_dttm_col}'."
                 )
+        # Dashboard-scope filters are strict whatever the caller asked for.
+        raise_for_unapplied_scope(
+            effective_filters,
+            filter_status,
+            request=request,
+            time_column=granularity,
+        )
         unapplied = _describe_unapplied(filter_status)
         if unapplied and request.strict_filters:
             await ctx.warning("Strict filter check failed")
@@ -968,6 +981,9 @@ async def _finalized_query_dataset(
     try:
         with limit_path("mcp"):
             response = await _query_dataset(request, ctx)
+    except MCPDashboardScopeError:
+        # A deliberate refusal reaches the caller as an error result.
+        raise
     except Exception:
         _log_dataset_failure("Unhandled exception while querying a dataset")
         response = _dataset_internal_error()

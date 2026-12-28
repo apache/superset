@@ -439,6 +439,17 @@ While a scope with active filters is present:
   dashboard overrides are merged; no query is run.
   Without an applicable dashboard time window, no chart temporal target is
   required, and model-supplied time filtering behaves as before.
+- The dashboard's filters are strict for `query_dataset` and `get_table`
+  (datasets): the query engine must report each of them as applied. A dataset
+  whose Jinja template reads a filter value (for example
+  `filter_values('region', remove_filter=True)`) can drop that filter from the
+  query, and the engine reports a column a template consumed as unresolved
+  whether or not the template applied it. In that case the call fails with a
+  tool error that includes `filter_not_applied` and no rows are returned, so
+  rows the dashboard excludes never reach the model. A template that does apply
+  the value is refused too (a known limitation); use the dashboard's charts
+  for those datasets. Caller-supplied filters retain their existing behavior:
+  `query_dataset` checks them strictly only when `strict_filters` is enabled.
 - Writes that change what charts or datasets query (adding a chart to a
   dashboard, saving a chart, defining a virtual dataset, editing a dataset or
   metric, restoring a chart or dataset) are refused while the scope is
