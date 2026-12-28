@@ -1280,6 +1280,34 @@ def test_copy_dashboard_keeps_description_and_theme(session: Session) -> None:
     assert copy.slug is None
 
 
+def test_copy_dashboard_from_a_version_leaves_out_description_and_theme(
+    session: Session,
+) -> None:
+    """A version fork must not mix in the source's live description and theme."""
+    Dashboard.metadata.create_all(session.get_bind())
+    source = _make_dashboard("copy-version", 1)
+    source.description = "Quarterly revenue"
+    source.theme = Theme(theme_name="brand", json_data="{}")
+    session.commit()
+
+    with (
+        patch.object(security_manager, "is_editor", return_value=True),
+        patch.object(security_manager, "is_admin", return_value=True),
+        patch.object(dashboard_dao, "g", MagicMock(user=None)),
+    ):
+        copy = DashboardDAO.copy_dashboard(
+            source,
+            {
+                "dashboard_title": "copy",
+                "json_metadata": "{}",
+                "replace_metadata": True,
+            },
+        )
+
+    assert copy.description is None
+    assert copy.theme_id is None
+
+
 def _make_dataset_dashboard(slug: str, n_datasets: int) -> Dashboard:
     """A dashboard with one chart on each of n_datasets datasets.
 
