@@ -26,6 +26,7 @@ from unittest.mock import Mock, patch
 import click
 import pytest
 from click.testing import CliRunner, Result
+
 from superset_extensions_cli.cli import (
     app,
     build_manifest,
@@ -34,7 +35,6 @@ from superset_extensions_cli.cli import (
     copy_frontend_dist,
     init_frontend_deps,
 )
-
 from tests.utils import (
     assert_directory_exists,
     assert_file_exists,
@@ -335,7 +335,7 @@ def test_init_frontend_deps_runs_npm_i_when_missing(
     # Should validate npm and run npm ci
     mock_validate_npm.assert_called_once()
     mock_run.assert_called_once_with(
-        ["npm", "i", "--legacy-peer-deps"], cwd=frontend_dir, text=True
+        ["npm", "i", "--legacy-peer-deps"], cwd=frontend_dir, check=False, text=True
     )
 
 
@@ -482,7 +482,7 @@ def test_run_frontend_build_with_output_messages(isolated_filesystem):
 
         assert result.returncode == 0
         mock_run.assert_called_once_with(
-            ["npm", "run", "build"], cwd=frontend_dir, text=True
+            ["npm", "run", "build"], cwd=frontend_dir, check=False, text=True
         )
 
 

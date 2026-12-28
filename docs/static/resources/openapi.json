@@ -2607,7 +2607,7 @@
             "type": "integer"
           },
           "warning": {
-            "description": "Warning message when results were truncated",
+            "description": "Advisory warning about the query result, including truncation or NULL metrics",
             "nullable": true,
             "type": "string"
           }
@@ -3951,7 +3951,7 @@
             "type": "array"
           },
           "now": {
-            "description": "The server clock, naive ISO.",
+            "description": "The server clock, naive ISO. A chart on a dataset with a timezone is judged on that zone's clock instead.",
             "type": "string"
           },
           "timezone": {
@@ -9948,6 +9948,10 @@
           },
           "end_time": {
             "type": "number"
+          },
+          "error_message": {
+            "nullable": true,
+            "type": "string"
           },
           "executed_sql": {
             "type": "string"
