@@ -19,6 +19,7 @@
 
 import json  # noqa: TID251
 import logging
+from functools import partial
 from types import SimpleNamespace
 from typing import Any, cast, Optional
 from unittest.mock import MagicMock
@@ -55,7 +56,11 @@ from superset.common.query_context import QueryContext
 from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import Database, SqlaTable
 from superset.errors import SupersetErrorType
-from superset.exceptions import SupersetSecurityException
+from superset.exceptions import (
+    OAuth2Error,
+    OAuth2RedirectError,
+    SupersetSecurityException,
+)
 from superset.extensions import appbuilder
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
@@ -8382,6 +8387,7 @@ def _catalog_reference_database(
 def _catalog_reference_security_manager(
     mocker: MockerFixture, granted: set[str]
 ) -> SupersetSecurityManager:
+    """Build a security manager with explicit data-access grants only."""
     sm = SupersetSecurityManager(appbuilder)
     mocker.patch.object(sm, "can_access_database", return_value=False)
     mocker.patch.object(sm, "is_guest_user", return_value=False)
@@ -8391,9 +8397,11 @@ def _catalog_reference_security_manager(
     return sm
 
 
+@pytest.mark.parametrize("raw_sql", [False, True])
 def test_raise_for_access_catalog_reference_checks_engine_named_schema(
     mocker: MockerFixture,
     app_context: None,
+    raw_sql: bool,
 ) -> None:
     """
     ``OTHERDB..SALES`` on Snowflake reads ``OTHERDB.PUBLIC.SALES``, whatever schema
@@ -8416,18 +8424,43 @@ def test_raise_for_access_catalog_reference_checks_engine_named_schema(
 
     # a grant on the default schema of that catalog is not the schema read
     sm = _catalog_reference_security_manager(mocker, {"[db].[OTHERDB].[ANALYTICS]"})
+    check_access = (
+        partial(
+            sm.raise_for_access,
+            database=database,
+            sql="SELECT 1",
+            rendered_sql=query.sql,
+            catalog=query.catalog,
+            schema=query.schema,
+            allow_editorship=False,
+        )
+        if raw_sql
+        else partial(sm.raise_for_access, query=query)
+    )
     with pytest.raises(SupersetSecurityException) as excinfo:
-        sm.raise_for_access(query=query)
+        check_access()
     assert "OTHERDB.PUBLIC.SALES" in str(excinfo.value)
 
     # a grant on the schema the engine reads is
     sm = _catalog_reference_security_manager(mocker, {"[db].[OTHERDB].[PUBLIC]"})
-    sm.raise_for_access(query=query)
+    if raw_sql:
+        sm.raise_for_access(
+            database=database,
+            sql="SELECT 1",
+            rendered_sql=query.sql,
+            catalog=query.catalog,
+            schema=query.schema,
+            allow_editorship=False,
+        )
+    else:
+        sm.raise_for_access(query=query)
 
 
+@pytest.mark.parametrize("table_entry", [False, True])
 def test_raise_for_access_catalog_reference_strict_matches_engine_named_schema(
     mocker: MockerFixture,
     app_context: None,
+    table_entry: bool,
 ) -> None:
     """
     Under strict scoping, ``OTHERDB..SALES`` matches the dataset on
@@ -8452,7 +8485,14 @@ def test_raise_for_access_catalog_reference_strict_matches_engine_named_schema(
     )
     sm = _catalog_reference_security_manager(mocker, {"[db].[SALES](id:1)"})
 
-    sm.raise_for_access(query=query, force_dataset_match=True)
+    if table_entry:
+        sm.raise_for_access(
+            database=database,
+            table=Table("SALES", None, "OTHERDB"),
+            force_dataset_match=True,
+        )
+    else:
+        sm.raise_for_access(query=query, force_dataset_match=True)
     lookup.assert_called_once_with(
         database, "SALES", schema="PUBLIC", catalog="OTHERDB"
     )
@@ -8479,13 +8519,19 @@ def test_raise_for_access_catalog_only_table_uses_engine_named_schema(
     with pytest.raises(SupersetSecurityException):
         sm.raise_for_access(database=database, table=table)
 
+    assert not sm.can_access_table(database, table)
+
     sm = _catalog_reference_security_manager(mocker, {"[db].[OTHERDB].[PUBLIC]"})
     sm.raise_for_access(database=database, table=table)
 
+    assert sm.can_access_table(database, table)
 
+
+@pytest.mark.parametrize("table_entry", [False, True])
 def test_raise_for_access_catalog_reference_unknown_schema_needs_every_schema(
     mocker: MockerFixture,
     app_context: None,
+    table_entry: bool,
 ) -> None:
     """
     When the engine does not say which schema ``OTHERDB..SALES`` is read from, the
@@ -8507,24 +8553,45 @@ def test_raise_for_access_catalog_reference_unknown_schema_needs_every_schema(
     )
 
     sm = _catalog_reference_security_manager(mocker, {"[db].[otherdb].[one]"})
+    check_access = (
+        partial(
+            sm.raise_for_access,
+            database=database,
+            table=Table("sales", None, "otherdb"),
+        )
+        if table_entry
+        else partial(sm.raise_for_access, query=query)
+    )
     with pytest.raises(SupersetSecurityException) as excinfo:
-        sm.raise_for_access(query=query)
+        check_access()
     assert "otherdb.two.sales" in str(excinfo.value)
     assert "otherdb.one.sales" not in str(excinfo.value)
 
     sm = _catalog_reference_security_manager(
         mocker, {"[db].[otherdb].[one]", "[db].[otherdb].[two]"}
     )
-    sm.raise_for_access(query=query)
+    if table_entry:
+        sm.raise_for_access(database=database, table=Table("sales", None, "otherdb"))
+    else:
+        sm.raise_for_access(query=query)
 
     sm = _catalog_reference_security_manager(mocker, {"[db].[otherdb]"})
     mocker.patch.object(sm, "can_access_catalog_scoped", return_value=True)
-    sm.raise_for_access(query=query)
+    if table_entry:
+        sm.raise_for_access(database=database, table=Table("sales", None, "otherdb"))
+    else:
+        sm.raise_for_access(query=query)
 
 
+@pytest.mark.parametrize("schemas", [set(), RuntimeError("down")])
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("table_entry", [False, True])
 def test_raise_for_access_catalog_reference_unlistable_schemas_fail_closed(
     mocker: MockerFixture,
     app_context: None,
+    table_entry: bool,
+    schemas: set[str] | Exception,
+    strict: bool,
 ) -> None:
     """
     When the schemas of the catalog can't be listed, the table is not matched to a
@@ -8535,7 +8602,7 @@ def test_raise_for_access_catalog_reference_unlistable_schemas_fail_closed(
         return_value=[SimpleNamespace(is_virtual=False, perm="[db].[sales](id:1)")],
     )
     database = _catalog_reference_database(
-        mocker, "postgresql://u:p@host/currentdb", "public", RuntimeError("down")
+        mocker, "postgresql://u:p@host/currentdb", "public", schemas
     )
     query = SimpleNamespace(
         database=database,
@@ -8546,5 +8613,43 @@ def test_raise_for_access_catalog_reference_unlistable_schemas_fail_closed(
     sm = _catalog_reference_security_manager(
         mocker, {"[db].[otherdb].[public]", "[db].[sales](id:1)"}
     )
+    check_access = (
+        partial(
+            sm.raise_for_access,
+            database=database,
+            table=Table("sales", None, "otherdb"),
+            force_dataset_match=strict,
+        )
+        if table_entry
+        else partial(sm.raise_for_access, query=query, force_dataset_match=strict)
+    )
     with pytest.raises(SupersetSecurityException):
-        sm.raise_for_access(query=query)
+        check_access()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        OAuth2Error("provider unavailable"),
+        OAuth2RedirectError(
+            "https://example.com/authorize", "test-tab", "https://example.com/callback"
+        ),
+    ],
+)
+def test_catalog_reference_preserves_oauth_errors(
+    mocker: MockerFixture,
+    app_context: None,
+    error: Exception,
+) -> None:
+    """Schema discovery must preserve authentication errors rather than deny access."""
+    mocker.patch(
+        "superset.connectors.sqla.models.SqlaTable.query_datasources_by_name",
+        return_value=[],
+    )
+    database = _catalog_reference_database(
+        mocker, "postgresql://u:p@host/currentdb", "public", error
+    )
+    sm = _catalog_reference_security_manager(mocker, set())
+    with pytest.raises(type(error)) as excinfo:
+        sm.raise_for_access(database=database, table=Table("sales", None, "otherdb"))
+    assert excinfo.value is error
