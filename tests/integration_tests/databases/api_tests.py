@@ -1269,8 +1269,9 @@ class TestDatabaseApi(SupersetTestCase):
                 ) as token,
                 mock.patch(
                     "sqlalchemy_bigquery.BigQueryDialect.do_ping",
-                    side_effect=lambda conn: conn.dbapi_connection._client.location
-                    == "EU",
+                    side_effect=lambda conn: (
+                        conn.dbapi_connection._client.location == "EU"
+                    ),
                 ) as ping,
             ):
                 # The modal tests the URI and edited Secure Extra before saving.
