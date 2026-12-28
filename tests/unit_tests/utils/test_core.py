@@ -1515,6 +1515,7 @@ def test_merge_extra_filters_ignores_empty_filters():
             {"col": "a", "op": "in", "val": ""},
             {"col": "B", "op": "==", "val": []},
             {"col": "c", "op": "==", "val": None},
+            {"col": "d", "val": None},
         ]
     }
     expected = {"adhoc_filters": [], "applied_time_extras": {}}
@@ -1535,6 +1536,54 @@ def test_merge_extra_filters_keeps_falsy_values(val: Any) -> None:
     assert adhoc_filter["comparator"] == val
     assert type(adhoc_filter["comparator"]) is type(val)
     assert adhoc_filter["isExtra"] is True
+
+
+@pytest.mark.parametrize("op", ["IS NULL", "IS NOT NULL"])
+@pytest.mark.parametrize("filtr", [{"val": None}, {"val": ""}, {}])
+def test_merge_extra_filters_keeps_no_value_operators(
+    op: str, filtr: dict[str, Any]
+) -> None:
+    # IS NULL / IS NOT NULL carry no value, so a missing or empty ``val``
+    # must not drop them (or raise a KeyError).
+    form_data = {"extra_filters": [{"col": "region", "op": op, **filtr}]}
+    merge_extra_filters(form_data)
+    assert len(form_data["adhoc_filters"]) == 1
+    adhoc_filter = form_data["adhoc_filters"][0]
+    assert adhoc_filter["subject"] == "region"
+    assert adhoc_filter["operator"] == op
+    assert adhoc_filter["comparator"] == filtr.get("val")
+    assert adhoc_filter["isExtra"] is True
+    assert "extra_filters" not in form_data
+
+
+def test_merge_extra_filters_ignores_missing_value() -> None:
+    # Operators that need a value still skip an entry that has none.
+    form_data = {"extra_filters": [{"col": "region", "op": "=="}]}
+    merge_extra_filters(form_data)
+    assert form_data == {"adhoc_filters": [], "applied_time_extras": {}}
+
+
+@pytest.mark.parametrize(
+    "existing_op,expected_count",
+    [("IS NULL", 1), ("IS NOT NULL", 2)],
+)
+def test_merge_extra_filters_dedupes_no_value_operators(
+    existing_op: str, expected_count: int
+) -> None:
+    form_data = {
+        "adhoc_filters": [
+            {
+                "clause": "WHERE",
+                "comparator": None,
+                "expressionType": "SIMPLE",
+                "operator": existing_op,
+                "subject": "region",
+            }
+        ],
+        "extra_filters": [{"col": "region", "op": "IS NULL", "val": None}],
+    }
+    merge_extra_filters(form_data)
+    assert len(form_data["adhoc_filters"]) == expected_count
 
 
 @pytest.mark.parametrize(
