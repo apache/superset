@@ -52,7 +52,7 @@ def upgrade() -> None:
         Column("verbose_name", String(1024)),
         Column("description", MediumText()),
         Column("warning_text", Text),
-        Column("table_id", Integer),
+        Column("table_id", Integer, nullable=False),
         Column("expression", MediumText(), nullable=False),
         Column("extra", Text),
         Column("created_on", DateTime, nullable=True),

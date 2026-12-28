@@ -1992,7 +1992,9 @@ class SqlFilter(AuditMixinNullable, ImportExportMixin, CertificationMixin, Model
     verbose_name = Column(String(1024))
     description = Column(utils.MediumText())
     warning_text = Column(Text)
-    table_id = Column(Integer, ForeignKey("tables.id", ondelete="CASCADE"))
+    table_id = Column(
+        Integer, ForeignKey("tables.id", ondelete="CASCADE"), nullable=False
+    )
     expression = Column(utils.MediumText(), nullable=False)
     extra = Column(Text)
 
