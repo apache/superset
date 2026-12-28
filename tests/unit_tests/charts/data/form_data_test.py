@@ -129,7 +129,10 @@ def _adhoc_axis_request() -> tuple[SqlaTable, dict[str, Any]]:
         table_name="events",
         main_dttm_col="ds",
         database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
-        columns=[TableColumn(column_name="ds", type="DATETIME", is_dttm=True)],
+        columns=[
+            TableColumn(column_name="ds", type="DATETIME", is_dttm=True),
+            TableColumn(column_name="ds_end", type="DATETIME", is_dttm=True),
+        ],
     )
     x_axis = {
         "columnType": "BASE_AXIS",
@@ -193,9 +196,22 @@ def test_inferred_time_column_publishes_the_request_time_range() -> None:
     assert built_column_time == request_column_time
 
 
-@pytest.mark.parametrize("time_column", [None, "ds"])
+@pytest.mark.parametrize(
+    "layer",
+    [
+        {"timeColumn": None},
+        {"timeColumn": "ds"},
+        # An Interval layer swaps the range filters for one-sided overlap
+        # bounds after the recorded filters are cleared.
+        {
+            "annotationType": "INTERVAL",
+            "timeColumn": "ds",
+            "intervalEndColumn": "ds_end",
+        },
+    ],
+)
 def test_annotation_time_range_replaces_the_folded_range(
-    time_column: str | None,
+    layer: dict[str, Any],
 ) -> None:
     """A layer's time range is the one Jinja sees on its source chart.
 
@@ -211,7 +227,7 @@ def test_annotation_time_range_replaces_the_folded_range(
         query_context = QueryContextFactory().create(**deepcopy(request_body))
 
     layer_range = "2024-03-01 : 2024-03-05"
-    _apply_time_range(query_context, layer_range, {"timeColumn": time_column})
+    _apply_time_range(query_context, layer_range, layer)
 
     with current_app.test_request_context():
         set_query_context_form_data(query_context, 7, "table")
@@ -220,7 +236,13 @@ def test_annotation_time_range_replaces_the_folded_range(
         assert cache.get_time_filter("ds").time_range == layer_range
         ranges = [filter_["val"] for filter_ in ExtraCache().get_filters("ds")]
 
-    assert ranges == ([layer_range] if time_column else [])
+    assert ranges == ([layer_range] if layer["timeColumn"] else [])
+    if "intervalEndColumn" in layer:
+        # The overlap bounds, not the layer's range as a whole.
+        assert [
+            (filter_["col"], filter_["val"])
+            for filter_ in query_context.queries[0].filter
+        ] == [("ds", " : 2024-03-05 00:00:00"), ("ds_end", "2024-03-01 00:00:00 : ")]
 
 
 def test_query_context_form_data_accepts_explicit_time_range() -> None:
