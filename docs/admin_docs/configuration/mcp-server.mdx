@@ -2270,6 +2270,9 @@ unless every error is `NoData` (the chart's query ran and matched no rows).
   for it. Modern chart axes, including Waterfall and ECharts Time-series,
   carry the consumed grain in `BASE_AXIS.timeGrain`; they do not require
   legacy `granularity` or `is_timeseries` fields to confirm that override.
+  A categorical dataset column on that axis does not consume the grain,
+  even if another dataset column is temporal; its override remains
+  `unresolved` and strict mode refuses it.
   A grain retained only in query extras, without a timeseries or
   grouped temporal column using it, remains `unresolved`; strict mode refuses
   that dormant override.

@@ -2707,6 +2707,99 @@ def test_modern_axis_time_grain_override_is_applied(
             assert strict_filter_error(statuses) is None
 
 
+@pytest.mark.parametrize("viz_type", ["waterfall", "echarts_timeseries_line"])
+@pytest.mark.parametrize("path", ["form_data", "saved_query_context"])
+def test_categorical_axis_time_grain_override_is_unresolved(
+    session: Session, viz_type: str, path: str
+) -> None:
+    """An unrelated temporal column cannot confirm a categorical axis grain."""
+    import sqlite3
+
+    from superset.charts.schemas import ChartDataQueryObjectSchema
+    from superset.common.query_actions import _filter_status
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+    from superset.mcp_service.common.result_evidence import (
+        chart_filter_statuses,
+        strict_filter_error,
+    )
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    dataset = SqlaTable(
+        id=7,
+        table_name="orders",
+        columns=[
+            TableColumn(column_name="order_date", is_dttm=1, type="TIMESTAMP"),
+            TableColumn(column_name="region", type="VARCHAR"),
+        ],
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+        main_dttm_col="order_date",
+        database=Database(id=1, database_name="db", sqlalchemy_uri="sqlite://"),
+    )
+    form_data = {
+        "viz_type": viz_type,
+        "datasource": "7__table",
+        "x_axis": "region",
+        "metric": "count",
+        "metrics": ["count"],
+        "time_grain_sqla": "P1M",
+        "adhoc_filters": [],
+    }
+    sql_by_grain: dict[str, str] = {}
+    reports_by_grain: dict[str, list[dict[str, Any]]] = {}
+    for grain in ("P1D", "P1W"):
+        extra_form_data = {"time_grain_sqla": grain}
+        with patch(
+            "superset.mcp_service.chart.chart_helpers.resolve_datasource_engine",
+            return_value="sqlite",
+        ):
+            queries = build_query_dicts_from_form_data(
+                form_data,
+                7,
+                "table",
+                extra_form_data=extra_form_data if path == "form_data" else None,
+            )
+            if path == "saved_query_context":
+                for query in queries:
+                    merge_extra_form_data_filters_into_query(
+                        query, extra_form_data, 7, "table"
+                    )
+
+        assert len(queries) == 1
+        query = queries[0]
+        assert not query.get("granularity")
+        assert not query.get("is_timeseries")
+        assert query["columns"][0]["columnType"] == "BASE_AXIS"
+        assert query["columns"][0]["timeGrain"] == grain
+        loaded = ChartDataQueryObjectSchema().load(query)
+        query_object = QueryObject(datasource=dataset, **loaded)
+        sql_by_grain[grain] = dataset.get_query_str(query_object.to_dict())
+        reports_by_grain[grain] = [_filter_status(dataset, query_object, [], [])]
+
+    assert sql_by_grain["P1D"] == sql_by_grain["P1W"]
+    with sqlite3.connect(":memory:") as connection:
+        connection.execute("CREATE TABLE orders (region VARCHAR)")
+        connection.executemany(
+            "INSERT INTO orders VALUES (?)",
+            [
+                ("east",),
+                ("east",),
+                ("west",),
+            ],
+        )
+        for grain, counts in (("P1D", [1, 2]), ("P1W", [1, 2])):
+            rows = connection.execute(sql_by_grain[grain]).fetchall()
+            assert sorted(row[1] for row in rows) == counts
+            statuses = chart_filter_statuses(
+                {"time_grain_sqla": grain}, reports_by_grain[grain]
+            )
+            assert [(status.col, status.status) for status in statuses] == [
+                ("__time_grain", "unresolved")
+            ]
+            assert strict_filter_error(statuses) is not None
+
+
 @pytest.mark.parametrize("column_type", ["BASE_AXIS", "SERIES", None])
 @pytest.mark.parametrize("axis_grain", ["P1D", "P1W", None])
 @pytest.mark.parametrize("column_key", ["columns", "groupby"])

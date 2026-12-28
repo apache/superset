@@ -93,8 +93,44 @@ def _filter_status(
     Used by both SQL-only and data-bearing results so the public filter status
     and the datasource-only rejection carrier cannot diverge.
     """
+    applied_time_extras = query_obj.applied_time_extras
+    if grain := applied_time_extras.get("__time_grain"):
+        columns_by_name = {col.column_name: col for col in datasource.columns}
+        axes = [
+            col
+            for col in query_obj.columns
+            if isinstance(col, dict)
+            and col.get("columnType") == "BASE_AXIS"
+            and col.get("timeGrain") == grain
+        ]
+        # BASE_AXIS.timeGrain is only consumed for temporal expressions. A
+        # categorical metadata column remains categorical even when another
+        # column in the dataset is temporal. Unknown SQL expressions retain
+        # the engine's type-probe behavior rather than being guessed here.
+        categorical_axes = axes and all(
+            (column := columns_by_name.get(col.get("sqlExpression", "").strip()))
+            is not None
+            and not getattr(column, "is_temporal", column.is_dttm)
+            for col in axes
+        )
+        legacy_grain_is_effective = (
+            query_obj.extras.get("time_grain_sqla") == grain
+            and query_obj.granularity is not None
+            and (temporal_column := columns_by_name.get(query_obj.granularity))
+            and getattr(temporal_column, "is_temporal", temporal_column.is_dttm)
+            and (
+                query_obj.is_timeseries
+                or (
+                    query_obj.metrics is not None
+                    and query_obj.granularity in query_obj.columns
+                )
+            )
+        )
+        if categorical_axes and not legacy_grain_is_effective:
+            applied_time_extras = dict(applied_time_extras)
+            applied_time_extras.pop("__time_grain")
     applied_time_columns, rejected_time_columns = get_time_filter_status(
-        datasource, query_obj.applied_time_extras
+        datasource, applied_time_extras
     )
     return {
         "applied_filters": [
