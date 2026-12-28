@@ -692,8 +692,6 @@ class TestReportSchedulesApi(SupersetTestCase):
             (
                 "alpha",
                 {
-                    "name_admin_working",
-                    "name_gamma_working",
                     "name_shared_working",
                 },
             ),
@@ -2548,7 +2546,7 @@ class TestReportSchedulesApi(SupersetTestCase):
     @pytest.mark.usefixtures("create_alpha_users")
     def test_update_report_not_editor(self):
         """
-        ReportSchedule API: Test update report forbidden for non-editor
+        ReportSchedule API: Test update report not found for non-editor
         """
         report_schedule = (
             db.session.query(ReportSchedule)
@@ -2562,7 +2560,7 @@ class TestReportSchedulesApi(SupersetTestCase):
         }
         uri = f"api/v1/report/{report_schedule.id}"
         rv = self.put_assert_metric(uri, report_schedule_data, "put")
-        assert rv.status_code == 403
+        assert rv.status_code == 404
 
     @pytest.mark.usefixtures("create_report_schedules")
     def test_update_report_preserve_editors(self):
@@ -2709,7 +2707,7 @@ class TestReportSchedulesApi(SupersetTestCase):
         self.login(username="alpha2", password="password")  # noqa: S106
         uri = f"api/v1/report/{report_schedule.id}"
         rv = self.delete_assert_metric(uri, "delete")
-        assert rv.status_code == 403
+        assert rv.status_code == 404
 
     @pytest.mark.usefixtures("create_report_schedules")
     def test_bulk_delete_report_schedule(self):
@@ -2766,7 +2764,7 @@ class TestReportSchedulesApi(SupersetTestCase):
         self.login(username="alpha2", password="password")  # noqa: S106
         uri = f"api/v1/report/?q={rison.dumps(report_schedules_ids)}"
         rv = self.delete_assert_metric(uri, "bulk_delete")
-        assert rv.status_code == 403
+        assert rv.status_code == 404
 
     @pytest.mark.usefixtures("create_report_schedules")
     def test_get_list_report_schedule_logs(self):
