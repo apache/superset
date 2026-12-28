@@ -10588,12 +10588,6 @@ msgstr ""
 msgid "Maximum folder nesting depth reached"
 msgstr ""
 
-msgid "Maximum look-back"
-msgstr ""
-
-msgid "Maximum look-forward"
-msgstr ""
-
 msgid "Maximum number of features to fetch from service"
 msgstr ""
 
@@ -10601,9 +10595,6 @@ msgid "Maximum number of retry attempts (1–10)"
 msgstr ""
 
 msgid "Maximum radius size of the circle, in pixels. As the zoom level changes, this insures that the circle respects this maximum radius."
-msgstr ""
-
-msgid "Maximum span"
 msgstr ""
 
 msgid "Maximum value"
