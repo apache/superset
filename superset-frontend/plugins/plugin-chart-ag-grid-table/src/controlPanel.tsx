@@ -60,6 +60,7 @@ import {
   validateInteger,
   QueryFormColumn,
   QueryFormData,
+  QueryFormMetric,
   QueryMode,
   QueryObject,
   SMART_DATE_ID,
@@ -242,7 +243,7 @@ function getPercentMetricsWarning(
           | undefined,
       },
       { metrics: ensureIsArray(controls.metrics?.value) } as QueryObject,
-      ensureIsArray(controls.percent_metrics?.value),
+      ensureIsArray(controls.percent_metrics?.value) as QueryFormMetric[],
     )
   ) {
     return t(
