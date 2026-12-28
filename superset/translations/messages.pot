@@ -7194,6 +7194,9 @@ msgstr ""
 msgid "Either the username \"%(username)s\" or the password is incorrect."
 msgstr ""
 
+msgid "Either the username or the password is incorrect."
+msgstr ""
+
 msgid "Either the username or the password is wrong."
 msgstr ""
 
