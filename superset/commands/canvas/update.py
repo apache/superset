@@ -25,6 +25,7 @@ from marshmallow import ValidationError
 
 from superset import security_manager
 from superset.commands.base import BaseCommand, UpdateMixin
+from superset.commands.canvas.apply_ops import publish_canvas_changed
 from superset.commands.canvas.exceptions import (
     CanvasForbiddenError,
     CanvasInvalidError,
@@ -49,8 +50,16 @@ class UpdateCanvasCommand(UpdateMixin, BaseCommand):
         self._model_id = model_id
         self._properties = data.copy()
 
-    @transaction(on_error=partial(on_error, reraise=CanvasUpdateFailedError))
     def run(self) -> Canvas:
+        canvas = self._update()
+        # The properties are not in the definition and have no operation log,
+        # so this nudge is all an open viewer gets; publishing it after the
+        # transaction keeps a rolled-back change unannounced.
+        publish_canvas_changed(self._model_id)
+        return canvas
+
+    @transaction(on_error=partial(on_error, reraise=CanvasUpdateFailedError))
+    def _update(self) -> Canvas:
         model, properties = self._validated_model_and_properties()
         return CanvasDAO.update(model, properties)
 
