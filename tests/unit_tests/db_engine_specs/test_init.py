@@ -537,14 +537,29 @@ def test_get_available_engine_specs_skips_failed_dialect_entry_point_after_first
     """
     A ``sqlalchemy.dialects`` entry point that fails to load, or loads but is not
     a usable dialect, is attempted and logged once, then skipped on later calls
-    instead of being retried on every available-databases request.
+    instead of being retried on every available-databases request. A working
+    entry point is still loaded and advertised on every call.
     """
     import types
 
+    import sqlalchemy.dialects
+
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+
+    class ValidDialect(DefaultDialect):
+        name = "sqlite"
+        driver = "valid_driver"
+
+    mocker.patch.object(sqlalchemy.dialects, "__all__", [])
     mocker.patch(
         "superset.db_engine_specs.load_engine_specs",
-        side_effect=lambda: iter([]),
+        side_effect=lambda: iter([SqliteEngineSpec]),
     )
+
+    valid_ep = mocker.MagicMock()
+    valid_ep.name = "valid"
+    valid_ep.value = "valid_pkg:dialect"
+    valid_ep.load.return_value = ValidDialect
 
     broken_ep = mocker.MagicMock()
     broken_ep.name = "broken"
@@ -559,16 +574,20 @@ def test_get_available_engine_specs_skips_failed_dialect_entry_point_after_first
     mocker.patch(
         "superset.db_engine_specs.entry_points",
         side_effect=lambda group: (
-            [broken_ep, malformed_ep] if group == "sqlalchemy.dialects" else []
+            [broken_ep, malformed_ep, valid_ep]
+            if group == "sqlalchemy.dialects"
+            else []
         ),
     )
     debug = mocker.patch("superset.db_engine_specs.logger.debug")
     warning = mocker.patch("superset.db_engine_specs.logger.warning")
 
-    get_available_engine_specs()
+    available = get_available_engine_specs()
 
+    assert available[SqliteEngineSpec] == {"valid_driver"}
     assert broken_ep.load.call_count == 1
     assert malformed_ep.load.call_count == 1
+    assert valid_ep.load.call_count == 1
     assert any("broken" in str(call) for call in debug.call_args_list)
     assert any("malformed" in str(call) for call in warning.call_args_list)
 
@@ -576,9 +595,11 @@ def test_get_available_engine_specs_skips_failed_dialect_entry_point_after_first
     warning.reset_mock()
 
     get_available_engine_specs()
-    get_available_engine_specs()
+    available = get_available_engine_specs()
 
+    assert available[SqliteEngineSpec] == {"valid_driver"}
     assert broken_ep.load.call_count == 1
     assert malformed_ep.load.call_count == 1
+    assert valid_ep.load.call_count == 3
     assert not any("broken" in str(call) for call in debug.call_args_list)
     assert not warning.called
