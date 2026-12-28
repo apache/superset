@@ -8199,7 +8199,12 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         rules: list[GuestTokenRlsRule] = []
         seen_tables: set[Any] = set()
         for resource in resources:
-            if resource["type"] != GuestTokenResourceType.DASHBOARD.value:
+            # Resource shape is not validated by every caller, so skip
+            # anything that is not a dashboard reference with an id.
+            if (
+                resource.get("type") != GuestTokenResourceType.DASHBOARD.value
+                or resource.get("id") is None
+            ):
                 continue
             dashboard: Optional["Dashboard"] = Dashboard.get(str(resource["id"]))
             if not dashboard:
