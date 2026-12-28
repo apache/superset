@@ -2234,6 +2234,20 @@ def test_extract_tables_pivot_and_summarize(sql: str, engine: str) -> None:
     assert extract_tables_from_sql(sql, engine=engine) == {Table("some_table")}
 
 
+def test_extract_tables_pivot_subquery_table_listed_once() -> None:
+    """
+    Test that a table read by a sub-query inside a `PIVOT` is listed once.
+
+    Scope traversal already finds it, so collecting the `PIVOT` node's tables must
+    not add it again.
+    """
+    statement = SQLStatement(
+        "SELECT * FROM some_table PIVOT(SUM(v) FOR k IN (SELECT k FROM keys))",
+        engine="snowflake",
+    )
+    assert sorted(str(table) for table in statement.tables) == ["keys", "some_table"]
+
+
 def test_extract_tables_aliased_cte_does_not_hide_table() -> None:
     """Test that aliasing a CTE reference does not erase a table of the same name.
 
