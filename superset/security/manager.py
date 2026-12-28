@@ -2639,9 +2639,13 @@ def _saved_column_strings(value: Any, column_names: set[str]) -> set[str]:
 
 
 def _saved_sql_expressions(
-    value: Any, column_names: set[str], *, include_column_strings: bool = True
+    value: Any,
+    column_names: set[str],
+    *,
+    include_column_strings: bool = True,
+    include_column_references: bool = True,
 ) -> set[str]:
-    """Collect recursive SQL objects and, optionally, root column strings."""
+    """Collect saved SQL with optional datasource-bound references and strings."""
     found: set[str] = set()
     if include_column_strings:
         found.update(_saved_column_strings(value, column_names))
@@ -2650,12 +2654,32 @@ def _saved_sql_expressions(
         item: Any = pending.pop()
         if isinstance(item, dict):
             expression: Any
-            if isinstance(expression := item.get("sqlExpression"), str):
+            is_reference: bool = bool(item.get("isColumnReference")) or (
+                item.get("columnType") == "BASE_AXIS"
+            )
+            if isinstance(expression := item.get("sqlExpression"), str) and (
+                include_column_references or not is_reference
+            ):
                 found.add(expression)
             pending.extend(item.values())
         elif isinstance(item, (list, tuple)):
             pending.extend(item)
     return found
+
+
+def _stored_query_datasource_matches(
+    stored_query_context: Optional[dict[str, Any]],
+    datasource: "BaseDatasource | Explorable | None",
+) -> bool:
+    """Honor a stored context's datasource, falling back only when omitted."""
+    if stored_query_context is None or "datasource" not in stored_query_context:
+        return True
+    reference: Any = stored_query_context["datasource"]
+    return isinstance(reference, dict) and _datasource_matches(
+        datasource,
+        _metadata_id(reference.get("id"), parse_str=True),
+        reference.get("type"),
+    )
 
 
 def _dashboard_allowed_extras_sql(
@@ -2668,8 +2692,11 @@ def _dashboard_allowed_extras_sql(
     that carries no stored chart, taken from the dashboard it was made from,
     and every SQL expression its charts saved anywhere in their params or
     stored query context (columns, metrics, order-by, filters). Plain strings
-    come only from root column controls on charts of the request's datasource,
-    not nested post-processing labels.
+    come only from root column controls, not nested post-processing labels.
+    Strings and marked column-reference objects require a matching chart
+    datasource. Those read from a stored query context also require its own
+    datasource to match when present.
+    Other saved SQL objects remain dashboard-wide for cross-filter columns.
 
     A chartless request has no saved chart to compare against, but it is
     always made from a dashboard, named by ``dashboardId`` in its form data.
@@ -2701,9 +2728,17 @@ def _dashboard_allowed_extras_sql(
     for chart in list(dashboard.slices) + _dashboard_layer_charts(dashboard):
         try:
             stored_query_context = _parsed_chart_query_context(chart)
-            extras_allowed, col_allowed = _collect_allowed_sql(
-                chart, stored_query_context
-            )
+            extras_allowed: set[str]
+            extras_allowed, _ = _collect_allowed_sql(chart, None)
+            # Rebuild column expressions below so the shared legacy collectors
+            # cannot add another datasource's marked column references back.
+            col_allowed: set[str] = set(extras_allowed)
+            if stored_query_context:
+                # Query-context extras were not column expressions in the shared
+                # collector; keep them separate from the params-derived set.
+                _add_allowed_sql_from_query_context(
+                    extras_allowed, set(), stored_query_context
+                )
             matching_datasource: bool = _datasource_matches(
                 datasource, chart.datasource_id, chart.datasource_type
             )
@@ -2711,12 +2746,20 @@ def _dashboard_allowed_extras_sql(
                 chart.params_dict,
                 column_names,
                 include_column_strings=matching_datasource,
+                include_column_references=matching_datasource,
+            )
+            matching_query_datasource: bool = (
+                matching_datasource
+                and _stored_query_datasource_matches(stored_query_context, datasource)
             )
             col_allowed |= _saved_sql_expressions(
-                stored_query_context, column_names, include_column_strings=False
+                stored_query_context,
+                column_names,
+                include_column_strings=False,
+                include_column_references=matching_query_datasource,
             )
             stored_queries: Any = (stored_query_context or {}).get("queries")
-            if matching_datasource and isinstance(stored_queries, (list, tuple)):
+            if matching_query_datasource and isinstance(stored_queries, (list, tuple)):
                 stored_query: Any
                 for stored_query in stored_queries:
                     col_allowed |= _saved_column_strings(stored_query, column_names)

@@ -26,6 +26,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from superset.security.manager import (
+    _dashboard_allowed_extras_sql,
     _query_has_novel_extras,
     _saved_sql_expressions,
     query_context_modified,
@@ -295,6 +296,186 @@ def test_saved_string_columns_require_matching_datasource(
     chart.datasource_type = datasource_type
     qc: Any = _request(mocker, columns=["other_column"], charts=[chart])
     assert query_context_modified(qc)
+
+
+@pytest.mark.parametrize("in_query_context", [False, True])
+@pytest.mark.parametrize(
+    "markers",
+    [
+        {"isColumnReference": True},
+        {"columnType": "BASE_AXIS"},
+        {"isColumnReference": True, "columnType": "BASE_AXIS"},
+    ],
+)
+def test_other_dataset_reference_dicts_do_not_contribute_expressions(
+    mocker: MockerFixture, in_query_context: bool, markers: dict[str, Any]
+) -> None:
+    """Physical reference objects retain their source dataset identity."""
+    reference: dict[str, Any] = {
+        "sqlExpression": "other_column",
+        "expressionType": "SQL",
+        "label": "other_column",
+        **markers,
+    }
+    saved: dict[str, Any] = {"columns": [reference]}
+    qc: Any = _request(
+        mocker,
+        charts=[
+            _saved_chart(
+                7,
+                datasource_id=21,
+                params={} if in_query_context else saved,
+                query_context={"queries": [saved]} if in_query_context else None,
+            )
+        ],
+    )
+    allowed: tuple[set[str], set[str]] = _dashboard_allowed_extras_sql(
+        10, {"name", "num", "ds"}, qc.datasource
+    )
+    assert "other_column" not in allowed[1]
+
+
+@pytest.mark.parametrize(
+    "stored_datasource",
+    [{"id": 99, "type": "table"}, {"id": 20, "type": "semantic_view"}],
+)
+@pytest.mark.parametrize("as_reference", [False, True])
+def test_stale_query_context_does_not_contribute_column_references(
+    mocker: MockerFixture, stored_datasource: dict[str, Any], as_reference: bool
+) -> None:
+    """A stored context must agree with its chart before supplying references."""
+    column: str | dict[str, Any] = (
+        {"sqlExpression": "old_column", "isColumnReference": True}
+        if as_reference
+        else "old_column"
+    )
+    qc: Any = _request(
+        mocker,
+        charts=[
+            _saved_chart(
+                7,
+                query_context={
+                    "datasource": stored_datasource,
+                    "queries": [{"columns": [column]}],
+                },
+            )
+        ],
+    )
+    allowed: tuple[set[str], set[str]] = _dashboard_allowed_extras_sql(
+        10, {"name", "num", "ds"}, qc.datasource
+    )
+    assert "old_column" not in allowed[1]
+
+
+@pytest.mark.parametrize(
+    ("stored_datasource", "expected"),
+    [
+        ({"id": 20, "type": "table"}, True),
+        ({"id": "20", "type": "table"}, True),
+        (None, False),
+        ({}, False),
+        ({"id": 20}, False),
+        ({"id": True, "type": "table"}, False),
+        ("20__table", False),
+    ],
+)
+def test_stored_context_reference_identity_shapes(
+    mocker: MockerFixture, stored_datasource: Any, expected: bool
+) -> None:
+    """An explicit stored identity must resolve; omission is covered separately."""
+    qc: Any = _request(
+        mocker,
+        charts=[
+            _saved_chart(
+                7,
+                query_context={
+                    "datasource": stored_datasource,
+                    "queries": [{"columns": ["selected_expression"]}],
+                },
+            )
+        ],
+    )
+    allowed: tuple[set[str], set[str]] = _dashboard_allowed_extras_sql(
+        10, {"name", "num", "ds"}, qc.datasource
+    )
+    assert ("selected_expression" in allowed[1]) is expected
+
+
+def test_matching_dataset_keeps_saved_reference_dict(mocker: MockerFixture) -> None:
+    """A marked object on the matching datasource remains a saved reference."""
+    qc: Any = _request(
+        mocker,
+        charts=[
+            _saved_chart(
+                7,
+                query_context={
+                    "datasource": {"id": 20, "type": "table"},
+                    "queries": [
+                        {
+                            "columns": [
+                                {
+                                    "sqlExpression": "selected_reference",
+                                    "isColumnReference": True,
+                                    "columnType": "BASE_AXIS",
+                                }
+                            ]
+                        }
+                    ],
+                },
+            )
+        ],
+    )
+    allowed: tuple[set[str], set[str]] = _dashboard_allowed_extras_sql(
+        10, {"name", "num", "ds"}, qc.datasource
+    )
+    assert "selected_reference" in allowed[1]
+
+
+def test_query_context_extras_do_not_become_column_expressions(
+    mocker: MockerFixture,
+) -> None:
+    """Keep query-context-only predicates in their existing extras allowlist."""
+    qc: Any = _request(
+        mocker,
+        charts=[
+            _saved_chart(
+                7,
+                query_context={"queries": [{"extras": {"where": "stored_predicate"}}]},
+            )
+        ],
+    )
+    allowed: tuple[set[str], set[str]] = _dashboard_allowed_extras_sql(
+        10, {"name", "num", "ds"}, qc.datasource
+    )
+    assert "stored_predicate" in allowed[0]
+    assert "stored_predicate" not in allowed[1]
+
+
+@pytest.mark.parametrize("in_query_context", [False, True])
+def test_cross_filter_keeps_other_dataset_custom_sql_dimension(
+    mocker: MockerFixture, in_query_context: bool
+) -> None:
+    """Chartless detail payloads retain another chart's custom SQL filter column."""
+    saved: dict[str, Any] = {"columns": [_SAVED_COLUMN]}
+    qc: Any = _request(
+        mocker,
+        columns=["name"],
+        filter=[{"col": _SAVED_COLUMN, "op": "IN", "val": ["sample"]}],
+        charts=[
+            _saved_chart(
+                7,
+                datasource_id=21,
+                params={} if in_query_context else saved,
+                query_context={
+                    "datasource": {"id": 21, "type": "table"},
+                    "queries": [saved],
+                }
+                if in_query_context
+                else None,
+            )
+        ],
+    )
+    assert not query_context_modified(qc)
 
 
 def test_saved_plain_string_column_does_not_authorize_extras(

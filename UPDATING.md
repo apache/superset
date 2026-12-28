@@ -40,8 +40,11 @@ assists people when migrating to a new version.
   one of the dashboard's charts, the name of one of the dataset's own columns,
   `COUNT(*)`, or the `REPLACE(<column>, ' ', '')` deck.gl Path and GeoJSON
   cross-filters compare (and `__timestamp`). Plain strings in column controls
-  must be saved on a chart of the request's dataset; nested display labels do
-  not qualify. A request that names no
+  and dict-form column references must belong to the request's dataset;
+  references read from a stored query context also require its own datasource
+  to match when present.
+  Nested display labels do not qualify. Other saved Custom SQL dimensions
+  remain available to cross-filters across the dashboard. A request that names no
   `dashboardId`, or names a
   dashboard the guest token does not grant, may send only the empty-filter
   predicate and those built-in terms, and a column or time-grain options
