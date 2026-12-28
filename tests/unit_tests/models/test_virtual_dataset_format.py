@@ -66,6 +66,7 @@ def virtual_datasource() -> MagicMock:
     # Mock the database and db_engine_spec
     datasource.db_engine_spec.engine = "redshift"
     datasource.db_engine_spec.get_cte_query.return_value = None
+    datasource.db_engine_spec.alias_unnamed_projections.side_effect = lambda sql: sql
     datasource.db_engine_spec.cte_alias = "__cte"
     datasource.database.get_default_schema.return_value = "public"
     datasource.catalog = None

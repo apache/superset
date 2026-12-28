@@ -28,8 +28,11 @@ export const core: typeof coreType = {
 
 export * from './authentication';
 export * from './canvas';
+export * from './charts';
 export * from './chat';
 export * from './commands';
+export * from './dashboard';
+export * from './deferredWrites';
 export * from './editors';
 export * from './extensions';
 export * from './menus';
@@ -37,5 +40,8 @@ export * from './models';
 export * from './navigation';
 export * from './sqlLab';
 export * from './storage';
+export * from './theme';
+export * from './window';
 export * from './utils';
 export * from './views';
+export * from './viewLocations';

@@ -96,25 +96,24 @@ class DuplicateDatasetCommand(CreateMixin, BaseCommand):
             table.sql = table.sql.strip().strip(";")
         db.session.add(table)
 
+        # Copy the full portable definition of each column and metric (the
+        # same field sets import/export round-trips, minus the parent link),
+        # rather than a hand-maintained subset. A hand-listed copy silently
+        # dropped `is_active`, `advanced_data_type`, `python_date_format`,
+        # `datetime_format` and `extra`: deactivated columns became visible
+        # in the clone and custom date formats were lost. The field sets
+        # also carry the partition mapping pair (`partition_value_transform`
+        # with `partition_transform_is_monotonic`) that `override` above
+        # needs: it copies the table-level `partition_column` and
+        # `partition_mapped_column`, so the clone's columns must carry the
+        # transform and its monotonicity declaration together or the mapping
+        # looks configured in the editor and never mirrors.
         columns = [
             TableColumn(
-                column_name=c.column_name,
-                verbose_name=c.verbose_name,
-                expression=c.expression,
-                filterable=c.filterable,
-                groupby=c.groupby,
-                is_dttm=c.is_dttm,
-                type=c.type,
-                description=c.description,
-                # `override` above copies the table-level `partition_column`
-                # and `partition_mapped_column`, so without these two the clone
-                # keeps references pointing at real columns that carry no
-                # transform -- a mapping that looks configured in the editor and
-                # never mirrors. Copied together: the transform without the
-                # declaration downgrades range mirrors to equality-only, and
-                # the declaration without the transform is inert.
-                partition_value_transform=c.partition_value_transform,
-                partition_transform_is_monotonic=c.partition_transform_is_monotonic,
+                **{
+                    field: getattr(c, field)
+                    for field in TableColumn.update_from_object_fields
+                }
             )
             for c in self._base_model.columns
         ]
@@ -123,15 +122,10 @@ class DuplicateDatasetCommand(CreateMixin, BaseCommand):
 
         metrics = [
             SqlMetric(
-                metric_name=m.metric_name,
-                verbose_name=m.verbose_name,
-                expression=m.expression,
-                metric_type=m.metric_type,
-                description=m.description,
-                d3format=m.d3format,
-                currency=m.currency,
-                warning_text=m.warning_text,
-                extra=m.extra,
+                **{
+                    field: getattr(m, field)
+                    for field in SqlMetric.update_from_object_fields
+                }
             )
             for m in self._base_model.metrics
         ]

@@ -18,7 +18,7 @@
 import logging
 from typing import Any, TYPE_CHECKING
 
-from marshmallow import Schema
+from marshmallow import Schema, ValidationError
 
 if TYPE_CHECKING:
     from superset.models.core import Theme
@@ -26,7 +26,10 @@ if TYPE_CHECKING:
 from superset.commands.importers.v1 import ImportModelsCommand
 from superset.commands.theme.exceptions import ThemeImportError
 from superset.daos.theme import ThemeDAO
-from superset.themes.schemas import ImportV1ThemeSchema
+from superset.themes.schemas import (
+    _sanitize_and_validate_theme_config,
+    ImportV1ThemeSchema,
+)
 from superset.utils import json
 
 logger = logging.getLogger(__name__)
@@ -100,9 +103,23 @@ def import_theme(config: dict[str, Any], overwrite: bool = False) -> "Theme | No
             "Theme doesn't exist and user doesn't have permission to create themes"
         )
 
-    # Convert json_data from dict to string if needed
-    if isinstance(config.get("json_data"), dict):
-        config["json_data"] = json.dumps(config["json_data"])
+    # Sanitize json_data here, where every importer (theme bundle and
+    # dashboard bundle alike) reads it. Validating in the import schema
+    # is not enough: _load_config_with_schema discards what schema.load()
+    # returns and stores the original config, so a string json_data --
+    # unlike the dict shape, which the validator mutates in place --
+    # reached Theme.import_from_dict unsanitized.
+    if (json_data := config.get("json_data")) is not None:
+        try:
+            theme_config = (
+                json.loads(json_data) if isinstance(json_data, str) else json_data
+            )
+            sanitized_config = _sanitize_and_validate_theme_config(theme_config)
+        except (TypeError, ValueError, ValidationError) as ex:
+            raise ThemeImportError(
+                f"Invalid theme json_data in import bundle: {ex}"
+            ) from ex
+        config["json_data"] = json.dumps(sanitized_config)
 
     # Create or update theme
     theme = Theme.import_from_dict(config, recursive=False)

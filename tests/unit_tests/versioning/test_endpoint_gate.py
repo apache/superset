@@ -15,11 +15,11 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""SC-120001: the version/activity endpoint families are EDIT-gated.
+"""The version/activity endpoint families are EDIT-gated.
 
 The shared preflight (``resolve_endpoint_path_entity``) must enforce
 object-level editorship (``raise_for_editorship``) — never the read gate
-(``raise_for_access``) — per the sc-103156 SIP decision: the full change
+(``raise_for_access``): the full change
 log is for principals who may alter the entity, matching the UI's
 edit-gated menu and the restore command's gate. These unit pins are the
 environment-independent half of the control; the integration role matrix

@@ -49,6 +49,8 @@ def test_built_in_widgets_declare_a_consistent_contract() -> None:
     # Only what the page implements: no renderer emits a cross-filter, and a
     # filter's options aren't narrowed by other filters.
     assert registry["filter.select"].behavior.filterable is False
+    assert registry["filter.time_range"].behavior.filter is True
+    assert registry["filter.time_range"].behavior.filterable is False
     assert not any(widget.behavior.emits_filters for widget in registry.values())
 
 
@@ -60,6 +62,10 @@ def test_built_in_widgets_declare_a_consistent_contract() -> None:
         (
             WidgetBehavior(container=True, grid_columns=12, child_layout_model=_Props),
             "not both",
+        ),
+        (
+            WidgetBehavior(structural=True, created_elsewhere=True),
+            "a structural widget is created on its canvas",
         ),
     ],
 )

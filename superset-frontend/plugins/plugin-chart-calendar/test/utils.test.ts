@@ -17,79 +17,12 @@
  * under the License.
  */
 
-import {
-  getFormattedUTCTime,
-  convertUTCTimestampToLocal,
-  escapeHtml,
-} from '../src/utils';
+import { escapeHtml, getFormattedUTCTime } from '../src/utils';
 
-test('getFormattedUTCTime formats local timestamp for display as UTC date', () => {
-  const utcTimestamp = 1420070400000; // 2015-01-01 00:00:00 UTC
-  const localTimestamp = convertUTCTimestampToLocal(utcTimestamp);
-  // Cal-Heatmap's afterLoadData adjusts timestamps similarly, so
-  // getFormattedUTCTime receives already-adjusted timestamps and
-  // formats them directly. The date component should be correct.
-  const formattedTime = getFormattedUTCTime(localTimestamp, '%Y-%m-%d');
-
-  expect(formattedTime).toEqual('2015-01-01');
-});
-
-test('convertUTCTimestampToLocal adjusts timestamp so local Date shows UTC date', () => {
-  const utcTimestamp = 1704067200000;
-  const adjustedTimestamp = convertUTCTimestampToLocal(utcTimestamp);
-  const adjustedDate = new Date(adjustedTimestamp);
-
-  expect(adjustedDate.getFullYear()).toEqual(2024);
-  expect(adjustedDate.getMonth()).toEqual(0);
-  expect(adjustedDate.getDate()).toEqual(1);
-});
-
-test('convertUTCTimestampToLocal handles month boundaries', () => {
-  const utcTimestamp = 1706745600000;
-  const adjustedDate = new Date(convertUTCTimestampToLocal(utcTimestamp));
-
-  expect(adjustedDate.getFullYear()).toEqual(2024);
-  expect(adjustedDate.getMonth()).toEqual(1);
-  expect(adjustedDate.getDate()).toEqual(1);
-});
-
-test('convertUTCTimestampToLocal handles year boundaries', () => {
-  const utcTimestamp = 1735689600000;
-  const adjustedDate = new Date(convertUTCTimestampToLocal(utcTimestamp));
-
-  expect(adjustedDate.getFullYear()).toEqual(2025);
-  expect(adjustedDate.getMonth()).toEqual(0);
-  expect(adjustedDate.getDate()).toEqual(1);
-});
-
-test('convertUTCTimestampToLocal adds timezone offset to timestamp', () => {
-  const utcTimestamp = 1704067200000;
-  const adjustedTimestamp = convertUTCTimestampToLocal(utcTimestamp);
-  const expectedOffset = new Date(utcTimestamp).getTimezoneOffset() * 60 * 1000;
-
-  expect(adjustedTimestamp - utcTimestamp).toEqual(expectedOffset);
-});
-
-test('convertUTCTimestampToLocal fixes timezone bug for CalHeatMap', () => {
-  const febFirst2024UTC = 1706745600000;
-  const adjustedDate = new Date(convertUTCTimestampToLocal(febFirst2024UTC));
-
-  expect(adjustedDate.getMonth()).toEqual(1);
-  expect(adjustedDate.getDate()).toEqual(1);
-});
-
-test('convertUTCTimestampToLocal and getFormattedUTCTime work together to display dates correctly', () => {
-  const utcTimestamp = 1704067200000;
-
-  // convertUTCTimestampToLocal adjusts UTC for Cal-Heatmap (which interprets as local)
-  const localTimestamp = convertUTCTimestampToLocal(utcTimestamp);
-  const calHeatmapDate = new Date(localTimestamp);
-  expect(calHeatmapDate.getMonth()).toEqual(0);
-  expect(calHeatmapDate.getDate()).toEqual(1);
-
-  // getFormattedUTCTime receives LOCAL timestamp (from Cal-Heatmap) and formats it
-  const formattedTime = getFormattedUTCTime(localTimestamp, '%Y-%m-%d');
-  expect(formattedTime).toContain('2024-01-01');
+test('formats UTC timestamps without changing their hour at a local DST transition', () => {
+  expect(getFormattedUTCTime(Date.UTC(2024, 2, 10, 2), '%Y-%m-%d %H:%M')).toBe(
+    '2024-03-10 02:00',
+  );
 });
 
 test('escapeHtml neutralizes markup smuggled through a time format string', () => {

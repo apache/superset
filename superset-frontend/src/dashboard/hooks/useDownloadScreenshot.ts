@@ -30,6 +30,7 @@ import {
   LOG_ACTIONS_DASHBOARD_DOWNLOAD_AS_PDF,
 } from 'src/logger/LogUtils';
 import { RootState } from 'src/dashboard/types';
+import { hasStatefulCharts } from 'src/dashboard/util/chartStateConverter';
 import { getDashboardUrlParams } from 'src/utils/urlUtils';
 import { DownloadScreenshotFormat } from '../components/menu/DownloadMenuItems/types';
 
@@ -79,6 +80,12 @@ export const useDownloadScreenshot = (
   );
   const dataMask = useSelector(
     (state: RootState) => state.dataMask || undefined,
+  );
+  const chartStates = useSelector(
+    (state: RootState) => state.dashboardState.chartStates,
+  );
+  const sliceEntities = useSelector(
+    (state: RootState) => state.sliceEntities?.slices,
   );
 
   const { addDangerToast, addSuccessToast, addInfoToast } = useToasts();
@@ -208,6 +215,11 @@ export const useDownloadScreenshot = (
           });
       };
 
+      const includeChartState =
+        hasStatefulCharts(sliceEntities) &&
+        chartStates &&
+        Object.keys(chartStates).length > 0;
+
       SupersetClient.post({
         endpoint: `/api/v1/dashboard/${dashboardId}/cache_dashboard_screenshot/?q=${rison.encode({ force: true })}`,
         jsonPayload: {
@@ -215,6 +227,7 @@ export const useDownloadScreenshot = (
           activeTabs,
           dataMask,
           urlParams: getDashboardUrlParams(),
+          ...(includeChartState && { chartStates }),
         },
       })
         .then(({ json }) => {
@@ -259,6 +272,8 @@ export const useDownloadScreenshot = (
       anchor,
       activeTabs,
       dataMask,
+      chartStates,
+      sliceEntities,
       addInfoToast,
       stopIntervals,
       logEvent,

@@ -20,7 +20,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List
+from typing import Any
 
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
@@ -41,10 +41,10 @@ logger = logging.getLogger(__name__)
 
 def _get_widget_control_schema_impl(
     widget_type: str,
-    paths: List[str] | None = None,
-    control_values: Dict[str, Any] | None = None,
-    series: List[str] | None = None,
-) -> Dict[str, Any]:
+    paths: list[str] | None = None,
+    control_values: dict[str, Any] | None = None,
+    series: list[str] | None = None,
+) -> dict[str, Any]:
     """Pure logic: the minimum-viable root schema, or the requested subtrees."""
     widget = resolve_widget(widget_type)
     if widget is None:
@@ -79,9 +79,9 @@ def _get_widget_control_schema_impl(
 )
 def get_widget_control_schema(
     widget_type: str,
-    paths: List[str] | None = None,
-    control_values: Dict[str, Any] | None = None,
-    series: List[str] | None = None,
+    paths: list[str] | None = None,
+    control_values: dict[str, Any] | None = None,
+    series: list[str] | None = None,
 ) -> WidgetControlSchemaResponse:
     """Get a widget's progressive props schema and authoring version.
 
@@ -89,8 +89,9 @@ def get_widget_control_schema(
     ``schemaVersion`` with draft ``add``/``set_props`` so older props can migrate.
 
     Returns ``widget_type``, current props ``schema_version`` and Canvas
-    ``definition_version`` alongside the schema. For ``filter.select``, discover
-    dataset and column choices separately; this tool never enumerates them.
+    ``definition_version`` alongside the schema. For ``filter.select`` and
+    ``filter.time_range``, discover dataset and column choices separately;
+    this tool never enumerates them.
     Compare returned versions to detect a stale cache. Omitting the version
     when submitting props treats them as the server's current version.
 

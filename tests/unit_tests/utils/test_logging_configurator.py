@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""Tests for the Celery part of ``superset.utils.logging_configurator``."""
+"""Tests for ``superset.utils.logging_configurator``."""
 
 import logging
 import os
@@ -29,7 +29,10 @@ from celery import Celery
 from celery.app.log import Logging
 from celery.signals import setup_logging
 
-from superset.utils.logging_configurator import keep_configured_logging
+from superset.utils.logging_configurator import (
+    DefaultLoggingConfigurator,
+    keep_configured_logging,
+)
 
 # Loggers that Celery's logging setup touches
 LOGGERS = ("", "celery", "celery.task", "multiprocessing")
@@ -124,3 +127,34 @@ def test_receiver_keeps_configured_logging(
     assert not logfile.exists()
     assert sys.stdout is stdout
     assert sys.stderr is stderr
+
+
+def test_time_rotate_handler_uses_log_format(tmp_path: Path) -> None:
+    """
+    The rotating file handler writes lines in ``LOG_FORMAT``, not bare messages.
+    """
+    root = logging.getLogger()
+    handlers, level = list(root.handlers), root.level
+    logfile = tmp_path / "superset.log"
+    app_config = {
+        "SILENCE_FAB": False,
+        "LOG_FORMAT": "%(levelname)s|%(name)s|%(message)s",
+        "LOG_LEVEL": logging.INFO,
+        "ENABLE_TIME_ROTATE": True,
+        "TIME_ROTATE_LOG_LEVEL": logging.INFO,
+        "FILENAME": str(logfile),
+        "ROLLOVER": "midnight",
+        "INTERVAL": 1,
+        "BACKUP_COUNT": 1,
+    }
+    try:
+        DefaultLoggingConfigurator().configure_logging(app_config, debug_mode=False)
+        logging.getLogger("superset.test_rotate").warning("hello")
+    finally:
+        for handler in list(root.handlers):
+            if handler not in handlers:
+                handler.close()
+                root.removeHandler(handler)
+        root.setLevel(level)
+
+    assert "WARNING|superset.test_rotate|hello" in logfile.read_text()

@@ -69,6 +69,8 @@ export interface UseChildrenResult {
   entries: Map<string, ChildrenEntry>;
   /** Open rows at level 2 and below, as `areaKey(path)`. */
   childExpanded: Set<string>;
+  /** The visible rows of each level as paths, level 1 first. */
+  visible: string[][][];
   open: (path: string[]) => void;
   close: (path: string[]) => void;
   retry: (path: string[]) => void;
@@ -1057,6 +1059,7 @@ export default function useChildren({
     () => ({
       entries,
       childExpanded,
+      visible,
       open,
       close,
       retry,
@@ -1071,6 +1074,7 @@ export default function useChildren({
     [
       entries,
       childExpanded,
+      visible,
       open,
       close,
       retry,

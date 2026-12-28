@@ -1082,7 +1082,7 @@ test('restores a deleted filter via the "Restore filter" button', async () => {
   defaultRender(state, { ...props, createNewOnOpen: false });
 
   const filterContainer = screen.getByTestId('filter-title-container');
-  const firstTab = within(filterContainer).getAllByRole('tab')[0];
+  const [firstTab] = within(filterContainer).getAllByRole('tab');
   fireEvent.click(
     within(firstTab).getByRole('button', { name: REMOVE_FILTER_BUTTON_REGEX }),
   );
@@ -1119,7 +1119,7 @@ test('undoes a filter deletion via the sidebar "Undo?" link', async () => {
   defaultRender(state, { ...props, createNewOnOpen: false });
 
   const filterContainer = screen.getByTestId('filter-title-container');
-  const firstTab = within(filterContainer).getAllByRole('tab')[0];
+  const [firstTab] = within(filterContainer).getAllByRole('tab');
   fireEvent.click(
     within(firstTab).getByRole('button', { name: REMOVE_FILTER_BUTTON_REGEX }),
   );
@@ -1405,7 +1405,7 @@ const servePartitionedDataset = (evaluable: boolean | null) => {
 };
 
 test('a new filter on a partition-mapped dataset defaults to Last week only on a confirmed verdict', async () => {
-  // SC-130302. `evaluable: null` -- never probed, or the verdict expired -- used
+  // `evaluable: null` -- never probed, or the verdict expired -- used
   // to get the default, and for a transform that emits no predicate the value
   // list was then narrowed to last week while still scanning every partition.
   servePartitionedDataset(null);

@@ -32,6 +32,7 @@ from superset.commands.version_restore import BaseRestoreVersionCommand
 from superset.extensions import db
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
+from superset.time_range_limits.policy import check_restored_limits
 from superset.versioning.restore import ChartPurgedDuringRestoreError, RestoreResult
 
 logger: logging.Logger = logging.getLogger(__name__)
@@ -41,10 +42,10 @@ class RestoreDashboardVersionCommand(BaseRestoreVersionCommand):
     """Revert a dashboard to a previous version.
 
     Restores the dashboard's own fields and its chart *membership* — which
-    charts sit on it — reattaching only charts that still exist (snapshot
-    members deleted since the snapshot stay deleted and are reported as
-    skipped). Member charts' content is never modified; restoring a
-    chart's content is the chart restore endpoint's job. See
+    charts sit on it — reattaching only snapshot charts that are still
+    available (the rest are left off and reported as skipped). Member
+    charts' content is never modified; restoring a chart's content is the
+    chart restore endpoint's job. See
     :class:`superset.commands.version_restore.BaseRestoreVersionCommand`
     for the general contract.
     """
@@ -53,6 +54,18 @@ class RestoreDashboardVersionCommand(BaseRestoreVersionCommand):
     not_found_exc = DashboardNotFoundError
     forbidden_exc = DashboardForbiddenError
     failed_exc = DashboardUpdateFailedError
+
+    def _before_revert(self, entity: Dashboard) -> str | None:
+        return entity.json_metadata
+
+    def _after_revert(self, entity: Dashboard, live: str | None) -> None:
+        check_restored_limits(
+            entity.json_metadata,
+            live,
+            "dashboard",
+            "json_metadata.time_range_limits",
+            keep_unchanged_units=True,
+        )
 
     def run(self) -> RestoreResult:
         """Restore, confirming a reported chart-purge race before surfacing it.

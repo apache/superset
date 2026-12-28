@@ -26,7 +26,10 @@ from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP
 from superset.exceptions import SupersetSecurityException
 from superset.extensions import event_logger
 from superset.key_value.exceptions import KeyValueAccessDeniedError
-from superset.sqllab.permalink.exceptions import SqlLabPermalinkInvalidStateError
+from superset.sqllab.permalink.exceptions import (
+    SqlLabPermalinkInvalidKeyError,
+    SqlLabPermalinkInvalidStateError,
+)
 from superset.sqllab.permalink.schemas import SqlLabPermalinkSchema
 from superset.views.base_api import BaseSupersetApi, requires_json, statsd_metrics
 
@@ -144,5 +147,7 @@ class SqlLabPermalinkRestApi(BaseSupersetApi):
             return self.response(200, **value)
         except SqlLabPermalinkInvalidStateError as ex:
             return self.response(400, message=str(ex))
+        except SqlLabPermalinkInvalidKeyError as ex:
+            return self.response(404, message=str(ex))
         except SupersetSecurityException as ex:
             return self.response(403, message=str(ex))

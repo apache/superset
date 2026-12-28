@@ -22,6 +22,7 @@ import sqlalchemy as sa
 
 from superset import db
 from superset.commands.base import BaseCommand
+from superset.commands.retention import is_valid_retention_days
 from superset.models.sql_lab import Query
 
 logger = logging.getLogger(__name__)
@@ -51,6 +52,16 @@ class QueryPruneCommand(BaseCommand):
         """
         Executes the prune command
         """
+        if not is_valid_retention_days(self.retention_period_days):
+            # Pruning never widens on bad configuration: an invalid
+            # retention (missing, negative, oversized) skips the run
+            # instead of crashing it or deleting fresh rows.
+            logger.warning(
+                "Invalid retention_period_days=%r; skipping query prune run",
+                self.retention_period_days,
+            )
+            return
+
         batch_size = 999  # SQLite has a IN clause limit of 999
         total_deleted = 0
         start_time = time.time()

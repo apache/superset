@@ -42,6 +42,10 @@ from superset.mcp_service.dashboard.schemas import (
 from superset.mcp_service.dashboard.tool.governance_utils import (
     managed_dashboard_refusal,
 )
+from superset.mcp_service.utils.tool_errors import (
+    internal_error_response,
+    report_tool_error,
+)
 
 if TYPE_CHECKING:
     from superset.models.dashboard import Dashboard
@@ -150,19 +154,17 @@ def _pre_delete_refusal(
 async def delete_dashboard(
     request: DeleteDashboardRequest, ctx: Context
 ) -> DeleteDashboardResponse:
-    """Delete a dashboard.
+    """Delete a dashboard by ID, UUID or slug.
 
-    Externally managed dashboards refuse mutations with
-    ``managed_externally=True``; do not retry or request more permissions.
+    Confirm SOFT_DELETE is on to archive. If unsure, ask the user.
+    If off, deletion is permanent. On success, soft_deleted is true for
+    soft deletes to Recently archived (trash), false otherwise.
 
-    Identify the dashboard by numeric ID, UUID string, or slug. When the
-    ``SOFT_DELETE`` feature flag is enabled the dashboard is moved to trash and
-    can be restored by an owner or Admin; otherwise the delete is permanent and
-    cannot be undone. The ``soft_deleted`` response field reports which
-    happened. It removes the dashboard container only — the charts on it are
-    NOT deleted. The caller must be an editor of the dashboard (owners and
-    Admins qualify); dashboards with attached alerts/reports cannot be
-    deleted until those are removed.
+    If managed_externally=True, do not retry or seek permissions.
+
+    The caller must be an editor of the dashboard (owners and Admins qualify).
+    Deleting a dashboard does NOT delete its charts. Dashboards with
+    attached alerts/reports cannot be deleted until those are removed.
 
     Example:
     ```json
@@ -269,15 +271,16 @@ async def delete_dashboard(
             )
         except (CommandException, SQLAlchemyError, ValueError) as ex:
             _rollback()
-            await ctx.error("Dashboard delete failed: %s: %s" % (type(ex).__name__, ex))
-            # Raw SQLAlchemy text can leak SQL or connection details; command
-            # and validation messages are user-facing by design.
-            if isinstance(ex, SQLAlchemyError):
-                client_error = "Dashboard delete failed due to a database error."
-            else:
-                client_error = f"Dashboard delete failed: {ex}"
-            return DeleteDashboardResponse(
+            await report_tool_error(
+                ctx,
+                "Dashboard delete failed",
+                ex,
+                dashboard_id=dashboard_id,
+            )
+            return internal_error_response(
+                DeleteDashboardResponse,
+                "Dashboard delete failed",
+                ex,
+                log=False,
                 success=False,
-                error=client_error,
-                error_type=type(ex).__name__,
             )

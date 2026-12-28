@@ -38,7 +38,9 @@ GRID_DEFAULT_CHART_WIDTH = 4
 # ``HEADER_ID`` is dashboard metadata rather than a rendered child, and a
 # dashboard with top-level tabs keeps an empty, detached ``GRID_ID``. Both are
 # unreachable by design. Mirrors the reserved ids in the frontend's
-# ``removeUnreachableComponents``.
+# ``removeUnreachableComponents``, except that the frontend set also holds
+# ``DASHBOARD_VERSION_KEY``. Here only dict entries are candidates for
+# removal, and that key holds a version string, so it needs no reservation.
 RESERVED_IDS = frozenset({ROOT_ID, "GRID_ID", "HEADER_ID"})
 
 

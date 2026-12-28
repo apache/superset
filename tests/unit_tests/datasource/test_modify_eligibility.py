@@ -18,7 +18,7 @@
 from datetime import datetime
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, PropertyMock
 from uuid import uuid4
 
 import pytest
@@ -109,6 +109,16 @@ def test_combined_api_semantic_modify_eligibility(
             current_user=user,
             raise_for_editorship=security_manager.raise_for_editorship,
         ),
+    )
+    # Editorship of a soft-deletable view is re-read from the database; this
+    # view is transient, so answer that read with it.
+    editorship_session: MagicMock = MagicMock()
+    editorship_session.query.return_value.execution_options.return_value.get.return_value = view  # noqa: E501
+    mocker.patch.object(
+        type(security_manager._get_current_object()),  # pylint: disable=protected-access
+        "session",
+        new_callable=PropertyMock,
+        return_value=editorship_session,
     )
     resolver: MagicMock = MagicMock(return_value=[71] if extra_editor else [])
     mocker.patch.dict(app.config, {"EXTRA_EDITORS_RESOLVER": resolver})

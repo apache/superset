@@ -83,6 +83,8 @@ on latest base images using `docker compose build --pull`. In most cases though,
 docker compose up --build
 ```
 
+With the development `docker-compose.yml` in Superset 6.1 and later, change the host ports with `SUPERSET_PORT=8080 WEBSOCKET_PORT=8081 docker compose up`. Superset still listens on port 8088 inside its container and the websocket service on 8080.
+
 :::tip
 When running in development mode the `superset-node`
 container needs to finish building assets in order for the UI to render properly. If you would just
@@ -231,6 +233,82 @@ To disable the Scarf telemetry pixel, set the `SCARF_ANALYTICS` environment vari
 your `docker/.env` file. This is read at runtime, so it disables the pixel on the pre-built image
 without rebuilding the frontend.
 :::
+
+### Backup, restore, and volume persistence
+
+If you lose the `db_home` volume without a backup, you lose your Superset charts, dashboards,
+and user accounts. For production, use a managed PostgreSQL database with regular backups.
+
+The commands below use `docker-compose-non-dev.yml` and the default credentials from
+`docker/.env`. Adjust the file name, user and database name if you changed them, for example in
+`docker/.env-local`.
+
+#### Back up the metadata database
+
+Take a logical backup of the metadata database while the `db` service is running:
+
+```bash
+docker compose -f docker-compose-non-dev.yml exec -T db \
+  pg_dump --username superset --dbname superset --clean --if-exists --no-owner \
+  > superset-metadata.sql
+```
+
+A logical dump made with `pg_dump` can be restored into a newer PostgreSQL major version. A copy of
+the `db_home` volume cannot: a new major version does not start on a data directory written by an
+older one. The mount layout can change as well. Starting with PostgreSQL 18, the official
+`postgres` image expects its volume at `/var/lib/postgresql` instead of `/var/lib/postgresql/data`.
+To upgrade, take a dump, point the `db` service at a new, empty volume (with the mount path the new
+image expects), start it, and restore the dump.
+
+Also keep a copy of `SUPERSET_SECRET_KEY` from `docker/.env` or `docker/.env-local` with each
+backup. Superset uses this key to encrypt database connection passwords and other secrets stored
+in the metadata database, so a restored database is only fully usable with the same key.
+
+#### Restore the metadata database
+
+Stop the services that use the database, then restore the dump. `-v ON_ERROR_STOP=1` makes `psql`
+stop at the first failed statement and return a nonzero exit status. The `&&` operators ensure
+that the restore runs only if the services stop successfully and that Superset restarts only
+if the restore succeeds.
+
+```bash
+docker compose -f docker-compose-non-dev.yml stop superset superset-worker superset-worker-beat &&
+docker compose -f docker-compose-non-dev.yml exec -T db \
+  psql -v ON_ERROR_STOP=1 --username superset --dbname superset \
+  < superset-metadata.sql &&
+docker compose -f docker-compose-non-dev.yml up -d
+```
+
+#### Back up `superset_home`
+
+The `superset_home` volume holds files Superset writes under `/app/superset_home`. You can archive
+it with a short-lived container (replace `superset_superset_home` with the volume name that
+`docker volume ls` shows for your project):
+
+```bash
+docker run --rm -v superset_superset_home:/data -v "$PWD":/backup alpine \
+  tar czf /backup/superset_home.tgz -C /data .
+```
+
+#### Keep the Compose project name stable
+
+Docker Compose prefixes named volumes with the project name, which defaults to the name of the
+directory that holds the Compose file. A checkout in a directory named `superset` stores the
+metadata database in `superset_db_home` and Superset files in `superset_superset_home`. If you run
+the same Compose file from a directory with another name, or pass a different `-p` flag or
+`COMPOSE_PROJECT_NAME`, `docker compose up` creates new, empty volumes and Superset starts with an
+empty metadata database. The old volumes are still there, but they are not used.
+
+Before you move a deployment to another directory or host, check which volumes it uses:
+
+```bash
+docker volume ls --filter name=db_home --filter name=superset_home
+```
+
+Then keep the project name the same, either by passing it each time
+(`docker compose -p superset -f docker-compose-non-dev.yml up -d`), by setting
+`COMPOSE_PROJECT_NAME=superset` in your shell or in a `.env` file next to the Compose file, or by
+adding a top-level `name: superset` to the Compose file.
 
 ## 3. Log in to Superset
 

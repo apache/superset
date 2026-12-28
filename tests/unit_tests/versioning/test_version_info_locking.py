@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""sc-120050: the If-Match validator reads committed state under lock.
+"""The If-Match validator reads committed state under lock.
 
 On MySQL/InnoDB REPEATABLE READ a plain consistent read is served from the
 snapshot pinned by the request's first read, so the version-info lookup

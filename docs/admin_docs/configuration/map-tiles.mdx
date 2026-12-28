@@ -6,7 +6,28 @@ version: 1
 
 # Map tiles
 
-Superset uses OSM and Mapbox tiles by default. OSM is free but you still need setting your MAPBOX_API_KEY if you want to use mapbox maps.
+Map charts (the deck.gl charts and the point cluster map) draw their base map with one of
+two renderers, chosen per chart with the **Map Renderer** control:
+
+- **MapLibre** (`maplibre`) is open source and needs no API key. It offers Carto, OpenFreeMap
+  and OpenStreetMap styles; on the deck.gl charts, `DECKGL_BASE_MAP` replaces that list when
+  set. The point cluster map always uses its own built-in list.
+- **Mapbox** (`mapbox`) draws `mapbox://` styles and needs `MAPBOX_API_KEY`. Without a key
+  the Mapbox option is not offered (an existing chart that already uses it shows it disabled).
+
+## Default map renderer
+
+`DEFAULT_MAP_RENDERER` sets which renderer the **Map Renderer** control starts with on a new
+chart. It defaults to `maplibre` and can also be set with the `DEFAULT_MAP_RENDERER`
+environment variable:
+
+```python
+DEFAULT_MAP_RENDERER = "mapbox"
+MAPBOX_API_KEY = "your-mapbox-token"
+```
+
+Set it to `mapbox` only together with `MAPBOX_API_KEY`: when no key is configured, the
+control falls back to `maplibre`. Charts that already chose a renderer keep their choice.
 
 ## Setting map tiles
 
@@ -54,31 +75,28 @@ DECKGL_BASE_MAP = [
 ]
 ```
 
-Default values are:
+When `DECKGL_BASE_MAP` isn't set, the deck.gl charts offer these MapLibre styles:
 
 ```python
 DECKGL_BASE_MAP = [
+    ['https://basemaps.cartocdn.com/gl/positron-gl-style/style.json', 'Light (Carto)'],
+    ['https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json', 'Dark (Carto)'],
+    ['https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json', 'Streets (Carto)'],
+    ['https://tiles.openfreemap.org/styles/liberty', 'Liberty (OpenFreeMap)'],
     ['https://tile.openstreetmap.org/{z}/{x}/{y}.png', 'Streets (OSM)'],
-    ['https://tile.osm.ch/osm-swiss-style/{z}/{x}/{y}.png', 'Topography (OSM)'],
-    ['mapbox://styles/mapbox/streets-v9', 'Streets'],
-    ['mapbox://styles/mapbox/dark-v9', 'Dark'],
-    ['mapbox://styles/mapbox/light-v9', 'Light'],
-    ['mapbox://styles/mapbox/satellite-streets-v9', 'Satellite Streets'],
-    ['mapbox://styles/mapbox/satellite-v9', 'Satellite'],
-    ['mapbox://styles/mapbox/outdoors-v9', 'Outdoors'],
 ]
 ```
 
-It is possible to set only mapbox by removing osm tiles and other way around.
+The Mapbox renderer always offers its own fixed list of `mapbox://` styles, which `DECKGL_BASE_MAP` doesn't change.
 
 :::warning
-Setting `DECKGL_BASE_MAP` overwrite default values
+Setting `DECKGL_BASE_MAP` overwrites the default values
 :::
 
 After defining your map tiles, set them in these variables:
 
 - `CORS_OPTIONS`
-- `connect-src` of `TALISMAN_CONFIG` and `TALISMAN_CONFIG_DEV` variables.
+- `connect-src` of `TALISMAN_CONFIG` and `TALISMAN_DEV_CONFIG` variables.
 
 ```python
 ENABLE_CORS = True
@@ -107,5 +125,34 @@ TALISMAN_CONFIG = {
             "https://tiles.api-maps.yandex.ru",
         ],
         ...
+}
+```
+
+## Vector tiles
+
+The deck.gl Vector Tiles chart draws data from a vector tile server, such as
+[Martin](https://maplibre.org/martin/), pg_tileserv or GeoServer, instead of from a
+Superset query. This is separate from DECKGL_BASE_MAP, which only sets the background map.
+
+To use the chart:
+
+1. Serve Mapbox Vector Tiles (MVT) at a URL containing `{z}`, `{x}` and `{y}`. Optionally,
+   also serve a TileJSON document, which the chart uses to list the properties in the tiles.
+2. Allow cross-origin requests from Superset on the tile server. Martin allows them by default.
+3. Add the tile server to `connect-src` in both `TALISMAN_CONFIG` and `TALISMAN_DEV_CONFIG`.
+   Otherwise, the browser blocks the requests and the chart shows an empty map.
+
+```python
+TALISMAN_CONFIG = {
+    "content_security_policy": {
+        ...
+        "connect-src": [
+            "'self'",
+            "https://api.mapbox.com",
+            "https://events.mapbox.com",
+            "https://tiles.example.com",
+        ],
+        ...
+    },
 }
 ```

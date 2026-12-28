@@ -26,3 +26,5 @@ export type { NormalizeOptions } from './normalizeBackendUrls';
 
 export * from './types';
 export * from './constants';
+export { isDeferredWrite, deferredWriteMessage } from './deferredWrite';
+export type { DeferredWriteBody } from './deferredWrite';

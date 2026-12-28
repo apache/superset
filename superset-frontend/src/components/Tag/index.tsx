@@ -17,6 +17,7 @@
  * under the License.
  */
 
+import type { ReactNode } from 'react';
 import { styled } from '@apache-superset/core/theme';
 import { Link } from 'react-router-dom';
 import type { TagType } from 'src/types/TagType';
@@ -26,7 +27,6 @@ import {
   type CheckableTagProps,
 } from '@superset-ui/core/components/Tag';
 import { Tooltip } from '@superset-ui/core/components/Tooltip';
-import { useMemo } from 'react';
 
 const StyledTag = styled(AntdTag)`
   ${({ theme }) => `
@@ -35,7 +35,34 @@ const StyledTag = styled(AntdTag)`
   `};
 `;
 
-const MAX_DISPLAY_CHAR = 20;
+// A chip that shows a name lays out as flex, so only the name shrinks and the
+// close icon stays visible. Chips with custom children keep the default layout.
+const NameTag = styled(StyledTag)`
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  vertical-align: top;
+
+  /* antd hides a closed chip with this class, which 'display' above ties. */
+  &.ant-tag-hidden {
+    display: none;
+  }
+
+  /* Draw the focus ring inside the box that clips the name. */
+  a:focus-visible {
+    outline-offset: -2px;
+  }
+`;
+
+// Long names are shortened by CSS only when the chip runs out of room, so
+// wide cells show full names; the tooltip always carries the full name.
+// Not a span: antd widens the gap before the close icon after a sibling span.
+const TagName = styled.bdi`
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`;
 
 const SupersetTag = ({
   name,
@@ -48,11 +75,10 @@ const SupersetTag = ({
   children,
   ...rest
 }: TagType) => {
-  const tagDisplay = useMemo(() => {
-    if (!name) return null;
-    const isLongTag = name.length > MAX_DISPLAY_CHAR;
-    return isLongTag ? `${name.slice(0, MAX_DISPLAY_CHAR)}...` : name;
-  }, [name]);
+  const Chip = children ? StyledTag : NameTag;
+  const label = children || name || null;
+  const wrapName = (node: ReactNode) =>
+    children ? node : <TagName>{node}</TagName>;
 
   const handleClose = () => (index !== undefined ? onDelete?.(index) : null);
 
@@ -62,19 +88,19 @@ const SupersetTag = ({
     <>
       {editable ? (
         <Tooltip title={toolTipTitle} key={toolTipTitle}>
-          <StyledTag
+          <Chip
             key={id}
             closable={editable}
             onClose={handleClose}
             closeIcon={editable}
             {...rest}
           >
-            {children || tagDisplay}
-          </StyledTag>
+            {wrapName(label)}
+          </Chip>
         </Tooltip>
       ) : (
         <Tooltip title={toolTipTitle} key={toolTipTitle}>
-          <StyledTag
+          <Chip
             data-test="tag"
             key={id}
             onClick={onClick}
@@ -82,18 +108,20 @@ const SupersetTag = ({
             {...rest}
           >
             {' '}
-            {id ? (
-              <Link
-                to={`/all_entities/?id=${id}`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {children || tagDisplay}
-              </Link>
-            ) : (
-              children || tagDisplay
+            {wrapName(
+              id ? (
+                <Link
+                  to={`/all_entities/?id=${id}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {label}
+                </Link>
+              ) : (
+                label
+              ),
             )}
-          </StyledTag>
+          </Chip>
         </Tooltip>
       )}
     </>
