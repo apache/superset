@@ -528,6 +528,22 @@ def df_to_excel(
     return output.getvalue()
 
 
+# Excel truncates a cell's text at 32,767 characters without an error, so a
+# longer fixed-point rendering would silently lose its trailing digits.
+_EXCEL_MAX_CELL_CHARS = 32767
+
+
+def _exact_decimal_text(value: Decimal) -> str:
+    """Exact digits of *value* as text that fits in one Excel cell.
+
+    Fixed-point while it fits; beyond the cell limit the scientific form
+    carries the same coefficient and exponent in a handful of characters
+    instead of being truncated to a different number.
+    """
+    text = format(value, "f")
+    return text if len(text) <= _EXCEL_MAX_CELL_CHARS else str(value)
+
+
 def _large_number_as_text(value: Any) -> Any:
     """
     Return numbers Excel cannot hold exactly as text, everything else unchanged.
@@ -552,7 +568,7 @@ def _large_number_as_text(value: Any) -> Any:
         # by a column's scale (e.g. DECIMAL(18, 6)) do not tip an exactly
         # representable value into text.
         if abs(value) > 10**15 or len(value.normalize().as_tuple().digits) > 15:
-            return format(value, "f")
+            return _exact_decimal_text(value)
         as_float = float(value)
         # Magnitudes below the float64 normal range underflow to 0.0 or
         # lose significant digits as subnormals; a numeric cell would
@@ -560,7 +576,7 @@ def _large_number_as_text(value: Any) -> Any:
         if value != 0 and (
             as_float == 0.0 or Decimal(format(as_float, ".15g")) != value
         ):
-            return format(value, "f")
+            return _exact_decimal_text(value)
         return as_float
     if isinstance(value, (int, float)) and abs(value) > 10**15:
         return str(value)
