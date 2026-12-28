@@ -79,6 +79,16 @@ def cancel_disabled_retry(
     return matched == 1
 
 
+def get_claim_conflict_sqlstate(error: DBAPIError) -> str | None:
+    """Return the SQLSTATE for a serialization failure or deadlock."""
+    sqlstate = getattr(error.orig, "sqlstate", None) or getattr(
+        error.orig, "pgcode", None
+    )
+    if isinstance(sqlstate, str) and sqlstate in {"40001", "40P01"}:
+        return sqlstate
+    return None
+
+
 def claim_execution(
     session: Session,
     schedule_id: int,
@@ -106,10 +116,8 @@ def claim_execution(
         session.rollback()  # pylint: disable=consider-using-transaction
         # PostgreSQL REPEATABLE READ can raise instead of returning zero rows
         # when another claimant updates the snapshot we observed.
-        sqlstate = getattr(ex.orig, "sqlstate", None) or getattr(
-            ex.orig, "pgcode", None
-        )
-        if sqlstate not in {"40001", "40P01"}:
+        sqlstate = get_claim_conflict_sqlstate(ex)
+        if sqlstate is None:
             raise
         logger.info(
             "report_execution_claim_conflict schedule_id=%s "

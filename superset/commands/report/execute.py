@@ -31,7 +31,7 @@ import rison
 from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app as app
 from flask_babel import gettext as _
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
 from superset import db, security_manager
 from superset.commands.base import BaseCommand
@@ -74,6 +74,7 @@ from superset.commands.report.execution_claim import (
     cancel_disabled_retry,
     claim_execution,
     ExecutionClaim,
+    get_claim_conflict_sqlstate,
     normalize_window,
 )
 from superset.commands.report.slack_upgrade import SlackV1UpgradeCoordinator
@@ -3146,19 +3147,26 @@ class ReportWorkingState(BaseReportState):
                     ),
                     ReportSchedule.last_eval_dttm: naive_utcnow(),
                 }
-            with db.session.no_autoflush:
-                recovered = (
-                    db.session.query(ReportSchedule)
-                    .filter(
-                        ReportSchedule.id == self._report_schedule.id,
-                        ReportSchedule.last_state == ReportState.WORKING,
-                        ReportSchedule.execution_owner
-                        == self._report_schedule.execution_owner,
-                        ReportSchedule.last_eval_dttm
-                        == self._report_schedule.last_eval_dttm,
+            try:
+                with db.session.no_autoflush:
+                    recovered = (
+                        db.session.query(ReportSchedule)
+                        .filter(
+                            ReportSchedule.id == self._report_schedule.id,
+                            ReportSchedule.last_state == ReportState.WORKING,
+                            ReportSchedule.execution_owner
+                            == self._report_schedule.execution_owner,
+                            ReportSchedule.last_eval_dttm
+                            == self._report_schedule.last_eval_dttm,
+                        )
+                        .update(takeover, synchronize_session=False)
                     )
-                    .update(takeover, synchronize_session=False)
-                )
+            except DBAPIError as ex:
+                if get_claim_conflict_sqlstate(ex) is None:
+                    raise
+                # A repeatable-read transaction can raise instead of missing the row.
+                db.session.rollback()  # pylint: disable=consider-using-transaction
+                raise ReportSchedulePreviousWorkingError() from ex
             if recovered != 1:
                 db.session.rollback()  # pylint: disable=consider-using-transaction
                 raise ReportSchedulePreviousWorkingError()
