@@ -79,6 +79,61 @@ def test_resample_linear_preserves_off_grid_observations(
     pd.testing.assert_frame_equal(df, original)
 
 
+@pytest.mark.parametrize(
+    "rule,start,end",
+    [
+        ("1MS", "2024-01-01", "2024-03-01"),
+        ("1QS", "2023-01-01", "2023-07-01"),
+        ("1YS", "2023-01-01", "2025-01-01"),
+    ],
+)
+def test_resample_linear_spaces_on_grid_periods_evenly(
+    rule: str, start: str, end: str
+) -> None:
+    df = pd.DataFrame({"v": [0.0, 60.0]}, index=pd.to_datetime([start, end]))
+    result = pp.resample(df, rule=rule, method="linear")
+    assert result["v"].tolist() == [0.0, 30.0, 60.0]
+
+
+@pytest.mark.parametrize(
+    "other_dates,expected_other",
+    [
+        (["2024-01-15", "2024-02-15"], 17.0),
+        (["2024-02-01"], 31.0),
+    ],
+)
+def test_resample_linear_interpolates_each_series_on_its_own(
+    other_dates: list[str], expected_other: float
+) -> None:
+    series_a = pd.Series([0.0, 60.0], index=to_datetime(["2024-01-01", "2024-03-01"]))
+    series_b = pd.Series([0.0, 31.0][-len(other_dates) :], to_datetime(other_dates))
+    df = pd.DataFrame({"a": series_a, "b": series_b}).sort_index()
+
+    result = pp.resample(df, rule="1MS", method="linear")
+
+    assert result.loc["2024-02-01", "a"] == 30.0
+    assert result.loc["2024-02-01", "b"] == expected_other
+
+
+@pytest.mark.parametrize(
+    "dates,expected",
+    [
+        (["2024-01-01", "2024-03-01"], [0.0, 30.0, 60.0]),
+        (["2024-01-01", "2024-02-15", "2024-03-01"], [0.0, 31.0, 60.0]),
+    ],
+)
+def test_resample_linear_keeps_null_timestamp_row(
+    dates: list[str], expected: list[float]
+) -> None:
+    values = [0.0, 45.0, 60.0] if len(dates) == 3 else [0.0, 60.0]
+    df = pd.DataFrame({"v": [*values, 9.0]}, index=pd.to_datetime([*dates, None]))
+
+    result = pp.resample(df, rule="1MS", method="linear")
+
+    assert result.loc[result.index.notna(), "v"].tolist() == expected
+    assert result.loc[result.index.isna(), "v"].tolist() == [9.0]
+
+
 def test_resample_should_not_side_effect():
     _timeseries_df = timeseries_df.copy()
     pp.resample(df=_timeseries_df, rule="1D", method="ffill")

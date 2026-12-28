@@ -406,13 +406,23 @@ def resample(  # pylint: disable=too-many-arguments
         # limit_area="inside" keeps interpolation between known points only;
         # the pandas default also flat-fills after the last valid value,
         # which is the separate "ffill" method's job.
+        _df[numeric_cols] = resampled[numeric_cols].interpolate(limit_area="inside")
         # asfreq drops off-grid observations, which must still anchor interpolation.
-        _df[numeric_cols] = (
-            df[numeric_cols]
-            .reindex(df.index.union(resampled.index))
-            .interpolate(method="time", limit_area="inside")
-            .reindex(resampled.index)
-        )
+        # Only the columns that have one are weighted by time: the others keep
+        # evenly spaced periods (months differ in length), and a series doesn't
+        # change when another one is added.
+        off_grid = raw_df.loc[~raw_df.index.isin(resampled.index), numeric_cols]
+        anchored = off_grid.columns[off_grid.notna().any()]
+        if len(anchored):
+            # method="time" cannot handle NaT, which a NULL timestamp leaves
+            # in the index, so only the dated rows are interpolated
+            dated = df.loc[df.index.notna(), anchored]
+            grid = resampled.index[resampled.index.notna()]
+            _df.loc[_df.index.notna(), anchored] = (
+                dated.reindex(dated.index.union(grid))
+                .interpolate(method="time", limit_area="inside")
+                .reindex(grid)
+            )
     elif method == "ffill" and not raw_df.empty:
         # Forward-fill real observations onto the padded bin edges so a
         # synthetic NaN end anchor sitting on a period edge (e.g. ``2024-01-31``
