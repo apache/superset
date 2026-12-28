@@ -25,7 +25,11 @@ from typing import Any, Optional
 import pytest
 from pytest_mock import MockerFixture
 
-from superset.security.manager import _query_has_novel_extras, query_context_modified
+from superset.security.manager import (
+    _query_has_novel_extras,
+    _saved_sql_expressions,
+    query_context_modified,
+)
 from tests.unit_tests.security.manager_test import (
     _chartless_extras_ctx,
     _dashboard_stub,
@@ -134,6 +138,113 @@ def test_string_column_holding_saved_sql_allowed(mocker: MockerFixture) -> None:
     """A string column is SQL too; one a chart saved is allowed."""
     qc = _request(mocker, columns=[_SAVED_COLUMN["sqlExpression"], "name"])
     assert not query_context_modified(qc)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("columns", ["UPPER(name)"]),
+        ("groupby", ["UPPER(name)"]),
+        ("all_columns", ["UPPER(name)"]),
+        ("series_columns", ["UPPER(name)"]),
+        ("groupbyRows", ["UPPER(name)"]),
+        ("groupbyColumns", ["UPPER(name)"]),
+        ("x_axis", "UPPER(name)"),
+        ("series", "UPPER(name)"),
+        ("entity", "UPPER(name)"),
+        ("granularity_sqla", "UPPER(name)"),
+        ("groupby_b", ["UPPER(name)"]),
+    ],
+)
+@pytest.mark.parametrize("in_query_context", [False, True])
+def test_saved_plain_string_column_expression_allowed(
+    mocker: MockerFixture, field: str, value: Any, in_query_context: bool
+) -> None:
+    """Reuse a plain string saved in a column control, not an ad hoc dict."""
+    saved: dict[str, Any] = {field: value}
+    qc: Any = _request(
+        mocker,
+        columns=["UPPER(name)"],
+        charts=[
+            _saved_chart(
+                7,
+                params={} if in_query_context else saved,
+                query_context={"queries": [saved]} if in_query_context else None,
+            )
+        ],
+    )
+    assert not query_context_modified(qc)
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {},
+        {"description": "UPPER(name)"},
+        {"columns": [{"label": "UPPER(name)", "sqlExpression": None}]},
+        {"metrics": ["UPPER(name)"]},
+    ],
+)
+def test_plain_string_outside_saved_column_fields_refused(
+    mocker: MockerFixture, params: dict[str, Any]
+) -> None:
+    """Unrelated saved text does not authorize a selected expression."""
+    qc: Any = _request(
+        mocker, columns=["UPPER(name)"], charts=[_saved_chart(7, params=params)]
+    )
+    assert query_context_modified(qc)
+
+
+def test_plain_string_saved_on_other_dashboard_refused(mocker: MockerFixture) -> None:
+    """Only the requesting dashboard's saved expressions contribute."""
+    qc: Any = _request(mocker, columns=["UPPER(name)"], charts=[])
+    current: Any = _dashboard_stub(mocker, charts=[])
+    other: Any = _dashboard_stub(
+        mocker, charts=[_saved_chart(8, params={"columns": ["UPPER(name)"]})]
+    )
+    other.id = 11
+    looked_up: list[int] = []
+
+    def dashboard_lookup(criterion: Any) -> Any:
+        """Honor the dashboard id in the real lookup's predicate."""
+        dashboard_id: int = criterion.right.value
+        looked_up.append(dashboard_id)
+        result: Any = mocker.MagicMock()
+        result.one_or_none.return_value = {10: current, 11: other}.get(dashboard_id)
+        return result
+
+    mocker.patch(
+        "superset.db.session.query"
+    ).return_value.filter.side_effect = dashboard_lookup
+    assert query_context_modified(qc)
+    assert looked_up == [10]
+
+
+def test_saved_column_strings_exclude_dataset_references() -> None:
+    """Only expression strings, not physical names or labels, add permission."""
+    saved: dict[str, Any] = {
+        "columns": ["name", "UPPER(name)", {"label": "LOWER(name)"}, None, ""],
+        "order_by_cols": ['["name", true]'],
+        "description": "LOWER(name)",
+        "metrics": [{"sqlExpression": "SUM(num)"}],
+    }
+    assert _saved_sql_expressions(saved, {"name", "num"}) == {
+        "UPPER(name)",
+        "SUM(num)",
+    }
+
+
+def test_saved_plain_string_column_does_not_authorize_extras(
+    mocker: MockerFixture,
+) -> None:
+    """A saved selected expression is not a saved WHERE predicate."""
+    qc: Any = _request(
+        mocker,
+        columns=["name"],
+        charts=[_saved_chart(7, params={"columns": ["UPPER(name)"]})],
+    )
+    qc.queries[0].extras = {"where": "UPPER(name)"}
+    assert query_context_modified(qc)
 
 
 def test_dataset_columns_and_count_need_no_dashboard(mocker: MockerFixture) -> None:

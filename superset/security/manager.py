@@ -2615,15 +2615,33 @@ def _add_dashboard_filter_sql(allowed: set[str], dashboard: "Dashboard") -> None
                 allowed.add(flt["sqlExpression"])
 
 
-def _saved_sql_expressions(value: Any) -> set[str]:
-    """Every ``sqlExpression`` string held anywhere inside saved chart JSON."""
+def _saved_sql_expressions(value: Any, column_names: set[str]) -> set[str]:
+    """Collect saved SQL objects and non-reference strings in column controls."""
     found: set[str] = set()
-    pending = [value]
+    pending: list[Any] = [value]
     while pending:
-        item = pending.pop()
+        item: Any = pending.pop()
         if isinstance(item, dict):
+            expression: Any
             if isinstance(expression := item.get("sqlExpression"), str):
                 found.add(expression)
+            # Plain strings in column controls compile as expressions unless
+            # they name a dataset column. Labels and other saved text do not.
+            key: str
+            suffix: str
+            for key in _STORED_COLUMN_PARAMS:
+                for suffix in ("", "_b"):
+                    saved_columns: Any = item.get(f"{key}{suffix}")
+                    columns: list[Any] | tuple[Any, ...] = (
+                        saved_columns
+                        if isinstance(saved_columns, (list, tuple))
+                        else [saved_columns]
+                    )
+                    found.update(
+                        col
+                        for col in columns
+                        if isinstance(col, str) and col and col not in column_names
+                    )
             pending.extend(item.values())
         elif isinstance(item, (list, tuple)):
             pending.extend(item)
@@ -2632,6 +2650,7 @@ def _saved_sql_expressions(value: Any) -> set[str]:
 
 def _dashboard_allowed_extras_sql(
     dashboard_id: Optional[int],
+    column_names: set[str],
 ) -> tuple[set[str], set[str]]:
     """
     The ``extras.where``/``extras.having`` SQL a guest may send on a request
@@ -2673,7 +2692,7 @@ def _dashboard_allowed_extras_sql(
                 chart, stored_query_context
             )
             col_allowed |= _saved_sql_expressions(
-                [chart.params_dict, stored_query_context]
+                [chart.params_dict, stored_query_context], column_names
             )
         except (ValueError, TypeError, AttributeError):
             # One unreadable chart out of a dashboard's many contributes
@@ -2889,7 +2908,7 @@ def _chartless_sql_not_saved(
         return False
 
     dashboard_id = _coerce_dashboard_id(form_data.get("dashboardId"))
-    allowed, columns = _dashboard_allowed_extras_sql(dashboard_id)
+    allowed, columns = _dashboard_allowed_extras_sql(dashboard_id, column_names)
 
     def predicate_allowed(expr: str) -> bool:
         """Whether the dashboard saved this SQL filter."""
