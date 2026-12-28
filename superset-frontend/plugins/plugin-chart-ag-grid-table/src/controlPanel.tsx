@@ -835,6 +835,8 @@ const config: ControlPanelConfig = {
             name: 'column_config',
             config: {
               type: 'ColumnConfigControl',
+              // cell links are only rendered by the Table chart
+              excludedConfigKeys: ['urlTemplate'],
               label: t('Customize columns'),
               description: t('Further customize how to display each column'),
               width: 400,
