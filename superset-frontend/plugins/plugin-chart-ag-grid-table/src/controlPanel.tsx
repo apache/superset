@@ -228,8 +228,7 @@ function getPercentMetricsWarning(
   ) {
     return undefined;
   }
-  // As buildQuery decides: only regular metrics are compared, so without any
-  // the request carries no time offsets and the backend does not refuse it.
+  // As buildQuery decides: regular and percent metrics are both compared.
   if (
     isTimeComparison(
       {
@@ -242,7 +241,12 @@ function getPercentMetricsWarning(
           | QueryFormData['time_compare']
           | undefined,
       },
-      { metrics: ensureIsArray(controls.metrics?.value) } as QueryObject,
+      {
+        metrics: [
+          ...ensureIsArray(controls.metrics?.value),
+          ...ensureIsArray(controls.percent_metrics?.value),
+        ],
+      } as QueryObject,
     )
   ) {
     return t(
