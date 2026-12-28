@@ -81,7 +81,7 @@ TOOL_BUDGETS = {
     "create_dataset_column": 2_400,
     "create_dataset_metric": 2_800,
     "create_theme": 1_200,
-    "create_virtual_dataset": 3_700,
+    "create_virtual_dataset": 4_000,
     "delete_chart": 1_100,
     "delete_dashboard": 1_100,
     "delete_dataset": 1_100,
@@ -170,10 +170,10 @@ TOOL_BUDGETS = {
     "move_dashboard_component": 3_000,
     "manage_dashboard_owners": 2_200,
     "manage_dashboard_roles": 1_900,
-    # Includes filter-bar dividers, select-filter default values, time-column
-    # filters, and filter dependencies: 12,311 bytes, rounded up plus the standard
-    # 100-byte headroom.
-    "manage_native_filters": 12_500,
+    # Includes filter-bar dividers, select-filter default values and sort metric,
+    # time-column filters, and filter dependencies: 12,805 bytes, rounded up plus
+    # the standard 100-byte headroom.
+    "manage_native_filters": 13_000,
     "open_sql_lab_with_context": 1_800,
     # Includes strict_filters and the inclusive start_date/end_date pair:
     # 4,367 bytes, rounded up plus the standard 100-byte headroom.
@@ -188,7 +188,7 @@ TOOL_BUDGETS = {
     "update_chart": 5_500,
     "update_chart_preview": 2_200,
     "update_dashboard": 4_200,
-    "update_dataset": 2_300,
+    "update_dataset": 2_500,
     "update_dataset_column": 2_900,
     "update_dataset_metric": 3_100,
 }

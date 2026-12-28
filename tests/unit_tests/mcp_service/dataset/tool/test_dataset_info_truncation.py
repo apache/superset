@@ -79,6 +79,7 @@ def _dataset(columns: int, metrics: int) -> MagicMock:
     dataset.database.database_name = "examples"
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
