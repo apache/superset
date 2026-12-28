@@ -3850,12 +3850,30 @@ def test_has_mutation_mssql_go_separator_and_nested_select_into(sql: str) -> Non
     [
         pytest.param("GO:\nSELECT * FROM scratch_t", id="go_label_select"),
         pytest.param("GO 2\nSELECT * FROM scratch_t", id="go_count_select"),
+        pytest.param("GO\nSELECT * FROM scratch_t", id="go_plain_select"),
         pytest.param(
             "SET NOCOUNT ON\nIF 1 = 1 SELECT * FROM scratch_t", id="if_select_only"
         ),
         pytest.param(
             "SET NOCOUNT ON\nWHILE 1 = 1 SELECT * FROM scratch_t",
             id="while_select_only",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nIF 1 = 0 SELECT 1 ELSE SELECT * FROM scratch_t",
+            id="else_select_only",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nIF 1 = 1 SELECT a FROM scratch_t "
+            "UNION SELECT a FROM scratch_t",
+            id="union_select_only",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nIF 1 = 1 BEGIN SELECT * FROM scratch_t END",
+            id="begin_block_select_only",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON;\nIF 1 = 1 SELECT * FROM scratch_t",
+            id="if_select_only_terminated_set",
         ),
     ],
 )
