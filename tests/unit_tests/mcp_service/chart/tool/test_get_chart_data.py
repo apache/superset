@@ -3920,6 +3920,7 @@ class TestSavedChartExtraFormDataFilters:
         assert any("excludes its end" in insight for insight in data["insights"])
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("is_timeseries", [False, True])
     @pytest.mark.parametrize(
         "key,column,value",
         [
@@ -3927,8 +3928,14 @@ class TestSavedChartExtraFormDataFilters:
             ("granularity_sqla", "__time_col", "ship_date"),
         ],
     )
-    async def test_strict_time_override_confirmed_by_engine_report(
-        self, mcp_server: Any, mock_auth: Any, key: str, column: str, value: str
+    async def test_strict_time_override_requires_effective_engine_report(
+        self,
+        mcp_server: Any,
+        mock_auth: Any,
+        key: str,
+        column: str,
+        value: str,
+        is_timeseries: bool,
     ) -> None:
         """A time grain or column override reaches the engine filter report.
 
@@ -3973,6 +3980,7 @@ class TestSavedChartExtraFormDataFilters:
                     "columns": ["country"],
                     "metrics": ["count"],
                     "granularity": "order_date",
+                    "is_timeseries": is_timeseries,
                     "extras": {"time_grain_sqla": "P1W"},
                     "filters": [],
                     "row_limit": 100,
@@ -3981,6 +3989,10 @@ class TestSavedChartExtraFormDataFilters:
         )
         data = json.loads(result.content[0].text)
 
+        if key == "time_grain_sqla" and not is_timeseries:
+            assert data["error_type"] == "FilterNotApplied"
+            assert not data.get("data")
+            return
         assert data.get("error_type") is None, data.get("error")
         assert data["filter_status"] == [
             {"col": column, "op": "==", "status": "applied", "reason": None}

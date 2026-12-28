@@ -38,7 +38,7 @@ from superset.mcp_service.dashboard_scope import (
     merge_semantic_selection_sources,
     SEMANTIC_SELECTION_MEMBER_KEYS,
 )
-from superset.utils.core import ExtraFiltersReasonType
+from superset.utils.core import DTTM_ALIAS, ExtraFiltersReasonType
 
 if TYPE_CHECKING:
     from superset.mcp_service.chart.schemas import AppliedDashboardFilter
@@ -482,8 +482,8 @@ def record_applied_time_overrides(
 
     The engine builds ``__time_grain`` and ``__time_col`` filter status only
     from ``applied_time_extras``, which Explore fills from legacy extra filters
-    alone. Each override is recorded only when the built query carries it, so
-    an override a chart drops (for example a dormant grain) stays unconfirmed.
+    alone. A grain retained in extras is not evidence of time grouping: only
+    a timeseries query or a grouped granularity column consumes that grain.
     """
     if not extra_form_data:
         return
@@ -491,12 +491,25 @@ def record_applied_time_overrides(
         "time_grain_sqla": (query.get("extras") or {}).get("time_grain_sqla"),
         "granularity_sqla": query.get("granularity"),
     }
+    # ChartDataQueryObjectSchema renames legacy groupby to columns before the
+    # engine decides whether metrics require grouping those columns.
+    columns = query.get("groupby") or query.get("columns") or []
+    is_timeseries = query.get("is_timeseries")
+    if is_timeseries is None:
+        is_timeseries = DTTM_ALIAS in columns
+    grain_is_effective = bool(query.get("granularity")) and (
+        is_timeseries
+        or (query.get("metrics") is not None and query["granularity"] in columns)
+    )
     applied = dict(query.get("applied_time_extras") or {})
     for key, column in TIME_OVERRIDE_REPORT_COLUMNS:
+        if key == "time_grain_sqla" and not grain_is_effective:
+            applied.pop(column, None)
+            continue
         value = extra_form_data.get(key)
         if value and carried[key] == value:
             applied[column] = value
-    if applied:
+    if applied or "applied_time_extras" in query:
         query["applied_time_extras"] = applied
 
 

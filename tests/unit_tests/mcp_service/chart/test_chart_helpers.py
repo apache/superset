@@ -2492,6 +2492,7 @@ def test_build_query_dicts_from_form_data_passes_enum_values_as_strings(
     assert form_data["future_option"][0]["nested"] is _FutureEnum.VALUE
 
 
+@pytest.mark.parametrize("group_temporal", [False, True])
 @pytest.mark.parametrize("path", ["form_data", "saved_query_context"])
 @pytest.mark.parametrize(
     "key,column,value",
@@ -2500,15 +2501,10 @@ def test_build_query_dicts_from_form_data_passes_enum_values_as_strings(
         ("granularity_sqla", "__time_col", "ship_date"),
     ],
 )
-def test_time_override_reaches_engine_filter_report(
-    path: str, key: str, column: str, value: str
+def test_time_override_requires_effective_temporal_grouping(
+    session: Session, group_temporal: bool, path: str, key: str, column: str, value: str
 ) -> None:
-    """A request time override built by MCP is confirmed by the engine report.
-
-    The query dict goes through the chart-data query schema into a
-    ``QueryObject``; the engine filter report built from it then feeds the MCP
-    filter status, so strict mode accepts the override.
-    """
+    """Only grains that change compiled SQL receive engine confirmation."""
     from superset.charts.schemas import ChartDataQueryObjectSchema
     from superset.common.query_actions import _filter_status
     from superset.common.query_object import QueryObject
@@ -2519,6 +2515,7 @@ def test_time_override_reaches_engine_filter_report(
     )
     from superset.models.core import Database
 
+    SqlaTable.metadata.create_all(session.get_bind())
     dataset = SqlaTable(
         id=7,
         table_name="orders",
@@ -2531,6 +2528,8 @@ def test_time_override_reaches_engine_filter_report(
         main_dttm_col="order_date",
         database=Database(id=1, database_name="db", sqlalchemy_uri="sqlite://"),
     )
+    temporal_column = value if key == "granularity_sqla" else "order_date"
+    dimensions = [temporal_column] if group_temporal else ["region"]
     extra_form_data = {key: value}
     with patch(
         "superset.mcp_service.chart.chart_helpers.resolve_datasource_engine",
@@ -2542,7 +2541,7 @@ def test_time_override_reaches_engine_filter_report(
                     "viz_type": "table",
                     "datasource": "7__table",
                     "metrics": ["count"],
-                    "groupby": ["region"],
+                    "groupby": dimensions,
                     "granularity_sqla": "order_date",
                     "time_grain_sqla": "P1W",
                     "adhoc_filters": [],
@@ -2554,7 +2553,7 @@ def test_time_override_reaches_engine_filter_report(
         else:
             queries = [
                 {
-                    "columns": ["region"],
+                    "columns": dimensions,
                     "metrics": ["count"],
                     "granularity": "order_date",
                     "extras": {"time_grain_sqla": "P1W"},
@@ -2569,8 +2568,50 @@ def test_time_override_reaches_engine_filter_report(
     for query in queries:
         loaded = ChartDataQueryObjectSchema().load(query)
         query_object = QueryObject(datasource=dataset, **loaded)
+        sql = dataset.get_query_str(query_object.to_dict())
+        if key == "time_grain_sqla":
+            query_object.extras["time_grain_sqla"] = "P1W"
+            weekly_sql = dataset.get_query_str(query_object.to_dict())
+            assert (sql != weekly_sql) is group_temporal
+            query_object.extras["time_grain_sqla"] = value
         reports.append(_filter_status(dataset, query_object, [], []))
 
     statuses = chart_filter_statuses(extra_form_data, reports)
-    assert [(status.col, status.status) for status in statuses] == [(column, "applied")]
-    assert strict_filter_error(statuses) is None
+    effective = group_temporal or key == "granularity_sqla"
+    expected = "applied" if effective else "unresolved"
+    assert [(status.col, status.status) for status in statuses] == [(column, expected)]
+    assert (strict_filter_error(statuses) is None) is effective
+
+
+@pytest.mark.parametrize(
+    "shape,effective",
+    [
+        ({"is_timeseries": True}, True),
+        ({"columns": ["__timestamp"]}, True),
+        ({"columns": ["__timestamp"], "is_timeseries": False}, False),
+        ({"columns": ["order_date"], "metrics": ["count"]}, True),
+        ({"groupby": ["order_date"], "metrics": ["count"]}, True),
+        ({"groupby": ["order_date"]}, False),
+        ({"columns": ["__timestamp"], "groupby": ["region"]}, False),
+        ({"columns": ["order_date"]}, False),
+        ({"columns": ["region"], "metrics": ["count"]}, False),
+        ({"is_timeseries": True, "granularity": None}, False),
+    ],
+)
+def test_time_grain_marker_requires_consuming_query_shape(
+    shape: dict[str, Any], effective: bool
+) -> None:
+    """Raw temporal columns and inherited markers cannot prove grain use."""
+    from superset.mcp_service.chart.chart_helpers import record_applied_time_overrides
+
+    query = {
+        "granularity": "order_date",
+        "extras": {"time_grain_sqla": "P1D"},
+        "applied_time_extras": {"__time_grain": "P1W", "__time_col": "order_date"},
+        **shape,
+    }
+    record_applied_time_overrides(query, {"time_grain_sqla": "P1D"})
+    assert query["applied_time_extras"].get("__time_grain") == (
+        "P1D" if effective else None
+    )
+    assert query["applied_time_extras"]["__time_col"] == "order_date"
