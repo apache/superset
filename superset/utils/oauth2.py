@@ -133,7 +133,13 @@ def get_oauth2_access_token(
         return token.access_token
 
     if token.refresh_token:
-        return refresh_oauth2_token(config, database_id, user_id, db_engine_spec)
+        access_token = refresh_oauth2_token(
+            config, database_id, user_id, db_engine_spec
+        )
+        # The refreshed token was committed through an isolated session; expire the
+        # copy held by the request's session so later reads in this request see it.
+        db.session.expire(token)
+        return access_token
 
     # since the access token is expired and there's no refresh token, delete the entry
     db.session.delete(token)
@@ -150,9 +156,10 @@ def refresh_oauth2_token(  # noqa: C901
     force: bool = False,
     rejected_access_token: str | None = None,
 ) -> str | None:
-    # Forced refreshes use an isolated transaction so rotated tokens become durable
-    # without committing unrelated work in the caller's scoped session.
-    token_session = Session(bind=db.session.get_bind()) if force else db.session
+    # Every refresh uses an isolated transaction so rotated tokens become durable
+    # before the distributed lock is released, without committing unrelated work in
+    # the caller's scoped session.
+    token_session = Session(bind=db.session.get_bind())
     try:
         return _refresh_oauth2_token_locked(
             config,
@@ -164,8 +171,7 @@ def refresh_oauth2_token(  # noqa: C901
             rejected_access_token=rejected_access_token,
         )
     finally:
-        if force:
-            token_session.close()
+        token_session.close()
 
 
 def _refresh_oauth2_token_locked(  # noqa: C901
@@ -190,10 +196,11 @@ def _refresh_oauth2_token_locked(  # noqa: C901
         database_id=database_id,
     ):
         # Short circuit in case another request already deleted the token
-        query = token_session.query(DatabaseUserOAuth2Tokens)
-        if force:
-            query = query.populate_existing()
-        token = query.filter_by(user_id=user_id, database_id=database_id).one_or_none()
+        token = (
+            token_session.query(DatabaseUserOAuth2Tokens)
+            .filter_by(user_id=user_id, database_id=database_id)
+            .one_or_none()
+        )
         if token is None:
             return None
 
@@ -216,8 +223,7 @@ def _refresh_oauth2_token_locked(  # noqa: C901
 
         if not token.refresh_token:
             token_session.delete(token)
-            if force:
-                token_session.commit()  # pylint: disable=consider-using-transaction
+            token_session.commit()  # pylint: disable=consider-using-transaction
             return None
 
         try:
@@ -236,8 +242,7 @@ def _refresh_oauth2_token_locked(  # noqa: C901
             )
             token_session.delete(token)
             token_session.flush()
-            if force:
-                token_session.commit()  # pylint: disable=consider-using-transaction
+            token_session.commit()  # pylint: disable=consider-using-transaction
             raise OAuth2TokenRefreshError() from None
         except (
             requests.exceptions.ConnectionError,
@@ -281,14 +286,15 @@ def _refresh_oauth2_token_locked(  # noqa: C901
             token.refresh_token = new_refresh_token
 
         token_session.add(token)
-        if force:
-            # Make rotated access and refresh tokens visible to other workers before
-            # releasing the distributed lock. Query execution already commits its
-            # audit/progress state, so this does not introduce a new transaction
-            # boundary for the query paths using forced refresh.
-            token_session.commit()  # pylint: disable=consider-using-transaction
-
-    return token.access_token
+        # Read before committing: the commit expires the instance, and a reload
+        # after the lock is released could miss the row.
+        access_token: str = token.access_token
+        # Make rotated access and refresh tokens visible to other workers before
+        # releasing the distributed lock; otherwise a waiter acquires the lock, does
+        # not see the new token, and exchanges the refresh token a second time. The
+        # isolated session means this commits only the token row.
+        token_session.commit()  # pylint: disable=consider-using-transaction
+        return access_token
 
 
 @backoff.on_exception(
