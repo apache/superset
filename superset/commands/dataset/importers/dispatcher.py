@@ -72,8 +72,9 @@ class ImportDatasetsCommand(BaseCommand):
                 # found right version, but file is invalid
                 logger.info("Command failed validation")
                 raise
-            except ImportRefusedError:
-                # the bundle itself was refused; the handler logs it as a warning
+            except ImportRefusedError as ex:
+                # the bundle itself was refused, which is not a server fault
+                logger.warning("Import command failed: %s", ex.message)
                 raise
             except ImportDatasetConflictError as ex:
                 # expected, client-caused naming conflict; the API layer turns

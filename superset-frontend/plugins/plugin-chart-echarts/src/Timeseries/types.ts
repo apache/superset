@@ -104,6 +104,7 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   truncateYAxis: boolean;
   yAxisFormat?: string;
   xAxisForceCategorical?: boolean;
+  xAxisContinuousNumeric?: boolean;
   xAxisTimeFormat?: string;
   xAxisNumberFormat?: string;
   timeGrainSqla?: TimeGranularity;

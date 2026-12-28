@@ -430,6 +430,39 @@ def test_create_canvas_draft_returns_a_token_and_a_fragment_url() -> None:
     assert (result["base_revision"], result["revision"]) == (3, 0)
 
 
+def test_create_canvas_draft_says_when_it_resumed_and_what_a_rebase_dropped() -> None:
+    from superset.commands.canvas.draft import CanvasDraft
+    from superset.mcp_service.canvas.schemas import CanvasDraftResponse
+    from superset.mcp_service.canvas.tool.create_canvas_draft import (
+        _create_canvas_draft_impl,
+    )
+
+    dropped = [{"op": "place", "nodeId": "b", "title": None, "reason": "gone"}]
+    draft = CanvasDraft(
+        token="tok",  # noqa: S106
+        owner_id=1,
+        canvas=Canvas(id=7, slug="sales"),
+        base_revision=4,
+        revision=3,
+        definition={"version": 1, "root": {}, "nodes": {}},
+        resumed=True,
+        dropped=dropped,
+    )
+    with (
+        _writable(),
+        patch(
+            "superset.mcp_service.canvas.tool.create_canvas_draft."
+            "CreateCanvasDraftCommand"
+        ) as command,
+    ):
+        command.return_value.run.return_value = draft
+        result = _create_canvas_draft_impl(7)
+
+    assert (result["resumed"], result["dropped"]) == (True, dropped)
+    response = CanvasDraftResponse.model_validate(result).model_dump()
+    assert (response["resumed"], response["dropped"]) == (True, dropped)
+
+
 def test_draft_errors_come_back_as_data() -> None:
     from superset.commands.canvas.exceptions import (
         CanvasDraftNotFoundError,
@@ -650,7 +683,7 @@ def test_preview_resolves_the_drafts_authorized_canvas_once() -> None:
     draft = MagicMock(canvas=Canvas(id=7, slug="authorized"), token="tok")  # noqa: S106
     draft.definition = _preview_canvas({"widgetId": "saved"})
     draft.resolver.return_value.widgets.return_value = {
-        "saved": MagicMock(widget_type="markdown", props={})
+        "saved": MagicMock(widget_type="markdown", props={}, schema_version=1)
     }
     with (
         patch(f"{PREVIEW}.load_draft", return_value=draft) as load,
@@ -910,3 +943,207 @@ def test_preview_shows_driver_errors_only_to_who_can_view_the_query(
         if view_query
         else "The widget's query failed."
     )
+
+
+@pytest.mark.parametrize("empty_rows", [False, True])
+def test_preview_reports_duplicate_currency_without_a_renderer(
+    empty_rows: bool,
+) -> None:
+    """Agent-facing lint survives empty data and does not depend on rendering."""
+    from superset.mcp_service.canvas.schemas import PreviewWidgetResponse
+    from superset.mcp_service.canvas.tool.preview_widget import _preview_widget_impl
+
+    template = '${{formatNumber value "$,.2s"}}'
+    node: dict[str, Any] = {
+        "widgetType": "echarts",
+        "props": {
+            "dataBinding": {"datasetId": 13, "metrics": [REVENUE]},
+            "echartsOptions": {
+                "yAxis": {"axisLabel": {"formatter": {"$template": template}}}
+            },
+        },
+    }
+    rows = [] if empty_rows else [{"revenue": 1200000}]
+    with (
+        patch(f"{PREVIEW}.CanvasDAO") as dao,
+        patch(f"{PREVIEW}.run_binding", return_value=PlacementData(rows, None, None)),
+        patch(f"{PREVIEW}.current_app") as app,
+        patch(f"{PREVIEW}._render") as render,
+    ):
+        dao.load.return_value = _preview_canvas(node)
+        app.config = {"CANVAS_WIDGET_RENDERER_URL": None}
+        result, image = _preview_widget_impl(1, "chart", dark=False)
+    payload = PreviewWidgetResponse.model_validate(result).model_dump()
+    assert any(
+        "/props/echartsOptions/yAxis/axisLabel/formatter/$template" in warning
+        and "two currency symbols" in warning
+        for warning in payload["warnings"]
+    )
+    assert (
+        node["props"]["echartsOptions"]["yAxis"]["axisLabel"]["formatter"]["$template"]
+        == template
+    )
+    assert payload["sample_rows"] == rows
+    assert image is None
+    render.assert_not_called()
+
+
+def test_preview_format_warning_is_bounded_and_survives_query_failure() -> None:
+    """Static format diagnostics remain useful when data or image checks fail."""
+    from superset.mcp_service.canvas.tool.preview_widget import (
+        _preview_widget_impl,
+        MAX_RENDER_WARNING_LENGTH,
+        MAX_RENDER_WARNINGS,
+    )
+
+    node = {
+        "widgetType": "echarts",
+        "props": {
+            "dataBinding": {"datasetId": 13, "metrics": [REVENUE]},
+            "echartsOptions": {
+                "x" * 600: [
+                    {"formatter": {"$template": '${{formatNumber value "$,.2s"}}'}}
+                    for _ in range(20)
+                ],
+            },
+        },
+    }
+    with (
+        patch(f"{PREVIEW}.CanvasDAO") as dao,
+        patch(f"{PREVIEW}.run_binding", side_effect=ValueError("query failed")),
+        patch(
+            "superset.mcp_service.canvas.tool.canvas_ops_common.can_view_query",
+            return_value=False,
+        ),
+    ):
+        dao.load.return_value = _preview_canvas(node)
+        result, image = _preview_widget_impl(1, "chart", dark=False)
+    assert image is None
+    assert "error" in result
+    assert len(result["warnings"]) == MAX_RENDER_WARNINGS
+    assert all(
+        len(warning) <= MAX_RENDER_WARNING_LENGTH for warning in result["warnings"]
+    )
+
+
+def test_preview_caps_the_combined_warning_sources() -> None:
+    from superset.mcp_service.canvas.tool.preview_widget import (
+        _preview_widget_impl,
+        MAX_RENDER_WARNINGS,
+    )
+
+    node = {
+        "widgetType": "echarts",
+        "props": {
+            "dataBinding": {"datasetId": 13, "metrics": [REVENUE]},
+            "echartsOptions": {
+                "x": [
+                    {"$template": '${{formatNumber value "$,.2s"}}'} for _ in range(8)
+                ]
+            },
+        },
+    }
+    with (
+        patch(f"{PREVIEW}.CanvasDAO") as dao,
+        patch(f"{PREVIEW}.run_binding", return_value=PlacementData([], None, None)),
+        patch(f"{PREVIEW}.current_app") as app,
+        patch(
+            f"{PREVIEW}._render",
+            return_value={"warnings": ["renderer warning"] * 10, "option": {}},
+        ),
+    ):
+        dao.load.return_value = _preview_canvas(node)
+        app.config = {"CANVAS_WIDGET_RENDERER_URL": "http://renderer"}
+        result, _ = _preview_widget_impl(1, "chart", False)
+    warnings = result["warnings"]
+    assert len(warnings) == MAX_RENDER_WARNINGS
+    # The advisory format warnings go last, so the query, series and renderer
+    # warnings survive the cap.
+    assert warnings[0] == "The widget's query returned no rows"
+    assert warnings[1].startswith("The ECharts option has no series")
+    assert warnings[2:] == ["renderer warning"] * (MAX_RENDER_WARNINGS - 2)
+
+
+@pytest.mark.parametrize("rows", [[], [{"amount": 10032628.85}]])
+def test_preview_sends_field_metadata_to_the_renderer_and_agent(
+    rows: list[dict[str, Any]],
+) -> None:
+    from superset.canvas.field_metadata import FieldMetadata
+    from superset.mcp_service.canvas.schemas import PreviewWidgetResponse
+    from superset.mcp_service.canvas.tool.preview_widget import _preview_widget_impl
+
+    fields: dict[str, FieldMetadata] = {
+        "amount": {
+            "role": "metric",
+            "verbose_name": "Amount",
+            "d3format": ",.2f",
+            "currency": {"symbol": "USD"},
+        }
+    }
+    data = PlacementData(
+        rows=rows, query=None, language=None, coltypes={"amount": 0}, fields=fields
+    )
+    node = {
+        "widgetType": "echarts",
+        "props": {
+            "dataBinding": {"datasetId": 13, "metrics": ["amount"]},
+            "chartType": "bar",
+        },
+    }
+    with (
+        patch(f"{PREVIEW}.CanvasDAO") as dao,
+        patch(f"{PREVIEW}.run_binding", return_value=data),
+        patch(f"{PREVIEW}.current_app") as app,
+        patch(f"{PREVIEW}.requests.post") as post,
+    ):
+        dao.load.return_value = _preview_canvas(node)
+        app.config = {
+            "CANVAS_WIDGET_RENDERER_URL": "http://renderer",
+            "THEME_DEFAULT": {},
+        }
+        post.return_value.json.return_value = {"option": {}}
+        result, _ = _preview_widget_impl(1, "chart", False)
+    payload = post.call_args.kwargs["json"]
+    response = PreviewWidgetResponse.model_validate(result).model_dump(
+        exclude_none=True
+    )
+    assert payload["fields"] == response["fields"] == fields
+    assert payload["coltypes"] == response["coltypes"] == data.coltypes
+    assert payload["rows"] == rows
+    assert payload["props"] == node["props"]
+
+
+@pytest.mark.parametrize("version", [2, 99])
+def test_preview_renders_stored_widgets_as_the_canvas_page_does(version: int) -> None:
+    """Older props are upgraded before the renderer sees them; newer stay as stored."""
+    from superset_core.canvas import StoredWidget
+
+    from superset.mcp_service.canvas.tool.preview_widget import _preview_widget_impl
+    from superset.widgets.registry import registry
+
+    stored = {
+        "dataBinding": {"datasetId": 13, "metrics": ["amount"]},
+        "chartType": "bar",
+    }
+    resolver = MagicMock()
+    resolver.widgets.return_value = {
+        "w1": StoredWidget("echarts", version, "Revenue", dict(stored))
+    }
+    with (
+        patch(f"{PREVIEW}.CanvasDAO") as dao,
+        patch(f"{PREVIEW}.get_widget_resolver", return_value=resolver),
+        patch(f"{PREVIEW}.run_binding", return_value=PlacementData([], None, None)),
+        patch(f"{PREVIEW}.current_app") as app,
+        patch(f"{PREVIEW}._render", return_value={"option": {}}) as render,
+    ):
+        dao.load.return_value = _preview_canvas({"widgetId": "w1"})
+        app.config = {"CANVAS_WIDGET_RENDERER_URL": "http://renderer"}
+        _preview_widget_impl(1, "chart", dark=False)
+
+    props = render.call_args.args[1]
+    if version > registry["echarts"].schema_version:
+        assert props == stored
+    else:
+        # The v2-to-v3 migrator pins legacy number displays, as the page sees.
+        assert props["inheritMetricFormats"] is False
+        assert props["dataBinding"]["datasetId"] == 13

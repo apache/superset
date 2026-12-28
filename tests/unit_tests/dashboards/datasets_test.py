@@ -18,9 +18,9 @@
 """Dashboard datasource payload regression tests."""
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from typing import Any, Callable, NamedTuple
+from typing import Any, NamedTuple
 from unittest.mock import MagicMock, patch, PropertyMock
 
 import pyarrow as pa
@@ -71,9 +71,23 @@ pytest_plugins: list[str] = ["tests.unit_tests.semantic_layers.models_test"]
 @pytest.fixture(autouse=True)
 def datasource_access() -> Iterator[None]:
     """Default metadata fixtures to an authorized principal."""
-    with patch(
-        "superset.models.dashboard.security_manager.can_access_all_datasources",
-        return_value=True,
+    with (
+        patch(
+            "superset.models.dashboard.security_manager.can_access_all_datasources",
+            return_value=True,
+        ),
+        patch(
+            "superset.models.dashboard.security_manager.can_view_all_published_dashboards",
+            return_value=False,
+        ),
+        patch(
+            "superset.models.dashboard.security_manager.can_view_all_dashboards",
+            return_value=False,
+        ),
+        patch(
+            "superset.models.dashboard.security_manager.can_view_all_charts",
+            return_value=False,
+        ),
     ):
         yield
 

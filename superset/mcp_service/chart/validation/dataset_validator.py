@@ -23,9 +23,9 @@ Validates that referenced columns exist in the dataset schema.
 import difflib
 import logging
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from itertools import zip_longest
-from typing import Any, Callable, Dict, List, Tuple, TypeVar
+from typing import Any, TypeVar
 
 from superset.mcp_service.chart.schemas import (
     BubbleChartConfig,
@@ -200,7 +200,7 @@ def build_dataset_context_from_orm(dataset: Any) -> DatasetContext | None:
 
     database = getattr(dataset, "database", None)
     db_engine_spec = getattr(database, "db_engine_spec", None)
-    columns: List[Dict[str, Any]] = []
+    columns: list[dict[str, Any]] = []
     for col in getattr(dataset, "columns", []) or []:
         columns.append(
             {
@@ -225,7 +225,7 @@ def build_dataset_context_from_orm(dataset: Any) -> DatasetContext | None:
             }
         )
 
-    metrics: List[Dict[str, Any]] = []
+    metrics: list[dict[str, Any]] = []
     for metric in getattr(dataset, "metrics", []) or []:
         metrics.append(
             {
@@ -344,16 +344,16 @@ class DatasetValidator:
     @staticmethod
     def _resolve_metadata_entry(
         reference: str,
-        candidates: List[Dict[str, Any]],
-    ) -> tuple[Dict[str, Any] | None, list[str]]:
+        candidates: list[dict[str, Any]],
+    ) -> tuple[dict[str, Any] | None, list[str]]:
         """Resolve metadata through the shared exact-first resolver."""
         return resolve_exact_first_casefold(reference, candidates, metadata_entry_name)
 
     @staticmethod
     def _resolve_metric_entry(
         reference: str,
-        candidates: List[Dict[str, Any]],
-    ) -> tuple[Dict[str, Any] | None, list[str]]:
+        candidates: list[dict[str, Any]],
+    ) -> tuple[dict[str, Any] | None, list[str]]:
         """Prefer exact saved identity; otherwise require one name/display match.
 
         Fold both namespaces together so a display name cannot shadow another
@@ -492,7 +492,7 @@ class DatasetValidator:
         dataset_context: DatasetContext | None = None,
         *,
         validate_temporal_values: bool = True,
-    ) -> Tuple[bool, ChartGenerationError | None]:
+    ) -> tuple[bool, ChartGenerationError | None]:
         """
         Validate chart configuration against dataset schema.
 
@@ -683,7 +683,7 @@ class DatasetValidator:
 
     @staticmethod
     def _validate_columns_exist(  # noqa: C901
-        column_refs: List[ColumnRef],
+        column_refs: list[ColumnRef],
         dataset_context: DatasetContext,
         metric_refs: Iterable[ColumnRef] = (),
     ) -> ChartGenerationError | None:
@@ -696,8 +696,8 @@ class DatasetValidator:
         emit ``SUM(sum_boys)`` as an ad-hoc SIMPLE metric, producing the
         broken-SQL pattern this validator is meant to prevent.
         """
-        invalid_columns: List[ColumnRef] = []
-        saved_metric_typo: List[ColumnRef] = []
+        invalid_columns: list[ColumnRef] = []
+        saved_metric_typo: list[ColumnRef] = []
         for col_ref in column_refs:
             if col_ref.saved_metric:
                 continue
@@ -753,7 +753,7 @@ class DatasetValidator:
         # are excluded from the column candidates above. Only reached when the
         # physical-column pass found nothing, so the more direct column fix
         # still wins when it exists.
-        metric_hints: Dict[str, List[str]] = {}
+        metric_hints: dict[str, list[str]] = {}
         invalid_names = {ref.name for ref in invalid_columns}
         for col_ref in metric_refs:
             if col_ref.name is None or col_ref.name not in invalid_names:
@@ -791,7 +791,7 @@ class DatasetValidator:
 
     @staticmethod
     def _build_saved_metric_hint_error(
-        refs: List[ColumnRef],
+        refs: list[ColumnRef],
     ) -> ChartGenerationError:
         """Error response when a non-saved-metric ref names a saved metric."""
         names = [r.name for r in refs]
@@ -843,9 +843,9 @@ class DatasetValidator:
             return None
 
     @staticmethod
-    def _extract_metric_references(config: ChartConfig) -> List[ColumnRef]:
+    def _extract_metric_references(config: ChartConfig) -> list[ColumnRef]:
         """Collect metric slots separately from dimension and filter references."""
-        refs: List[ColumnRef] = []
+        refs: list[ColumnRef] = []
         for field in (
             "y",
             "y_secondary",
@@ -868,7 +868,7 @@ class DatasetValidator:
     @staticmethod
     def _extract_column_references(
         config: ChartConfig,
-    ) -> List[ColumnRef]:
+    ) -> list[ColumnRef]:
         """Extract all column references from configuration via the plugin registry.
 
         Previously only handled TableChartConfig and XYChartConfig, causing
@@ -917,7 +917,7 @@ class DatasetValidator:
 
     @staticmethod
     def _validate_unambiguous_references(
-        column_refs: List[ColumnRef], dataset_context: DatasetContext
+        column_refs: list[ColumnRef], dataset_context: DatasetContext
     ) -> ChartGenerationError | None:
         """Reject non-exact references matching multiple names or display aliases."""
         for ref in column_refs:
@@ -1034,7 +1034,7 @@ class DatasetValidator:
 
     @staticmethod
     def normalize_filters(
-        config_dict: Dict[str, Any], dataset_context: DatasetContext
+        config_dict: dict[str, Any], dataset_context: DatasetContext
     ) -> None:
         """Normalize filter column names in a config dict in place."""
         for key in ("filters", "filters_secondary"):
@@ -1111,7 +1111,7 @@ class DatasetValidator:
         dataset_context: DatasetContext,
         max_suggestions: int = 3,
         include_metrics: bool = False,
-    ) -> List[ColumnSuggestion]:
+    ) -> list[ColumnSuggestion]:
         """Get column name suggestions using fuzzy matching.
 
         Saved metrics are excluded by default: a dimension or WHERE reference
@@ -1161,7 +1161,7 @@ class DatasetValidator:
     @staticmethod
     def _get_metric_suggestions(
         name: str, dataset_context: DatasetContext, max_suggestions: int = 3
-    ) -> List[str]:
+    ) -> list[str]:
         """Fuzzy-match *name* against saved metric names only."""
         by_lowered = {
             metric["name"].lower(): metric["name"]
@@ -1176,16 +1176,16 @@ class DatasetValidator:
 
     @staticmethod
     def _rank_candidates(
-        names: List[str],
-        suggestions_map: Dict[str, List[ColumnSuggestion]],
-    ) -> List[str]:
+        names: list[str],
+        suggestions_map: dict[str, list[ColumnSuggestion]],
+    ) -> list[str]:
         """Interleave each missing column's candidates, best match first.
 
         The ``Did you mean`` cap is shared across every missing column, so a
         flat in-order concatenation lets the first name consume every slot.
         Round-robin gives each missing column a turn regardless of input order.
         """
-        ranked: List[str] = []
+        ranked: list[str] = []
         per_name = [
             [suggestion.name for suggestion in suggestions_map.get(name, [])]
             for name in names
@@ -1197,7 +1197,7 @@ class DatasetValidator:
         return ranked
 
     @staticmethod
-    def _saved_metric_hints(metric_hints: Dict[str, List[str]]) -> List[str]:
+    def _saved_metric_hints(metric_hints: dict[str, list[str]]) -> list[str]:
         """Guidance for metric-slot refs that near-miss a saved metric name.
 
         Only the dataset's own metric names appear, never the caller's input.
@@ -1215,7 +1215,7 @@ class DatasetValidator:
         ]
 
     @staticmethod
-    def _candidates_first(all_names: List[str], candidates: List[str]) -> List[str]:
+    def _candidates_first(all_names: list[str], candidates: list[str]) -> list[str]:
         """Order *all_names* with the fuzzy *candidates* leading, no repeats."""
         known = set(all_names)
         ranked = [name for name in dict.fromkeys(candidates) if name in known]
@@ -1225,8 +1225,8 @@ class DatasetValidator:
     @staticmethod
     def _bounded_error_context(
         dataset_context: DatasetContext,
-        candidates: List[str],
-        metric_candidates: List[str] | None = None,
+        candidates: list[str],
+        metric_candidates: list[str] | None = None,
     ) -> DatasetContext:
         """Names-only dataset context for a column error.
 
@@ -1258,10 +1258,10 @@ class DatasetValidator:
 
     @staticmethod
     def _build_column_error(
-        invalid_columns: List[ColumnRef],
-        suggestions_map: Dict[str, List[ColumnSuggestion]],
+        invalid_columns: list[ColumnRef],
+        suggestions_map: dict[str, list[ColumnSuggestion]],
         dataset_context: DatasetContext,
-        metric_hints: Dict[str, List[str]] | None = None,
+        metric_hints: dict[str, list[str]] | None = None,
     ) -> ChartGenerationError:
         """Build error for invalid columns."""
         from superset.mcp_service.utils.error_builder import ChartErrorBuilder
@@ -1307,7 +1307,7 @@ class DatasetValidator:
 
     @staticmethod
     def _validate_saved_metrics(
-        column_refs: List[ColumnRef], dataset_context: DatasetContext
+        column_refs: list[ColumnRef], dataset_context: DatasetContext
     ) -> ChartGenerationError | None:
         """Validate that saved_metric refs exist in dataset metrics.
 
@@ -1355,11 +1355,11 @@ class DatasetValidator:
 
     @staticmethod
     def _validate_aggregations(  # noqa: C901
-        column_refs: List[ColumnRef],
+        column_refs: list[ColumnRef],
         dataset_context: DatasetContext,
         *,
         require_numeric_metrics: bool = False,
-    ) -> List[ChartGenerationError]:
+    ) -> list[ChartGenerationError]:
         """Validate that aggregations are appropriate for column types."""
         errors = []
 
