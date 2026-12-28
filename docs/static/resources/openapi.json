@@ -26642,6 +26642,9 @@
           },
           "500": {
             "$ref": "#/components/responses/500"
+          },
+          "503": {
+            "description": "The task queue is temporarily unreachable"
           }
         },
         "security": [
