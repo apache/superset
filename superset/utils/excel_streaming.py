@@ -39,7 +39,11 @@ from typing import Any
 
 import xlsxwriter
 
-from superset.utils.excel import looks_like_formula, NEUTRAL_DOCUMENT_PROPERTIES
+from superset.utils.excel import (
+    _large_number_as_text,
+    looks_like_formula,
+    NEUTRAL_DOCUMENT_PROPERTIES,
+)
 
 # Excel limits a sheet name to 31 characters and forbids these characters.
 MAX_SHEET_NAME_LEN = 31
@@ -177,7 +181,15 @@ def _sanitize_cell(value: Any) -> Any:
     if isinstance(value, (datetime, date)):
         return value.isoformat()
     if isinstance(value, Decimal):
-        return _coerce_float_cell(value)
+        # Decimals are exact database values (NUMERIC/DECIMAL columns).
+        # Routing them through float() rounds anything past Excel's 15
+        # significant digits, underflows tiny magnitudes to 0.0, and blanks
+        # magnitudes too large for a float. Keep the exact digits as text
+        # where Excel cannot hold them, matching the chart Excel export;
+        # non-finite values stay blank, as they are for floats.
+        if not value.is_finite():
+            return ""
+        return _large_number_as_text(value)
     if isinstance(value, numbers.Integral):
         number = int(value)
         return str(number) if abs(number) > _MAX_EXCEL_INT else number
