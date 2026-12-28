@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""Unit tests for the version-restore concurrency lock (sc-115423).
+"""Unit tests for the version-restore concurrency lock.
 
 ``BaseRestoreVersionCommand._do_restore`` re-reads the live entity with a
 locking ``populate_existing`` query (``... FOR UPDATE WHERE id = ? AND
@@ -60,7 +60,7 @@ def _self_returning_query(mock_db: MagicMock) -> MagicMock:
 def test_do_restore_reads_the_entity_under_a_row_lock(
     command_cls: type[BaseRestoreVersionCommand], app_context: None
 ) -> None:
-    """sc-115423: _do_restore re-reads the entity with a FOR UPDATE,
+    """_do_restore re-reads the entity with a FOR UPDATE,
     populate_existing query before reverting — locking (serialises the revert)
     and reloading current committed state. Asserting with_for_update +
     populate_existing guards the MySQL-REPEATABLE-READ correctness."""

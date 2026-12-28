@@ -43,7 +43,7 @@ from superset.security.guest_token import (
     GuestTokenRlsRule,
     GuestTokenUser,
 )
-from superset.sql.parse import Table
+from superset.sql.parse import process_jinja_sql, Table
 from superset.utils.core import (
     DatasourceType,
     backend,
@@ -342,7 +342,6 @@ class TestRolePermission(SupersetTestCase):
             )
             is None
         )
-        # Assert that the db permission was updated
         assert (
             security_manager.find_permission_view_menu(
                 "database_access", f"[tmp_db2].(id:{tmp_db1.id})"
@@ -384,7 +383,6 @@ class TestRolePermission(SupersetTestCase):
             )
             is None
         )
-        # Assert that the db permission was updated
         assert (
             security_manager.find_permission_view_menu(
                 "database_access", f"[tmp_db2].(id:{tmp_db1.id})"
@@ -399,7 +397,6 @@ class TestRolePermission(SupersetTestCase):
             )
             is not None
         )
-        # Assert that the db permission was updated
         assert (
             security_manager.find_permission_view_menu(
                 "database_access", f"[tmp_db2].(id:{tmp_db1.id})"
@@ -438,7 +435,6 @@ class TestRolePermission(SupersetTestCase):
             )
             is None
         )
-        # Assert that the db permission was updated
         assert (
             security_manager.find_permission_view_menu(
                 "database_access", f"[tmp_db2].(id:{tmp_db1.id})"
@@ -523,7 +519,6 @@ class TestRolePermission(SupersetTestCase):
             is None
         )
 
-        # Assert that the db permission was updated
         assert (
             security_manager.find_permission_view_menu(
                 "datasource_access", f"[tmp_db2].[tmp_table1](id:{table1.id})"
@@ -2130,7 +2125,7 @@ class TestSecurityManager(SupersetTestCase):
         with self.assertRaises(SupersetSecurityException):  # noqa: PT027
             security_manager.raise_for_access(query=query, force_dataset_match=True)
 
-    @patch("superset.security.manager.process_jinja_sql")
+    @patch("superset.security.manager.process_jinja_sql", wraps=process_jinja_sql)
     @patch("superset.connectors.sqla.models.SqlaTable.query_datasources_by_name")
     @patch("superset.security.SupersetSecurityManager.is_editor")
     @patch("superset.security.SupersetSecurityManager.can_access")
@@ -2142,13 +2137,9 @@ class TestSecurityManager(SupersetTestCase):
         mock_process_jinja,
     ):
         """
-        Re-validation (results fetch, CSV export, streaming export) does not
-        carry template_params, so the security manager parses
-        ``executed_sql`` (the rendered SQL that actually ran) when it is set
-        to keep the table set aligned with the execute-time check.
+        Results fetch and export lack the original template parameters. Parse
+        the executed SQL directly and scan the source only for partition macros.
         """
-        from superset.sql.parse import JinjaSQLResult, SQLScript
-
         query = Mock(
             database=get_example_database(),
             schema="bar",
@@ -2156,18 +2147,19 @@ class TestSecurityManager(SupersetTestCase):
             executed_sql="SELECT * FROM bar.foo",
             catalog=None,
         )
-        mock_process_jinja.return_value = JinjaSQLResult(
-            script=SQLScript("SELECT * FROM bar.foo", "postgresql"),
-            tables=set(),
-        )
         mock_query_datasources.return_value = []
         mock_can_access.return_value = False
         mock_is_editor.return_value = False
 
-        security_manager.raise_for_access(query=query, force_dataset_match=True)
+        with self.assertRaises(SupersetSecurityException):  # noqa: PT027
+            security_manager.raise_for_access(query=query, force_dataset_match=True)
 
-        sql_passed = mock_process_jinja.call_args.args[0]
-        assert sql_passed == "SELECT * FROM bar.foo"
+        mock_process_jinja.assert_called_once_with(
+            query.sql, query.database, partition_macros_only=True
+        )
+        mock_query_datasources.assert_called_once()
+        assert mock_query_datasources.call_args.args[1] == "foo"
+        assert mock_query_datasources.call_args.kwargs["schema"] == "bar"
 
     @patch("superset.connectors.sqla.models.SqlaTable.query_datasources_by_name")
     @patch("superset.security.SupersetSecurityManager.is_editor")
@@ -2697,20 +2689,27 @@ class TestGuestTokens(SupersetTestCase):
         guest_user = security_manager.get_guest_user_from_request(fake_request)
 
         assert guest_user is None
-        self.assertRaisesRegex(ValueError, "Guest token does not contain a user claim")  # noqa: PT027
 
     def test_get_guest_user_no_resource(self):
-        user = {"username": "test_guest"}
-        resources = []
-        rls = {}
-        token = security_manager.create_guest_access_token(user, resources, rls)
+        now = time.time()
+        claims = {
+            "user": {"username": "test_guest"},
+            "rls_rules": [],
+            # standard jwt claims, with no resources claim at all:
+            "aud": get_url_host(),
+            "iat": now,  # issued at
+            "type": "guest",
+        }
+        token = jwt.encode(
+            claims,
+            self.app.config["GUEST_TOKEN_JWT_SECRET"],
+            algorithm=self.app.config["GUEST_TOKEN_JWT_ALGO"],
+        )
         fake_request = FakeRequest()
         fake_request.headers[current_app.config["GUEST_TOKEN_HEADER_NAME"]] = token
-        security_manager.get_guest_user_from_request(fake_request)
+        guest_user = security_manager.get_guest_user_from_request(fake_request)
 
-        self.assertRaisesRegex(  # noqa: PT027
-            ValueError, "Guest token does not contain a resources claim"
-        )
+        assert guest_user is None
 
     def test_get_guest_user_not_guest_type(self):
         now = time.time()
@@ -2737,7 +2736,6 @@ class TestGuestTokens(SupersetTestCase):
         guest_user = security_manager.get_guest_user_from_request(fake_request)
 
         assert guest_user is None
-        self.assertRaisesRegex(ValueError, "This is not a guest token.")  # noqa: PT027
 
     def test_get_guest_user_bad_audience(self):
         now = time.time()
@@ -2763,7 +2761,6 @@ class TestGuestTokens(SupersetTestCase):
         fake_request.headers[current_app.config["GUEST_TOKEN_HEADER_NAME"]] = token
         guest_user = security_manager.get_guest_user_from_request(fake_request)
 
-        self.assertRaisesRegex(jwt.exceptions.InvalidAudienceError, "Invalid audience")  # noqa: PT027
         assert guest_user is None
 
     @patch("superset.security.SupersetSecurityManager._get_current_epoch_time")

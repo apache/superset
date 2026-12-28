@@ -18,7 +18,7 @@
 
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, Table
 
 from superset import db
 from superset.commands.dashboard.exceptions import (
@@ -136,10 +136,13 @@ class RestoreDashboardCommand(BaseRestoreCommand[Dashboard]):
             for target_id in ids
             if target_id is not None
         }
+        # An archived view still exists: restoring it brings the filter back to
+        # life, so it must not be stripped here.
+        views: Table = SemanticView.__table__  # pylint: disable=no-member
         existing_ids: set[int] = (
             set(
                 db.session.scalars(
-                    select(SemanticView.id).where(SemanticView.id.in_(requested_ids))
+                    select(views.c.id).where(views.c.id.in_(requested_ids))
                 )
             )
             if requested_ids

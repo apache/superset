@@ -314,3 +314,65 @@ class TestWaterfallNativeXAxisAndTemporalValidation:
             return_value=True,
         ):
             assert plugin.post_map_validate(config, {}, dataset_id=1) is None
+
+
+class TestWaterfallQuerySort:
+    """build_query_dicts mirrors the frontend buildQuery x_axis_sort contract."""
+
+    @staticmethod
+    def _queries(**form_data):
+        from superset.mcp_service.chart.registry import get_registry
+
+        plugin = get_registry().get("waterfall")
+        assert plugin is not None
+        queries = plugin.build_query_dicts(
+            {
+                "x_axis": "stage",
+                "groupby": ["region"],
+                "metric": "revenue",
+                **form_data,
+            },
+            viz_type="waterfall",
+            engine="sqlite",
+            row_limit=10,
+            order_desc=False,
+        )
+        assert queries is not None
+        return queries
+
+    def test_no_custom_sort_orders_by_axis_columns(self) -> None:
+        assert self._queries()[0]["orderby"] == [["stage", True], ["region", True]]
+
+    def test_ungrouped_sort_column_is_min_wrapped(self) -> None:
+        query = self._queries(x_axis_sort="sort_order", x_axis_sort_asc=True)[0]
+        assert query["orderby"][0] == [
+            {
+                "expressionType": "SIMPLE",
+                "column": {"column_name": "sort_order"},
+                "aggregate": "MIN",
+                "label": "sort_order",
+                "hasCustomLabel": True,
+            },
+            True,
+        ]
+        assert query["orderby"][1:] == [["stage", True], ["region", True]]
+        # the sort key must not join the GROUP BY (#42372)
+        from superset.utils.core import get_column_name
+
+        assert [get_column_name(column) for column in query["columns"]] == [
+            "stage",
+            "region",
+        ]
+        assert query["metrics"] == ["revenue"]
+
+    def test_metric_sort_uses_label_and_direction(self) -> None:
+        query = self._queries(x_axis_sort="revenue", x_axis_sort_asc=False)[0]
+        assert query["orderby"] == [
+            ["revenue", False],
+            ["stage", True],
+            ["region", True],
+        ]
+
+    def test_axis_sort_key_is_not_repeated_as_tiebreaker(self) -> None:
+        query = self._queries(x_axis_sort="stage", x_axis_sort_asc=False)[0]
+        assert query["orderby"] == [["stage", False], ["region", True]]

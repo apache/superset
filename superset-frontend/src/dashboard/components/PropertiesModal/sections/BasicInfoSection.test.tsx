@@ -114,3 +114,68 @@ test('can type in name field', async () => {
 
   expect(nameInput).toHaveValue('My Dashboard');
 });
+
+const FormWithSection = ({
+  slug,
+  title = 'Sales Overview (Q3)',
+}: {
+  slug: string;
+  title?: string;
+}) => {
+  const [form] = Form.useForm();
+  return (
+    <Form form={form} initialValues={{ title, slug }}>
+      <BasicInfoSection
+        form={form}
+        validationStatus={defaultProps.validationStatus}
+      />
+    </Form>
+  );
+};
+
+test('suggests a slug from the title without requiring one', async () => {
+  render(<FormWithSection slug="" />);
+
+  const suggestion = await screen.findByTestId('dashboard-slug-suggestion');
+  expect(suggestion).toHaveTextContent('Use suggested slug: sales-overview-q3');
+  await userEvent.click(suggestion);
+
+  expect(screen.getByTestId('dashboard-slug-input')).toHaveValue(
+    'sales-overview-q3',
+  );
+  expect(
+    screen.queryByTestId('dashboard-slug-suggestion'),
+  ).not.toBeInTheDocument();
+});
+
+test('does not suggest a slug when the dashboard has one', () => {
+  render(<FormWithSection slug="existing" />);
+
+  expect(
+    screen.queryByTestId('dashboard-slug-suggestion'),
+  ).not.toBeInTheDocument();
+});
+
+// The dashboard URL reads an all-digit or UUID segment as an ID, so such a
+// slug would open another dashboard.
+test.each([
+  '2026',
+  '  2026 ',
+  '123e4567-e89b-12d3-a456-426614174000',
+  '123E4567E89B12D3A456426614174000',
+  `0x${'a'.repeat(30)}`,
+])('does not suggest a slug that would read as a dashboard ID: %s', title => {
+  render(<FormWithSection slug="" title={title} />);
+
+  expect(
+    screen.queryByTestId('dashboard-slug-suggestion'),
+  ).not.toBeInTheDocument();
+});
+
+test('suggests a slug for a title that mixes digits and words', async () => {
+  render(<FormWithSection slug="" title="2026 Plan" />);
+
+  expect(
+    await screen.findByTestId('dashboard-slug-suggestion'),
+  ).toHaveTextContent('Use suggested slug: 2026-plan');
+});

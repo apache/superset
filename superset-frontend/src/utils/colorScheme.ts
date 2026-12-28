@@ -23,7 +23,7 @@ import {
   getCategoricalSchemeRegistry,
   getLabelsColorMap,
 } from '@superset-ui/core';
-import { intersection, omit, pick } from 'lodash-es';
+import { difference, intersection, omit, pick } from 'lodash-es';
 import { areObjectsEqual } from 'src/reduxUtils';
 
 const EMPTY_ARRAY: string[] = [];
@@ -124,10 +124,14 @@ export const getColorSchemeDomain = (colorScheme: string) =>
   getCategoricalSchemeRegistry().get(colorScheme)?.colors || [];
 
 /**
- * Compare the current labels color map with a fresh one
+ * Compare the stored labels color map with a fresh one.
+ * The stored map is out of sync when it is missing a rendered label
+ * or when a label it shares with the fresh map has a different color.
  *
- * @param currentLabelsColorMap - the current labels color map
- * @returns true if the labels color map is the same as fresh
+ * @param storedLabelsColors - the labels color map stored in the metadata
+ * @param freshLabelsColors - the labels color map of the rendered charts
+ * @param customLabelColors - the custom label colors in label_colors field
+ * @returns true if the stored labels color map is the same as fresh
  */
 export const isLabelsColorMapSynced = (
   storedLabelsColors: Record<string, any>,
@@ -138,6 +142,14 @@ export const isLabelsColorMapSynced = (
 
   // still updating, pass
   if (!freshLabelsCount) return true;
+
+  const missingLabels = difference(
+    Object.keys(freshLabelsColors),
+    Object.keys(storedLabelsColors),
+    Object.keys(customLabelColors),
+  );
+
+  if (missingLabels.length) return false;
 
   const commonKeys = intersection(
     Object.keys(storedLabelsColors),

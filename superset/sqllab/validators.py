@@ -28,19 +28,23 @@ if TYPE_CHECKING:
 
 class CanAccessQueryValidatorImpl(CanAccessQueryValidator):
     def validate(
-        self, query: Query, template_params: Optional[dict[str, Any]] = None
+        self,
+        query: Query,
+        template_params: Optional[dict[str, Any]] = None,
+        rendered_sql: Optional[str] = None,
     ) -> None:
         security_manager.raise_for_access(
             query=query,
             template_params=template_params,
             force_dataset_match=True,
+            rendered_sql=rendered_sql,
         )
-        # ``ExecuteSqlCommand`` validates the query twice: before rendering,
-        # then with ``executed_sql`` set to the rendered SQL about to run. The
-        # write or DDL targets of templated SQL are checked on that rendered
-        # SQL only, so the template is not rendered once more here.
+        # ``ExecuteSqlCommand`` validates the query twice: before rendering
+        # (``rendered_sql=""``), then with the rendered SQL about to run. The
+        # write or DDL targets are checked on that rendered SQL only, so the
+        # template is not rendered once more here.
         security_manager.raise_for_write_target_access(
             query=query,
             template_params=template_params,
-            rendered_check_follows=True,
+            rendered_sql=rendered_sql,
         )

@@ -35,6 +35,7 @@ from superset import security_manager
 from superset.charts.schemas import ImportV1ChartSchema
 from superset.commands.chart.export import ExportChartsCommand
 from superset.commands.chart.importers.v1 import utils as chart_import_utils
+from superset.commands.database.importers.v1 import utils as database_import_utils
 from superset.commands.exceptions import CommandInvalidError, ImportFailedError
 from superset.connectors.sqla.models import SqlaTable
 from superset.models.core import Database
@@ -204,8 +205,13 @@ def test_dependency_failure_precedes_any_bundle_write(
     module: ModuleType = importlib.import_module(module_name)
     importer: Any = getattr(module, command_name)
     writes: list[Mock] = []
+    # Charts and dashboards import databases through the shared helper, which
+    # looks ``import_database`` up in the database importer's module.
+    database_target: ModuleType = (
+        module if hasattr(module, "import_database") else database_import_utils
+    )
     for target, name in (
-        (module, "import_database"),
+        (database_target, "import_database"),
         (module, "import_dataset"),
         (chart_import_utils, "import_chart"),
     ):
@@ -393,12 +399,14 @@ def persisted_view(
     monkeypatch.setattr(
         security_manager,
         "can_access",
-        lambda permission, resource: (permission, resource)
-        in {
-            ("datasource_access", "view-grant"),
-            ("can_write", "Chart"),
-            ("can_write", "Dashboard"),
-        },
+        lambda permission, resource: (
+            (permission, resource)
+            in {
+                ("datasource_access", "view-grant"),
+                ("can_write", "Chart"),
+                ("can_write", "Dashboard"),
+            }
+        ),
     )
     monkeypatch.setattr(security_manager, "can_access_all_datasources", lambda: False)
     monkeypatch.setattr(security_manager, "semantic_view_after_insert", Mock())
@@ -442,7 +450,9 @@ def test_persisted_view_grant_does_not_authorize_another_view(
         perm="denied-view-grant",
         semantic_layer=persisted_view.semantic_layer,
     )
-    with pytest.raises(refs.SemanticReferenceError, match="missing or inaccessible"):
+    with pytest.raises(
+        refs.SemanticReferenceError, match="missing, archived or inaccessible"
+    ):
         refs.export_view_reference(denied)
     assert not security_manager.can_access("wrong_permission", "view-grant")
 
@@ -676,7 +686,9 @@ def test_public_command_preserves_clear_dependency_error(
     monkeypatch.setattr(command, "validate", lambda: None)
     monkeypatch.setattr(security_manager, "can_access", lambda *args: False)
     error: pytest.ExceptionInfo[CommandInvalidError]
-    with pytest.raises(CommandInvalidError, match="missing or inaccessible") as error:
+    with pytest.raises(
+        CommandInvalidError, match="missing, archived or inaccessible"
+    ) as error:
         command.run()
     assert error.value.status == 422
     assert session.query(Slice).count() == 0
@@ -746,7 +758,7 @@ def test_export_api_preserves_dependency_error_under_safe(
     def failed_content() -> str:
         """Model lazy archive serialization failing on a dependency."""
         raise refs.SemanticReferenceError(
-            "Semantic view reference is missing or inaccessible."
+            "Semantic view reference is missing, archived or inaccessible."
         )
 
     exporter: Mock = Mock()
@@ -757,7 +769,7 @@ def test_export_api_preserves_dependency_error_under_safe(
     assert response.status_code == 422
     assert (
         response.get_json()["message"]
-        == "Semantic view reference is missing or inaccessible."
+        == "Semantic view reference is missing, archived or inaccessible."
     )
 
 
@@ -943,3 +955,73 @@ def test_reference_export_follows_runtime_flip(
     )
     assert refs.export_view_reference(view) == expected
     assert refs.resolve_bundle_references(configs) == expected_import
+
+
+@pytest.mark.parametrize("grain", [None, "P1D", "P1M"])
+def test_saved_grain_intent_survives_chart_rebinding(
+    view: SemanticView, monkeypatch: pytest.MonkeyPatch, grain: str | None
+) -> None:
+    """Import remaps only datasource identity, never stable names or grain intent."""
+    module: ModuleType = importlib.import_module("superset.commands.chart.importers.v1")
+    writer: Mock = Mock(
+        return_value=Mock(id=91, uuid=UUID(CHART_UUID), viz_type="table")
+    )
+    monkeypatch.setattr(chart_import_utils, "import_chart", writer)
+    monkeypatch.setattr(module, "get_default_viewers_for_current_user", lambda: [])
+    config: dict[str, Any] = chart_config()
+    config["params"].update(
+        {
+            "groupby": ["metric_time"],
+            "time_grain_sqla": grain,
+            "semantic_selection_version": "stable-names-v1",
+            "adhoc_filters": [
+                {"col": "metric_time", "op": ">=", "val": "2024-01-15", "grain": None}
+            ],
+        }
+    )
+    module.ImportChartsCommand._import({"charts/chart.yaml": config}, overwrite=True)
+    params: dict[str, Any] = writer.call_args.args[0]["params"]
+    assert params["datasource"] == "81__semantic_view"
+    assert params["groupby"] == ["metric_time"]
+    assert "time_grain_sqla" in params
+    assert params["time_grain_sqla"] == grain
+    assert params["semantic_selection_version"] == "stable-names-v1"
+    assert params["adhoc_filters"][0]["grain"] is None
+
+
+def test_native_filter_target_keeps_base_name_and_independent_grain_intent(
+    view: SemanticView,
+) -> None:
+    """Reference conversion cannot replace a raw predicate with a bucket alias."""
+    metadata: dict[str, Any] = {
+        "native_filter_configuration": [
+            {
+                "targets": [
+                    {
+                        "datasetId": 81,
+                        "datasourceType": "semantic_view",
+                        "column": {"name": "metric_time"},
+                    }
+                ],
+                "defaultDataMask": {
+                    "extraFormData": {
+                        "filters": [
+                            {
+                                "col": "metric_time",
+                                "op": ">=",
+                                "val": "2024-01-15",
+                                "grain": None,
+                            }
+                        ]
+                    }
+                },
+            }
+        ]
+    }
+    original: dict[str, Any] = copy.deepcopy(metadata)
+    refs.export_dashboard_references(metadata)
+    info: dict[str, dict[str, Any]] = refs.resolve_bundle_references(
+        {"dashboards/d.yaml": {"metadata": copy.deepcopy(metadata)}}
+    )
+    refs.restore_dashboard_references(metadata, info)
+    assert metadata == original

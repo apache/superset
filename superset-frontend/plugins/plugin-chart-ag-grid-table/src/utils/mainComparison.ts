@@ -17,6 +17,7 @@
  * under the License.
  */
 import { t } from '@apache-superset/core/translation';
+import { DataRecord, DataRecordValue } from '@superset-ui/core';
 
 function getMainComparisonPrefixes(): string[] {
   const translated = t('Main');
@@ -38,4 +39,17 @@ export function stripMainComparisonPrefix(value: string): string {
 
 export function isMainComparisonKey(key?: string | null): boolean {
   return Boolean(key && stripMainComparisonPrefix(key) !== key);
+}
+
+/**
+ * The row value a conditional-formatting rule reads from its source column.
+ * Time-comparison rows are keyed with the "Main " prefix, other rows without
+ * it, so the column is looked up as written before its stripped form.
+ */
+export function getRuleSourceValue(
+  row: DataRecord | undefined,
+  column: string,
+): DataRecordValue | undefined {
+  if (!row) return undefined;
+  return column in row ? row[column] : row[stripMainComparisonPrefix(column)];
 }

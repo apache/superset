@@ -99,6 +99,7 @@ export type LayerConf = WmsLayerConf | WfsLayerConf | XyzLayerConf;
 export type EventHandlers = Record<string, { (props: any): void }>;
 
 export type SelectedChartConfig = {
+  id?: number;
   viz_type: string;
   params: {
     [key: string]: any;

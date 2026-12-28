@@ -16,6 +16,7 @@
 # under the License.
 
 import logging
+from datetime import datetime
 from typing import Any
 from unittest.mock import Mock, patch, PropertyMock
 
@@ -23,9 +24,18 @@ import pytest
 import sqlalchemy as sqla
 from flask import current_app
 from flask_appbuilder.security.sqla.models import User
+from sqlalchemy.orm.session import Session
 
-from superset.connectors.sqla.models import BaseDatasource
+from superset.commands.dashboard.importers.v0 import decode_dashboards
+from superset.connectors.sqla.models import (
+    BaseDatasource,
+    SqlaTable,
+    SqlMetric,
+    TableColumn,
+)
+from superset.models.core import Database
 from superset.models.dashboard import Dashboard
+from superset.models.slice import Slice
 from superset.utils import json
 
 
@@ -928,3 +938,426 @@ def test_copy_dashboard_rebinds_subjects_in_isolated_session(
     cloned_dashboard = added_objects[0]
     assert cloned_dashboard.editors == [rebound_subject]
     assert cloned_dashboard.viewers == [rebound_subject]
+
+
+def test_update_thumbnail_skips_trashed_dashboard(app_context: None) -> None:
+    """A dashboard in the trash queues no thumbnail job.
+
+    The thumbnail task loads the dashboard through the soft-delete filter and
+    finds nothing, so a job queued for a trashed dashboard can only fail.
+    """
+    dash = Dashboard()
+    dash.id = 1
+    dash.deleted_at = datetime(2026, 1, 1)
+
+    with patch("superset.models.dashboard.cache_dashboard_thumbnail") as task:
+        dash.update_thumbnail()
+
+    task.delay.assert_not_called()
+
+
+def test_update_thumbnail_queues_active_dashboard(app_context: None) -> None:
+    """An active dashboard still queues its thumbnail job."""
+    dash = Dashboard()
+    dash.id = 1
+
+    with (
+        patch("superset.models.dashboard.cache_dashboard_thumbnail") as task,
+        patch("superset.models.dashboard.get_current_user", return_value="admin"),
+    ):
+        dash.update_thumbnail()
+
+    task.delay.assert_called_once_with(current_user="admin", dashboard_id=1, force=True)
+
+
+def test_export_dashboards_round_trips_through_legacy_decoder(
+    session: Session,
+) -> None:
+    """The legacy JSON export serializes models and can be decoded again."""
+    Dashboard.metadata.create_all(session.get_bind())
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    dataset = SqlaTable(
+        table_name="my_table",
+        database=database,
+        columns=[TableColumn(column_name="ds", is_dttm=True, type="TIMESTAMP")],
+        metrics=[
+            SqlMetric(
+                metric_name="cnt",
+                expression="COUNT(*)",
+                currency={"symbol": "USD", "symbolPosition": "prefix"},
+            )
+        ],
+    )
+    session.add(dataset)
+    session.flush()
+    chart = Slice(
+        slice_name="My chart",
+        datasource_id=dataset.id,
+        datasource_type="table",
+        datasource_name="my_table",
+        viz_type="table",
+        params="{}",
+    )
+    dashboard = Dashboard(
+        dashboard_title="My dashboard",
+        json_metadata="{}",
+        position_json="{}",
+        slices=[chart],
+    )
+    session.add(dashboard)
+    session.flush()
+
+    exported = Dashboard.export_dashboards({dashboard.id})
+
+    decoded = json.loads(exported, object_hook=decode_dashboards)
+    (decoded_dashboard,) = decoded["dashboards"]
+    assert isinstance(decoded_dashboard, Dashboard)
+    assert decoded_dashboard.dashboard_title == "My dashboard"
+    assert [slc.slice_name for slc in decoded_dashboard.slices] == ["My chart"]
+    (decoded_dataset,) = decoded["datasources"]
+    assert isinstance(decoded_dataset, SqlaTable)
+    assert decoded_dataset.table_name == "my_table"
+    (column,) = decoded_dataset.columns
+    assert (column.column_name, column.is_dttm, column.type) == (
+        "ds",
+        True,
+        "TIMESTAMP",
+    )
+    (metric,) = decoded_dataset.metrics
+    assert (metric.metric_name, metric.expression) == ("cnt", "COUNT(*)")
+    assert metric.currency == {"symbol": "USD", "symbolPosition": "prefix"}
+
+
+@pytest.mark.parametrize(
+    "json_metadata",
+    [
+        pytest.param(None, id="null-metadata"),
+        pytest.param('{"native_filter_configuration": null}', id="null-filter-list"),
+        pytest.param(
+            '{"native_filter_configuration": [{"id": "F", "targets": null}]}',
+            id="null-targets",
+        ),
+    ],
+)
+def test_export_dashboards_accepts_null_metadata(
+    session: Session, json_metadata: str | None
+) -> None:
+    """Null metadata, filter lists or targets reference no datasets."""
+    Dashboard.metadata.create_all(session.get_bind())
+    dashboard = Dashboard(dashboard_title="My dashboard", json_metadata=json_metadata)
+    session.add(dashboard)
+    session.flush()
+
+    exported = json.loads(Dashboard.export_dashboards({dashboard.id}))
+
+    assert len(exported["dashboards"]) == 1
+    assert exported["datasources"] == []
+
+
+def _exported_dashboard(exported: str) -> dict[str, Any]:
+    (dashboard,) = json.loads(exported)["dashboards"]
+    return dashboard["__Dashboard__"]
+
+
+def test_export_dashboards_skips_chart_without_dataset(
+    session: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A chart whose dataset is gone is left out and logged, not fatal."""
+    Dashboard.metadata.create_all(session.get_bind())
+    chart = Slice(
+        slice_name="Orphaned chart",
+        datasource_id=999,
+        datasource_type="table",
+        viz_type="table",
+        params="{}",
+    )
+    dashboard = Dashboard(
+        dashboard_title="My dashboard",
+        json_metadata="{}",
+        position_json="{}",
+        slices=[chart],
+    )
+    session.add(dashboard)
+    session.flush()
+    skipped: list[str] = []
+
+    with caplog.at_level(logging.WARNING, logger="superset.models.dashboard"):
+        exported = json.loads(Dashboard.export_dashboards({dashboard.id}, skipped))
+
+    (exported_dashboard,) = exported["dashboards"]
+    assert exported_dashboard["__Dashboard__"].get("slices", []) == []
+    assert exported["datasources"] == []
+    assert "Orphaned chart" in caplog.text
+    # the message names the reference, which need not be a dataset that is gone
+    assert "it has no dataset this export can carry (table 999)" in caplog.text
+    (message,) = skipped
+    assert "Orphaned chart" in message
+
+
+def test_export_dashboards_drops_references_to_skipped_chart(
+    session: Session,
+) -> None:
+    """The exported copy carries no layout node or metadata for a skipped chart,
+    and the stored dashboard is left as it is."""
+    Dashboard.metadata.create_all(session.get_bind())
+    dataset = SqlaTable(
+        table_name="my_table",
+        database=Database(database_name="my_database", sqlalchemy_uri="sqlite://"),
+    )
+    session.add(dataset)
+    session.flush()
+    kept = Slice(
+        slice_name="Kept chart",
+        datasource_id=dataset.id,
+        datasource_type="table",
+        viz_type="table",
+        params="{}",
+    )
+    orphan = Slice(
+        slice_name="Orphaned chart",
+        datasource_id=999,
+        datasource_type="table",
+        viz_type="table",
+        params="{}",
+    )
+    session.add_all([kept, orphan])
+    session.flush()
+    position = {
+        "DASHBOARD_VERSION_KEY": "v2",
+        "ROOT_ID": {"type": "ROOT", "id": "ROOT_ID", "children": ["GRID_ID"]},
+        "GRID_ID": {"type": "GRID", "id": "GRID_ID", "children": ["ROW-1"]},
+        "ROW-1": {
+            "type": "ROW",
+            "id": "ROW-1",
+            "children": ["CHART-kept", "CHART-orphan"],
+        },
+        "CHART-kept": {
+            "type": "CHART",
+            "id": "CHART-kept",
+            "children": [],
+            "meta": {"chartId": kept.id},
+        },
+        "CHART-orphan": {
+            "type": "CHART",
+            "id": "CHART-orphan",
+            "children": [],
+            "meta": {"chartId": orphan.id},
+        },
+    }
+    both = [kept.id, orphan.id]
+    layer_keys = [
+        f"chart-{kept.id}-layer-0",
+        f"chart-{orphan.id}-layer-0",
+        f"chart-0{orphan.id}-layer-1",
+    ]
+    metadata = {
+        "expanded_slices": {str(kept.id): True, str(orphan.id): True},
+        "timed_refresh_immune_slices": both,
+        "filter_scopes": {
+            str(kept.id): {"region": {"scope": ["ROOT_ID"], "immune": both}},
+            str(orphan.id): {"region": {"scope": ["ROOT_ID"], "immune": []}},
+        },
+        "default_filters": json.dumps(
+            {str(kept.id): {"region": ["a"]}, str(orphan.id): {"region": ["b"]}}
+        ),
+        "chart_configuration": {
+            str(kept.id): {
+                "id": kept.id,
+                "crossFilters": {
+                    "scope": {"rootPath": ["ROOT_ID"], "excluded": both},
+                    "chartsInScope": both,
+                },
+            },
+            str(orphan.id): {"id": orphan.id, "crossFilters": {"scope": "global"}},
+        },
+        "global_chart_configuration": {
+            "scope": {"rootPath": ["ROOT_ID"], "excluded": [orphan.id]},
+            "chartsInScope": both,
+        },
+        "native_filter_configuration": [
+            {
+                "id": "NATIVE_FILTER-1",
+                "targets": [{}],
+                "scope": {
+                    "rootPath": ["ROOT_ID"],
+                    "excluded": both,
+                    "selectedLayers": layer_keys,
+                },
+                "chartsInScope": both,
+            }
+        ],
+        "chart_customization_config": [
+            {
+                "id": "CHART_CUSTOMIZATION-1",
+                "targets": [{}],
+                "scope": {
+                    "rootPath": ["ROOT_ID"],
+                    "excluded": both,
+                    "selectedLayers": dict.fromkeys(layer_keys, True),
+                },
+                "chartsInScope": both,
+            },
+            # the legacy format binds a display control to one chart
+            {"id": "legacy-kept", "chartId": kept.id, "customization": {}},
+            {"id": "legacy-orphan", "chartId": orphan.id, "customization": {}},
+            {"id": "legacy-orphan-str", "chartId": str(orphan.id), "customization": {}},
+        ],
+    }
+    dashboard = Dashboard(
+        dashboard_title="My dashboard",
+        json_metadata=json.dumps(metadata),
+        position_json=json.dumps(position),
+        slices=[kept, orphan],
+    )
+    session.add(dashboard)
+    session.flush()
+    stored = (dashboard.position_json, dashboard.json_metadata)
+
+    exported = _exported_dashboard(Dashboard.export_dashboards({dashboard.id}))
+
+    assert [slc["__Slice__"]["slice_name"] for slc in exported["slices"]] == [
+        "Kept chart"
+    ]
+    exported_position = json.loads(exported["position_json"])
+    assert "CHART-orphan" not in exported_position
+    assert exported_position["ROW-1"]["children"] == ["CHART-kept"]
+    assert exported_position["CHART-kept"] == position["CHART-kept"]
+    exported_metadata = json.loads(exported["json_metadata"])
+    assert exported_metadata["expanded_slices"] == {str(kept.id): True}
+    assert exported_metadata["timed_refresh_immune_slices"] == [kept.id]
+    assert exported_metadata["filter_scopes"] == {
+        str(kept.id): {"region": {"scope": ["ROOT_ID"], "immune": [kept.id]}}
+    }
+    assert json.loads(exported_metadata["default_filters"]) == {
+        str(kept.id): {"region": ["a"]}
+    }
+    assert exported_metadata["chart_configuration"] == {
+        str(kept.id): {
+            "id": kept.id,
+            "crossFilters": {
+                "scope": {"rootPath": ["ROOT_ID"], "excluded": [kept.id]},
+                "chartsInScope": [kept.id],
+            },
+        }
+    }
+    assert exported_metadata["global_chart_configuration"] == {
+        "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
+        "chartsInScope": [kept.id],
+    }
+    (native_filter,) = exported_metadata["native_filter_configuration"]
+    assert native_filter["scope"]["excluded"] == [kept.id]
+    assert native_filter["scope"]["selectedLayers"] == [f"chart-{kept.id}-layer-0"]
+    assert native_filter["chartsInScope"] == [kept.id]
+    display_control, legacy_display_control = exported_metadata[
+        "chart_customization_config"
+    ]
+    assert legacy_display_control == {
+        "id": "legacy-kept",
+        "chartId": kept.id,
+        "customization": {},
+    }
+    assert display_control["scope"]["excluded"] == [kept.id]
+    assert display_control["scope"]["selectedLayers"] == {
+        f"chart-{kept.id}-layer-0": True
+    }
+    assert display_control["chartsInScope"] == [kept.id]
+    # only the exported copy changes
+    assert (dashboard.position_json, dashboard.json_metadata) == stored
+    assert not session.is_modified(dashboard)
+
+
+def test_export_dashboards_tolerates_display_controls_that_are_not_a_list(
+    session: Session,
+) -> None:
+    """A malformed display control configuration is exported as stored when a
+    chart is skipped."""
+    Dashboard.metadata.create_all(session.get_bind())
+    orphan = Slice(
+        slice_name="Orphaned chart",
+        datasource_id=999,
+        datasource_type="table",
+        viz_type="table",
+        params="{}",
+    )
+    session.add(orphan)
+    session.flush()
+    metadata = {"chart_customization_config": True}
+    dashboard = Dashboard(
+        dashboard_title="My dashboard",
+        json_metadata=json.dumps(metadata),
+        slices=[orphan],
+    )
+    session.add(dashboard)
+    session.flush()
+
+    exported = _exported_dashboard(Dashboard.export_dashboards({dashboard.id}))
+
+    assert exported.get("slices", []) == []
+    assert json.loads(exported["json_metadata"])["chart_customization_config"] is True
+
+
+def test_export_dashboards_keeps_position_as_stored_when_nothing_is_skipped(
+    session: Session,
+) -> None:
+    """With nothing skipped, the layout is exported exactly as stored."""
+    Dashboard.metadata.create_all(session.get_bind())
+    position_json = '{"CHART-1":   {"type": "CHART", "meta": {"chartId": 42}}}'
+    dashboard = Dashboard(
+        dashboard_title="My dashboard",
+        json_metadata="{}",
+        position_json=position_json,
+    )
+    session.add(dashboard)
+    session.flush()
+    skipped: list[str] = []
+
+    exported = _exported_dashboard(Dashboard.export_dashboards({dashboard.id}, skipped))
+
+    assert exported["position_json"] == position_json
+    assert skipped == []
+
+
+@pytest.mark.parametrize(
+    "dataset_id",
+    [
+        pytest.param(999, id="missing"),
+        pytest.param("not-an-id", id="neither-id-nor-uuid"),
+    ],
+)
+def test_export_dashboards_skips_filter_target_without_dataset(
+    session: Session, caplog: pytest.LogCaptureFixture, dataset_id: Any
+) -> None:
+    """A native filter target with no dataset to export is logged, not fatal,
+    and the exported copy drops its dataset id."""
+    Dashboard.metadata.create_all(session.get_bind())
+    json_metadata = {
+        "native_filter_configuration": [
+            {
+                "id": "NATIVE_FILTER-1",
+                "targets": [{"datasetId": dataset_id, "column": {"name": "region"}}],
+            }
+        ]
+    }
+    dashboard = Dashboard(
+        dashboard_title="My dashboard",
+        json_metadata=json.dumps(json_metadata),
+    )
+    session.add(dashboard)
+    session.flush()
+    stored = dashboard.json_metadata
+    skipped: list[str] = []
+
+    with caplog.at_level(logging.WARNING, logger="superset.models.dashboard"):
+        exported = json.loads(Dashboard.export_dashboards({dashboard.id}, skipped))
+
+    assert exported["datasources"] == []
+    assert "NATIVE_FILTER-1" in caplog.text
+    (message,) = skipped
+    assert "NATIVE_FILTER-1" in message
+    (exported_dashboard,) = exported["dashboards"]
+    exported_metadata = json.loads(exported_dashboard["__Dashboard__"]["json_metadata"])
+    (native_filter,) = exported_metadata["native_filter_configuration"]
+    assert native_filter["targets"] == [{"column": {"name": "region"}}]
+    # only the exported copy changes
+    assert dashboard.json_metadata == stored
+    assert not session.is_modified(dashboard)

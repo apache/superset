@@ -85,6 +85,8 @@ interface _PostProcessingBoxplot {
     metrics: string[];
     whisker_type: BoxPlotQueryObjectWhiskerType;
     percentiles?: [number, number];
+    density_points?: number;
+    density_bandwidth?: number;
   };
 }
 export type PostProcessingBoxplot =
@@ -288,7 +290,7 @@ export type PostProcessingHistogram =
 
 /**
  * Parameters for chart data postprocessing.
- * See superset/utils/pandas_processing.py.
+ * See superset/utils/pandas_postprocessing/.
  */
 export type PostProcessingRule =
   | PostProcessingAggregation

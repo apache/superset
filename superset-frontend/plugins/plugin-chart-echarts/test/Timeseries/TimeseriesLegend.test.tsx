@@ -32,9 +32,11 @@ const baseProps = {
   items: baseItems,
   maxHeight: 200,
   onAll: jest.fn(),
-  onHover: jest.fn(),
+  onHighlightToggle: jest.fn(),
   onInverse: jest.fn(),
   onToggle: jest.fn(),
+  highlightMode: false,
+  showHighlight: false,
   showSelectors: false,
 };
 

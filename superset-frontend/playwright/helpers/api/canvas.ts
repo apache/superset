@@ -357,12 +357,14 @@ export const DRAFT_NODES = {
   group: 'marked-group',
   first: 'marked-group-first',
   last: 'marked-group-last',
+  saved: 'saved-note',
 } as const;
 
 /**
- * An empty canvas with an open, uncommitted draft that adds a titled group
- * of two stacked markdown widgets. Everything in the draft is new, so the
- * group carries a change mark in the draft view.
+ * A saved canvas holding one note, with an open, uncommitted draft that adds
+ * a titled group of two stacked markdown widgets below it. The saved note
+ * keeps the canvas from reading as never saved, so the new group carries a
+ * change mark in the draft view.
  */
 export async function seedDraftGroupCanvas(
   page: Page,
@@ -373,6 +375,20 @@ export async function seedDraftGroupCanvas(
     page,
     tracker,
     `Containment draft ${suffix}`,
+  );
+  const saved = await startDraft(page, tracker, canvasId);
+  await commitDraft(
+    page,
+    tracker,
+    await applyDraftOperations(page, saved, [
+      {
+        op: 'add',
+        id: DRAFT_NODES.saved,
+        widgetType: 'markdown',
+        props: { content: 'Saved before the draft' },
+        layout: { col: 13, row: 1, colSpan: 12, rowSpan: 3 },
+      },
+    ]),
   );
   const draft = await startDraft(page, tracker, canvasId);
   const markdown = (content: string, row: number) => ({

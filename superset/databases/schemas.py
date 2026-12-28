@@ -46,7 +46,10 @@ from superset.commands.database.ssh_tunnel.exceptions import (
     SSHTunnelMissingCredentials,
 )
 from superset.commands.database.uploaders.base import UploadFileType
-from superset.commands.database.utils import import_connection_identity_changed
+from superset.commands.database.utils import (
+    import_connection_identity_changed,
+    OAUTH2_ENDPOINT_FIELDS,
+)
 from superset.constants import EMBEDDED_CREDENTIALS_KEY, PASSWORD_MASK
 from superset.databases.types import (  # pylint:disable=unused-import
     encrypted_field_properties,  # noqa: F401
@@ -314,8 +317,24 @@ def extra_validator(value: str) -> str:  # noqa: C901
                 [_("Extra field must be a mapping from string keys to values.")]
             )
 
+        # ``metadata_params`` is unpacked into ``MetaData(**metadata_params)``,
+        # so when present it must be a mapping. Without this check a scalar
+        # (``null``, a number, a boolean) raises a ``TypeError`` in the loop
+        # below, and a string or list is iterated item by item and reported as
+        # an invalid key.
+        metadata_params = extra_.get("metadata_params", {})
+        if not isinstance(metadata_params, dict):
+            raise ValidationError(
+                [
+                    _(
+                        "The metadata_params in Extra field must be a mapping "
+                        "from string keys to values."
+                    )
+                ]
+            )
+
         metadata_signature = inspect.signature(MetaData)
-        for key in extra_.get("metadata_params", {}):
+        for key in metadata_params:
             if key not in metadata_signature.parameters:
                 raise ValidationError(
                     [
@@ -419,9 +438,7 @@ class DatabaseParametersSchemaMixin:  # pylint: disable=too-few-public-methods
     )
 
     @pre_load
-    def build_sqlalchemy_uri(
-        self, data: dict[str, Any], **kwargs: Any
-    ) -> dict[str, Any]:
+    def build_sqlalchemy_uri(self, data: Any, **kwargs: Any) -> Any:
         """
         Build SQLAlchemy URI from separate parameters.
 
@@ -429,7 +446,19 @@ class DatabaseParametersSchemaMixin:  # pylint: disable=too-few-public-methods
         parameters (eg, username, password, host, etc.), instead of requiring
         the constructed SQLAlchemy URI to be passed.
         """
+        if not isinstance(data, dict):
+            # Not a mapping (eg. the client sent a JSON list/string/etc as
+            # the request body). Let marshmallow's own type validation
+            # raise the usual "Invalid input type" error instead of
+            # crashing here with a TypeError.
+            return data
         parameters = data.pop("parameters", {})
+        if not isinstance(parameters, dict):
+            # `parameters` is a client-controlled nested payload; if it's
+            # not a mapping (eg. a list or string), raise a normal
+            # validation error instead of crashing with
+            # "TypeError: pop expected at most 1 argument, got 2" below.
+            raise ValidationError({"parameters": [_("Not a valid mapping type.")]})
         # TODO(AAfghahi) standardize engine.
         engine = (
             data.pop("engine", None)
@@ -729,7 +758,7 @@ def rename_encrypted_extra(
     PR #21248 changed the database schema for security reasons. This pre-loader keeps
     Superset backwards compatible with older clients.
     """
-    if "encrypted_extra" in data:
+    if isinstance(data, dict) and "encrypted_extra" in data:
         data["masked_encrypted_extra"] = data.pop("encrypted_extra")
     return data
 
@@ -1357,17 +1386,29 @@ def _stored_secrets_for_identity(
     or embedded user. Revealing one's stored secret into a bundle naming the other's
     client or user would pair them, and that login fails for everyone on the
     connection, so the secret has to be asked for instead.
+
+    An OAuth2 client block whose endpoints differ is dropped too, matching
+    ``oauth2_endpoint_rebind_unsafe`` in the update and import commands, so
+    the client secret is asked for rather than refused later.
     """
     kept = dict(stored)
     for block, identity_field in SECURE_EXTRA_IDENTITY_FIELDS.items():
         stored_block = stored.get(block)
         incoming_block = incoming.get(block)
-        if (
-            isinstance(stored_block, dict)
-            and isinstance(incoming_block, dict)
-            and identity_field in incoming_block
-            and incoming_block[identity_field] != stored_block.get(identity_field)
-        ):
+        if not isinstance(stored_block, dict) or not isinstance(incoming_block, dict):
+            continue
+        identity_changed: bool = identity_field in incoming_block and incoming_block[
+            identity_field
+        ] != stored_block.get(identity_field)
+        endpoint_changed: bool = (
+            block == "oauth2_client_info"
+            and bool(stored_block.get("secret"))
+            and any(
+                incoming_block.get(field) != stored_block.get(field)
+                for field in OAUTH2_ENDPOINT_FIELDS
+            )
+        )
+        if identity_changed or endpoint_changed:
             del kept[block]
     return kept
 
@@ -1413,6 +1454,7 @@ class ImportV1DatabaseSchema(Schema):
     allow_cvas = fields.Boolean()
     allow_dml = fields.Boolean(required=False)
     allow_csv_upload = fields.Boolean()
+    force_ctas_schema = fields.String(allow_none=True, validate=Length(0, 250))
     impersonate_user = fields.Boolean()
     extra = fields.Nested(ImportV1DatabaseExtraSchema)
     uuid = fields.UUID(required=True)

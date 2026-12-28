@@ -46,6 +46,14 @@ from superset.semantic_layers.models import SemanticView
 ROUTES: tuple[tuple[str, str], ...] = (
     ("GET", "/api/v1/semantic_view/17/structure"),
     ("HEAD", "/api/v1/semantic_view/17/structure"),
+    ("GET", "/api/v1/semantic_view/"),
+    ("HEAD", "/api/v1/semantic_view/"),
+    ("GET", "/api/v1/semantic_view/_info"),
+    ("HEAD", "/api/v1/semantic_view/_info"),
+    ("GET", "/api/v1/semantic_view/17/related_objects"),
+    ("HEAD", "/api/v1/semantic_view/17/related_objects"),
+    ("POST", "/api/v1/semantic_view/test-layer/restore"),
+    ("POST", "/api/v1/semantic_view/test-layer/purge"),
     ("POST", "/api/v1/semantic_view/"),
     ("PUT", "/api/v1/semantic_view/17"),
     ("DELETE", "/api/v1/semantic_view/17"),
@@ -236,6 +244,7 @@ def test_permitted_structure_tracks_runtime_toggle(
     view.description = None
     view.cache_timeout = None
     view.implementation.selection_identity_version = 1
+    view.get_time_grains.return_value = []
     view.implementation.get_dimensions.return_value = []
     view.implementation.get_metrics.return_value = []
     query: MagicMock = mocker.patch("superset.semantic_layers.api.db.session.query")

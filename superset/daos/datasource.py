@@ -22,6 +22,7 @@ from typing import Any, cast, Union
 from sqlalchemy import and_, func, literal, or_, select
 from sqlalchemy.orm import joinedload, Query as ORMQuery
 from sqlalchemy.sql import Select
+from sqlalchemy.sql.elements import ColumnElement
 
 from superset import db, security_manager
 from superset.connectors.sqla import models as sqla_models
@@ -32,14 +33,19 @@ from superset.daos.exceptions import (
     DatasourceTypeNotSupportedError,
     DatasourceValueIsIncorrect,
 )
+from superset.datasets.filters import dataset_certified_clause
 from superset.models.sql_lab import Query, SavedQuery
 from superset.semantic_layers.access import (
     is_semantic_layers_enabled,
     SemanticLayersDisabledError,
 )
 from superset.semantic_layers.models import SemanticLayer, SemanticView
+from superset.subjects.models import sqlatable_editors
 from superset.utils.core import DatasourceType
-from superset.utils.filters import get_dataset_access_filters
+from superset.utils.filters import (
+    get_dataset_access_filters,
+    get_dataset_editors_clause,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -136,13 +142,34 @@ class DatasourceDAO(BaseDAO[Datasource]):
         }
 
     @staticmethod
+    def _dataset_access_filter() -> ColumnElement[bool]:
+        """Clause matching the datasets the current user's grants cover, plus
+        the datasets the user edits.
+
+        The editors leg is ``get_dataset_editors_clause``, the same clause
+        ``DatasourceFilter`` uses for ``/api/v1/dataset/``, so the two lists
+        agree on which datasets a user sees.
+        """
+        access_filter = get_dataset_access_filters(SqlaTable)
+        if (edited := get_dataset_editors_clause(SqlaTable)) is None:
+            return access_filter
+        return or_(access_filter, edited)
+
+    @staticmethod
     def build_dataset_query(
         name_filter: str | None,
         sql_filter: bool | None,
         database_id: int | None = None,
         schema_filter: str | None = None,
+        editors_filter: int | None = None,
+        changed_by_filter: int | None = None,
+        certified_filter: bool | None = None,
     ) -> Select:
-        """Build a SELECT for datasets, applying access and content filters."""
+        """Build a SELECT for datasets, applying access and content filters.
+
+        ``editors_filter`` is a ``Subject`` id (user, role or group), the same
+        value the Editor dropdown sends to ``/api/v1/dataset/``.
+        """
         ds_table = SqlaTable.__table__
         db_table = sqla_models.Database.__table__
         ds_q = select(
@@ -171,7 +198,7 @@ class DatasourceDAO(BaseDAO[Datasource]):
         ds_q = ds_q.where(ds_table.c.deleted_at.is_(None))
 
         if not security_manager.can_access_all_datasources():
-            ds_q = ds_q.where(get_dataset_access_filters(SqlaTable))
+            ds_q = ds_q.where(DatasourceDAO._dataset_access_filter())
 
         if name_filter:
             escaped = _escape_ilike_fragment(name_filter)
@@ -189,14 +216,33 @@ class DatasourceDAO(BaseDAO[Datasource]):
         if schema_filter is not None:
             ds_q = ds_q.where(SqlaTable.schema == schema_filter)
 
+        if editors_filter is not None:
+            # ``IN (subquery)`` rather than a join: a dataset with several
+            # editors must still come back once, and counts stay exact.
+            ds_q = ds_q.where(
+                ds_table.c.id.in_(
+                    select(sqlatable_editors.c.table_id).where(
+                        sqlatable_editors.c.subject_id == editors_filter
+                    )
+                )
+            )
+
+        if changed_by_filter is not None:
+            ds_q = ds_q.where(ds_table.c.changed_by_fk == changed_by_filter)
+
+        if certified_filter is not None:
+            ds_q = ds_q.where(dataset_certified_clause(certified_filter))
+
         return ds_q
 
     @staticmethod
     def build_semantic_view_query(
         name_filter: str | None,
         semantic_layer_uuid: str | None = None,
+        changed_by_filter: int | None = None,
     ) -> Select:
-        """Build a SELECT for semantic views, applying name and layer filters."""
+        """Build a SELECT for semantic views, applying name, layer and
+        last-modified-by filters."""
         sv_table = SemanticView.__table__
         sv_q = select(
             sv_table.c.id.label("item_id"),
@@ -206,6 +252,10 @@ class DatasourceDAO(BaseDAO[Datasource]):
             literal(None).label("database_name"),
             literal(None).label("schema"),
         ).select_from(sv_table)
+
+        # A Core select escapes the soft-delete listener, so hide archived
+        # views explicitly, as the dataset half does above.
+        sv_q = sv_q.where(sv_table.c.deleted_at.is_(None))
 
         if not security_manager.can_access_all_datasources():
             perms = security_manager.user_view_menu_names("datasource_access")
@@ -223,6 +273,9 @@ class DatasourceDAO(BaseDAO[Datasource]):
 
         if semantic_layer_uuid is not None:
             sv_q = sv_q.where(SemanticView.semantic_layer_uuid == semantic_layer_uuid)
+
+        if changed_by_filter is not None:
+            sv_q = sv_q.where(sv_table.c.changed_by_fk == changed_by_filter)
 
         return sv_q
 

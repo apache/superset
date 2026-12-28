@@ -30,6 +30,8 @@ export interface TaggedObject {
   created_by: number | undefined;
   creator: string;
   editors: Subject[];
+  viewers?: Subject[];
+  published?: boolean;
   tags: TagType[];
 }
 

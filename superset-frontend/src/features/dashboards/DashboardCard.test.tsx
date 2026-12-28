@@ -111,6 +111,14 @@ test('Renders the dashboard title', () => {
   expect(titleElement).toBeInTheDocument();
 });
 
+test('shows the download icon in the dashboard export menu item', async () => {
+  fireEvent.click(screen.getByTestId('dashboard-card-menu'));
+  const exportButton = await screen.findByTestId(
+    'dashboard-card-option-export-button',
+  );
+  expect(within(exportButton).getByTestId('download')).toBeInTheDocument();
+});
+
 test.each([true, false])(
   'keyboard reaches permission hints before opening the menu (soft delete=%s)',
   async enabled => {
@@ -262,37 +270,37 @@ test('clicking the thumbnail navigates to the dashboard exactly once', () => {
   expect(navigations).toEqual(['PUSH /dashboard/1']);
 });
 
-describe('thumbnail URL construction', () => {
-  let fetchSpy: jest.SpyInstance;
+let fetchSpy: jest.SpyInstance;
 
-  beforeEach(() => {
-    fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
-      blob: () => Promise.resolve(new Blob([''], { type: 'image/png' })),
-    } as Response);
-  });
-
-  afterEach(() => {
+function spyOnThumbnailFetch() {
+  fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
+    blob: () => Promise.resolve(new Blob([''], { type: 'image/png' })),
+  } as Response);
+  return () => {
     fetchSpy.mockRestore();
-  });
+  };
+}
 
-  const renderCard = (dashboard: object) =>
-    render(
-      <MemoryRouter>
-        <DashboardCard
-          dashboard={dashboard as any}
-          hasPerm={() => true}
-          bulkSelectEnabled={false}
-          loading={false}
-          showThumbnails
-          saveFavoriteStatus={() => {}}
-          favoriteStatus={false}
-          handleBulkDashboardExport={() => {}}
-          onDelete={() => {}}
-        />
-      </MemoryRouter>,
-    );
+const renderCard = (dashboard: object) =>
+  render(
+    <MemoryRouter>
+      <DashboardCard
+        dashboard={dashboard as any}
+        hasPerm={() => true}
+        bulkSelectEnabled={false}
+        loading={false}
+        showThumbnails
+        saveFavoriteStatus={() => {}}
+        favoriteStatus={false}
+        handleBulkDashboardExport={() => {}}
+        onDelete={() => {}}
+      />
+    </MemoryRouter>,
+  );
 
-  test('constructs thumbnail URL from dashboard id and changed_on_utc', async () => {
+test('constructs thumbnail URL from dashboard id and changed_on_utc', async () => {
+  const restoreFetch = spyOnThumbnailFetch();
+  try {
     renderCard({
       id: 2,
       changed_by_name: '',
@@ -312,9 +320,14 @@ describe('thumbnail URL construction', () => {
         expect.objectContaining({ method: 'GET' }),
       ),
     );
-  });
+  } finally {
+    restoreFetch();
+  }
+});
 
-  test('falls back to changed_on when changed_on_utc is absent', async () => {
+test('falls back to changed_on when changed_on_utc is absent', async () => {
+  const restoreFetch = spyOnThumbnailFetch();
+  try {
     renderCard({
       id: 3,
       changed_by_name: '',
@@ -334,9 +347,14 @@ describe('thumbnail URL construction', () => {
         expect.objectContaining({ method: 'GET' }),
       ),
     );
-  });
+  } finally {
+    restoreFetch();
+  }
+});
 
-  test('renders no thumbnail when both changed_on_utc and changed_on are absent', async () => {
+test('renders no thumbnail when both changed_on_utc and changed_on are absent', async () => {
+  const restoreFetch = spyOnThumbnailFetch();
+  try {
     renderCard({
       id: 4,
       changed_by_name: '',
@@ -354,5 +372,7 @@ describe('thumbnail URL construction', () => {
     });
 
     expect(fetchSpy).not.toHaveBeenCalled();
-  });
+  } finally {
+    restoreFetch();
+  }
 });

@@ -18,7 +18,7 @@
  */
 
 import fetchMock from 'fetch-mock';
-import { fetchTimeRange } from '@superset-ui/core';
+import { fetchTimeRange, formatResolvedTimeRange } from '@superset-ui/core';
 import {
   buildTimeRangeString,
   formatTimeRange,
@@ -317,4 +317,40 @@ test('formatTimeRangeComparison', () => {
   ).toEqual(
     'col_name: 2021-04-13 to 2021-04-14 vs\n  2021-03-13 to 2021-03-14',
   );
+});
+
+test('formatResolvedTimeRange formats a resolved range as the "Actual time range" text', () => {
+  expect(
+    formatResolvedTimeRange({
+      since: '2025-05-24T00:00:00',
+      until: '2025-05-31T00:00:00',
+    }),
+  ).toBe('2025-05-24 ≤ col < 2025-05-31');
+  expect(
+    formatResolvedTimeRange({ since: '2025-01-01T00:00:00', until: null }),
+  ).toBe('2025-01-01 ≤ col < ∞');
+  expect(formatResolvedTimeRange({ since: null, until: null })).toBe(
+    '-∞ ≤ col < ∞',
+  );
+  expect(
+    formatResolvedTimeRange({
+      since: '2025-05-31T08:30:00',
+      until: '2025-05-31T14:30:00',
+    }),
+  ).toBe('2025-05-31T08:30:00 ≤ col < 2025-05-31T14:30:00');
+});
+
+test('formatResolvedTimeRange applies an optional date format', () => {
+  expect(
+    formatResolvedTimeRange(
+      { since: '2025-05-24T00:00:00', until: '2025-05-31T00:00:00' },
+      '%d-%m-%Y',
+    ),
+  ).toBe('24-05-2025 ≤ col < 31-05-2025');
+  expect(
+    formatResolvedTimeRange(
+      { since: '2025-01-01T00:00:00', until: null },
+      '%d-%m-%Y',
+    ),
+  ).toBe('01-01-2025 ≤ col < ∞');
 });

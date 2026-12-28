@@ -133,13 +133,11 @@ async function deleteDashboardByTitle(
 test('chart gallery screenshot', async ({ page }) => {
   await page.goto(URL.CHART_ADD);
 
-  // Wait for chart creation page to load
   await expect(page.getByText('Choose chart type')).toBeVisible({
     timeout: 15000,
   });
   await page.getByRole('tab', { name: 'All charts' }).click();
 
-  // Wait for viz gallery to render chart type thumbnails
   const vizGallery = page.locator('.viz-gallery');
   await expect(vizGallery).toBeVisible();
   await expect(
@@ -187,12 +185,10 @@ test('chart editor screenshot', async ({ page }) => {
   await searchInput.fill('Scatter Plot');
   await searchInput.press('Enter');
 
-  // Click the Scatter Plot link to open explore
   const chartLink = page.getByRole('link', { name: /scatter plot/i });
   await expect(chartLink).toBeVisible({ timeout: 10000 });
   await chartLink.click();
 
-  // Wait for explore page to fully load
   await page.waitForURL('**/explore/**', { timeout: 15000 });
   const sliceContainer = page.locator('[data-test="slice-container"]');
   await expect(sliceContainer).toBeVisible({ timeout: 15000 });
@@ -222,7 +218,6 @@ test('SQL Lab screenshot', async ({ page }) => {
   const addTabButton = page.getByRole('tab', { name: /add a new tab/i });
   const aceEditor = page.locator('.ace_content');
 
-  // Wait for either the editor or the "add tab" prompt
   await expect(addTabButton.or(aceEditor)).toBeVisible({ timeout: 15000 });
 
   // If no editor is visible, click "Add a new tab" to create a query tab
@@ -298,7 +293,6 @@ test('chart type picker screenshot', async ({ page }) => {
     timeout: 15000,
   });
 
-  // Open the dataset selector and choose birth_names
   await page.getByTestId('Dataset').click();
   await page.keyboard.type('birth_names');
   // The dataset select uses a hidden ARIA listbox — the visible popup is a portal.
@@ -320,7 +314,6 @@ test('chart type picker screenshot', async ({ page }) => {
     vizGallery.locator('[data-test="viztype-selector-container"]').first(),
   ).toBeVisible();
 
-  // Select the Pivot Table chart type
   await vizGallery
     .locator('[data-test="viztype-selector-container"]')
     .filter({ hasText: 'Pivot Table' })

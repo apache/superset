@@ -67,7 +67,7 @@ test('Users picker shows a user matched by email with the email under their name
 
   render(<GroupListAddModal {...props} />);
   const combobox = screen.getByRole('combobox', { name: /users/i });
-  await waitFor(() => userEvent.click(combobox));
+  await userEvent.click(combobox);
   await userEvent.type(combobox, 'jane@example.com', { delay: 10 });
 
   await waitFor(() =>
@@ -108,7 +108,7 @@ test('Users picker shows a user matched by username even though neither line sho
 
   render(<GroupListAddModal {...props} />);
   const combobox = screen.getByRole('combobox', { name: /users/i });
-  await waitFor(() => userEvent.click(combobox));
+  await userEvent.click(combobox);
   await userEvent.type(combobox, '00f09b2e', { delay: 10 });
 
   await waitFor(() =>
@@ -140,7 +140,7 @@ test('Users picker orders users by display name rather than by id', async () => 
 
   render(<GroupListAddModal {...props} />);
   const combobox = screen.getByRole('combobox', { name: /users/i });
-  await waitFor(() => userEvent.click(combobox));
+  await userEvent.click(combobox);
 
   const optionTitles = () =>
     Array.from(
@@ -160,7 +160,7 @@ test('Users picker options are announced by name rather than by user id', async 
 
   render(<GroupListAddModal {...props} />);
   const combobox = screen.getByRole('combobox', { name: /users/i });
-  await waitFor(() => userEvent.click(combobox));
+  await userEvent.click(combobox);
 
   expect(
     await screen.findByRole('option', { name: 'Amy' }),
@@ -196,7 +196,7 @@ test('Edit modal keeps a preselected user outside the first page named and searc
 
   render(<GroupListEditModal {...props} group={group} />);
   const combobox = screen.getByRole('combobox', { name: /users/i });
-  await waitFor(() => userEvent.click(combobox));
+  await userEvent.click(combobox);
 
   expect(
     await screen.findByRole('option', { name: 'Amy' }),

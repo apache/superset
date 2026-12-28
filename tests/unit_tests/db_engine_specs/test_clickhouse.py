@@ -70,6 +70,9 @@ def test_convert_dttm(
         (None, "{col}"),
         ("PT1S", "toStartOfSecond(toDateTime64({col}, 3))"),
         ("PT1M", "toStartOfMinute(toDateTime({col}))"),
+        ("PT5S", "toDateTime(intDiv(toUInt32(toDateTime({col})), 5)*5)"),
+        ("PT30S", "toDateTime(intDiv(toUInt32(toDateTime({col})), 30)*30)"),
+        ("PT6H", "toStartOfInterval(toDateTime({col}), INTERVAL 6 HOUR)"),
     ],
 )
 def test_time_grain_expressions(time_grain: Optional[str], expected: str) -> None:
@@ -303,8 +306,6 @@ def test_adjust_engine_params_fully_qualified(
 
 def test_get_column_description_retry_sql_preserves_comments_and_zero_rows() -> None:
     """
-    Regression test for SC-114843.
-
     clickhouse-connect's cursor only backfills cursor.description for a
     zero-row result when the operation string starts with SELECT/WITH after
     stripping whitespace. SQL_QUERY_MUTATOR-inserted leading comments (e.g.
@@ -1375,3 +1376,88 @@ def test_clickhouse_connect_resolves_clickhouse_disallowed_defaults() -> None:
     assert connect == native
     assert connect is not native
     assert "remote" in connect
+
+
+# Columns of EXPLAIN ESTIMATE, from
+# https://clickhouse.com/docs/sql-reference/statements/explain
+@pytest.mark.parametrize(
+    "spec_name", ["ClickHouseEngineSpec", "ClickHouseConnectEngineSpec"]
+)
+def test_estimate_statement_cost(spec_name: str) -> None:
+    from superset.db_engine_specs import clickhouse
+
+    spec = getattr(clickhouse, spec_name)
+    cursor = Mock()
+    # The docs' single-table example, plus a second table joined to it.
+    cursor.fetchall.return_value = [
+        ("default", "ttt", 1, 128, 8),
+        ("default", "events", 12, 1048576, 128),
+    ]
+
+    result = spec.estimate_statement_cost(Mock(), "SELECT * FROM ttt", cursor)
+
+    cursor.execute.assert_called_once_with("EXPLAIN ESTIMATE SELECT * FROM ttt")
+    assert result == {
+        "parts_scanned": 13,
+        "rows_scanned": 1048704,
+        "marks_scanned": 136,
+    }
+
+
+def test_estimate_statement_cost_without_merge_tree_tables() -> None:
+    from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+
+    cursor = Mock()
+    cursor.fetchall.return_value = []
+
+    assert ClickHouseConnectEngineSpec.estimate_statement_cost(
+        Mock(), "SELECT 1", cursor
+    ) == {"parts_scanned": None, "rows_scanned": None, "marks_scanned": None}
+
+
+def test_query_cost_formatter() -> None:
+    from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+
+    assert ClickHouseConnectEngineSpec.query_cost_formatter(
+        [
+            {"parts_scanned": 13, "rows_scanned": 1048704, "marks_scanned": 136},
+            {"parts_scanned": None, "rows_scanned": None, "marks_scanned": None},
+        ]
+    ) == [
+        {
+            "Rows scanned": "1,048,704",
+            "Parts scanned": "13",
+            "Marks scanned": "136",
+        },
+        {
+            "Rows scanned": "",
+            "Parts scanned": "",
+            "Marks scanned": "",
+        },
+    ]
+
+
+def test_get_allow_cost_estimate() -> None:
+    from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+
+    assert ClickHouseConnectEngineSpec.get_allow_cost_estimate({}) is True
+
+
+def test_get_function_names_unreachable_database_logs_warning() -> None:
+    """
+    An unreachable database yields no function names and a warning, not an error.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    from superset.db_engine_specs.clickhouse import ClickHouseEngineSpec
+
+    database = Mock()
+    database.get_df.side_effect = OperationalError(
+        "SELECT name FROM system.functions", {}, Exception("HTTP status 503")
+    )
+
+    with patch("superset.db_engine_specs.clickhouse.logger") as logger:
+        assert ClickHouseEngineSpec.get_function_names(database) == []
+
+    assert logger.warning.called
+    assert not logger.error.called

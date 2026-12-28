@@ -428,7 +428,7 @@ def _candidate(
         id=12,
         datasource_id=7,
         datasource_type="semantic_view",
-        viz_type="table",
+        viz_type=existing["viz_type"],
         slice_name="Revenue",
         params=json.dumps(existing),
     )
@@ -509,6 +509,7 @@ def test_raw_table_reselection_to_aggregate(include_time: Any) -> None:
         {"d3SmallNumberFormat": ".2f"},
         {"d3SmallNumberFormat": None},
         {"displayTypeIcon": True},
+        {"urlTemplate": "https://example.com/items/{value}"},
     ],
 )
 def test_saved_column_display_settings_preserve_query(settings: dict[str, Any]) -> None:

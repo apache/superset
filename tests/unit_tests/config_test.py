@@ -16,6 +16,7 @@
 # under the License.
 # pylint: disable=import-outside-toplevel, unused-argument, redefined-outer-name, invalid-name
 
+import hashlib
 import runpy
 import sys
 from functools import partial
@@ -29,6 +30,7 @@ from sqlalchemy.orm.session import Session
 
 from superset import db
 from tests.conftest import with_config
+from tests.unit_tests.fips import fips_restricted_hashlib
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
@@ -797,6 +799,38 @@ def test_send_mime_email_server_auth_disabled_skips_context(
     smtp_ssl.assert_called_once_with("localhost", 25, context=None, timeout=30)
 
 
+def test_config_fingerprint_is_a_truncated_sha256() -> None:
+    """
+    The digest is a plain SHA-256 prefix, so an operator can reproduce it with
+    ``shasum -a 256 <path>``.
+    """
+    from superset.config import _config_fingerprint
+
+    source = b"SQLALCHEMY_DATABASE_URI = 'sqlite://'\n"
+
+    assert _config_fingerprint(source) == hashlib.sha256(source).hexdigest()[:12]
+
+
+def test_config_fingerprint_handles_unreadable_source() -> None:
+    """A config that loaded but could not be re-read reports no digest."""
+    from superset.config import _config_fingerprint
+
+    assert _config_fingerprint(None) == "unreadable"
+
+
+def test_config_fingerprint_under_fips() -> None:
+    """
+    The fingerprint runs at import time, before any config is in effect, so an
+    MD5 call here aborts startup outright on a FIPS-enabled host.
+    """
+    from superset.config import _config_fingerprint
+
+    source = b"x = 1"
+
+    with fips_restricted_hashlib():
+        assert _config_fingerprint(source) == hashlib.sha256(source).hexdigest()[:12]
+
+
 @pytest.mark.parametrize(
     "engine, function",
     [
@@ -823,7 +857,54 @@ def test_send_mime_email_server_auth_disabled_skips_context(
                 "mongodb",
                 "jdbc",
                 "odbc",
+                "azureBlobStorage",
+                "redis",
+                "sqlite",
+                "cosn",
+                "azureBlobStorageCluster",
+                "iceberg",
+                "icebergS3",
+                "icebergAzure",
+                "icebergHDFS",
+                "icebergLocal",
+                "icebergS3Cluster",
+                "icebergAzureCluster",
+                "icebergHDFSCluster",
+                "icebergCluster",
+                "icebergLocalCluster",
+                "deltaLake",
+                "deltaLakeS3",
+                "deltaLakeAzure",
+                "deltaLakeLocal",
+                "deltaLakeCluster",
+                "deltaLakeS3Cluster",
+                "deltaLakeAzureCluster",
             )
+        ),
+        # Server file and directory functions.
+        *(
+            ("postgresql", f)
+            for f in (
+                "pg_stat_file",
+                "pg_ls_logdir",
+                "pg_ls_waldir",
+                "pg_ls_tmpdir",
+                "pg_ls_archive_statusdir",
+                "pg_ls_logicalsnapdir",
+                "pg_ls_logicalmapdir",
+                "pg_ls_replslotdir",
+                "pg_ls_summariesdir",
+            )
+        ),
+        # Operating-system command UDFs.
+        *(("mysql", f) for f in ("sys_exec", "sys_eval", "sys_get", "sys_set")),
+        # Row-set providers.
+        *(("mssql", f) for f in ("openrowset", "opendatasource", "openquery")),
+        # JVM reflection functions.
+        *(
+            (engine, f)
+            for engine in ("hive", "spark", "databricks")
+            for f in ("reflect", "java_method", "try_reflect")
         ),
     ],
 )
@@ -835,6 +916,60 @@ def test_default_disallowed_functions(engine: str, function: str) -> None:
     from superset.config import DISALLOWED_SQL_FUNCTIONS
 
     assert function in DISALLOWED_SQL_FUNCTIONS[engine]
+
+
+@pytest.mark.parametrize(
+    "engine, sql, expected",
+    [
+        ("postgresql", "SELECT * FROM pg_ls_waldir()", {"pg_ls_waldir"}),
+        ("mysql", "SELECT sys_eval('x')", {"sys_eval"}),
+        (
+            "mssql",
+            "SELECT * FROM OPENROWSET('a', 'b', 'SELECT 1')",
+            {"openrowset"},
+        ),
+        ("mssql", "SELECT * FROM OPENQUERY(srv, 'SELECT 1')", {"openquery"}),
+        (
+            "clickhouse",
+            "SELECT * FROM azureBlobStorage('a', 'b', 'c')",
+            {"azureBlobStorage"},
+        ),
+        ("clickhouse", "SELECT * FROM deltaLake('a')", {"deltaLake"}),
+        ("clickhouse", "SELECT * FROM icebergS3('a')", {"icebergS3"}),
+        (
+            "clickhouse",
+            "SELECT * FROM icebergCluster('c', 'a')",
+            {"icebergCluster"},
+        ),
+        (
+            "clickhouse",
+            "SELECT * FROM deltaLakeAzureCluster('c', 'a')",
+            {"deltaLakeAzureCluster"},
+        ),
+        ("postgresql", "SELECT * FROM pg_ls_replslotdir('s')", {"pg_ls_replslotdir"}),
+        ("mysql", "SELECT sys_get('HOME')", {"sys_get"}),
+        ("hive", "SELECT reflect('a', 'b')", {"reflect"}),
+        ("spark", "SELECT java_method('a', 'b')", {"java_method"}),
+        ("databricks", "SELECT try_reflect('a', 'b')", {"try_reflect"}),
+        ("databricks", "SELECT count(*) FROM t", set()),
+    ],
+)
+def test_default_disallowed_functions_match_queries(
+    engine: str, sql: str, expected: set[str]
+) -> None:
+    """
+    The added defaults are matched in parsed queries for their engine, and an
+    ordinary query is not.
+    """
+    from superset.config import DISALLOWED_SQL_FUNCTIONS
+    from superset.sql.parse import SQLStatement
+
+    assert (
+        SQLStatement(sql, engine).get_disallowed_functions(
+            DISALLOWED_SQL_FUNCTIONS[engine]
+        )
+        == expected
+    )
 
 
 @pytest.mark.parametrize("function", ["currval", "lastval"])

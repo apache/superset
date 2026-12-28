@@ -199,7 +199,7 @@ test('the context menu drills a link to both columns', () => {
 
   eventHandlers.contextmenu({ data: linkBC, event: pointerEvent });
 
-  const payload = onContextMenu.mock.calls[0][2];
+  const [[, , payload]] = onContextMenu.mock.calls;
   expect(payload.drillToDetail).toEqual([
     { col: 'source', op: '==', val: 'B', formattedVal: 'B' },
     { col: 'target', op: '==', val: 'C', formattedVal: 'C' },

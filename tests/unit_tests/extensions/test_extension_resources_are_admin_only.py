@@ -683,6 +683,7 @@ def test_the_resource_is_recorded_before_the_permission_is_published(
     that either happened.
     """
     import superset_core.rest_api.decorators as core_rest_api_module
+    from superset_core.rest_api.api import RestApi
 
     from superset.core.api.core_api_injection import (
         inject_rest_api_implementations,
@@ -719,7 +720,7 @@ def test_the_resource_is_recorded_before_the_permission_is_published(
     ctx.extension.publisher = "acme"
     ctx.extension.name = "thing"
 
-    class AcmeThing:
+    class AcmeThing(RestApi):
         class_permission_name = "AcmeThing"
 
     with use_context(ctx):

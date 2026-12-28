@@ -31,7 +31,25 @@ Superset's ZIP-based import/export also covers **dashboards**, **charts**, and *
 ```
 
 :::note
-When you export a database connection, the `masked_encrypted_extra` field (used for sensitive connection parameters such as service account JSON, OAuth tokens, and other encrypted credentials) is included in the export. When importing on another instance, these values are decrypted and re-encrypted using the destination instance's `SECRET_KEY`. Ensure the receiving instance has a valid `SECRET_KEY` configured before importing.
+Exports mask a database connection's recognized secret fields. The database password, the SSH
+tunnel password and private key, and the encrypted extra fields that the connection's database
+engine marks as sensitive (for example a service account key or an OAuth2 client secret) are all
+replaced by a mask; those encrypted extra fields are exported in `masked_encrypted_extra`. Other
+encrypted extra values are exported as stored, in `masked_encrypted_extra` next to the masked
+fields, or in `encrypted_extra` when the engine marks none of them as sensitive. Keep secrets in
+the fields the engine recognizes.
+
+When you import a new database connection, Superset asks for these secrets. In the import dialog
+it shows a password field for the database password, for the SSH tunnel credentials and for each
+masked secret in `masked_encrypted_extra`. Through the API, send the masked secrets in the
+`encrypted_extra_secrets` form field, next to `passwords` and the `ssh_tunnel_*` fields: a JSON
+object mapping each database file name to an object of JSONPath and value pairs, for example
+`{"databases/my_db.yaml": {"$.credentials_info.private_key": "<value>"}}`. If a masked secret
+is not provided, the import fails with a `Must provide value for masked_encrypted_extra field`
+error naming the field.
+
+When the import matches an existing connection, Superset fills the masked values from the
+secrets already stored for that connection.
 :::
 
 ## Exporting Datasources to YAML

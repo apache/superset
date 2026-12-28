@@ -25,6 +25,11 @@ logger = logging.getLogger(__name__)
 class BaseStatsLogger:
     """Base class for logging realtime events"""
 
+    # Set True on a subclass whose ``incr``/``timing`` accept an optional
+    # ``tags: dict[str, str]`` keyword (e.g. a DogStatsD logger). The built-in
+    # StatsD logger has no tags.
+    supports_tags: bool = False
+
     def __init__(self, prefix: str = "superset") -> None:
         self.prefix = prefix
 

@@ -16,9 +16,10 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { isEqualArray } from '@superset-ui/core';
+import { isEqualArray, stringifyWithBigInt } from '@superset-ui/core';
 import { isEqual } from 'lodash-es';
 import { TableChartProps } from '../types';
+import getColumnLabelToNameMap from './getColumnLabelToNameMap';
 
 const getDescriptions = (props: TableChartProps) => {
   const colnames = props.queriesData?.[0]?.colnames || [];
@@ -43,8 +44,8 @@ export default function isEqualColumns(
   propsA: TableChartProps[],
   propsB: TableChartProps[],
 ) {
-  const a = propsA[0];
-  const b = propsB[0];
+  const [a] = propsA;
+  const [b] = propsB;
 
   const descA = getDescriptions(a);
   const descB = getDescriptions(b);
@@ -73,6 +74,10 @@ export default function isEqualColumns(
       (a.datasource?.columns ?? []).map(col => col.column_name),
       (b.datasource?.columns ?? []).map(col => col.column_name),
     ),
+    knownColumnFilterable: isEqualArray(
+      (a.datasource?.columns ?? []).map(col => col.filterable),
+      (b.datasource?.columns ?? []).map(col => col.filterable),
+    ),
     knownMetricNames: isEqualArray(
       (a.datasource?.metrics ?? []).map(metric => metric.metric_name),
       (b.datasource?.metrics ?? []).map(metric => metric.metric_name),
@@ -84,8 +89,8 @@ export default function isEqualColumns(
       a.formData?.tableTimestampFormat === b.formData?.tableTimestampFormat,
     timeGrainSqla: a.formData?.timeGrainSqla === b.formData?.timeGrainSqla,
     columnConfig:
-      JSON.stringify(a.formData?.columnConfig || null) ===
-      JSON.stringify(b.formData?.columnConfig || null),
+      stringifyWithBigInt(a.formData?.columnConfig || null) ===
+      stringifyWithBigInt(b.formData?.columnConfig || null),
     metrics: isEqualArray(a.formData?.metrics, b.formData?.metrics),
     colnames: isEqualArray(
       a.queriesData?.[0]?.colnames,
@@ -96,15 +101,21 @@ export default function isEqualColumns(
       b.queriesData?.[0]?.coltypes,
     ),
     extraFilters:
-      JSON.stringify(a.formData?.extraFilters || null) ===
-      JSON.stringify(b.formData?.extraFilters || null),
+      stringifyWithBigInt(a.formData?.extraFilters || null) ===
+      stringifyWithBigInt(b.formData?.extraFilters || null),
     extraFormData:
-      JSON.stringify(a.formData?.extraFormData || null) ===
-      JSON.stringify(b.formData?.extraFormData || null),
+      stringifyWithBigInt(a.formData?.extraFormData || null) ===
+      stringifyWithBigInt(b.formData?.extraFormData || null),
     rawColumnConfig:
-      JSON.stringify(a.rawFormData?.column_config || null) ===
-      JSON.stringify(b.rawFormData?.column_config || null),
-    descriptions: JSON.stringify(descA) === JSON.stringify(descB),
+      stringifyWithBigInt(a.rawFormData?.column_config || null) ===
+      stringifyWithBigInt(b.rawFormData?.column_config || null),
+    // Decides which dataset column a renamed adhoc column takes its
+    // filterable flag from.
+    columnLabelToNameMap: isEqual(
+      getColumnLabelToNameMap(a.rawFormData),
+      getColumnLabelToNameMap(b.rawFormData),
+    ),
+    descriptions: stringifyWithBigInt(descA) === stringifyWithBigInt(descB),
   };
   return Object.values(checks).every(Boolean);
 }

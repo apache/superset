@@ -20,10 +20,12 @@ import pytest
 from flask import current_app
 from flask_appbuilder import ModelRestApi
 
-# Canvas and widget APIs 404 while the CANVAS flag is off; enable it so their
-# _info endpoints are covered too.
+# Canvas, widget and semantic view APIs 404 while their flags are off; enable
+# them so their _info endpoints are covered too.
 pytestmark = pytest.mark.parametrize(
-    "app", [{"FEATURE_FLAGS": {"CANVAS": True}}], indirect=True
+    "app",
+    [{"FEATURE_FLAGS": {"CANVAS": True, "SEMANTIC_LAYERS": True}}],
+    indirect=True,
 )
 
 

@@ -184,7 +184,7 @@ test('onDidQueryRun fires with QueryContext on START_QUERY', () => {
   mockStore.dispatch({ type: START_QUERY, query });
 
   expect(listener).toHaveBeenCalledTimes(1);
-  const ctx = listener.mock.calls[0][0];
+  const [[ctx]] = listener.mock.calls;
   expect(ctx.clientId).toBe('q-1');
   expect(ctx.tab.id).toBe(EDITOR_ID);
   expect(ctx.tab.databaseId).toBe(1);
@@ -220,7 +220,7 @@ test('onDidQuerySuccess fires with QueryResultContext on QUERY_SUCCESS', () => {
   mockStore.dispatch({ type: QUERY_SUCCESS, query, results });
 
   expect(listener).toHaveBeenCalledTimes(1);
-  const ctx = listener.mock.calls[0][0];
+  const [[ctx]] = listener.mock.calls;
   expect(ctx.remoteId).toBe(42);
   expect(ctx.executedSql).toBe('SELECT 1');
   expect(ctx.result.columns).toHaveLength(1);
@@ -238,7 +238,7 @@ test('onDidQueryStop fires with QueryContext on STOP_QUERY', () => {
   mockStore.dispatch({ type: STOP_QUERY, query });
 
   expect(listener).toHaveBeenCalledTimes(1);
-  const ctx = listener.mock.calls[0][0];
+  const [[ctx]] = listener.mock.calls;
   expect(ctx.clientId).toBe('q-1');
   expect(ctx.tab.id).toBe(EDITOR_ID);
 
@@ -271,7 +271,7 @@ test('onDidQueryFail fires with QueryErrorResultContext on QUERY_FAILED', () => 
   });
 
   expect(listener).toHaveBeenCalledTimes(1);
-  const ctx = listener.mock.calls[0][0];
+  const [[ctx]] = listener.mock.calls;
   expect(ctx.errorMessage).toBe('table not found');
   expect(ctx.errors).toHaveLength(1);
 
@@ -353,7 +353,7 @@ test('onDidCloseTab fires with Tab on REMOVE_QUERY_EDITOR', async () => {
   mockStore.dispatch({ type: REMOVE_QUERY_EDITOR, queryEditor });
 
   expect(listener).toHaveBeenCalledTimes(1);
-  const tab = listener.mock.calls[0][0];
+  const [[tab]] = listener.mock.calls;
   expect(tab.id).toBe(EDITOR_ID);
   expect(tab.title).toBe('Untitled Query 1');
   expect(tab.databaseId).toBe(1);
@@ -380,7 +380,7 @@ test('onDidChangeActiveTab fires with Tab on SET_ACTIVE_QUERY_EDITOR', () => {
   });
 
   expect(listener).toHaveBeenCalledTimes(1);
-  const tab = listener.mock.calls[0][0];
+  const [[tab]] = listener.mock.calls;
   expect(tab.id).toBe(EDITOR_ID);
   expect(tab.title).toBe('Untitled Query 1');
   expect(tab.databaseId).toBe(1);
@@ -404,7 +404,7 @@ test('onDidCreateTab fires with Tab on ADD_QUERY_EDITOR', () => {
   mockStore.dispatch({ type: ADD_QUERY_EDITOR, queryEditor: newEditor });
 
   expect(listener).toHaveBeenCalledTimes(1);
-  const tab = listener.mock.calls[0][0];
+  const [[tab]] = listener.mock.calls;
   expect(tab.id).toBe('new-tab');
   expect(tab.title).toBe('New Query');
   expect(tab.databaseId).toBe(1);
@@ -561,8 +561,94 @@ test('createTab dispatches ADD_QUERY_EDITOR and returns the new tab', async () =
 
   expect(tab).toBeDefined();
   expect(tab.title).toBe('Custom Tab');
+  // A freshly created tab has no backend identifier until it syncs.
+  expect(tab.backendId).toBeUndefined();
   const tabs = sqlLab.getTabs();
   expect(tabs.length).toBeGreaterThanOrEqual(2);
+});
+
+test('getTabs leaves backendId undefined for a local-only editor', () => {
+  // The preloaded editor lives only in local storage and has no tabViewId, so
+  // it has no backend id yet.
+  const [tab] = sqlLab.getTabs();
+  expect(tab.id).toBe(EDITOR_ID);
+  expect(tab.backendId).toBeUndefined();
+});
+
+test('getTabs falls back to the editor id as backendId for a backend-hydrated editor', () => {
+  // Tabs restored from the backend on page load use the backend id as their
+  // editor id and are not flagged as living in local storage.
+  (mockStore.getState().sqlLab.queryEditors[0] as QueryEditor).inLocalStorage =
+    false;
+
+  const [tab] = sqlLab.getTabs();
+  expect(tab.id).toBe(EDITOR_ID);
+  expect(tab.backendId).toBe(EDITOR_ID);
+});
+
+test('query events resolve backendId through the editor tabViewId', () => {
+  // Once a tab has synced, query payloads carry the backend id as their
+  // sqlEditorId (see executeQuery), so the lookup must match on either id.
+  (mockStore.getState().sqlLab.queryEditors[0] as QueryEditor).tabViewId =
+    'backend-42';
+  const listener = jest.fn();
+  const disposable = sqlLab.onDidQueryRun(listener);
+
+  mockStore.dispatch({
+    type: START_QUERY,
+    query: makeQueryPayload({ sqlEditorId: 'backend-42' }),
+  });
+  mockStore.dispatch({
+    type: START_QUERY,
+    query: makeQueryPayload({ id: 'q-2', sqlEditorId: EDITOR_ID }),
+  });
+
+  expect(listener).toHaveBeenCalledTimes(2);
+  expect(listener.mock.calls[0][0].tab.backendId).toBe('backend-42');
+  expect(listener.mock.calls[1][0].tab.backendId).toBe('backend-42');
+
+  disposable.dispose();
+});
+
+test('query events leave backendId undefined for a local-only editor', () => {
+  const listener = jest.fn();
+  const disposable = sqlLab.onDidQueryRun(listener);
+
+  mockStore.dispatch({ type: START_QUERY, query: makeQueryPayload() });
+
+  expect(listener).toHaveBeenCalledTimes(1);
+  expect(listener.mock.calls[0][0].tab.backendId).toBeUndefined();
+
+  disposable.dispose();
+});
+
+test('createTab carries northPaneViewId onto the new query editor state', async () => {
+  const tab = await sqlLab.createTab({
+    title: 'Ext View',
+    northPaneViewId: 'my-ext.northPane',
+  });
+
+  const findEditor = (id: string) =>
+    mockStore
+      .getState()
+      .sqlLab.queryEditors.find(
+        (qe: QueryEditor) => qe.id === id,
+      ) as QueryEditor;
+  expect(findEditor(tab.id).northPaneViewId).toBe('my-ext.northPane');
+
+  // Tabs created without one don't get the field at all.
+  const plain = await sqlLab.createTab({ title: 'Plain' });
+  expect('northPaneViewId' in findEditor(plain.id)).toBe(false);
+});
+
+test('getTabs surfaces the editor tabViewId as the tab backendId', () => {
+  // Stamp a backend id onto the editor and confirm it flows through to the tab.
+  (mockStore.getState().sqlLab.queryEditors[0] as QueryEditor).tabViewId =
+    'backend-42';
+
+  const [tab] = sqlLab.getTabs();
+  expect(tab).toBeDefined();
+  expect(tab.backendId).toBe('backend-42');
 });
 
 test('setActiveTab switches the active tab', async () => {

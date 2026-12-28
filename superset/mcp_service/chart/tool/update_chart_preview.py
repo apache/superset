@@ -22,7 +22,7 @@ MCP tool: update_chart_preview
 import logging
 import time
 from copy import deepcopy
-from typing import Annotated, Any, cast, Dict
+from typing import Annotated, Any, cast
 
 from fastmcp import Context
 from pydantic import Field
@@ -73,12 +73,17 @@ from superset.mcp_service.utils.oauth2_utils import (
     build_oauth2_redirect_message,
     OAUTH2_CONFIG_ERROR_MESSAGE,
 )
+from superset.mcp_service.utils.tool_errors import (
+    log_tool_exception,
+    tool_error_message,
+)
+from superset.time_range_limits.telemetry import limit_path
 from superset.utils import json as utils_json
 
 logger = logging.getLogger(__name__)
 
 
-def _finalize_response(response: Dict[str, Any]) -> UpdateChartPreviewResponse:
+def _finalize_response(response: dict[str, Any]) -> UpdateChartPreviewResponse:
     """Preflight every public update-preview response."""
     return cast(
         UpdateChartPreviewResponse, finalize_update_chart_preview_response(response)
@@ -93,7 +98,7 @@ INVALID_FORM_DATA_KEY_WARNING = (
 )
 
 
-def _validation_error_result(compile_result: Any) -> Dict[str, Any]:
+def _validation_error_result(compile_result: Any) -> dict[str, Any]:
     """Build the structured response used for preview validation failures."""
     if compile_result.error_obj is not None:
         error_payload = compile_result.error_obj.model_dump()
@@ -159,6 +164,7 @@ def _get_previous_form_data(form_data_key: str) -> dict[str, Any] | None:
         openWorldHint=False,
     ),
 )
+@limit_path("mcp")
 def update_chart_preview(  # noqa: C901
     request: Annotated[
         UpdateChartPreviewRequest,
@@ -357,16 +363,35 @@ def update_chart_preview(  # noqa: C901
             )
 
             merged_plugin = plugin_for_viz_type(new_form_data.get("viz_type"))
-            merged_config = (
-                merged_plugin.validate_merged_form_data(
-                    new_form_data,
-                    request.dataset_id,
-                    dataset_context=lambda: dataset_context,
-                    update_config=config,
+            try:
+                merged_config = (
+                    merged_plugin.validate_merged_form_data(
+                        new_form_data,
+                        request.dataset_id,
+                        dataset_context=lambda: dataset_context,
+                        update_config=config,
+                    )
+                    if merged_plugin is not None
+                    else None
                 )
-                if merged_plugin is not None
-                else None
-            )
+            except GanttSemanticNormalizationError:
+                raise
+            except ValueError as ex:
+                # Plugin merged-state validators report invalid configurations
+                # with host-authored ValueError text.
+                return _finalize_response(
+                    {
+                        "chart": None,
+                        "error": {
+                            "error_type": "ValidationError",
+                            "message": "Chart configuration is invalid",
+                            "details": str(ex),
+                        },
+                        "success": False,
+                        "schema_version": "2.0",
+                        "api_version": "v1",
+                    }
+                )
             if merged_config is not None:
                 # Compile the final cached state rather than the pre-merge
                 # request, so preserved native fields cannot bypass semantics.
@@ -437,8 +462,8 @@ def update_chart_preview(  # noqa: C901
             high_contrast_available=False,
         )
 
-        previews: Dict[str, Any] = {}
-        preview_errors: Dict[str, Any] = {}
+        previews: dict[str, Any] = {}
+        preview_errors: dict[str, Any] = {}
         if request.generate_preview:
             try:
                 with event_logger.log_context(
@@ -476,7 +501,7 @@ def update_chart_preview(  # noqa: C901
                 logger.warning("Preview generation failed: %s", e)
 
         # Return enhanced data
-        result: Dict[str, Any] = {
+        result: dict[str, Any] = {
             "chart": {
                 "id": None,
                 "slice_name": chart_name,
@@ -570,10 +595,13 @@ def update_chart_preview(  # noqa: C901
         AttributeError,
     ) as e:
         execution_time = int((time.time() - start_time) * 1000)
+        log_tool_exception(
+            "Chart preview update failed", e, form_data_key=request.form_data_key
+        )
         return _finalize_response(
             {
                 "chart": None,
-                "error": f"Chart preview update failed: {str(e)}",
+                "error": tool_error_message("Chart preview update failed", e),
                 "performance": {
                     "query_duration_ms": execution_time,
                     "cache_status": "error",
