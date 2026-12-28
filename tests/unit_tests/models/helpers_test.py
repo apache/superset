@@ -3083,6 +3083,8 @@ def test_get_sqla_query_plain_rowcount_keeps_the_early_stop(
         )
     assert "ORDER BY" in sql
     assert "LIMIT 2" in sql
+    with database.get_sqla_engine() as engine, engine.connect() as connection:
+        assert connection.exec_driver_sql(sql).scalar() == 2
 
 
 def test_get_sqla_query_virtual_dataset_filter_values_drill_to_detail(
