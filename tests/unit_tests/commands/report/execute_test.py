@@ -4574,6 +4574,46 @@ def test_rendered_delivery_without_capture_context_fails_closed(
     send_notification.assert_not_called()
 
 
+@pytest.mark.parametrize("recipient_type", list(ReportRecipientType))
+def test_notification_dry_run_omits_recipient_configuration(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+    recipient_type: ReportRecipientType,
+) -> None:
+    """Dry-run diagnostics must not expose webhook URLs or other destinations."""
+    state = _make_notification_state(mocker)
+    state._report_schedule.name = "test alert"
+    recipient = ReportRecipients(
+        type=recipient_type,
+        recipient_config_json=json.dumps(
+            {"target": "https://hooks.example.com/private-marker?key=query-marker"}
+        ),
+    )
+    notification = mocker.patch(
+        "superset.commands.report.execute.create_notification"
+    ).return_value
+    mocker.patch.dict(
+        "superset.commands.report.execute.app.config",
+        {"ALERT_REPORTS_NOTIFICATION_DRY_RUN": True},
+    )
+    content = NotificationContent(
+        name="report", header_data=_make_notification_header()
+    )
+
+    with caplog.at_level("INFO"):
+        state._send_notification(content, recipient)
+
+    assert (
+        f"Would send {recipient_type} notification for alert test alert. "
+        "ALERT_REPORTS_NOTIFICATION_DRY_RUN is enabled, "
+        "set it to False to send notifications."
+    ) in [record.getMessage() for record in caplog.records]
+    assert "private-marker" not in caplog.text
+    assert "query-marker" not in caplog.text
+    assert "hooks.example.com" not in caplog.text
+    notification.send.assert_not_called()
+
+
 def test_direct_notification_send_cannot_bypass_capture_rejection(
     mocker: MockerFixture,
 ) -> None:
