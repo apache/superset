@@ -234,6 +234,69 @@ def test_saved_column_strings_exclude_dataset_references() -> None:
     }
 
 
+@pytest.mark.parametrize("field", ["columns", "groupby"])
+def test_saved_string_columns_ignore_nested_display_options(field: str) -> None:
+    """Nested display labels are not root-level selected column expressions."""
+    saved: dict[str, Any] = {
+        "columns": ["selected_expression"],
+        "post_processing": [
+            {"operation": "pivot", "options": {field: ["display_label"]}}
+        ],
+        "nested": {"sqlExpression": "explicit_expression"},
+    }
+    assert _saved_sql_expressions(saved, set()) == {
+        "selected_expression",
+        "explicit_expression",
+    }
+
+
+@pytest.mark.parametrize("in_query_context", [False, True])
+def test_saved_display_labels_do_not_contribute_column_strings(
+    mocker: MockerFixture, in_query_context: bool
+) -> None:
+    """Both saved document roots exclude nested post-processing labels."""
+    saved: dict[str, Any] = {
+        "post_processing": [
+            {"operation": "pivot", "options": {"columns": ["display_label"]}}
+        ]
+    }
+    qc: Any = _request(
+        mocker,
+        columns=["display_label"],
+        charts=[
+            _saved_chart(
+                7,
+                params={} if in_query_context else saved,
+                query_context={"queries": [saved]} if in_query_context else None,
+            )
+        ],
+    )
+    assert query_context_modified(qc)
+
+
+@pytest.mark.parametrize("in_query_context", [False, True])
+@pytest.mark.parametrize(
+    ("datasource_id", "datasource_type"), [(21, "table"), (20, "semantic_view")]
+)
+def test_saved_string_columns_require_matching_datasource(
+    mocker: MockerFixture,
+    in_query_context: bool,
+    datasource_id: int,
+    datasource_type: str,
+) -> None:
+    """Only the matching datasource contributes plain selected strings."""
+    saved: dict[str, Any] = {"columns": ["other_column"]}
+    chart: Any = _saved_chart(
+        7,
+        datasource_id=datasource_id,
+        params={} if in_query_context else saved,
+        query_context={"queries": [saved]} if in_query_context else None,
+    )
+    chart.datasource_type = datasource_type
+    qc: Any = _request(mocker, columns=["other_column"], charts=[chart])
+    assert query_context_modified(qc)
+
+
 def test_saved_plain_string_column_does_not_authorize_extras(
     mocker: MockerFixture,
 ) -> None:

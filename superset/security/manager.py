@@ -2615,9 +2615,36 @@ def _add_dashboard_filter_sql(allowed: set[str], dashboard: "Dashboard") -> None
                 allowed.add(flt["sqlExpression"])
 
 
-def _saved_sql_expressions(value: Any, column_names: set[str]) -> set[str]:
-    """Collect saved SQL objects and non-reference strings in column controls."""
+def _saved_column_strings(value: Any, column_names: set[str]) -> set[str]:
+    """Read column controls only at the root of params or a stored query."""
     found: set[str] = set()
+    if not isinstance(value, dict):
+        return found
+    key: str
+    suffix: str
+    for key in _STORED_COLUMN_PARAMS:
+        for suffix in ("", "_b"):
+            saved_columns: Any = value.get(f"{key}{suffix}")
+            columns: list[Any] | tuple[Any, ...] = (
+                saved_columns
+                if isinstance(saved_columns, (list, tuple))
+                else [saved_columns]
+            )
+            found.update(
+                col
+                for col in columns
+                if isinstance(col, str) and col and col not in column_names
+            )
+    return found
+
+
+def _saved_sql_expressions(
+    value: Any, column_names: set[str], *, include_column_strings: bool = True
+) -> set[str]:
+    """Collect recursive SQL objects and, optionally, root column strings."""
+    found: set[str] = set()
+    if include_column_strings:
+        found.update(_saved_column_strings(value, column_names))
     pending: list[Any] = [value]
     while pending:
         item: Any = pending.pop()
@@ -2625,23 +2652,6 @@ def _saved_sql_expressions(value: Any, column_names: set[str]) -> set[str]:
             expression: Any
             if isinstance(expression := item.get("sqlExpression"), str):
                 found.add(expression)
-            # Plain strings in column controls compile as expressions unless
-            # they name a dataset column. Labels and other saved text do not.
-            key: str
-            suffix: str
-            for key in _STORED_COLUMN_PARAMS:
-                for suffix in ("", "_b"):
-                    saved_columns: Any = item.get(f"{key}{suffix}")
-                    columns: list[Any] | tuple[Any, ...] = (
-                        saved_columns
-                        if isinstance(saved_columns, (list, tuple))
-                        else [saved_columns]
-                    )
-                    found.update(
-                        col
-                        for col in columns
-                        if isinstance(col, str) and col and col not in column_names
-                    )
             pending.extend(item.values())
         elif isinstance(item, (list, tuple)):
             pending.extend(item)
@@ -2651,12 +2661,15 @@ def _saved_sql_expressions(value: Any, column_names: set[str]) -> set[str]:
 def _dashboard_allowed_extras_sql(
     dashboard_id: Optional[int],
     column_names: set[str],
+    datasource: "BaseDatasource | Explorable | None",
 ) -> tuple[set[str], set[str]]:
     """
     The ``extras.where``/``extras.having`` SQL a guest may send on a request
     that carries no stored chart, taken from the dashboard it was made from,
     and every SQL expression its charts saved anywhere in their params or
-    stored query context (columns, metrics, order-by, filters).
+    stored query context (columns, metrics, order-by, filters). Plain strings
+    come only from root column controls on charts of the request's datasource,
+    not nested post-processing labels.
 
     A chartless request has no saved chart to compare against, but it is
     always made from a dashboard, named by ``dashboardId`` in its form data.
@@ -2691,9 +2704,22 @@ def _dashboard_allowed_extras_sql(
             extras_allowed, col_allowed = _collect_allowed_sql(
                 chart, stored_query_context
             )
-            col_allowed |= _saved_sql_expressions(
-                [chart.params_dict, stored_query_context], column_names
+            matching_datasource: bool = _datasource_matches(
+                datasource, chart.datasource_id, chart.datasource_type
             )
+            col_allowed |= _saved_sql_expressions(
+                chart.params_dict,
+                column_names,
+                include_column_strings=matching_datasource,
+            )
+            col_allowed |= _saved_sql_expressions(
+                stored_query_context, column_names, include_column_strings=False
+            )
+            stored_queries: Any = (stored_query_context or {}).get("queries")
+            if matching_datasource and isinstance(stored_queries, (list, tuple)):
+                stored_query: Any
+                for stored_query in stored_queries:
+                    col_allowed |= _saved_column_strings(stored_query, column_names)
         except (ValueError, TypeError, AttributeError):
             # One unreadable chart out of a dashboard's many contributes
             # nothing, and the request keeps the narrower set. The chart path
@@ -2908,7 +2934,9 @@ def _chartless_sql_not_saved(
         return False
 
     dashboard_id = _coerce_dashboard_id(form_data.get("dashboardId"))
-    allowed, columns = _dashboard_allowed_extras_sql(dashboard_id, column_names)
+    allowed, columns = _dashboard_allowed_extras_sql(
+        dashboard_id, column_names, query_context.datasource
+    )
 
     def predicate_allowed(expr: str) -> bool:
         """Whether the dashboard saved this SQL filter."""
