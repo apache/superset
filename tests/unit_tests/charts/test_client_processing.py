@@ -7968,3 +7968,74 @@ def test_pivot_table_v2_fraction_of_total_without_show_values_as(
     assert result.loc[("US",), ("SUM(num)", "boy")] == (
         "0.125" if aggregate_function.startswith("Sum") else "0.3333"
     )
+
+
+@pytest.mark.parametrize("combine_metrics", [False, True])
+@pytest.mark.parametrize(
+    "aggfunc",
+    ["Sum as Fraction of Total", "Sum as Fraction of Rows"],
+)
+def test_pivot_df_fraction_denominator_stays_within_metric(
+    aggfunc: str, combine_metrics: bool
+) -> None:
+    """A legacy fraction denominator must not add unlike metrics together.
+
+    ``m1`` totals 100 and ``m2`` totals 1000, so the ``m1`` cell of 10 is
+    10% of its own metric (and 25% of its row's ``m1``), never a share of
+    the combined 1100.
+    """
+    df = pd.DataFrame(
+        {
+            "r": ["a", "a", "b", "b"],
+            "c": ["x", "y", "x", "y"],
+            "m1": [10, 30, 60, 0],
+            "m2": [1000, 0, 0, 0],
+        }
+    )
+
+    result = pivot_df(
+        df,
+        rows=["r"],
+        columns=["c"],
+        metrics=["m1", "m2"],
+        aggfunc=aggfunc,
+        combine_metrics=combine_metrics,
+    )
+
+    column = ("x", "m1") if combine_metrics else ("m1", "x")
+    expected = 0.1 if aggfunc.endswith("Total") else 0.25
+    assert result.loc[("a",), column] == pytest.approx(expected)
+    # Each metric's fractions sum to one over the scope they divide by.
+    metric_columns = [col for col in result.columns if "m1" in col or "m2" in col]
+    if aggfunc.endswith("Total"):
+        for metric in ("m1", "m2"):
+            cols = [col for col in metric_columns if metric in col]
+            assert result[cols].sum().sum() == pytest.approx(1.0)
+
+
+def test_pivot_df_fraction_of_columns_with_metrics_on_rows() -> None:
+    """With metrics on rows, a column fraction still divides by one metric.
+
+    The displayed ``m1`` column for ``x`` holds 10 and 60, so the ``a`` cell
+    is 10/70 of its column; the ``m2`` value of 1000 in the same displayed
+    column must not enter the denominator.
+    """
+    df = pd.DataFrame(
+        {
+            "r": ["a", "a", "b", "b"],
+            "c": ["x", "y", "x", "y"],
+            "m1": [10, 30, 60, 0],
+            "m2": [1000, 0, 0, 0],
+        }
+    )
+
+    result = pivot_df(
+        df,
+        rows=["r"],
+        columns=["c"],
+        metrics=["m1", "m2"],
+        aggfunc="Sum as Fraction of Columns",
+        apply_metrics_on_rows=True,
+    )
+
+    assert result.loc[("m1", "a"), ("x",)] == pytest.approx(10 / 70)
