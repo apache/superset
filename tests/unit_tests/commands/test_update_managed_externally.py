@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""sc-120011: mutating commands refuse externally managed entities.
+"""Mutating commands refuse externally managed entities.
 
 ``is_managed_externally`` marks an entity whose source of truth lives
 outside Superset; an in-app write would be overwritten on the next
@@ -385,7 +385,7 @@ def test_dashboard_sibling_commands_inherit_the_managed_gate(
 ) -> None:
     """Native-filters and chart-customizations updates refuse managed dashboards.
 
-    Both subclass UpdateDashboardCommand and call super().validate(), so
+    Both subclass UpdateDashboardCommand and re-enter its checks, so
     they inherit the gate. Deliberate: filter configuration and chart
     customizations are dashboard CONTENT owned by the external source of
     truth (edit-time writes, not view-time background syncs). This pin

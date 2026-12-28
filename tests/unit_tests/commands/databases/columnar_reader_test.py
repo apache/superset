@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 import io
+import random
 import tempfile
 from typing import Any
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -324,6 +325,75 @@ def test_columnar_reader_unsafe_zip_rejected_in_metadata():
     with pytest.raises(DatabaseUploadFailed) as ex:
         reader.file_metadata(FileStorage(unsafe_zip, "test.zip"))
     assert "compress ratio above allowed threshold" in str(ex.value)
+
+
+def _make_corrupt_deflate_zip() -> io.BytesIO:
+    """
+    Build a ZIP that passes ``is_zipfile`` but whose deflate stream is corrupt,
+    so reading the member raises ``zlib.error``.
+    """
+    name = "test.parquet"
+    buffer = io.BytesIO()
+    with ZipFile(buffer, "w", ZIP_DEFLATED) as zip_file:
+        # incompressible payload keeps the ratio under the decompression-bomb guard
+        zip_file.writestr(name, random.Random(0).randbytes(5000))  # noqa: S311
+    raw = bytearray(buffer.getvalue())
+    start = 30 + len(name) + 2
+    for i in range(start, start + 10):
+        raw[i] ^= 0xFF
+    return io.BytesIO(bytes(raw))
+
+
+def _make_encrypted_zip() -> io.BytesIO:
+    """
+    Build a ZIP whose only member is flagged as encrypted, so reading it raises
+    ``RuntimeError`` (password required).
+    """
+    buffer = io.BytesIO()
+    with ZipFile(buffer, "w") as zip_file:
+        zip_file.writestr("test.parquet", b"data")
+    raw = bytearray(buffer.getvalue())
+    # set the encryption bit in the general purpose flags of the local header
+    # (offset 6) and of the central directory entry
+    raw[6] |= 0x1
+    cd = raw.index(b"PK\x01\x02")
+    raw[cd + 8] |= 0x1
+    return io.BytesIO(bytes(raw))
+
+
+@pytest.mark.parametrize("make_zip", [_make_corrupt_deflate_zip, _make_encrypted_zip])
+def test_columnar_reader_unreadable_zip_member(make_zip):
+    reader = ColumnarReader(
+        options=ColumnarReaderOptions(),
+    )
+    with pytest.raises(DatabaseUploadFailed) as ex:
+        reader.file_to_dataframe(FileStorage(make_zip(), "test.zip"))
+    assert str(ex.value) == "Not a valid ZIP file"
+
+
+@pytest.mark.parametrize("make_zip", [_make_corrupt_deflate_zip, _make_encrypted_zip])
+def test_columnar_reader_unreadable_zip_member_in_metadata(make_zip):
+    reader = ColumnarReader(
+        options=ColumnarReaderOptions(),
+    )
+    with pytest.raises(DatabaseUploadFailed) as ex:
+        reader.file_metadata(FileStorage(make_zip(), "test.zip"))
+    assert str(ex.value) == "Not a valid ZIP file"
+
+
+def test_columnar_reader_consumer_error_not_misattributed():
+    """
+    Errors thrown into the generator by its consumer must not be reported as an
+    invalid ZIP file.
+    """
+    buffer = io.BytesIO()
+    with ZipFile(buffer, "w") as zip_file:
+        zip_file.writestr("test.parquet", b"data")
+    buffer.seek(0)
+    gen = ColumnarReader._yield_files(FileStorage(buffer, "test.zip"))
+    next(gen)
+    with pytest.raises(OSError, match="consumer failure"):
+        gen.throw(OSError("consumer failure"))
 
 
 def test_columnar_reader_metadata():

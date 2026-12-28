@@ -80,6 +80,36 @@ def test_df_metrics_to_num_converts_string_numerics():
 
 
 @pytest.mark.parametrize(
+    "dtype",
+    [
+        pytest.param("str", id="default-str"),
+        pytest.param(pd.StringDtype(), id="string"),
+    ],
+)
+def test_df_metrics_to_num_converts_string_dtype_numerics(dtype: Any) -> None:
+    """
+    Numeric strings in a string-dtype column are converted too: pandas 3 gives
+    text the ``str`` dtype rather than ``object``, which is how a result set
+    hands back ClickHouse's string ``SUM()`` results.
+    """
+    query_object = MagicMock()
+    query_object.metric_names = ["sum_col", "text_col"]
+    df = pd.DataFrame(
+        {
+            "sum_col": pd.Series(["100", "200", None], dtype=dtype),
+            "text_col": pd.Series(["foo", "bar", "baz"], dtype=dtype),
+            "dim_col": pd.Series(["1", "2", "3"], dtype=dtype),
+        }
+    )
+    dataframe_utils.df_metrics_to_num(df, query_object)
+    assert pd.api.types.is_numeric_dtype(df["sum_col"])
+    assert df["sum_col"].tolist()[:2] == [100.0, 200.0]
+    assert pd.isna(df["sum_col"].iloc[2])
+    assert not pd.api.types.is_numeric_dtype(df["text_col"])
+    assert not pd.api.types.is_numeric_dtype(df["dim_col"])
+
+
+@pytest.mark.parametrize(
     "fields, expected",
     [
         pytest.param({}, True, id="plain"),

@@ -349,11 +349,11 @@ export const EmbeddedCredentialsField = ({
               {errorMessage && (
                 <Alert
                   type="error"
+                  showIcon
                   closable={false}
                   data-test="embedded-credentials-error"
-                >
-                  {errorMessage}
-                </Alert>
+                  message={errorMessage}
+                />
               )}
               <ValidatedInput
                 id="embedded_credentials_username"
@@ -418,7 +418,6 @@ export const EmbeddedCredentialsField = ({
                   name="embedded_credentials_password"
                   data-test="embedded-credentials-password"
                   label={LABELS.PASSWORD}
-                  placeholder={t('e.g. ********')}
                   visibilityToggle
                   autoComplete="new-password"
                   disabled={!isActive}

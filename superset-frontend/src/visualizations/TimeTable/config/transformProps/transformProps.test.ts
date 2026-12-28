@@ -276,3 +276,14 @@ test('should handle missing metrics in datasource', () => {
     metric_name: 'NONEXISTENT_METRIC',
   });
 });
+
+test('should take orderDesc from sort_desc, defaulting to descending', () => {
+  const props = createMockChartProps();
+  expect(transformProps(props).orderDesc).toBe(true);
+  expect(
+    transformProps({
+      ...props,
+      formData: { ...props.formData, sortDesc: false },
+    }).orderDesc,
+  ).toBe(false);
+});

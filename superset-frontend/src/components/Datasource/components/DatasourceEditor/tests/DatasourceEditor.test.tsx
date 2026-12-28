@@ -21,6 +21,7 @@ import rison from 'rison';
 import {
   act,
   fireEvent,
+  render,
   screen,
   waitFor,
   userEvent,
@@ -30,8 +31,14 @@ import {
   DatasourceType,
   FeatureFlag,
   isFeatureEnabled,
+  SupersetClient,
+  SupersetClientClass,
 } from '@superset-ui/core';
 import * as getBootstrapData from 'src/utils/getBootstrapData';
+import TimeRangeLimitsSection from 'src/components/TimeRangeLimits/TimeRangeLimitsSection';
+import { toDraft } from 'src/components/TimeRangeLimits/policyDraft';
+import type { Policy, RuleName } from 'src/utils/timeRangeLimits';
+import DatasourceEditor from '..';
 import {
   createProps,
   DATASOURCE_ENDPOINT,
@@ -42,10 +49,15 @@ import {
   dismissDatasourceWarning,
   createDeferredPromise,
 } from './DatasourceEditor.test.utils';
+import type { DatasourceEditorProps } from './DatasourceEditor.test.utils';
 
 jest.mock('@superset-ui/core', () => ({
   ...jest.requireActual('@superset-ui/core'),
   isFeatureEnabled: jest.fn(),
+}));
+
+jest.mock('src/components/FilterableTable', () => ({
+  FilterableTable: () => null,
 }));
 
 beforeEach(() => {
@@ -342,7 +354,7 @@ test('can add new columns', async () => {
 
   // newColumn (Column name) is the first textbox in the tab
   await waitFor(() => {
-    const newColumn = screen.getAllByRole('textbox')[0];
+    const [newColumn] = screen.getAllByRole('textbox');
     expect(newColumn).toHaveValue('<new column>');
   });
 });
@@ -366,6 +378,44 @@ test('renders Data type label in calculated columns tab', async () => {
 
   const dataTypeLabels = await calcColsPanel.findAllByText('Data type');
   expect(dataTypeLabels.length).toBeGreaterThanOrEqual(2);
+});
+
+test('the Default URL field has an accessible name', async () => {
+  await asyncRender(createProps());
+  await userEvent.click(screen.getByRole('tab', { name: 'Settings' }));
+  const panel = within(
+    await screen.findByRole('tabpanel', { name: 'Settings' }),
+  );
+
+  expect(
+    panel.getByRole('textbox', { name: 'Default URL' }),
+  ).toBeInTheDocument();
+});
+
+test('the Editors field follows Description in the Basic settings', async () => {
+  await asyncRender(createProps());
+  await userEvent.click(screen.getByRole('tab', { name: 'Settings' }));
+  const panel = within(
+    await screen.findByRole('tabpanel', { name: 'Settings' }),
+  );
+
+  const description = panel.getByText('Description');
+  const editors = panel.getByText('Editors');
+  const defaultUrl = panel.getByText('Default URL');
+  const predicate = panel.getByText('Autocomplete query predicate');
+
+  expect(
+    description.compareDocumentPosition(editors) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    editors.compareDocumentPosition(defaultUrl) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    editors.compareDocumentPosition(predicate) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
 });
 
 test('renders isSqla fields', async () => {
@@ -550,11 +600,9 @@ test('shows the default datetime column in dropdown', async () => {
   const columnsButton = screen.getByTestId('collection-tab-Columns');
   await userEvent.click(columnsButton);
 
-  // Find the Default Column Settings section
   const defaultColumnSettings = screen.getByTestId('default-column-settings');
   expect(defaultColumnSettings).toBeInTheDocument();
 
-  // Find the default datetime column dropdown
   const defaultDatetimeDropdown = screen.getByRole('combobox', {
     name: 'Default datetime column',
   });
@@ -573,7 +621,6 @@ test('default datetime dropdown shows only temporal columns', async () => {
   const columnsButton = screen.getByTestId('collection-tab-Columns');
   await userEvent.click(columnsButton);
 
-  // Find the default datetime column dropdown
   const defaultDatetimeDropdown = screen.getByRole('combobox', {
     name: 'Default datetime column',
   });
@@ -635,7 +682,6 @@ test('resets loading state when request aborted', async () => {
   const props = createProps();
   const { unmount } = await asyncRender(props);
 
-  // Navigate to Usage tab
   const usageTab = screen.getByRole('tab', { name: /usage/i });
   await userEvent.click(usageTab);
 
@@ -738,11 +784,9 @@ test('can search metrics by metric name', async () => {
   const testProps = createProps();
   await asyncRender(testProps);
 
-  // Navigate to Metrics tab
   const metricsTab = screen.getByTestId('collection-tab-Metrics');
   await userEvent.click(metricsTab);
 
-  // Find the search input
   const searchInput = screen.getByPlaceholderText(
     'Search metrics by key or label',
   );
@@ -759,7 +803,6 @@ test('can search metrics by metric name', async () => {
   expect(screen.getByText('sum__num')).toBeInTheDocument();
   expect(screen.queryByText('avg__num')).not.toBeInTheDocument();
 
-  // Clear search
   await userEvent.clear(searchInput);
 
   // Verify all metrics are shown again
@@ -773,7 +816,6 @@ test('can search metrics by verbose name', async () => {
   const testProps = createProps();
   await asyncRender(testProps);
 
-  // Navigate to Metrics tab
   const metricsTab = screen.getByTestId('collection-tab-Metrics');
   await userEvent.click(metricsTab);
 
@@ -815,11 +857,9 @@ test('can search columns by name', async () => {
   const testProps = createProps();
   await asyncRender(testProps);
 
-  // Navigate to Columns tab
   const columnsTab = screen.getByTestId('collection-tab-Columns');
   await userEvent.click(columnsTab);
 
-  // Find the search input
   const searchInput = screen.getByPlaceholderText('Search columns by name');
   expect(searchInput).toBeInTheDocument();
 
@@ -835,7 +875,6 @@ test('can search columns by name', async () => {
     expect(filteredColumns.length).toBeLessThan(initialColumns.length);
   });
 
-  // Clear search
   await userEvent.clear(searchInput);
 
   // Verify all columns are shown again
@@ -894,7 +933,6 @@ test('can search calculated columns by name', async () => {
 
   await asyncRender(testProps);
 
-  // Navigate to Calculated Columns tab
   const calculatedColumnsTab = screen.getByTestId(
     'collection-tab-Calculated columns',
   );
@@ -906,7 +944,6 @@ test('can search calculated columns by name', async () => {
     expect(screen.getByDisplayValue('is_california')).toBeInTheDocument();
   });
 
-  // Find the search input
   const searchInput = screen.getByPlaceholderText(
     'Search calculated columns by name',
   );
@@ -924,7 +961,6 @@ test('can search calculated columns by name', async () => {
     expect(screen.queryByDisplayValue('upper_name')).not.toBeInTheDocument();
   });
 
-  // Clear search
   await userEvent.clear(searchInput);
 
   // Verify all calculated columns are shown again
@@ -976,59 +1012,90 @@ test('calculated column search is case-insensitive', async () => {
   });
 });
 
-test('Open in SQL lab href is single-prefixed under subdirectory deployment', () => {
-  // The Open-in-SQL-Lab link's href is produced by `getSQLLabUrl()`:
-  //   return makeUrl(`/sqllab/?${queryParams.toString()}`);
-  // `makeUrl` is the idempotent app-root prefix helper from
-  // `src/utils/navigationUtils`. Rendering the link requires both the
-  // virtual datasourceType state AND a populated Redux `database.queryResult`
-  // slice (which is not part of the default test reducer tree). Calling
-  // `makeUrl` directly with a `/superset` mock exercises the exact path the
-  // component takes and pins the dedupe invariant for the underlying helper.
-  const applicationRootSpy = jest
-    .spyOn(getBootstrapData, 'applicationRoot')
-    .mockReturnValue('/superset');
-  try {
-    const { makeUrl } = jest.requireActual('src/utils/navigationUtils');
-    const queryParams = new URLSearchParams({
-      dbid: '1',
-      sql: 'SELECT * FROM users',
-      name: 'Vehicle Sales',
+test.each([
+  ['', 'button'],
+  ['/superset', 'button'],
+  ['', 'preview link'],
+  ['/superset', 'preview link'],
+  ['', 'error link'],
+  ['/superset', 'error link'],
+])(
+  'opens long SQL via POST in a new tab under "%s" from the %s',
+  async (appRoot, control) => {
+    const testProps = createProps();
+    const sql = "SELECT '长 SQL & ? # %' AS value;\n".repeat(450);
+    const datasource = {
+      ...testProps.datasource,
+      sql,
+      datasource_name: 'Long query & dataset',
       schema: 'public',
-      autorun: 'true',
-      isDataset: 'true',
+      database: { id: 1, database_name: 'main', backend: 'sqlite' },
+    };
+    const client = new SupersetClientClass({
+      protocol: 'http:',
+      host: 'localhost',
+      appRoot,
+      csrfToken: 'test-csrf-token',
     });
-    const url = makeUrl(`/sqllab/?${queryParams.toString()}`);
-    expect(url).toMatch(/^\/superset\/sqllab\/\?/);
-    expect(url).not.toMatch(/\/superset\/superset\//);
-  } finally {
-    applicationRootSpy.mockRestore();
-  }
-});
+    const applicationRootSpy = jest
+      .spyOn(getBootstrapData, 'applicationRoot')
+      .mockReturnValue(appRoot);
+    const postForm = jest
+      .spyOn(SupersetClient, 'postForm')
+      .mockImplementation(client.postForm.bind(client));
+    const submit = jest
+      .spyOn(HTMLFormElement.prototype, 'submit')
+      .mockImplementation(() => {});
+    const open = jest.spyOn(window, 'open').mockImplementation(() => null);
 
-test('DatasourceEditor source pins getSQLLabUrl/openOnSqlLab to the makeUrl + openInNewTab helpers', () => {
-  // Source-pin: lock the exact two-line shape the runtime behaviour depends
-  // on. `getSQLLabUrl` MUST wrap its `/sqllab/?...` path in `makeUrl` so the
-  // Layer-2 idempotent prefix runs at the click boundary; `openOnSqlLab`
-  // MUST delegate to `openInNewTab` so `ensureAppRoot` runs again (idempotent
-  // dedupe, see `navigationUtils.appRoot.test.tsx`). A refactor that drops
-  // either layer would let a doubled-prefix URL escape into a new tab.
-  // eslint-disable-next-line global-require
-  const { readFileSync } = require('fs');
-  // eslint-disable-next-line global-require
-  const { join } = require('path');
-  const src = readFileSync(
-    join(__dirname, '..', 'DatasourceEditor.tsx'),
-    'utf8',
-  );
-  expect(src).toMatch(
-    /return makeUrl\(`\/sqllab\/\?\$\{queryParams\.toString\(\)\}`\);/,
-  );
-  expect(src).toMatch(/openInNewTab\(getSQLLabUrl\(\)\);/);
-  expect(src).toMatch(
-    /import \{ makeUrl, openInNewTab \} from 'src\/utils\/navigationUtils';/,
-  );
-});
+    try {
+      render(<DatasourceEditor {...testProps} datasource={datasource} />, {
+        useRedux: true,
+        useRouter: true,
+        reducers: {
+          common: () => ({ currencies: ['USD', 'GBP', 'EUR'] }),
+          database: () =>
+            control === 'error link'
+              ? { error: 'Query failed' }
+              : control === 'preview link'
+                ? { queryResult: { data: [], columns: [] } }
+                : {},
+        },
+      });
+      await dismissDatasourceWarning();
+
+      await userEvent.click(
+        control === 'button'
+          ? screen.getByRole('button', { name: /export/i })
+          : screen.getByText('Open in SQL lab'),
+      );
+
+      await waitFor(() => expect(submit).toHaveBeenCalledTimes(1), {
+        onTimeout: error => error,
+      });
+      const form = submit.mock.contexts[0] as HTMLFormElement;
+      expect(form.action).toBe(`http://localhost${appRoot}/sqllab/`);
+      expect(form.method).toBe('post');
+      expect(form.target).toBe('_blank');
+      const formData = new FormData(form);
+      expect(JSON.parse(String(formData.get('form_data')))).toEqual({
+        dbid: datasource.database.id,
+        sql,
+        name: datasource.datasource_name,
+        schema: datasource.schema,
+        autorun: true,
+        isDataset: true,
+      });
+      expect(formData.get('csrf_token')).toBe('test-csrf-token');
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      applicationRootSpy.mockRestore();
+      postForm.mockRestore();
+      submit.mockRestore();
+      open.mockRestore();
+    }
+  },
+);
 
 const renderWithOneColumn = async () => {
   const baseProps = createProps();
@@ -1049,22 +1116,100 @@ const renderWithOneColumn = async () => {
   return limitedProps;
 };
 
-const syncColumnsFromSource = async (
+const fetchSourceColumns = async (
   testProps: Awaited<ReturnType<typeof renderWithOneColumn>>,
+  extraColumns: { column_name: string; type: string; is_dttm: boolean }[] = [],
 ) => {
   const [{ column_name, type, is_dttm }] = testProps.datasource.columns;
   fetchMock.removeRoute(DATASOURCE_ENDPOINT);
-  fetchMock.get(DATASOURCE_ENDPOINT, [{ column_name, type, is_dttm }], {
-    name: DATASOURCE_ENDPOINT,
-  });
+  fetchMock.get(
+    DATASOURCE_ENDPOINT,
+    [{ column_name, type, is_dttm }, ...extraColumns],
+    { name: DATASOURCE_ENDPOINT },
+  );
   testProps.onChange.mockClear();
   await userEvent.click(screen.getByText(/sync columns from source/i));
   await waitFor(() =>
     expect(fetchMock.callHistory.called(DATASOURCE_ENDPOINT)).toBe(true),
   );
+};
+
+const syncColumnsFromSource = async (
+  testProps: Awaited<ReturnType<typeof renderWithOneColumn>>,
+  extraColumns?: Parameters<typeof fetchSourceColumns>[1],
+) => {
+  await fetchSourceColumns(testProps, extraColumns);
+  // A sync that changes the columns is previewed before it is applied.
+  await userEvent.click(await screen.findByRole('button', { name: 'Apply' }));
   await waitFor(() => expect(testProps.onChange).toHaveBeenCalled());
   return testProps.onChange.mock.lastCall![0].columns;
 };
+
+const previewRetypedColumn = async () => {
+  const testProps = await renderWithOneColumn();
+  const [{ column_name, is_dttm }] = testProps.datasource.columns;
+  fetchMock.removeRoute(DATASOURCE_ENDPOINT);
+  fetchMock.get(
+    DATASOURCE_ENDPOINT,
+    [{ column_name, type: 'RETYPED', is_dttm }],
+    { name: DATASOURCE_ENDPOINT },
+  );
+  await userEvent.click(screen.getByText(/sync columns from source/i));
+  return { testProps, column_name };
+};
+
+test('the sync preview lists what uses a removed or retyped column', async () => {
+  fetchMock.post('glob:*/api/v1/dataset/*/column_usage', {
+    result: {
+      charts: [{ id: 3, slice_name: 'Sales chart', columns: { x: 'exact' } }],
+      dashboards: [],
+      metrics: [{ metric_name: 'revenue', columns: { x: 'possible' } }],
+      calculated_columns: [],
+    },
+  });
+  const { testProps, column_name } = await previewRetypedColumn();
+
+  const usage = await screen.findByTestId('sync-preview-usage');
+  expect(within(usage).getByText('Used by:')).toBeInTheDocument();
+  expect(
+    within(usage).getByRole('link', { name: 'Chart "Sales chart" (x)' }),
+  ).toHaveAttribute('href', expect.stringContaining('/explore/?slice_id=3'));
+  expect(within(usage).getByText('May be affected:')).toBeInTheDocument();
+  expect(within(usage).getByText('Metric "revenue" (x)')).toBeInTheDocument();
+
+  const [call] = fetchMock.callHistory.calls(
+    'glob:*/api/v1/dataset/*/column_usage',
+  );
+  expect(call.url).toContain(
+    `/api/v1/dataset/${testProps.datasource.id}/column_usage`,
+  );
+  expect(JSON.parse(call.options.body as string)).toEqual({
+    columns: [column_name],
+  });
+});
+
+test('the sync preview still works when the usage lookup fails', async () => {
+  fetchMock.post('glob:*/api/v1/dataset/*/column_usage', 500);
+  await previewRetypedColumn();
+
+  expect(
+    await screen.findByText('Could not check what uses these columns.'),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
+});
+
+test('the sync preview does not look up usage when only columns are added', async () => {
+  fetchMock.post('glob:*/api/v1/dataset/*/column_usage', {});
+  const testProps = await renderWithOneColumn();
+  await fetchSourceColumns(testProps, [
+    { column_name: 'fresh', type: 'BIGINT', is_dttm: false },
+  ]);
+
+  expect(await screen.findByTestId('sync-preview')).toBeInTheDocument();
+  expect(
+    fetchMock.callHistory.called('glob:*/api/v1/dataset/*/column_usage'),
+  ).toBe(false);
+});
 
 test('syncing columns keeps column edits made in the session', async () => {
   const testProps = await renderWithOneColumn();
@@ -1081,10 +1226,27 @@ test('syncing columns keeps column edits made in the session', async () => {
     ),
   );
 
-  const columns = await syncColumnsFromSource(testProps);
+  const columns = await syncColumnsFromSource(testProps, [
+    { column_name: 'fresh', type: 'BIGINT', is_dttm: false },
+  ]);
 
-  expect(columns).toHaveLength(1);
+  expect(columns).toHaveLength(2);
   expect(columns[0]).toMatchObject({ id: 1, verbose_name: 'edited_label' });
+});
+
+test('syncing an unchanged source applies nothing', async () => {
+  const testProps = await renderWithOneColumn();
+
+  await fetchSourceColumns(testProps);
+
+  // The button is disabled for as long as the sync is running.
+  await waitFor(() =>
+    expect(
+      screen.getByText(/sync columns from source/i).closest('button'),
+    ).toBeEnabled(),
+  );
+  expect(testProps.onChange).not.toHaveBeenCalled();
+  expect(screen.queryByTestId('sync-preview')).not.toBeInTheDocument();
 });
 
 test('syncing restores a column deleted in the session as its saved row', async () => {
@@ -1106,6 +1268,149 @@ test('syncing restores a column deleted in the session as its saved row', async 
 
   expect(columns).toHaveLength(1);
   expect(columns[0]).toMatchObject({ id: 1, column_name: 'ds' });
+});
+
+const NO_LIMIT: Policy = {
+  max_span: null,
+  max_look_back: null,
+  max_look_forward: null,
+};
+
+const NO_LABELS: Record<RuleName, string | null> = {
+  max_span: null,
+  max_look_back: null,
+  max_look_forward: null,
+};
+
+const limitsSection = (global: Policy = NO_LIMIT, globalLabels = NO_LABELS) => (
+  <TimeRangeLimitsSection
+    level="dataset"
+    global={global}
+    globalLabels={globalLabels}
+    value={toDraft(NO_LIMIT)}
+    stored={NO_LIMIT}
+    needsReview={[]}
+    eligibleTimeGrains={[{ value: 'P1D', label: 'Day' }]}
+    errors={{}}
+    state="ready"
+    saveFailed={false}
+    removing={false}
+    showApplyNote={false}
+    onChange={jest.fn()}
+    onRetry={jest.fn()}
+    onRetrySave={jest.fn()}
+  />
+);
+
+const withLimits = (section = limitsSection()) =>
+  ({ ...createProps(), timeRangeLimits: section }) as DatasourceEditorProps;
+
+const settingsRowOf = (title: string) =>
+  // eslint-disable-next-line testing-library/no-node-access
+  screen.getByRole('heading', { level: 5, name: title }).closest('.ant-row');
+
+test('settings tab shows the time range limits section', async () => {
+  await asyncRender(withLimits());
+
+  await userEvent.click(screen.getByRole('tab', { name: /settings/i }));
+
+  const titles = screen
+    .getAllByRole('heading', { level: 5 })
+    .map(heading => heading.textContent?.trim());
+  expect(titles).toEqual([
+    'Basic',
+    'Certification',
+    'Advanced',
+    'Time range limits',
+  ]);
+  const region = screen.getByRole('region', { name: 'Time range limits' });
+  expect(
+    within(region).getByText(
+      'These limits apply to every temporal chart query on this dataset, in Explore and on dashboards.',
+    ),
+  ).toBeInTheDocument();
+  expect(
+    within(region)
+      .getAllByRole('columnheader')
+      .map(header => header.textContent),
+  ).toEqual(['Rule', 'Global', 'Dataset', 'Effective']);
+  expect(
+    within(region)
+      .getAllByRole('row')
+      .slice(1)
+      .map(row => within(row).getAllByRole('cell')[0].textContent),
+  ).toEqual([
+    'Longest rangeStart-to-end duration.',
+    'Earliest startEarliest start from now.',
+    'Latest endLatest end from now.',
+  ]);
+});
+
+test('the time range limits card sits in the Basic / Advanced row, 16 px below them', async () => {
+  await asyncRender(withLimits());
+
+  await userEvent.click(screen.getByRole('tab', { name: /settings/i }));
+
+  const settingsRow = settingsRowOf('Basic');
+  expect(settingsRowOf('Advanced')).toBe(settingsRow);
+  expect(settingsRowOf('Time range limits')).toBe(settingsRow);
+  expect(settingsRow).toHaveAttribute(
+    'style',
+    'margin-inline: -8px; row-gap: 16px;',
+  );
+});
+
+test('the time range limits section follows a new slot value', async () => {
+  const props = withLimits();
+  const { rerender } = await asyncRender(props);
+
+  await userEvent.click(screen.getByRole('tab', { name: /settings/i }));
+  const region = () =>
+    screen.getByRole('region', { name: 'Time range limits' });
+  const globalOf = (rule: RegExp) =>
+    within(within(region()).getByRole('row', { name: rule })).getAllByRole(
+      'cell',
+    )[1];
+  expect(globalOf(/Longest range/)).toHaveTextContent('No limit');
+
+  rerender(
+    <DatasourceEditor
+      {...props}
+      timeRangeLimits={limitsSection(
+        { ...NO_LIMIT, max_span: { quantity: 2, time_grain: 'P1D' } },
+        { ...NO_LABELS, max_span: '2 days' },
+      )}
+    />,
+  );
+
+  await waitFor(() =>
+    expect(globalOf(/Longest range/)).toHaveTextContent('2 days'),
+  );
+});
+
+test('without the slot the settings row keeps the default gutter', async () => {
+  await asyncRender(createProps());
+
+  await userEvent.click(screen.getByRole('tab', { name: /settings/i }));
+
+  const settingsRow = settingsRowOf('Basic');
+  expect(settingsRowOf('Advanced')).toBe(settingsRow);
+  expect(settingsRow).toHaveAttribute('style', 'margin-inline: -8px;');
+});
+
+test('settings tab has no time range limits section without the slot', async () => {
+  await asyncRender(createProps());
+
+  await userEvent.click(screen.getByRole('tab', { name: /settings/i }));
+
+  expect(
+    screen
+      .getAllByRole('heading', { level: 5 })
+      .map(heading => heading.textContent?.trim()),
+  ).toEqual(['Basic', 'Certification', 'Advanced']);
+  expect(
+    screen.queryByRole('region', { name: 'Time range limits' }),
+  ).not.toBeInTheDocument();
 });
 
 test('partition mapping UI is offered when the engine supports it', async () => {

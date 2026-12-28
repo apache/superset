@@ -19,8 +19,10 @@ from datetime import datetime, timezone
 from typing import Optional
 
 import pytest
-from sqlalchemy import types
+from sqlalchemy import text, types
+from sqlalchemy.engine import create_engine
 
+from superset.constants import TimeGrain
 from superset.utils.core import GenericDataType
 from tests.unit_tests.db_engine_specs.utils import assert_convert_dttm
 from tests.unit_tests.fixtures.common import dttm  # noqa: F401
@@ -124,3 +126,78 @@ def test_convert_dttm_preserves_timezone_offset() -> None:
         )
         == "'2019-01-02T04:00:00+00:00'"
     )
+
+
+def test_dynamodb_properties() -> None:
+    from superset.db_engine_specs.dynamodb import DynamoDBEngineSpec
+
+    assert DynamoDBEngineSpec.engine == "dynamodb"
+    assert DynamoDBEngineSpec.engine_name == "Amazon DynamoDB"
+
+
+def test_dynamodb_metadata() -> None:
+    from superset.db_engine_specs.dynamodb import DynamoDBEngineSpec
+
+    metadata = DynamoDBEngineSpec.metadata
+    assert "Amazon DynamoDB is a serverless NoSQL database" in metadata["description"]
+    assert metadata["logo"] == "aws.png"
+    assert "pydynamodb" in metadata["pypi_packages"]
+
+
+def test_epoch_to_dttm() -> None:
+    from superset.db_engine_specs.dynamodb import DynamoDBEngineSpec
+
+    assert (
+        DynamoDBEngineSpec.epoch_to_dttm().format(col="ts")
+        == "datetime(ts, 'unixepoch')"
+    )
+
+
+@pytest.mark.parametrize(
+    "time_grain,expected",
+    [
+        (None, "ts"),
+        ("PT1S", "DATETIME(STRFTIME('%Y-%m-%dT%H:%M:%S', ts))"),
+        ("PT1M", "DATETIME(STRFTIME('%Y-%m-%dT%H:%M:00', ts))"),
+        ("PT1H", "DATETIME(STRFTIME('%Y-%m-%dT%H:00:00', ts))"),
+        ("P1D", "DATETIME(ts, 'start of day')"),
+        ("P1M", "DATETIME(ts, 'start of month')"),
+        ("P1Y", "DATETIME(ts, 'start of year')"),
+    ],
+)
+def test_time_grain_expressions(time_grain: str | None, expected: str) -> None:
+    from superset.db_engine_specs.dynamodb import DynamoDBEngineSpec
+
+    actual = DynamoDBEngineSpec._time_grain_expressions[time_grain].format(col="ts")
+    assert actual == expected
+
+
+@pytest.mark.parametrize(
+    "dttm,grain,expected",
+    [
+        ("2022-05-01 05:06:07", TimeGrain.WEEK_STARTING_SUNDAY, "2022-05-01 00:00:00"),
+        ("2022-05-02 05:06:07", TimeGrain.WEEK_STARTING_SUNDAY, "2022-05-01 00:00:00"),
+        ("2022-05-07 05:06:07", TimeGrain.WEEK_STARTING_SUNDAY, "2022-05-01 00:00:00"),
+        ("2022-05-01 05:06:07", TimeGrain.WEEK_STARTING_MONDAY, "2022-04-25 00:00:00"),
+        ("2022-05-02 05:06:07", TimeGrain.WEEK_STARTING_MONDAY, "2022-05-02 00:00:00"),
+        ("2022-05-08 05:06:07", TimeGrain.WEEK_STARTING_MONDAY, "2022-05-02 00:00:00"),
+    ],
+)
+def test_week_starting_grains(dttm: str, grain: TimeGrain, expected: str) -> None:  # noqa: F811
+    """
+    The driver runs the outer query of a chart in SQLite, so evaluate the
+    expressions there. A date on the first day of a week stays in that week.
+    """
+    from superset.db_engine_specs.dynamodb import DynamoDBEngineSpec
+
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE t (dttm DATETIME)"))
+        connection.execute(text("INSERT INTO t VALUES (:dttm)"), {"dttm": dttm})
+
+    # pylint: disable=protected-access
+    expression = DynamoDBEngineSpec._time_grain_expressions[grain].format(col="dttm")
+    sql = f"SELECT {expression} FROM t"  # noqa: S608
+    with engine.connect() as connection:
+        result = connection.execute(text(sql)).scalar()
+    assert result == expected

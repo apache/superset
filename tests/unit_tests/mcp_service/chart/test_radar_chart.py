@@ -22,10 +22,15 @@ contract for viz_type ``radar`` — multiple ``metrics`` forming the axes plus
 an optional ``groupby`` for the series polygons), and registry integration.
 """
 
+from typing import Any
+
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from superset.mcp_service.chart.chart_utils import map_radar_config
+from superset.mcp_service.chart.chart_utils import (
+    map_radar_config,
+    merge_form_data_for_update,
+)
 from superset.mcp_service.chart.schemas import ChartConfig, RadarChartConfig
 
 
@@ -246,3 +251,46 @@ class TestRadarRecommendationCategory:
         )
 
         assert "radar" in _CHART_TYPE_ADAPTERS
+
+
+class TestRadarPartialUpdate:
+    """update_chart keeps saved radar controls the update leaves out."""
+
+    _SAVED = {
+        "chart_type": "radar",
+        "metrics": [
+            {"name": "speed", "aggregate": "AVG"},
+            {"name": "power", "aggregate": "AVG"},
+        ],
+        "groupby": [{"name": "car"}],
+        "row_limit": 7,
+        "color_scheme": "bnbColors",
+    }
+
+    def _merge(self, update: dict[str, Any]) -> dict[str, Any]:
+        existing = map_radar_config(RadarChartConfig.model_validate(self._SAVED))
+        config = RadarChartConfig.model_validate(update)
+        return merge_form_data_for_update(existing, map_radar_config(config), config)
+
+    def test_metric_only_update_keeps_omitted_controls(self) -> None:
+        merged = self._merge(
+            {"chart_type": "radar", "metrics": [{"name": "range", "aggregate": "MAX"}]}
+        )
+        assert [m["label"] for m in merged["metrics"]] == ["MAX(range)"]
+        assert merged["row_limit"] == 7
+        assert merged["color_scheme"] == "bnbColors"
+        assert merged["groupby"] == ["car"]
+
+    def test_explicit_values_replace_saved_controls(self) -> None:
+        merged = self._merge(
+            {
+                "chart_type": "radar",
+                "metrics": [{"name": "range", "aggregate": "MAX"}],
+                "groupby": [],
+                "row_limit": 10,
+                "color_scheme": "supersetColors",
+            }
+        )
+        assert merged["row_limit"] == 10
+        assert merged["color_scheme"] == "supersetColors"
+        assert merged["groupby"] == []

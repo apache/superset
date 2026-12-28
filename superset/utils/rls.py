@@ -326,6 +326,31 @@ def _rls_key_schema(schema: RLSSchema) -> str | None:
     return schema.schemas[0] if schema.schemas and len(schema.schemas) == 1 else None
 
 
+def _resolved_schemas_key(
+    rls_schema: RLSSchema, configured_schema: str | None
+) -> list[str] | None:
+    """
+    The schemas unqualified tables resolve to, when they differ from the configured
+    schema the cache key already carries.
+
+    A table no RLS rule applies to leaves nothing of its schema in the predicates,
+    so two queries reading the same SQL through different schemas (the connection's
+    default schema changing, for instance) would otherwise share a key. Only what
+    has been resolved is read: a search path never looked up, because no table
+    needed it, has no schemas to report.
+
+    :param rls_schema: The schema, or search path, the query's tables resolve to
+    :param configured_schema: The schema the datasource or query is configured with
+    :returns: The resolved schemas, or ``None`` when there are none to add (the
+        caller also omits a single schema when the predicates key only that schema)
+    """
+    if isinstance(rls_schema, SearchPath):
+        return list(rls_schema.schemas) if rls_schema.schemas else None
+    if not rls_schema or rls_schema == (configured_schema or ""):
+        return None
+    return [rls_schema]
+
+
 def rls_key(
     table: Table,
     catalog: str | None,
@@ -785,6 +810,7 @@ def collect_rls_predicates_for_sql(
     include_global_guest_rls: bool = True,
     resolve_catalog: Callable[[], str | None] | None = None,
     resolve_schema: Callable[[], RLSSchema] | None = None,
+    key_resolved_schema: bool = False,
 ) -> list[str]:
     """
     Collect all RLS predicates that would be applied to tables in the given SQL.
@@ -808,6 +834,9 @@ def collect_rls_predicates_for_sql(
     :param resolve_catalog: Optional memoized resolver shared by cache-key collectors,
         including engines that require a connection to discover the default catalog.
     :param resolve_schema: Resolve the execution schema inside the failure guard.
+    :param key_resolved_schema: Also key the schema the SQL's unqualified tables
+        resolve to, so a cache entry is bound to the schema its rows were read from
+        even when no rule applies to those tables.
     :return: Table-tagged RLS predicate strings that would be applied
     """
     from superset.sql.parse import SQLScript
@@ -827,6 +856,7 @@ def collect_rls_predicates_for_sql(
         parsed_script = SQLScript(sql, engine=database.db_engine_spec.engine)
         default_catalog = (resolve_catalog or database.get_default_catalog)()
         keys: set[str] = set()
+        keyed_schemas: set[str | None] = set()
         for statement in parsed_script.statements:
             predicates, subquery_predicates = get_rls_predicates(
                 database,
@@ -841,11 +871,25 @@ def collect_rls_predicates_for_sql(
                 ("rls", predicates),
                 ("rls-subquery", subquery_predicates or {}),
             ):
+                keyed_schemas.update(
+                    table.schema for table, table_rules in rules.items() if table_rules
+                )
                 keys.update(
                     json.dumps([tag, table.catalog, table.schema, table.table, rule])
                     for table, table_rules in rules.items()
                     for rule in table_rules
                 )
+        # After the statements, which is when a search path read on demand has
+        # been looked up.
+        if (
+            key_resolved_schema
+            and reads_unqualified_table(parsed_script.statements)
+            and (resolved_schemas := _resolved_schemas_key(rls_schema, schema))
+        ):
+            # Rules on qualified tables can carry several schemas without
+            # identifying which one an unqualified table resolves to.
+            if len(resolved_schemas) > 1 or keyed_schemas != {resolved_schemas[0]}:
+                keys.add(json.dumps(["resolved-schema", catalog, resolved_schemas]))
         return sorted(keys)
     except (OAuth2RedirectError, OAuth2Error):
         # the user has to sign in to the database to look up the tables

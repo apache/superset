@@ -115,299 +115,295 @@ const renderModal = (props: Record<string, any> = {}) =>
     </Modal>,
   );
 
-describe('Modal resizable config', () => {
-  test('preserves default enable handles when resizableConfig has no enable key', () => {
-    renderModal({
-      resizableConfig: {
-        minHeight: 500,
-        minWidth: 400,
-        defaultSize: { width: 'auto', height: '75vh' },
-      },
-    });
-
-    const enable = JSON.parse(
-      screen.getByTestId('mock-resizable').getAttribute('data-enable') || '{}',
-    );
-
-    expect(enable).toEqual({
-      bottom: true,
-      bottomLeft: false,
-      bottomRight: true,
-      left: false,
-      top: false,
-      topLeft: false,
-      topRight: false,
-      right: true,
-    });
+test('Modal resizable config preserves default enable handles when resizableConfig has no enable key', () => {
+  renderModal({
+    resizableConfig: {
+      minHeight: 500,
+      minWidth: 400,
+      defaultSize: { width: 'auto', height: '75vh' },
+    },
   });
 
-  test('uses default enable handles when no resizableConfig is provided', () => {
-    renderModal();
+  const enable = JSON.parse(
+    screen.getByTestId('mock-resizable').getAttribute('data-enable') || '{}',
+  );
 
-    const enable = JSON.parse(
-      screen.getByTestId('mock-resizable').getAttribute('data-enable') || '{}',
-    );
-
-    expect(enable).toEqual({
-      bottom: true,
-      bottomLeft: false,
-      bottomRight: true,
-      left: false,
-      top: false,
-      topLeft: false,
-      topRight: false,
-      right: true,
-    });
-  });
-
-  test('uses caller-provided enable handles when explicitly set', () => {
-    renderModal({
-      resizableConfig: {
-        enable: {
-          bottom: true,
-          bottomLeft: true,
-          bottomRight: true,
-          left: true,
-          top: true,
-          topLeft: true,
-          topRight: true,
-          right: true,
-        },
-      },
-    });
-
-    const enable = JSON.parse(
-      screen.getByTestId('mock-resizable').getAttribute('data-enable') || '{}',
-    );
-
-    expect(enable.top).toBe(true);
-    expect(enable.left).toBe(true);
-    expect(enable.topLeft).toBe(true);
-  });
-
-  test('merges resizableConfig properties with defaults', () => {
-    renderModal({
-      resizableConfig: {
-        minHeight: 600,
-      },
-    });
-
-    const enable = JSON.parse(
-      screen.getByTestId('mock-resizable').getAttribute('data-enable') || '{}',
-    );
-
-    // enable should remain restricted to the defaults since caller omitted it
-    expect(enable.bottom).toBe(true);
-    expect(enable.right).toBe(true);
-    expect(enable.top).toBe(false);
+  expect(enable).toEqual({
+    bottom: true,
+    bottomLeft: false,
+    bottomRight: true,
+    left: false,
+    top: false,
+    topLeft: false,
+    topRight: false,
+    right: true,
   });
 });
 
-describe('Modal controlled Draggable', () => {
-  test('passes position to Draggable with initial {x:0, y:0}', () => {
-    renderModal();
+test('Modal resizable config uses default enable handles when no resizableConfig is provided', () => {
+  renderModal();
 
-    expect(
-      screen.getByTestId('mock-draggable').getAttribute('data-position-x'),
-    ).toBe('0');
-    expect(
-      screen.getByTestId('mock-draggable').getAttribute('data-position-y'),
-    ).toBe('0');
+  const enable = JSON.parse(
+    screen.getByTestId('mock-resizable').getAttribute('data-enable') || '{}',
+  );
+
+  expect(enable).toEqual({
+    bottom: true,
+    bottomLeft: false,
+    bottomRight: true,
+    left: false,
+    top: false,
+    topLeft: false,
+    topRight: false,
+    right: true,
+  });
+});
+
+test('Modal resizable config uses caller-provided enable handles when explicitly set', () => {
+  renderModal({
+    resizableConfig: {
+      enable: {
+        bottom: true,
+        bottomLeft: true,
+        bottomRight: true,
+        left: true,
+        top: true,
+        topLeft: true,
+        topRight: true,
+        right: true,
+      },
+    },
   });
 
-  test('Draggable is enabled and gated on the title bar trigger', () => {
-    renderModal();
+  const enable = JSON.parse(
+    screen.getByTestId('mock-resizable').getAttribute('data-enable') || '{}',
+  );
 
-    const draggable = screen.getByTestId('mock-draggable');
-    expect(draggable.getAttribute('data-disabled')).toBe('false');
-    expect(draggable.getAttribute('data-handle')).toBe('.draggable-trigger');
+  expect(enable.top).toBe(true);
+  expect(enable.left).toBe(true);
+  expect(enable.topLeft).toBe(true);
+});
+
+test('Modal resizable config merges resizableConfig properties with defaults', () => {
+  renderModal({
+    resizableConfig: {
+      minHeight: 600,
+    },
   });
 
-  test('onResize callback is passed to Resizable', () => {
-    renderModal();
+  const enable = JSON.parse(
+    screen.getByTestId('mock-resizable').getAttribute('data-enable') || '{}',
+  );
 
-    expect(lastResizableProps).not.toBeNull();
-    expect(typeof lastResizableProps.onResize).toBe('function');
+  // enable should remain restricted to the defaults since caller omitted it
+  expect(enable.bottom).toBe(true);
+  expect(enable.right).toBe(true);
+  expect(enable.top).toBe(false);
+});
+
+test('Modal controlled Draggable passes position to Draggable with initial {x:0, y:0}', () => {
+  renderModal();
+
+  expect(
+    screen.getByTestId('mock-draggable').getAttribute('data-position-x'),
+  ).toBe('0');
+  expect(
+    screen.getByTestId('mock-draggable').getAttribute('data-position-y'),
+  ).toBe('0');
+});
+
+test('Modal controlled Draggable Draggable is enabled and gated on the title bar trigger', () => {
+  renderModal();
+
+  const draggable = screen.getByTestId('mock-draggable');
+  expect(draggable.getAttribute('data-disabled')).toBe('false');
+  expect(draggable.getAttribute('data-handle')).toBe('.draggable-trigger');
+});
+
+test('Modal controlled Draggable onResize callback is passed to Resizable', () => {
+  renderModal();
+
+  expect(lastResizableProps).not.toBeNull();
+  expect(typeof lastResizableProps.onResize).toBe('function');
+});
+
+test('Modal controlled Draggable onDrag callback is passed to Draggable', () => {
+  renderModal();
+
+  expect(lastDraggableProps).not.toBeNull();
+  expect(typeof lastDraggableProps.onDrag).toBe('function');
+});
+
+test('Modal controlled Draggable position prop is passed to Draggable', () => {
+  renderModal();
+
+  expect(lastDraggableProps).not.toBeNull();
+  expect(lastDraggableProps.position).toEqual({ x: 0, y: 0 });
+});
+
+test('Modal controlled Draggable position resets to {0,0} after close and reopen', () => {
+  const onHide = jest.fn();
+  const { rerender } = render(
+    <Modal show onHide={onHide} title="Test" resizable draggable>
+      <div>Content</div>
+    </Modal>,
+  );
+
+  // Simulate a drag by calling onDrag
+  act(() => {
+    lastDraggableProps.onDrag(null, { x: 100, y: 200 });
+  });
+  expect(lastDraggableProps.position).toEqual({ x: 100, y: 200 });
+
+  // Close the modal
+  act(() => {
+    rerender(
+      <Modal show={false} onHide={onHide} title="Test" resizable draggable>
+        <div>Content</div>
+      </Modal>,
+    );
   });
 
-  test('onDrag callback is passed to Draggable', () => {
-    renderModal();
-
-    expect(lastDraggableProps).not.toBeNull();
-    expect(typeof lastDraggableProps.onDrag).toBe('function');
-  });
-
-  test('position prop is passed to Draggable', () => {
-    renderModal();
-
-    expect(lastDraggableProps).not.toBeNull();
-    expect(lastDraggableProps.position).toEqual({ x: 0, y: 0 });
-  });
-
-  test('position resets to {0,0} after close and reopen', () => {
-    const onHide = jest.fn();
-    const { rerender } = render(
+  // Reopen the modal — position should have been reset
+  act(() => {
+    rerender(
       <Modal show onHide={onHide} title="Test" resizable draggable>
         <div>Content</div>
       </Modal>,
     );
-
-    // Simulate a drag by calling onDrag
-    act(() => {
-      lastDraggableProps.onDrag(null, { x: 100, y: 200 });
-    });
-    expect(lastDraggableProps.position).toEqual({ x: 100, y: 200 });
-
-    // Close the modal
-    act(() => {
-      rerender(
-        <Modal show={false} onHide={onHide} title="Test" resizable draggable>
-          <div>Content</div>
-        </Modal>,
-      );
-    });
-
-    // Reopen the modal — position should have been reset
-    act(() => {
-      rerender(
-        <Modal show onHide={onHide} title="Test" resizable draggable>
-          <div>Content</div>
-        </Modal>,
-      );
-    });
-
-    expect(lastDraggableProps.position).toEqual({ x: 0, y: 0 });
   });
 
-  test('shifts Draggable left when resizing from the left edge', () => {
-    renderModal();
+  expect(lastDraggableProps.position).toEqual({ x: 0, y: 0 });
+});
 
-    act(() => {
-      lastResizableProps.onResizeStart();
-      lastResizableProps.onResize({}, 'left', {}, { width: 50, height: 0 });
-    });
+test('Modal controlled Draggable shifts Draggable left when resizing from the left edge', () => {
+  renderModal();
 
-    // re-resizable grows the box away from its layout origin and never moves
-    // it, so anchoring the right edge means moving the modal left by the
-    // growth delta.
-    expect(lastDraggableProps.position).toEqual({ x: -50, y: 0 });
+  act(() => {
+    lastResizableProps.onResizeStart();
+    lastResizableProps.onResize({}, 'left', {}, { width: 50, height: 0 });
   });
 
-  test('shifts Draggable up when resizing from the top edge', () => {
-    renderModal();
+  // re-resizable grows the box away from its layout origin and never moves
+  // it, so anchoring the right edge means moving the modal left by the
+  // growth delta.
+  expect(lastDraggableProps.position).toEqual({ x: -50, y: 0 });
+});
 
-    act(() => {
-      lastResizableProps.onResizeStart();
-      lastResizableProps.onResize({}, 'top', {}, { width: 0, height: 40 });
-    });
+test('Modal controlled Draggable shifts Draggable up when resizing from the top edge', () => {
+  renderModal();
 
-    expect(lastDraggableProps.position).toEqual({ x: 0, y: -40 });
+  act(() => {
+    lastResizableProps.onResizeStart();
+    lastResizableProps.onResize({}, 'top', {}, { width: 0, height: 40 });
   });
 
-  test('anchors both axes when resizing from the topLeft corner', () => {
-    renderModal();
+  expect(lastDraggableProps.position).toEqual({ x: 0, y: -40 });
+});
 
-    act(() => {
-      lastResizableProps.onResizeStart();
-      lastResizableProps.onResize({}, 'topLeft', {}, { width: 50, height: 40 });
-    });
+test('Modal controlled Draggable anchors both axes when resizing from the topLeft corner', () => {
+  renderModal();
 
-    // Corner directions are camelCase; the left/top match must be
-    // case-insensitive or the x axis is never synced.
-    expect(lastDraggableProps.position).toEqual({ x: -50, y: -40 });
+  act(() => {
+    lastResizableProps.onResizeStart();
+    lastResizableProps.onResize({}, 'topLeft', {}, { width: 50, height: 40 });
   });
 
-  test('handles cumulative onResize deltas idempotently', () => {
-    renderModal();
+  // Corner directions are camelCase; the left/top match must be
+  // case-insensitive or the x axis is never synced.
+  expect(lastDraggableProps.position).toEqual({ x: -50, y: -40 });
+});
 
-    act(() => {
-      lastDraggableProps.onDrag(null, { x: 20, y: 30 });
-    });
-    act(() => {
-      lastResizableProps.onResizeStart();
-      // re-resizable reports the total delta since the gesture started,
-      // once per mouse-move event.
-      lastResizableProps.onResize({}, 'left', {}, { width: 25, height: 0 });
-      lastResizableProps.onResize({}, 'left', {}, { width: 50, height: 0 });
-      lastResizableProps.onResize({}, 'left', {}, { width: 75, height: 0 });
-    });
+test('Modal controlled Draggable handles cumulative onResize deltas idempotently', () => {
+  renderModal();
 
-    // Position is base - delta, not an accumulation of every event.
-    expect(lastDraggableProps.position).toEqual({ x: -55, y: 30 });
+  act(() => {
+    lastDraggableProps.onDrag(null, { x: 20, y: 30 });
+  });
+  act(() => {
+    lastResizableProps.onResizeStart();
+    // re-resizable reports the total delta since the gesture started,
+    // once per mouse-move event.
+    lastResizableProps.onResize({}, 'left', {}, { width: 25, height: 0 });
+    lastResizableProps.onResize({}, 'left', {}, { width: 50, height: 0 });
+    lastResizableProps.onResize({}, 'left', {}, { width: 75, height: 0 });
   });
 
-  test('does not move Draggable when resizing from the bottom-right corner', () => {
-    renderModal();
+  // Position is base - delta, not an accumulation of every event.
+  expect(lastDraggableProps.position).toEqual({ x: -55, y: 30 });
+});
 
-    act(() => {
-      lastResizableProps.onResizeStart();
-      lastResizableProps.onResize(
-        {},
-        'bottomRight',
-        {},
-        { width: 30, height: 20 },
-      );
-    });
+test('Modal controlled Draggable does not move Draggable when resizing from the bottom-right corner', () => {
+  renderModal();
 
-    // Bottom/right handles grow away from the anchored top-left; position
-    // must stay untouched (no drift).
-    expect(lastDraggableProps.position).toEqual({ x: 0, y: 0 });
+  act(() => {
+    lastResizableProps.onResizeStart();
+    lastResizableProps.onResize(
+      {},
+      'bottomRight',
+      {},
+      { width: 30, height: 20 },
+    );
   });
 
-  test('allows resize shifts up to the exact viewport edge and clamps beyond it', () => {
-    renderModal();
+  // Bottom/right handles grow away from the anchored top-left; position
+  // must stay untouched (no drift).
+  expect(lastDraggableProps.position).toEqual({ x: 0, y: 0 });
+});
 
-    act(() => {
-      lastResizableProps.onResizeStart();
-      // MODAL_RECT.left is 660, so a 660px leftward shift lands the modal
-      // exactly on the viewport's left edge — the bound itself.
-      lastResizableProps.onResize({}, 'left', {}, { width: 660, height: 0 });
-    });
-    expect(lastDraggableProps.position).toEqual({ x: -660, y: 0 });
+test('Modal controlled Draggable allows resize shifts up to the exact viewport edge and clamps beyond it', () => {
+  renderModal();
 
-    act(() => {
-      // One pixel beyond the edge is clamped back to the bound.
-      lastResizableProps.onResize({}, 'left', {}, { width: 661, height: 0 });
-    });
-    expect(lastDraggableProps.position).toEqual({ x: -660, y: 0 });
+  act(() => {
+    lastResizableProps.onResizeStart();
+    // MODAL_RECT.left is 660, so a 660px leftward shift lands the modal
+    // exactly on the viewport's left edge — the bound itself.
+    lastResizableProps.onResize({}, 'left', {}, { width: 660, height: 0 });
+  });
+  expect(lastDraggableProps.position).toEqual({ x: -660, y: 0 });
+
+  act(() => {
+    // One pixel beyond the edge is clamped back to the bound.
+    lastResizableProps.onResize({}, 'left', {}, { width: 661, height: 0 });
+  });
+  expect(lastDraggableProps.position).toEqual({ x: -660, y: 0 });
+});
+
+test('Modal controlled Draggable clamps resize shifts that would push the modal out of the viewport', () => {
+  // Modal flush against the left edge of the screen.
+  jest
+    .spyOn(Element.prototype, 'getBoundingClientRect')
+    .mockReturnValue(makeRect({ left: 0, x: 0, right: MODAL_RECT.width }));
+
+  renderModal();
+
+  act(() => {
+    lastResizableProps.onResizeStart();
+    lastResizableProps.onResize({}, 'left', {}, { width: 400, height: 0 });
+    lastResizableProps.onResize({}, 'top', {}, { width: 0, height: 800 });
   });
 
-  test('clamps resize shifts that would push the modal out of the viewport', () => {
-    // Modal flush against the left edge of the screen.
-    jest
-      .spyOn(Element.prototype, 'getBoundingClientRect')
-      .mockReturnValue(makeRect({ left: 0, x: 0, right: MODAL_RECT.width }));
+  // The raw shifts would be (-400, -800); each axis is clamped at the
+  // corresponding viewport edge instead.
+  expect(lastDraggableProps.position).toEqual({
+    x: 0,
+    y: -MODAL_RECT.top,
+  });
+});
 
-    renderModal();
+test('Modal controlled Draggable repositions on resize even when dragging is disabled', () => {
+  renderModal({ draggable: false });
 
-    act(() => {
-      lastResizableProps.onResizeStart();
-      lastResizableProps.onResize({}, 'left', {}, { width: 400, height: 0 });
-      lastResizableProps.onResize({}, 'top', {}, { width: 0, height: 800 });
-    });
+  expect(
+    screen.getByTestId('mock-draggable').getAttribute('data-disabled'),
+  ).toBe('true');
 
-    // The raw shifts would be (-400, -800); each axis is clamped at the
-    // corresponding viewport edge instead.
-    expect(lastDraggableProps.position).toEqual({
-      x: 0,
-      y: -MODAL_RECT.top,
-    });
+  act(() => {
+    lastResizableProps.onResizeStart();
+    lastResizableProps.onResize({}, 'topLeft', {}, { width: 80, height: 60 });
   });
 
-  test('repositions on resize even when dragging is disabled', () => {
-    renderModal({ draggable: false });
-
-    expect(
-      screen.getByTestId('mock-draggable').getAttribute('data-disabled'),
-    ).toBe('true');
-
-    act(() => {
-      lastResizableProps.onResizeStart();
-      lastResizableProps.onResize({}, 'topLeft', {}, { width: 80, height: 60 });
-    });
-
-    // Anchoring works without a drag handle, and the shift stays within
-    // the captured viewport bounds.
-    expect(lastDraggableProps.position).toEqual({ x: -80, y: -60 });
-  });
+  // Anchoring works without a drag handle, and the shift stays within
+  // the captured viewport bounds.
+  expect(lastDraggableProps.position).toEqual({ x: -80, y: -60 });
 });

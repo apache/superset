@@ -49,16 +49,26 @@ from superset.semantic_layers.access import (
     is_semantic_layers_enabled,
     SemanticLayersDisabledError,
 )
-from superset.semantic_layers.dimension_resolution import AmbiguousDimensionError
+from superset.semantic_layers.dimension_resolution import (
+    AmbiguousDimensionError,
+    dimension_support,
+    DimensionSupport,
+)
+from superset.semantic_layers.exceptions import (
+    configuration_recovery_message,
+    SemanticLayerConfigurationError,
+)
 from superset.semantic_layers.models import ColumnMetadata, MetricMetadata, SemanticView
 
 logger = logging.getLogger(__name__)
 
 
 def _matches_search(text: str | None, search: str) -> bool:
-    if not text:
-        return False
-    return search.lower() in text.lower()
+    """Match a trimmed, case-insensitive discovery substring."""
+    search = search.strip()
+    if not search:
+        return True
+    return text is not None and search.casefold() in text.casefold()
 
 
 def _builtin_compatible_dims(dataset: Any) -> list[DimensionInfo]:
@@ -124,6 +134,7 @@ def _collect_builtin_metrics(request: ListMetricsRequest) -> list[MetricInfo]:
             desc = metric.description or ""
             if request.search and not (
                 _matches_search(name, request.search)
+                or _matches_search(metric.verbose_name, request.search)
                 or _matches_search(desc, request.search)
             ):
                 continue
@@ -134,6 +145,7 @@ def _collect_builtin_metrics(request: ListMetricsRequest) -> list[MetricInfo]:
                     description=desc or None,
                     expression=metric.expression or None,
                     d3format=metric.d3format or None,
+                    currency=metric.currency,
                     warning_text=metric.warning_text or None,
                     source="builtin",
                     dataset_id=dataset.id,
@@ -142,6 +154,17 @@ def _collect_builtin_metrics(request: ListMetricsRequest) -> list[MetricInfo]:
                 )
             )
     return results
+
+
+async def _configuration_failure(
+    request: ListMetricsRequest, ctx: Context, view: SemanticView
+) -> None:
+    """Fail explicit lookups; retain a recovery warning for all-view discovery."""
+    if request.view_id is not None:
+        raise SemanticLayerConfigurationError()
+    await ctx.warning(
+        f"Semantic view {view.id} ({view.name}): {configuration_recovery_message()}"
+    )
 
 
 def _collect_view_metrics(
@@ -159,6 +182,7 @@ def _collect_view_metrics(
         desc: str = metric.description or ""
         if request.search and not (
             _matches_search(name, request.search)
+            or _matches_search(metric.verbose_name, request.search)
             or _matches_search(desc, request.search)
         ):
             continue
@@ -167,7 +191,10 @@ def _collect_view_metrics(
             # Unlike built-in SQL datasets, external views enforce
             # per-metric compatibility, so dimensions must be resolved
             # per metric rather than reused across all metrics.
-            compatible_names: list[str] = view.get_compatible_dimensions([name], [])
+            compatible_support: dict[str, DimensionSupport] = {
+                dimension.name: dimension_support(dimension)
+                for dimension in view.get_compatible_dimension_metadata([name], [])
+            }
             compat_dims = [
                 DimensionInfo(
                     name=dim_name,
@@ -188,8 +215,9 @@ def _collect_view_metrics(
                     if dim_name in all_cols
                     else True,
                     source="external",
+                    **compatible_support[dim_name],
                 )
-                for dim_name in compatible_names
+                for dim_name in sorted(compatible_support)
             ]
         view_metrics.append(
             MetricInfo(
@@ -197,6 +225,8 @@ def _collect_view_metrics(
                 verbose_name=metric.verbose_name or None,
                 description=desc or None,
                 expression=metric.expression or None,
+                d3format=metric.d3format or None,
+                currency=metric.currency,
                 source="external",
                 view_id=view.id,
                 view_name=view.name,
@@ -245,6 +275,9 @@ async def _collect_external_metrics(
             view.raise_for_access()
         try:
             view_metrics: list[MetricInfo] = _collect_view_metrics(view, request)
+        except SemanticLayerConfigurationError:
+            collection.incomplete = True
+            await _configuration_failure(request, ctx, view)
         except SupersetSecurityException:
             if check_access:
                 raise
@@ -296,7 +329,9 @@ async def list_metrics(
     2. get_compatible_dimensions -> discover dimensions for the chosen metric
     3. get_table -> query data using chosen metrics and dimensions
 
-    Use ``search`` to filter by metric name or description. Use ``dataset_id``
+    An exact technical name wins over another metric's display name when resolving
+    saved references in chart tools.
+    Use ``search`` to filter by metric name, display name, or description. Use ``dataset_id``
     or ``view_id`` to scope to a specific data source.
 
     Example:
@@ -380,6 +415,11 @@ async def list_metrics(
             error_type="AccessDenied",
         )
 
+    except SemanticLayerConfigurationError:
+        return SemanticLayerError.create(
+            error=configuration_recovery_message(),
+            error_type="SemanticViewConfigurationError",
+        )
     except Exception as exc:
         logger.exception(
             "Unexpected error in list_metrics: %s: %s", type(exc).__name__, str(exc)

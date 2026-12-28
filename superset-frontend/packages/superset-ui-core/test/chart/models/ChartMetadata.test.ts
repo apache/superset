@@ -19,75 +19,71 @@
 
 import { ChartMetadata } from '@superset-ui/core';
 
-describe('ChartMetadata', () => {
-  test('exists', () => {
-    expect(ChartMetadata).toBeDefined();
-  });
-  describe('new ChartMetadata({})', () => {
-    test('creates new metadata instance', () => {
-      const metadata = new ChartMetadata({
-        name: 'test chart',
-        credits: [],
-        description: 'some kind of chart',
-        thumbnail: 'test.png',
-      });
-      expect(metadata).toBeInstanceOf(ChartMetadata);
-    });
-  });
-  describe('.canBeAnnotationType(type)', () => {
-    const metadata = new ChartMetadata({
-      name: 'test chart',
-      canBeAnnotationTypes: ['event'],
-      credits: [],
-      description: 'some kind of chart',
-      thumbnail: 'test.png',
-    });
-    test('returns true if can', () => {
-      expect(metadata.canBeAnnotationType('event')).toBeTruthy();
-    });
-    test('returns false otherwise', () => {
-      expect(metadata.canBeAnnotationType('invalid-type')).toBeFalsy();
-    });
-  });
-  describe('.clone()', () => {
-    const metadata = new ChartMetadata({
-      name: 'test chart',
-      canBeAnnotationTypes: ['event'],
-      credits: [],
-      description: 'some kind of chart',
-      thumbnail: 'test.png',
-    });
-    const clone = metadata.clone();
+test('ChartMetadata exists', () => {
+  expect(ChartMetadata).toBeDefined();
+});
 
-    test('returns a new instance', () => {
-      expect(metadata).not.toBe(clone);
-    });
-    test('returns a new instance with same field values', () => {
-      expect(metadata.name).toEqual(clone.name);
-      expect(metadata.credits).toEqual(clone.credits);
-      expect(metadata.description).toEqual(clone.description);
-      expect(metadata.canBeAnnotationTypes).toEqual(clone.canBeAnnotationTypes);
-      expect(metadata.thumbnail).toEqual(clone.thumbnail);
-    });
+test('ChartMetadata new ChartMetadata({}) creates new metadata instance', () => {
+  const metadata = new ChartMetadata({
+    name: 'test chart',
+    credits: [],
+    description: 'some kind of chart',
+    thumbnail: 'test.png',
   });
-  test('stores supportsCascadeDependencies without defaulting unset to false', () => {
-    const unset = new ChartMetadata({
-      name: 'unset',
-      thumbnail: 'test.png',
-    });
-    const optedOut = new ChartMetadata({
-      name: 'opted out',
-      thumbnail: 'test.png',
-      supportsCascadeDependencies: false,
-    });
-    const optedIn = new ChartMetadata({
-      name: 'opted in',
-      thumbnail: 'test.png',
-      supportsCascadeDependencies: true,
-    });
-    expect(unset.supportsCascadeDependencies).toBeUndefined();
-    expect(optedOut.supportsCascadeDependencies).toBe(false);
-    expect(optedIn.supportsCascadeDependencies).toBe(true);
-    expect(optedOut.clone().supportsCascadeDependencies).toBe(false);
+  expect(metadata).toBeInstanceOf(ChartMetadata);
+});
+
+const annotationMetadata = new ChartMetadata({
+  name: 'test chart',
+  canBeAnnotationTypes: ['event'],
+  credits: [],
+  description: 'some kind of chart',
+  thumbnail: 'test.png',
+});
+test('ChartMetadata .canBeAnnotationType(type) returns true if can', () => {
+  expect(annotationMetadata.canBeAnnotationType('event')).toBeTruthy();
+});
+test('ChartMetadata .canBeAnnotationType(type) returns false otherwise', () => {
+  expect(annotationMetadata.canBeAnnotationType('invalid-type')).toBeFalsy();
+});
+
+const metadata = new ChartMetadata({
+  name: 'test chart',
+  canBeAnnotationTypes: ['event'],
+  credits: [],
+  description: 'some kind of chart',
+  thumbnail: 'test.png',
+});
+const clone = metadata.clone();
+
+test('ChartMetadata .clone() returns a new instance', () => {
+  expect(metadata).not.toBe(clone);
+});
+test('ChartMetadata .clone() returns a new instance with same field values', () => {
+  expect(metadata.name).toEqual(clone.name);
+  expect(metadata.credits).toEqual(clone.credits);
+  expect(metadata.description).toEqual(clone.description);
+  expect(metadata.canBeAnnotationTypes).toEqual(clone.canBeAnnotationTypes);
+  expect(metadata.thumbnail).toEqual(clone.thumbnail);
+});
+
+test('ChartMetadata stores supportsCascadeDependencies without defaulting unset to false', () => {
+  const unset = new ChartMetadata({
+    name: 'unset',
+    thumbnail: 'test.png',
   });
+  const optedOut = new ChartMetadata({
+    name: 'opted out',
+    thumbnail: 'test.png',
+    supportsCascadeDependencies: false,
+  });
+  const optedIn = new ChartMetadata({
+    name: 'opted in',
+    thumbnail: 'test.png',
+    supportsCascadeDependencies: true,
+  });
+  expect(unset.supportsCascadeDependencies).toBeUndefined();
+  expect(optedOut.supportsCascadeDependencies).toBe(false);
+  expect(optedIn.supportsCascadeDependencies).toBe(true);
+  expect(optedOut.clone().supportsCascadeDependencies).toBe(false);
 });

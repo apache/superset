@@ -721,8 +721,8 @@ def test_model_view_rls_add_name_unique(admin_client):
 def test_model_view_rls_add_duplicate_name_error_is_descriptive(admin_client):
     """Creating a rule with an existing name returns a descriptive message.
 
-    The duplicate is rejected before the DB write so the client receives the
-    reason instead of an empty/opaque ``IntegrityError`` string.
+    The database's unique constraint rejects the duplicate and the command
+    translates the ``IntegrityError`` into a descriptive validation error.
     """
     test_dataset = _get_test_dataset()
     rv = admin_client.post(

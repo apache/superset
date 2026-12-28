@@ -71,6 +71,7 @@ import { getPoints as getPointsHeatmap } from '../layers/Heatmap/Heatmap';
 import { getPoints as getPointsHex } from '../layers/Hex/Hex';
 import { getPoints as getPointsGeojson } from '../layers/Geojson/Geojson';
 import { getPoints as getPointsScreengrid } from '../layers/Screengrid/Screengrid';
+import { getPoints as getPointsH3Hexagon } from '../layers/H3Hexagon/H3Hexagon';
 
 type DataMaskState = Record<
   string,
@@ -137,6 +138,7 @@ const collectPoints = (features: JsonObject) => [
   ...getPointsArc(features.deck_arc || []),
   ...getPointsGeojson(features.deck_geojson || []),
   ...getPointsScreengrid(features.deck_screengrid || []),
+  ...getPointsH3Hexagon(features.deck_h3_hexagon || []),
 ];
 
 const selectDataMask = createSelector(
@@ -325,7 +327,7 @@ const DeckMulti = (props: DeckMultiProps) => {
       let adhocFilters: AdhocFilter[] = [];
       const isExplore = (window.location.href || '').includes('explore');
       if (isExplore) {
-        // in explore all the filters are in the adhoc_filters
+        // in explore all the parent's filters are in the adhoc_filters
         const adhocFiltersFromFormData = formData.adhoc_filters || [];
         const finalAdhocFilters = adhocFiltersFromFormData
           .map((filter: AdhocFilter & { layerFilterScope?: number[] }) => {
@@ -346,7 +348,12 @@ const DeckMulti = (props: DeckMultiProps) => {
             return undefined;
           })
           .filter(filter => isDefined(filter));
-        adhocFilters = finalAdhocFilters as AdhocFilter[];
+        // The layer's own saved filters apply in Explore just as they do on a
+        // dashboard (see processLayerFilters).
+        adhocFilters = [
+          ...(subslice.form_data?.adhoc_filters || []),
+          ...(finalAdhocFilters as AdhocFilter[]),
+        ];
       } else {
         const {
           extraFilters: processLayerFiltersResultExtraFilters,

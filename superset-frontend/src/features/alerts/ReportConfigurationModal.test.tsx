@@ -344,7 +344,7 @@ test('accepts comma-separated domains and saves normalized unique values', async
   await userEvent.clear(input);
   await userEvent.type(
     input,
-    ' Example.COM, *.Partner.org, superset.*, example.com, ',
+    ' Example.COM, *.Partner.org, superset.*, example.com, localmailserver, 192.168.6.7, ',
   );
   await userEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() =>
@@ -352,7 +352,13 @@ test('accepts comma-separated domains and saves normalized unique values', async
   );
   const [call] = fetchMock.callHistory.calls('save-domains');
   expect(JSON.parse(call.options.body as string)).toEqual({
-    allowed_email_domains: ['example.com', '*.partner.org', 'superset.*'],
+    allowed_email_domains: [
+      'example.com',
+      '*.partner.org',
+      'superset.*',
+      'localmailserver',
+      '192.168.6.7',
+    ],
   });
 });
 

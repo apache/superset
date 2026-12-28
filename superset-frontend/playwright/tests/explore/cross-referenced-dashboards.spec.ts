@@ -18,11 +18,8 @@
  */
 
 /**
- * Migrated from the Cypress "Cross-referenced dashboards" suite in
- * explore/chart.test.js. The original did 11 sequential UI saves; this
- * version UI-saves to the first two dashboards (covering the singular vs.
- * plural metadata text and the submenu listing), then attaches the rest via
- * the API to reach the SEARCH_THRESHOLD (10) search-input behavior.
+ * Save twice through the UI to cover singular/plural labels and the submenu.
+ * Attach the remaining dashboards via API to reach the search threshold.
  */
 import type { Page } from '@playwright/test';
 import { testWithAssets, expect } from '../../helpers/fixtures';

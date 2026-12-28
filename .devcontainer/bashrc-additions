@@ -5,22 +5,21 @@
 WORKSPACE_DIR=$(find /workspaces -maxdepth 1 -name "superset*" -type d | head -1)
 
 if [ -n "$WORKSPACE_DIR" ]; then
-    # Check if virtual environment exists
     if [ -d "$WORKSPACE_DIR/.venv" ]; then
         # Activate the virtual environment
         source "$WORKSPACE_DIR/.venv/bin/activate"
         echo "✅ Python virtual environment activated"
 
-        # Verify pre-commit is installed and set up
-        if command -v pre-commit &> /dev/null; then
-            echo "✅ pre-commit is available ($(pre-commit --version))"
+        # Verify prek is installed and set up
+        if command -v prek &> /dev/null; then
+            echo "✅ prek is available ($(prek --version))"
             # Install git hooks if not already installed
             if [ -d "$WORKSPACE_DIR/.git" ] && [ ! -f "$WORKSPACE_DIR/.git/hooks/pre-commit" ]; then
                 echo "🪝 Installing pre-commit hooks..."
-                cd "$WORKSPACE_DIR" && pre-commit install
+                cd "$WORKSPACE_DIR" && prek install
             fi
         else
-            echo "⚠️  pre-commit not found. Run: pip install pre-commit"
+            echo "⚠️  prek not found. Run: pip install prek"
         fi
     else
         echo "⚠️  Python virtual environment not found at $WORKSPACE_DIR/.venv"
@@ -40,7 +39,6 @@ echo ""
 echo "🚀 Superset Codespaces Environment"
 echo "=================================="
 
-# Check if Superset is running
 if docker ps 2>/dev/null | grep -q "superset"; then
     echo "✅ Superset is running!"
     echo "   - Check the 'Ports' tab for your live Superset URL"
@@ -48,7 +46,6 @@ if docker ps 2>/dev/null | grep -q "superset"; then
     echo "   - Login: admin/admin"
 else
     echo "⚠️  Superset is not running. Use: start-superset"
-    # Check if there's a startup log
     if [ -f "/tmp/superset-startup.log" ]; then
         echo "   📋 Startup log found: cat /tmp/superset-startup.log"
     fi
@@ -58,5 +55,5 @@ echo ""
 echo "Quick commands:"
 echo "  start-superset - Start Superset with Docker Compose"
 echo "  setup-dev      - Set up Python environment (if not already done)"
-echo "  pre-commit run - Run pre-commit checks on staged files"
+echo "  prek run       - Run pre-commit checks on staged files"
 echo ""

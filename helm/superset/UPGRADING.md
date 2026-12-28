@@ -19,9 +19,9 @@
 
 # Upgrading the Superset Helm Chart
 
-## Upgrading to chart 0.23.0
+## Upgrading to chart 0.24.0
 
-Chart 0.23.0 hardens several defaults. Review these before upgrading:
+Chart 0.24.0 hardens several defaults. Review these before upgrading:
 
 ### 1. Bundled Redis now requires authentication
 

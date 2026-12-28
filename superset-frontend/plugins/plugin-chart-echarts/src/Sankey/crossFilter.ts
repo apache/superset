@@ -19,19 +19,15 @@
 import { GenericDataType } from '@apache-superset/core/common';
 import {
   DataRecordValue,
-  getColumnLabel,
-  getTimeFormatter,
   QueryFormColumn,
   QueryObjectFilterClause,
 } from '@superset-ui/core';
-import { NULL_STRING } from '../constants';
-import { formatSeriesName } from '../utils/series';
-
-/**
- * Display text for an empty string. Matches `optionLabel` in
- * `src/utils/common.ts`; this plugin cannot import that module.
- */
-export const EMPTY_STRING = '<empty string>';
+import { EMPTY_STRING, NULL_STRING } from '../constants';
+import {
+  dimensionFilter,
+  formatCrossFilterDimensionValue,
+  toJsonSafeFilterValue,
+} from '../utils/crossFilter';
 
 export type SankeyFilterColumn = 'source' | 'target';
 
@@ -133,21 +129,6 @@ export function isSankeyNodeDatum(data: unknown): data is SankeyNodeDatum {
   );
 }
 
-export function getSelectedSankeyKeys(selectedValues: unknown): string[] {
-  if (!selectedValues) {
-    return [];
-  }
-  if (Array.isArray(selectedValues)) {
-    return selectedValues.map(value => String(value));
-  }
-  if (typeof selectedValues === 'object') {
-    return Object.values(selectedValues as Record<string, unknown>).map(value =>
-      String(value),
-    );
-  }
-  return [];
-}
-
 function parseSelection(key: string): ParsedSelection | undefined {
   try {
     const parsed: unknown = JSON.parse(key);
@@ -244,49 +225,6 @@ export function sankeyEndpointKey(source: string, target: string): string {
   return endpointKey(source, target);
 }
 
-/**
- * `bigint` throws in `JSON.stringify`, and the data mask is serialized into
- * dashboard state and the chart-data request.
- */
-export function toJsonSafeFilterValue(
-  value: Exclude<DataRecordValue, null>,
-): Exclude<DataRecordValue, null | bigint> {
-  return typeof value === 'bigint' ? value.toString() : value;
-}
-
-function dimensionFilter(
-  col: QueryFormColumn,
-  value: DataRecordValue,
-): QueryObjectFilterClause {
-  if (value == null) {
-    return { col, op: 'IS NULL' };
-  }
-  return {
-    col,
-    op: 'IN',
-    val: [toJsonSafeFilterValue(value)],
-  };
-}
-
-/**
- * Chip text for one column. An empty string is labeled before
- * `formatSeriesName`, which would leave it blank. Numbers stay unformatted:
- * the smart number formatter would abbreviate an id or a year.
- */
-function formatPart(
-  col: QueryFormColumn,
-  value: DataRecordValue,
-  coltypeMapping?: Record<string, GenericDataType>,
-): string {
-  if (value === '') {
-    return EMPTY_STRING;
-  }
-  return formatSeriesName(value, {
-    timeFormatter: getTimeFormatter(),
-    coltype: coltypeMapping?.[getColumnLabel(col)],
-  });
-}
-
 function selectionKey(datum: SankeyNodeDatum | SankeyLinkDatum): string {
   return isSankeyLinkDatum(datum)
     ? sankeyLinkKey(datum.sourceValue, datum.targetValue)
@@ -315,12 +253,22 @@ function selectionLabel(
   coltypeMapping?: Record<string, GenericDataType>,
 ): string {
   if (isSankeyLinkDatum(datum)) {
-    const sourceLabel = formatPart(source, datum.sourceValue, coltypeMapping);
-    const targetLabel = formatPart(target, datum.targetValue, coltypeMapping);
+    const sourceLabel = formatCrossFilterDimensionValue(
+      source,
+      datum.sourceValue,
+      { coltypeMapping },
+    );
+    const targetLabel = formatCrossFilterDimensionValue(
+      target,
+      datum.targetValue,
+      { coltypeMapping },
+    );
     return `${sourceLabel} → ${targetLabel}`;
   }
   const column = datum.filterColumn === 'source' ? source : target;
-  return formatPart(column, datum.rawValue, coltypeMapping);
+  return formatCrossFilterDimensionValue(column, datum.rawValue, {
+    coltypeMapping,
+  });
 }
 
 export function getSankeyCrossFilterDataMask({
@@ -377,7 +325,9 @@ export function getSankeyDrillFilters(
           },
         ];
   return columns.map(({ col, value }) => {
-    const formattedVal = formatPart(col, value, coltypeMapping);
+    const formattedVal = formatCrossFilterDimensionValue(col, value, {
+      coltypeMapping,
+    });
     if (value == null) {
       return { col, op: 'IS NULL' as const, formattedVal };
     }

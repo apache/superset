@@ -454,3 +454,65 @@ test('useDatasetsList encodes schemas with spaces and special characters in endp
     value: 'sales%20analytics', // This is what encodeURIComponent produces
   });
 });
+
+test('useDatasetsList fetches datasets for an empty-string schema (e.g. Spanner default schema)', async () => {
+  const getSpy = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    json: {
+      count: 1,
+      result: [{ id: 20, table_name: 'people', schema: '' }],
+    },
+  } as unknown as JsonResponse);
+
+  const { result } = renderHook(() => useDatasetsList(mockDb, ''));
+
+  await waitFor(() => {
+    expect(result.current.datasetNames).toEqual(['people']);
+  });
+
+  expect(getSpy).toHaveBeenCalledTimes(1);
+
+  const callArg = getSpy.mock.calls[0]?.[0]?.endpoint;
+  expect(callArg).toBeDefined();
+
+  const risonParam = new URL(callArg!, 'http://localhost').searchParams.get(
+    'q',
+  );
+  expect(risonParam).toBeTruthy();
+  const decoded = rison.decode(risonParam!) as {
+    filters: Array<{ col: string; opr: string; value: unknown }>;
+  };
+
+  // The empty schema is still sent as a filter
+  expect(decoded.filters.find(f => f.col === 'schema')).toEqual({
+    col: 'schema',
+    opr: 'eq',
+    value: '',
+  });
+});
+
+test('useDatasetsList only filters on catalog when one is selected', async () => {
+  const getSpy = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    json: { count: 0, result: [] },
+  } as unknown as JsonResponse);
+  const catalogFilters = (call: number) => {
+    const endpoint = getSpy.mock.calls[call]?.[0]?.endpoint;
+    const { filters } = rison.decode(
+      new URL(endpoint!, 'http://localhost').searchParams.get('q')!,
+    ) as { filters: Array<{ col: string; value: unknown }> };
+    return filters.filter(f => f.col === 'catalog');
+  };
+
+  const { rerender } = renderHook(
+    ({ catalog }: { catalog: string | null }) =>
+      useDatasetsList(mockDb, undefined, 0, catalog, true),
+    { initialProps: { catalog: null as string | null } },
+  );
+  await waitFor(() => expect(getSpy).toHaveBeenCalledTimes(1));
+  expect(catalogFilters(0)).toEqual([]);
+
+  rerender({ catalog: 'main' });
+  await waitFor(() => expect(getSpy).toHaveBeenCalledTimes(2));
+  expect(catalogFilters(1)).toEqual([
+    { col: 'catalog', opr: 'eq', value: 'main' },
+  ]);
+});

@@ -37,6 +37,60 @@ immediate saves; dataset-only rebinds return a validation error instead of
 clearing saved query roles. Sending the existing dataset ID does not require
 a replacement config.
 
+## Progressive Canvas discovery
+
+With the `CANVAS` feature enabled, `list_widget_types` and
+`get_widget_control_schema` require `can_read` on `Canvas`. Chart read permission
+alone does not grant access to these tools.
+
+Start with `list_widget_types`: its `definition_version` identifies the Canvas
+document format, and each entry's `schema_version` identifies the current props
+schema available for authoring. These are separate contracts; older props that
+can be migrated are not advertised as historical authoring schemas.
+
+Request `get_widget_control_schema` for a selected type. Its response identifies
+the `widget_type`, `schema_version` and `definition_version` alongside the minimal
+root or requested `paths`. Expand optional branches only when needed. Unknown
+types return a structured error and a null `schema_version`.
+
+Cache schemas by widget type and `schema_version`. Refresh discovery before
+using a cached schema to author props; compare the returned version and refetch
+changed schemas. There is no push notification that invalidates an agent's
+cache. Always send the version used to author props as `schemaVersion` in
+`add` and `set_props` draft operations. If the server upgrades between discovery
+and submission, that explicit version lets it migrate the old props. Omitting
+it means the server treats props as written for its current version; it cannot
+infer their version from their shape.
+
+For `filter.select` and `filter.time_range`, MCP schemas retain the types and
+validation constraints for `datasetId`, `semanticViewId` and `column` but omit
+dropdown enumerations. Discover an accessible dataset with `list_datasets`, then
+its filterable or temporal columns with `get_dataset_info`; or a semantic view
+with `list_semantic_views`, then its dimensions with `list_metrics`. The schema
+does not load the entire catalog or column list.
+
+A canvas `dataBinding` or `filter.select` queries one source: a dataset
+(`datasetId`) or a semantic view (`semanticViewId`), never both. For a semantic
+view, also store the `semanticSelectionVersion` that `list_metrics` returned
+with the members used; versioned views refuse a query without it. Semantic views
+take named metrics and dimensions, not SQL filters, and Superset's row level
+security does not apply to them: the semantic layer enforces its own. This does
+not grant source access. Human Canvas forms retain their enriched dropdowns,
+and other widgets retain their dynamic schema branches.
+
+Extension widgets can declare `mcp_static_fields`, a mapping from dynamic field
+paths (for example, `dataBinding/datasetId`) to discovery guidance. The MCP tool
+calls `get_control_schema(..., for_mcp=True)`: declared fields skip their
+enrichers and omit enum constraints while preserving types and validation.
+Other dynamic fields still enrich, and empty dynamic dropdown enums are removed
+before progressive disclosure. A top-level control whose field's
+`json_schema_extra` dict sets both `x-hidden` and `x-preserve-on-omit` is left
+out, because a replacement write that omits such a control keeps its saved
+value. Such a control needs a default, which a widget an agent adds then takes.
+A widget overriding `get_control_schema` must
+accept the `for_mcp` keyword and honor this contract. The default REST path does
+not set `for_mcp`, so human forms retain all enrichers.
+
 ## Progressive source discovery
 
 Discover source summaries before requesting selected members. All operations
@@ -158,6 +212,7 @@ The simplest way to create an MCP tool is using the `@tool` decorator:
 ```python
 from superset_core.mcp.decorators import tool
 
+
 @tool
 def hello_world() -> dict:
     """A simple greeting tool."""
@@ -192,23 +247,25 @@ from datetime import datetime, timezone
 from pydantic import BaseModel, Field
 from superset_core.mcp.decorators import tool
 
+
 class RandomNumberRequest(BaseModel):
     """Request schema for random number generation."""
 
     min_value: int = Field(
         description="Minimum value (inclusive) for random number generation",
         ge=-2147483648,
-        le=2147483647
+        le=2147483647,
     )
     max_value: int = Field(
         description="Maximum value (inclusive) for random number generation",
         ge=-2147483648,
-        le=2147483647
+        le=2147483647,
     )
+
 
 @tool(
     name="example_extension.random_number",
-    tags=["extension", "utility", "random", "generator"]
+    tags=["extension", "utility", "random", "generator"],
 )
 def random_number_generator(request: RandomNumberRequest) -> dict:
     """
@@ -223,7 +280,7 @@ def random_number_generator(request: RandomNumberRequest) -> dict:
         return {
             "status": "error",
             "error": f"min_value ({request.min_value}) cannot be greater than max_value ({request.max_value})",
-            "timestamp": datetime.now(timezone.utc).isoformat()
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
 
     # Generate random number
@@ -235,11 +292,129 @@ def random_number_generator(request: RandomNumberRequest) -> dict:
         "min_value": request.min_value,
         "max_value": request.max_value,
         "range_size": request.max_value - request.min_value + 1,
-        "timestamp": datetime.now(timezone.utc).isoformat()
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 ```
 
 ## Best Practices
+
+### Canvas response links and errors
+
+Canvas tools return absolute URLs using the current workspace's
+`WEBDRIVER_BASEURL_USER_FRIENDLY`, including any configured path prefix.
+Published canvas links use the canonical slug (or ID). Draft links retain
+`#draft=<token>`; committing or discarding a draft returns the published canvas
+link. Creating a canvas with initial operations returns both `url` and
+`draft_url`, and previewing a draft links to that draft's authorized canvas.
+
+Returned Canvas failures retain their validation and revision-conflict recovery
+categories. REST placement queries, `preview_widget`, and `get_canvas_data` share
+query-error classification based on the outermost exception, never its nested
+cause. Datasource, table or database access denials return generic access text
+and `DatasetNotAccessible`; REST returns 403. Query validation, including a
+disallowed SQL subquery, returns `QueryError` and REST 400, even when a nested
+cause is a security exception. Other security refusals retain their status;
+cache-load failures return REST 422. Structured Superset errors preserve their
+status and sanitized details, including parse diagnostics and OAuth reconnect
+metadata. OAuth redirects retain authorization guidance in MCP responses.
+Unexpected failures remain REST 500 with a generic message and server-side
+tracebacks. `get_canvas_data` reports `error` and `error_type` on
+each failed widget without its rows, columns or row count.
+
+Query diagnostics use Superset's existing principal-sensitive sanitizers:
+source-authorized non-guests retain actionable known query diagnostics, while
+guest-sensitive paths apply the existing redaction policy. MCP diagnostic text
+also requires `can_view_query`; security refusals use fixed messages, and missing
+datasets read the same as inaccessible ones. OAuth reconnect guidance remains
+available without query-text permission. This does not grant
+guests Canvas access. Visible non-OAuth MCP query diagnostics retain the `The widget's query failed: `
+prefix so clients can recognize repairable input failures. An invalid saved
+dataset expression may require a dataset change; editing the widget does not
+repair that saved expression.
+
+MCP metrics count returned preview errors as failures. Warnings alone remain
+successful tool results, including an unavailable optional renderer. A successful
+renderer result retains its image and option alongside up to ten actionable
+warning strings, each limited to 500 characters. Warnings require review; tool
+success alone must not be presented as successful visual verification. The
+operator-configured renderer's nonempty string error is an application repair
+hint: it is limited to 500 characters and returned with `RendererError` and the
+resolved option, when that option is an object. These failed renders set
+`rendered: false` and return no image, even if the response contained one.
+Transport, HTTP and decoding failures, non-object responses, and malformed error
+payloads instead return fixed
+guidance that the chart was not visually checked, without publishing exception
+details or an option. Clients can keep these unavailable visual checks as notes
+while treating structured renderer errors as actionable chart problems.
+
+The Canvas client clears prior rows and query text when runtime filter values,
+the binding, or the Canvas, placement, draft or version context changes. A filter
+change starts a new query, so results from the previous selection are hidden while
+it is pending. Background refreshes of the same binding, filter values and context
+retain current rows and query text until a result or denial arrives. Filter
+controls discard old options when their source or context changes; a changed
+binding applies its new default, while draft transitions retain selections for
+unchanged bindings. Canvas and version changes reset parent filter state.
+Delayed responses cannot restore the previous source's state. Unavailable
+canvases and drafts do not return identifying URLs. Canvas tools remain subject
+to the `CANVAS` feature flag and their existing permission checks.
+
+### Canvas placement display metadata
+
+With `CANVAS` enabled, the placement-data REST response includes an additive
+`fields` map alongside `inline_data` and `coltypes` in each dataset. The same map
+is returned by `preview_widget` and sent as top-level `fields` to the configured
+`CANVAS_WIDGET_RENDERER_URL` renderer; `coltypes` is sent alongside it.
+
+```json
+{
+  "fields": {
+    "region": {"role": "dimension", "verbose_name": "Region"},
+    "total_amount": {
+      "role": "metric",
+      "verbose_name": "Total amount",
+      "d3format": ",.2f",
+      "currency": {"symbol": "EUR", "symbolPosition": "suffix"}
+    }
+  }
+}
+```
+
+Keys are actual result-column names, restricted to plain-string saved metric and
+dimension bindings on the table dataset already authorized by the query pipeline.
+Semantic-view hints are unsupported: reading their members can call a provider.
+Metadata is best-effort; an unavailable hint never fails a successful query.
+Ad-hoc metrics do not inherit metadata merely because their labels match saved
+metric names. Names selected as both a metric and a dimension, and duplicate
+result names, have no entry. Only selected fields are returned, including for empty
+results when the query supplies column names. Expressions and the rest of the dataset catalog
+are not included. `coltypes` remains the source of type information.
+
+Each entry requires `role` (`metric` or `dimension`); `verbose_name`, `d3format`
+and `currency` are optional. Format and currency hints apply only to metrics.
+Absent or empty currency metadata is omitted. A currency symbol is passed through
+as saved (ISO code, `AUTO`, or custom text), never inferred; `symbolPosition` is
+optional. There is no default currency and no lookup of currency values for `AUTO`.
+Canvas does not resolve `AUTO`: without detected row currency, the classic currency
+formatter falls back to a plain number, with no symbol.
+The client retains metadata with its corresponding rows and clears or replaces
+both together on binding/context changes, errors and refresh responses.
+
+This transport does not itself change formatting, names, row values, query order
+or stored widget props, and needs no widget schema migration of its own. Older
+servers may omit `fields`; consumers must treat absence as no display hints.
+External preview renderers must explicitly adopt this additive contract before
+using these hints; adding the payload does not by itself implement formatting in
+those renderers. A renderer receives props already upgraded to the widget's
+current schema version: widgets saved before saved metric formats were inherited
+carry `inheritMetricFormats: false`, and like the canvas page, a renderer must not
+apply these hints to them.
+
+New monthly Canvas category axes display `Jan 2003` (`%b %Y`); row values remain
+`YYYY-MM` for templates and `orderBy`, and binding filters compare the raw date
+column. Slider zoom handles on such an axis show the same labels. Use `{value}` to retain canonical
+axis labels, or `{{axisValueLabel}}` in axis-trigger tooltip templates to match the
+tick. Item tooltips stay raw; table `columnDefs[].dateFormat` is opt-in (temporal columns only).
 
 ### Response Format
 
@@ -247,18 +422,10 @@ Use consistent response structures:
 
 ```python
 # Success response
-{
-    "status": "success",
-    "result": "your_data_here",
-    "timestamp": "2024-01-01T00:00:00Z"
-}
+{"status": "success", "result": "your_data_here", "timestamp": "2024-01-01T00:00:00Z"}
 
 # Error response
-{
-    "status": "error",
-    "error": "Clear error message",
-    "timestamp": "2024-01-01T00:00:00Z"
-}
+{"status": "error", "error": "Clear error message", "timestamp": "2024-01-01T00:00:00Z"}
 ```
 
 ### Documentation
@@ -269,7 +436,7 @@ Write clear descriptions and docstrings:
 @tool(
     name="my_extension.process_data",
     description="Process customer data and generate insights. Requires valid customer ID and date range.",
-    tags=["analytics", "customer", "reporting"]
+    tags=["analytics", "customer", "reporting"],
 )
 def process_data(customer_id: int, start_date: str, end_date: str) -> dict:
     """
@@ -346,6 +513,17 @@ validation formatter does not reinterpret domain-error payloads.
 2. **Field constraints**: Check min/max values and string lengths are reasonable
 3. **Required fields**: Verify which parameters are required vs optional
 
+### Tool-owned Validation Guidance
+
+For deliberate input, credential or feature-availability refusals, raise
+`MCPValidationError` from `superset.mcp_service.utils.tool_errors`. Its message
+must be written by Superset, not copied from a caught exception, query engine,
+or provider. Signed-in callers receive this guidance (for example, allowed sort
+columns or how to restart pagination). Embedded guests still receive sanitized
+errors, and provider-originated failures remain generic even if they use this
+exception type. Unexpected `ValueError` exceptions are not caller-facing
+validation and retain a generic error response.
+
 ### Runtime Issues
 
 1. **Error handling**: Add try/catch blocks with clear error messages
@@ -369,6 +547,7 @@ Create interactive prompts using the `@prompt` decorator:
 ```python
 from superset_core.mcp.decorators import prompt
 from fastmcp import Context
+
 
 @prompt("my_extension.workflow_guide")
 async def workflow_guide(ctx: Context) -> str:
@@ -405,7 +584,7 @@ async def workflow_guide(ctx: Context) -> str:
 @prompt(
     "sales_extension.sales_analysis_guide",
     title="Sales Analysis Guide",
-    description="Specialized guidance for sales data analysis workflows"
+    description="Specialized guidance for sales data analysis workflows",
 )
 async def sales_analysis_guide(ctx: Context) -> str:
     """Provides sales-specific analysis guidance and best practices."""
@@ -511,7 +690,7 @@ async def troubleshoot_charts(ctx: Context) -> str:
 async def context_aware_guide(ctx: Context) -> str:
     """Provides guidance based on current user context."""
     # Access user information if available
-    user_info = getattr(ctx, 'user', None)
+    user_info = getattr(ctx, "user", None)
 
     guidance = """# Personalized Analytics Guide\n\n"""
 
@@ -546,6 +725,7 @@ def calculate_metrics(data: dict) -> dict:
     """Calculate advanced analytics metrics."""
     # Implementation here
     pass
+
 
 # Prompt that guides users to the tool
 @prompt("analytics_extension.metrics_guide")
@@ -869,6 +1049,19 @@ Warehouse admission failures (busy errors) fail the whole call, so callers must
 retry rather than treat them as an invalid choice or a partial result.
 `query_not_executed` distinguishes failures before execution from `query_failed`.
 OAuth errors return the existing database authentication guidance for the call.
+
+## Saved metric display formats
+
+Dataset metadata (including paged metric discovery), `list_metrics`, and
+`get_compatible_metrics` expose saved `d3format` and, when configured, `currency`
+with `symbol` and `symbolPosition`. Symbols can be ISO currency codes such as
+`USD` or `EUR`, `AUTO`, or custom text; they are formatting metadata, not currency
+conversion instructions. The `currency` field is omitted when no symbol is
+configured, including empty legacy currency objects. Clients should accept this
+additive optional field. No default currency is inferred from a metric's name
+or numeric datatype. Semantic-view metrics expose `d3format` when their provider
+supplies it; the provider SDK's `Metric` carries no currency, so `currency` is
+omitted for them.
 
 ## Next Steps
 

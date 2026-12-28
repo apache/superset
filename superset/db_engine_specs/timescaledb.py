@@ -18,7 +18,10 @@
 from __future__ import annotations
 
 from superset.db_engine_specs.base import DatabaseCategory
-from superset.db_engine_specs.postgres import PostgresBaseEngineSpec
+from superset.db_engine_specs.postgres import (
+    PostgresBaseEngineSpec,
+    PostgresEngineSpec,
+)
 
 
 class TimescaleDBEngineSpec(PostgresBaseEngineSpec):
@@ -31,6 +34,16 @@ class TimescaleDBEngineSpec(PostgresBaseEngineSpec):
     engine = "timescaledb"
     engine_name = "TimescaleDB"
     default_driver = "psycopg2"
+
+    @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # TimescaleDB runs on PostgreSQL, so the Postgres interval
+        # scaling applies unchanged (see PostgresEngineSpec).
+        return PostgresEngineSpec.epoch_ms_to_dttm()
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        return PostgresEngineSpec.epoch_us_to_dttm()
 
     metadata = {
         "description": (

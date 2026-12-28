@@ -101,6 +101,85 @@ def _convert_decimals(value: Any) -> Any:
     return value
 
 
+def _convert_value(
+    value: Any, convert_big_integers: bool, convert_decimals: bool
+) -> Any:
+    """Convert a single cell to its JSON-compatible form."""
+    # Restore pandas' native scalar boxing without calling hooks on
+    # arbitrary objects or scalar subclasses. Keep longdouble intact:
+    # converting it to float can overflow or lose precision.
+    if type(value) in _NUMPY_NATIVE_TYPES:
+        value = value.item()
+    elif type(value) is np.timedelta64:
+        value = pd.Timedelta(value)
+    elif type(value) is np.datetime64:
+        value = pd.Timestamp(value)
+    if _is_trusted_missing_or_nonfinite(value):
+        return None
+    if convert_big_integers:
+        value = _convert_big_integers(value)
+    if convert_decimals:
+        value = _convert_decimals(value)
+    return value
+
+
+def _integer_values(array: np.ndarray, convert_big_integers: bool) -> list[Any]:
+    """Convert an integer array, as strings if outside JavaScript's safe range."""
+    values = array.tolist()
+    if (
+        convert_big_integers
+        and len(array)
+        and (int(array.max()) > JS_MAX_INTEGER or int(array.min()) < -JS_MAX_INTEGER)
+    ):
+        return [_convert_big_integers(value) for value in values]
+    return values
+
+
+def _float_values(array: np.ndarray) -> list[Any]:
+    """Convert a float array, with NaN and infinities as None."""
+    values = array.tolist()
+    finite = np.isfinite(array)
+    if not finite.all():
+        for index in np.flatnonzero(~finite).tolist():
+            values[index] = None
+    return values
+
+
+def _column_to_values(
+    column: pd.Series, convert_big_integers: bool, convert_decimals: bool
+) -> list[Any]:
+    """
+    Convert one column to a list of JSON-compatible values.
+
+    Plain numeric, boolean, datetime and string columns are converted with
+    whole-array operations, which give the same values as converting each cell
+    but much faster. Every other column, including object columns, goes
+    through ``_convert_value`` one cell at a time.
+    """
+    dtype = column.dtype
+    if isinstance(dtype, np.dtype):
+        if dtype.kind == "b":
+            return column.to_numpy().tolist()
+        if dtype.kind in "iu":
+            return _integer_values(column.to_numpy(), convert_big_integers)
+        # Leave longdouble to the per-cell path, which keeps its precision
+        if dtype.kind == "f" and dtype.itemsize <= 8:
+            return _float_values(column.to_numpy())
+    elif isinstance(dtype, pd.StringDtype):
+        return column.to_numpy(dtype=object, na_value=None).tolist()
+    if dtype.kind == "M":
+        # Datetime columns hold only timestamps and NaT, so isna() runs no
+        # hooks on user objects
+        values = list(column)
+        for index in np.flatnonzero(column.isna().to_numpy()).tolist():
+            values[index] = None
+        return values
+    return [
+        _convert_value(value, convert_big_integers, convert_decimals)
+        for value in column
+    ]
+
+
 def df_to_records(
     dframe: pd.DataFrame,
     *,
@@ -124,32 +203,20 @@ def df_to_records(
         message = "DataFrame columns are not unique, some columns will be omitted."
         logger.warning(message)
         warnings.warn(message, UserWarning, stacklevel=2)
-    # Materialize first, then inspect only exact trusted scalar types. DataFrame
-    # replacement and generic missing-value checks compare object-column values;
-    # an injected value could run ``__eq__`` before the MCP envelope validator.
-    records = [
-        dict(zip(dframe.columns, row, strict=True))
-        for row in dframe.itertuples(index=False, name=None)
+    # Inspect only exact trusted scalar types. DataFrame replacement and generic
+    # missing-value checks compare object-column values; an injected value could
+    # run ``__eq__`` before the MCP envelope validator.
+    # Read the labels once: iterating the column Index again for every row
+    # converts each label again.
+    columns = list(dframe.columns)
+    if not columns:
+        return [{} for _ in range(len(dframe))]
+    # Convert column by column, so that columns with a plain dtype can be
+    # converted as whole arrays instead of one cell at a time
+    values = [
+        _column_to_values(
+            dframe.iloc[:, position], convert_big_integers, convert_decimals
+        )
+        for position in range(len(columns))
     ]
-
-    for record in records:
-        for key, value in dict.items(record):
-            # Restore pandas' native scalar boxing without calling hooks on
-            # arbitrary objects or scalar subclasses. Keep longdouble intact:
-            # converting it to float can overflow or lose precision.
-            if type(value) in _NUMPY_NATIVE_TYPES:
-                value = value.item()
-            elif type(value) is np.timedelta64:
-                value = pd.Timedelta(value)
-            elif type(value) is np.datetime64:
-                value = pd.Timestamp(value)
-            if _is_trusted_missing_or_nonfinite(value):
-                value = None
-            else:
-                if convert_big_integers:
-                    value = _convert_big_integers(value)
-                if convert_decimals:
-                    value = _convert_decimals(value)
-            dict.__setitem__(record, key, value)
-
-    return records
+    return [dict(zip(columns, row, strict=True)) for row in zip(*values, strict=True)]

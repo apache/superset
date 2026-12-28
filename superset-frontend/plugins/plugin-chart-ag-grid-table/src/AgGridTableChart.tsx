@@ -22,9 +22,12 @@ import {
   DataRecord,
   DataRecordValue,
   DateWithFormatter,
+  DTTM_ALIAS,
+  ensureIsArray,
   extractTextFromHTML,
   getTimeFormatterForGranularity,
   isEmptyDateInput,
+  isPhysicalColumn,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import {
@@ -105,6 +108,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     onChartStateChange,
     chartState,
     metricSqlExpressions,
+    columnLabelToNameMap,
     rawSummaryColumns,
     showNumberedColumn,
     headerGroups = [],
@@ -112,6 +116,29 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     onContextMenu,
     formData,
   } = props;
+
+  const grainColumns = useMemo(() => {
+    const result = new Set<string>();
+    if (!isRawRecords && timeGrain) {
+      result.add(DTTM_ALIAS);
+      const physicalGroupByColumns = new Set(
+        ensureIsArray(formData.groupby).filter(isPhysicalColumn),
+      );
+      Object.entries(formData.temporal_columns_lookup ?? {}).forEach(
+        ([column, enabled]) => {
+          if (enabled && physicalGroupByColumns.has(column)) {
+            result.add(column);
+          }
+        },
+      );
+    }
+    return result;
+  }, [
+    formData.groupby,
+    formData.temporal_columns_lookup,
+    isRawRecords,
+    timeGrain,
+  ]);
 
   // The dashboard's layout engine reports a burst of close-but-not-identical
   // width/height values while it settles on initial load. Committing each
@@ -431,6 +458,20 @@ export default function TableChart<D extends DataRecord = DataRecord>(
 
   const activeColumnRef = useRef<string | null>(null);
 
+  const isColumnFilterable = useCallback(
+    (key: string) =>
+      (columns as InputColumn[]).find(col => col.key === key)?.isFilterable !==
+      false,
+    [columns],
+  );
+
+  const isTemporalColumn = useCallback(
+    (key: string) =>
+      (columns as InputColumn[]).find(col => col.key === key)?.dataType ===
+      GenericDataType.Temporal,
+    [columns],
+  );
+
   const handleCellClicked = useCallback(
     (event: CellClickedEvent) => {
       const clickTarget = event.event?.target ?? null;
@@ -440,6 +481,13 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       if (colDef.context?.isMetric || colDef.context?.isPercentMetric) return;
 
       const key = event.column.getColId();
+      // Dataset columns marked not filterable don't emit cross-filters.
+      // Clear the active column too, so the row selection this click makes
+      // doesn't send a filter for a previously clicked column.
+      if (!isColumnFilterable(key)) {
+        activeColumnRef.current = null;
+        return;
+      }
       activeColumnRef.current = key;
 
       // Re-click on already-filtered single selection → untoggle
@@ -457,7 +505,10 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             key,
             values: [],
             timeGrain,
+            grainColumns,
             timestampFormatter,
+            columnLabelToNameMap,
+            isTemporalColumn,
           }).dataMask,
         );
       }
@@ -465,9 +516,14 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     [
       emitCrossFilters,
       isActiveFilterValue,
+      isColumnFilterable,
       setDataMask,
+      columns,
       timeGrain,
+      grainColumns,
       timestampFormatter,
+      columnLabelToNameMap,
+      isTemporalColumn,
     ],
   );
 
@@ -496,11 +552,22 @@ export default function TableChart<D extends DataRecord = DataRecord>(
           key,
           values,
           timeGrain,
+          grainColumns,
           timestampFormatter,
+          columnLabelToNameMap,
+          isTemporalColumn,
         }).dataMask,
       );
     },
-    [emitCrossFilters, setDataMask, timeGrain, timestampFormatter],
+    [
+      emitCrossFilters,
+      setDataMask,
+      timeGrain,
+      timestampFormatter,
+      grainColumns,
+      columnLabelToNameMap,
+      isTemporalColumn,
+    ],
   );
 
   const drillColumns = isUsingTimeComparison
@@ -590,16 +657,20 @@ export default function TableChart<D extends DataRecord = DataRecord>(
 
       onContextMenu(nativeEvent.clientX, nativeEvent.clientY, {
         drillToDetail: drillToDetailFilters,
-        crossFilter: isMetric
-          ? undefined
-          : getCrossFilterDataMask({
-              key,
-              value: cellValue,
-              filters,
-              timeGrain,
-              isActiveFilterValue,
-              timestampFormatter,
-            }),
+        crossFilter:
+          isMetric || !isColumnFilterable(key)
+            ? undefined
+            : getCrossFilterDataMask({
+                key,
+                value: cellValue,
+                filters,
+                timeGrain,
+                grainColumns,
+                isActiveFilterValue,
+                timestampFormatter,
+                columnLabelToNameMap,
+                isTemporalColumn,
+              }),
         drillBy: isMetric
           ? undefined
           : {
@@ -610,6 +681,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                       col: key,
                       op: '==' as any,
                       val: extractTextFromHTML(cellValue),
+                      ...(grainColumns.has(key) ? { grain: timeGrain } : {}),
                     },
               ],
               groupbyFieldName: 'groupby',
@@ -621,9 +693,13 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       isRawRecords,
       drillColumns,
       timeGrain,
+      grainColumns,
       filters,
       isActiveFilterValue,
+      isColumnFilterable,
       timestampFormatter,
+      columnLabelToNameMap,
+      isTemporalColumn,
     ],
   );
 

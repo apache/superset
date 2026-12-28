@@ -65,7 +65,7 @@ def test_epoch_to_dttm() -> None:
     assert OpteryxEngineSpec.epoch_to_dttm().format(col="ts") == "FROM_UNIXTIME(ts)"
     assert (
         OpteryxEngineSpec.epoch_ms_to_dttm().format(col="ts")
-        == "FROM_UNIXTIME((ts/1000))"
+        == "FROM_UNIXTIME(((ts)/1000))"
     )
 
 

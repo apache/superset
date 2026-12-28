@@ -183,9 +183,9 @@ test('open duplicate modal when duplicate button is clicked', async () => {
 
   const table = screen.getByRole('table');
   expect(table).toBeInTheDocument();
-  const duplicateAction = within(table).queryAllByTestId(
+  const [duplicateAction] = within(table).queryAllByTestId(
     'role-list-duplicate-action',
-  )[0];
+  );
   expect(duplicateAction).toBeInTheDocument();
   fireEvent.click(duplicateAction);
   expect(
@@ -198,7 +198,7 @@ test('open edit modal when edit button is clicked', async () => {
 
   const table = screen.getByRole('table');
   expect(table).toBeInTheDocument();
-  const editAction = within(table).queryAllByTestId('role-list-edit-action')[0];
+  const [editAction] = within(table).queryAllByTestId('role-list-edit-action');
   expect(editAction).toBeInTheDocument();
   fireEvent.click(editAction);
   expect(screen.queryByTestId('Edit Role-modal')).toBeInTheDocument();

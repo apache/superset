@@ -58,7 +58,6 @@ class TestRuntimeValidatorNonBlocking:
             x_axis=AxisConfig(format="$,.2f"),  # Currency format for date - mismatch
         )
 
-        # Mock the plugin runtime dispatcher to return format warnings
         with patch(
             "superset.mcp_service.chart.validation.runtime.RuntimeValidator."
             "_validate_plugin_runtime"
@@ -88,7 +87,6 @@ class TestRuntimeValidatorNonBlocking:
             kind="bar",
         )
 
-        # Mock the plugin runtime dispatcher to return cardinality warnings
         with patch(
             "superset.mcp_service.chart.validation.runtime.RuntimeValidator."
             "_validate_plugin_runtime"
@@ -118,7 +116,6 @@ class TestRuntimeValidatorNonBlocking:
             kind="line",  # Line chart for categorical data
         )
 
-        # Mock the chart type suggester to return suggestions
         with patch(
             "superset.mcp_service.chart.validation.runtime.RuntimeValidator."
             "_validate_chart_type"
@@ -149,7 +146,6 @@ class TestRuntimeValidatorNonBlocking:
             x_axis=AxisConfig(format="smart_date"),  # Wrong format for user_id
         )
 
-        # Mock plugin runtime and chart type validators to return warnings
         with (
             patch(
                 "superset.mcp_service.chart.validation.runtime.RuntimeValidator."
@@ -205,7 +201,6 @@ class TestRuntimeValidatorNonBlocking:
                 config, 1
             )
 
-            # Verify warnings were logged
             assert mock_logger.info.called
             assert is_valid is True
             # Warnings are returned as metadata

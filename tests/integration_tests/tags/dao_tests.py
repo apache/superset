@@ -120,7 +120,6 @@ class TestTagsDAO(SupersetTestCase):
 
     @pytest.mark.usefixtures("load_world_bank_dashboard_with_slices")
     @pytest.mark.usefixtures("with_tagging_system_feature")
-    # test create tag
     def test_create_tagged_objects(self):
         # test that a tag can be added if it has ':' in it
         TagDAO.create_custom_tagged_objects(
@@ -157,7 +156,6 @@ class TestTagsDAO(SupersetTestCase):
     @pytest.mark.usefixtures("load_world_bank_dashboard_with_slices")
     @pytest.mark.usefixtures("with_tagging_system_feature")
     @pytest.mark.usefixtures("create_tags")
-    # test get objects from tag
     def test_get_objects_from_tag(self):
         self.login(ADMIN_USERNAME)
         # create tagged objects
@@ -171,13 +169,11 @@ class TestTagsDAO(SupersetTestCase):
         self.insert_tagged_object(
             object_id=dashboard_id, object_type=ObjectType.dashboard, tag_id=tag.id
         )
-        # get objects
         tagged_objects = TagDAO.get_tagged_objects_by_tag_names(
             ["example_tag_1", "example_tag_2"]
         )
         assert len(tagged_objects) == 1
 
-        # test get objects from tag with type
         tagged_objects = TagDAO.get_tagged_objects_by_tag_names(
             ["example_tag_1", "example_tag_2"], obj_types=["dashboard", "chart"]
         )
@@ -186,7 +182,6 @@ class TestTagsDAO(SupersetTestCase):
             ["example_tag_1", "example_tag_2"], obj_types=["chart"]
         )
         assert len(tagged_objects) == 0
-        # test get all objects
         num_charts = (
             db.session.query(Slice)
             .join(
@@ -219,14 +214,12 @@ class TestTagsDAO(SupersetTestCase):
             obj_types=["dashboard", "chart"]
         )
         assert len(tagged_objects) == num_charts_and_dashboards
-        # test objects are retrieved by type
         tagged_objects = TagDAO.get_tagged_objects_by_tag_names(obj_types=["chart"])
         assert len(tagged_objects) == num_charts
 
     @pytest.mark.usefixtures("load_world_bank_dashboard_with_slices")
     @pytest.mark.usefixtures("with_tagging_system_feature")
     @pytest.mark.usefixtures("create_tags")
-    # test get objects from tag
     def test_get_objects_from_tag_with_id(self):
         self.login(ADMIN_USERNAME)
         # create tagged objects
@@ -242,11 +235,9 @@ class TestTagsDAO(SupersetTestCase):
         self.insert_tagged_object(
             object_id=dashboard_id, object_type=ObjectType.dashboard, tag_id=tag_1.id
         )
-        # get objects
         tagged_objects = TagDAO.get_tagged_objects_by_tag_ids(tag_ids)
         assert len(tagged_objects) == 1
 
-        # test get objects from tag with type
         tagged_objects = TagDAO.get_tagged_objects_by_tag_ids(
             tag_ids, obj_types=["dashboard", "chart"]
         )

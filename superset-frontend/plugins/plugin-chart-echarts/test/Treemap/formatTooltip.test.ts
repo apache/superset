@@ -92,7 +92,7 @@ test.each([
     chartProps as EchartsTreemapChartProps,
   );
   const series = echartOptions.series as { data: TreemapNode[] }[];
-  const root = series[0].data[0];
+  const [root] = series[0].data;
   const parent = groupby.length === 2 ? root.children![0] : root;
   const tooltip = echartOptions.tooltip as {
     formatter: (params: TreemapSeriesCallbackDataParams) => string;

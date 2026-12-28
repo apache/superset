@@ -18,13 +18,15 @@
  */
 import {
   DataRecordValue,
-  getColumnLabel,
-  getTimeFormatter,
   QueryFormColumn,
   QueryObjectFilterClause,
 } from '@superset-ui/core';
-import { NULL_STRING } from '../constants';
-import { formatSeriesName } from '../utils/series';
+import { EMPTY_STRING, NULL_STRING } from '../constants';
+import {
+  dimensionFilter,
+  formatCrossFilterDimensionValue,
+  toKeyPart,
+} from '../utils/crossFilter';
 
 /** Scatter point payload: [x, y, size, entity, series]. */
 export type BubbleDatum = [
@@ -39,15 +41,9 @@ export const ENTITY_INDEX = 3;
 export const SERIES_INDEX = 4;
 
 /**
- * Display text for an empty string. Matches `optionLabel` in
- * `src/utils/common.ts`; this plugin cannot import that module.
- */
-export const EMPTY_STRING = '<empty string>';
-
-/**
- * Human-readable text for a dimension value, used for series names, tooltips
- * and the cross-filter chip. `null` and `''` stay distinguishable because they
- * produce different filters (`IS NULL` vs `IN ['']`).
+ * Human-readable text for a dimension value, used for series names and
+ * tooltips. `null` and `''` stay distinguishable because they produce
+ * different filters (`IS NULL` vs `IN ['']`).
  */
 export function formatBubbleValue(value: DataRecordValue): string {
   if (value == null) {
@@ -59,18 +55,6 @@ export function formatBubbleValue(value: DataRecordValue): string {
 
 export function isBubbleDatum(value: unknown): value is BubbleDatum {
   return Array.isArray(value) && value.length > SERIES_INDEX;
-}
-
-function toKeyPart(
-  value: DataRecordValue | undefined,
-): string | number | boolean | null {
-  if (value == null) {
-    return null;
-  }
-  if (typeof value === 'bigint') {
-    return value.toString();
-  }
-  return value instanceof Date ? value.toISOString() : value;
 }
 
 /**
@@ -91,28 +75,8 @@ export function getBubbleCrossFilterKey(
 
 type CrossFilterLabelFormat = {
   coltypeMapping?: Record<string, number>;
-  timeFormatter?: ReturnType<typeof getTimeFormatter>;
+  timeFormat?: string;
 };
-
-/**
- * Chip text for one dimension. An empty string is labeled before
- * `formatSeriesName`, which would leave it blank. Temporal values use the
- * same time formatter as the drill filters. Numbers are left unformatted:
- * the smart number formatter would abbreviate an id or a year.
- */
-function formatCrossFilterPart(
-  col: QueryFormColumn,
-  value: DataRecordValue,
-  format: CrossFilterLabelFormat,
-): string {
-  if (value === '') {
-    return EMPTY_STRING;
-  }
-  return formatSeriesName(value, {
-    timeFormatter: format.timeFormatter,
-    coltype: format.coltypeMapping?.[getColumnLabel(col)],
-  });
-}
 
 export function getBubbleCrossFilterLabel(
   entity: QueryFormColumn,
@@ -121,50 +85,15 @@ export function getBubbleCrossFilterLabel(
   seriesValue: DataRecordValue | undefined,
   format: CrossFilterLabelFormat,
 ): string {
-  const entityPart = formatCrossFilterPart(entity, entityValue, format);
+  const entityPart = formatCrossFilterDimensionValue(
+    entity,
+    entityValue,
+    format,
+  );
   if (!series) {
     return entityPart;
   }
-  return `${entityPart}, ${formatCrossFilterPart(series, seriesValue ?? null, format)}`;
-}
-
-export function getSelectedBubbleKeys(selectedValues: unknown): string[] {
-  if (!selectedValues) {
-    return [];
-  }
-  if (Array.isArray(selectedValues)) {
-    return selectedValues.map(value => String(value));
-  }
-  if (typeof selectedValues === 'object') {
-    return Object.values(selectedValues as Record<string, unknown>).map(value =>
-      String(value),
-    );
-  }
-  return [];
-}
-
-/**
- * `bigint` throws in `JSON.stringify`, and the data mask is serialized into
- * dashboard state and the chart-data request.
- */
-export function toJsonSafeFilterValue(
-  value: Exclude<DataRecordValue, null>,
-): Exclude<DataRecordValue, null | bigint> {
-  return typeof value === 'bigint' ? value.toString() : value;
-}
-
-function dimensionFilter(
-  col: QueryFormColumn,
-  value: DataRecordValue,
-): QueryObjectFilterClause {
-  if (value == null) {
-    return { col, op: 'IS NULL' };
-  }
-  return {
-    col,
-    op: 'IN',
-    val: [toJsonSafeFilterValue(value)],
-  };
+  return `${entityPart}, ${formatCrossFilterDimensionValue(series, seriesValue ?? null, format)}`;
 }
 
 export function getBubbleCrossFilterDataMask({
@@ -195,7 +124,7 @@ export function getBubbleCrossFilterDataMask({
     seriesValue,
     {
       coltypeMapping,
-      timeFormatter: getTimeFormatter(dateFormat),
+      timeFormat: dateFormat,
     },
   );
   const filters: QueryObjectFilterClause[] =

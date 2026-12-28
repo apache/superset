@@ -39,6 +39,7 @@ import {
   SAVE_TYPE_OVERWRITE,
   SAVE_TYPE_NEWDASHBOARD,
 } from 'src/dashboard/util/constants';
+import { TagType, TagTypeEnum } from 'src/components/Tag/TagType';
 
 type SaveType = typeof SAVE_TYPE_OVERWRITE | typeof SAVE_TYPE_NEWDASHBOARD;
 
@@ -106,6 +107,7 @@ function SaveModal({
   };
 
   const saveDashboard = () => {
+    const trimmedNewDashName = newDashName.trim();
     // check refresh frequency is for current session or persist
     const refreshFrequencyToUse = shouldPersistRefreshFrequency
       ? refreshFrequency
@@ -116,7 +118,9 @@ function SaveModal({
       certification_details: dashboardInfo.certification_details,
       css: customCss,
       dashboard_title:
-        saveType === SAVE_TYPE_NEWDASHBOARD ? newDashName : dashboardTitle,
+        saveType === SAVE_TYPE_NEWDASHBOARD
+          ? trimmedNewDashName
+          : dashboardTitle,
       duplicate_slices: duplicateSlices,
       last_modified_time: lastModifiedTime,
       editors: dashboardInfo.editors,
@@ -131,7 +135,19 @@ function SaveModal({
       data.viewers = dashboardInfo.viewers;
     }
 
-    if (saveType === SAVE_TYPE_NEWDASHBOARD && !newDashName) {
+    // Overwriting updates the dashboard in place: an omitted slug, description
+    // or tags is cleared, and an omitted theme change is not persisted. A copy
+    // must not send them, as the slug is unique.
+    if (saveType === SAVE_TYPE_OVERWRITE) {
+      data.slug = dashboardInfo.slug;
+      data.description = dashboardInfo.description;
+      data.tags = (dashboardInfo.tags || []).filter(
+        (item: TagType) => item.type === TagTypeEnum.Custom || !item.type,
+      );
+      data.theme_id = dashboardInfo.theme?.id ?? null;
+    }
+
+    if (saveType === SAVE_TYPE_NEWDASHBOARD && !trimmedNewDashName) {
       addDangerToast(t('You must pick a name for the new dashboard'));
     } else {
       onSave(data, dashboardId, saveType);

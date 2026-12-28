@@ -18,6 +18,8 @@
  */
 import {
   render,
+  screen,
+  userEvent,
   waitFor,
   cleanup,
 } from '../../../../spec/helpers/testing-library';
@@ -27,6 +29,7 @@ import {
   DTTM_ALIAS,
   getTimeFormatter,
   TimeGranularity,
+  VizType,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import { logging } from '@apache-superset/core/utils';
@@ -233,6 +236,168 @@ function getLatestHeight() {
   return getLatestEchartProps().height;
 }
 
+test.each([VizType.Line, VizType.Scatter])(
+  'highlight uses author selection, restores the chart, and hides when disabled for %s',
+  async vizType => {
+    const user = userEvent.setup();
+    const formData = {
+      ...defaultFormData,
+      vizType,
+      showLegend: true,
+      legendType: LegendType.Scroll,
+      showHighlightLegend: true,
+      highlightDeselectedSeries: ['Beta'],
+      highlightOpacity: 0.25,
+    };
+    const series = ['Alpha', 'Beta'].map(name => ({
+      name,
+      type: vizType === VizType.Scatter ? 'scatter' : 'line',
+    }));
+    const chartProps = {
+      ...defaultProps,
+      echartOptions: { series } as EChartsCoreOption,
+      formData,
+    };
+    const { rerender } = render(<EchartsTimeseries {...chartProps} />);
+    const originalSeries = getLatestEchartProps().echartOptions.series;
+    const highlightButton = screen.getByRole('button', { name: 'Highlight' });
+
+    await user.click(highlightButton);
+    expect(getLatestEchartProps().echartOptions.series).toEqual([
+      expect.objectContaining({ name: 'Alpha' }),
+      expect.objectContaining({
+        name: 'Beta',
+        itemStyle: { opacity: 0.25 },
+      }),
+    ]);
+    expect(highlightButton).toHaveAttribute('aria-pressed', 'true');
+
+    await user.click(highlightButton);
+    expect(getLatestEchartProps().echartOptions.series).toEqual(originalSeries);
+    expect(highlightButton).toHaveAttribute('aria-pressed', 'false');
+
+    rerender(
+      <EchartsTimeseries
+        {...chartProps}
+        formData={{ ...formData, showHighlightLegend: false }}
+      />,
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Highlight' }),
+    ).not.toBeInTheDocument();
+  },
+);
+
+test.each([
+  [LegendOrientation.Top, 2, '0px', '98px'],
+  [LegendOrientation.Right, 74, '38px', '8px'],
+])(
+  'positions %s scroll legend controls clear of the zoom toolbox',
+  async (orientation, legendTop, controlsTop, controlsRight) => {
+    render(
+      <EchartsTimeseries
+        {...defaultProps}
+        echartOptions={{
+          legend: { data: ['Alpha', 'Beta'] },
+        }}
+        formData={{
+          ...defaultFormData,
+          legendOrientation: orientation,
+          legendType: LegendType.Scroll,
+          showLegend: true,
+          zoomable: true,
+        }}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('scroll-legend-controls')).toHaveStyle({
+        right: controlsRight,
+        top: controlsTop,
+      });
+      expect(getLatestEchartProps().echartOptions.legend).toMatchObject({
+        top: legendTop,
+      });
+    });
+  },
+);
+
+test('keeps the top axis title clear of the right legend controls', () => {
+  const props = {
+    ...defaultProps,
+    width: 174,
+    echartOptions: {
+      legend: { data: ['Alpha', 'Beta'] },
+      yAxis: {
+        name: 'Number of observations per group',
+        nameLocation: 'end',
+        nameTruncate: { maxWidth: 85 },
+      },
+    },
+    formData: {
+      ...defaultFormData,
+      vizType: VizType.Line,
+      legendOrientation: LegendOrientation.Right,
+      legendType: LegendType.Scroll,
+      showLegend: true,
+    },
+  };
+  const { rerender } = render(<EchartsTimeseries {...props} />);
+  expect(getLatestEchartProps().echartOptions.yAxis).toMatchObject({
+    nameTruncate: { maxWidth: 74 },
+  });
+  rerender(
+    <EchartsTimeseries
+      {...props}
+      formData={{ ...props.formData, showHighlightLegend: true }}
+    />,
+  );
+  expect(getLatestEchartProps().echartOptions.yAxis).toMatchObject({
+    nameTruncate: { maxWidth: 42 },
+  });
+  expect(props.echartOptions.yAxis.nameTruncate.maxWidth).toBe(85);
+});
+
+test('reserves a row for a top title that moves with wide Y ticks', () => {
+  const yAxis = {
+    name: 'Number of observations per group',
+    nameLocation: 'end',
+    axisLabel: { width: 69, overflow: 'truncate' },
+    nameTruncate: { maxWidth: 85 },
+  };
+  const props = {
+    ...defaultProps,
+    width: 174,
+    echartOptions: { legend: { data: ['Alpha', 'Beta'] }, yAxis },
+    formData: {
+      ...defaultFormData,
+      legendOrientation: LegendOrientation.Right,
+      legendType: LegendType.Scroll,
+      showLegend: true,
+    },
+  };
+  const { rerender } = render(<EchartsTimeseries {...props} />);
+  expect(screen.getByTestId('scroll-legend-controls')).toHaveStyle({
+    top: '28px',
+  });
+  expect(getLatestEchartProps().echartOptions.legend).toMatchObject({
+    top: 64,
+  });
+
+  // Multi-axis options use their own layout and must remain an array.
+  const axes = [yAxis, { position: 'right' }];
+  rerender(
+    <EchartsTimeseries
+      {...props}
+      echartOptions={{ ...props.echartOptions, yAxis: axes }}
+    />,
+  );
+  expect(getLatestEchartProps().echartOptions.yAxis).toEqual(axes);
+  expect(screen.getByTestId('scroll-legend-controls')).toHaveStyle({
+    top: '0px',
+  });
+});
+
 test('observes extra control height changes when ResizeObserver is available', async () => {
   const disconnectSpy = jest.fn();
   const observeSpy = jest.fn();
@@ -430,7 +595,7 @@ test('emits cross-filter on X-axis value when no dimensions and categorical X-ax
     advanceClickTimer();
 
     // Verify the cross-filter uses the X-axis column and value, not the metric
-    const dataMaskCall = setDataMaskMock.mock.calls[0][0];
+    const [[dataMaskCall]] = setDataMaskMock.mock.calls;
     expect(dataMaskCall.extraFormData.filters).toEqual([
       {
         col: 'category_column', // X-axis column
@@ -1355,7 +1520,7 @@ test('emits cross-filter on the category value for a horizontal categorical bar'
     advanceClickTimer();
 
     // Must filter on the category ('Product A'), not the metric value (100)
-    const dataMaskCall = setDataMaskMock.mock.calls[0][0];
+    const [[dataMaskCall]] = setDataMaskMock.mock.calls;
     expect(dataMaskCall.extraFormData.filters).toEqual([
       {
         col: 'category_column',
@@ -1405,7 +1570,7 @@ test('context menu cross-filter is available for a temporal bar point', async ()
     expect(onContextMenuMock).toHaveBeenCalled();
   });
 
-  const { crossFilter } = onContextMenuMock.mock.calls[0][2];
+  const [[, , { crossFilter }]] = onContextMenuMock.mock.calls;
   expect(crossFilter.dataMask.extraFormData.filters).toEqual([
     {
       col: 'ds',
@@ -1457,7 +1622,7 @@ test('context menu cross-filter uses the category value for a horizontal categor
     });
 
     // The cross-filter must use the category ('Product A'), not the metric (100)
-    const { crossFilter } = onContextMenuMock.mock.calls[0][2];
+    const [[, , { crossFilter }]] = onContextMenuMock.mock.calls;
     expect(crossFilter.dataMask.extraFormData.filters).toEqual([
       {
         col: 'category_column',
@@ -1507,7 +1672,7 @@ test('drillBy filters by time bucket when a categorical axis is forced onto a te
     expect(onContextMenuMock).toHaveBeenCalled();
   });
 
-  const { drillBy } = onContextMenuMock.mock.calls[0][2];
+  const [[, , { drillBy }]] = onContextMenuMock.mock.calls;
   expect(drillBy.xAxisFilters).toEqual([
     {
       col: 'order_date',
@@ -1555,7 +1720,7 @@ test('drillBy uses the swapped data index for a horizontal time-based axis', asy
     expect(onContextMenuMock).toHaveBeenCalled();
   });
 
-  const { drillBy } = onContextMenuMock.mock.calls[0][2];
+  const [[, , { drillBy }]] = onContextMenuMock.mock.calls;
   expect(drillBy.xAxisFilters).toEqual([
     {
       col: 'order_date',
@@ -1593,7 +1758,7 @@ test('Drill by uses the dashboard time grain for the clicked time-axis bucket', 
   });
 
   expect(onContextMenu).toHaveBeenCalledTimes(1);
-  const { drillBy, drillToDetail } = onContextMenu.mock.calls[0][2];
+  const [[, , { drillBy, drillToDetail }]] = onContextMenu.mock.calls;
   // A legacy '__timestamp' bucket resolves to the time column the query
   // groups by, including a dashboard Time Column override.
   expect(drillBy.xAxisFilters).toEqual([

@@ -20,6 +20,7 @@ import socket
 import ssl
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import partial
 from typing import Any
 from uuid import uuid4
 
@@ -41,6 +42,8 @@ from superset.commands.exceptions import (
     ForbiddenError,
     ImportFailedError,
 )
+from superset.commands.importers.v1.data_loads import data_load_error_context
+from superset.databases.error_provenance import is_database_engine_error
 from superset.databases.utils import make_url_safe
 from superset.db_engine_specs.exceptions import SupersetDBAPIError
 from superset.errors import SupersetErrorType
@@ -63,6 +66,14 @@ class ImportBundleError(ImportFailedError):
     """A bundle is missing a required asset."""
 
     status = 400
+
+
+class _ServerSideMessage(str):
+    """Recovery text for a failure that is the server's fault, not the user's.
+
+    The client still gets a 4xx with actionable text; the marker only tells
+    ``_asset_error`` to log the failure at ERROR.
+    """
 
 
 def _exception_chain(ex: Exception) -> list[Exception]:
@@ -144,6 +155,32 @@ def _database_error_type(
         return None
 
 
+def _is_metadata_storage_error(ex: Exception) -> bool:
+    """
+    Whether ``ex`` is a SQLAlchemy ``DBAPIError`` that no Database connection's
+    engine marked.
+
+    The check is on the error's origin, not on which database raised it: the
+    engines ``Database._get_sqla_engine`` builds mark the errors they raise
+    (``superset.databases.error_provenance``), and nothing else does. An
+    unmarked database error, such as a failed flush of the imported asset to
+    Superset's metadata storage, is an unexpected failure and not a problem
+    with the connection being imported.
+    """
+    return isinstance(ex, DBAPIError) and not is_database_engine_error(ex)
+
+
+def _forbidden_message(ex: ForbiddenError) -> str:
+    """Return the refusal's reason, followed by exactly one recovery step."""
+    if ex.includes_recovery:
+        return ex.message
+    return _(
+        "%(reason)s Ask the asset owner or an administrator for the required "
+        "access, then retry.",
+        reason=ex.message,
+    )
+
+
 def _recovery_message(ex: Exception, config: dict[str, Any]) -> str | None:
     """Return a fixed recovery message for a recognized failure."""
     if isinstance(ex, NoSuchModuleError) or (
@@ -154,11 +191,7 @@ def _recovery_message(ex: Exception, config: dict[str, Any]) -> str | None:
             " install the required driver, then retry the import."
         )
     if isinstance(ex, ForbiddenError):
-        return _(
-            "%(reason)s Ask the asset owner or an administrator for the required "
-            "access, then retry.",
-            reason=ex.message,
-        )
+        return _forbidden_message(ex)
     if isinstance(ex, SupersetSecurityException):
         return _(
             "You do not have permission to import this asset. Ask its owner "
@@ -195,9 +228,15 @@ def _recovery_message(ex: Exception, config: dict[str, Any]) -> str | None:
             "retry."
         )
     if isinstance(ex, (TimeoutError, SQLAlchemyTimeoutError)):
-        return _(
+        message = _(
             "The database connection timed out. Check database availability "
             "and network access, then retry the import."
+        )
+        # An exhausted connection pool is a server-side capacity problem.
+        return (
+            _ServerSideMessage(message)
+            if isinstance(ex, SQLAlchemyTimeoutError)
+            else message
         )
 
     if config and any(
@@ -211,6 +250,13 @@ def _recovery_message(ex: Exception, config: dict[str, Any]) -> str | None:
             "settings, then retry the import."
         )
     return _database_recovery_message(ex, config)
+
+
+def _is_driver_error(ex: Exception) -> bool:
+    """Whether the failure was raised by a database driver or its connection."""
+    return not isinstance(ex, IntegrityError) and isinstance(
+        ex, (DBAPIError, SupersetDBAPIError, ConnectionError)
+    )
 
 
 def _database_recovery_message(ex: Exception, config: dict[str, Any]) -> str | None:
@@ -256,15 +302,13 @@ def _database_recovery_message(ex: Exception, config: dict[str, Any]) -> str | N
             "that it exists in the destination connection and that the "
             "database account can access it, then retry."
         )
-    if (
-        config
-        and not isinstance(ex, IntegrityError)
-        and isinstance(ex, (DBAPIError, SupersetDBAPIError, ConnectionError))
-    ):
-        return _(
-            "A database operation failed. Test the destination database "
-            "connection and check its credentials and permissions. If it "
-            "still fails, contact an administrator with the reference below."
+    if config and _is_driver_error(ex):
+        return _ServerSideMessage(
+            _(
+                "A database operation failed. Test the destination database "
+                "connection and check its credentials and permissions. If it "
+                "still fails, contact an administrator with the reference below."
+            )
         )
     return None
 
@@ -276,10 +320,18 @@ def import_error_context(
     *,
     use_existing: bool = True,
 ) -> Iterator[None]:
-    """Add safe context while retaining validation and credential prompt contracts."""
+    """
+    Add safe context while retaining validation and credential prompt contracts.
+
+    A data load deferred inside the block (see ``deferred_data_loads``) runs
+    after the block has closed. Its failure is reported with the asset name
+    and connection resolved here, so it reads like a failure inside the block
+    and needs no further lookup when the load runs.
+    """
     # Importers consume fields such as sqlalchemy_uri from the input mapping.
     # Retain the engine identity for errors raised after that mutation.
     config = (database_config or {}).copy()
+    stand_in_uri = False
     if config:
         # A UUID match can reuse a connection whose name and URI differ from
         # the source export. Resolve context before an import can mutate it.
@@ -288,34 +340,126 @@ def import_error_context(
             if config.get("uuid") and use_existing
             else None
         )
-        name = (
-            existing.database_name
-            if existing and security_manager.can_access_database(existing)
-            else config.get("database_name")
+        # The matched connection describes the failure only when the caller
+        # can access it; otherwise the imported file's own name and URI do.
+        accessible = (
+            existing
+            if existing is not None and security_manager.can_access_database(existing)
+            else None
         )
+        name = accessible.database_name if accessible else config.get("database_name")
         if name:
             asset = (
                 _('database "%(name)s" (%(file)s)', name=name, file=asset)
                 if asset.startswith("databases/")
                 else _('%(file)s (database "%(name)s")', name=name, file=asset)
             )
-        if existing:
-            config["sqlalchemy_uri"] = existing.sqlalchemy_uri
+        # When the matched connection is inaccessible, the bundle's URI is a
+        # deliberate stand-in for classifying the failure. The importer may
+        # still use the stored engine; with the same UUID the two engines
+        # almost always match.
+        if accessible:
+            config["sqlalchemy_uri"] = accessible.sqlalchemy_uri
+        else:
+            stand_in_uri = existing is not None
+    report = partial(_report_errors, asset, config, stand_in_uri)
+    with data_load_error_context(report), report():
+        yield
+
+
+@contextmanager
+def _report_errors(
+    asset: str, config: dict[str, Any], stand_in_uri: bool
+) -> Iterator[None]:
+    """Raise the block's unexpected errors and refusals as ``ImportAssetError``."""
     try:
         yield
     except CommandException as ex:
         if not isinstance(ex, ForbiddenError):
             raise
-        raise _asset_error(ex, asset, config) from ex
+        raise _asset_error(ex, asset, config, stand_in_uri=stand_in_uri) from ex
     except Exception as ex:
-        raise _asset_error(ex, asset, config) from ex
+        raise _asset_error(ex, asset, config, stand_in_uri=stand_in_uri) from ex
 
 
-def _asset_error(ex: Exception, asset: str, config: dict[str, Any]) -> ImportAssetError:
+def import_databases(
+    configs: dict[str, Any],
+    database_uuids: set[str] | None = None,
+    *,
+    overwrite: bool = False,
+    partial_secure_extra: bool = False,
+) -> tuple[dict[str, int], dict[str, dict[str, Any]]]:
+    """
+    Import a bundle's database files, each inside an ``import_error_context``.
+
+    ``database_uuids`` limits the import to those databases; ``None`` imports
+    every ``databases/`` file. With ``overwrite``, the file replaces a stored
+    connection's name and URI, so the stored ones don't describe a failure.
+
+    Returns two maps keyed by the imported database's UUID: its id, and a copy
+    of its config taken before ``import_database`` consumes it. Pass that copy
+    as the ``database_config`` of the context around each dependent asset.
+    """
+    # The database importer package imports this module, so a module-level
+    # import would be circular.
+    # pylint: disable=import-outside-toplevel
+    from superset.commands.database.importers.v1.utils import import_database
+
+    database_ids: dict[str, int] = {}
+    database_configs: dict[str, dict[str, Any]] = {}
+    for file_name, config in configs.items():
+        if file_name.startswith("databases/") and (
+            database_uuids is None or config["uuid"] in database_uuids
+        ):
+            # Keep engine metadata after import_database consumes the config.
+            database_config = config.copy()
+            with import_error_context(
+                file_name, database_config, use_existing=not overwrite
+            ):
+                database = import_database(
+                    config,
+                    overwrite=overwrite,
+                    partial_secure_extra=partial_secure_extra,
+                )
+            database_ids[str(database.uuid)] = database.id
+            database_configs[str(database.uuid)] = database_config
+    return database_ids, database_configs
+
+
+def _asset_error(
+    ex: Exception,
+    asset: str,
+    config: dict[str, Any],
+    *,
+    stand_in_uri: bool = False,
+) -> ImportAssetError:
     """Log the original failure and return only approved text to the client."""
     reference = uuid4().hex
-    recovery = _recovery_message(ex, config)
-    logger.exception("Import failed for %s (reference %s)", asset, reference)
+    recovery = None if _is_metadata_storage_error(ex) else _recovery_message(ex, config)
+    # A driver error classified from a stand-in URI came from the stored
+    # connection, which the caller can't inspect or repair. Keep the client
+    # text, but mark it server-side so the log level doesn't depend on who
+    # ran the import.
+    if recovery and stand_in_uri and _is_driver_error(ex):
+        recovery = _ServerSideMessage(recovery)
+    status = (
+        403
+        if isinstance(ex, (ForbiddenError, SupersetSecurityException))
+        else (400 if recovery else 500)
+    )
+    # 4xx cases are expected user/permission/config errors already surfaced
+    # with actionable text below; only genuinely unexpected failures (5xx)
+    # need ERROR-level logging, since that's what external log-based alerting
+    # (e.g. an error monitor's log handler) treats as a reportable event. The
+    # exception is a 4xx whose cause is server-side (pool exhaustion, or an
+    # unclassified database error): the client text is kept, but it is logged
+    # at ERROR so it stays visible to that alerting.
+    if status >= 500 or isinstance(recovery, _ServerSideMessage):
+        logger.exception("Import failed for %s (reference %s)", asset, reference)
+    else:
+        logger.warning(
+            "Import failed for %s (reference %s)", asset, reference, exc_info=True
+        )
     error = ImportAssetError(
         _(
             "Could not import %(asset)s. %(recovery)s Reference: %(reference)s",
@@ -328,9 +472,5 @@ def _asset_error(ex: Exception, asset: str, config: dict[str, Any]) -> ImportAss
             reference=reference,
         )
     )
-    error.status = (
-        403
-        if isinstance(ex, (ForbiddenError, SupersetSecurityException))
-        else (400 if recovery else 500)
-    )
+    error.status = status
     return error

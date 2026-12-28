@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import memoizeOne from 'memoize-one';
+import { memoizeOne } from 'memoize-one';
 import { t } from '@apache-superset/core/translation';
 import {
   ComparisonType,
@@ -45,13 +45,16 @@ import {
   ConditionalFormattingConfig,
   getColorFormatters,
   ColorSchemeEnum,
+  getBasicColorStyle,
   normalizeColumnConfigKeys,
   getKnownColumnConfigKeys,
   resolveHeaderGroups,
   toTotalsAggregate,
 } from '@superset-ui/chart-controls';
+import getColumnLabelToNameMap from './utils/getColumnLabelToNameMap';
 import isEqualColumns from './utils/isEqualColumns';
 import { BASIC_COLOR_FORMATTERS_ROW_KEY } from './consts';
+import { getPercentWindowRowLimit } from './buildQuery';
 import {
   DataColumnMeta,
   TableChartProps,
@@ -416,6 +419,13 @@ const processColumns = memoizePerChart(function processColumns(
     queriesData,
   } = props;
   const granularity = extractTimegrain(props.rawFormData);
+  const filterableByColumnName = new Map(
+    (props.datasource?.columns ?? []).map(col => [
+      col.column_name,
+      col.filterable,
+    ]),
+  );
+  const columnLabelToNameMap = getColumnLabelToNameMap(props.rawFormData);
   const {
     data: records,
     colnames,
@@ -534,6 +544,10 @@ const processColumns = memoizePerChart(function processColumns(
         config,
         description,
         currencyCodeColumn,
+        // A renamed adhoc column follows the dataset column it selects.
+        isFilterable: filterableByColumnName.get(
+          columnLabelToNameMap[key] ?? key,
+        ),
       };
     })
     .sort((a, b) => {
@@ -651,32 +665,7 @@ const transformProps = (
   const calculateBasicStyle = (
     percentDifferenceNum: number,
     colorOption: ColorSchemeEnum,
-  ) => {
-    if (percentDifferenceNum === 0) {
-      return {
-        arrow: '',
-        arrowColor: '',
-        // eslint-disable-next-line theme-colors/no-literal-colors
-        backgroundColor: 'rgba(0,0,0,0.2)',
-      };
-    }
-    const isPositive = percentDifferenceNum > 0;
-    const arrow = isPositive ? '↑' : '↓';
-    const arrowColor =
-      colorOption === ColorSchemeEnum.Green
-        ? isPositive
-          ? ColorSchemeEnum.Green
-          : ColorSchemeEnum.Red
-        : isPositive
-          ? ColorSchemeEnum.Red
-          : ColorSchemeEnum.Green;
-    const backgroundColor =
-      colorOption === ColorSchemeEnum.Green
-        ? `rgba(${isPositive ? '0,150,0' : '150,0,0'},0.2)`
-        : `rgba(${isPositive ? '150,0,0' : '0,150,0'},0.2)`;
-
-    return { arrow, arrowColor, backgroundColor };
-  };
+  ) => getBasicColorStyle(percentDifferenceNum, colorOption, theme);
 
   const getBasicColorFormatter = memoizeOne(function getBasicColorFormatter(
     originalData: DataRecord[] | undefined,
@@ -803,9 +792,12 @@ const transformProps = (
   // silently bind to the wrong query's data (or drop the totals query
   // entirely) whenever both are present, so replicate buildQuery.ts's own
   // gating condition here to know whether to skip that extra slot.
-  const hasAllRecordsExtraQuery = Boolean(
-    formData.percent_metrics?.length &&
-    (formData.percent_metric_calculation || 'row_limit') === 'all_records',
+  // A paged "Row limit" request carries a window-totals query in that same
+  // slot instead (see getPercentWindowRowLimit).
+  const hasPercentDenominatorQuery = Boolean(
+    (formData.percent_metrics?.length &&
+      (formData.percent_metric_calculation || 'row_limit') === 'all_records') ||
+    getPercentWindowRowLimit(formData) !== undefined,
   );
 
   let baseQuery;
@@ -814,11 +806,11 @@ const transformProps = (
   let totalQuery;
   if (serverPagination) {
     [baseQuery, countQuery] = queriesData;
-    totalQuery = hasAllRecordsExtraQuery ? queriesData[3] : queriesData[2];
+    totalQuery = hasPercentDenominatorQuery ? queriesData[3] : queriesData[2];
     rowCount = (countQuery?.data?.[0]?.rowcount as number) ?? 0;
   } else {
     [baseQuery] = queriesData;
-    totalQuery = hasAllRecordsExtraQuery ? queriesData[2] : queriesData[1];
+    totalQuery = hasPercentDenominatorQuery ? queriesData[2] : queriesData[1];
     rowCount = baseQuery?.rowcount ?? 0;
   }
 
@@ -902,6 +894,8 @@ const transformProps = (
       : totalQuery?.data[0]
     : undefined;
 
+  const columnLabelToNameMap = getColumnLabelToNameMap(formData);
+
   // Map saved metric/calculated column labels to their SQL expressions for filter resolution
   const metricSqlExpressions: Record<string, string> = {};
   (chartProps.datasource?.metrics ?? []).forEach(metric => {
@@ -983,6 +977,7 @@ const transformProps = (
     basicColorFormatters,
     formData,
     metricSqlExpressions,
+    columnLabelToNameMap,
     rawSummaryColumns,
     chartState,
     onChartStateChange,
