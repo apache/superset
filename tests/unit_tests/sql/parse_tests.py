@@ -5316,6 +5316,31 @@ def test_get_disallowed_functions_qualifier_not_recorded_off_oracle(
 
 
 @pytest.mark.parametrize(
+    "sql, engine, expected",
+    [
+        ("PREPARE s AS SELECT version()", "postgresql", {"version"}),
+        ("PREPARE s AS SELECT VERSION ()", "postgresql", {"version"}),
+        ("DO $$ BEGIN PERFORM version(); END $$", "postgresql", {"version"}),
+        ("CALL p(version())", "mysql", {"version"}),
+        ("PREPARE s AS SELECT 1", "postgresql", set()),
+        ("PREPARE s AS SELECT version_id FROM t", "postgresql", set()),
+        ("DO $$ BEGIN PERFORM 1; END $$", "postgresql", set()),
+        ("EXECUTE s", "postgresql", set()),
+    ],
+)
+def test_get_disallowed_functions_nested_body(
+    sql: str, engine: str, expected: set[str]
+) -> None:
+    """
+    A function named inside a PREPARE / DO / CALL body, which the parser keeps
+    as opaque command text, is still reported, while a body that does not name
+    one is left alone.
+    """
+    assert SQLStatement(sql, engine).get_disallowed_functions({"version"}) == expected
+    assert SQLScript(sql, engine).check_functions_present({"version"}) == bool(expected)
+
+
+@pytest.mark.parametrize(
     "sql, expected",
     [
         ("SELECT UTL_HTTP.REQUEST('http://x') FROM dual", {"utl_http"}),

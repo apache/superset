@@ -3757,6 +3757,18 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
 
         present |= self._get_bare_function_names()
 
+        # A nested body is not re-parseable, so a call inside it stays
+        # invisible to the walks above. Match its raw text instead, erring
+        # towards a match, as `changes_search_path` does for its own forms.
+        # Whole-word matching keeps an identifier that merely embeds a
+        # listed name (`version_id`) from being flagged.
+        if body := self._nested_body_text:
+            present |= {
+                function.upper()
+                for function in functions
+                if re.search(rf"\b{re.escape(function)}\b", body, re.IGNORECASE)
+            }
+
         return {function for function in functions if function.upper() in present}
 
     def _get_bare_function_names(self) -> set[str]:
