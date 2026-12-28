@@ -59,6 +59,16 @@ These engines support database OAuth2:
 The token is sent to the database only when **Impersonate logged in user** is on for
 the connection (**Advanced** tab, **Security**).
 
+### SQLite metadata transaction limitation
+
+If an expired token needs refreshing while the metadata session holds a SQLite
+write transaction (for example, during dataset creation or refresh), Superset
+rejects the refresh before contacting the provider. This avoids consuming a
+rotating refresh token that cannot be saved independently of the pending metadata
+write. Superset does not commit that unrelated work to make room for the token.
+Refresh the token outside the metadata write transaction before retrying the
+operation. This limitation does not apply to a token that is still valid.
+
 ## Configuring a client
 
 A client can be configured for every database of an engine, in `superset_config.py`,

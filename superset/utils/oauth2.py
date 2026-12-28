@@ -32,7 +32,9 @@ import jwt
 import requests
 from flask import current_app as app, g, url_for
 from marshmallow import EXCLUDE, fields, post_load, Schema, validate
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import SingletonThreadPool, StaticPool
 from werkzeug.routing import BuildError
 
 from superset import db
@@ -147,6 +149,32 @@ def get_oauth2_access_token(
     return None
 
 
+@contextmanager
+def _oauth2_token_session() -> Iterator[Session]:
+    """Isolate token work without depending on spare request-pool capacity."""
+    bind = db.session.get_bind()
+    engine = bind.engine if isinstance(bind, Connection) else bind
+    isolated_engine: Engine | None = None
+    if engine.dialect.name != "sqlite" or not isinstance(
+        engine.pool, (SingletonThreadPool, StaticPool)
+    ):
+        # Preserve the configured connection creator and pool connect hooks.
+        # Do not replace or dispose the pool serving the caller's transaction.
+        isolated_engine = Engine(
+            engine.pool.recreate(),
+            engine.dialect,
+            engine.url,
+            execution_options=engine.get_execution_options(),
+        )
+    token_session = Session(bind=isolated_engine or engine)
+    try:
+        yield token_session
+    finally:
+        token_session.close()
+        if isolated_engine is not None:
+            isolated_engine.dispose()
+
+
 def refresh_oauth2_token(  # noqa: C901
     config: OAuth2ClientConfig,
     database_id: int,
@@ -156,11 +184,11 @@ def refresh_oauth2_token(  # noqa: C901
     force: bool = False,
     rejected_access_token: str | None = None,
 ) -> str | None:
+    """Commit an exchanged token before releasing its refresh lock."""
     # Every refresh uses an isolated transaction so rotated tokens become durable
     # before the distributed lock is released, without committing unrelated work in
     # the caller's scoped session.
-    token_session = Session(bind=db.session.get_bind())
-    try:
+    with _oauth2_token_session() as token_session:
         return _refresh_oauth2_token_locked(
             config,
             database_id,
@@ -170,8 +198,6 @@ def refresh_oauth2_token(  # noqa: C901
             force=force,
             rejected_access_token=rejected_access_token,
         )
-    finally:
-        token_session.close()
 
 
 def _refresh_oauth2_token_locked(  # noqa: C901
@@ -220,6 +246,18 @@ def _refresh_oauth2_token_locked(  # noqa: C901
             and datetime.now() < token.access_token_expiration
         ):
             return token.access_token
+
+        if db.session.get_bind().dialect.name == "sqlite" and getattr(
+            db.session.connection().connection.driver_connection,
+            "in_transaction",
+            False,
+        ):
+            # SQLite cannot durably store a rotated token on another connection
+            # while the caller owns the writer. Never consume that credential or
+            # commit unrelated caller work to make room for the token update.
+            raise OAuth2Error(
+                "Refresh the OAuth2 token before starting a SQLite transaction"
+            )
 
         if not token.refresh_token:
             token_session.delete(token)
@@ -348,8 +386,7 @@ def _read_refreshed_access_token(
     # pylint: disable=import-outside-toplevel
     from superset.models.core import DatabaseUserOAuth2Tokens
 
-    token_session = Session(bind=db.session.get_bind())
-    try:
+    with _oauth2_token_session() as token_session:
         token = (
             token_session.query(DatabaseUserOAuth2Tokens)
             .filter_by(user_id=user_id, database_id=database_id)
@@ -358,8 +395,6 @@ def _read_refreshed_access_token(
         if token is None or token.access_token == rejected_access_token:
             return None
         return token.access_token
-    finally:
-        token_session.close()
 
 
 def force_refresh_oauth2_token(
