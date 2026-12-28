@@ -51,6 +51,7 @@ EXPECTED_TOOL_OUTPUT_FIELDS = {
     "convert_dashboard_to_canvas": "report",
     "create_canvas_draft": "token",
     "delete_canvas_draft": "error",
+    "duplicate_canvas": "revision",
     "get_canvas_draft": "definition",
     "create_canvas": "revision",
     "get_canvas": "definition",
@@ -180,6 +181,7 @@ MUTATING_TOOLS = {
     "create_theme",
     "create_virtual_dataset",
     "delete_canvas_draft",
+    "duplicate_canvas",
     "delete_chart",
     "delete_dashboard",
     "delete_dataset",
@@ -837,7 +839,11 @@ def test_commit_canvas_draft_removed_when_agents_may_not_publish(
 
     removed = {call.args[0] for call in mock_remove.call_args_list}
     # Every tool that publishes a canvas goes; the draft tools stay.
-    assert {"commit_canvas_draft", "convert_dashboard_to_canvas"} <= removed
+    assert {
+        "commit_canvas_draft",
+        "convert_dashboard_to_canvas",
+        "duplicate_canvas",
+    } <= removed
     assert "apply_canvas_draft_ops" not in removed
     assert "create_canvas" not in removed
 
@@ -854,7 +860,11 @@ async def test_disabled_tools_match_discovery_without_mutating_registry() -> Non
     for tool in tools:
         server.add_tool(tool)
     original = {tool.name for tool in tools}
-    disabled = configured | {"convert_dashboard_to_canvas", "restore_canvas_version"}
+    disabled = configured | {
+        "convert_dashboard_to_canvas",
+        "restore_canvas_version",
+        "duplicate_canvas",
+    }
     assert disabled <= original
     with (
         patch("superset.mcp_service.flask_singleton.app", flask_app),

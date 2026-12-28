@@ -264,3 +264,24 @@ test('shares a canvas by setting its editors from the list row', async () => {
   });
   expect(JSON.parse(call.options.body as string)).toEqual({ editors: [7] });
 });
+
+test('duplicates a canvas the user can only view, then opens the copy', async () => {
+  fetchMock.removeRoutes();
+  fetchMock.get('glob:*/api/v1/canvas/_info*', {
+    permissions: ['can_write'],
+  });
+  fetchMock.get('glob:*/api/v1/canvas/related/*', { count: 0, result: [] });
+  fetchMock.get('glob:*/api/v1/canvas/?*', {
+    result: [canvases[0], { ...canvases[1], can_edit: false }],
+    count: 2,
+  });
+  fetchMock.post('glob:*/api/v1/canvas/1/duplicate', { id: 42 });
+  renderList();
+
+  await screen.findByRole('link', { name: 'canvas 1' });
+  const viewed = screen.getByRole('row', { name: /canvas 1/ });
+  expect(within(viewed).queryByTestId('share-action')).not.toBeInTheDocument();
+  fireEvent.click(within(viewed).getByTestId('duplicate-action'));
+
+  await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/canvas/42/'));
+});

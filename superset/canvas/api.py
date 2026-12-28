@@ -55,6 +55,7 @@ from superset.canvas.filters import (
 )
 from superset.canvas.query_errors import CanvasQueryFailedError
 from superset.canvas.schemas import (
+    CanvasDuplicateSchema,
     CanvasFromDashboardSchema,
     CanvasPostSchema,
     CanvasPutSchema,
@@ -79,6 +80,7 @@ from superset.commands.canvas.draft import (
     RewindCanvasDraftCommand,
     save_notes,
 )
+from superset.commands.canvas.duplicate import DuplicateCanvasCommand
 from superset.commands.canvas.exceptions import (
     CanvasCreateFailedError,
     CanvasDeleteFailedError,
@@ -366,6 +368,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         RouteMethod.RELATED,
         "bulk_delete",
         "from_dashboard",
+        "duplicate",
         "get_definition",
         "get_definition_changes",
         "get_schema",
@@ -389,6 +392,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
     method_permission_name = {
         **MODEL_API_RW_METHOD_PERMISSION_MAP,
         "from_dashboard": "write",
+        "duplicate": "write",
         "get_definition": "read",
         "get_definition_changes": "read",
         "get_schema": "read",
@@ -405,7 +409,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         "restore_version": "write",
     }
     openapi_spec_tag = "Canvases"
-    openapi_spec_component_schemas = (CanvasFromDashboardSchema,)
+    openapi_spec_component_schemas = (CanvasDuplicateSchema, CanvasFromDashboardSchema)
 
     base_filters = [["id", CanvasAccessFilter, lambda: []]]
 
@@ -650,6 +654,74 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             uuid=str(converted.canvas.uuid),
             report=report_payload(converted.report),
         )
+
+    @expose("/<id_or_uuid>/duplicate", methods=("POST",))
+    @protect()
+    @safe
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.duplicate",
+        log_to_statsd=False,
+        include_request_data=False,
+        allow_extra_payload=True,
+    )
+    @_handle_canvas_errors
+    def duplicate(
+        self, id_or_uuid: str, *, add_extra_log_payload: LogPayload
+    ) -> Response:
+        """Duplicate a canvas.
+        ---
+        post:
+          summary: Duplicate a canvas
+          description: >-
+            Creates a copy of the canvas owned by the caller, carrying its
+            definition, description, CSS and theme. The copy does not carry
+            the source's slug, certification, external management, editors
+            or viewers. A canvas the caller cannot read is reported as not
+            found, and a placed widget the caller cannot read refuses the
+            duplicate.
+          parameters:
+          - in: path
+            schema:
+              type: string
+            name: id_or_uuid
+            description: The canvas id or uuid
+          requestBody:
+            required: false
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/CanvasDuplicateSchema'
+          responses:
+            201:
+              description: The new canvas
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      uuid:
+                        type: string
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
+        """
+        try:
+            item = CanvasDuplicateSchema().load(request.get_json(silent=True) or {})
+        except ValidationError as error:
+            return self.response_400(message=error.messages)
+        canvas = DuplicateCanvasCommand(id_or_uuid, item.get("title")).run()
+        add_extra_log_payload(canvas_id=canvas.id)
+        return self.response(201, id=canvas.id, uuid=str(canvas.uuid))
 
     @expose("/<int:pk>", methods=("PUT",))
     @protect()

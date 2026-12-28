@@ -104,32 +104,46 @@ function CanvasModifiedCell({
 
 function CanvasActionsCell({
   canvas: original,
+  onDuplicate,
   onShare,
   onDelete,
 }: {
   canvas: CanvasObject;
+  onDuplicate: (canvas: CanvasObject) => void;
   onShare: (canvas: CanvasObject) => void;
   onDelete: (canvas: CanvasObject) => void;
 }) {
-  // Both change the canvas, so they're offered on the terms its page offers
-  // Share: the row says whether this user may change it.
-  if (!original.can_edit) return null;
+  // Duplicating only reads this canvas and creates the caller's own copy, so
+  // it is offered to viewers too (the column itself needs can_write). Share
+  // and Delete change the canvas, so they're offered on the terms its page
+  // offers Share: the row says whether this user may change it.
   const actions: ListViewActionProps[] = [
     {
-      label: 'share-action',
-      tooltip: t('Share canvas'),
+      label: 'duplicate-action',
+      tooltip: t('Duplicate canvas'),
       placement: 'bottom',
-      icon: 'UserOutlined',
-      onClick: () => onShare(original),
-    },
-    {
-      label: 'delete-action',
-      tooltip: t('Delete canvas'),
-      placement: 'bottom',
-      icon: 'DeleteOutlined',
-      onClick: () => onDelete(original),
+      icon: 'CopyOutlined',
+      onClick: () => onDuplicate(original),
     },
   ];
+  if (original.can_edit) {
+    actions.push(
+      {
+        label: 'share-action',
+        tooltip: t('Share canvas'),
+        placement: 'bottom',
+        icon: 'UserOutlined',
+        onClick: () => onShare(original),
+      },
+      {
+        label: 'delete-action',
+        tooltip: t('Delete canvas'),
+        placement: 'bottom',
+        icon: 'DeleteOutlined',
+        onClick: () => onDelete(original),
+      },
+    );
+  }
   return (
     <VisibleActions>
       <ListViewActionsBar actions={actions} />
@@ -223,6 +237,25 @@ function CanvasList({
     );
   };
 
+  const duplicateCanvas = useCallback(
+    ({ id, title }: CanvasObject) => {
+      SupersetClient.post({
+        endpoint: `/api/v1/canvas/${id}/duplicate`,
+        jsonPayload: {},
+      }).then(
+        ({ json }) => {
+          history.push(`/canvas/${json.id}/`);
+        },
+        createErrorHandler(errMsg =>
+          addDangerToast(
+            t('There was an issue duplicating %s: %s', title, errMsg),
+          ),
+        ),
+      );
+    },
+    [history, addDangerToast],
+  );
+
   const deleteCanvas = ({ id, title }: CanvasObject) => {
     SupersetClient.delete({ endpoint: `/api/v1/canvas/${id}` }).then(
       () => {
@@ -256,11 +289,12 @@ function CanvasList({
     ({ row: { original } }: any) => (
       <CanvasActionsCell
         canvas={original}
+        onDuplicate={duplicateCanvas}
         onShare={setCanvasSharing}
         onDelete={setCanvasDeleting}
       />
     ),
-    [],
+    [duplicateCanvas],
   );
 
   const initialSort = [{ id: 'changed_on', desc: true }];

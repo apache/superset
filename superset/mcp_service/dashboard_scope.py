@@ -1374,6 +1374,7 @@ SCOPE_NEUTRAL_TOOLS = frozenset(
         "create_canvas",
         "create_canvas_draft",
         "delete_canvas_draft",
+        "duplicate_canvas",
         "get_canvas_draft",
         "get_canvas",
         "get_widget_control_schema",
