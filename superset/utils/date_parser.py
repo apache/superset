@@ -222,25 +222,37 @@ _FIXED_WORDS = {
 _CALENDAR_WORDS = {w for words in _UNIT_WORDS.values() for w in words} - _FIXED_WORDS
 
 
+def _without_calendar_units(phrase: str) -> str:
+    """``phrase`` with only its hours, minutes and seconds: "0 day 24 hours ago"."""
+    tokens = re.findall(r"[\d.]+|[a-z]+|[^a-z\d.]+", phrase.lower())
+    for index, token in enumerate(tokens):
+        if token in _CALENDAR_WORDS and index:
+            amount = index - 2 if tokens[index - 1].isspace() else index - 1
+            tokens[max(amount, 0)] = "0"
+    return "".join(tokens)
+
+
 def _move_by_phrase(
     source: datetime,
     phrase: str,
-    parse_delta: Callable[[datetime], timedelta],
+    parse_delta: Callable[[str, datetime], timedelta],
     zone: ZoneInfo,
 ) -> datetime:
     """
     ``source`` moved by a phrase such as "an hour ago", which ``parse_delta`` turns
     into a wall clock difference. Hours, minutes and seconds are elapsed time in
-    ``zone``; days and longer move the wall clock.
+    ``zone``; days and longer move the wall clock, and do so first.
     """
-    delta, day = parse_delta(source), timedelta(days=1)
+    delta, day = parse_delta(phrase, source), timedelta(days=1)
     words = set(re.findall("[a-z]+", phrase.lower()))
     # "2 hours before noon" names a time of day, so its difference depends on the
     # time it starts from.
     other_time = datetime(2001, 1, 1, (source.hour + 5) % 24, source.minute)
-    if not words & _FIXED_WORDS or (delta - parse_delta(other_time)) % day:
+    if not words & _FIXED_WORDS or (delta - parse_delta(phrase, other_time)) % day:
         return source + delta
-    if words & _CALENDAR_WORDS and (calendar := day * int(delta / day)):
+    if words & _CALENDAR_WORDS:
+        elapsed = parse_delta(_without_calendar_units(phrase), source)
+        calendar = day * int((delta - elapsed) / day)
         source, delta = source + calendar, delta - calendar
     return move_elapsed(source, delta, zone)
 
@@ -496,7 +508,7 @@ def parse_human_datetime(human_readable: str, zone: ZoneInfo | None = None) -> d
             return _move_by_phrase(
                 _now(zone).replace(microsecond=0),
                 human_readable,
-                lambda source: cal.parseDT(human_readable, sourceTime=source)[0]
+                lambda phrase, source: cal.parseDT(phrase, sourceTime=source)[0]
                 - source,
                 zone,
             )
@@ -946,7 +958,7 @@ def _shift_to_past(bound: datetime, time_shift: str) -> datetime:
         return _move_by_phrase(
             bound,
             time_shift,
-            lambda dttm: -parse_past_timedelta(time_shift, dttm),
+            lambda phrase, dttm: -parse_past_timedelta(phrase, dttm),
             zone,
         )
     return bound - parse_past_timedelta(time_shift, bound)
@@ -1001,10 +1013,10 @@ def shift_range(
 
     forward = re.search(r"\b(later|from now)\s*$", phrase, re.IGNORECASE)
 
-    def delta(source: datetime) -> timedelta:
+    def delta(text: str, source: datetime) -> timedelta:
         if forward:
-            return parse_human_timedelta(phrase, source)
-        return -parse_past_timedelta(phrase, source)
+            return parse_human_timedelta(text, source)
+        return -parse_past_timedelta(text, source)
 
     given = on_clock(since), on_clock(until)
     with _anchor_context(zone):

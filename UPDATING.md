@@ -1867,7 +1867,8 @@ This change applies with the `DATASET_TIMEZONE_SQL_BUCKETING` feature flag off t
 - Timezone names must match the IANA name exactly. `europe/berlin` and names under
   `posix/` or `right/`, which work on some systems, are ignored, and so are `Factory`
   and `posixrules`.
-  The Hours offset of the dataset applies instead.
+  The Hours offset of the dataset applies instead, and results that were cached with
+  such a name are not used again.
 - A date with no local time in the timezone of the dataset, such as `9999-12-31` used
   for "no end", is shown as it is stored.
 - The `extra` field of a dataset is ignored when it is valid JSON but not an object.

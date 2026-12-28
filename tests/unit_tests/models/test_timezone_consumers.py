@@ -612,6 +612,12 @@ TIME_AXIS = {"columnType": "BASE_AXIS", "sqlExpression": "ts", "label": "When"}
             "1 day ago",
             "10-31 01:40 : 10-31 02:10",
         ),
+        # A day on the clock, then 24 hours.
+        (
+            "03-09T12:00 : 03-09T13:00",
+            "1 day 24 hours ago",
+            "03-07 11:00 : 03-07 12:00",
+        ),
         ("03-08T12:00 : 03-08T13:00", "24 hours later", "03-09 12:00 : 03-09 13:00"),
         ("03-07T12:00 : 03-07T13:00", "24 hours later", "03-08 13:00 : 03-08 14:00"),
     ],
