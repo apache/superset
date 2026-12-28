@@ -124,31 +124,47 @@ test('preserves query state when switching tabs', async () => {
   const tabOneSql = `SELECT 'tab_one_${Date.now()}'`;
   const tabTwoSql = `SELECT 'tab_two_${Date.now()}'`;
 
-  const firstTabName = await sqlLabPage.getActiveTabName();
-
-  await sqlLabPage.setQuery(tabOneSql);
+  const initialTabCount = await sqlLabPage.getTabCount();
 
   await sqlLabPage.addTab();
-  await sqlLabPage.editor.waitForReady();
-  const secondTabName = await sqlLabPage.getActiveTabName();
-  await sqlLabPage.setQuery(tabTwoSql);
+  const firstTabIndex = initialTabCount;
+  await sqlLabPage.setQuery(tabOneSql);
+  await expect
+    .poll(() => sqlLabPage.getQuery(), { timeout: TIMEOUT.UI_TRANSITION })
+    .toContain('tab_one_');
 
-  // Use positional selection — tab names can collide in CI (both tabs may be
+  await sqlLabPage.addTab();
+  const secondTabIndex = initialTabCount + 1;
+  await sqlLabPage.setQuery(tabTwoSql);
+  await expect
+    .poll(() => sqlLabPage.getQuery(), { timeout: TIMEOUT.UI_TRANSITION })
+    .toContain('tab_two_');
+
+  // Select tabs by index — tab names can collide in CI (multiple tabs may be
   // named "Untitled Query 1" depending on server-side tab state from prior tests).
   // Content assertions use toPass() because the editor hydrates asynchronously
   // after the tab switch — the Ace editor mounts first, then Redux populates it.
-  await sqlLabPage.getTab(firstTabName).first().click();
+  const firstTab = sqlLabPage.getTabByIndex(firstTabIndex);
+  await firstTab.click();
+  await expect(firstTab).toHaveAttribute('aria-selected', 'true', {
+    timeout: TIMEOUT.UI_TRANSITION,
+  });
   await sqlLabPage.editor.waitForReady();
   await expect(async () => {
     expect(await sqlLabPage.getQuery()).toContain('tab_one_');
   }).toPass({ timeout: TIMEOUT.UI_TRANSITION });
 
-  await sqlLabPage.getTab(secondTabName).last().click();
+  const secondTab = sqlLabPage.getTabByIndex(secondTabIndex);
+  await secondTab.click();
+  await expect(secondTab).toHaveAttribute('aria-selected', 'true', {
+    timeout: TIMEOUT.UI_TRANSITION,
+  });
   await sqlLabPage.editor.waitForReady();
   await expect(async () => {
     expect(await sqlLabPage.getQuery()).toContain('tab_two_');
   }).toPass({ timeout: TIMEOUT.UI_TRANSITION });
 
+  await sqlLabPage.closeLastTab();
   await sqlLabPage.closeLastTab();
 });
 

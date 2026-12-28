@@ -28,6 +28,11 @@ export interface Dashboard {
   // Title resolved for the viewer's locale (read-only). Mirrors
   // dashboard_title when translation is off or no translation exists.
   localized_title?: string | null;
+  // Native filter names resolved for the viewer's locale, keyed by filter id
+  // (read-only). Only filters whose name actually translates appear; the
+  // canonical name in json_metadata is untouched. Null/absent when translation
+  // is off or nothing translates.
+  localized_native_filter_names?: Record<string, string> | null;
   thumbnail_url: string | null;
   published: boolean;
   css?: string | null;

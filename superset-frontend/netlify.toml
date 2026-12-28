@@ -27,4 +27,4 @@ publish = "storybook-static"
 ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- src/ packages/ plugins/ .storybook/ package.json yarn.lock"
 
 [build.environment]
-NODE_VERSION = "24"
+NODE_VERSION = "26"

@@ -54,7 +54,7 @@ type SavedQueryObject = {
 interface SavedQueryPreviewModalProps extends ToastProps {
   fetchData: (id: number) => {};
   onHide: () => void;
-  openInSqlLab: (id: number, openInNewWindow: boolean) => {};
+  openInSqlLab?: (id: number, openInNewWindow: boolean) => void;
   queries: Array<SavedQueryObject>;
   savedQuery: SavedQueryObject;
   show: boolean;
@@ -115,15 +115,17 @@ const SavedQueryPreviewModal: FunctionComponent<
             >
               {t('Next')}
             </Button>
-            <Button
-              data-test="open-in-sql-lab"
-              key="open-in-sql-lab"
-              onClick={({ metaKey }) =>
-                openInSqlLab(savedQuery.id, Boolean(metaKey))
-              }
-            >
-              {t('Open in SQL Lab')}
-            </Button>
+            {openInSqlLab && (
+              <Button
+                data-test="open-in-sql-lab"
+                key="open-in-sql-lab"
+                onClick={({ metaKey }) =>
+                  openInSqlLab(savedQuery.id, Boolean(metaKey))
+                }
+              >
+                {t('Open in SQL Lab')}
+              </Button>
+            )}
           </>
         }
       >

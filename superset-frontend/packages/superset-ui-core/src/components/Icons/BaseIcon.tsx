@@ -54,6 +54,15 @@ export const BaseIconComponent = forwardRef<
   ) => {
     const theme = useTheme();
     const whatRole = rest?.onClick ? 'button' : 'img';
+    // A custom icon's wrapper carries the role, so a caller's ARIA name and
+    // description have to sit on the wrapper: on the inner <svg> they are
+    // ignored.
+    const {
+      'aria-label': explicitAriaLabel,
+      'aria-labelledby': ariaLabelledBy,
+      'aria-describedby': ariaDescribedBy,
+      ...svgProps
+    } = rest;
     const ariaLabel = genAriaLabel(fileName || '');
     // An icon marked aria-hidden is decorative: it gets no role or name, so
     // assistive technology ignores it.
@@ -76,7 +85,9 @@ export const BaseIconComponent = forwardRef<
       <span
         ref={ref as React.Ref<HTMLSpanElement>}
         role={isDecorative ? undefined : whatRole}
-        aria-label={isDecorative ? undefined : ariaLabel}
+        aria-label={isDecorative ? undefined : explicitAriaLabel || ariaLabel}
+        aria-labelledby={isDecorative ? undefined : ariaLabelledBy}
+        aria-describedby={isDecorative ? undefined : ariaDescribedBy}
         aria-hidden={isDecorative || undefined}
         data-test={ariaLabel}
         css={[
@@ -101,7 +112,7 @@ export const BaseIconComponent = forwardRef<
               ? `${getFontSize(theme, iconSize) || theme.fontSize}px`
               : `${theme.fontSize}px`
           }
-          {...(rest as CustomIconType)}
+          {...(svgProps as CustomIconType)}
         />
       </span>
     ) : (

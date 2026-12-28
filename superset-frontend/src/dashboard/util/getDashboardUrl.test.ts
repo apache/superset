@@ -135,3 +135,26 @@ test('should process native filters key', () => {
     'path?preselect_filters=%7B%7D&native_filters_key=024380498jdkjf-2094838',
   );
 });
+
+test('getDashboardUrl preserves BigInt values in preselect_filters', () => {
+  // BigInt is not a JsonValue, but json-bigint produces it for large integers.
+  const filtersWithBigInt = {
+    '42_region': {
+      values: [9007199254740993n, 'north'],
+      scope: DASHBOARD_FILTER_SCOPE_GLOBAL,
+    },
+  } as unknown as Parameters<typeof getDashboardUrl>[0]['filters'];
+
+  const url = getDashboardUrl({
+    pathname: 'path',
+    filters: filtersWithBigInt,
+    hash: '',
+  });
+  const preselectFilters = new URLSearchParams(url.split('?')[1]).get(
+    'preselect_filters',
+  );
+
+  expect(JSON.parse(preselectFilters ?? 'null')).toEqual({
+    '42': { region: ['9007199254740993', 'north'] },
+  });
+});

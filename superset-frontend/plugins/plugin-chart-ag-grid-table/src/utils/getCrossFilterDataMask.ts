@@ -20,10 +20,36 @@
 import {
   DataRecordFilters,
   DataRecordValue,
+  DateWithFormatter,
   DTTM_ALIAS,
   ensureIsArray,
   TimeGranularity,
 } from '@superset-ui/core';
+
+/**
+ * The value a cross-filter sends for a cell value. Dates go out as epoch
+ * milliseconds. A temporal column whose values come back as epoch strings
+ * (e.g. "1585932584140") sends them as numbers, so the receiving chart
+ * compares against a timestamp rather than a string it can't parse.
+ */
+export const getCrossFilterValue = (
+  value: DataRecordValue,
+  isTemporal?: boolean,
+): DataRecordValue => {
+  const input = value instanceof DateWithFormatter ? value.input : value;
+  if (
+    isTemporal &&
+    typeof input === 'string' &&
+    input.trim() !== '' &&
+    Number.isFinite(Number(input))
+  ) {
+    return Number(input);
+  }
+  if (value instanceof Date) {
+    return value.getTime();
+  }
+  return value;
+};
 
 type GetCrossFilterDataMaskProps = {
   key: string;
@@ -33,6 +59,8 @@ type GetCrossFilterDataMaskProps = {
   grainColumns?: ReadonlySet<string>;
   isActiveFilterValue: (key: string, val: DataRecordValue) => boolean;
   timestampFormatter: (value: DataRecordValue) => string;
+  columnLabelToNameMap?: Record<string, string>;
+  isTemporalColumn?: (key: string) => boolean;
 };
 
 type BuildSelectionCrossFilterProps = {
@@ -41,7 +69,18 @@ type BuildSelectionCrossFilterProps = {
   timeGrain?: TimeGranularity;
   grainColumns?: ReadonlySet<string>;
   timestampFormatter: (value: DataRecordValue) => string;
+  columnLabelToNameMap?: Record<string, string>;
+  isTemporalColumn?: (key: string) => boolean;
 };
+
+// Query results are keyed by a column's label. For an adhoc (custom SQL)
+// column with a custom label, the receiving chart needs the expression
+// instead, so the emitted filter names that. The filter state keeps the
+// label, which is what the table matches against to highlight cells.
+const resolveFilterColumn = (
+  key: string,
+  columnLabelToNameMap?: Record<string, string>,
+) => columnLabelToNameMap?.[key] ?? key;
 
 export const buildSelectionCrossFilterDataMask = ({
   key,
@@ -49,6 +88,8 @@ export const buildSelectionCrossFilterDataMask = ({
   timeGrain,
   grainColumns,
   timestampFormatter,
+  columnLabelToNameMap,
+  isTemporalColumn,
 }: BuildSelectionCrossFilterProps) => {
   if (values.length === 0) {
     return {
@@ -70,9 +111,11 @@ export const buildSelectionCrossFilterDataMask = ({
       extraFormData: {
         filters: [
           {
-            col: key,
+            col: resolveFilterColumn(key, columnLabelToNameMap),
             op: 'IN' as const,
-            val: values.map(el => (el instanceof Date ? el.getTime() : el!)),
+            val: values.map(el =>
+              getCrossFilterValue(el, isTemporalColumn?.(key))!,
+            ),
             ...(grainColumns?.has(key) && timeGrain
               ? { grain: timeGrain }
               : {}),
@@ -96,6 +139,8 @@ export const getCrossFilterDataMask = ({
   grainColumns,
   isActiveFilterValue,
   timestampFormatter,
+  columnLabelToNameMap,
+  isTemporalColumn,
 }: GetCrossFilterDataMaskProps) => {
   let updatedFilters = { ...filters };
   if (filters && isActiveFilterValue(key, value)) {
@@ -131,15 +176,21 @@ export const getCrossFilterDataMask = ({
             ? []
             : groupBy.map(col => {
                 const val = ensureIsArray(updatedFilters?.[col]);
+                const filterCol = resolveFilterColumn(
+                  col,
+                  columnLabelToNameMap,
+                );
                 if (!val.length)
                   return {
-                    col,
+                    col: filterCol,
                     op: 'IS NULL' as const,
                   };
                 return {
-                  col,
+                  col: filterCol,
                   op: 'IN' as const,
-                  val: val.map(el => (el instanceof Date ? el.getTime() : el!)),
+                  val: val.map(el =>
+                    getCrossFilterValue(el, isTemporalColumn?.(col))!,
+                  ),
                   ...(grainColumns?.has(col) && timeGrain
                     ? { grain: timeGrain }
                     : {}),

@@ -25,8 +25,9 @@ generation that can be used by both generate_chart and generate_explore_link too
 import logging
 import math
 from collections.abc import Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any, cast, Dict, TYPE_CHECKING
+from typing import Any, cast, TYPE_CHECKING
 
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.exc import SQLAlchemyError
@@ -50,6 +51,7 @@ from superset.mcp_service.chart.schemas import (
     ColumnRef,
     CurrencyFormat,
     FilterConfig,
+    FunnelChartConfig,
     GanttChartConfig,
     GaugeChartConfig,
     HandlebarsChartConfig,
@@ -61,6 +63,7 @@ from superset.mcp_service.chart.schemas import (
     PivotTableChartConfig,
     RadarChartConfig,
     resolve_bullet_order_target,
+    SankeyChartConfig,
     SortByConfig,
     SunburstChartConfig,
     TableChartConfig,
@@ -255,7 +258,7 @@ def _basic_explore_url(
 
 def generate_explore_link(
     dataset_id: int | str,
-    form_data: Dict[str, Any],
+    form_data: dict[str, Any],
     prefer_permalink: bool = True,
     datasource_type: str = "table",
 ) -> str:
@@ -459,7 +462,7 @@ def map_config_to_form_data(
     *,
     include_disabled: bool = False,
     temporal_columns: set[str] | None = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Map chart config to Superset form_data via the plugin registry.
 
     The previous per-chart-type if/elif chain has been replaced by a
@@ -515,7 +518,7 @@ def map_config_to_form_data(
 
 
 def _apply_time_range_to_bound_filter(
-    form_data: Dict[str, Any], config: ChartConfig
+    form_data: dict[str, Any], config: ChartConfig
 ) -> None:
     """Set an explicit ``time_range`` on the generated dashboard time binding.
 
@@ -541,7 +544,7 @@ def _apply_time_range_to_bound_filter(
 
 
 def _add_adhoc_filters(
-    form_data: Dict[str, Any], filters: Sequence[FilterConfig] | None
+    form_data: dict[str, Any], filters: Sequence[FilterConfig] | None
 ) -> None:
     """Add adhoc filters to form_data if any are specified."""
     if filters:
@@ -559,8 +562,8 @@ def _add_adhoc_filters(
 
 
 def adhoc_filters_to_query_filters(
-    adhoc_filters: list[Dict[str, Any]],
-) -> list[Dict[str, Any]]:
+    adhoc_filters: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
     """Convert adhoc filter format to QueryObject filter format.
 
     Adhoc filters use ``{subject, operator, comparator}`` keys while
@@ -575,14 +578,14 @@ def adhoc_filters_to_query_filters(
     return _shared(adhoc_filters)
 
 
-def map_table_config(config: TableChartConfig) -> Dict[str, Any]:
+def map_table_config(config: TableChartConfig) -> dict[str, Any]:
     """Map table chart config to form_data with defensive validation."""
     # Early validation to prevent empty charts
     if not config.columns:
         raise ValueError("Table chart must have at least one column")
 
     # Use the viz_type from config (defaults to "table", can be "ag-grid-table")
-    form_data: Dict[str, Any] = {
+    form_data: dict[str, Any] = {
         "viz_type": config.viz_type,
     }
 
@@ -680,7 +683,7 @@ def map_table_config(config: TableChartConfig) -> Dict[str, Any]:
 
 
 def merge_table_column_config(
-    existing_form_data: Mapping[str, Any], new_form_data: Dict[str, Any]
+    existing_form_data: Mapping[str, Any], new_form_data: dict[str, Any]
 ) -> None:
     """Merge MCP table formatting without discarding UI-only settings.
 
@@ -720,7 +723,7 @@ def merge_table_column_config(
 
 
 def merge_interactive_pivot_ui_config(
-    existing_form_data: Mapping[str, Any], new_form_data: Dict[str, Any]
+    existing_form_data: Mapping[str, Any], new_form_data: dict[str, Any]
 ) -> None:
     """Preserve UI-managed Interactive Pivot config during MCP replacement.
 
@@ -938,7 +941,7 @@ def _preserve_gantt_adhoc_filters(
 
 
 def merge_gantt_ui_config(
-    previous_form_data: Mapping[str, Any], new_form_data: Dict[str, Any]
+    previous_form_data: Mapping[str, Any], new_form_data: dict[str, Any]
 ) -> GanttChartConfig | None:
     """Preserve omitted native Gantt presentation and dependent series state.
 
@@ -1274,7 +1277,7 @@ def merge_gauge_update_form_data(  # noqa: C901
     return merged
 
 
-def create_metric_object(col: ColumnRef) -> Dict[str, Any] | str:
+def create_metric_object(col: ColumnRef) -> dict[str, Any] | str:
     """Create a metric object for a column with enhanced validation.
 
     For saved metrics, returns the metric name as a plain string which
@@ -1347,7 +1350,7 @@ def create_metric_object(col: ColumnRef) -> Dict[str, Any] | str:
     }
 
 
-def add_axis_config(form_data: Dict[str, Any], config: XYChartConfig) -> None:
+def add_axis_config(form_data: dict[str, Any], config: XYChartConfig) -> None:
     """Add axis configurations to form_data."""
     if config.x_axis:
         if config.x_axis.title:
@@ -1364,7 +1367,7 @@ def add_axis_config(form_data: Dict[str, Any], config: XYChartConfig) -> None:
             form_data["y_axis_scale"] = "log"
 
 
-def add_legend_config(form_data: Dict[str, Any], config: XYChartConfig) -> None:
+def add_legend_config(form_data: dict[str, Any], config: XYChartConfig) -> None:
     """Add legend configuration to form_data."""
     if config.legend:
         if not config.legend.show:
@@ -1377,14 +1380,14 @@ def add_legend_config(form_data: Dict[str, Any], config: XYChartConfig) -> None:
         form_data["legendOrientation"] = config.legend_orientation
 
 
-def add_color_scheme(form_data: Dict[str, Any], color_scheme: str | None) -> None:
+def add_color_scheme(form_data: dict[str, Any], color_scheme: str | None) -> None:
     """Add color scheme to form_data when set."""
     if color_scheme:
         form_data["color_scheme"] = color_scheme
 
 
 def add_currency_format(
-    form_data: Dict[str, Any],
+    form_data: dict[str, Any],
     currency_format: CurrencyFormat | None,
     key: str = "currency_format",
 ) -> None:
@@ -1394,7 +1397,7 @@ def add_currency_format(
 
 
 def add_xy_data_label_options(
-    form_data: Dict[str, Any], config: XYChartConfig, x_is_temporal: bool
+    form_data: dict[str, Any], config: XYChartConfig, x_is_temporal: bool
 ) -> None:
     """Apply XY-specific data-label and time-format options when set."""
     if config.x_axis_time_format and x_is_temporal:
@@ -1403,7 +1406,7 @@ def add_xy_data_label_options(
         form_data["show_value"] = True
 
 
-def add_orientation_config(form_data: Dict[str, Any], config: XYChartConfig) -> None:
+def add_orientation_config(form_data: dict[str, Any], config: XYChartConfig) -> None:
     """Add orientation configuration to form_data for bar charts.
 
     Only applies when kind='bar' and an explicit orientation is set.
@@ -1449,7 +1452,7 @@ def _match_y_metric_label(y_cols: list[ColumnRef], sort_lower: str) -> str | Non
 
 
 def add_xy_sort_config(
-    form_data: Dict[str, Any], config: XYChartConfig, x_is_temporal: bool
+    form_data: dict[str, Any], config: XYChartConfig, x_is_temporal: bool
 ) -> None:
     """Apply sort configuration to form_data for XY charts.
 
@@ -1520,7 +1523,7 @@ def add_xy_sort_config(
 
 
 def configure_temporal_handling(
-    form_data: Dict[str, Any],
+    form_data: dict[str, Any],
     x_is_temporal: bool,
     time_grain: TimeGrain | str | None,
 ) -> None:
@@ -1554,7 +1557,7 @@ def configure_temporal_handling(
             )
 
 
-def _ensure_temporal_adhoc_filter(form_data: Dict[str, Any], column: str) -> None:
+def _ensure_temporal_adhoc_filter(form_data: dict[str, Any], column: str) -> None:
     """Ensure a TEMPORAL_RANGE adhoc filter exists for the given column.
 
     Mirrors the Explore UI behavior: when a temporal column is set as
@@ -1581,7 +1584,7 @@ def _ensure_temporal_adhoc_filter(form_data: Dict[str, Any], column: str) -> Non
     form_data["adhoc_filters"] = existing
 
 
-def _has_generated_temporal_filter(form_data: Dict[str, Any], column: str) -> bool:
+def _has_generated_temporal_filter(form_data: dict[str, Any], column: str) -> bool:
     """Return whether form data contains the neutral generated time binding."""
     return any(
         isinstance(filter_, dict)
@@ -1592,7 +1595,7 @@ def _has_generated_temporal_filter(form_data: Dict[str, Any], column: str) -> bo
     )
 
 
-def _ensure_generated_temporal_binding(form_data: Dict[str, Any], column: str) -> None:
+def _ensure_generated_temporal_binding(form_data: dict[str, Any], column: str) -> None:
     """Add a neutral time filter and record its generated provenance."""
     _ensure_temporal_adhoc_filter(form_data, column)
     if _has_generated_temporal_filter(form_data, column):
@@ -1600,7 +1603,7 @@ def _ensure_generated_temporal_binding(form_data: Dict[str, Any], column: str) -
 
 
 def _uses_mapper_owned_temporal_binding(
-    form_data: Dict[str, Any],
+    form_data: dict[str, Any],
     dataset_id: int | str | None,
     temporal_columns: set[str] | None = None,
 ) -> bool:
@@ -1622,7 +1625,7 @@ def _uses_mapper_owned_temporal_binding(
 
 
 def _bind_explicit_temporal_column(
-    form_data: Dict[str, Any],
+    form_data: dict[str, Any],
     config: ChartConfig,
     dataset_id: int | str | None,
     temporal_columns: set[str] | None = None,
@@ -1647,7 +1650,7 @@ def _bind_explicit_temporal_column(
 
 
 def _bind_dashboard_time_range_filter(
-    form_data: Dict[str, Any],
+    form_data: dict[str, Any],
     config: ChartConfig,
     dataset_id: int | str | None,
     temporal_columns: set[str] | None = None,
@@ -1756,7 +1759,7 @@ def _resolve_default_x_axis(
     )
 
 
-def _add_xy_limits(form_data: Dict[str, Any], config: XYChartConfig) -> None:
+def _add_xy_limits(form_data: dict[str, Any], config: XYChartConfig) -> None:
     """Map row/series limits and explicit series-ranking metrics."""
     form_data["row_limit"] = config.row_limit
     if config.series_limit is not None:
@@ -1782,7 +1785,7 @@ def map_xy_config(  # noqa: C901
     dataset_id: int | str | None = None,
     *,
     temporal_columns: set[str] | None = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Map XY chart config to form_data with defensive validation."""
     # Early validation to prevent empty charts
     if not config.y:
@@ -1833,7 +1836,7 @@ def map_xy_config(  # noqa: C901
     if not metrics:
         raise ValueError("XY chart configuration resulted in no displayable metrics")
 
-    form_data: Dict[str, Any] = {
+    form_data: dict[str, Any] = {
         "viz_type": viz_type_map.get(config.kind, "echarts_timeseries_line"),
         "metrics": metrics,
         "x_axis": config.x.name,
@@ -1875,11 +1878,11 @@ def map_xy_config(  # noqa: C901
     return form_data
 
 
-def map_pie_config(config: PieChartConfig) -> Dict[str, Any]:
+def map_pie_config(config: PieChartConfig) -> dict[str, Any]:
     """Map pie chart config to Superset form_data."""
     metric = create_metric_object(config.metric)
 
-    form_data: Dict[str, Any] = {
+    form_data: dict[str, Any] = {
         "viz_type": "pie",
         "groupby": [config.dimension.name],
         "metric": metric,
@@ -1922,7 +1925,7 @@ _SUNBURST_NATIVE_PASSTHROUGH = {
 
 
 def _copy_sunburst_native_envelope(
-    form_data: Dict[str, Any], config: SunburstChartConfig
+    form_data: dict[str, Any], config: SunburstChartConfig
 ) -> None:
     """Copy explicitly supplied typed native state into the mapped payload."""
     for field_name, form_key in _SUNBURST_NATIVE_PASSTHROUGH.items():
@@ -1944,7 +1947,7 @@ def _copy_sunburst_native_envelope(
         )
 
 
-def map_gauge_config(config: GaugeChartConfig) -> Dict[str, Any]:
+def map_gauge_config(config: GaugeChartConfig) -> dict[str, Any]:
     """Map gauge config to Superset form_data (viz_type ``gauge_chart``).
 
     Matches the frontend Gauge buildQuery contract: a single ``metric`` and an
@@ -1952,7 +1955,7 @@ def map_gauge_config(config: GaugeChartConfig) -> Dict[str, Any]:
     the dial scale; both default to ``None`` (auto), mirroring the frontend
     defaults.
     """
-    form_data: Dict[str, Any] = {
+    form_data: dict[str, Any] = {
         "viz_type": "gauge_chart",
         "groupby": [g.name for g in (config.groupby or [])],
         "metric": create_metric_object(config.metric),
@@ -1986,14 +1989,14 @@ def map_gauge_config(config: GaugeChartConfig) -> Dict[str, Any]:
     return form_data
 
 
-def map_treemap_config(config: TreemapChartConfig) -> Dict[str, Any]:
+def map_treemap_config(config: TreemapChartConfig) -> dict[str, Any]:
     """Map treemap config to Superset form_data (viz_type ``treemap_v2``).
 
     Matches the frontend Treemap buildQuery contract: one ``metric`` plus an
     ordered ``groupby`` hierarchy (first column outermost). When
     ``sort_by_metric`` is set the query orders by the metric descending.
     """
-    form_data: Dict[str, Any] = {
+    form_data: dict[str, Any] = {
         "viz_type": "treemap_v2",
         "groupby": [g.name for g in config.groupby],
         "metric": create_metric_object(config.metric),
@@ -2015,7 +2018,7 @@ def map_treemap_config(config: TreemapChartConfig) -> Dict[str, Any]:
     return form_data
 
 
-def map_bubble_config(config: BubbleChartConfig) -> Dict[str, Any]:
+def map_bubble_config(config: BubbleChartConfig) -> dict[str, Any]:
     """Map bubble config to Superset form_data (viz_type ``bubble_v2``).
 
     Matches the frontend Bubble buildQuery contract: an ``entity`` dimension
@@ -2023,7 +2026,7 @@ def map_bubble_config(config: BubbleChartConfig) -> Dict[str, Any]:
     layer aliases into ``metrics``; an optional ``series`` dimension colours
     the bubbles by group.
     """
-    form_data: Dict[str, Any] = {
+    form_data: dict[str, Any] = {
         "viz_type": "bubble_v2",
         "entity": config.entity.name,
         "x": create_metric_object(config.x),
@@ -2038,7 +2041,7 @@ def map_bubble_config(config: BubbleChartConfig) -> Dict[str, Any]:
     return form_data
 
 
-def map_sunburst_config(config: SunburstChartConfig) -> Dict[str, Any]:
+def map_sunburst_config(config: SunburstChartConfig) -> dict[str, Any]:
     """Map typed Sunburst config to the ECharts ``sunburst_v2`` form_data.
 
     The frontend control panel stores hierarchy levels under ``columns`` and
@@ -2046,7 +2049,7 @@ def map_sunburst_config(config: SunburstChartConfig) -> Dict[str, Any]:
     buildQuery adds primary-metric descending ordering when ``sort_by_metric``
     is enabled; server-side query builders mirror that transform separately.
     """
-    form_data: Dict[str, Any] = {
+    form_data: dict[str, Any] = {
         "viz_type": "sunburst_v2",
         "columns": [dimension.name for dimension in config.hierarchy],
         "metric": create_metric_object(config.metric),
@@ -2166,6 +2169,19 @@ _MODELED_UPDATE_CONTROL_PATHS: dict[str, dict[str, tuple[tuple[str, ...], ...]]]
         "innerRadius": (("inner_radius",),),
         "currency_format": (("currency_format",),),
     },
+    "RadarChartConfig": {
+        "groupby": (("groupby",),),
+        "row_limit": (("row_limit",),),
+        "color_scheme": (("color_scheme",),),
+    },
+    "HeatmapChartConfig": {
+        "normalize_across": (("normalize_across",),),
+        "normalized": (("normalized",),),
+        "row_limit": (("row_limit",),),
+    },
+    "FunnelChartConfig": {
+        key: ((key,),) for key in ("sort_by_metric", "row_limit", "color_scheme")
+    },
     "TableChartConfig": {
         "order_by_cols": (("sort_by",),),
         "row_limit": (("row_limit",),),
@@ -2216,6 +2232,11 @@ _MODELED_UPDATE_CONTROL_PATHS: dict[str, dict[str, tuple[tuple[str, ...], ...]]]
         "tooltip_metrics": (("tooltip_metrics",),),
         "order_by_cols": (("order_by",),),
         "row_limit": (("row_limit",),),
+    },
+    "SankeyChartConfig": {
+        "sort_by_metric": (("sort_by_metric",),),
+        "row_limit": (("row_limit",),),
+        "color_scheme": (("color_scheme",),),
     },
     "WaterfallChartConfig": {
         "show_total": (("show_total",),),
@@ -2271,6 +2292,10 @@ _MODELED_UPDATE_CONTROL_PATHS: dict[str, dict[str, tuple[tuple[str, ...], ...]]]
         "comparison_type": (("comparison_type",),),
     },
     "MixedTimeseriesChartConfig": {
+        "zoomable": (),
+        "rich_tooltip": (),
+        "yAxisIndex": (),
+        "yAxisIndexB": (),
         "groupby": (("group_by",),),
         "groupby_b": (("group_by_secondary",),),
         "seriesType": (("primary_kind",),),
@@ -2283,9 +2308,9 @@ _MODELED_UPDATE_CONTROL_PATHS: dict[str, dict[str, tuple[tuple[str, ...], ...]]]
         "color_scheme": (("color_scheme",),),
         "currency_format": (("currency_format",),),
         "currency_format_secondary": (("currency_format_secondary",),),
-        "xAxisTitle": (("x_axis", "title"),),
+        "x_axis_title": (("x_axis", "title"),),
         "x_axis_time_format": (("x_axis", "format"),),
-        "yAxisTitle": (("y_axis", "title"),),
+        "y_axis_title": (("y_axis", "title"),),
         "y_axis_format": (("y_axis", "format"),),
         "logAxis": (("y_axis", "scale"),),
         "yAxisTitleSecondary": (("y_axis_secondary", "title"),),
@@ -2311,7 +2336,7 @@ def _model_path_was_set(config: Any, path: tuple[str, ...]) -> bool:
 
 def _apply_modeled_update_semantics(
     existing_form_data: Mapping[str, Any],
-    new_form_data: Dict[str, Any],
+    new_form_data: dict[str, Any],
     config: Any,
 ) -> set[str]:
     """Preserve truly omitted modeled controls and return explicit clears."""
@@ -2358,7 +2383,7 @@ def _without_temporal_filters(value: Any) -> Any:
     return [filter_ for filter_ in value if not _is_temporal_filter(filter_)]
 
 
-def _scrub_temporal_form_data(form_data: Mapping[str, Any]) -> Dict[str, Any]:
+def _scrub_temporal_form_data(form_data: Mapping[str, Any]) -> dict[str, Any]:
     """Remove every source capable of reconstructing explicitly cleared time state."""
     scrubbed = dict(form_data)
     for key in _TEMPORAL_FORM_DATA_KEYS:
@@ -2487,7 +2512,7 @@ def _merge_preserved_adhoc_filters(
 def _merge_allowlisted_form_data(
     existing_form_data: Mapping[str, Any],
     new_form_data: Mapping[str, Any],
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Start from mapped target state and add only registry-approved omissions."""
     merged = dict(new_form_data)
     for key in _FORM_DATA_UPDATE_PRESERVE_KEYS:
@@ -2497,12 +2522,12 @@ def _merge_allowlisted_form_data(
 
 
 def merge_form_data_for_update(
-    existing_form_data: Dict[str, Any],
-    new_form_data: Dict[str, Any],
+    existing_form_data: dict[str, Any],
+    new_form_data: dict[str, Any],
     config: Any,
     *,
     dataset_rebind: bool = False,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Merge mapped updates without leaking query roles across visualizations.
 
     Same-viz updates retain native controls outside the simplified MCP schema by
@@ -2549,11 +2574,11 @@ def merge_form_data_for_update(
     return merged
 
 
-def overlay_update_form_data(
-    existing_form_data: Dict[str, Any],
-    new_form_data: Dict[str, Any],
+def overlay_update_form_data(  # noqa: C901
+    existing_form_data: dict[str, Any],
+    new_form_data: dict[str, Any],
     config: Any,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Overlay a same-dataset update on the saved state with shared semantics."""
     same_viz = existing_form_data.get("viz_type") == new_form_data.get("viz_type")
     explicit_control_clears = (
@@ -2607,7 +2632,8 @@ def overlay_update_form_data(
 def retain_mixed_timeseries_secondary_update_state(
     existing_form_data: Mapping[str, Any],
     new_form_data: Mapping[str, Any],
-) -> Dict[str, Any]:
+    config: MixedTimeseriesChartConfig | None = None,
+) -> dict[str, Any]:
     """Return saved query-B controls a same-viz Mixed Timeseries update keeps.
 
     Query B inherits unsuffixed controls only when the suffixed key is absent.
@@ -2620,8 +2646,27 @@ def retain_mixed_timeseries_secondary_update_state(
         MIXED_TIMESERIES_SECONDARY_QUERY_KEYS,
     )
 
-    retained: Dict[str, Any] = {}
-    for key in MIXED_TIMESERIES_SECONDARY_QUERY_KEYS:
+    fields_set = config.model_fields_set if config is not None else set()
+    replaced: set[str] = set()
+    for fields, keys in (
+        (
+            {"group_by_secondary"},
+            {"groupby_b", "columns_b", "all_columns_b", "series_columns_b"},
+        ),
+        (
+            {"filters_secondary", "adhoc_filters_b"},
+            {"adhoc_filters_b", "filters_b", "extra_filters_b", "where_b", "having_b"},
+        ),
+        ({"orderby_b"}, {"orderby_b", "order_by_cols_b"}),
+        (
+            {"series_limit_metric_b", "timeseries_limit_metric_b"},
+            {"series_limit_metric_b", "timeseries_limit_metric_b"},
+        ),
+    ):
+        if fields & fields_set:
+            replaced.update(keys)
+    retained: dict[str, Any] = {}
+    for key in MIXED_TIMESERIES_SECONDARY_QUERY_KEYS - replaced:
         if key in new_form_data or key not in existing_form_data:
             continue
         value = existing_form_data[key]
@@ -2637,6 +2682,23 @@ def retain_mixed_timeseries_secondary_update_state(
             "annotation_layers_b",
             "time_compare_b",
         } and isinstance(value, list)
+        is_valid_native_control = (
+            key in {"truncate_metric_b", "group_others_when_limit_reached_b"}
+            and isinstance(value, bool)
+            or key in {"where_b", "having_b"}
+            and isinstance(value, str)
+            or key
+            in {
+                "series_columns_b",
+                "columns_b",
+                "order_by_cols_b",
+                "filters_b",
+                "extra_filters_b",
+            }
+            and isinstance(value, list)
+            or key in {"custom_params_b", "extra_form_data_b"}
+            and isinstance(value, dict)
+        )
         is_valid_modeled_control = False
         if field := MixedTimeseriesChartConfig.model_fields.get(
             {"groupby_b": "group_by_secondary"}.get(key, key)
@@ -2658,17 +2720,279 @@ def retain_mixed_timeseries_secondary_update_state(
             or is_valid_comparison
             or is_valid_list_state
             or is_valid_modeled_control
+            or is_valid_native_control
         ):
             retained[key] = value
     return retained
 
 
+def _physical_axis_name(axis: Any) -> str | None:
+    """Resolve saved physical axis references without treating SQL as a column."""
+    if isinstance(axis, str):
+        return axis
+    if isinstance(axis, Mapping):
+        if isinstance(name := axis.get("column_name"), str):
+            return name
+        expression = axis.get("sqlExpression")
+        if (
+            axis.get("columnType") == "BASE_AXIS"
+            and isinstance(expression, str)
+            and (axis.get("isColumnReference") is True or expression.isidentifier())
+            and axis.get("label") == expression
+        ):
+            return expression
+    return None
+
+
+def _retain_axis_time_binding(
+    existing: Mapping[str, Any],
+    merged: dict[str, Any],
+    config: XYChartConfig | MixedTimeseriesChartConfig,
+) -> None:
+    """Keep native binding/absence on grain edits and restated axis selections."""
+    fields = config.model_fields_set
+    old_subject = (
+        existing.get(MCP_DASHBOARD_TIME_FILTER_SUBJECT)
+        or existing.get("granularity_sqla")
+        or _physical_axis_name(existing.get("x_axis"))
+    )
+    column_changed = "temporal_column" in fields and (
+        config.temporal_column is None or config.temporal_column != old_subject
+    )
+    axis_changed = config.x is not None and config.x.name != _physical_axis_name(
+        existing.get("x_axis")
+    )
+    keys: list[str] = []
+    if not column_changed and not axis_changed:
+        keys.extend(
+            (
+                "granularity_sqla",
+                MCP_DASHBOARD_TIME_FILTER_SUBJECT,
+                "x_axis_sort_series_type",
+                "x_axis_sort_series_ascending",
+            )
+        )
+    if "time_grain" not in fields:
+        if not axis_changed:
+            keys.append("time_grain_sqla")
+    elif config.time_grain is None:
+        merged.pop("time_grain_sqla", None)
+    for key in keys:
+        if key in existing:
+            merged[key] = existing[key]
+        else:
+            merged.pop(key, None)
+
+
+def _apply_mixed_primary_time_range(
+    existing: Mapping[str, Any],
+    merged: dict[str, Any],
+    config: MixedTimeseriesChartConfig,
+) -> None:
+    """Edit one existing A comparator only when its effective bounds stay A-only."""
+    if "time_range" not in config.model_fields_set:
+        return
+    from superset.common.form_data_query_context import (
+        retain_mixed_timeseries_secondary_form_data,
+    )
+    from superset.mcp_service.utils.tool_errors import MCPValidationError
+    from superset.utils.core import merge_extra_filters
+
+    guidance = (
+        "Cannot apply an A-only time_range to this saved binding. "
+        "Use a full configuration in Explore."
+    )
+    # Query-level bounds override every predicate, while an explicit time
+    # column makes the factory remove the axis predicate. Neither can be
+    # repaired by a comparator-only edit.
+    effective = deepcopy(dict(merged))
+    merge_extra_filters(effective)
+    if any(
+        effective.get(key)
+        for key in ("time_range", "since", "until", "granularity", "granularity_sqla")
+    ) or (merged.get("extra_form_data") or {}).get("time_range"):
+        raise MCPValidationError(guidance)
+    temporal = [
+        f for f in existing.get("adhoc_filters", []) or [] if _is_temporal_filter(f)
+    ]
+    subject = existing.get(MCP_DASHBOARD_TIME_FILTER_SUBJECT) or _physical_axis_name(
+        existing.get("x_axis")
+    )
+    matches = [f for f in temporal if f.get("subject") == subject]
+    if not matches and len(temporal) == 1:
+        matches = temporal
+    if len(matches) != 1:
+        raise MCPValidationError(guidance)
+    subject = matches[0]["subject"]
+    filters = deepcopy(merged.get("adhoc_filters") or [])
+    targets = [
+        f for f in filters if _is_temporal_filter(f) and f.get("subject") == subject
+    ]
+    if len(targets) != 1:
+        raise MCPValidationError(guidance)
+    secondary_before = retain_mixed_timeseries_secondary_form_data(merged)
+    targets[0]["comparator"] = config.time_range or NO_TIME_RANGE
+    candidate = {**merged, "adhoc_filters": filters}
+    if retain_mixed_timeseries_secondary_form_data(candidate) != secondary_before:
+        raise MCPValidationError(guidance)
+    merged["adhoc_filters"] = filters
+
+
+def finalize_mixed_timeseries_update_form_data(  # noqa: C901
+    existing: Mapping[str, Any],
+    mapped: Mapping[str, Any],
+    merged: dict[str, Any],
+    config: MixedTimeseriesChartConfig,
+) -> dict[str, Any]:
+    """Retain omitted native roles without reviving replaced alias families."""
+    merged.update(
+        retain_mixed_timeseries_secondary_update_state(existing, mapped, config)
+    )
+    fields_set = config.model_fields_set
+    # Explicit B replacements must also block unsuffixed A aliases from
+    # filling the missing keys in retainFormDataSuffix at query time.
+    if "orderby_b" in fields_set:
+        merged["order_by_cols_b"] = []
+    if {"series_limit_metric_b", "timeseries_limit_metric_b"} & fields_set:
+        for key in ("series_limit_metric_b", "timeseries_limit_metric_b"):
+            if key not in fields_set:
+                merged[key] = None
+    _retain_mixed_temporal_filters(existing, mapped, merged, config)
+    _apply_mixed_primary_time_range(existing, merged, config)
+    primary_families: tuple[tuple[set[str], set[str]], ...] = (
+        ({"group_by"}, {"columns", "series_columns", "series"}),
+        (
+            set(),
+            {
+                "orderby",
+                "order_by_cols",
+                "series_limit_metric",
+                "timeseries_limit_metric",
+            },
+        ),
+    )
+    for fields, keys in primary_families:
+        if not fields & fields_set:
+            for key in keys & existing.keys():
+                merged[key] = existing[key]
+
+    for key in ("metrics", "metrics_b"):
+        previous = existing.get(key)
+        if not isinstance(previous, list):
+            continue
+        merged[key] = [
+            next((old for old in previous if _same_native_metric(old, metric)), metric)
+            for metric in merged.get(key, [])
+        ]
+    return merged
+
+
+def _retain_mixed_temporal_filters(  # noqa: C901
+    existing: Mapping[str, Any],
+    mapped: Mapping[str, Any],
+    merged: dict[str, Any],
+    config: MixedTimeseriesChartConfig | XYChartConfig,
+    *,
+    secondary: bool = True,
+) -> None:
+    """Apply caller time edits to native predicates, never inferred default ranges."""
+    fields_set = config.model_fields_set
+    for suffix, filter_fields, column_field in (
+        ("", {"filters"}, "temporal_column"),
+        ("_b", {"filters_secondary", "adhoc_filters_b"}, "granularity_sqla_b"),
+    ):
+        if suffix and not secondary:
+            continue
+        key = f"adhoc_filters{suffix}"
+        if suffix and key in fields_set:
+            # Native filters are the complete Query B predicate state, unlike
+            # simplified filters_secondary, which cannot express time ranges.
+            # Keep an empty list for null too, blocking Query A inheritance.
+            merged[key] = config.adhoc_filters_b or []
+            continue
+        previous = existing.get(key)
+        if not isinstance(previous, list):
+            continue
+        replace_filters = bool(filter_fields & fields_set) and (
+            bool(suffix) or config.filters is not None
+        )
+        range_field = f"time_range{suffix}"
+        range_set = range_field in fields_set and not (not suffix and secondary)
+        column_set = column_field in fields_set
+        if not replace_filters and not range_set and not column_set:
+            continue
+        temporal = [
+            dict(filter_) for filter_ in previous if _is_temporal_filter(filter_)
+        ]
+        if not temporal:
+            continue
+        column = getattr(config, column_field) if column_set else None
+        old_subject = (
+            existing.get(f"{MCP_DASHBOARD_TIME_FILTER_SUBJECT}{suffix}")
+            or existing.get(f"granularity_sqla{suffix}")
+            or _physical_axis_name(existing.get("x_axis"))
+        )
+        if (
+            column
+            and column != old_subject
+            and any(f.get("subject") == column for f in temporal)
+        ):
+            # The destination already owns a window. Retire the old binding
+            # rather than moving a second, silently narrowing predicate onto it.
+            temporal = [f for f in temporal if f.get("subject") != old_subject]
+        for index, filter_ in enumerate(temporal):
+            if (
+                column
+                and column != old_subject
+                and (len(temporal) == 1 or filter_.get("subject") == old_subject)
+            ):
+                # The new binding wins, but its neutral mapper comparator
+                # must not erase the saved range on a column-only edit.
+                binding = next(
+                    (
+                        f
+                        for f in mapped.get(key, []) or []
+                        if _is_temporal_filter(f) and f.get("subject") == column
+                    ),
+                    filter_,
+                )
+                temporal[index] = {
+                    **binding,
+                    "subject": column,
+                    "comparator": filter_.get("comparator", NO_TIME_RANGE),
+                }
+            if range_set:
+                temporal[index]["comparator"] = (
+                    getattr(config, range_field) or NO_TIME_RANGE
+                )
+        if column_set and column is None and not suffix:
+            # Explicit null disables the primary dashboard time binding.
+            temporal = []
+        # A top-level time_range alone does not constrain a categorical query.
+        # Keep the actual date predicates, including "No filter" for range clears.
+        merged[key] = [
+            *(_without_temporal_filters(merged.get(key)) or []),
+            *temporal,
+        ]
+
+
+def _same_native_metric(previous: Any, requested: Any) -> bool:
+    """Compare query identity and label provenance, not generated UI metadata."""
+    if not isinstance(previous, dict) or not isinstance(requested, dict):
+        return isinstance(previous, str) and previous == requested
+    keys = ("expressionType", "aggregate", "sqlExpression", "label", "hasCustomLabel")
+    return all(previous.get(key) == requested.get(key) for key in keys) and (
+        (previous.get("column") or {}).get("column_name")
+        == (requested.get("column") or {}).get("column_name")
+    )
+
+
 def finalize_sunburst_update_form_data(  # noqa: C901
     existing_form_data: Mapping[str, Any],
     new_form_data: Mapping[str, Any],
-    merged: Dict[str, Any],
+    merged: dict[str, Any],
     config: SunburstChartConfig,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Apply Sunburst omission, explicit-clear and temporal-pair semantics."""
     same_viz = existing_form_data.get("viz_type") == new_form_data.get("viz_type")
     fields_set: set[str] = getattr(config, "model_fields_set", set())
@@ -2818,7 +3142,7 @@ def scrub_dataset_bound_form_data(
     form_data: Mapping[str, Any],
     *,
     target_viz_type: Any = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Remove saved values that can reference columns from another dataset.
 
     When ``target_viz_type`` names a different visualization, the replacement
@@ -2845,7 +3169,26 @@ def scrub_dataset_bound_form_data(
     }
 
 
-def map_heatmap_config(config: HeatmapChartConfig) -> Dict[str, Any]:
+def map_funnel_config(config: FunnelChartConfig) -> dict[str, Any]:
+    """Map funnel config to Superset form_data (viz_type ``funnel``).
+
+    Matches the frontend Funnel buildQuery contract: a single ``groupby``
+    dimension (the funnel stages) and one ``metric``; when ``sort_by_metric``
+    is set the query orders by that metric descending.
+    """
+    form_data: dict[str, Any] = {
+        "viz_type": "funnel",
+        "groupby": [config.dimension.name],
+        "metric": create_metric_object(config.metric),
+        "sort_by_metric": config.sort_by_metric,
+        "row_limit": config.row_limit,
+        "color_scheme": config.color_scheme or "supersetColors",
+    }
+    _add_adhoc_filters(form_data, config.filters)
+    return form_data
+
+
+def map_heatmap_config(config: HeatmapChartConfig) -> dict[str, Any]:
     """Map heatmap config to Superset form_data (viz_type ``heatmap_v2``).
 
     Matches the frontend Heatmap buildQuery contract: an ``x_axis`` column and
@@ -2853,7 +3196,7 @@ def map_heatmap_config(config: HeatmapChartConfig) -> Dict[str, Any]:
     the cells, and ``normalize_across`` selects the rank-normalization range.
     The Y axis is a single-select ``groupby`` (not a list).
     """
-    form_data: Dict[str, Any] = {
+    form_data: dict[str, Any] = {
         "viz_type": "heatmap_v2",
         "x_axis": config.x_axis.name,
         "groupby": config.y_axis.name,
@@ -2866,7 +3209,7 @@ def map_heatmap_config(config: HeatmapChartConfig) -> Dict[str, Any]:
     return form_data
 
 
-def map_radar_config(config: RadarChartConfig) -> Dict[str, Any]:
+def map_radar_config(config: RadarChartConfig) -> dict[str, Any]:
     """Map radar config to Superset form_data (viz_type ``radar``).
 
     Matches the frontend Radar buildQuery contract: multiple ``metrics`` form
@@ -2875,7 +3218,7 @@ def map_radar_config(config: RadarChartConfig) -> Dict[str, Any]:
     the first metric descending (as ``Radar/buildQuery.ts`` does), so a
     row_limit keeps the top-N polygons deterministically.
     """
-    form_data: Dict[str, Any] = {
+    form_data: dict[str, Any] = {
         "viz_type": "radar",
         "metrics": [create_metric_object(m) for m in config.metrics],
         "groupby": [g.name for g in (config.groupby or [])],
@@ -2887,7 +3230,38 @@ def map_radar_config(config: RadarChartConfig) -> Dict[str, Any]:
     return form_data
 
 
-def map_histogram_config(config: "HistogramChartConfig") -> Dict[str, Any]:
+def map_sankey_config(config: SankeyChartConfig) -> dict[str, Any]:
+    """Map sankey config to Superset form_data (viz_type ``sankey_v2``).
+
+    Matches the frontend Sankey buildQuery contract: a ``source`` and
+    ``target`` column form the edges and one ``metric`` weights each edge.
+
+    ``source`` and ``target`` are the control names the frontend reads. On the
+    backend, ``_sankey_query`` in ``superset/common/form_data_query_context.py``
+    builds the query from them: it groups by source and target and, when a row
+    limit is set, orders by the metric descending (only when
+    ``sort_by_metric`` is set) followed by source and target ascending.
+    ``groupby`` is emitted as well, as every sibling mapper does, because MCP
+    helpers such as ``resolve_groupby`` read grouping columns from ``groupby``
+    and have no alias for ``source``/``target``.
+    """
+    form_data: dict[str, Any] = {
+        "viz_type": "sankey_v2",
+        "source": config.source.name,
+        "target": config.target.name,
+        "groupby": [config.source.name, config.target.name],
+        "metric": create_metric_object(config.metric),
+        "sort_by_metric": config.sort_by_metric,
+        "row_limit": config.row_limit,
+        "color_scheme": config.color_scheme or "supersetColors",
+    }
+    # Ordering is not set here: _sankey_query derives it from sort_by_metric,
+    # source and target when it builds the query.
+    _add_adhoc_filters(form_data, config.filters)
+    return form_data
+
+
+def map_histogram_config(config: "HistogramChartConfig") -> dict[str, Any]:
     """Map histogram config to Superset form_data (viz_type histogram_v2).
 
     Matches the frontend Histogram buildQuery contract: a single ``column``
@@ -2895,7 +3269,7 @@ def map_histogram_config(config: "HistogramChartConfig") -> Dict[str, Any]:
     cumulative passed straight through to the histogram post-processing
     operator.
     """
-    form_data: Dict[str, Any] = {
+    form_data: dict[str, Any] = {
         "viz_type": "histogram_v2",
         "column": config.column.name,
         "groupby": [g.name for g in (config.groupby or [])],
@@ -2916,7 +3290,7 @@ _WHISKER_TYPE_TO_OPTION = {
 }
 
 
-def map_box_plot_config(config: "BoxPlotChartConfig") -> Dict[str, Any]:
+def map_box_plot_config(config: "BoxPlotChartConfig") -> dict[str, Any]:
     """Map box plot config to Superset form_data (viz_type box_plot).
 
     Matches the frontend BoxPlot buildQuery contract: ``columns`` are the
@@ -2931,7 +3305,7 @@ def map_box_plot_config(config: "BoxPlotChartConfig") -> Dict[str, Any]:
     else:
         whisker_options = _WHISKER_TYPE_TO_OPTION[config.whisker_type]
 
-    form_data: Dict[str, Any] = {
+    form_data: dict[str, Any] = {
         "viz_type": "box_plot",
         "columns": [c.name for c in config.distribute_across],
         "groupby": [d.name for d in (config.dimensions or [])],
@@ -2945,7 +3319,7 @@ def map_box_plot_config(config: "BoxPlotChartConfig") -> Dict[str, Any]:
     return form_data
 
 
-def map_waterfall_config(config: WaterfallChartConfig) -> Dict[str, Any]:
+def map_waterfall_config(config: WaterfallChartConfig) -> dict[str, Any]:
     """Map waterfall config to Superset form_data (viz_type waterfall).
 
     Matches the frontend Waterfall buildQuery contract: a single ``x_axis``
@@ -2953,7 +3327,7 @@ def map_waterfall_config(config: WaterfallChartConfig) -> Dict[str, Any]:
     ``metric``; the query orders by the axis columns ascending, which the
     frontend derives from these keys.
     """
-    form_data: Dict[str, Any] = {
+    form_data: dict[str, Any] = {
         "viz_type": "waterfall",
         "x_axis": config.x_axis.name,
         "groupby": [config.breakdown.name] if config.breakdown else [],
@@ -2980,9 +3354,9 @@ def map_waterfall_config(config: WaterfallChartConfig) -> Dict[str, Any]:
     return form_data
 
 
-def map_gantt_config(config: GanttChartConfig) -> Dict[str, Any]:
+def map_gantt_config(config: GanttChartConfig) -> dict[str, Any]:
     """Map typed Gantt config to the exact ECharts Gantt form-data contract."""
-    form_data: Dict[str, Any] = {
+    form_data: dict[str, Any] = {
         "viz_type": "gantt_chart",
         "start_time": config.start_time.name,
         "end_time": config.end_time.name,
@@ -3063,14 +3437,14 @@ def map_gantt_config(config: GanttChartConfig) -> Dict[str, Any]:
 
 def map_big_number_config(
     config: BigNumberChartConfig, dataset_id: int | str | None = None
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Map big number chart config to Superset form_data."""
     # Determine viz_type: big_number (with trendline) or big_number_total
     time_column = config.trendline_time_column
     viz_type = "big_number" if time_column else "big_number_total"
 
     metric = create_metric_object(config.metric)
-    form_data: Dict[str, Any] = {
+    form_data: dict[str, Any] = {
         "viz_type": viz_type,
         "metric": metric,
     }
@@ -3162,9 +3536,9 @@ def _resolve_big_number_temporal_column(
     return None
 
 
-def map_handlebars_config(config: HandlebarsChartConfig) -> Dict[str, Any]:
+def map_handlebars_config(config: HandlebarsChartConfig) -> dict[str, Any]:
     """Map handlebars chart config to Superset form_data."""
-    form_data: Dict[str, Any] = {
+    form_data: dict[str, Any] = {
         "viz_type": "handlebars",
         # Persist under the camelCase key the Handlebars renderer reads
         # (`formData.handlebarsTemplate`); the snake_case `handlebars_template`
@@ -3203,7 +3577,7 @@ def map_handlebars_config(config: HandlebarsChartConfig) -> Dict[str, Any]:
     return form_data
 
 
-def map_pivot_table_config(config: PivotTableChartConfig) -> Dict[str, Any]:
+def map_pivot_table_config(config: PivotTableChartConfig) -> dict[str, Any]:
     """Map pivot table config to Superset form_data."""
     if not config.rows:
         raise ValueError("Pivot table must have at least one row grouping column")
@@ -3212,7 +3586,7 @@ def map_pivot_table_config(config: PivotTableChartConfig) -> Dict[str, Any]:
 
     metrics = [create_metric_object(col) for col in config.metrics]
 
-    form_data: Dict[str, Any] = {
+    form_data: dict[str, Any] = {
         "viz_type": "pivot_table_v2",
         "groupbyRows": [col.name for col in config.rows],
         "groupbyColumns": [col.name for col in config.columns]
@@ -3249,7 +3623,7 @@ _MIXED_SERIES_TYPE_MAP = {
 
 
 def _apply_axis_to_form_data(
-    form_data: Dict[str, Any],
+    form_data: dict[str, Any],
     axis_config: Any,
     title_key: str,
     format_key: str,
@@ -3258,7 +3632,7 @@ def _apply_axis_to_form_data(
     """Apply a single axis configuration to form_data."""
     if not axis_config:
         return
-    if axis_config.title:
+    if axis_config.title is not None:
         form_data[title_key] = axis_config.title
     if axis_config.format:
         form_data[format_key] = axis_config.format
@@ -3267,15 +3641,15 @@ def _apply_axis_to_form_data(
 
 
 def _add_mixed_axis_config(
-    form_data: Dict[str, Any],
+    form_data: dict[str, Any],
     config: MixedTimeseriesChartConfig,
 ) -> None:
     """Add axis configurations to mixed timeseries form_data."""
     _apply_axis_to_form_data(
-        form_data, config.x_axis, "xAxisTitle", "x_axis_time_format"
+        form_data, config.x_axis, "x_axis_title", "x_axis_time_format"
     )
     _apply_axis_to_form_data(
-        form_data, config.y_axis, "yAxisTitle", "y_axis_format", "logAxis"
+        form_data, config.y_axis, "y_axis_title", "y_axis_format", "logAxis"
     )
     _apply_axis_to_form_data(
         form_data,
@@ -3289,8 +3663,16 @@ def _add_mixed_axis_config(
 def map_mixed_timeseries_config(  # noqa: C901
     config: MixedTimeseriesChartConfig,
     dataset_id: int | str | None = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Map mixed timeseries chart config to Superset form_data."""
+    if "time_range" in config.model_fields_set:
+        from superset.mcp_service.utils.tool_errors import MCPValidationError
+
+        raise MCPValidationError(
+            "Primary Mixed time_range edits an existing Query A filter only. "
+            "Use duplicate_chart/update_chart on a saved chart "
+            "or configure it in Explore."
+        )
     if not config.y:
         raise ValueError("Mixed timeseries must have at least one primary metric")
     if not config.y_secondary:
@@ -3301,7 +3683,7 @@ def map_mixed_timeseries_config(  # noqa: C901
         raise ValueError("Mixed timeseries chart requires an x-axis column name")
     x_is_temporal = is_column_truly_temporal(config.x.name, dataset_id)
 
-    form_data: Dict[str, Any] = {
+    form_data: dict[str, Any] = {
         "viz_type": "mixed_timeseries",
         "x_axis": config.x.name,
         # Query A
@@ -3553,6 +3935,15 @@ def _bubble_chart_what(config: BubbleChartConfig) -> str:
     return f"{config.entity.name}: {x_label} vs {y_label}"
 
 
+def _funnel_chart_what(config: FunnelChartConfig) -> str:
+    """Build the 'what' portion for a funnel chart name."""
+    dim = config.dimension.name
+    metric_label = (
+        config.metric.label or config.metric.name or config.metric.sql_expression
+    )
+    return f"{dim} by {metric_label}"
+
+
 def _heatmap_chart_what(config: HeatmapChartConfig) -> str:
     """Build the 'what' portion for a heatmap chart name."""
     metric_label = (
@@ -3571,6 +3962,14 @@ def _radar_chart_what(config: RadarChartConfig) -> str:
         if dims:
             return f"{metric_labels} by {dims}"
     return f"{metric_labels}"
+
+
+def _sankey_chart_what(config: SankeyChartConfig) -> str:
+    """Build the 'what' portion for a sankey chart name."""
+    metric_label = (
+        config.metric.label or config.metric.name or config.metric.sql_expression
+    )
+    return f"{config.source.name} to {config.target.name} by {metric_label}"
 
 
 def _pivot_table_what(config: PivotTableChartConfig) -> str:
@@ -3732,7 +4131,7 @@ def _bullet_token_list(values: Sequence[str | int | float]) -> str:
     return ",".join(tokens)
 
 
-def map_bullet_config(config: BulletChartConfig) -> Dict[str, Any]:  # noqa: C901
+def map_bullet_config(config: BulletChartConfig) -> dict[str, Any]:  # noqa: C901
     """Map typed Bullet config to ``Bullet/buildQuery`` and transformProps.
 
     The frontend buildQuery replaces the generic query fields with exactly one
@@ -3750,7 +4149,7 @@ def map_bullet_config(config: BulletChartConfig) -> Dict[str, Any]:  # noqa: C90
             {**config.model_dump(exclude_unset=True), "dimensions": []}
         )
     metric = create_metric_object(config.metric)
-    form_data: Dict[str, Any] = {
+    form_data: dict[str, Any] = {
         "viz_type": "bullet",
         "metric": metric,
     }
@@ -3830,7 +4229,7 @@ def map_bullet_config(config: BulletChartConfig) -> Dict[str, Any]:  # noqa: C90
     return form_data
 
 
-def _normalize_native_filter_aliases(form_data: Mapping[str, Any]) -> Dict[str, Any]:
+def _normalize_native_filter_aliases(form_data: Mapping[str, Any]) -> dict[str, Any]:
     """Fold legacy WHERE, HAVING, and filter predicates into adhoc controls."""
     from superset.utils.core import form_data_to_adhoc, simple_filter_to_adhoc
 
@@ -3855,7 +4254,7 @@ def _normalize_native_filter_aliases(form_data: Mapping[str, Any]) -> Dict[str, 
     return normalized
 
 
-def _normalize_bullet_query_aliases(form_data: Mapping[str, Any]) -> Dict[str, Any]:
+def _normalize_bullet_query_aliases(form_data: Mapping[str, Any]) -> dict[str, Any]:
     """Fold inherited native predicates and ordering into canonical controls."""
     from superset.mcp_service.chart.chart_helpers import _parse_orderby
 
@@ -3899,7 +4298,7 @@ def _normalize_band_thresholds(value: Any) -> list[float]:
 
 
 def merge_bullet_form_data(
-    existing_form_data: Mapping[str, Any], new_form_data: Dict[str, Any]
+    existing_form_data: Mapping[str, Any], new_form_data: dict[str, Any]
 ) -> None:
     """Preserve omitted native Bullet controls across update tool paths.
 
@@ -4153,7 +4552,7 @@ def _native_temporal_binding(
 
 def merge_update_form_data(  # noqa: C901
     existing_form_data: Mapping[str, Any],
-    new_form_data: Dict[str, Any],
+    new_form_data: dict[str, Any],
     config: ChartConfig,
 ) -> None:
     """Apply the shared omission/provenance contract for chart updates.

@@ -927,7 +927,6 @@ test('recovery flow: fetchSystemDefaultTheme returns theme → applies fetched t
       }),
     );
 
-    // Verify controller is in default mode
     expect(controller.getCurrentMode()).toBe(ThemeMode.DEFAULT);
   } finally {
     global.fetch = originalFetch;
@@ -968,7 +967,6 @@ test('recovery flow: both API fetches fail → falls back to cached default them
       }),
     );
 
-    // Verify controller is in default mode
     expect(controller.getCurrentMode()).toBe(ThemeMode.DEFAULT);
   } finally {
     global.fetch = originalFetch;
@@ -983,7 +981,6 @@ test('recovery flow: fetched theme fails to apply → falls back to cached defau
   const controller = createController();
 
   try {
-    // Mock fetch to return a theme
     const systemTheme = { token: { colorPrimary: '#bad-theme' } };
     const mockFetch = jest.fn().mockResolvedValueOnce({
       ok: true,
@@ -1005,7 +1002,6 @@ test('recovery flow: fetched theme fails to apply → falls back to cached defau
     // Trigger fallbackToDefaultMode
     await (controller as any).fallbackToDefaultMode();
 
-    // Verify fetch was called
     expect(mockFetch).toHaveBeenCalled();
 
     // Verify both attempts were made: fetched theme (failed) then cached default
@@ -1027,7 +1023,6 @@ test('recovery flow: fetched theme fails to apply → falls back to cached defau
       }),
     );
 
-    // Verify controller is in default mode
     expect(controller.getCurrentMode()).toBe(ThemeMode.DEFAULT);
   } finally {
     global.fetch = originalFetch;
@@ -2042,7 +2037,6 @@ test('SDK override toggling and dynamic transitions', () => {
 
   expect(controller.hasThemeConfigOverride()).toBe(false);
 
-  // Set theme config override
   const sdkThemeConfig: SupersetThemeConfig = {
     theme_default: { token: { colorPrimary: '#sdk-default' } },
     theme_dark: { token: { colorPrimary: '#sdk-dark' } },
@@ -2640,4 +2634,145 @@ test('refreshSystemThemes does not clobber an override applied while its fetch w
   expect(controller.hasThemeConfigOverride()).toBe(true);
 
   getSpy.mockRestore();
+});
+
+test('a saved dark mode survives a deployment with no dark theme', () => {
+  mockGetBootstrapData.mockReturnValue(
+    createMockBootstrapData({ default: DEFAULT_THEME, dark: {} }),
+  );
+  mockLocalStorage.getItem.mockImplementation((key: string) =>
+    key === 'superset-theme-mode' ? ThemeMode.DARK : null,
+  );
+
+  const controller = createController();
+
+  // Forced to light, but the choice itself is left in storage so that
+  // re-enabling dark mode gives it back rather than silently resetting it.
+  expect(controller.getCurrentMode()).toBe(ThemeMode.DEFAULT);
+  expect(mockLocalStorage.removeItem).not.toHaveBeenCalledWith(
+    'superset-theme-mode',
+  );
+  expect(mockLocalStorage.setItem).not.toHaveBeenCalledWith(
+    'superset-theme-mode',
+    ThemeMode.DEFAULT,
+  );
+});
+
+test('a stored dark local theme is dropped when dark mode is unavailable', () => {
+  mockGetBootstrapData.mockReturnValue(
+    createMockBootstrapData({ default: DEFAULT_THEME, dark: {} }),
+  );
+  mockLocalStorage.getItem.mockImplementation((key: string) =>
+    key === 'superset-dev-theme-override' ? JSON.stringify(DARK_THEME) : null,
+  );
+
+  const controller = createController();
+
+  expect(controller.hasDevOverride()).toBe(false);
+  expect(mockLocalStorage.removeItem).toHaveBeenCalledWith(
+    'superset-dev-theme-override',
+  );
+});
+
+test('a dark local theme cannot be applied when dark mode is unavailable', () => {
+  mockGetBootstrapData.mockReturnValue(
+    createMockBootstrapData({ default: DEFAULT_THEME, dark: {} }),
+  );
+  mockLocalStorage.getItem.mockReturnValue(null);
+
+  const controller = createController();
+  jest.clearAllMocks();
+
+  controller.setTemporaryTheme(DARK_THEME, 7);
+
+  expect(controller.hasDevOverride()).toBe(false);
+  expect(mockLocalStorage.setItem).not.toHaveBeenCalledWith(
+    'superset-dev-theme-override',
+    expect.anything(),
+  );
+});
+
+test('a light local theme still applies when dark mode is unavailable', () => {
+  mockGetBootstrapData.mockReturnValue(
+    createMockBootstrapData({ default: DEFAULT_THEME, dark: {} }),
+  );
+  mockLocalStorage.getItem.mockReturnValue(null);
+
+  const controller = createController();
+
+  controller.setTemporaryTheme(DEFAULT_THEME, 3);
+
+  expect(controller.hasDevOverride()).toBe(true);
+  expect(mockLocalStorage.setItem).toHaveBeenCalledWith(
+    'superset-dev-theme-override',
+    JSON.stringify(DEFAULT_THEME),
+  );
+});
+
+test('a local theme with dark tokens and no algorithm is refused as well', () => {
+  // The declared algorithm is not the test: a theme can carry dark tokens
+  // without naming one, and it still renders dark.
+  mockGetBootstrapData.mockReturnValue(
+    createMockBootstrapData({ default: DEFAULT_THEME, dark: {} }),
+  );
+  mockLocalStorage.getItem.mockReturnValue(null);
+
+  const controller = createController();
+  const darkTokensOnly = { token: { colorBgContainer: '#0f0f0f' } };
+
+  expect(controller.setTemporaryTheme(darkTokensOnly, 9)).toBe(false);
+  expect(controller.hasDevOverride()).toBe(false);
+});
+
+test('applying a local theme reports whether it took effect', () => {
+  mockGetBootstrapData.mockReturnValue(
+    createMockBootstrapData({ default: DEFAULT_THEME, dark: DARK_THEME }),
+  );
+  mockLocalStorage.getItem.mockReturnValue(null);
+
+  const controller = createController();
+
+  expect(controller.setTemporaryTheme(DARK_THEME, 5)).toBe(true);
+});
+
+test('no mode is persisted while dark mode is unavailable', () => {
+  mockGetBootstrapData.mockReturnValue(
+    createMockBootstrapData({ default: DEFAULT_THEME, dark: {} }),
+  );
+  mockLocalStorage.getItem.mockReturnValue(null);
+
+  createController();
+
+  // A user who never chose a mode keeps no stored one, so the deployment
+  // default applies again once dark mode comes back.
+  expect(mockLocalStorage.setItem).not.toHaveBeenCalledWith(
+    'superset-theme-mode',
+    expect.anything(),
+  );
+});
+
+test('a live refresh that removes the dark theme releases a dark local theme', async () => {
+  // Unsetting the system dark theme repaints the app without a reload, so the
+  // override has to be dropped there too, not only on the next page load.
+  mockGetBootstrapData.mockReturnValue(
+    createMockBootstrapData({ default: DEFAULT_THEME, dark: DARK_THEME }),
+  );
+  mockLocalStorage.getItem.mockReturnValue(null);
+
+  const controller = createController();
+  expect(controller.setTemporaryTheme(DARK_THEME, 4)).toBe(true);
+  expect(controller.hasDevOverride()).toBe(true);
+
+  jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    json: {
+      result: { default: DEFAULT_THEME, dark: {}, defaultMode: 'default' },
+    },
+  } as any);
+
+  await controller.refreshSystemThemes();
+
+  expect(controller.hasDevOverride()).toBe(false);
+  expect(mockLocalStorage.removeItem).toHaveBeenCalledWith(
+    'superset-dev-theme-override',
+  );
 });

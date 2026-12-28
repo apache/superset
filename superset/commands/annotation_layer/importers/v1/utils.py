@@ -49,7 +49,7 @@ def import_annotation_layer(
         config["id"] = existing.id
     elif not can_write:
         raise ForbiddenError(
-            "Annotation layer import requires can_write permission on Annotation"
+            "Annotation layer import requires can_write permission on Annotation."
         )
 
     # remove version key before passing to import_from_dict

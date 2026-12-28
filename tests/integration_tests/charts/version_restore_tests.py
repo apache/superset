@@ -126,7 +126,7 @@ class TestChartRestoreApi(SupersetTestCase):
         db.session.commit()
 
     def test_restore_refuses_externally_managed_chart(self) -> None:
-        """sc-115616: restore is withheld server-side from an externally
+        """Restore is withheld server-side from an externally
         managed chart even for an admin who could otherwise edit it — the
         endpoint returns 403, not 200, so a direct API call cannot bypass the
         browser gate.
@@ -168,7 +168,7 @@ class TestChartRestoreApi(SupersetTestCase):
             db.session.commit()
 
     def test_restore_fully_overwrites_a_concurrently_committed_edit(self) -> None:
-        """sc-115423: end-to-end, a restore fully overwrites an edit committed
+        """End-to-end, a restore fully overwrites an edit committed
         by another connection — the concurrent value does not survive.
 
         The dialect-independent regression guard for the fix is the unit test
@@ -239,7 +239,7 @@ class TestChartRestoreApi(SupersetTestCase):
                 )
 
     def test_restore_raises_not_found_when_hard_deleted_before_lock(self) -> None:
-        """sc-115423: a concurrent hard delete committed between validate()'s
+        """A concurrent hard delete committed between validate()'s
         unlocked read and the FOR UPDATE lock must surface as the documented
         404 (``not_found_exc``), not the transaction wrapper's generic 422.
 
@@ -285,7 +285,7 @@ class TestChartRestoreApi(SupersetTestCase):
                 cmd.run()
 
     def test_restore_refuses_when_soft_deleted_before_lock(self) -> None:
-        """sc-115423: a concurrent soft delete (``deleted_at`` set) committed
+        """A concurrent soft delete (``deleted_at`` set) committed
         between validate() and the lock must refuse — not silently resurrect
         the archived entity and report success.
 
@@ -492,6 +492,68 @@ class TestChartRestoreApi(SupersetTestCase):
         # Cleanup
         chart.slice_name = original_name
         db.session.commit()
+
+    def test_activity_etag_round_trips_as_restore_if_match(self) -> None:
+        """The history panel's contract, end to end: the ``ETag`` on the
+        activity read is accepted as ``If-Match`` by the restore while the
+        chart is unchanged, and refused with 412 once a save lands after the
+        read, without touching the live row."""
+        _persist_fixture_state()
+        self.login(ADMIN_USERNAME)
+        chart: Slice = (
+            db.session.query(Slice).filter(Slice.slice_name == "Girls").first()
+        )
+        assert chart is not None
+        chart_id = chart.id
+        chart_uuid = str(chart.uuid)
+        original_name = chart.slice_name
+
+        try:
+            chart.slice_name = "Girls v1"
+            db.session.commit()
+            chart.slice_name = "Girls v2"
+            db.session.commit()
+
+            def read_history() -> tuple[str, str]:
+                rv_activity = self.client.get(
+                    f"/api/v1/chart/{chart_uuid}/activity/",
+                    query_string={"include": "self", "page_size": 1},
+                )
+                assert rv_activity.status_code == 200, rv_activity.data
+                etag = rv_activity.headers.get("ETag")
+                assert etag, "activity response carries no ETag"
+                rv_list = self.client.get(f"/api/v1/chart/{chart_uuid}/versions/")
+                listing = _json.loads(rv_list.data.decode("utf-8"))
+                return etag, listing["result"][0]["version_uuid"]
+
+            # Unchanged since the read: the restore goes through.
+            etag, first_version = read_history()
+            rv = self.client.post(
+                f"/api/v1/chart/{chart_uuid}/versions/{first_version}/restore",
+                headers={"If-Match": etag},
+            )
+            assert rv.status_code == 200, rv.data
+
+            # A save lands after the read: the restore is refused.
+            etag, first_version = read_history()
+            db.session.expire_all()
+            chart = db.session.query(Slice).filter(Slice.id == chart_id).one()
+            chart.slice_name = "Girls v3"
+            db.session.commit()
+
+            rv = self.client.post(
+                f"/api/v1/chart/{chart_uuid}/versions/{first_version}/restore",
+                headers={"If-Match": etag},
+            )
+            assert rv.status_code == 412, rv.data
+            db.session.expire_all()
+            chart = db.session.query(Slice).filter(Slice.id == chart_id).one()
+            assert chart.slice_name == "Girls v3"
+        finally:
+            db.session.rollback()
+            chart = db.session.query(Slice).filter(Slice.id == chart_id).one()
+            chart.slice_name = original_name
+            db.session.commit()
 
     def test_put_response_returns_old_and_new_version_numbers(self) -> None:
         """PUT /api/v1/chart/<id> response must include old_version and

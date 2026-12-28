@@ -17,7 +17,8 @@
  * under the License.
  */
 import { useEffect } from 'react';
-import { useSelector, useDispatch } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import { t } from '@apache-superset/core/translation';
 import {
   FeatureFlag,
@@ -72,7 +73,7 @@ export const useHeaderReportMenuItems = ({
   showReportModal,
   setCurrentReportDeleting,
 }: HeaderReportProps): MenuItem | null => {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const resourceId = dashboardId || chart?.id;
   const resourceType = dashboardId
     ? CreationMethod.Dashboards

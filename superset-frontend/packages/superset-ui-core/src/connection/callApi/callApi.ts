@@ -37,6 +37,15 @@ function tryParsePayload(payload: Payload) {
 }
 
 /**
+ * Whether the response's `Cache-Control` header forbids storing it.
+ */
+function isNoStore(response: Response) {
+  return /(^|,)\s*no-store\s*(,|$)/i.test(
+    response.headers.get('Cache-Control') ?? '',
+  );
+}
+
+/**
  * Try appending search params to an URL if needed.
  */
 function getFullUrl(partialUrl: string, params: CallApi['searchParams']) {
@@ -66,6 +75,7 @@ export default async function callApi({
   credentials = 'same-origin',
   fetchRetryOptions,
   headers,
+  keepalive,
   method = 'GET',
   mode = 'same-origin',
   postPayload,
@@ -84,6 +94,7 @@ export default async function callApi({
     cache,
     credentials,
     headers,
+    keepalive,
     method,
     mode,
     redirect,
@@ -114,6 +125,13 @@ export default async function callApi({
     const response = await fetchWithRetry(url, request);
 
     if (supersetCache && response.status === HTTP_STATUS_NOT_MODIFIED) {
+      if (isNoStore(response)) {
+        // The kept copy predates the response being marked `no-store`: its
+        // ETag may not cover everything in its body, so drop it and fetch
+        // the body again.
+        await supersetCache.delete(url);
+        return fetchWithRetry(url, { ...request, cache: 'no-store', headers });
+      }
       const cachedFullResponse = await supersetCache.match(url);
       if (cachedFullResponse) {
         return cachedFullResponse.clone();
@@ -126,7 +144,11 @@ export default async function callApi({
       response.headers.get('Etag')
     ) {
       supersetCache.delete(url);
-      supersetCache.put(url, response.clone());
+      // A response marked `no-store` must not be kept: its ETag may not cover
+      // everything in its body, so a later 304 would bring back stale data.
+      if (!isNoStore(response)) {
+        supersetCache.put(url, response.clone());
+      }
     }
 
     return response;

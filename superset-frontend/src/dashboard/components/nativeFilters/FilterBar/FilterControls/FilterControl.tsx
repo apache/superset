@@ -26,6 +26,7 @@ import { FilterBarOrientation } from 'src/dashboard/types';
 import { isChartCustomization } from '@superset-ui/core';
 import { ChartCustomizationPlugins } from 'src/constants';
 import { checkIsMissingRequiredValue } from '../utils';
+import { getFilterDisplayName } from '../../utils';
 import FilterValue from './FilterValue';
 import { FilterCard } from '../../FilterCard';
 import { FilterBarScrollContext } from '../Vertical';
@@ -55,19 +56,25 @@ const FilterControl = ({
   overflow = false,
   clearAllTrigger,
   onClearAllComplete,
-  cascadeClearTrigger,
-  onCascadeClearComplete,
+  cascadeReinitTrigger,
+  onCascadeReinitComplete,
 }: FilterControlProps) => {
   const portalNode = useMemo(() => createHtmlPortalNode(), []);
   const [isFilterActive, setIsFilterActive] = useState(false);
 
   const { name = '<undefined>' } = filter;
+  // Display label prefers the locale-resolved name (SIP-161); identity still
+  // keys off the canonical `name` everywhere else.
+  const displayName = getFilterDisplayName(filter) || name;
 
   const isFilterInScope = useIsFilterInScope();
   const isMissingRequiredValue =
     isFilterInScope(filter) &&
     checkIsMissingRequiredValue(filter, filter.dataMask?.filterState);
-  const validateStatus = isMissingRequiredValue ? 'error' : undefined;
+  const validateStatus =
+    isMissingRequiredValue || filter.dataMask?.filterState?.limitInvalid
+      ? 'error'
+      : undefined;
   const isRequired = !!filter.controlValues?.enableEmptyFilter;
   const inverseSelection = !!filter.controlValues?.inverseSelection;
   const isOutOfScope = isFilterWithoutScope(filter);
@@ -87,7 +94,7 @@ const FilterControl = ({
             id={`filter-name-${filter.id}`}
             data-test="filter-control-name"
           >
-            {name}
+            {displayName}
           </FilterControlTitle>
           {isRequired && <RequiredFieldIndicator />}
           {isOutOfScope && <OutOfScopeFilterToolTip />}
@@ -105,7 +112,7 @@ const FilterControl = ({
     [
       FilterControlTitleBox,
       FilterControlTitle,
-      name,
+      displayName,
       filter.id,
       isRequired,
       filter.description,
@@ -160,8 +167,8 @@ const FilterControl = ({
           validateStatus={validateStatus}
           clearAllTrigger={clearAllTrigger}
           onClearAllComplete={onClearAllComplete}
-          cascadeClearTrigger={cascadeClearTrigger}
-          onCascadeClearComplete={onCascadeClearComplete}
+          cascadeReinitTrigger={cascadeReinitTrigger}
+          onCascadeReinitComplete={onCascadeReinitComplete}
         />
       </InPortal>
       <FilterControlContainer

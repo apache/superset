@@ -38,6 +38,7 @@ import {
 } from '@superset-ui/core';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
 import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import { Drawer, EmptyState, Loading } from '@superset-ui/core/components';
 import { ErrorBoundary, BasicErrorAlert } from 'src/components';
 import { VisuallyHidden } from 'src/components/Accessibility';
@@ -75,6 +76,7 @@ import {
 } from 'src/dashboard/util/constants';
 import FilterBar from 'src/dashboard/components/nativeFilters/FilterBar';
 import { useUiConfig } from 'src/components/UiConfigContext';
+import { isDashboardHeaderHidden } from 'src/dashboard/util/isDashboardHeaderHidden';
 import { isMobileConsumptionEnabled, useIsMobile } from 'src/hooks/useIsMobile';
 import ResizableSidebar from 'src/components/ResizableSidebar';
 import {
@@ -96,9 +98,12 @@ import { isEmbedded } from 'src/dashboard/util/isEmbedded';
 import { getRootLevelTabsComponent, shouldFocusTabs } from './utils';
 import DashboardContainer from './DashboardContainer';
 import { useNativeFilters } from './state';
+import { useTimeRangeLimitsMode } from 'src/dashboard/components/nativeFilters/FilterBar/utils';
 import ViewListExtension from 'src/components/ViewListExtension';
 import { ViewLocations } from 'src/core/viewLocations';
 import DashboardWrapper from './DashboardWrapper';
+import TimeRangeLimitsAlert from './TimeRangeLimitsAlert';
+import TimeRangeLimitsEditorNotice from './TimeRangeLimitsEditorNotice';
 
 // Lazy-loaded so deployments with the VersionHistory flag off never pay
 // the bundle cost of the feature's component graph.
@@ -212,7 +217,7 @@ const StyledContent = styled.div<{
 `;
 
 // The version-history panel lives in the dashboard CONTENT area, below the
-// header, mirroring the chart panel's placement in Explore (sc-120489): the
+// header, mirroring the chart panel's placement in Explore: the
 // page header, the global nav and the dashboard's Share / Edit / ⋯ controls
 // stay in the document flow above it and remain visible and clickable.
 //
@@ -220,7 +225,7 @@ const StyledContent = styled.div<{
 // zoom never change where it opens. It cannot be an in-flow grid column:
 // the content column cannot shrink below the dashboard's min-content width,
 // so below roughly 1450px the panel would be pushed past the page's right
-// edge (sc-119737).
+// edge.
 //
 // The column is therefore an absolutely-positioned grid item placed in the
 // content cell (column 2, row 2) — an absolutely-positioned grid item uses
@@ -249,8 +254,7 @@ const VersionHistoryColumn = styled.div<{
     /* Load-bearing contract with DashboardVersionHistory's closed state:
        it must render nothing in place (its restore modal portals out), so
        :empty hides the host and its shadow at the content's right edge.
-       Pinned by the closed-state test in DashboardVersionHistory.test.tsx
-       (sc-119737). */
+       Pinned by the closed-state test in DashboardVersionHistory.test.tsx. */
     &:empty {
       display: none;
     }
@@ -570,7 +574,7 @@ const ELEMENT_ON_SCREEN_OPTIONS = {
 };
 
 const DashboardBuilder = () => {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const uiConfig = useUiConfig();
   const theme = useTheme();
   // Standalone views (standalone=1/2/3), embedded dashboards and uiConfig
@@ -677,10 +681,10 @@ const DashboardBuilder = () => {
   // report-mode default so the filter bar stays visible.
   const showFiltersUrlParam = getUrlParam(URL_PARAMS.showFilters);
   const hideFilterBar = isReport && showFiltersUrlParam !== true;
-  const hideDashboardHeader =
-    uiConfig.hideTitle ||
-    standaloneMode === DashboardStandaloneMode.HideNavAndTitle ||
-    isReport;
+  const hideDashboardHeader = isDashboardHeaderHidden(
+    uiConfig.hideTitle,
+    standaloneMode,
+  );
 
   const [barTopOffset, setBarTopOffset] = useState(0);
   // The visible bottom includes global navigation until it scrolls away.
@@ -741,6 +745,7 @@ const DashboardBuilder = () => {
   );
 
   const showFilterBar = isNotMobile && !editMode && nativeFiltersEnabled;
+  const limitsMode = useTimeRangeLimitsMode();
 
   const offset =
     FILTER_BAR_HEADER_HEIGHT +
@@ -1018,7 +1023,19 @@ const DashboardBuilder = () => {
         <DashboardContentWrapper
           data-test="dashboard-content-wrapper"
           className={cx('dashboard', editMode && 'dashboard--editing')}
+          aria-busy={limitsMode === 'loading' || undefined}
         >
+          {limitsMode !== 'off' && (
+            <TimeRangeLimitsAlert
+              filterBarOpen={
+                showFilterBar &&
+                !isReport &&
+                (filterBarOrientation === FilterBarOrientation.Horizontal ||
+                  dashboardFiltersOpen)
+              }
+            />
+          )}
+          {limitsMode !== 'off' && <TimeRangeLimitsEditorNotice />}
           {!editMode &&
             !topLevelTabs &&
             dashboardLayout[DASHBOARD_GRID_ID]?.children?.length === 0 && (
@@ -1100,7 +1117,7 @@ const DashboardBuilder = () => {
                     title={t('Unable to load dashboard')}
                     body={t(
                       `The following filters have the 'Select first filter value by default'
-                    option checked and could not be loaded, which is preventing the dashboard
+                    or 'Auto-select when only one value is available' option checked and could not be loaded, which is preventing the dashboard
                     from rendering: %s`,
                       missingInitialFilters.join(', '),
                     )}

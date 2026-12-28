@@ -243,7 +243,10 @@ def test_cte_query_parsing(original: types.TypeEngine, expected: str) -> None:
         # Temporal
         ("DATE", types.Date, None, GenericDataType.TEMPORAL, True),
         ("TIMESTAMP", types.TIMESTAMP, None, GenericDataType.TEMPORAL, True),
-        ("TIME", types.Time, None, GenericDataType.TEMPORAL, True),
+        ("DATETIME", types.DateTime, None, GenericDataType.TEMPORAL, True),
+        # Time of day only: no date part, so not usable as a time column
+        ("TIME", types.Time, None, GenericDataType.STRING, False),
+        ("TIME WITH TIME ZONE", types.Time, None, GenericDataType.STRING, False),
         # Boolean
         ("BOOLEAN", types.Boolean, None, GenericDataType.BOOLEAN, False),
     ],
@@ -376,6 +379,33 @@ def test_select_star(mocker: MockerFixture) -> None:
         cols=cols,
     )
     assert sql == "SELECT\n  a\nFROM my_schema.my_table\nLIMIT ?\nOFFSET ?"
+
+
+def test_select_star_unparseable(mocker: MockerFixture) -> None:
+    """
+    ``select_star`` returns the compiled query unformatted when sqlglot can't
+    parse it, instead of failing.
+
+    Indenting is cosmetic, but the dataset API builds the preview query after
+    the dataset is saved, so an error here used to leave a half-created dataset
+    behind a "Fatal error".
+    """
+    database = mocker.MagicMock()
+    database.compile_sqla_query = lambda query, catalog, schema: (
+        "SELECT * FROM my_table ROWS 1 TO 100"
+    )
+
+    sql = BaseEngineSpec.select_star(
+        database=database,
+        table=Table("my_table"),
+        dialect=sqlite.dialect(),
+        limit=100,
+        show_cols=False,
+        indent=True,
+        latest_partition=False,
+    )
+
+    assert sql == "SELECT * FROM my_table ROWS 1 TO 100"
 
 
 def test_extra_table_metadata(mocker: MockerFixture) -> None:
@@ -971,6 +1001,81 @@ def test_extract_errors(mocker: MockerFixture) -> None:
         engine_name=None,
     )
     assert result == [expected]
+
+
+@pytest.mark.parametrize(
+    "context,expected_message",
+    [
+        pytest.param(
+            None,
+            "Connection refused on the wire",
+            id="no_context",
+        ),
+        pytest.param(
+            {"hostname": "db.example.com"},
+            "Connection refused on the wire",
+            id="partial_context",
+        ),
+        pytest.param(
+            {"hostname": "db.example.com", "port": 5432},
+            'Port 5432 on hostname "db.example.com" refused the connection.',
+            id="full_context",
+        ),
+    ],
+)
+def test_extract_errors_missing_placeholder_falls_back_to_raw_message(
+    mocker: MockerFixture,
+    context: dict[str, Any] | None,
+    expected_message: str,
+) -> None:
+    """
+    A matched template whose placeholders the context and regex groups don't
+    cover keeps its typed error but shows the driver's own message, rather
+    than raising ``KeyError``.
+    """
+    mocker.patch("flask.current_app.config", {})
+
+    class TestEngineSpec(BaseEngineSpec):
+        engine_name = "ExampleEngine"
+        custom_errors = {
+            re.compile("Connection refused"): (
+                'Port %(port)s on hostname "%(hostname)s" refused the connection.',
+                SupersetErrorType.CONNECTION_PORT_CLOSED_ERROR,
+                {},
+            )
+        }
+
+    result = TestEngineSpec.extract_errors(
+        Exception("Connection refused on the wire"), context
+    )
+
+    assert len(result) == 1
+    assert result[0].error_type == SupersetErrorType.CONNECTION_PORT_CLOSED_ERROR
+    assert result[0].message == expected_message
+    assert (result[0].extra or {}).get("engine_name") == "ExampleEngine"
+
+
+def test_extract_errors_regex_groups_fill_placeholders(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Named regex groups still satisfy placeholders when the context is empty.
+    """
+    mocker.patch("flask.current_app.config", {})
+
+    class TestEngineSpec(BaseEngineSpec):
+        engine_name = "ExampleEngine"
+        custom_errors = {
+            re.compile(r"role (?P<role>\w+) is missing"): (
+                'Role "%(role)s" does not exist.',
+                SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+                {},
+            )
+        }
+
+    result = TestEngineSpec.extract_errors(Exception("role admin is missing"))
+
+    assert result[0].message == 'Role "admin" does not exist.'
 
 
 @with_config(
@@ -2258,12 +2363,12 @@ class _EpochSpec(BaseEngineSpec):
     "pdf,time_grain,expected",
     [
         ("epoch_s", None, "from_unixtime(ts)"),
-        ("epoch_ms", None, "from_unixtime((ts/1000))"),
-        ("epoch_us", None, "from_unixtime(((ts/1000)/1000))"),
+        ("epoch_ms", None, "from_unixtime(((ts)/1000))"),
+        ("epoch_us", None, "from_unixtime(((((ts)/1000))/1000))"),
         (
             "epoch_us",
             "P1D",
-            "DATE_TRUNC('day', from_unixtime(((ts/1000)/1000)))",
+            "DATE_TRUNC('day', from_unixtime(((((ts)/1000))/1000)))",
         ),
         (None, None, "ts"),
     ],
@@ -2281,13 +2386,32 @@ def test_get_timestamp_expr_epoch_formats(
 
 
 @pytest.mark.parametrize(
+    "pdf,expected",
+    [
+        ("epoch_ms", "from_unixtime(((start_ms + offset_ms)/1000))"),
+        ("epoch_us", "from_unixtime(((((start_ms + offset_ms)/1000))/1000))"),
+    ],
+)
+def test_default_epoch_templates_scale_the_whole_expression(
+    pdf: str, expected: str
+) -> None:
+    """
+    The default templates parenthesize ``{col}`` before dividing, so a
+    calculated column such as ``start_ms + offset_ms`` is scaled as a whole
+    rather than only its last term.
+    """
+    template = getattr(_EpochSpec, f"{pdf}_to_dttm")()
+    assert template.format(col="start_ms + offset_ms") == expected
+
+
+@pytest.mark.parametrize(
     "spec,expected",
     [
         # engines relying on the default: their millisecond template is reused
-        (AthenaEngineSpec, "from_unixtime((({col}/1000)/1000))"),
-        (CrateEngineSpec, "({col}/1000)"),
-        (DruidEngineSpec, "MILLIS_TO_TIMESTAMP(({col}/1000))"),
-        (CouchbaseEngineSpec, "MILLIS_TO_STR(({col}/1000))"),
+        (AthenaEngineSpec, "from_unixtime((((({col})/1000))/1000))"),
+        (CrateEngineSpec, "(({col})/1000)"),
+        (DruidEngineSpec, "MILLIS_TO_TIMESTAMP((({col})/1000))"),
+        (CouchbaseEngineSpec, "MILLIS_TO_STR((({col})/1000))"),
         # engines with a native microsecond conversion
         (BigQueryEngineSpec, "TIMESTAMP_MICROS({col})"),
         (SnowflakeEngineSpec, "DATEADD(US, {col}, '1970-01-01')"),
@@ -2872,3 +2996,24 @@ def test_catalog_for_connection_preserves_other_engine_catalogs(
         == catalog
     )
     database.get_all_catalog_names.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    ["", "   ", "-- a comment", "/* a comment */", ";"],
+)
+def test_get_limit_from_sql_no_statements(sql: str) -> None:
+    """
+    SQL with no executable statement (empty editor, whitespace only,
+    comments only, or a bare semicolon) has no limit to extract.
+    Indexing the last parsed statement used to raise ``IndexError``.
+    """
+    from superset.db_engine_specs.postgres import PostgresEngineSpec
+
+    assert PostgresEngineSpec.get_limit_from_sql(sql) is None
+
+
+def test_get_limit_from_sql_with_limit() -> None:
+    from superset.db_engine_specs.postgres import PostgresEngineSpec
+
+    assert PostgresEngineSpec.get_limit_from_sql("SELECT * FROM foo LIMIT 10") == 10

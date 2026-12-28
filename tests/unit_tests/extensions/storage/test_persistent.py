@@ -117,6 +117,7 @@ def test_persistent_state_set_encodes_value(
         codec="json",
         user_fk=42,
         encrypt=False,
+        frontend_access="none",
     )
 
 
@@ -140,6 +141,7 @@ def test_persistent_state_set_with_encrypt_option(
         codec="json",
         user_fk=42,
         encrypt=True,
+        frontend_access="none",
     )
 
 
@@ -164,6 +166,7 @@ def test_shared_accessor_set_with_encrypt_option(
         codec="json",
         user_fk=None,
         encrypt=True,
+        frontend_access="none",
     )
 
 
@@ -315,4 +318,30 @@ def test_shared_accessor_list_uses_null_user_fk(
         resource_uuid=None,
         page=0,
         page_size=10,
+    )
+
+
+@patch("superset.extensions.storage.persistent.ExtensionStorageDAO")
+def test_shared_accessor_writes_backend_only_entries_by_default(
+    mock_dao: MagicMock, app: Flask
+) -> None:
+    """The owning extension's backend reaches its shared rows, and writes
+    them with `frontend_access="none"` unless it asks otherwise."""
+    ctx = create_context()
+    mock_dao.get_decoded_value.return_value = {"version": 2}
+
+    accessor = SharedPersistentStateAccessor()
+
+    with app.app_context(), use_context(ctx):
+        set_user(42)
+        accessor.set("config", {"version": 2})
+        result = accessor.get("config")
+
+    assert result == {"version": 2}
+    mock_dao.set.assert_called_once()
+    assert mock_dao.set.call_args.args[0] == "test-org.test-ext"
+    assert mock_dao.set.call_args.kwargs["user_fk"] is None
+    assert mock_dao.set.call_args.kwargs["frontend_access"] == "none"
+    mock_dao.get_decoded_value.assert_called_once_with(
+        "test-org.test-ext", "config", user_fk=None
     )

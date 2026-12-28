@@ -113,16 +113,39 @@ SERVER_SIDE_MODULES: dict[str, str] = {
     ),
 }
 
+TIME_RANGE_LIMIT_MESSAGE = (
+    "time range limit text Superset writes from the policy and the caller's "
+    "own range; TIME_RANGE_LIMIT_ERROR is in SAFE_ERROR_TYPES"
+)
+
 # (relative path, enclosing function, caught types, per-function handler index)
 # Handler indices are one-based in source order; exception parameters use zero.
 # -> why the exception text is a host-owned message for the caller.
 HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
+    (
+        "version_history.py",
+        "_restore_refusal",
+        "parameter Exception",
+        0,
+    ): (
+        "user-facing restore refusals written by superset.versioning.restore "
+        "(missing datasource, pruned or recycled child history, purge race) "
+        "and by the time range limits restore check (field-keyed validation "
+        "messages, the fixed 'could not be verified' message); every other "
+        "exception returns None first"
+    ),
     (
         "dashboard_scope_sql.py",
         "scope_execute_sql_request",
         "SupersetSecurityException",
         1,
     ): "access-denied message written by security_manager.raise_for_access",
+    (
+        "dashboard/tool/get_dashboard_data.py",
+        "get_dashboard_data",
+        "ValidationError",
+        3,
+    ): "GetChartDataRequest validator messages about the caller's applied_filters",
     (
         "dashboard_scope.py",
         "intersect_time_ranges",
@@ -174,11 +197,32 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
     (
         "chart/tool/get_chart_sql.py",
         "_sql_from_form_data",
-        "MarshmallowValidationError",
+        "(MarshmallowValidationError, DateArithmeticOutOfRangeError)",
         1,
     ): (
-        "query-context schema validation of the caller's form_data; "
-        "normalized messages follow the guest redaction rule"
+        "query-context schema validation of the caller's form_data, such as "
+        "the date parser's text about an unparsable or out-of-range time "
+        "range; it follows the guest redaction rule and the message budget"
+    ),
+    (
+        "chart/tool/get_chart_data.py",
+        "_query_context_validation_error",
+        "parameter MarshmallowValidationError | DateArithmeticOutOfRangeError",
+        0,
+    ): (
+        "query-context schema validation, such as the date parser's text "
+        "about an unparsable or out-of-range time range; it follows the "
+        "guest redaction rule and the message budget"
+    ),
+    (
+        "dataset/tool/query_dataset.py",
+        "_time_range_error",
+        "parameter TimeRangeAmbiguousError | TimeRangeParseFailError",
+        0,
+    ): (
+        "the date parser's text about the caller's unparsable time range; "
+        "normalized messages follow the guest redaction rule and the message "
+        "budget"
     ),
     (
         "chart/validation/dataset_validator.py",
@@ -222,6 +266,18 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         "ValidationError",
         1,
     ): "pydantic locations and messages for the caller's draft operations",
+    (
+        "canvas/tool/convert_dashboard_to_canvas.py",
+        "_convert_dashboard_to_canvas_impl",
+        "ValidationError",
+        1,
+    ): "CanvasFromDashboardSchema validation messages about the caller's input",
+    (
+        "canvas/tool/convert_dashboard_to_canvas.py",
+        "_convert_dashboard_to_canvas_impl",
+        "CanvasInvalidError",
+        3,
+    ): "CreateCanvasCommand validation messages about the caller's canvas",
     (
         "canvas/tool/create_canvas.py",
         "_create_canvas_impl",
@@ -288,12 +344,6 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         "MCP exception raised by the Bullet resolvers with host text and a "
         "fixed error_type"
     ),
-    (
-        "chart/plugins/bullet.py",
-        "post_map_validate",
-        "ValueError",
-        1,
-    ): "in-memory dataset column resolution naming the caller's column",
     (
         "chart/plugins/bullet.py",
         "sanitize_data_rows",
@@ -392,15 +442,15 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
     ): "Gantt column-role validation text written by the MCP",
     (
         "chart/tool/update_chart.py",
-        "update_chart",
+        "_resolve_and_normalize_update_config",
         "GanttSemanticNormalizationError",
-        6,
+        2,
     ): "Gantt column-role validation text written by the MCP",
     (
         "chart/tool/update_chart.py",
-        "update_chart",
+        "_resolve_and_normalize_update_config",
         "ValueError",
-        2,
+        1,
     ): "wraps only the chart plugin's resolve_update_config",
     (
         "chart/tool/update_chart_preview.py",
@@ -436,7 +486,7 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         "chart/validation/pipeline.py",
         "validate_request_with_warnings",
         "ValueError",
-        2,
+        3,
     ): (
         "column canonicalization raises only AmbiguousDatasetReferenceError "
         "with host text"
@@ -459,11 +509,20 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
     (
         "dashboard/tool/manage_dashboard_markdown.py",
         "manage_dashboard_markdown",
-        "_ComponentOperationError",
+        "(_ComponentOperationError, ComponentPlacementError)",
         2,
     ): (
-        "tool-internal exception raised with text built from component ids and "
-        "tab names"
+        "tool-internal validation messages built from component ids, tab names "
+        "and layout coordinates; no database or driver exception text"
+    ),
+    (
+        "dashboard/tool/move_dashboard_component.py",
+        "move_dashboard_component",
+        "ComponentPlacementError",
+        2,
+    ): (
+        "placement validation messages built from component ids, tab names "
+        "and layout coordinates; no database or driver exception text"
     ),
     (
         "dashboard/tool/manage_native_filters.py",
@@ -493,19 +552,19 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         "dashboard/tool/update_dashboard.py",
         "_validate_update_request",
         "TagForbiddenError",
-        3,
+        2,
     ): "validate_tags permission text",
     (
         "dashboard/tool/update_dashboard.py",
         "_validate_update_request",
         "TagNotFoundValidationError",
-        4,
+        3,
     ): "validate_tags text naming the missing tag id",
     (
         "dashboard/tool/update_dashboard.py",
-        "_validate_update_request",
+        "_validate_metadata_overrides",
         "ValueError",
-        2,
+        1,
     ): "the tool's own metadata clash check",
     (
         "dataset/tool/create_dataset.py",
@@ -592,23 +651,20 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         4,
     ): "UpdateDatasetCommand restore-or-rename text with the soft-deleted twin's uuid",
     (
-        "semantic_layer/tool/get_compatible_dimensions.py",
-        "_resolve_compatible_dimensions",
-        "AmbiguousDimensionError",
-        2,
-    ): "resolve_dimensions ambiguity text naming the caller's dimensions",
+        "semantic_layer/compatibility_errors.py",
+        "compatibility_error_response",
+        "parameter Exception",
+        0,
+    ): (
+        "only the AmbiguousDimensionError branch renders text: "
+        "resolve_dimensions ambiguity naming the caller's dimensions"
+    ),
     (
         "semantic_layer/tool/get_compatible_dimensions.py",
         "_resolve_compatible_dimensions",
         "SupersetSecurityException",
         1,
     ): "access-denied text from SemanticView.raise_for_access",
-    (
-        "semantic_layer/tool/get_compatible_metrics.py",
-        "_resolve_compatible_metrics",
-        "AmbiguousDimensionError",
-        2,
-    ): "resolve_dimensions ambiguity text naming the caller's dimensions",
     (
         "semantic_layer/tool/get_compatible_metrics.py",
         "_resolve_compatible_metrics",
@@ -619,7 +675,7 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         "semantic_layer/tool/list_metrics.py",
         "_collect_external_metrics",
         "AmbiguousDimensionError",
-        2,
+        3,
     ): "resolve_dimensions ambiguity text naming the caller's dimensions",
     (
         "semantic_layer/tool/list_metrics.py",
@@ -666,6 +722,56 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         "ValidationError",
         1,
     ): "validates a constant diagnostic input and returns only a union location label",
+    (
+        "chart/compile.py",
+        "_compile_chart",
+        "(TimeRangeLimitError, TimeRangeLimitsUnavailableError)",
+        2,
+    ): TIME_RANGE_LIMIT_MESSAGE,
+    (
+        "chart/preview_utils.py",
+        "generate_preview_from_form_data",
+        "(TimeRangeLimitError, TimeRangeLimitsUnavailableError)",
+        1,
+    ): TIME_RANGE_LIMIT_MESSAGE,
+    (
+        "chart/response_preflight.py",
+        "time_range_limit_error",
+        "parameter TimeRangeLimitError | TimeRangeLimitsUnavailableError",
+        0,
+    ): TIME_RANGE_LIMIT_MESSAGE,
+    (
+        "dashboard/tool/governance_utils.py",
+        "time_range_limits_error",
+        "TimeRangeLimitsUnavailableError",
+        1,
+    ): TIME_RANGE_LIMIT_MESSAGE,
+    (
+        "dashboard/tool/manage_native_filters.py",
+        "manage_native_filters",
+        "TimeRangeLimitsUnavailableError",
+        7,
+    ): TIME_RANGE_LIMIT_MESSAGE,
+    (
+        "dataset/tool/query_dataset.py",
+        "_query_dataset",
+        "(TimeRangeLimitError, TimeRangeLimitsUnavailableError)",
+        3,
+    ): TIME_RANGE_LIMIT_MESSAGE,
+    (
+        "semantic_layer/tool/get_table.py",
+        "_get_table",
+        "(TimeRangeLimitError, TimeRangeLimitsUnavailableError)",
+        3,
+    ): TIME_RANGE_LIMIT_MESSAGE,
+    (
+        "dashboard/tool/duplicate_dashboard.py",
+        "_invalid_copy_response",
+        "parameter CommandInvalidError",
+        0,
+    ): (
+        "copy command validation messages for the caller's title and time range limits"
+    ),
     (
         "widgets/tool/get_widget_control_schema.py",
         "_get_widget_control_schema_impl",

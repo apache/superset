@@ -71,5 +71,11 @@ class MonetDbEngineSpec(BaseEngineSpec):
             "CAST(EXTRACT(YEAR FROM {col}) || '-' || "
             "LPAD(CAST(EXTRACT(MONTH FROM {col}) AS VARCHAR), 2, '0') || '-01' AS DATE)"
         ),
+        TimeGrain.QUARTER: (
+            "CAST(EXTRACT(YEAR FROM {col}) || '-' || "
+            # Derived from MONTH: EXTRACT(QUARTER ...) needs MonetDB 11.29.1+.
+            "LPAD(CAST((EXTRACT(MONTH FROM {col}) - 1) / 3 * 3 + 1 AS VARCHAR), "
+            "2, '0') || '-01' AS DATE)"
+        ),
         TimeGrain.YEAR: "CAST(EXTRACT(YEAR FROM {col}) || '-01-01' AS DATE)",
     }

@@ -69,7 +69,27 @@ def test_serialize_query_extracts_raw_query_and_context_params(
         "force": True,
         "force_nonce": "nonce-abc",
         "custom_cache_timeout": 42,
+        "query_index": 1,
     }
+
+
+def test_serialize_query_carries_dashboard_id_only_when_given(
+    mocker: MockerFixture,
+) -> None:
+    ctx = mocker.MagicMock()
+    ctx.cache_values = {
+        "datasource": {"id": 1, "type": "table"},
+        "queries": [{"a": 1}],
+    }
+    ctx.queries = [mocker.MagicMock(row_limit=5000)]
+    ctx.form_data = None
+    ctx.result_type = ChartDataResultType.FULL
+    ctx.result_format = ChartDataResultFormat.JSON
+    ctx.force = False
+    ctx.custom_cache_timeout = None
+
+    assert serialize_query(ctx, 0, dashboard_id=7)["dashboard_id"] == 7
+    assert "dashboard_id" not in serialize_query(ctx, 0)
 
 
 def test_serialized_query_is_json_safe() -> None:

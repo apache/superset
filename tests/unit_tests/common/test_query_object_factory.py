@@ -20,6 +20,7 @@ from typing import Any
 from unittest.mock import Mock
 
 import pytest
+from freezegun import freeze_time
 from pytest import fixture  # noqa: PT013
 
 from superset.common.query_object_factory import QueryObjectFactory
@@ -157,6 +158,28 @@ def test_direct_factory_strips_only_flagged_mappings(
     assert query.extras == {"where": "name IS NOT NULL"}
     assert flagged["is_literal"] is True
     assert extras["preserve_literal_values"] is True
+
+
+# 2026-07-02 00:30 UTC is still July 1, 19:30 in Chicago.
+@freeze_time("2026-07-02T00:30:00Z")
+def test_relative_range_resolves_on_the_dataset_clock(
+    query_object_factory: QueryObjectFactory,
+    raw_query_context: dict[str, Any],
+) -> None:
+    """A dataset timezone sets which day "Current day" is, not the server clock."""
+    raw_query_object = raw_query_context["queries"][0]
+    raw_query_object["time_range"] = "Current day"
+    datasource = Mock()
+    datasource.get_dataset_timezone.return_value = "America/Chicago"
+    query_object = query_object_factory.create(
+        raw_query_context["result_type"],
+        datasource_model_instance=datasource,
+        **raw_query_object,
+    )
+    assert (query_object.from_dttm, query_object.to_dttm) == (
+        datetime(2026, 7, 1),
+        datetime(2026, 7, 2),
+    )
 
 
 class TestQueryObjectFactory:

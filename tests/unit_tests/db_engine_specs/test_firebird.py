@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Optional
 
 import pytest
+from pytest_mock import MockerFixture
 
 from tests.unit_tests.db_engine_specs.utils import assert_convert_dttm
 from tests.unit_tests.fixtures.common import dttm  # noqa: F401
@@ -61,6 +62,16 @@ from tests.unit_tests.fixtures.common import dttm  # noqa: F401
                 "|| '-01' AS DATE)"
             ),
         ),
+        (
+            "P3M",
+            (
+                "CAST(EXTRACT(YEAR FROM timestamp_column) "
+                "|| '-' "
+                "|| (EXTRACT(MONTH FROM timestamp_column) "
+                "- MOD(EXTRACT(MONTH FROM timestamp_column) - 1, 3)) "
+                "|| '-01' AS DATE)"
+            ),
+        ),
         ("P1Y", "CAST(EXTRACT(YEAR FROM timestamp_column) || '-01-01' AS DATE)"),
     ],
 )
@@ -84,7 +95,8 @@ def test_epoch_to_dttm() -> None:
         "DATEADD(second, epoch_column, CAST('1970-01-01 00:00:00' AS TIMESTAMP))"
     )
     assert FirebirdEngineSpec.epoch_ms_to_dttm().format(col="epoch_column") == (
-        "DATEADD(second, (epoch_column/1000), CAST('1970-01-01 00:00:00' AS TIMESTAMP))"
+        "DATEADD(second, ((epoch_column)/1000), "
+        "CAST('1970-01-01 00:00:00' AS TIMESTAMP))"
     )
 
 
@@ -108,3 +120,44 @@ def test_convert_dttm(
     )
 
     assert_convert_dttm(spec, target_type, expected_result, dttm)
+
+
+def test_supports_schemas() -> None:
+    """
+    Firebird has no schemas, so dataset creation shouldn't ask for one.
+    """
+    from superset.db_engine_specs.firebird import FirebirdEngineSpec
+
+    assert FirebirdEngineSpec.supports_schemas is False
+
+
+def test_select_star(mocker: MockerFixture) -> None:
+    """
+    The preview query for a Firebird dataset parses and formats.
+
+    sqlalchemy-firebird compiles the row limit into `ROWS 1 TO 100`, which the
+    generic sqlglot dialect can't parse, so creating a dataset used to fail
+    with a "Fatal error" after it was saved.
+    """
+    from sqlalchemy_firebird.base import FBDialect
+
+    from superset.db_engine_specs.firebird import FirebirdEngineSpec
+    from superset.sql.parse import Table
+
+    dialect = FBDialect()
+    database = mocker.MagicMock()
+    database.compile_sqla_query = lambda query, catalog, schema: str(
+        query.compile(dialect=dialect, compile_kwargs={"literal_binds": True})
+    )
+
+    sql = FirebirdEngineSpec.select_star(
+        database=database,
+        table=Table("SALES"),
+        dialect=dialect,
+        limit=100,
+        show_cols=False,
+        indent=True,
+        latest_partition=False,
+    )
+
+    assert sql == 'SELECT\n  *\nFROM "SALES"\nROWS 100'

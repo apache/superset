@@ -21,9 +21,10 @@ Three concerns live here:
 1. **JSON-safety coercion** — raw column values (``datetime``, ``UUID``,
    ``bytes``, ``Decimal``) get converted to strings before they land in
    the ``version_changes.from_value`` / ``to_value`` JSON columns.
-2. **State capture** — :func:`_orm_to_post_state` serialises the
-   in-memory ORM object; :func:`_read_pre_state` reads the corresponding
-   pre-flush row directly from the DB inside ``session.no_autoflush``.
+2. **State capture** — :func:`_read_pre_state` reads the pre-flush row
+   directly from the DB inside ``session.no_autoflush``; :func:`_post_state`
+   reads the row as written after the final flush, falling back to the
+   in-memory ORM object.
 3. **Diff dispatch** — :func:`compute_records_from_state` routes to the
    right :mod:`superset.versioning.diff` helper based on the model
    class name (string dispatch keeps this module free of hard imports
@@ -130,26 +131,45 @@ def jsonable(value: Any) -> Any:
     return value
 
 
-def _orm_to_post_state(obj: Any) -> dict[str, Any]:
-    """Serialise an ORM object's column attributes to a plain dict.
+def _post_state(obj: Any) -> dict[str, Any]:
+    """Return an entity's final column values, preferring the row as written.
 
-    We only read declared column attributes — not relationships or
-    hybrid properties — because the diff engine operates on scalar
-    values per its documented API. Values are passed through
-    :func:`jsonable` so the dict is JSON-safe end-to-end.
+    The pre-state is read from the database, and a save that waited on
+    another writer's row lock reads it after that writer committed. The
+    session's object may still hold that writer's overwritten values for
+    columns this save never touched, so diffing against the object would
+    record a reversal this save did not make. Reading the row on the same
+    connection after the final flush keeps both sides of the diff on the
+    database's view, the same source the version copies.
+
+    Both sides are keyed by column name, which is what the differs' field
+    sets use, so a column mapped under another attribute name (such as
+    ``SqlaTable._cache_timeout``) compares like any other. The object's
+    column values are the fallback when the row cannot be read (no session
+    or identity, or the row is gone); relationships and hybrid properties
+    are never read because the diff engine operates on scalar values.
     """
-    state = sa.inspect(obj)
+    state: Any = sa.inspect(obj)
+    entity_id: int | None = getattr(obj, "id", None)
+    if state.session is not None and state.identity is not None and entity_id:
+        row_state: dict[str, Any] | None = _read_pre_state(
+            state.session, type(obj), entity_id
+        )
+        if row_state is not None:
+            return row_state
     return {
-        col.key: jsonable(getattr(obj, col.key)) for col in state.mapper.column_attrs
+        prop.columns[0].name: jsonable(getattr(obj, prop.key))
+        for prop in state.mapper.column_attrs
     }
 
 
 def _read_pre_state(
     session: Session, model_cls: type[Model], entity_id: int
 ) -> dict[str, Any] | None:
-    """Read the entity's pre-flush row directly from the DB and convert
-    non-JSON-safe types to strings so both sides of the diff compare on
-    the same form. Delegates the autoflush-suppressed read itself to
+    """Read the entity's row directly from the DB and convert non-JSON-safe
+    types to strings so both sides of the diff compare on the same form.
+    Used for the pre-flush state and, after the final flush, for the
+    post-state (:func:`_post_state`). Delegates the autoflush-suppressed read itself to
     :func:`superset.versioning.utils.read_row_outside_flush`.
 
     Returns ``None`` if the row is missing (shouldn't happen for a dirty
@@ -186,7 +206,7 @@ def compute_records_from_state(
     obj: Any, pre_state: dict[str, Any]
 ) -> list[ChangeRecord]:
     """Diff a retained transaction pre-state against an entity's final state."""
-    post_state = _orm_to_post_state(obj)
+    post_state = _post_state(obj)
     model_cls = type(obj)
     fields = _cached_scalar_fields(model_cls)
     name = model_cls.__name__

@@ -30,14 +30,18 @@ export type DateLabelProps = {
   isActive?: boolean;
   isPlaceholder?: boolean;
   onClick?: (event: MouseEvent) => void;
+  // Time range limits on: a focus outline and a hidden decorative icon.
+  accessible?: boolean;
+  triggerRef?: RefObject<HTMLButtonElement>;
 };
 
 const LabelContainer = styled.button<{
   isActive?: boolean;
   isPlaceholder?: boolean;
+  accessible?: boolean;
   restBorderColor: string;
 }>`
-  ${({ theme, isActive, isPlaceholder, restBorderColor }) => css`
+  ${({ theme, isActive, isPlaceholder, accessible, restBorderColor }) => css`
     appearance: none;
     font: inherit;
     width: 100%;
@@ -62,6 +66,16 @@ const LabelContainer = styled.button<{
       border-color: ${theme.colorPrimary};
     }
 
+    ${
+      accessible &&
+      css`
+        &:focus-visible {
+          outline: ${theme.lineWidthFocus}px solid ${theme.colorPrimaryBorder};
+          outline-offset: 1px;
+        }
+      `
+    }
+
     .date-label-content {
       color: ${isPlaceholder ? theme.colorTextPlaceholder : theme.colorText};
       overflow: hidden;
@@ -84,10 +98,14 @@ const LabelContainer = styled.button<{
 `;
 
 export const DateLabel = forwardRef(
-  (props: DateLabelProps, ref: RefObject<HTMLSpanElement>) => {
+  (
+    { triggerRef, ...props }: DateLabelProps,
+    ref: RefObject<HTMLSpanElement>,
+  ) => {
     const restBorderColor = useNonTextContrastColor('colorBorder');
     return (
       <LabelContainer
+        ref={triggerRef}
         type="button"
         restBorderColor={restBorderColor}
         {...props}
@@ -99,7 +117,10 @@ export const DateLabel = forwardRef(
         >
           {typeof props.label === 'string' ? t(props.label) : props.label}
         </span>
-        <Icons.CalendarOutlined iconSize="s" />
+        <Icons.CalendarOutlined
+          iconSize="s"
+          aria-hidden={props.accessible || undefined}
+        />
       </LabelContainer>
     );
   },

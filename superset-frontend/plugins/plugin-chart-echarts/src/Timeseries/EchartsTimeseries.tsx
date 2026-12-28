@@ -16,7 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   DTTM_ALIAS,
   BinaryQueryObjectFilterClause,
@@ -29,19 +36,42 @@ import {
   WithLegend,
   ensureIsArray,
   createTimeRangeFromGranularity,
+  VizType,
 } from '@superset-ui/core';
-import { useTheme } from '@apache-superset/core/theme';
+import { styled, useTheme } from '@apache-superset/core/theme';
 import { GenericDataType } from '@apache-superset/core/common';
 import { logging } from '@apache-superset/core/utils';
 import type {
   ECElementEvent,
   ViewRootGroup,
 } from 'echarts/types/src/util/types';
+import type {
+  EChartsType,
+  XAxisComponentOption,
+  YAxisComponentOption,
+} from 'echarts';
+import type GridModel from 'echarts/types/src/coord/cartesian/GridModel';
 import type GlobalModel from 'echarts/types/src/model/Global';
 import type ComponentModel from 'echarts/types/src/model/Component';
-import { EchartsHandler, EventHandlers, LegendOrientation } from '../types';
-import Echart from '../components/Echart';
 import {
+  EchartsHandler,
+  EventHandlers,
+  LegendOrientation,
+  LegendType,
+} from '../types';
+import Echart from '../components/Echart';
+import ChartLegendControls, {
+  getMinimumChartLegendControlsWidth,
+  LEGEND_CONTROLS_GAP,
+  LEGEND_CONTROLS_INSET,
+  LEGEND_CONTROLS_LEGEND_TOP,
+  LEGEND_CONTROLS_VERTICAL_GAP,
+  LEGEND_CONTROLS_VERTICAL_OFFSET,
+  LEGEND_ITEM_ROW_HEIGHT,
+  useChartLegendControlsWidth,
+} from '../components/ChartLegendControls';
+import {
+  getTimeseriesLegendMaxWidth,
   getViableTimeseriesEchartOptions,
   resolveTimeseriesGridOffset,
 } from './transformers';
@@ -55,7 +85,11 @@ import {
   TimeseriesChartTransformedProps,
   TimeseriesCustomLegend,
 } from './types';
-import { formatSeriesName } from '../utils/series';
+import {
+  applyHighlightOpacity,
+  formatSeriesName,
+  measureTextWidth,
+} from '../utils/series';
 import {
   getCategoryAxisValues,
   getTemporalBucketDrillByFilter,
@@ -65,14 +99,87 @@ import {
 import { useLegendEventHandlers } from '../utils/legendEventHandlers';
 import { ExtraControls } from '../components/ExtraControls';
 import TimeseriesLegend from './TimeseriesLegend';
-import { TIMESERIES_CONSTANTS, X_AXIS_CROSS_FILTER_SOURCE } from '../constants';
+import {
+  DEFAULT_HIGHLIGHT_FORM_DATA,
+  TIMESERIES_CONSTANTS,
+  X_AXIS_CROSS_FILTER_SOURCE,
+} from '../constants';
 
 const TIMER_DURATION = 300;
 const MAX_CUSTOM_LEGEND_HEIGHT = 160;
 const MAX_CUSTOM_LEGEND_HEIGHT_RATIO = 0.3;
 const MIN_TIMESERIES_PLOT_HEIGHT = 80;
-// Maximum fraction of chart width that a Left/Right HTML legend may occupy.
-const MAX_CUSTOM_LEGEND_WIDTH_RATIO = 0.4;
+
+function getGridRect(chart: EChartsType) {
+  try {
+    const model = (
+      chart as unknown as { getModel: () => GlobalModel }
+    ).getModel();
+    const grid = model.getComponent('grid', 0) as GridModel | undefined;
+    return grid?.coordinateSystem?.getRect();
+  } catch {
+    // The grid may not be available during initialization or disposal.
+    return undefined;
+  }
+}
+
+function fitAxisTitle(
+  axis: XAxisComponentOption | YAxisComponentOption,
+  maxWidth: number,
+) {
+  return {
+    ...axis,
+    nameTruncate: { ...axis.nameTruncate, maxWidth },
+    tooltip: { ...axis.tooltip, show: true },
+  };
+}
+
+const ScrollLegendControlsOverlay = styled.div<{
+  controlBottomOffset: number;
+  controlTopOffset: number;
+  controlRightOffset: number;
+  orientation: LegendOrientation;
+}>`
+  ${({
+    controlBottomOffset,
+    controlRightOffset,
+    controlTopOffset,
+    orientation,
+  }) => {
+    const positions = {
+      [LegendOrientation.Top]: `right: ${
+        controlRightOffset + LEGEND_CONTROLS_INSET
+      }px; top: ${controlTopOffset}px;`,
+      [LegendOrientation.Bottom]: `right: ${LEGEND_CONTROLS_INSET}px; bottom: -4px;`,
+      [LegendOrientation.Left]: `left: ${LEGEND_CONTROLS_INSET}px; bottom: ${
+        controlBottomOffset
+      }px;`,
+      [LegendOrientation.Right]: `right: ${LEGEND_CONTROLS_INSET}px; top: ${controlTopOffset}px;`,
+    };
+    return `
+      position: absolute;
+      ${positions[orientation]}
+      width: max-content;
+      z-index: 2;
+    `;
+  }}
+`;
+
+// A point clamped to a Y-axis bound keeps its plotted coordinates on `value`
+// and its source number on `originalValue`. Readers that need coordinates
+// accept either the plain tuple or the wrapped shape.
+const getPointTuple = (data: unknown): SeriesDataPoint | undefined => {
+  if (Array.isArray(data)) {
+    return data as SeriesDataPoint;
+  }
+  if (data && typeof data === 'object' && 'value' in data) {
+    const { value } = data as { value?: unknown };
+    if (Array.isArray(value)) {
+      return value as SeriesDataPoint;
+    }
+  }
+  return undefined;
+};
 
 // Bound the legend after accounting for the fixed ECharts grid reservations,
 // leaving enough coordinate space for the plot itself to remain usable.
@@ -93,9 +200,6 @@ export const getTimeseriesLegendMaxHeight = (
       0,
     ),
   );
-
-export const getTimeseriesLegendMaxWidth = (chartWidth: number) =>
-  Math.floor(Math.max(chartWidth, 0) * MAX_CUSTOM_LEGEND_WIDTH_RATIO);
 
 const getTimestampFromTimeAxisValue = (value: string | number) => {
   if (typeof value === 'number') {
@@ -154,6 +258,37 @@ export default function EchartsTimeseries({
   const { stack } = formData;
   const theme = useTheme();
   const echartRef = useRef<EchartsHandler | null>(null);
+  const dispatchLegendAction = useCallback(
+    (action: { name?: string; seriesName?: string; type: string }) => {
+      echartRef.current?.getEchartInstance()?.dispatchAction(action);
+    },
+    [],
+  );
+  const showHighlightLegend = formData.showHighlightLegend ?? false;
+  const deselectedSeries = useMemo<string[]>(
+    () =>
+      Array.isArray(formData.highlightDeselectedSeries)
+        ? formData.highlightDeselectedSeries.filter(
+            (name: unknown): name is string => typeof name === 'string',
+          )
+        : [],
+    [formData.highlightDeselectedSeries],
+  );
+  const deselectedOpacity =
+    typeof formData.highlightOpacity === 'number'
+      ? formData.highlightOpacity
+      : (DEFAULT_HIGHLIGHT_FORM_DATA.highlightOpacity ?? 1);
+  const showHighlight =
+    (formData.vizType === VizType.Line ||
+      formData.vizType === VizType.Scatter) &&
+    formData.showSelectorLegend !== false &&
+    showHighlightLegend;
+  const [highlightMode, setHighlightMode] = useState(false);
+  const toggleHighlightMode = useCallback(
+    () => setHighlightMode(enabled => !enabled),
+    [],
+  );
+  const highlightActive = showHighlight && highlightMode;
   // eslint-disable-next-line no-param-reassign
   refs.echartRef = echartRef;
   const clickTimer = useRef<ReturnType<typeof setTimeout>>();
@@ -164,24 +299,21 @@ export default function EchartsTimeseries({
   const rebaseEnabled = Boolean(
     (formData as { rebasePercentChange?: boolean }).rebasePercentChange,
   );
-  // Persists the dragged baseline across effect reruns (e.g. resizes or
-  // other option changes) so those don't silently snap it back to the
-  // first point.
+  // Preserve the dragged point across resizes and legend changes.
   const baselineXRef = useRef<number | string | null>(null);
-  useEffect(() => {
-    if (!rebaseEnabled) return undefined;
+  // A full setOption clears both the graphic and the rebased series, even
+  // when only the fitted title widths changed or the legend remounted Echart.
+  const restoreBaseline = useCallback(() => {
     const chart = echartRef.current?.getEchartInstance?.();
     if (!chart) return undefined;
 
-    // Read series data from the echartOptions prop (the source of truth
-    // this effect already depends on) rather than chart.getOption(), which
-    // reflects the live instance's internal state and can still be empty
-    // for a tick after mount or a warm navigation -- reading the prop
-    // removes that race entirely instead of retrying past it.
+    // Always rebase from the original series in the props.
     const { series } = echartOptions as { series?: { data?: unknown[] }[] };
     const baseSeries = (series ?? []).map(s =>
       Array.isArray(s.data)
-        ? (s.data.filter(Array.isArray) as SeriesDataPoint[])
+        ? s.data
+            .map(getPointTuple)
+            .filter((point): point is SeriesDataPoint => point !== undefined)
         : [],
     );
     // Preserve the axis' native x type: numeric for time/value axes,
@@ -215,29 +347,11 @@ export default function EchartsTimeseries({
     const drawHandle = () => {
       // Cap the handle to the plot area so it doesn't run through the
       // legend above or the axis labels below.
-      let gridRect = { top: 0, height: chart.getHeight() };
-      try {
-        const rect = (
-          chart as unknown as {
-            getModel: () => {
-              getComponent: (
-                type: string,
-                index: number,
-              ) => {
-                coordinateSystem: {
-                  getRect: () => { y: number; height: number };
-                };
-              };
-            };
-          }
-        )
-          .getModel()
-          .getComponent('grid', 0)
-          .coordinateSystem.getRect();
-        gridRect = { top: rect.y, height: rect.height };
-      } catch {
-        // fall back to the full chart height
-      }
+      const rect = getGridRect(chart);
+      const gridRect = {
+        top: rect?.y ?? 0,
+        height: rect?.height ?? chart.getHeight(),
+      };
       let px: number;
       try {
         [px] = [chart.convertToPixel({ xAxisIndex: 0 }, baselineX) as number];
@@ -297,17 +411,17 @@ export default function EchartsTimeseries({
         ],
       });
     };
+    if (baselineX !== xs[0]) {
+      applyBaseline(baselineX);
+    }
     drawHandle();
 
     return () => {
       if (dragFrame !== null) {
         cancelAnimationFrame(dragFrame);
       }
-      chart.setOption({
-        graphic: [{ id: 'percent-change-baseline', $action: 'remove' }],
-      });
     };
-  }, [rebaseEnabled, echartOptions, width, height, theme]);
+  }, [echartOptions, theme]);
   const extraControlRef = useRef<HTMLDivElement>(null);
   const [extraControlHeight, setExtraControlHeight] = useState(0);
   useEffect(() => {
@@ -550,8 +664,9 @@ export default function EchartsTimeseries({
     formData.orientation === OrientationType.Horizontal ? 1 : 0;
   const getXAxisValue = useCallback(
     (data: unknown, name: unknown) => {
-      if (Array.isArray(data)) {
-        const categoryAxisValue = data[xAxisValueIndex];
+      const point = getPointTuple(data);
+      if (point) {
+        const categoryAxisValue = point[xAxisValueIndex];
         if (
           typeof categoryAxisValue === 'string' ||
           typeof categoryAxisValue === 'number'
@@ -878,13 +993,6 @@ export default function EchartsTimeseries({
     },
   };
 
-  const dispatchLegendAction = useCallback(
-    (action: { name?: string; seriesName?: string; type: string }) => {
-      echartRef.current?.getEchartInstance()?.dispatchAction(action);
-    },
-    [],
-  );
-
   const chartBodyHeight = Math.max(height - extraControlHeight, 0);
   const isVerticalLegend =
     customLegend?.orientation === LegendOrientation.Left ||
@@ -905,15 +1013,219 @@ export default function EchartsTimeseries({
       ? customLegendMaxWidth !== undefined && customLegendMaxWidth > 0
       : chartBodyHeight > TIMESERIES_CONSTANTS.compactChartHeight &&
         customLegendMaxHeight > 0);
-  const chartEchartOptions = useMemo(
-    () =>
-      getViableTimeseriesEchartOptions(
-        echartOptions,
-        chartBodyHeight,
-        formData.zoomable,
-      ),
-    [chartBodyHeight, echartOptions, formData.zoomable],
+  const shouldRenderScrollLegendControls =
+    !customLegend &&
+    height > TIMESERIES_CONSTANTS.compactChartHeight &&
+    (formData.showLegend ?? true) &&
+    (formData.legendType ?? LegendType.Scroll) === LegendType.Scroll &&
+    !(formData.colorByPrimaryAxis && ensureIsArray(groupby).length === 0);
+  const showSelectorControls = formData.showSelectorLegend !== false;
+  const hasLegendControls = showSelectorControls || showHighlight;
+  const legendOrientation = formData.legendOrientation ?? LegendOrientation.Top;
+  // On a constrained grid wide ticks can move the Y axis (and its
+  // title) to the right. Keep the selector row below the title.
+  const yAxis = Array.isArray(echartOptions.yAxis)
+    ? undefined
+    : (echartOptions.yAxis as YAxisComponentOption | undefined);
+  const bottomAxis = Array.isArray(echartOptions.xAxis)
+    ? undefined
+    : (echartOptions.xAxis as XAxisComponentOption | undefined);
+  const topAxis = yAxis?.nameLocation === 'end' ? yAxis : undefined;
+  const [titleWidths, setTitleWidths] = useState<{ x?: number; y?: number }>(
+    {},
   );
+  const titleFrame = useRef<number>();
+  useLayoutEffect(() => () => {
+    if (titleFrame.current !== undefined) {
+      cancelAnimationFrame(titleFrame.current);
+      titleFrame.current = undefined;
+    }
+  });
+  const fitSideTitles = isVerticalLegend && renderedXAxis === 'xAxis';
+  if (customLegend) {
+    // WithLegend takes space from the canvas and containLabel shifts the
+    // axes for tick labels. Only redraw if a title's available width changes.
+    const labelWidth = (axis?: XAxisComponentOption | YAxisComponentOption) =>
+      axis?.name
+        ? Math.min(
+            measureTextWidth(axis.name, theme),
+            axis.nameTruncate?.maxWidth ?? Infinity,
+          )
+        : 0;
+    const xWidth = labelWidth(bottomAxis);
+    const yWidth = labelWidth(topAxis);
+    const fitTitles = () => {
+      const chart = echartRef.current?.getEchartInstance();
+      if (!chart) return;
+      const rect = getGridRect(chart);
+      if (!rect) return;
+      // X is centered over the plot. Long top Y titles start at the Y axis.
+      const center = rect.x + rect.width / 2;
+      const width = chart.getWidth();
+      const xRoom = Math.max(
+        1,
+        Math.floor(2 * Math.min(center, width - center)),
+      );
+      const yRoom = Math.max(1, Math.floor(width - rect.x));
+      const x = xWidth > xRoom ? xRoom : undefined;
+      const y = yWidth > yRoom ? yRoom : undefined;
+      if (x !== titleWidths.x || y !== titleWidths.y) setTitleWidths({ x, y });
+    };
+    eventHandlers.rendered = () => {
+      if (!fitSideTitles || (!xWidth && !yWidth)) return;
+      if (!rebaseEnabled && !formData.zoomable) {
+        fitTitles();
+        return;
+      }
+      // Rebased series and a restored zoom range can both change tick widths.
+      // Only measure the final grid once those updates have settled.
+      if (titleFrame.current === undefined) {
+        titleFrame.current = requestAnimationFrame(() => {
+          titleFrame.current = undefined;
+          fitTitles();
+        });
+      }
+    };
+  }
+  const rightHeaderHeight = formData.zoomable
+    ? TIMESERIES_CONSTANTS.legendRightTopOffset
+    : yAxis?.name && yAxis.nameLocation === 'end' && yAxis.axisLabel?.width
+      ? TIMESERIES_CONSTANTS.yAxisLabelTopOffset
+      : 0;
+  const legendControlsTopOffset =
+    rightHeaderHeight &&
+    hasLegendControls &&
+    legendOrientation === LegendOrientation.Right
+      ? rightHeaderHeight + LEGEND_CONTROLS_VERTICAL_GAP
+      : 0;
+  const legendControlsRightOffset =
+    formData.zoomable &&
+    hasLegendControls &&
+    legendOrientation === LegendOrientation.Top
+      ? TIMESERIES_CONSTANTS.legendTopRightOffset
+      : 0;
+  const nativeLegendOption = Array.isArray(echartOptions.legend)
+    ? echartOptions.legend[0]
+    : echartOptions.legend;
+  const leftLegendHeight = Math.min(
+    (nativeLegendOption?.data?.length ?? 0) * LEGEND_ITEM_ROW_HEIGHT,
+    Math.max(chartBodyHeight - 40, 0),
+  );
+  const { ref: scrollLegendControlsRef, width: scrollLegendControlsWidth } =
+    useChartLegendControlsWidth(
+      shouldRenderScrollLegendControls,
+      `${showSelectorControls}:${showHighlight}`,
+    );
+  const legendControlsWidth = Math.max(
+    scrollLegendControlsWidth,
+    getMinimumChartLegendControlsWidth(showSelectorControls, showHighlight),
+  );
+  const legendControlsReservedWidth =
+    legendControlsWidth +
+    LEGEND_CONTROLS_INSET +
+    LEGEND_CONTROLS_GAP +
+    legendControlsRightOffset;
+  const scrollLegendWidth = Math.max(width - legendControlsReservedWidth, 0);
+  const chartEchartOptions = useMemo(() => {
+    const options = getViableTimeseriesEchartOptions(
+      echartOptions,
+      chartBodyHeight,
+      formData.zoomable,
+    );
+    // The right selector can be wider than the legend itself.
+    const titleRoom = Math.max(
+      0,
+      scrollLegendWidth - TIMESERIES_CONSTANTS.gridOffsetLeft,
+    );
+    const optionsWithLegendPadding =
+      shouldRenderScrollLegendControls &&
+      hasLegendControls &&
+      options.legend &&
+      !Array.isArray(options.legend)
+        ? {
+            ...options,
+            ...(legendOrientation === LegendOrientation.Right &&
+              yAxis?.nameLocation === 'end' &&
+              yAxis.nameTruncate?.maxWidth !== undefined &&
+              yAxis.nameTruncate.maxWidth > titleRoom && {
+                yAxis: {
+                  ...yAxis,
+                  nameTruncate: {
+                    ...yAxis.nameTruncate,
+                    maxWidth: titleRoom,
+                  },
+                },
+              }),
+            legend: {
+              ...options.legend,
+              ...(formData.legendOrientation === LegendOrientation.Bottom
+                ? {
+                    bottom: LEGEND_CONTROLS_VERTICAL_OFFSET,
+                    left: 0,
+                    right: legendControlsReservedWidth,
+                    width: scrollLegendWidth,
+                  }
+                : formData.legendOrientation === LegendOrientation.Left
+                  ? { bottom: 0, height: leftLegendHeight }
+                  : formData.legendOrientation === LegendOrientation.Right
+                    ? {
+                        top:
+                          LEGEND_CONTROLS_LEGEND_TOP + legendControlsTopOffset,
+                      }
+                    : {
+                        top: LEGEND_CONTROLS_VERTICAL_OFFSET,
+                        left: 0,
+                        right: legendControlsReservedWidth,
+                        width: scrollLegendWidth,
+                      }),
+            },
+          }
+        : options;
+    if (!Array.isArray(optionsWithLegendPadding.series)) {
+      return optionsWithLegendPadding;
+    }
+
+    if (
+      !highlightActive ||
+      deselectedSeries.length === 0 ||
+      deselectedOpacity === 1
+    ) {
+      return optionsWithLegendPadding;
+    }
+    const deselected = new Set(deselectedSeries);
+    const keptSeriesNames = optionsWithLegendPadding.series
+      .map(series => (series as { name?: unknown })?.name)
+      .filter(
+        (name): name is string =>
+          typeof name === 'string' && !deselected.has(name),
+      );
+    return {
+      ...optionsWithLegendPadding,
+      series: applyHighlightOpacity(
+        optionsWithLegendPadding.series,
+        keptSeriesNames,
+        deselectedOpacity,
+      ),
+    };
+  }, [
+    chartBodyHeight,
+    echartOptions,
+    formData.zoomable,
+    legendOrientation,
+    yAxis,
+    legendControlsTopOffset,
+    highlightActive,
+    leftLegendHeight,
+    deselectedOpacity,
+    deselectedSeries,
+    scrollLegendControlsWidth,
+    legendControlsWidth,
+    legendControlsReservedWidth,
+    scrollLegendWidth,
+    width,
+    shouldRenderScrollLegendControls,
+    formData.showSelectorLegend,
+  ]);
   const renderEchart = ({
     chartHeight,
     chartWidth,
@@ -926,7 +1238,22 @@ export default function EchartsTimeseries({
       refs={refs}
       height={chartHeight}
       width={chartWidth}
-      echartOptions={chartEchartOptions}
+      echartOptions={
+        fitSideTitles && (titleWidths.x || titleWidths.y)
+          ? {
+              ...chartEchartOptions,
+              ...(bottomAxis &&
+                titleWidths.x && {
+                  xAxis: fitAxisTitle(bottomAxis, titleWidths.x),
+                }),
+              ...(topAxis &&
+                titleWidths.y && {
+                  yAxis: fitAxisTitle(topAxis, titleWidths.y),
+                }),
+            }
+          : chartEchartOptions
+      }
+      onOptionsApplied={rebaseEnabled ? restoreBaseline : undefined}
       eventHandlers={eventHandlers}
       queryEventHandlers={queryEventHandlers}
       zrEventHandlers={zrEventHandlers}
@@ -948,6 +1275,7 @@ export default function EchartsTimeseries({
           renderLegend={() => (
             <TimeseriesLegend
               {...customLegend}
+              highlightMode={highlightActive}
               maxHeight={customLegendMaxHeight}
               maxWidth={customLegendMaxWidth}
               onAll={() => dispatchLegendAction({ type: 'legendAllSelect' })}
@@ -957,18 +1285,49 @@ export default function EchartsTimeseries({
                   type: name === null ? 'downplay' : 'highlight',
                 })
               }
+              onHighlightToggle={toggleHighlightMode}
               onInverse={() =>
                 dispatchLegendAction({ type: 'legendInverseSelect' })
               }
               onToggle={name =>
                 dispatchLegendAction({ name, type: 'legendToggleSelect' })
               }
+              showHighlight={showHighlight}
             />
           )}
           renderChart={({ height: chartHeight, width: chartWidth }) =>
             renderEchart({ chartHeight, chartWidth })
           }
         />
+      ) : shouldRenderScrollLegendControls ? (
+        <div style={{ position: 'relative', height: chartBodyHeight, width }}>
+          <ScrollLegendControlsOverlay
+            data-test="scroll-legend-controls"
+            ref={scrollLegendControlsRef}
+            controlBottomOffset={
+              formData.legendOrientation === LegendOrientation.Left
+                ? leftLegendHeight + LEGEND_CONTROLS_VERTICAL_GAP
+                : 0
+            }
+            controlTopOffset={legendControlsTopOffset}
+            controlRightOffset={legendControlsRightOffset}
+            orientation={legendOrientation}
+          >
+            <ChartLegendControls
+              highlightMode={highlightActive}
+              orientation={formData.legendOrientation ?? LegendOrientation.Top}
+              onAll={() => dispatchLegendAction({ type: 'legendAllSelect' })}
+              onHighlightToggle={toggleHighlightMode}
+              onInverse={() =>
+                dispatchLegendAction({ type: 'legendInverseSelect' })
+              }
+              overlay
+              showHighlight={showHighlight}
+              showSelectors={showSelectorControls}
+            />
+          </ScrollLegendControlsOverlay>
+          {renderEchart({ chartHeight: chartBodyHeight, chartWidth: width })}
+        </div>
       ) : (
         renderEchart({ chartHeight: chartBodyHeight, chartWidth: width })
       )}

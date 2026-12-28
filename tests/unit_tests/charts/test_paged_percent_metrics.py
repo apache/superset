@@ -295,7 +295,7 @@ def test_async_page_task_depends_on_the_window_query(
     )
     mocker.patch(
         "superset.tasks.async_queries.serialize_query",
-        side_effect=lambda ctx, index: {"query": index},
+        side_effect=lambda ctx, index, dashboard_id=None: {"query": index},
     )
     guest = mocker.patch("superset.tasks.async_queries.security_manager")
     guest.get_current_guest_user_if_guest = mock.MagicMock(return_value=None)

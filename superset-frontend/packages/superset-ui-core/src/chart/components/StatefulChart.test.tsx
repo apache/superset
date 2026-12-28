@@ -27,12 +27,10 @@ import getChartBuildQueryRegistry from '../registries/ChartBuildQueryRegistrySin
 // Configure testing library to use data-test attribute
 configure({ testIdAttribute: 'data-test' });
 
-// Mock the registries
 jest.mock('../registries/ChartControlPanelRegistrySingleton');
 jest.mock('../registries/ChartBuildQueryRegistrySingleton');
 jest.mock('../clients/ChartClient');
 
-// Mock SuperChart component
 jest.mock('./SuperChart', () => ({
   __esModule: true,
   // eslint-disable-next-line react/display-name
@@ -41,7 +39,6 @@ jest.mock('./SuperChart', () => ({
   ),
 }));
 
-// Mock Loading component
 jest.mock('../../components/Loading', () => ({
   // eslint-disable-next-line react/display-name
   Loading: () => <div data-test="loading">Loading...</div>,
@@ -396,7 +393,6 @@ test('should not refetch when formData has not changed', async () => {
 });
 
 test('should handle errors gracefully when accessing registry', async () => {
-  // Mock registry to throw an error
   jest.mocked(getChartControlPanelRegistry).mockReturnValue({
     get: jest.fn().mockImplementation(() => {
       throw new Error('Registry error');
@@ -886,6 +882,13 @@ test('forced async read-back re-sends force with per-query task ids as nonces', 
   expect(jsonPayload.force).toBe(true);
   expect(jsonPayload.queries[0].force_nonce).toBe('task-1');
   expect(jsonPayload.async_mode).toBeUndefined();
+  // Only the read-back is marked, so the event log does not count it as an
+  // independent cache hit.
+  const [[submitConfig], [readBackConfig]] =
+    mockChartClient.client.post.mock.calls;
+  expect(readBackConfig.searchParams).toEqual({ async_read_back: 'true' });
+  expect(readBackConfig.jsonPayload.async_read_back).toBeUndefined();
+  expect(submitConfig.searchParams).toBeUndefined();
 });
 
 test('non-forced async read-back carries neither force nor a nonce', async () => {
@@ -920,6 +923,11 @@ test('non-forced async read-back carries neither force nor a nonce', async () =>
   const [, [{ jsonPayload }]] = mockChartClient.client.post.mock.calls;
   expect(jsonPayload.force).not.toBe(true);
   expect(jsonPayload.queries[0].force_nonce).toBeUndefined();
+  const [[submitConfig], [readBackConfig]] =
+    mockChartClient.client.post.mock.calls;
+  expect(readBackConfig.searchParams).toEqual({ async_read_back: 'true' });
+  expect(readBackConfig.jsonPayload.async_read_back).toBeUndefined();
+  expect(submitConfig.searchParams).toBeUndefined();
 });
 
 test('requests async_mode and the tab id when opting in and 202 is handled', async () => {

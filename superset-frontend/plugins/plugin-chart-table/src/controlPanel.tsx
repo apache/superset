@@ -41,13 +41,14 @@ import {
   isPercentMetric,
   isServerPaginationUnsupported,
   hasMatchingDatasourceMetadata,
-  isTimeComparison,
+  isTimeComparisonWithPercentMetrics,
   getHeaderGroupsControlProps,
   getTimeComparisonColumnKeys,
   getKnownColumnConfigKeys,
   ConditionalFormattingConfig,
   ObjectFormattingEnum,
   ColorSchemeEnum,
+  semanticViewOrderByProps,
 } from '@superset-ui/chart-controls';
 import { t } from '@apache-superset/core/translation';
 import {
@@ -59,11 +60,13 @@ import {
   validateInteger,
   QueryFormColumn,
   QueryFormData,
+  QueryFormMetric,
   QueryMode,
   QueryObject,
   SMART_DATE_ID,
   validateMaxValue,
   validateServerPagination,
+  VizType,
   withLabel,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
@@ -157,10 +160,9 @@ function getPercentMetricsWarning(
   ) {
     return undefined;
   }
-  // As buildQuery decides: only regular metrics are compared, so without any
-  // the request carries no time offsets and the backend does not refuse it.
+  // As buildQuery decides: regular and percent metrics are both compared.
   if (
-    isTimeComparison(
+    isTimeComparisonWithPercentMetrics(
       {
         // form_data only satisfies the type; the controls below decide.
         ...formData,
@@ -172,6 +174,7 @@ function getPercentMetricsWarning(
           | undefined,
       },
       { metrics: ensureIsArray(controls.metrics?.value) } as QueryObject,
+      ensureIsArray(controls.percent_metrics?.value) as QueryFormMetric[],
     )
   ) {
     return t(
@@ -430,27 +433,7 @@ const config: ControlPanelConfig = {
               default: [],
               mapStateToProps: ({ datasource, controls }) => {
                 if (datasource?.type === DatasourceType.SemanticView) {
-                  const selectedColumns = [
-                    ...new Set(
-                      ensureIsArray(
-                        controls?.all_columns?.value as
-                          | QueryFormColumn[]
-                          | undefined,
-                      ).filter(isPhysicalColumn),
-                    ),
-                  ];
-                  return {
-                    choices: selectedColumns.flatMap(column => [
-                      [
-                        JSON.stringify([column, true]),
-                        `${column} ${t('[asc]')}`,
-                      ],
-                      [
-                        JSON.stringify([column, false]),
-                        `${column} ${t('[desc]')}`,
-                      ],
-                    ]),
-                  };
+                  return semanticViewOrderByProps(controls, VizType.Table);
                 }
                 return {
                   choices: datasource?.hasOwnProperty('order_by_choices')
@@ -458,6 +441,10 @@ const config: ControlPanelConfig = {
                     : datasource?.columns || [],
                 };
               },
+              // Recompute the choices at render: restoring a Table from
+              // browser history builds its controls in one pass, against the
+              // previous chart's controls.
+              shouldMapStateToProps: () => true,
               visibility: isRawMode,
               resetOnHide: false,
             },
