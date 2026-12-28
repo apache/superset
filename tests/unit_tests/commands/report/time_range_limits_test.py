@@ -139,7 +139,7 @@ def report(
     from superset.subjects.models import Subject
     from superset.subjects.types import SubjectType
 
-    editor = User(id=1, email=EDITOR, first_name="O", last_name="W")
+    editor = User(id=1, email=EDITOR, first_name="O", last_name="W", active=True)
     if isinstance(source, Dashboard):
         # These cases are about time range limits, not stale references, so the
         # dashboard declares every native filter the report pins. Without this
