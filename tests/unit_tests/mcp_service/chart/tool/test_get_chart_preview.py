@@ -20,6 +20,7 @@ Unit tests for get_chart_preview MCP tool
 """
 
 import importlib
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -58,6 +59,27 @@ from superset.utils.core import GenericDataType
 from tests.unit_tests.mcp_service.chart.query_result_fixtures import (
     chart_data_command_result,
 )
+
+
+def test_preview_documentation_excludes_row_completeness() -> None:
+    """Preview documentation must not promise evidence absent from its schema."""
+    row_evidence = {"truncated", "row_limit", "total_rows"}
+    assert row_evidence.isdisjoint(ChartPreview.model_fields)
+    docs = (
+        Path(__file__).resolve().parents[5]
+        / "docs/admin_docs/configuration/mcp-server.mdx"
+    ).read_text(encoding="utf-8")
+    evidence_section = docs.split("### Result evidence in the other data tools", 1)[1]
+    evidence_section = evidence_section.split("\n### ", 1)[0]
+    normalized = " ".join(evidence_section.split())
+    assert (
+        "`get_chart_preview` does not report `truncated`, `row_limit` or `total_rows`."
+        in normalized
+    )
+    assert (
+        "Use `get_chart_data` to check whether a chart result is complete."
+        in normalized
+    )
 
 
 @pytest.mark.parametrize(
