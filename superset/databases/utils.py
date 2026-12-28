@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from typing import Any, TYPE_CHECKING
+from typing import Any, cast, TYPE_CHECKING
 
 from sqlalchemy.engine.url import make_url, URL
 from sqlalchemy.exc import NoSuchTableError, OperationalError
@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from superset.databases.schemas import (
         TableMetadataColumnsResponse,
         TableMetadataForeignKeysIndexesResponse,
+        TableMetadataPrimaryKeyResponse,
         TableMetadataResponse,
     )
     from superset.db_engine_specs.base import BaseEngineSpec
@@ -78,6 +79,17 @@ def get_foreign_keys_metadata(
     return foreign_keys
 
 
+def get_primary_key_metadata(
+    database: Any,
+    table: Table,
+) -> dict[str, Any]:
+    primary_key = database.get_pk_constraint(table)
+    if primary_key and primary_key.get("constrained_columns"):
+        primary_key["column_names"] = primary_key.pop("constrained_columns")
+        primary_key["type"] = "pk"
+    return primary_key
+
+
 def get_indexes_metadata(
     database: Any,
     table: Table,
@@ -97,6 +109,34 @@ def get_col_type(col: dict[Any, Any]) -> str:
     return dtype
 
 
+def get_columns_metadata(
+    columns: list[Any],
+    keys: list[Any],
+) -> list[TableMetadataColumnsResponse]:
+    payload_columns: list[TableMetadataColumnsResponse] = []
+    for col in columns:
+        dtype = get_col_type(col)
+        payload_columns.append(
+            {
+                "name": col["column_name"],
+                "type": dtype.split("(")[0] if "(" in dtype else dtype,
+                "longType": dtype,
+                "keys": [k for k in keys if col["column_name"] in k["column_names"]],
+                "comment": col.get("comment"),
+            }
+        )
+    return payload_columns
+
+
+def get_keys_metadata(
+    primary_key: dict[str, Any],
+    foreign_keys: list[TableMetadataForeignKeysIndexesResponse],
+    indexes: list[TableMetadataForeignKeysIndexesResponse],
+) -> list[Any]:
+    keys: list[Any] = [primary_key] if primary_key.get("column_names") else []
+    return keys + foreign_keys + indexes
+
+
 def get_table_metadata(database: Any, table: Table) -> TableMetadataResponse:
     """
     Get table metadata information, including type, pk, fks.
@@ -106,7 +146,6 @@ def get_table_metadata(database: Any, table: Table) -> TableMetadataResponse:
     :param table: Table instance
     :return: Dict table metadata ready for API response
     """
-    keys = []
     table_missing = False
     try:
         # get_columns is the table-existence check: SQLAlchemy 2.0's sqlite
@@ -128,7 +167,7 @@ def get_table_metadata(database: Any, table: Table) -> TableMetadataResponse:
         table_missing = True
         columns = []
     if not table_missing:
-        primary_key = database.get_pk_constraint(table)
+        primary_key = get_primary_key_metadata(database, table)
         foreign_keys = get_foreign_keys_metadata(database, table)
         indexes = get_indexes_metadata(database, table)
         table_comment = database.get_table_comment(table)
@@ -137,26 +176,10 @@ def get_table_metadata(database: Any, table: Table) -> TableMetadataResponse:
         foreign_keys = []
         indexes = []
         table_comment = None
-    if primary_key and primary_key.get("constrained_columns"):
-        primary_key["column_names"] = primary_key.pop("constrained_columns")
-        primary_key["type"] = "pk"
-        keys += [primary_key]
-    keys += foreign_keys + indexes
-    payload_columns: list[TableMetadataColumnsResponse] = []
-    for col in columns:
-        dtype = get_col_type(col)
-        payload_columns.append(
-            {
-                "name": col["column_name"],
-                "type": dtype.split("(")[0] if "(" in dtype else dtype,
-                "longType": dtype,
-                "keys": [k for k in keys if col["column_name"] in k["column_names"]],
-                "comment": col.get("comment"),
-            }
-        )
+    keys = get_keys_metadata(primary_key, foreign_keys, indexes)
     return {
         "name": table.table,
-        "columns": payload_columns,
+        "columns": get_columns_metadata(columns, keys),
         "selectStar": database.select_star(
             table,
             show_cols=True if columns else False,
@@ -169,7 +192,7 @@ def get_table_metadata(database: Any, table: Table) -> TableMetadataResponse:
             # either show_cols or latest_partition is set).
             latest_partition=not table_missing,
         ),
-        "primaryKey": primary_key,
+        "primaryKey": cast("TableMetadataPrimaryKeyResponse", primary_key),
         "foreignKeys": foreign_keys,
         "indexes": keys,
         "comment": table_comment,

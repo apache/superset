@@ -94,8 +94,9 @@ class TestExportChartsCommand(SupersetTestCase):
         expected = [
             "metadata.yaml",
             f"charts/Energy_Sankey_{example_chart.id}.yaml",
-            f"datasets/examples/energy_usage_{example_chart.table.id}.yaml",
-            "databases/examples.yaml",
+            f"datasets/examples_{example_chart.table.database_id}"
+            f"/energy_usage_{example_chart.table.id}.yaml",
+            f"databases/examples_{example_chart.table.database_id}.yaml",
             "tags.yaml",
         ]
         assert expected == list(contents.keys())

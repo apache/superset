@@ -170,6 +170,16 @@ the result to users interacting with Superset.
 However, if you are using SQL Lab, there is no such limitation. You can write SQL queries to join
 multiple tables as long as your database account has access to the tables.
 
+## Why doesn't SQL Lab return the ID of a row I inserted?
+
+SQL Lab, and the `/api/v1/sqllab/execute/` endpoint, return only the rows a statement produces. An
+`INSERT` produces none, so no generated ID comes back. Where the database supports it, add a
+`RETURNING` clause (for example `INSERT ... RETURNING id` on PostgreSQL); otherwise, such as on
+Redshift, run a `SELECT` afterwards to look the row up.
+
+Running an `INSERT` from SQL Lab at all needs **Allow DDL and DML** turned on for the database
+connection. It is off by default.
+
 ## How do I create my own visualization?
 
 We recommend reading the instructions in
@@ -291,6 +301,13 @@ whose schema has changed, and hit **Sync columns from source** from the **Column
 Review the changes and click **Apply**. Following this, you may want to re-edit the
 table afterwards to configure the Columns tab, check the appropriate boxes and save again.
 
+When the sync removes columns or changes their type, the preview also lists what uses those
+columns among the metrics, calculated columns, charts and dashboard native filters you can
+access. **Used by** lists exact matches. **May be affected** lists possible ones, found by
+matching the column's name in SQL expressions and other chart settings, so it can miss uses or
+list ones that aren't real. Click
+**Apply** to take the changes or **Discard** to drop them.
+
 ## What database engine can I use as a backend for Superset?
 
 To clarify, the database backend is an OLTP database used by Superset to store its internal
@@ -333,6 +350,15 @@ second etc). Example:
   }
 }
 ```
+
+## Can I set the order of the series in a chart?
+
+Series can't be dragged into a manual order. To control the order, set **Sort Series By** to
+**Category name** in a time-series chart's controls, and if the values don't sort the way you
+want, prefix them (for example `1 black`, `2 blue`) in the dataset or the query. The categories
+along a bar chart's x-axis are separate from the series: **X-Axis Sort By** can order those by a
+metric. See [Categorical time-series axes](/user-docs/using-superset/exploring-data#categorical-time-series-axes)
+for a custom category order.
 
 ## How do I expand all chart descriptions on a dashboard by default?
 
@@ -437,7 +463,7 @@ Additional opt-out instructions are available on the [Docker Compose](/admin-doc
 
 No. Currently, there is no way to recover a deleted Superset dashboard/chart/dataset/database from the UI. However, there is an [ongoing discussion](https://github.com/apache/superset/discussions/18386) about implementing such a feature.
 
-Hence, it is recommended to take periodic backups of the metadata database. For recovery, you can launch a recovery instance of a Superset server with the backed-up copy of the DB attached and use the Export Dashboard button in the Superset UI (or the `superset export-dashboards` CLI command). Then, take the .zip file and import it into the current Superset instance.
+Hence, it is recommended to take periodic backups of the metadata database. For recovery, you can launch a recovery instance of a Superset server with the backed-up copy of the DB attached and use the Export Dashboard button in the Superset UI (or the `superset export-dashboards` CLI command). The CLI command exports only what the user it runs as (`--username`, `admin` by default) can access, and prints how many dashboards it exported and, if any, how many that user can see but it skipped. Dashboards the user can't see at all aren't counted, so check that output, and which user it ran as, before relying on the file as a complete backup. Then, take the .zip file and import it into the current Superset instance.
 
 Alternatively, you can programmatically take regular exports of the assets as a backup.
 

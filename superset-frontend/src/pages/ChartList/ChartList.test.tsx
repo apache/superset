@@ -77,7 +77,6 @@ beforeEach(() => {
 
 afterEach(() => {
   fetchMock.clearHistory();
-  // Reset feature flag mock
   (
     isFeatureEnabled as jest.MockedFunction<typeof isFeatureEnabled>
   ).mockReset();
@@ -94,12 +93,10 @@ test('navigates to /chart/add on New Chart button click', async () => {
   renderChartList(mockUser);
   await screen.findByTestId('chart-list-view');
 
-  // Verify New Chart button exists
   const newChartButton = screen.getByRole('button', { name: /chart$/i });
   expect(newChartButton).toBeInTheDocument();
   expect(screen.getByTestId('plus')).toBeInTheDocument();
 
-  // Click the New Chart button
   fireEvent.click(newChartButton);
 
   // Verify it triggers navigation to chart creation
@@ -123,14 +120,11 @@ test('opens import modal on Import button click', async () => {
   renderChartList(mockUser);
   await screen.findByTestId('chart-list-view');
 
-  // Verify Import button exists
   const importButton = screen.getByTestId('import-button');
   expect(importButton).toBeInTheDocument();
 
-  // Click the Import button
   fireEvent.click(importButton);
 
-  // Verify import modal opens
   await waitFor(() => {
     const importModal = screen.getByRole('dialog');
     expect(importModal).toBeInTheDocument();

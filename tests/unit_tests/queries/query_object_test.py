@@ -342,7 +342,7 @@ def test_exec_post_processing_resample_without_fill_time_range():
 
 def test_exec_post_processing_resample_drops_legacy_fill_range_option():
     """
-    Regression test for Sentry SUPERSET-PYTHON-1DZ7: a chart's stored
+    Regression test: a chart's stored
     `query_context` can carry `fill_range`, an option name that was never a
     `resample()` kwarg (the shipped flag is `fill_time_range`, resolved by
     `QueryObject` into `time_range_start`/`time_range_end` before the pandas

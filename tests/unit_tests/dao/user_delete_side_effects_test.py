@@ -22,18 +22,22 @@ could not recover from.
 
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 from unittest.mock import patch
 
 import pytest
 from flask import current_app
 from flask_appbuilder.security.sqla.models import Role, User
+from sqlalchemy import event, update
+from sqlalchemy.dialects import postgresql
 
 from superset import db
 from superset.daos.user import UserDAO, UserDeletionBlockedError
 from superset.reports.models import ReportSchedule, ReportScheduleType
 from superset.subjects.sync import sync_user_subject
 from superset.tasks.types import ExecutorType, FixedExecutor
+from superset.utils.core import override_user
 from tests.unit_tests.fixtures.common import after_each  # noqa: F401
 
 
@@ -230,6 +234,64 @@ def test_alert_whose_query_ran_as_the_deleted_user_is_deactivated(
     assert _active(schedule.id) is False
 
 
+def test_report_shared_by_two_users_deleted_together_is_deactivated(
+    after_each: None,  # noqa: F811
+) -> None:
+    creator = _make_user("creator")
+    modifier = _make_user("modifier")
+    schedule = _schedule(
+        "shared", creator=creator, modifier=modifier, editors=[creator, modifier]
+    )
+    with _executors(ExecutorType.CREATOR, ExecutorType.MODIFIER):
+        UserDAO.delete([creator, modifier])
+        db.session.flush()
+    assert schedule.active is False
+    assert _active(schedule.id) is False
+
+
+def test_deactivating_many_reports_stays_within_the_bind_parameter_limit(
+    after_each: None,  # noqa: F811
+) -> None:
+    leaver = _make_user("leaver")
+    schedules = [
+        _schedule(f"report {i}", creator=leaver, modifier=leaver, editors=[leaver])
+        for i in range(12)
+    ]
+    sqlite_connection = db.session.connection().connection.driver_connection
+    default_limit = sqlite_connection.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
+    sqlite_connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 10)
+    try:
+        with (
+            patch("superset.daos.user._IN_CLAUSE_BATCH_SIZE", 5),
+            _executors(ExecutorType.EDITOR),
+        ):
+            _delete(leaver)
+    finally:
+        sqlite_connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, default_limit)
+    assert not any(_active(schedule.id) for schedule in schedules)
+
+
+def test_deactivating_a_report_keeps_its_last_modifier(
+    after_each: None,  # noqa: F811
+) -> None:
+    deleting_admin = _make_user("admin", _admin_role())
+    leaver = _make_user("leaver")
+    colleague = _make_user("colleague")
+    schedule = _schedule(
+        "created by the leaver",
+        creator=leaver,
+        modifier=colleague,
+        editors=[leaver],
+    )
+    changed_on = schedule.changed_on
+    with override_user(deleting_admin), _executors(ExecutorType.CREATOR):
+        _delete(leaver)
+    assert _active(schedule.id) is False
+    schedule = db.session.get(ReportSchedule, schedule.id)
+    assert schedule.changed_by_fk == colleague.id
+    assert schedule.changed_on == changed_on
+
+
 # --------------------------------------------------------------------------
 # Guards
 # --------------------------------------------------------------------------
@@ -277,6 +339,61 @@ def test_deleting_every_admin_in_one_call_is_refused(after_each: None) -> None: 
     second = _make_user("other_admin", _admin_role())
     with pytest.raises(UserDeletionBlockedError, match="administrator"):
         UserDAO.delete([first, second])
+
+
+def test_an_inactive_admin_can_be_deleted_when_no_active_admin_is_left(
+    after_each: None,  # noqa: F811
+) -> None:
+    inactive_admin = _make_user("inactive_admin", _admin_role(), active=False)
+    inactive_admin_id = inactive_admin.id
+    _delete(inactive_admin)
+    assert db.session.get(User, inactive_admin_id) is None
+
+
+def test_deleting_an_inactive_admin_still_takes_the_admin_role_lock(
+    after_each: None,  # noqa: F811
+) -> None:
+    _make_user("admin", _admin_role())
+    inactive_admin = _make_user("inactive_admin", _admin_role(), active=False)
+    statements: list[str] = []
+
+    def record(state: Any) -> None:
+        statements.append(str(state.statement.compile(dialect=postgresql.dialect())))
+
+    session = db.session()
+    event.listen(session, "do_orm_execute", record)
+    try:
+        _delete(inactive_admin)
+    finally:
+        event.remove(session, "do_orm_execute", record)
+    assert any(
+        "FROM ab_role" in sql and "FOR NO KEY UPDATE" in sql for sql in statements
+    )
+
+
+def test_deleting_the_last_active_admin_with_an_inactive_one_is_refused(
+    after_each: None,  # noqa: F811
+) -> None:
+    admin = _make_user("admin", _admin_role())
+    inactive_admin = _make_user("inactive_admin", _admin_role(), active=False)
+    with pytest.raises(UserDeletionBlockedError, match="administrator"):
+        UserDAO.delete([inactive_admin, admin])
+
+
+def test_an_admin_reactivated_after_it_was_loaded_is_not_deleted(
+    after_each: None,  # noqa: F811
+) -> None:
+    inactive_admin = _make_user("inactive_admin", _admin_role(), active=False)
+    # Another request reactivates the account after this one loaded it, so
+    # the loaded object still says inactive. It is now the only active admin.
+    db.session.execute(
+        update(User.__table__)
+        .where(User.__table__.c.id == inactive_admin.id)
+        .values(active=True)
+    )
+    assert inactive_admin.active is False
+    with pytest.raises(UserDeletionBlockedError, match="changed"):
+        _delete(inactive_admin)
 
 
 @pytest.mark.parametrize(

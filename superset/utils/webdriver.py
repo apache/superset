@@ -36,6 +36,7 @@ from superset.utils.report_execution import (
 )
 from superset.utils.screenshot_utils import (
     _stable_readiness_js,
+    BrowserCrashedError,
     CHART_CONTAINER_HAS_RENDERED_CONTENT_JS,
     CHART_CONTAINER_READY_JS,
     CHART_CONTAINER_STATE_JS,
@@ -52,6 +53,7 @@ from superset.utils.screenshot_utils import (
     FIND_CHART_HOLDER_STATES_JS,
     FORCE_ALL_CHART_HOLDERS_IN_VIEW_JS,
     get_screenshot_blankness_metrics,
+    is_browser_crash,
     raise_if_dashboard_crashed,
     REPORT_CAPTURE_READINESS_STABILITY_MS,
     REPORT_HAS_RENDERED_CHART_HOLDERS_JS,
@@ -508,6 +510,12 @@ class WebDriverPlaywright(WebDriverProxy):
                     )
                 )
             except PlaywrightError as ex:
+                if is_browser_crash(ex):
+                    first_line = str(ex).partition("\n")[0]
+                    raise BrowserCrashedError(
+                        "Browser crashed while checking the rendered content "
+                        f"(possibly out of memory): {first_line}"
+                    ) from ex
                 has_rendered_content = False
                 logger.warning(
                     "report_capture_content_state_failed capture=standard%s",
@@ -1640,14 +1648,28 @@ class WebDriverPlaywright(WebDriverProxy):
                         log_context=log_context,
                     )
 
-            except PlaywrightTimeout:
+            except (PlaywrightTimeout, BrowserCrashedError):
                 raise
-            except PlaywrightError:
+            except PlaywrightError as ex:
                 logger.exception(
                     "Encountered an unexpected error when requesting url %s%s",
                     url,
                     context_suffix,
                 )
+                if is_browser_crash(ex):
+                    raise BrowserCrashedError(
+                        f"Browser crashed while taking a screenshot "
+                        f"(possibly out of memory): {ex}"
+                    ) from ex
+        except PlaywrightError as ex:
+            # Navigation and the headstart wait run outside the handler above.
+            if isinstance(ex, BrowserCrashedError) or not is_browser_crash(ex):
+                raise
+            first_line = str(ex).partition("\n")[0]
+            raise BrowserCrashedError(
+                "Browser crashed while loading the page (possibly out of memory): "
+                f"{first_line}"
+            ) from ex
         finally:
             context.close()
         return img

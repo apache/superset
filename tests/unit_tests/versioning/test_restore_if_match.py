@@ -66,7 +66,9 @@ def restore_doubles(
     mocker.patch.object(event_logger, "log")
     mocker.patch.object(security_manager, "is_guest_user", return_value=False)
 
-    entity: SimpleNamespace = SimpleNamespace(id=1, uuid=UUID(ENTITY_UUID))
+    entity: SimpleNamespace = SimpleNamespace(
+        id=1, uuid=UUID(ENTITY_UUID), json_metadata=None, extra=None
+    )
     mocker.patch.object(BaseRestoreVersionCommand, "validate", return_value=entity)
     for command_cls in COMMANDS.values():
         mocker.patch.object(command_cls, "_lock_dependencies")

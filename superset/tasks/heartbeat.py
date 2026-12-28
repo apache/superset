@@ -20,9 +20,10 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
-from typing import Callable, Iterator, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
 from superset.stats_logger import BaseStatsLogger
 from superset.tasks.utils import naive_utcnow

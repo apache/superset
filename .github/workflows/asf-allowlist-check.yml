@@ -10,7 +10,9 @@ on:
   pull_request:
     # No `paths` filter: `asf-allowlist-check` is a required status check, so it
     # must report on every PR or PRs that do not touch .github/ stay BLOCKED.
-    types: [opened, synchronize, reopened, ready_for_review]
+    # Not on ready_for_review: no job here skips drafts, and results stay
+    # on the commit, so marking a draft ready has nothing to re-check.
+    types: [opened, synchronize, reopened]
   push:
     branches:
       - "master"
@@ -46,7 +48,7 @@ jobs:
           persist-credentials: false
 
       - name: Check action refs against the ASF allowlist
-        uses: apache/infrastructure-actions/allowlist-check@47b297bbe90f580139129bee531bd84bd95b7f5d # allowlist-check/v1.0.4
+        uses: apache/infrastructure-actions/allowlist-check@5e01f169e3cdf2312d210f227aca8b2627bf6dd1 # allowlist-check/v1.0.6
         with:
           # Default scan-glob is .github/**/*.yml, which misses .yaml files.
           scan-glob: ".github/**/*.y*ml"

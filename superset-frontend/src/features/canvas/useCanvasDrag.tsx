@@ -64,6 +64,8 @@ export interface RegisteredGrid {
   columns: number;
   gap: number;
   rowUnit: number;
+  /** Lays its children out one under another, each across every column. */
+  stacked?: boolean;
   /** How deeply nested, for picking the innermost grid under a pointer. */
   depth: number;
   /**
@@ -146,6 +148,14 @@ export interface CanvasDrag {
     clientY: number,
     inside?: string,
   ) => GridHit | undefined;
+  /**
+   * Whether a point is still over the canvas: within the root grid, with a
+   * row's slack around it, and anywhere below it, since the grid grows
+   * downward. Only the part scrolled into view counts: the grid's box runs on
+   * behind the navbar once the page scrolls. A widget released elsewhere -- over the navbar, a side panel --
+   * is not dropped; the gesture is abandoned.
+   */
+  insideCanvas: (clientX: number, clientY: number) => boolean;
   /** Where the live drag would land, when that is another grid. */
   landing?: Landing;
   setLanding: (landing?: Landing) => void;
@@ -167,6 +177,25 @@ export interface CanvasDrag {
   setExtent: (parentId: string, rows?: number) => void;
 }
 
+/**
+ * The nearest ancestor that scrolls `element` vertically, or the window.
+ *
+ * The canvas does not necessarily scroll the window: with the chat panel
+ * open the shell is locked and the content scrolls inside it.
+ */
+export const scrollerOf = (element: HTMLElement): HTMLElement | Window => {
+  for (let el = element.parentElement; el; el = el.parentElement) {
+    const { overflowY } = getComputedStyle(el);
+    if (
+      (overflowY === 'auto' || overflowY === 'scroll') &&
+      el.scrollHeight > el.clientHeight
+    ) {
+      return el;
+    }
+  }
+  return window;
+};
+
 const NOT_DRAGGING: CanvasDrag = {
   register: () => () => {},
   freeze: () => {},
@@ -174,6 +203,7 @@ const NOT_DRAGGING: CanvasDrag = {
   release: () => {},
   dragging: false,
   gridAt: () => undefined,
+  insideCanvas: () => true,
   setLanding: () => {},
   extents: {},
   setExtent: () => {},
@@ -271,6 +301,31 @@ export function CanvasDragProvider({ children }: { children: ReactNode }) {
 
   const arm = useCallback(() => setDragging(true), []);
 
+  // Against the live box rather than a pinned one: the pointer is in viewport
+  // coordinates and the canvas scrolls under it. With no root registered
+  // there is nothing to be outside of.
+  const insideCanvas = useCallback(
+    (clientX: number, clientY: number) => {
+      const root = rootGrid();
+      if (!root) return true;
+      const box = root.bounds.getBoundingClientRect();
+      const slack = root.rowUnit + root.gap;
+      const scroller = scrollerOf(root.element);
+      if (!(scroller instanceof Window)) {
+        const view = scroller.getBoundingClientRect();
+        if (clientX < view.left || clientX > view.right || clientY < view.top) {
+          return false;
+        }
+      }
+      return (
+        clientX >= box.left - slack &&
+        clientX <= box.right + slack &&
+        clientY >= box.top - slack
+      );
+    },
+    [rootGrid],
+  );
+
   const release = useCallback(() => {
     pinned.current = undefined;
     setDragging(false);
@@ -326,8 +381,17 @@ export function CanvasDragProvider({ children }: { children: ReactNode }) {
         // is measured from there too and a scroll moves neither.
         const x = origin ? clientX - origin.left : clientX;
         const y = origin ? clientY - origin.top : clientY;
+        // The canvas carries on below its last row.
+        //
+        // Every other grid is tested against its container's box, which
+        // reaches past the rows its children fill (see `bounds`). The root
+        // grid has no container, so its box stops at its content. Without
+        // this, the page below the canvas belongs to no grid at all, and a
+        // widget dragged out of a group and let go there stays in the group,
+        // which stretches down to hold it.
+        const bottom = grid.depth === 0 ? Infinity : hit.bottom;
         const over =
-          x >= hit.left && x <= hit.right && y >= hit.top && y <= hit.bottom;
+          x >= hit.left && x <= hit.right && y >= hit.top && y <= bottom;
         // The innermost wins, as it does for presses: a nested grid is always
         // inside its container's, so both match and the deeper one is meant.
         if (over && (!found || grid.depth > found.grid.depth)) {
@@ -355,6 +419,7 @@ export function CanvasDragProvider({ children }: { children: ReactNode }) {
       release,
       dragging,
       gridAt,
+      insideCanvas,
       landing,
       setLanding,
       extents,
@@ -367,6 +432,7 @@ export function CanvasDragProvider({ children }: { children: ReactNode }) {
       release,
       dragging,
       gridAt,
+      insideCanvas,
       landing,
       extents,
       setExtent,

@@ -775,6 +775,8 @@ test('Export as Example calls SupersetClient.get with correct endpoint', async (
       endpoint: '/api/v1/dashboard/123/export_as_example/',
       headers: { Accept: 'application/zip' },
       parseMethod: 'raw',
+      // Each retry would rerun the dataset queries for the Parquet files.
+      fetchRetryOptions: { retries: 0 },
     });
     expect(mockAddSuccessToast).toHaveBeenCalledWith(
       'Dashboard exported as example successfully',

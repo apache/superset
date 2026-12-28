@@ -26,117 +26,103 @@ import {
   escapeAttribution,
 } from '../../src/util/layerUtil';
 
-describe('layerUtil', () => {
-  describe('escapeAttribution', () => {
-    test('escapes HTML markup in attribution strings', () => {
-      expect(escapeAttribution('(c) OSM <img src=x onerror=alert(1)>')).toBe(
-        '(c) OSM &lt;img src=x onerror=alert(1)&gt;',
-      );
-      expect(escapeAttribution('a & "b" \'c\'')).toBe(
-        'a &amp; &quot;b&quot; &#039;c&#039;',
-      );
-      expect(escapeAttribution(undefined)).toBeUndefined();
-    });
-  });
+test('layerUtil escapeAttribution escapes HTML markup in attribution strings', () => {
+  expect(escapeAttribution('(c) OSM <img src=x onerror=alert(1)>')).toBe(
+    '(c) OSM &lt;img src=x onerror=alert(1)&gt;',
+  );
+  expect(escapeAttribution('a & "b" \'c\'')).toBe(
+    'a &amp; &quot;b&quot; &#039;c&#039;',
+  );
+  expect(escapeAttribution(undefined)).toBeUndefined();
+});
 
-  describe('createWmsLayer', () => {
-    test('exists', () => {
-      // function is trivial
-      expect(createWmsLayer).toBeDefined();
-    });
+test('layerUtil createWmsLayer exists', () => {
+  // function is trivial
+  expect(createWmsLayer).toBeDefined();
+});
 
-    test('escapes HTML in the layer attribution', () => {
-      const wmsLayerConf: WmsLayerConf = {
-        title: 'wms',
-        type: 'WMS',
-        url: 'https://ows-demo.terrestris.de/geoserver/osm/wms',
-        version: '1.3.0',
-        layersParam: 'osm:osm-fuel',
-        attribution: '(c) OSM <img src=x onerror=alert(1)>',
-      };
-      const layer = createWmsLayer(wmsLayerConf);
-      const attributions = layer.getSource()?.getAttributions();
-      expect(attributions?.(undefined as never)).toEqual([
-        '(c) OSM &lt;img src=x onerror=alert(1)&gt;',
-      ]);
-    });
-  });
+test('layerUtil createWmsLayer escapes HTML in the layer attribution', () => {
+  const wmsLayerConf: WmsLayerConf = {
+    title: 'wms',
+    type: 'WMS',
+    url: 'https://ows-demo.terrestris.de/geoserver/osm/wms',
+    version: '1.3.0',
+    layersParam: 'osm:osm-fuel',
+    attribution: '(c) OSM <img src=x onerror=alert(1)>',
+  };
+  const layer = createWmsLayer(wmsLayerConf);
+  const attributions = layer.getSource()?.getAttributions();
+  expect(attributions?.(undefined as never)).toEqual([
+    '(c) OSM &lt;img src=x onerror=alert(1)&gt;',
+  ]);
+});
 
-  describe('createXyzLayer', () => {
-    test('escapes HTML in the layer attribution', () => {
-      const xyzLayerConf: XyzLayerConf = {
-        title: 'osm',
-        type: 'XYZ',
-        url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-        attribution: '(c) OSM <img src=x onerror=alert(1)>',
-      };
-      const layer = createXyzLayer(xyzLayerConf);
-      const attributions = layer.getSource()?.getAttributions();
-      expect(attributions?.(undefined as never)).toEqual([
-        '(c) OSM &lt;img src=x onerror=alert(1)&gt;',
-      ]);
-    });
-  });
+test('layerUtil createXyzLayer escapes HTML in the layer attribution', () => {
+  const xyzLayerConf: XyzLayerConf = {
+    title: 'osm',
+    type: 'XYZ',
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution: '(c) OSM <img src=x onerror=alert(1)>',
+  };
+  const layer = createXyzLayer(xyzLayerConf);
+  const attributions = layer.getSource()?.getAttributions();
+  expect(attributions?.(undefined as never)).toEqual([
+    '(c) OSM &lt;img src=x onerror=alert(1)&gt;',
+  ]);
+});
 
-  describe('createWfsLayer', () => {
-    test('properly applies style', async () => {
-      const colorToExpect = '#123456';
-      const fillColor = '#ff0000';
+test('layerUtil createWfsLayer properly applies style', async () => {
+  const colorToExpect = '#123456';
+  const fillColor = '#ff0000';
 
-      const wfsLayerConf: WfsLayerConf = {
-        title: 'osm:osm-fuel',
-        url: 'https://ows-demo.terrestris.de/geoserver/osm/wfs',
-        type: 'WFS',
-        version: '2.0.2',
-        typeName: 'osm:osm-fuel',
-        style: {
-          name: 'Default Style',
-          rules: [
+  const wfsLayerConf: WfsLayerConf = {
+    title: 'osm:osm-fuel',
+    url: 'https://ows-demo.terrestris.de/geoserver/osm/wfs',
+    type: 'WFS',
+    version: '2.0.2',
+    typeName: 'osm:osm-fuel',
+    style: {
+      name: 'Default Style',
+      rules: [
+        {
+          name: 'Default Rule',
+          symbolizers: [
             {
-              name: 'Default Rule',
-              symbolizers: [
-                {
-                  kind: 'Line',
-                  color: '#000000',
-                  width: 2,
-                },
-                {
-                  kind: 'Mark',
-                  wellKnownName: 'circle',
-                  color: colorToExpect,
-                },
-                {
-                  kind: 'Fill',
-                  color: fillColor,
-                },
-              ],
+              kind: 'Line',
+              color: '#000000',
+              width: 2,
+            },
+            {
+              kind: 'Mark',
+              wellKnownName: 'circle',
+              color: colorToExpect,
+            },
+            {
+              kind: 'Fill',
+              color: fillColor,
             },
           ],
         },
-      };
+      ],
+    },
+  };
 
-      const wfsLayer = await createWfsLayer(wfsLayerConf);
+  const wfsLayer = await createWfsLayer(wfsLayerConf);
 
-      const style = wfsLayer!.getStyle();
-      // @ts-expect-error
-      expect(style!.length).toEqual(3);
+  const style = wfsLayer!.getStyle();
+  // @ts-expect-error
+  expect(style!.length).toEqual(3);
 
-      // @ts-expect-error upgrade `ol` package for better type of StyleLike type.
-      const colorAtLayer = style![2].getFill().getColor();
-      expect(colorAtLayer).toEqual(fillColor);
-    });
-  });
+  // @ts-expect-error upgrade `ol` package for better type of StyleLike type.
+  const colorAtLayer = style![2].getFill().getColor();
+  expect(colorAtLayer).toEqual(fillColor);
+});
 
-  describe('createXyzLayer', () => {
-    test('exists', () => {
-      // function is trivial
-      expect(createXyzLayer).toBeDefined();
-    });
-  });
+test('layerUtil createXyzLayer exists', () => {
+  // function is trivial
+  expect(createXyzLayer).toBeDefined();
+});
 
-  describe('createLayer', () => {
-    test('exists', () => {
-      expect(createLayer).toBeDefined();
-    });
-  });
+test('layerUtil createLayer exists', () => {
+  expect(createLayer).toBeDefined();
 });

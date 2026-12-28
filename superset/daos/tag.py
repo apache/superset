@@ -36,7 +36,7 @@ from superset.extensions import db
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.tags.models import (
-    get_tag,
+    get_or_create_tag,
     ObjectType,
     Tag,
     TaggedObject,
@@ -140,14 +140,18 @@ class TagDAO(BaseDAO[Tag]):
         returns a tag if one exists by that name, none otherwise.
         important!: Creates a tag by that name if the tag is not found.
         """
-        tag = (
-            db.session.query(Tag)
-            .filter(Tag.name == name, Tag.type == type_.name)
-            .first()
-        )
-        if not tag:
-            tag = get_tag(name, db.session, type_)
-        return tag
+        return TagDAO.get_or_create_by_name(name, type_)[0]
+
+    @staticmethod
+    def get_or_create_by_name(
+        name: str, type_: TagType = TagType.custom
+    ) -> tuple[Tag, bool]:
+        """
+        Returns the tag by that name, creating it if it is not found, and
+        whether this call created it. A tag that already existed, or that a
+        concurrent request created first, is not new.
+        """
+        return get_or_create_tag(name, db.session, type_)
 
     @staticmethod
     def find_by_name(name: str) -> Tag:
@@ -218,6 +222,7 @@ class TagDAO(BaseDAO[Tag]):
                         "tags": obj.tags,
                         "editors": obj.editors,
                         "viewers": obj.viewers,
+                        "published": obj.published,
                     }
                     for obj in dashboards
                 )

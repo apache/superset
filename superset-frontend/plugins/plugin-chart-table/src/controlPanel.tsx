@@ -48,7 +48,7 @@ import {
   ConditionalFormattingConfig,
   ObjectFormattingEnum,
   ColorSchemeEnum,
-  semanticViewOrderByChoices,
+  semanticViewOrderByProps,
 } from '@superset-ui/chart-controls';
 import { t } from '@apache-superset/core/translation';
 import {
@@ -65,6 +65,7 @@ import {
   SMART_DATE_ID,
   validateMaxValue,
   validateServerPagination,
+  VizType,
   withLabel,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
@@ -431,11 +432,7 @@ const config: ControlPanelConfig = {
               default: [],
               mapStateToProps: ({ datasource, controls }) => {
                 if (datasource?.type === DatasourceType.SemanticView) {
-                  return {
-                    choices: semanticViewOrderByChoices(
-                      controls?.all_columns?.value,
-                    ),
-                  };
+                  return semanticViewOrderByProps(controls, VizType.Table);
                 }
                 return {
                   choices: datasource?.hasOwnProperty('order_by_choices')
@@ -443,6 +440,10 @@ const config: ControlPanelConfig = {
                     : datasource?.columns || [],
                 };
               },
+              // Recompute the choices at render: restoring a Table from
+              // browser history builds its controls in one pass, against the
+              // previous chart's controls.
+              shouldMapStateToProps: () => true,
               visibility: isRawMode,
               resetOnHide: false,
             },

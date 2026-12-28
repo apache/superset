@@ -3721,3 +3721,42 @@ test('a re-initialization drops a search restored with the dashboard, not just o
     );
   });
 });
+
+test('restoring a first-option filter also restores its exclude mode', async () => {
+  const setDataMaskMock = jest.fn();
+  const props = buildSelectFilterProps({
+    formData: {
+      defaultToFirstItem: true,
+      defaultValue: undefined,
+      inverseSelection: true,
+      multiSelect: false,
+    },
+    filterState: { value: ['girl'], excludeFilterValues: false },
+    setDataMask: setDataMaskMock,
+  });
+  const { rerender } = render(<SelectFilterPlugin {...props} />, {
+    useRedux: true,
+  });
+
+  rerender(
+    <SelectFilterPlugin
+      {...props}
+      filterState={{}}
+      restoredDataMask={{ filterState: {}, extraFormData: {} }}
+    />,
+  );
+
+  await waitFor(() =>
+    expect(setDataMaskMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        extraFormData: {
+          filters: [{ col: 'gender', op: 'NOT IN', val: ['boy'] }],
+        },
+        filterState: expect.objectContaining({
+          value: ['boy'],
+          excludeFilterValues: true,
+        }),
+      }),
+    ),
+  );
+});

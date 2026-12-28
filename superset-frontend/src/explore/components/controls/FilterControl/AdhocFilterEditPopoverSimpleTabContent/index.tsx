@@ -787,11 +787,16 @@ const AdhocFilterEditPopoverSimpleTabContent: FC<Props> = props => {
 
   useEffect(() => {
     if (isFeatureEnabled(FeatureFlag.EnableAdvancedDataTypes)) {
+      // Multi-value operators (IN, NOT IN) carry an array comparator; pass
+      // each value separately so the convert endpoint can parse them all.
+      // Stringifying the array would comma-join the values into one
+      // unparseable entry.
       const comparatorValue =
-        comparator === undefined
+        comparator === undefined ||
+        (Array.isArray(comparator) && comparator.length === 0)
           ? ''
-          : typeof comparator === 'string'
-            ? comparator
+          : Array.isArray(comparator)
+            ? comparator.map(String)
             : String(comparator);
       fetchAdvancedDataTypeValueCallback(
         comparatorValue,

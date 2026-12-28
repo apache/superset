@@ -63,6 +63,7 @@ export const SamplesPane = ({
   queryForce,
   setForceQuery,
   canDownload,
+  dashboardId,
 }: SamplesPaneProps) => {
   const [filterText, setFilterText] = useState('');
   const [rowLimit, setRowLimit] = useState(DEFAULT_ROW_LIMIT);
@@ -107,6 +108,7 @@ export const SamplesPane = ({
         payload,
         rowLimit,
         1,
+        dashboardId,
       )
         .then(response => {
           // A 200 that carries no `result` payload resolves to undefined here.
@@ -145,10 +147,10 @@ export const SamplesPane = ({
           setIsLoading(false);
         });
     }
-  }, [datasource, queryFormData, isRequest, queryForce, rowLimit]);
+  }, [datasource, queryFormData, isRequest, queryForce, rowLimit, dashboardId]);
 
   const columns = useGridColumns(colnames, coltypes, collabels, data);
-  const keywordFilter = useKeywordFilter(filterText);
+  const keywordFilter = useKeywordFilter(filterText, colnames, coltypes);
   // Samples aren't capped by a chart's row_limit, just this pane's own
   // page-size selector, so RowCountLabel's default "chart" wording is wrong here.
   const limitReachedMessage = t(

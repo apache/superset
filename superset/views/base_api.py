@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import functools
 import logging
-from typing import Any, Callable, cast, Optional, overload
+from collections.abc import Callable
+from typing import Any, cast, Optional, overload
 
 from flask import current_app, request, Response
 from flask_appbuilder import Model, ModelRestApi
@@ -377,6 +378,30 @@ class BaseSupersetApiMixin:
         "422": {
             "description": "Could not process entity",
             "content": error_payload_content,
+        },
+        "503": {
+            "description": "The time range limits could not be loaded",
+            "content": {
+                "application/json": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "errors": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "message": {"type": "string"},
+                                        "error_type": {"type": "string"},
+                                        "level": {"type": "string"},
+                                        "extra": {"type": "object"},
+                                    },
+                                },
+                            }
+                        },
+                    }
+                }
+            },
         },
         "500": {"description": "Fatal error", "content": error_payload_content},
     }

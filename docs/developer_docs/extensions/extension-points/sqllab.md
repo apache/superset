@@ -24,7 +24,7 @@ under the License.
 
 # SQL Lab Extension Points
 
-SQL Lab provides 6 extension points where extensions can contribute custom UI components. Each area serves a specific purpose and supports different types of customizations. These areas will evolve over time as new features are added to SQL Lab.
+SQL Lab provides 9 extension points where extensions can contribute custom UI components. Each area serves a specific purpose and supports different types of customizations. These areas will evolve over time as new features are added to SQL Lab.
 
 ## Layout Overview
 
@@ -41,7 +41,9 @@ SQL Lab provides 6 extension points where extensions can contribute custom UI co
 │          │                                         │             │
 │          │                                         │             │
 │          │                                         │             │
-└──────────┴─────────────────────────────────────────┴─────────────┘
+├──────────┴─────────────────────────────────────────┴─────────────┤
+│                           Status Bar                             │
+└──────────────────────────────────────────────────────────────────┘
 ```
 
 | Extension Point   | ID                    | Views | Menus | Description                                    |
@@ -52,6 +54,9 @@ SQL Lab provides 6 extension points where extensions can contribute custom UI co
 | **Panels**        | `sqllab.panels`       | ✓     | ✓     | Custom tabs + toolbar actions (data profiling) |
 | **North Pane**    | `sqllab.northPane`    | ✓     | —     | Full-pane view that replaces Editor and Panels in a tab opened with it |
 | **New Tab**       | `sqllab.newTab`       | —     | ✓     | Tab types offered by the "+" new-tab button   |
+| **Status Bar**    | `sqllab.statusBar`    | ✓     | —     | Views in a bar along the bottom of SQL Lab, shown only when an extension contributes one |
+| **Results**       | `sqllab.results`      | —     | ✓     | Toolbar actions on the query results, next to the built-in buttons |
+| **Query History** | `sqllab.queryHistory` | —     | ✓     | Toolbar actions on the Query History panel     |
 
 \*Editor views are contributed via [Editor Contributions](./editors.md), not standard view contributions.
 
@@ -61,11 +66,11 @@ SQL Lab provides 6 extension points where extensions can contribute custom UI co
 
 ### Views
 
-Extensions can add custom views (React components) to **Right Sidebar**, **Panels**, and **North Pane**. Right Sidebar and Panels views appear as new panels or tabs in their areas; a North Pane view only appears in a tab created with its ID.
+Extensions can add custom views (React components) to **Right Sidebar**, **Panels**, **North Pane**, and **Status Bar**. Right Sidebar and Panels views appear as new panels or tabs in their areas; a North Pane view only appears in a tab created with its ID.
 
 ### Menus
 
-Extensions can add toolbar actions to **Left Sidebar**, **Editor**, and **Panels**, and tab types to **New Tab**. Menu contributions support:
+Extensions can add toolbar actions to **Left Sidebar**, **Editor**, **Panels**, **Results**, and **Query History**, and tab types to **New Tab**. Menu contributions support:
 
 ```
 ┌───────────────────────────────────────────────────────────────┐
