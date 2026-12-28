@@ -400,6 +400,37 @@ def _mutate_statement(database: Database, statement: str, is_split: bool) -> str
     return stmt_sql
 
 
+def publish_cancel_handle(database: Database, cursor: Any, query: Any) -> bool:
+    """
+    Record the engine's cancel handle on the run's ``Query`` row.
+
+    SQL Lab does this before it executes (``superset/sql_lab.py``), and Stop
+    (``QueryDAO.stop_query``) reads the handle back to cancel the statement on
+    the warehouse. Without it a Stop only marks the row while the statement
+    keeps running. A lookup that fails leaves the run without a handle, as for
+    an engine that has none.
+
+    :param database: Database the cursor belongs to
+    :param cursor: Live cursor the statements will run on
+    :param query: Query model recording the run
+    :returns: False, with the recorded row reloaded, if a Stop already won it
+    """
+    from superset.constants import QUERY_CANCEL_KEY, QUERY_DISPATCHED_KEY
+    from superset.sql.execution.utils import commit_query_unless_stopped
+
+    cancel_query_id = None
+    try:
+        cancel_query_id = database.db_engine_spec.get_cancel_query_id(cursor, query)
+    except Exception:  # pylint: disable=broad-except
+        logger.warning("Could not read the engine cancel handle", exc_info=True)
+    # Record dispatch even without a handle so a Stop can tell early intent
+    # from an engine that offers no cancellation.
+    query.set_extra_json_key(QUERY_DISPATCHED_KEY, True)
+    if cancel_query_id is not None:
+        query.set_extra_json_key(QUERY_CANCEL_KEY, cancel_query_id)
+    return commit_query_unless_stopped(query)
+
+
 def execute_sql_with_cursor(
     database: Database,
     cursor: Any,
@@ -1171,6 +1202,11 @@ class SQLExecutor:
                     self.database.db_engine_spec.cursor_context(cursor),
                     cancellable_cursor(self.database, cursor, catalog, schema),
                 ):
+                    # Publish the cancel handle before any statement runs, so
+                    # a Stop can cancel it on the warehouse.
+                    if not publish_cancel_handle(self.database, cursor, query):
+                        db.session.commit()  # pylint: disable=consider-using-transaction
+                        return []
                     return execute_sql_with_cursor(
                         database=self.database,
                         cursor=cursor,

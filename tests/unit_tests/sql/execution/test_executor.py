@@ -5011,3 +5011,124 @@ def test_build_statement_blocks_rejects_statementless_sql(
         build_statement_blocks(
             parsed_script, mock_database.db_engine_spec, mock_database
         )
+
+
+def _sync_run_with_cancel_id(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_query: MagicMock,
+    cancel_query_id: str | None,
+    committed: bool = True,
+) -> tuple[list[Any], MagicMock, list[str]]:
+    """Run the sync executor's statement stage and record what happened when."""
+    from superset.sql.execution.executor import SQLExecutor
+
+    events: list[str] = []
+    mock_query.set_extra_json_key.side_effect = lambda key, value: (
+        mock_query.extra.__setitem__(key, value)
+    )
+
+    def get_cancel_query_id(cursor: Any, query: Any) -> str | None:
+        events.append("get_cancel_query_id")
+        return cancel_query_id
+
+    mock_database.db_engine_spec.get_cancel_query_id.side_effect = get_cancel_query_id
+    mock_database.db_engine_spec.execute.side_effect = lambda *args: events.append(
+        "execute"
+    )
+    cursor = create_mock_cursor(["n"])
+    mock_database.get_raw_connection.return_value = create_mock_connection(cursor)
+    mocker.patch.dict(current_app.config, {"QUERY_LOGGER": None, "SQL_MAX_ROW": None})
+    mocker.patch("superset.sql.execution.executor.db.session")
+
+    def commit_unless_stopped(query: Any, keep_success: bool = False) -> bool:
+        events.append("commit")
+        return committed
+
+    mocker.patch(
+        "superset.sql.execution.utils.commit_query_unless_stopped",
+        side_effect=commit_unless_stopped,
+    )
+    mocker.patch(
+        "superset.sql.execution.executor.SQLExecutor._log_query", return_value=None
+    )
+    script = SQLScript("SELECT 1", "postgresql")
+    results = SQLExecutor(mock_database)._execute_statements(
+        script, script, None, None, mock_query
+    )
+    return results, cursor, events
+
+
+def test_sync_execution_publishes_cancel_handle_before_running(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_query: MagicMock,
+    app_context: None,
+) -> None:
+    """Stop can cancel a sync run: its cancel handle is on the row before it runs."""
+    from superset.constants import QUERY_CANCEL_KEY, QUERY_DISPATCHED_KEY
+
+    results, _, events = _sync_run_with_cancel_id(
+        mocker, mock_database, mock_query, "pid-4242"
+    )
+
+    assert len(results) == 1
+    assert mock_query.extra[QUERY_CANCEL_KEY] == "pid-4242"
+    assert mock_query.extra[QUERY_DISPATCHED_KEY] is True
+    # The handle is committed before the statement is submitted.
+    assert events.index("get_cancel_query_id") < events.index("commit")
+    assert events.index("commit") < events.index("execute")
+
+
+def test_sync_execution_records_dispatch_without_a_cancel_handle(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_query: MagicMock,
+    app_context: None,
+) -> None:
+    """An engine with no handle is recorded as dispatched, not as early intent."""
+    from superset.constants import QUERY_CANCEL_KEY, QUERY_DISPATCHED_KEY
+
+    results, _, _ = _sync_run_with_cancel_id(mocker, mock_database, mock_query, None)
+
+    assert len(results) == 1
+    assert QUERY_CANCEL_KEY not in mock_query.extra
+    assert mock_query.extra[QUERY_DISPATCHED_KEY] is True
+
+
+def test_sync_execution_does_not_run_when_stopped_before_dispatch(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_query: MagicMock,
+    app_context: None,
+) -> None:
+    """A Stop that won the row before the handle was published runs nothing."""
+    results, _, events = _sync_run_with_cancel_id(
+        mocker, mock_database, mock_query, "pid-4242", committed=False
+    )
+
+    assert results == []
+    assert "execute" not in events
+
+
+def test_sync_execution_survives_a_failing_cancel_handle_lookup(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_query: MagicMock,
+    app_context: None,
+) -> None:
+    """A handle lookup that raises leaves the run without one; it still runs."""
+    from superset.constants import QUERY_CANCEL_KEY
+    from superset.sql.execution.executor import publish_cancel_handle
+
+    mock_database.db_engine_spec.get_cancel_query_id.side_effect = RuntimeError("x")
+    mock_query.set_extra_json_key.side_effect = lambda key, value: (
+        mock_query.extra.__setitem__(key, value)
+    )
+    mocker.patch("superset.sql.execution.executor.db.session")
+    mocker.patch(
+        "superset.sql.execution.utils.commit_query_unless_stopped", return_value=True
+    )
+
+    assert publish_cancel_handle(mock_database, MagicMock(), mock_query) is True
+    assert QUERY_CANCEL_KEY not in mock_query.extra
