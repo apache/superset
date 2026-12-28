@@ -24,6 +24,15 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The `filter_values` and `get_filters` Jinja macros render string values
+  through the database dialect's literal processor by default, like
+  `url_param`, `current_username` and `get_guest_user_attribute`. Templates that
+  wrap these values in their own quotes keep working, and `where_in` still
+  quotes each value once. A value containing a quote is now rendered with the
+  quote doubled; pass `escape_result=False` to either macro for the raw values.
+  A whole list returned by `filter_values` renders as its comma-separated
+  values instead of a Python list.
+
 - Charts backed by schema-less virtual datasets or SQL queries gain a cache-key
   entry for the resolved schema, even when no row-level security rule applies.
   Affected charts are recomputed once after upgrading; subsequent requests reuse
