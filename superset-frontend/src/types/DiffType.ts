@@ -21,6 +21,8 @@ export type FilterItemType = {
   subject: string;
   operator: string;
   label?: string;
+  expressionType?: string;
+  sqlExpression?: string | null;
 };
 
 export type DiffItemType<

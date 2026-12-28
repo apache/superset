@@ -27,6 +27,12 @@ assists people when migrating to a new version.
 - A filter with an empty or non-numeric value on a numeric column (for
   example an Explore filter like `amount > ""` typed into the free-text box)
   now shows a validation error instead of quietly filtering on NULL.
+  
+- Charts backed by schema-less virtual datasets or SQL queries gain a cache-key
+  entry for the resolved schema, even when no row-level security rule applies.
+  Affected charts are recomputed once after upgrading; subsequent requests reuse
+  the new cache entry while the schema and other cache-key inputs remain unchanged.
+
 - [47807](https://github.com/apache/superset/pull/47807): **Breaking:** JWT access and
   refresh tokens, API keys and MCP bearer tokens follow a user's sign-out time
   the way browser sessions do: after a password change or reset, an admin
