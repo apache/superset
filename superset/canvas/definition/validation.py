@@ -60,6 +60,7 @@ from superset.canvas.definition.grid import (
 )
 from superset.canvas.definition.placements import (
     placement_types,
+    row_limits,
     upgrade_inline_props,
 )
 from superset.canvas.definition.registry import (
@@ -418,10 +419,11 @@ class _Validator:
         model = GridPlacement if columns is not None else child_model
         assert model is not None  # noqa: S101
         layouts: list[dict[str, Any]] = []
+        limits = self._row_limits(doc, parent_id, children)
         # Children whose stored layout no longer fits a changed rule, kept as
         # stored and auto-placed when resolving the grid.
         kept: set[str] = set()
-        for child_id in children:
+        for child_id, rows in zip(children, limits, strict=True):
             layout_path = ("nodes", child_id, "layout")
             strict = self.is_strict(child_id)
             try:
@@ -438,7 +440,7 @@ class _Validator:
             if columns is not None and strict:
                 for message in [
                     *span_errors(layout, columns),
-                    *self._size_errors(child_id, layout, columns),
+                    *self._size_errors(child_id, layout, columns, rows),
                 ]:
                     self.fail(pointer(*layout_path), message)
             elif columns is not None and span_errors(layout, columns):
@@ -452,9 +454,7 @@ class _Validator:
 
         if columns is None or len(layouts) != len(children):
             return []
-        rects, stored = self._settle(
-            parent_id, children, layouts, columns, tidy=not kept
-        )
+        rects, stored = self._settle(parent_id, limits, layouts, columns, tidy=not kept)
         self._check_rows(children, rects)
         for child_id, layout in zip(children, stored, strict=True):
             if child_id not in kept:
@@ -464,7 +464,7 @@ class _Validator:
     def _settle(
         self,
         parent_id: str,
-        children: list[str],
+        limits: list[SpanLimits],
         layouts: list[dict[str, Any]],
         columns: int,
         tidy: bool,
@@ -474,19 +474,13 @@ class _Validator:
         # from a layout that is never stored, so tidying would not hold.
         if not tidy or parent_id not in self.tidy:
             return resolve_grid(layouts, columns)
-        return compact_grid(self._evened(children, layouts, columns), columns)
+        return compact_grid(self._evened(limits, layouts, columns), columns)
 
     def _evened(
-        self, children: list[str], layouts: list[dict[str, Any]], columns: int
+        self, limits: list[SpanLimits], layouts: list[dict[str, Any]], columns: int
     ) -> list[dict[str, Any]]:
         """``layouts`` with each row's heights evened out; see ``equalized``."""
         rects, _ = resolve_grid(layouts, columns)
-        limits = [
-            SpanLimits(widget.ui.min_row_span, widget.ui.max_row_span)
-            if (widget := self.node_types.get(child)) is not None
-            else SpanLimits()
-            for child in children
-        ]
         # Grown in place: a taller row pushes what is under it straight down,
         # where ``resolve_grid`` would slide it sideways as it does a drop.
         # Pushed down, a widget can start a row with others, so even out again
@@ -518,8 +512,21 @@ class _Validator:
                     f"({MAX_GRID_ROW})",
                 )
 
+    def _row_limits(
+        self, doc: dict[str, Any], parent_id: str, children: list[str]
+    ) -> list[SpanLimits]:
+        """Each child's row span limits where ``parent_id`` places it."""
+        parent = self.node_types.get(parent_id)
+        props = (doc["nodes"].get(parent_id) or {}).get("props")
+        return [
+            row_limits(widget, parent, props)
+            if (widget := self.node_types.get(child)) is not None
+            else SpanLimits()
+            for child in children
+        ]
+
     def _size_errors(
-        self, node_id: str, layout: dict[str, Any], columns: int
+        self, node_id: str, layout: dict[str, Any], columns: int, rows: SpanLimits
     ) -> list[str]:
         widget = self.node_types.get(node_id)
         if widget is None:
@@ -534,8 +541,8 @@ class _Validator:
             ),
             "rowSpan": (
                 layout.get("rowSpan") or 1,
-                ui.min_row_span,
-                ui.max_row_span,
+                rows.min_row_span,
+                rows.max_row_span,
             ),
         }
         for name, (span, minimum, maximum) in spans.items():
