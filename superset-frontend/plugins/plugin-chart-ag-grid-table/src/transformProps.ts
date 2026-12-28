@@ -856,7 +856,7 @@ const transformProps = (
   // object so it travels with the row through AG Grid client-side sorting.
   // basicColorFormatters is built in the original query order and was previously
   // read positionally by the displayed rowIndex, which applied colors to the
-  // wrong rows once the table was sorted (#105973). The row itself stays
+  // wrong rows once the table was sorted (#41390). The row itself stays
   // untouched: it is memoized, and may be frozen by the next render.
   if (basicColorFormatters) {
     passedData.forEach((row, index) => {

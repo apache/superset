@@ -40,7 +40,7 @@ export function setRowBasicColorFormatter(
  * The formatter is stored for the row data object itself (see transformProps),
  * so it follows the row through client-side sorting. Looking it up positionally
  * by the displayed `rowIndex` was wrong once the user sorted the table, because
- * the displayed index no longer matched the original data order (#105973).
+ * the displayed index no longer matched the original data order (#41390).
  *
  * Falls back to the positional array for safety when no formatter is stored for
  * the row.

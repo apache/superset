@@ -31,7 +31,7 @@ const green: RowFormatters = {
 // Positional array in the original (unsorted) query order: row 0 -> green, row 1 -> red.
 const positional: RowFormatters[] = [green, red];
 
-test('uses the formatter stored for the row, not the displayed rowIndex (#105973)', () => {
+test('uses the formatter stored for the row, not the displayed rowIndex', () => {
   // After sorting, the row whose original formatter is `red` is displayed first
   // (rowIndex 0). The positional lookup would wrongly return `green`.
   const node = { data: { sales: 5 } };
@@ -59,7 +59,7 @@ test('returns undefined when nothing matches', () => {
 
 test('leaves the row itself untouched', () => {
   // Nothing on the row can leak into exports or cross-filters, or collide with
-  // a real column such as "__basicColorFormatters__" (#105973).
+  // a real column such as "__basicColorFormatters__".
   const row = { sales: 5, __basicColorFormatters__: 'user data' };
   setRowBasicColorFormatter(row, green);
 
