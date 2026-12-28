@@ -16909,6 +16909,9 @@ msgid "Pause auto-refresh"
 msgstr "Wstrzymaj automatyczne odświeżanie"
 
 #, fuzzy
+msgid "Paused: unit no longer available"
+msgstr ""
+
 msgid "Pending"
 msgstr "oczekujący"
 

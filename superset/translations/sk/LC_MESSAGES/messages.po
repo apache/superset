@@ -16507,6 +16507,9 @@ msgid "Pause auto-refresh"
 msgstr "Nastaviť interval automatického obnovenie"
 
 #, fuzzy
+msgid "Paused: unit no longer available"
+msgstr ""
+
 msgid "Pending"
 msgstr "čeká"
 

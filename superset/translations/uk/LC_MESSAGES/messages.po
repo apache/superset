@@ -15703,6 +15703,9 @@ msgid "Pause auto-refresh"
 msgstr "Встановити автоматичне оновлення"
 
 #, fuzzy
+msgid "Paused: unit no longer available"
+msgstr ""
+
 msgid "Pending"
 msgstr "очікування"
 

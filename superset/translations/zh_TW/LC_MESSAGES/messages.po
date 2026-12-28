@@ -16448,6 +16448,9 @@ msgid "Pause auto-refresh"
 msgstr "設定自動刷新"
 
 #, fuzzy
+msgid "Paused: unit no longer available"
+msgstr ""
+
 msgid "Pending"
 msgstr "正在處理"
 

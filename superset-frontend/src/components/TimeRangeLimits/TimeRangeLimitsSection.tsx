@@ -563,7 +563,7 @@ export default function TimeRangeLimitsSection({
         }
         // The save check reads a rule on a removed unit as blank, so its
         // "No limit" is not the state of the rule: its queries are paused.
-        if (unitsGone[rule]) {
+        if (!noTimeColumn && unitsGone[rule]) {
           return t('Paused: unit no longer available');
         }
         return answer?.effective?.[rule].label ?? null;

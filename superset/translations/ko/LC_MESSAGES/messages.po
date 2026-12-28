@@ -13535,6 +13535,9 @@ msgstr "탭이 비활성 상태이면 자동 새로고침 일시 정지"
 msgid "Pause auto-refresh"
 msgstr "자동 새로고침 일시 정지"
 
+msgid "Paused: unit no longer available"
+msgstr ""
+
 msgid "Pending"
 msgstr "대기 중"
 

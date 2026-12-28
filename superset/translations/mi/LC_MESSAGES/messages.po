@@ -16224,6 +16224,9 @@ msgid "Pause auto-refresh"
 msgstr "Tautuhi wā whakahou-aunoa"
 
 #, fuzzy
+msgid "Paused: unit no longer available"
+msgstr ""
+
 msgid "Pending"
 msgstr "e tatari ana"
 

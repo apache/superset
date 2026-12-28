@@ -18812,6 +18812,9 @@ msgstr "Pausar a atualização automática se a guia estiver inativa"
 msgid "Pause auto-refresh"
 msgstr "Pausar atualização automática"
 
+msgid "Paused: unit no longer available"
+msgstr ""
+
 msgid "Pending"
 msgstr "Pendente"
 

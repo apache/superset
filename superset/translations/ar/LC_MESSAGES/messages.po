@@ -16233,6 +16233,9 @@ msgstr "إيقاف التحديث التلقائي مؤقتاً إذا كانت 
 msgid "Pause auto-refresh"
 msgstr "إيقاف التحديث التلقائي مؤقتًا"
 
+msgid "Paused: unit no longer available"
+msgstr ""
+
 msgid "Pending"
 msgstr "قيد الانتظار"
 

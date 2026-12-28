@@ -15667,6 +15667,9 @@ msgstr "Zaustavite samodejno osveževanje, če je zavihek neaktiven"
 msgid "Pause auto-refresh"
 msgstr "Zaustavi samodejno osveževanje"
 
+msgid "Paused: unit no longer available"
+msgstr ""
+
 msgid "Pending"
 msgstr "V čakanju"
 

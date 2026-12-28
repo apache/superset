@@ -15662,6 +15662,9 @@ msgid "Pause auto-refresh"
 msgstr "தானியங்கி புதுப்பித்தலை அமைக்கவும்"
 
 #, fuzzy
+msgid "Paused: unit no longer available"
+msgstr ""
+
 msgid "Pending"
 msgstr "நிலுவையில் உள்ளது"
 

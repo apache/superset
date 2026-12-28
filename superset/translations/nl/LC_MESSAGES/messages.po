@@ -16674,6 +16674,9 @@ msgid "Pause auto-refresh"
 msgstr "Stel auto-refresh in"
 
 #, fuzzy
+msgid "Paused: unit no longer available"
+msgstr ""
+
 msgid "Pending"
 msgstr "in behandeling"
 

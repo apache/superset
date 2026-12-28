@@ -753,6 +753,20 @@ test('a rule on a removed unit shows its queries as paused, not "No limit"', () 
   expect(cells(/Latest end/)[3]).toHaveTextContent('No limit');
 });
 
+test('a dataset without a time column does not show its stored rule as paused', () => {
+  render(
+    <Harness
+      level="dataset"
+      noTimeColumn
+      stored={policy({ max_span: rule(3, 'P2W') })}
+      saveCheck={checked({ effective: effective({}) }, null)}
+    />,
+  );
+
+  expect(cells(/Longest range/)[3]).toHaveTextContent('No limit');
+  expect(cells(/Longest range/)[3]).not.toHaveTextContent('Paused');
+});
+
 test('removing replaces the load failure, and the apply note hides', () => {
   const { rerender } = render(
     <Harness

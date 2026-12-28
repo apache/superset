@@ -12364,6 +12364,9 @@ msgstr ""
 msgid "Pause auto-refresh"
 msgstr ""
 
+msgid "Paused: unit no longer available"
+msgstr ""
+
 msgid "Pending"
 msgstr ""
 

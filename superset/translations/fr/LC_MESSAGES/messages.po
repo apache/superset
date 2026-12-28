@@ -15579,6 +15579,9 @@ msgstr "Mettre en pause l'actualisation automatique si l'onglet est inactif"
 msgid "Pause auto-refresh"
 msgstr "Suspendre le rafraîchissement automatique"
 
+msgid "Paused: unit no longer available"
+msgstr ""
+
 msgid "Pending"
 msgstr "En attente"
 

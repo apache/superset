@@ -16330,6 +16330,9 @@ msgid "Pause auto-refresh"
 msgstr "Establir interval d'actualització automàtica"
 
 #, fuzzy
+msgid "Paused: unit no longer available"
+msgstr ""
+
 msgid "Pending"
 msgstr "pendent"
 
