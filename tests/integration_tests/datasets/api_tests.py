@@ -3296,9 +3296,11 @@ class TestDatasetApi(SupersetTestCase):
         assert new_dataset is not None
         assert new_dataset.id != dataset.id
         assert new_dataset.table_name == "Dupe1"
-        assert len(new_dataset.columns) == 2
-        assert new_dataset.columns[0].column_name == "id"
-        assert new_dataset.columns[1].column_name == "name"
+        # the relationship has no ORDER BY, so the columns can load in any order
+        assert sorted(column.column_name for column in new_dataset.columns) == [
+            "id",
+            "name",
+        ]
         self.items_to_delete = [new_dataset]
 
     @pytest.mark.usefixtures("create_datasets")

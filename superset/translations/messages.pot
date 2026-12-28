@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-28 12:31+0530\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -121,45 +121,6 @@ msgid " to see details."
 msgstr ""
 
 msgid "!= (Is not equal)"
-msgstr ""
-
-msgid "A new canvas is created with the same charts, filters and layout. This dashboard is not changed."
-msgstr ""
-
-msgid "Calendar"
-msgstr ""
-
-msgid "Calendar date picker"
-msgstr ""
-
-msgid "Canvas title"
-msgstr ""
-
-msgid "Configure Time Range: Calendar..."
-msgstr ""
-
-msgid "Create canvas"
-msgstr ""
-
-msgid "Create canvas from dashboard"
-msgstr ""
-
-msgid "Open canvas"
-msgstr ""
-
-msgid "Show a plain date range picker that selects whole days, with the end date included, instead of all time range options. The default value is still set with all options."
-msgstr ""
-
-msgid "Start and end date (end date included)"
-msgstr ""
-
-msgid "The canvas could not be created."
-msgstr ""
-
-msgid "The canvas is ready. Everything on the dashboard was carried over."
-msgstr ""
-
-msgid "The canvas is ready. These parts of the dashboard have no canvas equivalent and were left out:"
 msgstr ""
 
 #, python-format
@@ -687,6 +648,10 @@ msgid "%s column(s)"
 msgstr ""
 
 #, python-format
+msgid "%s could not be tagged because you don’t have edit permissions to all selected objects."
+msgstr ""
+
+#, python-format
 msgid "%s created, %s skipped, %s failed"
 msgstr ""
 
@@ -760,10 +725,6 @@ msgstr[1] ""
 
 #, python-format
 msgid "%s item(s)"
-msgstr ""
-
-#, python-format
-msgid "%s items could not be tagged because you don’t have edit permissions to all selected objects."
 msgstr ""
 
 #, python-format
@@ -855,6 +816,12 @@ msgstr[1] ""
 #, python-format
 msgid "%s saved metric(s)"
 msgstr ""
+
+#, python-format
+msgid "%s saved query"
+msgid_plural "%s saved queries"
+msgstr[0] ""
+msgstr[1] ""
 
 #, python-format
 msgid "%s second"
@@ -1394,6 +1361,9 @@ msgid "A metric to use for color"
 msgstr ""
 
 msgid "A multiplier applied to the point radius. Use this to uniformly scale all points."
+msgstr ""
+
+msgid "A new canvas is created with the same charts, filters and layout. This dashboard is not changed."
 msgstr ""
 
 msgid "A new chart and dashboard will be created."
@@ -3545,10 +3515,16 @@ msgstr ""
 msgid "Calculation type"
 msgstr ""
 
+msgid "Calendar"
+msgstr ""
+
 msgid "Calendar Heatmap"
 msgstr ""
 
 msgid "Calendar Heatmap is not yet supported on semantic views. Use a Line or Bar chart."
+msgstr ""
+
+msgid "Calendar date picker"
 msgstr ""
 
 msgid "Can make limits stricter, never looser"
@@ -3670,6 +3646,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -4627,10 +4606,10 @@ msgstr ""
 msgid "Column containing ISO 3166-2 codes of region/province/department in your table."
 msgstr ""
 
-msgid "Column containing latitude data"
+msgid "Column containing latitude data, in decimal degrees"
 msgstr ""
 
-msgid "Column containing longitude data"
+msgid "Column containing longitude data, in decimal degrees"
 msgstr ""
 
 msgid "Column data types"
@@ -4831,6 +4810,9 @@ msgid "Configuration"
 msgstr ""
 
 msgid "Configure Advanced Time Range "
+msgstr ""
+
+msgid "Configure Time Range: Calendar..."
 msgstr ""
 
 msgid "Configure Time Range: Current..."
@@ -5286,6 +5268,12 @@ msgid "Create a new tag and assign it to existing entities like charts or dashbo
 msgstr ""
 
 msgid "Create and explore dataset"
+msgstr ""
+
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
 msgstr ""
 
 msgid "Create chart"
@@ -5983,6 +5971,9 @@ msgstr ""
 
 #, python-format
 msgid "Dataset renamed to '%s'"
+msgstr ""
+
+msgid "Dataset saved, columns not refreshed"
 msgstr ""
 
 #, python-format
@@ -10179,6 +10170,9 @@ msgstr ""
 msgid "Link Copied!"
 msgstr ""
 
+msgid "Link URL"
+msgstr ""
+
 #, python-format
 msgid "Linked to %(parent)s by"
 msgstr ""
@@ -10761,6 +10755,9 @@ msgid "Metric name [%s] is duplicated"
 msgstr ""
 
 msgid "Metric percent change in value from `since` to `until`"
+msgstr ""
+
+msgid "Metric separator"
 msgstr ""
 
 msgid "Metric that defines the size of the bubble"
@@ -11434,6 +11431,9 @@ msgstr ""
 msgid "No native filters affect this chart."
 msgstr ""
 
+msgid "No numeric metric values returned for this range."
+msgstr ""
+
 msgid "No partition column is set."
 msgstr ""
 
@@ -11834,9 +11834,6 @@ msgstr ""
 msgid "Off"
 msgstr ""
 
-msgid "Offline"
-msgstr ""
-
 msgid "Older history exists but is beyond what can be shown here."
 msgstr ""
 
@@ -12004,6 +12001,9 @@ msgstr ""
 msgid "Open as new dashboard"
 msgstr ""
 
+msgid "Open canvas"
+msgstr ""
+
 msgid "Open chart in new tab"
 msgstr ""
 
@@ -12088,6 +12088,9 @@ msgid "Optional metric whose value sets the start of the gauge axis. Overrides M
 msgstr ""
 
 msgid "Optional name of the data column."
+msgstr ""
+
+msgid "Optional secondary metric displayed alongside the primary metric (X/Y)"
 msgstr ""
 
 msgid "Optional warning about use of this metric"
@@ -13053,6 +13056,9 @@ msgid "Ranking"
 msgstr ""
 
 msgid "Ratio"
+msgstr ""
+
+msgid "Ratio (%)"
 msgstr ""
 
 msgid "Raw epoch conversion does not specify the partition bucket. Use the expression that populates the partition key, including its hour or day rounding and timezone. Filters will not be mirrored."
@@ -15311,6 +15317,9 @@ msgstr ""
 msgid "Show a draggable slider to control the visible range of the Y-axis."
 msgstr ""
 
+msgid "Show a plain date range picker that selects whole days, with the end date included, instead of all time range options. The default value is still set with all options."
+msgstr ""
+
 msgid "Show a summary row of total aggregations: the selected metrics in aggregate mode, or an aggregation of numeric columns in raw records mode. Note that row limit does not apply to the result."
 msgstr ""
 
@@ -15886,6 +15895,9 @@ msgstr ""
 msgid "Start Time"
 msgstr ""
 
+msgid "Start and end date (end date included)"
+msgstr ""
+
 msgid "Start angle"
 msgstr ""
 
@@ -15981,6 +15993,9 @@ msgid "Stop running (Ctrl + e)"
 msgstr ""
 
 msgid "Stop running (Ctrl + x)"
+msgstr ""
+
+msgid "Stopped"
 msgstr ""
 
 msgid "Stopped an unsafe database connection"
@@ -16272,6 +16287,10 @@ msgstr ""
 msgid "Table cache timeout"
 msgstr ""
 
+#, python-brace-format
+msgid "Table chart only. Show cells as links that open in a new tab. {value} is replaced with the cell value, for example https://example.com/items/{value}. Exports keep the plain value."
+msgstr ""
+
 msgid "Table columns"
 msgstr ""
 
@@ -16339,8 +16358,9 @@ msgstr ""
 msgid "Tag updated"
 msgstr ""
 
+#. i18n: %s is a count with a type, such as "2 charts"
 #, python-format
-msgid "Tagged %s %ss"
+msgid "Tagged %s"
 msgstr ""
 
 msgid "Tagged Object could not be deleted."
@@ -16464,6 +16484,9 @@ msgid "Text / Markdown"
 msgstr ""
 
 msgid "Text align"
+msgstr ""
+
+msgid "Text displayed between the primary and secondary metrics"
 msgstr ""
 
 msgid "Text embedded in email"
@@ -16618,14 +16641,23 @@ msgstr ""
 msgid "The canvas changed too much since your revision; reload it."
 msgstr ""
 
-msgid "The canvas was replaced since this draft started, so all your changes were reapplied to it without checking what they overwrite. Review them, then save."
-msgstr ""
-
-msgid "The canvas was saved after its history loaded, so the restore was cancelled to keep that save. Reload the history and choose the version to restore again."
+msgid "The canvas could not be created."
 msgstr ""
 
 #, python-format
 msgid "The canvas could not be renamed: %s"
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid "The canvas is ready. These parts of the dashboard have no canvas equivalent and were left out:"
+msgstr ""
+
+msgid "The canvas was replaced since this draft started, so all your changes were reapplied to it without checking what they overwrite. Review them, then save."
+msgstr ""
+
+msgid "The canvas was saved after its history loaded, so the restore was cancelled to keep that save. Reload the history and choose the version to restore again."
 msgstr ""
 
 #, python-format
@@ -16860,6 +16892,13 @@ msgid "The dataset was changed by another user or browser tab after you opened i
 msgstr ""
 
 msgid "The dataset was changed by another user or browser tab after you opened it. Reopen it to pick up the latest version, then reapply your changes."
+msgstr ""
+
+#, python-format
+msgid "The dataset was saved, but its columns could not be refreshed from its SQL: %(error)s"
+msgstr ""
+
+msgid "The dataset was saved, but its columns could not be refreshed."
 msgstr ""
 
 msgid "The datasource couldn't be loaded"
@@ -20684,7 +20723,7 @@ msgid "You already had unsaved changes to this canvas, so they were reopened. Di
 msgstr ""
 
 #, python-format
-msgid "You are adding tags to %s %ss"
+msgid "You are adding tags to %s"
 msgstr ""
 
 msgid "You are already subscribed to this chart. Your existing report has been opened for editing."
