@@ -552,26 +552,20 @@ async def test_real_sql_builder_reports_non_datetime_main_time_column(
         )
     if template_consumes_column:
         assert "ship_label >=" not in compiled[0]
-        if strict:
-            assert payload.get("error_type") == "FilterNotApplied", payload
-            assert "Filter ship_label TEMPORAL_RANGE was unresolved" in payload["error"]
-            assert "data" not in payload
-            return
-        assert payload["filter_status"][-1]["col"] == "ship_label"
-        assert payload["filter_status"][-1]["status"] == "unresolved"
-        assert "template" in payload["filter_status"][-1]["reason"]
     else:
         assert "ship_label >= '2026-01-01 00:00:00'" in compiled[0]
         assert "ship_label < '2026-02-01 00:00:00'" in compiled[0]
-        assert payload.get("error_type") is None, payload
-        assert payload["filter_status"] == [
-            {
-                "col": "ship_label",
-                "op": "TEMPORAL_RANGE",
-                "status": "applied",
-                "reason": None,
-            }
-        ]
+    if strict:
+        assert payload.get("error_type") == "FilterNotApplied", payload
+        assert "Filter ship_label TEMPORAL_RANGE was unresolved" in payload["error"]
+        assert "data" not in payload
+        return
+    assert payload.get("error_type") is None, payload
+    time_status = payload["filter_status"][-1]
+    assert time_status["col"] == "ship_label"
+    assert time_status["op"] == "TEMPORAL_RANGE"
+    assert time_status["status"] == "unresolved"
+    assert "not marked as a datetime column" in time_status["reason"]
     assert not any("no main datetime column" in w for w in payload["warnings"])
     if time_column == "region":
         assert any(
@@ -785,10 +779,55 @@ async def test_unmarked_main_time_column_warning_is_not_circular(
             }
         )
     assert "ship_label >= '2026-01-01" in compiled[0]
-    assert payload["warnings"] == [
-        "Column 'ship_label' is not marked as a datetime column. "
-        "The engine uses this configured main datetime column for time filtering."
+    assert len(payload["warnings"]) == 2
+    warning = payload["warnings"][0]
+    assert "Column 'ship_label' is not marked as a datetime column" in warning
+    assert "compared as the column's stored type" in warning
+    assert "Mark the column as datetime or set its date format" in warning
+    assert "uses this configured main datetime column" not in warning
+    assert payload["filter_status"][0]["status"] == "unresolved"
+
+
+@pytest.mark.asyncio
+async def test_text_time_column_boundary_row_is_not_reported_applied() -> None:
+    """A text time column compares bounds as text, so a boundary row can leak."""
+    dataset = _dataset()
+    dataset.main_dttm_col = "order_ts_text"
+    dataset.columns.append(_column("order_ts_text"))
+    rows = [{"region": "east", "count": 6}]
+    request = {"time_range": "2024-12-01 : 2025-01-01"}
+    with _engine(
+        _engine_result(rows, bounds=(datetime(2024, 12, 1), datetime(2025, 1, 1)))
+    ):
+        with patch.object(
+            query_dataset_module, "resolve_dataset", return_value=dataset
+        ):
+            payload, _ = await _call(request)
+            strict_payload, _ = await _call({**request, "strict_filters": True})
+    assert payload["filter_status"] == [
+        {
+            "col": "order_ts_text",
+            "op": "TEMPORAL_RANGE",
+            "status": "unresolved",
+            "reason": payload["filter_status"][0]["reason"],
+        }
     ]
+    assert any(
+        "order_ts_text" in w
+        and "stored type" in w
+        and "Mark the column as datetime" in w
+        for w in payload["warnings"]
+    )
+    assert strict_payload["error_type"] == "FilterNotApplied"
+    assert "data" not in strict_payload
+
+
+@pytest.mark.asyncio
+async def test_datetime_time_column_is_still_reported_applied() -> None:
+    with _engine(_engine_result(ROWS, bounds=JANUARY)):
+        payload, _ = await _call({"time_range": "2026-01-01 : 2026-02-01"})
+    assert _statuses(payload) == {"order_date": "applied"}
+    assert payload["warnings"] == []
 
 
 @pytest.mark.parametrize(
