@@ -119,6 +119,7 @@ test('submits the selected tags and shows success toast', async () => {
 
   expect(mockedProps.refreshData).toHaveBeenCalled();
   expect(mockedProps.onHide).toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
 });
 
 test.each([
@@ -237,6 +238,7 @@ test.each([
     expect(
       within(screen.getByRole('dialog')).getByText('Finance'),
     ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
   },
 );
 
@@ -273,5 +275,64 @@ test('does not refresh again on close after a successful retry', async () => {
   await waitFor(() => expect(mockedProps.onHide).toHaveBeenCalled());
   fireEvent.click(screen.getByText('Cancel'));
 
+  expect(mockedProps.refreshData).toHaveBeenCalledTimes(1);
+});
+
+const holdSaveRequest = () => {
+  let respond!: (status: number) => void;
+  fetchMock.post(
+    'glob:*/api/v1/tag/bulk_create',
+    new Promise<number>(resolve => {
+      respond = resolve;
+    }),
+  );
+  return (status: number) => respond(status);
+};
+
+// an open tag dropdown would take this key before the modal does
+const pressEscape = () =>
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+
+test('cannot be closed or saved again while a save is pending', async () => {
+  const respond = holdSaveRequest();
+  render(<BulkTagModal {...mockedProps} />);
+  fireEvent.click(screen.getByText('Save'));
+
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  pressEscape();
+  fireEvent.click(screen.getByText('Save'));
+
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  expect(mockedProps.onHide).not.toHaveBeenCalled();
+
+  respond(500);
+  await waitFor(() => expect(mockedProps.addDangerToast).toHaveBeenCalled());
+  expect(
+    fetchMock.callHistory.calls('glob:*/api/v1/tag/bulk_create'),
+  ).toHaveLength(1);
+  pressEscape();
+  expect(mockedProps.onHide).toHaveBeenCalledTimes(1);
+});
+
+test('keeps the tags and can be cancelled after a pending save fails', async () => {
+  fetchMock.get('glob:*/api/v1/tag/?q=*', {
+    count: 1,
+    result: [{ id: 1, name: 'Finance' }],
+  });
+  const respond = holdSaveRequest();
+  render(<BulkTagModal {...mockedProps} />);
+  await userEvent.click(screen.getByRole('combobox', { name: /tags/i }));
+  await userEvent.click(await screen.findByText('Finance'));
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+  respond(500);
+  await waitFor(() => expect(mockedProps.addDangerToast).toHaveBeenCalled());
+  expect(
+    within(screen.getByRole('dialog')).getByText('Finance'),
+  ).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(mockedProps.onHide).toHaveBeenCalledTimes(1);
   expect(mockedProps.refreshData).toHaveBeenCalledTimes(1);
 });
