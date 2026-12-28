@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from superset.app import SupersetApp
 
 
+@patch("superset.views.base.g", MagicMock(user=MagicMock(is_anonymous=False)))
 @patch("superset.views.base.utils.get_user_id", return_value=1)
 @patch(
     "superset.views.base.cached_common_bootstrap_data", return_value={"test": "data"}
@@ -51,13 +52,14 @@ def test_common_bootstrap_payload_converts_locale_to_string(
     result = common_bootstrap_payload()
 
     # Verify cached_common_bootstrap_data was called with string locale
-    mock_cached.assert_called_once_with(1, "de_DE")
+    mock_cached.assert_called_once_with(1, "de_DE", True)
     # The wrapper copies the cached dict and injects `language_pack` after
     # the memoized call so the per-locale pack isn't duplicated per user.
     assert result["test"] == "data"
     assert "language_pack" in result
 
 
+@patch("superset.views.base.g", MagicMock(user=MagicMock(is_anonymous=False)))
 @patch("superset.views.base.utils.get_user_id", return_value=1)
 @patch(
     "superset.views.base.cached_common_bootstrap_data", return_value={"test": "data"}
@@ -73,7 +75,7 @@ def test_common_bootstrap_payload_handles_none_locale(
 
     common_bootstrap_payload()
 
-    mock_cached.assert_called_once_with(1, None)
+    mock_cached.assert_called_once_with(1, None, True)
 
 
 def test_common_bootstrap_payload_masks_websocket_without_realtime_permission(
@@ -517,3 +519,33 @@ def test_language_pack_endpoint_rejects_invalid_lang(app: "SupersetApp") -> None
     with app.test_client() as client:
         resp = client.get("/language_pack/zz/")
         assert resp.status_code in (400, 404)
+
+
+@pytest.mark.parametrize(
+    "user, expected",
+    [
+        (MagicMock(is_anonymous=False), True),
+        (MagicMock(is_anonymous=True), False),
+        (None, False),
+    ],
+    ids=["signed-in", "signed-out", "no-user"],
+)
+def test_common_bootstrap_payload_passes_signed_in_to_cache_key(
+    user: MagicMock | None, expected: bool
+) -> None:
+    """Whether the request is signed in is part of the memoize arguments; a
+    request with no user at all counts as signed out."""
+    from superset.views.base import common_bootstrap_payload
+
+    with (
+        patch("superset.views.base.g", MagicMock(user=user)),
+        patch("superset.views.base.utils.get_user_id", return_value=None),
+        patch("superset.views.base.get_locale", return_value=None),
+        patch(
+            "superset.views.base.cached_common_bootstrap_data",
+            return_value={"test": "data"},
+        ) as mock_cached,
+    ):
+        common_bootstrap_payload()
+
+    mock_cached.assert_called_once_with(None, None, expected)
