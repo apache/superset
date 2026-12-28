@@ -25,6 +25,7 @@ import pytest
 
 from superset.utils.temporal_semantics import (
     _warn_unusable_zone,
+    _zone_names,
     parse_zone,
     resolve_temporal_semantics,
     series_to_local,
@@ -76,6 +77,20 @@ def test_parse_zone_accepts_iana_names(name: str) -> None:
 @pytest.mark.parametrize("name", [None, "", *UNUSABLE_ZONES])
 def test_parse_zone_rejects_everything_else_without_raising(name: Any) -> None:
     assert parse_zone(name) is None
+
+
+def test_the_zone_of_the_server_is_not_a_zone_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Debian lists ``localtime``, a link to ``/etc/localtime``, in the tz database."""
+    monkeypatch.setattr(f"{MODULE}.available_timezones", lambda: {"localtime", "UTC"})
+    monkeypatch.setattr(f"{MODULE}.ZoneInfo", lambda name: ZoneInfo("Asia/Tokyo"))
+    _zone_names.cache_clear()
+    try:
+        assert parse_zone("localtime") is None
+        assert parse_zone("UTC") is not None
+    finally:
+        _zone_names.cache_clear()
 
 
 @pytest.mark.parametrize(

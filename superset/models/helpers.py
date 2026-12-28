@@ -8458,10 +8458,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             (self.offset or 0)
                             if displayed_bucket_shifted
                             # A SQL-shifted grouping already matches the label.
-                            and not (
-                                db_engine_spec.supports_temporal_column_shift
-                                and not self.get_dataset_timezone()
-                            )
+                            and not db_engine_spec.supports_temporal_column_shift
                             # pandas skips the offset only for a valid timezone.
                             and not self._has_valid_dataset_timezone()
                             else 0
