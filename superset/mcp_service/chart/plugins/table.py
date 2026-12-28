@@ -51,9 +51,10 @@ def _retain_sort(existing: dict[str, Any], merged: dict[str, Any]) -> None:
     """Carry a saved sort over to an update that keeps the table's query mode.
 
     A relabeled sort metric is recognized by its definition: its column and
-    aggregate, or its SQL. A sort metric is dropped when the update removed it
-    from the table. A metric the saved table ranked by without displaying it was
-    never part of the replaced columns, so it is kept.
+    aggregate, or its SQL. The label decides only when there is no definition to
+    match on. A sort metric is dropped when the update removed it from the table,
+    or gave its label to a different metric. A metric the saved table ranked by
+    without displaying it was never part of the replaced columns, so it is kept.
     """
     if is_raw_query_mode(existing) != is_raw_query_mode(merged):
         return
@@ -72,11 +73,14 @@ def _retain_sort(existing: dict[str, Any], merged: dict[str, Any]) -> None:
         for metric in merged["metrics"]
         if identity and _metric_query_identity(metric) == identity
     ]
-    if relabeled and displayed.get(label) not in relabeled:
-        saved = relabeled[0]
-    elif label in displayed:
+    if relabeled:
+        same_label = displayed.get(label)
+        saved = same_label if same_label in relabeled else relabeled[0]
+    elif label in displayed and identity is None:
         saved = displayed[label]
-    elif label in map(_metric_label, as_list(existing.get("metrics") or [])):
+    elif label in displayed or label in map(
+        _metric_label, as_list(existing.get("metrics") or [])
+    ):
         return
     merged["timeseries_limit_metric"] = saved
     if "order_desc" in existing:

@@ -266,6 +266,7 @@ def test_update_follows_the_sort_metric_when_labels_are_swapped() -> None:
     "removed,kept",
     [
         (PROFIT, {"name": "profit", "aggregate": "MAX"}),
+        (PROFIT, {"name": "profit", "aggregate": "MAX", "label": "Avg Profit"}),
         (RATIO, {**RATIO, "sql_expression": "SUM(a)", "label": "Total"}),
     ],
 )
@@ -291,6 +292,16 @@ def test_update_keeps_an_undisplayed_sort_metric() -> None:
     config = _config([REGION, PROFIT])
     merged = merge_form_data_for_update(saved, map_table_config(config), config)
     assert _orderby(merged) == [("margin", False)]
+
+
+def test_update_drops_an_undisplayed_sort_metric_when_its_label_is_reused() -> None:
+    """Two different metrics with one label would make the query fail."""
+    saved = map_table_config(
+        _config([REGION, SALES], sort_by=[{"column": "margin", "saved_metric": True}])
+    )
+    config = _config([REGION, {**PROFIT, "label": "margin"}])
+    merged = merge_form_data_for_update(saved, map_table_config(config), config)
+    assert "timeseries_limit_metric" not in merged
 
 
 def test_update_to_raw_does_not_carry_the_aggregate_sort() -> None:
