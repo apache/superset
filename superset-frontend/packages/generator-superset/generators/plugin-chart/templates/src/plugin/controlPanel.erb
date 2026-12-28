@@ -86,8 +86,7 @@ const config: ControlPanelConfig = {
    * - SliderControl: A slider with min/max values
    * - TextControl: Control for text data
    *
-   * For more control input types, check out the `incubator-superset` repo
-   * and open this file: superset-frontend/src/explore/components/controls/index.js
+   * See superset-frontend/src/explore/components/controls/index.ts for more control types.
    *
    * To ensure all controls have been filled out correctly, the following
    * validators are provided
@@ -97,7 +96,6 @@ const config: ControlPanelConfig = {
    * - validateNumber: must be an integer or decimal value
    */
 
-  // For control input types, see: superset-frontend/src/explore/components/controls/index.js
   controlPanelSections: [
     <%if (chartType === 'timeseries') { %>sections.legacyTimeseriesTime,<% } %>
     {

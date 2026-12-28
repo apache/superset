@@ -30,9 +30,12 @@ Superset dashboards can be embedded directly in host applications using the `@su
 
 - The `EMBEDDED_SUPERSET` feature flag must be enabled.
 - The embedding domain and allowed origins must be configured by an admin.
+- The **Embed dashboard** menu requires `can set embedded` on Dashboard. Only Admin has this permission by default. Grant it to a custom role to let its users configure embedding.
   :::
 
 ## Quick Start
+
+To configure embedding through the API, send `POST /api/v1/dashboard/<id>/embedded` with a JSON body such as `{"allowed_domains": ["https://app.example.com"]}`. Use the response’s `result.uuid` as the `id` in `embedDashboard`. Configuring CORS alone does not create an embedded dashboard.
 
 Install the SDK:
 
@@ -147,6 +150,8 @@ and to the Explore permalink POST and GET endpoints
 (`/api/v1/explore/permalink` and `/api/v1/explore/permalink/<key>`)
 for an unauthorized query datasource return HTTP 403, like unauthorized dataset requests.
 
+To enable **Drill by** or **Drill to detail**, grant the [drill permissions](/admin-docs/security/#drill-permissions) to the embedded guest role. The SDK has no `hasDrillBy` option.
+
 ## Chart display names
 
 Dashboard charts and cross-filter chips use configured column and metric display
@@ -203,6 +208,17 @@ dashboard that use any other dataset, or a semantic view, fail with an access er
 list allows no dataset. Leave `datasets` out (or send `null`) to keep the default.
 
 The list only narrows access: listing a dataset the dashboard doesn't use grants nothing.
+
+## Validating guest-token requests
+
+Set `GUEST_TOKEN_VALIDATOR_HOOK` in `superset_config.py` to a callable that takes the validated request body. Returning a falsy value rejects the request with HTTP 400. For example, a deployment that embeds data for tenant 42 can require exactly one global RLS rule with a known clause:
+
+```python
+def validate_guest_token(body):
+    return body["rls"] == [{"clause": "tenant_id = 42"}]
+
+GUEST_TOKEN_VALIDATOR_HOOK = validate_guest_token
+```
 
 ## Revoking guest tokens
 
@@ -538,6 +554,24 @@ SELECT * FROM sales WHERE region = '{{ url_param('region') }}'
 ```
 
 Viewers can change the iframe URL, so restrict these values to a list of expected ones, as shown in [Custom URL Parameters](/admin-docs/configuration/sql-templating#custom-url-parameters), and use the guest token's `rls` clauses for anything that must hold for a user.
+
+### Dashboard language
+
+The SDK and guest token have no dedicated language setting. To select a configured language, pass `dashboardUiConfig: { urlParams: { lang: "fr" } }` and read it when Superset serves the iframe. In `superset_config.py`:
+
+```python
+from flask import request, session
+
+def FLASK_APP_MUTATOR(app):
+    @app.before_request
+    def set_embed_locale():
+        if request.endpoint == "EmbeddedView.embedded":
+            lang = request.args.get("lang")
+            if lang in app.config["LANGUAGES"]:
+                session["locale"] = lang
+```
+
+Before 7.0, the language-pack endpoint requires a signed-in user, so non-English packs can fail to load in embedded dashboards. The 7.0 release candidates let embedded dashboards fetch translations without a login.
 
 ---
 

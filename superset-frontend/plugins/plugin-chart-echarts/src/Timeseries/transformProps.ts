@@ -467,6 +467,7 @@ export default function transformProps(
     area,
     annotationLayers,
     colorScheme,
+    connectNulls,
     contributionMode,
     forecastEnabled,
     groupby,
@@ -517,6 +518,7 @@ export default function transformProps(
     xAxis: xAxisOrig,
     xAxisBounds,
     xAxisForceCategorical,
+    xAxisContinuousNumeric,
     xAxisLabelRotation,
     xAxisLabelInterval,
     xAxisSort,
@@ -697,11 +699,13 @@ export default function transformProps(
     !rawXAxisDataTypeIsUsable && isDesignatedTemporalColumn
       ? GenericDataType.Temporal
       : rawXAxisDataType;
+  // Bar series put a numeric x-axis on categories by default; the
+  // `xAxisContinuousNumeric` opt-out keeps the continuous Value axis.
   const xAxisType = getAxisType(
     stack,
     xAxisForceCategorical,
     xAxisDataType,
-    seriesType,
+    xAxisContinuousNumeric ? undefined : seriesType,
   );
   // Match sortOperator so the chart preserves an explicit backend sort.
   const xAxisSortAppliedByBackend =
@@ -1060,10 +1064,11 @@ export default function transformProps(
   };
   const xAxisSortSeries = resolveXAxisSortSeries();
 
+  const fillStackedGaps = Boolean(stack) && !forecastEnabled;
   const [allRawSeries, sortedTotalValues, minPositiveValue] = extractSeries(
     rebasedData,
     {
-      fillNeighborValue: stack && !forecastEnabled ? 0 : undefined,
+      fillNeighborValue: fillStackedGaps ? 0 : undefined,
       xAxis: xAxisLabel,
       extraMetricLabels,
       stack,
@@ -1645,7 +1650,11 @@ export default function transformProps(
       colorScaleKey,
       {
         area,
-        connectNulls: Boolean(derivedSeries || timeCompareFullRange),
+        connectNulls: Boolean(
+          (connectNulls && !fillStackedGaps) ||
+          derivedSeries ||
+          timeCompareFullRange,
+        ),
         filterState,
         seriesContexts,
         markerEnabled,

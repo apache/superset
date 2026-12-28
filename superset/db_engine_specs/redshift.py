@@ -19,8 +19,9 @@ from __future__ import annotations
 import logging
 import re
 import warnings
+from collections.abc import Callable
 from re import Pattern
-from typing import Any, Callable
+from typing import Any
 
 import humanize
 import pandas as pd
@@ -115,6 +116,27 @@ class RedshiftEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
     # Redshift shares PostgreSQL's date/time input, so a text day key mirrors
     # here too. Named rather than inherited: see the constant's own note.
     temporal_literal_formats = POSTGRES_TEMPORAL_LITERAL_FORMATS
+
+    @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # The inherited ``(({col})/1000)`` is INT8 / INT8 on a BIGINT column,
+        # which Redshift returns as INT8 (see "Computations with numeric
+        # values"), so the milliseconds were dropped. Dividing by a decimal
+        # literal gives a DECIMAL with a scale of at least 4, which keeps them.
+        # Redshift documents interval units down to seconds only, so this
+        # scales ``interval '1 second'`` rather than ``'1 millisecond'``.
+        return "(timestamp 'epoch' + ({col}) / 1000.0 * interval '1 second')"
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        # Same idea, split into whole seconds plus the microsecond remainder
+        # (as PostgresEngineSpec does) so a large value does not lose its
+        # last digits if the interval product goes through a double.
+        return (
+            "(timestamp 'epoch' + floor(({col}) / 1000000.0) * interval '1 second'"
+            " + (({col}) - floor(({col}) / 1000000.0) * 1000000) / 1000000.0"
+            " * interval '1 second')"
+        )
 
     sqlalchemy_uri_placeholder = (
         "redshift+psycopg2://user:password@host:port/dbname[?key=value&key=value...]"

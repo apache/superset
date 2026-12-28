@@ -20,11 +20,13 @@ import { omit } from 'lodash-es';
 import {
   ensureIsArray,
   getChartControlPanelRegistry,
+  JsonValue,
   QueryFormColumn,
   QueryFormData,
   QueryFormMetric,
 } from '@superset-ui/core';
 import {
+  ControlStateMapping,
   getStandardizedControls,
   isStandardizedFormData,
   StandardizedControls,
@@ -88,6 +90,23 @@ export const publicControls = [
   // dashboard context
   'dashboardId', // preserve dashboard context when changing viz type
 ];
+
+export interface StandardizedFormDataExploreState {
+  form_data: QueryFormData;
+  controls?: ControlStateMapping | Record<string, unknown>;
+  datasource?: { type: string } | { type: string; [key: string]: unknown };
+  common?: {
+    conf: {
+      DEFAULT_VIZ_TYPE?: string;
+    };
+  };
+  compatibility?: unknown;
+}
+
+export interface TransformedFormData {
+  formData: QueryFormData;
+  controlsState: ControlStateMapping;
+}
 
 export class StandardizedFormData {
   private sfd: StandardizedFormDataInterface;
@@ -228,10 +247,8 @@ export class StandardizedFormData {
 
   transform(
     targetVizType: string,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    exploreState: Record<string, any>,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  ): any {
+    exploreState: StandardizedFormDataExploreState,
+  ): TransformedFormData {
     /*
      * Transform form_data between different viz. Return new form_data and controlsState.
      * 1. get memorized form_data by viz type or get previous form_data
@@ -243,22 +260,29 @@ export class StandardizedFormData {
      * 7. to refresh validator message
      * */
     const latestFormData = this.getLatestFormData(targetVizType);
-    const publicFormData: Record<string, any> = {};
+    const publicFormData: Record<string, JsonValue | undefined> = {};
     publicControls.forEach(key => {
       if (key in exploreState.form_data) {
         publicFormData[key] = exploreState.form_data[key];
       }
     });
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const targetControlsState = getControlsState(exploreState as any, {
+    const datasource = exploreState.datasource ?? {
+      type: latestFormData.datasource?.split('__')[1] ?? '',
+      columns: [],
+      metrics: [],
+    };
+    const controlsStateArg = {
+      ...exploreState,
+      datasource,
+    } as Parameters<typeof getControlsState>[0];
+    const targetControlsState = getControlsState(controlsStateArg, {
       ...latestFormData,
       ...publicFormData,
       viz_type: targetVizType,
     });
     StandardizedFormData.dropUnsupportedTimeShifts(targetControlsState);
     const targetFormData = {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      ...getFormDataFromControls(targetControlsState as any),
+      ...getFormDataFromControls(targetControlsState as ControlStateMapping),
       // Preserve dashboard context when switching viz types.
       ...(publicFormData.dashboardId && {
         dashboardId: publicFormData.dashboardId,
@@ -266,9 +290,9 @@ export class StandardizedFormData {
       standardizedFormData: this.serialize(),
     };
 
-    let rv = {
+    let rv: TransformedFormData = {
       formData: targetFormData,
-      controlsState: targetControlsState,
+      controlsState: targetControlsState as ControlStateMapping,
     };
 
     const controlPanel = getChartControlPanelRegistry().get(targetVizType);
@@ -284,17 +308,18 @@ export class StandardizedFormData {
       getStandardizedControls().clear();
       rv = {
         formData: transformed,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        controlsState: getControlsState(exploreState as any, transformed),
+        controlsState: getControlsState(
+          controlsStateArg,
+          transformed,
+        ) as ControlStateMapping,
       };
     }
 
     // refresh validator message against the target chart's form data, so a
     // control that reads other controls' values sees the new chart's values
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     rv.controlsState = getControlsState(
       {
-        ...exploreState,
+        ...controlsStateArg,
         controls: rv.controlsState,
         // Keep dashboard colour context and legacy time fields that the
         // target's adhoc-filter initializer needs but may not have as controls.
@@ -314,11 +339,9 @@ export class StandardizedFormData {
           ),
           ...rv.formData,
         },
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      } as any,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      rv.formData as any,
-    );
+      } as Parameters<typeof getControlsState>[0],
+      rv.formData as Parameters<typeof getControlsState>[1],
+    ) as ControlStateMapping;
     return rv;
   }
 }

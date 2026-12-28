@@ -169,19 +169,25 @@ def _insert_in_savepoint(
         session.flush()
 
 
-def get_tag(
+def get_or_create_tag(
     name: str,
     session: orm.Session,  # pylint: disable=disallowed-name
     type_: TagType,
-) -> Tag:
-    """Get or create a tag, reusing the winner of a concurrent insert."""
+) -> tuple[Tag, bool]:
+    """Get or create a tag, reusing the winner of a concurrent insert.
+
+    :returns: The tag, and whether this call inserted it. A tag that already
+        existed, or that a concurrent request inserted first, is not new.
+    """
     tag_name: str = name.strip()
     query: orm.Query = session.query(Tag).filter_by(name=tag_name, type=type_)
     tag: Tag | None = query.one_or_none()
+    created: bool = False
     if tag is None:
         tag = Tag(name=tag_name, type=type_)
         try:
             _insert_in_savepoint(session, tag)
+            created = True
         except IntegrityError:
             # begin_nested flushes pending work before opening its savepoint.
             # Such failures are not recoverable tag conflicts.
@@ -206,7 +212,20 @@ def get_tag(
                         type_,
                     )
                 raise
-    return tag
+    return tag, created
+
+
+def get_tag(
+    name: str,
+    session: orm.Session,  # pylint: disable=disallowed-name
+    type_: TagType,
+) -> Tag:
+    """Get or create a tag, reusing the winner of a concurrent insert.
+
+    Kept for callers that don't need to know whether the tag is new; see
+    ``get_or_create_tag``.
+    """
+    return get_or_create_tag(name, session, type_)[0]
 
 
 class ObjectUpdater:

@@ -28,7 +28,7 @@ import threading
 import time
 import weakref
 from ast import literal_eval
-from collections.abc import Collection
+from collections.abc import Callable, Collection, Iterator
 from contextlib import (
     AbstractContextManager,
     contextmanager,
@@ -44,9 +44,7 @@ from inspect import signature
 from time import monotonic
 from typing import (
     Any,
-    Callable,
     cast,
-    Iterator,
     NoReturn,
     Optional,
     TYPE_CHECKING,
@@ -149,6 +147,10 @@ T = TypeVar("T")
 # different kwargs naturally falls through to a fresh engine.
 _ENGINE_CACHE: dict[tuple[int, str, str], Engine] = {}
 _ENGINE_CACHE_LOCK = threading.Lock()
+# Some connections rarely or never repeat a key: an SSH tunnel gets a new local
+# port each time, and some engine specs pass a new token or login object. The
+# limit is per database so that they only push out their own engines.
+_ENGINE_CACHE_MAX_PER_DATABASE = 100
 _DEFAULT_SCHEMA_CACHE_TIMEOUT = 3600
 # Wall-clock discovery times can be compared across workers. Renewals retain the
 # original time, including when discovery precedes the first cache-key lookup.
@@ -297,6 +299,16 @@ def _run_default_schema_cache_operation(
         try:
             with application.app_context():
                 flight.result = operation()
+        except Exception:  # pylint: disable=broad-except
+            # Backstop for unexpected worker failures (app context setup or
+            # teardown, bookkeeping bugs): cache I/O errors are caught and
+            # logged inside the operations themselves. A failure before the
+            # result is set leaves waiters with ``result is None``, so they
+            # fall back to the uncached path; logging here routes the
+            # traceback through the logger, not the thread excepthook.
+            logger.warning(
+                "Unexpected failure in the default schema cache worker", exc_info=True
+            )
         finally:
             finish()
 
@@ -1309,7 +1321,9 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                 repr(sorted(engine_kwargs.items())),
             )
             with _ENGINE_CACHE_LOCK:
-                if cached := _ENGINE_CACHE.get(cache_key):
+                if cached := _ENGINE_CACHE.pop(cache_key, None):
+                    # Reinsert at the end: the first keys are the least recently used.
+                    _ENGINE_CACHE[cache_key] = cached
                     return cached
         try:
             engine = create_engine(sqlalchemy_url, **engine_kwargs)
@@ -1346,6 +1360,11 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         if cache_key is not None:
             with _ENGINE_CACHE_LOCK:
                 _ENGINE_CACHE[cache_key] = engine
+                keys = [k for k in _ENGINE_CACHE if k[0] == cache_key[0]]
+                evicted = [
+                    _ENGINE_CACHE.pop(k) for k in keys[:-_ENGINE_CACHE_MAX_PER_DATABASE]
+                ]
+            _dispose_evicted_engines(evicted)
         return engine
 
     def _log_rejected_embedded_credential(self, engine: Engine) -> None:
@@ -1498,6 +1517,32 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         Return the default configured catalog for the database.
         """
         return self.db_engine_spec.get_default_catalog(self)
+
+    def folds_catalog_spellings(self) -> bool:
+        """
+        Whether this connection can know its default catalog under several
+        stored spellings: its engine folds them (see ``normalize_catalog``) and
+        it is limited to its default catalog. Checked before anything that would
+        resolve the default catalog, which can open a connection on some engines.
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset.db_engine_specs.base import BaseEngineSpec
+
+        return not self.allow_multi_catalog and (
+            self.db_engine_spec.normalize_catalog.__func__  # type: ignore[attr-defined]
+            is not BaseEngineSpec.normalize_catalog.__func__  # type: ignore[attr-defined]
+        )
+
+    def normalize_catalog(self, catalog: str | None) -> str | None:
+        """
+        Return the stored name of a catalog; see ``BaseEngineSpec.normalize_catalog``.
+
+        Only a connection limited to its default catalog folds: with multi-catalog
+        enabled another spelling may name a distinct, case-sensitive catalog.
+        """
+        if not catalog or self.allow_multi_catalog:
+            return catalog
+        return self.db_engine_spec.normalize_catalog(self, catalog)
 
     def get_default_schema(self, catalog: str | None) -> str | None:
         """
@@ -1953,21 +1998,19 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
     ) -> str:
         """Cap SQL for callers that do not enforce a separate cursor row budget.
 
-        Preserve smaller fixed limits unless forced. For SQL Server, retain the
-        legacy replacement of non-fixed limits: safely wrapping arbitrary output
-        columns is impossible, and these callers cannot rely on SQLExecutor's
-        bounded cursor to enforce the cap.
+        Preserve smaller fixed limits unless forced. When a non-fixed limit
+        cannot be wrapped safely, replace it with the cap: these callers
+        cannot rely on SQLExecutor's bounded cursor to enforce it.
         """
         script = SQLScript(sql, self.db_engine_spec.engine)
         statement = script.statements[-1]
         limit_method = self.db_engine_spec.get_limit_method(self)
-        if force or (
-            self.db_engine_spec.engine == "mssql"
-            and statement.get_limit_value() is None
-        ):
+        if force:
             statement.set_limit_value(limit, limit_method)
         else:
             statement.cap_limit_value(limit, limit_method)
+            if statement.get_limit_value() is None:
+                statement.set_limit_value(limit, limit_method)
 
         return script.format()
 
@@ -2643,27 +2686,32 @@ sqla.event.listen(Database, "after_delete", security_manager.database_after_dele
 _EVICTED_DATABASE_IDS_KEY = "superset_evicted_database_ids"
 
 
-def _retire_cached_engines(database_id: int) -> None:
-    """Drop the cached engines of a database and dispose those on a QueuePool.
+def _dispose_evicted_engines(engines: list[Engine]) -> None:
+    """Dispose the engines on a QueuePool after they were dropped from the cache.
 
     Engines on pools whose disposal also closes checked-out connections
     (``StaticPool``, ``SingletonThreadPool``) are not disposed, so that a query
     running at that moment is not broken: their connection is released when the
     engine is garbage collected. Connections of a ``QueuePool`` that are checked
     out stay on its previous pool and are not released deterministically.
-    Disposal runs after the cache lock is released, and a failure to dispose
-    never propagates.
+    Call this after releasing the cache lock. A failure to dispose never
+    propagates.
     """
-    with _ENGINE_CACHE_LOCK:
-        stale = [k for k in _ENGINE_CACHE if k[0] == database_id]
-        evicted = [_ENGINE_CACHE.pop(k) for k in stale]
-    for engine in evicted:
+    for engine in engines:
         if not isinstance(engine.pool, QueuePool):
             continue
         try:
             engine.dispose()
         except Exception:  # pylint: disable=broad-except
             logger.warning("Failed to dispose an evicted engine", exc_info=True)
+
+
+def _retire_cached_engines(database_id: int) -> None:
+    """Drop the cached engines of a database and dispose those on a QueuePool."""
+    with _ENGINE_CACHE_LOCK:
+        stale = [k for k in _ENGINE_CACHE if k[0] == database_id]
+        evicted = [_ENGINE_CACHE.pop(k) for k in stale]
+    _dispose_evicted_engines(evicted)
 
 
 def _evict_engine_cache(
@@ -2680,7 +2728,7 @@ def _evict_engine_cache(
     which closes the connections their pool holds idle. Some databases, such as
     DuckDB, allow only one configuration per database file per process, so an
     idle connection kept by an engine with the previous settings would block
-    opening the edited ones. See ``_retire_cached_engines`` for which engines
+    opening the edited ones. See ``_dispose_evicted_engines`` for which engines
     are disposed.
 
     This runs when the change is flushed, before it is known to commit. The id
@@ -2794,6 +2842,14 @@ class FavStarClassName(StrEnum):
 
 class FavStar(UUIDMixin, Model):
     __tablename__ = "favstar"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "class_name",
+            "obj_id",
+            name="uq_favstar_user_id_class_name_obj_id",
+        ),
+    )
 
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("ab_user.id"))
