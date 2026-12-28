@@ -274,22 +274,26 @@ export function WidgetMenu({ query, groups = [], onCommand }: WidgetMenuProps) {
     groups.flat().map(item => [item.key, item.command] as const),
   );
 
+  // A plain element, not a nested component: creating it inline in
+  // `popupRender` would remount the menu on every render (see #45312).
+  const menu = (
+    <Menu
+      selectable={false}
+      items={items}
+      onClick={({ key, domEvent }) => {
+        if (key === VIEW_QUERY && !queryModal.current?.showModal) {
+          queryModal.current?.open(domEvent);
+        }
+        const command = commandOf.get(String(key));
+        if (command) onCommand?.(command);
+        setOpen(false);
+      }}
+    />
+  );
+
   const controls = (
     <NoAnimationDropdown
-      popupRender={() => (
-        <Menu
-          selectable={false}
-          items={items}
-          onClick={({ key, domEvent }) => {
-            if (key === VIEW_QUERY && !queryModal.current?.showModal) {
-              queryModal.current?.open(domEvent);
-            }
-            const command = commandOf.get(String(key));
-            if (command) onCommand?.(command);
-            setOpen(false);
-          }}
-        />
-      )}
+      popupRender={() => menu}
       trigger={['click']}
       placement="bottomRight"
       open={open}
