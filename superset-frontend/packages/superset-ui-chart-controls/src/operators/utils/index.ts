@@ -19,6 +19,7 @@
  */
 export { getMetricOffsetsMap } from './getMetricOffsetsMap';
 export { isTimeComparison } from './isTimeComparison';
+export { isTimeComparisonWithPercentMetrics } from './isTimeComparisonWithPercentMetrics';
 export { isDerivedSeries } from './isDerivedSeries';
 export { extractExtraMetrics } from './extractExtraMetrics';
 export { getOriginalSeries, hasTimeOffset, getTimeOffset } from './timeOffset';
