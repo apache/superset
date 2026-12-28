@@ -24,6 +24,13 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Pivot Table exports and reports for a chart saved with a legacy
+  "... as Fraction of Total/Rows/Columns" aggregate function and more than
+  one metric now divide each cell by its own metric's total, matching the
+  chart. Previously the server-side denominator added every metric together,
+  so exported percentages for such charts were shares of a combined total
+  and did not match Explore.
+
 - [47807](https://github.com/apache/superset/pull/47807): **Breaking:** JWT access and
   refresh tokens, API keys and MCP bearer tokens follow a user's sign-out time
   the way browser sessions do: after a password change or reset, an admin
