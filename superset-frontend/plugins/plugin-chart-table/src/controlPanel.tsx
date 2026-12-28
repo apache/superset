@@ -41,7 +41,7 @@ import {
   isPercentMetric,
   isServerPaginationUnsupported,
   hasMatchingDatasourceMetadata,
-  isTimeComparison,
+  isTimeComparisonWithPercentMetrics,
   getHeaderGroupsControlProps,
   getTimeComparisonColumnKeys,
   getKnownColumnConfigKeys,
@@ -161,7 +161,7 @@ function getPercentMetricsWarning(
   }
   // As buildQuery decides: regular and percent metrics are both compared.
   if (
-    isTimeComparison(
+    isTimeComparisonWithPercentMetrics(
       {
         // form_data only satisfies the type; the controls below decide.
         ...formData,
@@ -172,12 +172,8 @@ function getPercentMetricsWarning(
           | QueryFormData['time_compare']
           | undefined,
       },
-      {
-        metrics: [
-          ...ensureIsArray(controls.metrics?.value),
-          ...ensureIsArray(controls.percent_metrics?.value),
-        ],
-      } as QueryObject,
+      { metrics: ensureIsArray(controls.metrics?.value) } as QueryObject,
+      ensureIsArray(controls.percent_metrics?.value),
     )
   ) {
     return t(

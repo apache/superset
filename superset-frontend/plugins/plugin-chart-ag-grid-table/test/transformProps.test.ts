@@ -18,7 +18,7 @@
  */
 import transformProps from '../src/transformProps';
 import { buildQueryUncached } from '../src/buildQuery';
-import { TableChartProps } from '../src/types';
+import { TableChartFormData, TableChartProps } from '../src/types';
 import { GenericDataType } from '@apache-superset/core/common';
 import { ComparisonType, QueryMode } from '@superset-ui/core';
 import { BoundUnit } from '@superset-ui/chart-controls';
@@ -987,7 +987,7 @@ test.each([100, 0])(
 );
 
 test('shows comparison columns for a chart with only percent metrics', () => {
-  const rawFormData = {
+  const rawFormData: TableChartFormData = {
     viz_type: 'ag-grid-table',
     datasource: '1__table',
     query_mode: QueryMode.Aggregate,
@@ -1001,9 +1001,7 @@ test('shows comparison columns for a chart with only percent metrics', () => {
     time_range: '2020-01-01 : 2021-01-01',
   };
   // The query the chart sends, and the columns its post-processing returns.
-  const [query] = buildQueryUncached(
-    rawFormData as unknown as Parameters<typeof buildQueryUncached>[0],
-  ).queries;
+  const [query] = buildQueryUncached(rawFormData).queries;
   expect(query.time_offsets).toEqual(['1 year ago']);
 
   const { columns, data } = transformProps(

@@ -40,7 +40,7 @@ import {
 import {
   getTotalsMetrics,
   omitDormantTimeGrain,
-  isTimeComparison,
+  isTimeComparisonWithPercentMetrics,
   semanticViewRawOrderby,
   timeCompareOperator,
   toTotalsAggregate,
@@ -143,13 +143,11 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
     // Percent metrics are compared too, so a chart with only percent metrics
     // still requests the time offsets. They join `metrics` only further down,
     // in aggregate mode, so they're added here for the check.
-    const isComparing = isTimeComparison(formData, {
-      ...baseQueryObject,
-      metrics:
-        queryMode === QueryMode.Aggregate
-          ? [...ensureIsArray(metrics), ...ensureIsArray(percentMetrics)]
-          : metrics,
-    });
+    const isComparing = isTimeComparisonWithPercentMetrics(
+      formData,
+      baseQueryObject,
+      queryMode === QueryMode.Aggregate ? percentMetrics : undefined,
+    );
 
     let timeOffsets: string[] = [];
 
