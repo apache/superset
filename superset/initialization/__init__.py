@@ -21,7 +21,8 @@ import logging
 import os
 import sys
 import warnings
-from typing import Any, Callable, ClassVar, TYPE_CHECKING
+from collections.abc import Callable
+from typing import Any, ClassVar, TYPE_CHECKING
 
 import wtforms_json
 from colorama import Fore, Style
