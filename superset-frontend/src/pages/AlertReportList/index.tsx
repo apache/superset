@@ -32,6 +32,7 @@ import {
   ConfirmStatusChange,
   DeleteModal,
   LastUpdated,
+  Loading,
 } from '@superset-ui/core/components';
 import {
   ModifiedInfo,
@@ -39,6 +40,7 @@ import {
   type ListViewColumn,
   ListViewFilterOperator as FilterOperator,
   ListViewActionsBar,
+  ImportModal as ImportModelsModal,
   type ListViewActionProps,
   type ListViewProps,
   type ListViewFilters,
@@ -69,6 +71,7 @@ import { QueryObjectColumns } from 'src/views/CRUD/types';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { WIDER_DROPDOWN_WIDTH } from 'src/components/ListView/utils';
 import getBootstrapData from 'src/utils/getBootstrapData';
+import handleResourceExport from 'src/utils/export';
 
 const extensionsRegistry = getExtensionsRegistry();
 
@@ -93,6 +96,12 @@ interface AlertListProps {
     lastName: string;
   };
 }
+const CONFIRM_OVERWRITE_MESSAGE = t(
+  'You are importing one or more alerts or reports that already exist. ' +
+    'Overwriting might cause you to lose some of your work. Are you ' +
+    'sure you want to overwrite? Imported schedules are created inactive.',
+);
+
 const deleteAlerts = makeApi<number[], { message: string }>({
   requestType: 'rison',
   method: 'DELETE',
@@ -324,6 +333,8 @@ function AlertList({
   );
   const [currentAlertDeleting, setCurrentAlertDeleting] =
     useState<AlertObject | null>(null);
+  const [preparingExport, setPreparingExport] = useState<boolean>(false);
+  const [importingReport, showImportModal] = useState<boolean>(false);
 
   // Track in-flight execute requests with a ref for race-condition-safe double-click prevention
   const executingIdsRef = useRef<Set<number>>(new Set());
@@ -391,6 +402,8 @@ function AlertList({
   const canEdit = hasPerm('can_write');
   const canDelete = hasPerm('can_write');
   const canCreate = hasPerm('can_write');
+  const canExport = hasPerm('can_export');
+  const canImport = hasPerm('can_write');
   const canConfigure = canEdit && isUserAdmin(user);
 
   useEffect(() => {
@@ -432,6 +445,32 @@ function AlertList({
         ),
       )(e);
     }
+  };
+
+  const handleBulkAlertExport = useCallback(
+    async (alertsToExport: AlertObject[]) => {
+      const ids = alertsToExport
+        .map(({ id }) => id)
+        .filter((id): id is number => id !== undefined);
+      setPreparingExport(true);
+      try {
+        await handleResourceExport('report', ids, () => {
+          setPreparingExport(false);
+        });
+      } catch {
+        setPreparingExport(false);
+        addDangerToast(
+          t('There was an issue exporting the selected %s', titlePlural),
+        );
+      }
+    },
+    [addDangerToast, titlePlural],
+  );
+
+  const handleReportImport = () => {
+    showImportModal(false);
+    refreshData();
+    addSuccessToast(t('Report schedule imported'));
   };
 
   const initialSort = [{ id: 'name', desc: true }];
@@ -613,7 +652,27 @@ function AlertList({
     });
   }
 
-  if (canDelete) {
+  if (canImport) {
+    subMenuButtons.push({
+      name: (
+        <Tooltip
+          id="import-tooltip"
+          title={t('Import alerts and reports')}
+          placement="bottomRight"
+        >
+          <Icons.Import
+            iconSize="l"
+            data-test="import-button"
+            aria-label={t('Import alerts and reports')}
+          />
+        </Tooltip>
+      ),
+      buttonStyle: 'link',
+      onClick: () => showImportModal(true),
+    });
+  }
+
+  if (canDelete || canExport) {
     subMenuButtons.push({
       name: t('Bulk select'),
       onClick: toggleBulkSelect,
@@ -783,6 +842,17 @@ function AlertList({
           addDangerToast={addDangerToast}
         />
       )}
+      <ImportModelsModal
+        resourceName="report"
+        resourceLabel={t('report schedule')}
+        passwordsNeededMessage=""
+        confirmOverwriteMessage={CONFIRM_OVERWRITE_MESSAGE}
+        addDangerToast={addDangerToast}
+        addSuccessToast={addSuccessToast}
+        onModelImport={handleReportImport}
+        show={importingReport}
+        onHide={() => showImportModal(false)}
+      />
       {currentAlertDeleting && (
         <DeleteModal
           description={t(
@@ -808,16 +878,23 @@ function AlertList({
         onConfirm={handleBulkAlertDelete}
       >
         {confirmDelete => {
-          const bulkActions: ListViewProps['bulkActions'] = canDelete
-            ? [
-                {
-                  key: 'delete',
-                  name: t('Delete'),
-                  onSelect: confirmDelete,
-                  type: 'danger',
-                },
-              ]
-            : [];
+          const bulkActions: ListViewProps['bulkActions'] = [];
+          if (canDelete) {
+            bulkActions.push({
+              key: 'delete',
+              name: t('Delete'),
+              onSelect: confirmDelete,
+              type: 'danger',
+            });
+          }
+          if (canExport) {
+            bulkActions.push({
+              key: 'export',
+              name: t('Export'),
+              type: 'primary',
+              onSelect: handleBulkAlertExport,
+            });
+          }
           return (
             <div
               id={isReportEnabled ? 'report-list' : 'alert-list'}
@@ -846,6 +923,7 @@ function AlertList({
           );
         }}
       </ConfirmStatusChange>
+      {preparingExport && <Loading />}
     </>
   );
 }

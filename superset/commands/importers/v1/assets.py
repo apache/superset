@@ -52,6 +52,7 @@ from superset.commands.importers.v1.utils import (
     validate_metadata_type,
 )
 from superset.commands.query.importers.v1.utils import import_saved_query
+from superset.commands.report.import_reports import import_report_schedule
 from superset.commands.utils import update_chart_config_dataset
 from superset.connectors.sqla.models import SqlaTable
 from superset.dashboards.schemas import ImportV1DashboardSchema
@@ -64,6 +65,7 @@ from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.models.sql_lab import SavedQuery
 from superset.queries.saved_queries.schemas import ImportV1SavedQuerySchema
+from superset.reports.schemas import ImportV1ReportScheduleSchema
 from superset.semantic_layers.import_export import (
     consume_chart_semantic_reference,
     resolve_bundle_references,
@@ -132,7 +134,8 @@ def _can_write_dashboard(dashboard: Dashboard) -> bool:
 
 class ImportAssetsCommand(BaseCommand):
     """
-    Command for importing databases, datasets, charts, dashboards and saved queries.
+    Command for importing databases, datasets, charts, dashboards, saved queries
+    and alert/report schedules.
 
     This command is used for managing Superset assets externally under source control,
     and will overwrite everything.
@@ -145,6 +148,7 @@ class ImportAssetsCommand(BaseCommand):
         "datasets/": ImportV1DatasetSchema(),
         "databases/": ImportV1DatabaseSchema(),
         "queries/": ImportV1SavedQuerySchema(),
+        "reports/": ImportV1ReportScheduleSchema(),
     }
 
     # pylint: disable=unused-argument
@@ -357,6 +361,15 @@ class ImportAssetsCommand(BaseCommand):
                 )
 
         check_consent(adjustments, adjust_time_ranges, fingerprint)
+
+        # Import alert/report schedules last: they reference the charts,
+        # dashboards and databases above by UUID. References may also
+        # resolve against assets already in the database, so a bundle can
+        # carry schedules for assets it does not itself contain. Imported
+        # schedules land inactive (see import_report_schedule).
+        for file_name, config in configs.items():
+            if file_name.startswith("reports/"):
+                import_report_schedule(config, overwrite=overwrite)
 
         # Remove all obsolete filter-box charts.
         for chart in charts:

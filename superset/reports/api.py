@@ -15,7 +15,10 @@
 # specific language governing permissions and limitations
 # under the License.
 import logging
+from datetime import datetime
+from io import BytesIO
 from typing import Any, Optional
+from zipfile import ZipFile
 
 from flask import current_app, request, Response
 from flask_appbuilder.api import (
@@ -29,11 +32,16 @@ from flask_appbuilder.hooks import before_request
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from flask_babel import gettext, ngettext
 from marshmallow import ValidationError
+from werkzeug.datastructures import FileStorage
 
 from superset import is_feature_enabled, security_manager
 from superset.commands.dashboard.exceptions import (
     DashboardAccessDeniedError,
     DashboardNotFoundError,
+)
+from superset.commands.importers.v1.utils import (
+    get_contents_from_bundle,
+    open_import_bundle,
 )
 from superset.commands.report.create import CreateReportScheduleCommand
 from superset.commands.report.delete import DeleteReportScheduleCommand
@@ -50,6 +58,10 @@ from superset.commands.report.exceptions import (
     ReportScheduleUpdateFailedError,
 )
 from superset.commands.report.execute_now import ExecuteReportScheduleNowCommand
+from superset.commands.report.export import ExportReportSchedulesCommand
+from superset.commands.report.importers.dispatcher import (
+    ImportReportSchedulesCommand,
+)
 from superset.commands.report.update import UpdateReportScheduleCommand
 from superset.commands.report.update_config import UpdateReportConfigCommand
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
@@ -68,6 +80,7 @@ from superset.reports.filters import (
 from superset.reports.models import ReportCreationMethod, ReportSchedule
 from superset.reports.schemas import (
     get_delete_ids_schema,
+    get_export_ids_schema,
     get_rendered_charts_schema,
     get_slack_channels_schema,
     openapi_spec_methods_override,
@@ -84,6 +97,11 @@ from superset.time_range_limits.enforcement import report_rendered_chart_ids
 from superset.time_range_limits.policy import (
     FEATURE_FLAG,
     TimeRangeLimitsUnavailableError,
+)
+from superset.utils.core import (
+    parse_boolean_string,
+    send_export_zip,
+    write_zip_entry,
 )
 from superset.utils.slack import (
     get_channels_with_search,
@@ -121,6 +139,8 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
         return None
 
     include_route_methods = RouteMethod.REST_MODEL_VIEW_CRUD_SET | {
+        RouteMethod.EXPORT,
+        RouteMethod.IMPORT,
         RouteMethod.RELATED,
         "bulk_delete",
         "teams_destinations",
@@ -366,6 +386,7 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
 
     apispec_parameter_schemas = {
         "get_delete_ids_schema": get_delete_ids_schema,
+        "get_export_ids_schema": get_export_ids_schema,
         "get_slack_channels_schema": get_slack_channels_schema,
         "get_rendered_charts_schema": get_rendered_charts_schema,
     }
@@ -1069,6 +1090,147 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
             # Slack is unavailable, so keep ERROR to preserve an actionable signal.
             logger.error("Error fetching slack channels %s", str(ex))
             return self.response_422(message=str(ex))
+
+    @expose("/export/", methods=("GET",))
+    @protect()
+    @safe
+    @statsd_metrics
+    @parse_rison(get_export_ids_schema)
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.export",
+        log_to_statsd=False,
+    )
+    def export(self, **kwargs: Any) -> Response:
+        """Download multiple alert/report schedules as YAML files.
+        ---
+        get:
+          summary: Download multiple alert/report schedules as YAML files
+          parameters:
+          - in: query
+            name: q
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/get_export_ids_schema'
+          responses:
+            200:
+              description: Report schedule export
+              content:
+                application/zip:
+                  schema:
+                    type: string
+                    format: binary
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            404:
+              $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        requested_ids = kwargs["rison"]
+        timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+        root = f"report_export_{timestamp}"
+        filename = f"{root}.zip"
+        buf = BytesIO()
+        with ZipFile(buf, "w") as bundle:
+            try:
+                for file_name, file_content in ExportReportSchedulesCommand(
+                    requested_ids
+                ).run():
+                    write_zip_entry(
+                        bundle, f"{root}/{file_name}", file_content().encode()
+                    )
+            except ReportScheduleNotFoundError:
+                return self.response_404()
+        buf.seek(0)
+        return send_export_zip(buf, filename)
+
+    @expose("/import/", methods=("POST",))
+    @protect()
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.import_",
+        log_to_statsd=False,
+    )
+    def import_(self) -> Response:
+        """Import alert/report schedules from a ZIP file.
+
+        Imported schedules are always created inactive, so importing a
+        bundle never starts sending notifications by surprise.
+        ---
+        post:
+          summary: Import alert/report schedules from a ZIP file
+          requestBody:
+            required: true
+            content:
+              multipart/form-data:
+                schema:
+                  type: object
+                  properties:
+                    formData:
+                      type: string
+                      format: binary
+                    overwrite:
+                      type: string
+                    ignore_unknown_fields:
+                      description: >-
+                        skip fields this Superset version doesn't recognise;
+                        skipped fields are returned in `warnings`
+                      type: boolean
+          responses:
+            200:
+              description: Report schedule imported
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+                      warnings:
+                        description: >-
+                          fields skipped because this Superset version doesn't
+                          recognise them, as `<file>: <field path>`
+                        type: array
+                        items:
+                          type: string
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            422:
+              $ref: '#/components/responses/422'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        upload = request.files.get("formData")
+        if not upload or not isinstance(upload, FileStorage):
+            return self.response_400()
+        with open_import_bundle(upload) as bundle:
+            contents = get_contents_from_bundle(bundle)
+        if not contents:
+            raise ValidationError(
+                "No valid report schedule files found in the uploaded zip"
+            )
+        overwrite = request.form.get("overwrite") == "true"
+        ignore_unknown_fields = parse_boolean_string(
+            request.form.get("ignore_unknown_fields", "false")
+        )
+        command = ImportReportSchedulesCommand(
+            contents,
+            overwrite=overwrite,
+            ignore_unknown_fields=ignore_unknown_fields,
+        )
+        command.run()
+        return self.response(
+            200,
+            message="Report schedule imported successfully",
+            warnings=command.warnings,
+        )
 
     @expose("/<int:pk>/execute", methods=("POST",))
     @protect()

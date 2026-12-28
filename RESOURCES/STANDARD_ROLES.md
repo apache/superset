@@ -29,6 +29,7 @@ under the License.
 | can write on ReportSchedule                      |:heavy_check_mark:|:heavy_check_mark:|O|O|O|
 | can execute on ReportSchedule                    |:heavy_check_mark:|:heavy_check_mark:|O|O|O|
 | can subscribe on ReportSchedule                  |:heavy_check_mark:|:heavy_check_mark:|O|O|O|
+| can export on ReportSchedule                     |:heavy_check_mark:|:heavy_check_mark:|O|O|O|
 | can read on Chart                                |:heavy_check_mark:|:heavy_check_mark:|:heavy_check_mark:|:heavy_check_mark:|O|
 | can write on Chart                               |:heavy_check_mark:|:heavy_check_mark:|:heavy_check_mark:|O|O|
 | can read on Annotation                           |:heavy_check_mark:|:heavy_check_mark:|O|:heavy_check_mark:|O|

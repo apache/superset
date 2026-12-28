@@ -209,6 +209,11 @@ class DashboardNotSavedValidationError(ValidationError):
         )
 
 
+class ReportScheduleImportError(CommandException):
+    status = 422
+    message = _("Error importing report schedule.")
+
+
 class ReportScheduleInvalidError(CommandInvalidError):
     status = 422
     message = _("Report Schedule parameters are invalid.")

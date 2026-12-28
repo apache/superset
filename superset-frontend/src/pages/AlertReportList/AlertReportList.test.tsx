@@ -517,6 +517,28 @@ test('bulk select shows selected count and enables bulk actions after row select
   );
 });
 
+test('import button and bulk export are available with export permission', async () => {
+  fetchMock.removeRoutes().clearHistory();
+  setupMocks(['can_read', 'can_write', 'can_export']);
+  renderAlertList();
+  await screen.findByText('Weekly Sales Alert');
+
+  expect(
+    await screen.findByRole('button', { name: 'Import alerts and reports' }),
+  ).toBeInTheDocument();
+
+  fireEvent.click(screen.getByTestId('bulk-select-toggle'));
+  await screen.findByTestId('bulk-select-controls');
+  const checkboxes = screen.getAllByRole('checkbox');
+  fireEvent.click(checkboxes[0]);
+
+  await waitFor(() => {
+    expect(screen.getByTestId('bulk-select-action')).toBeInTheDocument();
+  });
+  fireEvent.click(screen.getByTestId('bulk-select-action'));
+  expect(await screen.findByText('Export')).toBeInTheDocument();
+});
+
 test('read-only users do not see delete and bulk select controls', async () => {
   mockGetBootstrapData.mockReturnValue(mockBootstrapData([]));
   fetchMock.removeRoutes().clearHistory();
