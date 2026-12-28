@@ -24,6 +24,14 @@ assists people when migrating to a new version.
 
 ## Next
 
+- A chart update that carries only `query_context` and
+  `query_context_generation: true` is the background save Explore and reports
+  make for a chart that has no stored query context. When the user is not an
+  editor of the chart, such an update can now only fill in a missing query
+  context; replacing an existing one needs editorship, like any other chart
+  edit, and returns 403 otherwise. A backfill is also refused (422, with
+  `"reason": "query_context_basis_changed"`) if the chart gained a query context
+  after the request was validated. Editors are otherwise unaffected.
 - Charts backed by schema-less virtual datasets or SQL queries gain a cache-key
   entry for the resolved schema, even when no row-level security rule applies.
   Affected charts are recomputed once after upgrading; subsequent requests reuse
