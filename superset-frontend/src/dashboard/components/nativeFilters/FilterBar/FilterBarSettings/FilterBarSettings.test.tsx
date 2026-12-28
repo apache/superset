@@ -322,3 +322,31 @@ test('Refused orientation change shows the server reason, not the status text', 
     );
   });
 });
+
+test('restores the cross-filtering checkbox when saving fails', async () => {
+  fetchMock.put('glob:*/api/v1/dashboard/1', 400);
+  const dangerToastSpy = jest.spyOn(mockedMessageActions, 'addDangerToast');
+
+  await setup();
+  const settingsButton = screen.getByRole('button', { name: 'setting' });
+  await userEvent.click(settingsButton);
+  await userEvent.click(screen.getByRole('checkbox'));
+
+  await waitFor(() =>
+    expect(dangerToastSpy).toHaveBeenCalledWith(
+      'Failed to save cross-filters setting',
+    ),
+  );
+
+  await userEvent.click(settingsButton);
+  expect(screen.getByRole('checkbox')).toBeChecked();
+
+  // the next click must ask to disable cross-filtering again
+  await userEvent.click(screen.getByRole('checkbox'));
+  await waitFor(() => expect(fetchMock.callHistory.calls()).toHaveLength(2));
+  expect(fetchMock.callHistory.lastCall()?.options?.body).toEqual(
+    JSON.stringify({
+      json_metadata: JSON.stringify({ cross_filters_enabled: false }),
+    }),
+  );
+});

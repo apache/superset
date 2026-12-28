@@ -77,7 +77,7 @@ const FilterBarSettings = ({
 }) => {
   const theme = useTheme();
   const dispatch = useDispatch<AppDispatch>();
-  const isCrossFiltersEnabled = useSelector<RootState, boolean>(
+  const crossFiltersEnabled = useSelector<RootState, boolean>(
     ({ dashboardInfo }) => dashboardInfo.crossFiltersEnabled,
   );
   const filterBarOrientation = useSelector<RootState, FilterBarOrientation>(
@@ -85,10 +85,6 @@ const FilterBarSettings = ({
   );
   const [selectedFilterBarOrientation, setSelectedFilterBarOrientation] =
     useState(filterBarOrientation);
-
-  const [crossFiltersEnabled, setCrossFiltersEnabled] = useState<boolean>(
-    isCrossFiltersEnabled,
-  );
   const canEdit = useSelector<RootState, boolean>(
     ({ dashboardInfo }) => dashboardInfo.dash_edit_perm,
   );
@@ -114,14 +110,13 @@ const FilterBarSettings = ({
       try {
         await dispatch(saveCrossFiltersSetting(isEnabled));
       } catch {
-        setCrossFiltersEnabled(!isEnabled);
+        // saveCrossFiltersSetting reverts the store and shows a toast
       }
     },
     [dispatch],
   );
 
   const toggleCrossFiltering = useCallback(() => {
-    setCrossFiltersEnabled(!crossFiltersEnabled);
     updateCrossFiltersSetting(!crossFiltersEnabled);
   }, [crossFiltersEnabled, updateCrossFiltersSetting]);
 
@@ -173,11 +168,7 @@ const FilterBarSettings = ({
   const crossFiltersMenuItem = useMemo(
     () => (
       <StyledMenuLabel>
-        <Checkbox
-          name="enable-cross-filters"
-          checked={crossFiltersEnabled}
-          onChange={e => setCrossFiltersEnabled(e.target.checked)}
-        >
+        <Checkbox name="enable-cross-filters" checked={crossFiltersEnabled}>
           {t('Enable cross-filtering')}
         </Checkbox>
       </StyledMenuLabel>

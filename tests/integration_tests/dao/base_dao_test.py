@@ -27,7 +27,6 @@ environment behavior. User model deletions are avoided due to circular dependenc
 constraints with self-referential foreign keys.
 """
 
-import datetime
 import time
 import uuid
 
@@ -47,6 +46,7 @@ from superset.extensions import db
 from superset.models.core import Database
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
+from superset.tasks.utils import naive_utcnow
 from tests.integration_tests.base_tests import subjects_from_users
 
 # Create a test model for comprehensive testing
@@ -60,7 +60,7 @@ class ExampleModel(Base):  # type: ignore
     slug = Column(String(100), unique=True)
     name = Column(String(100))
     code = Column(String(50), unique=True)
-    created_on = Column(DateTime, default=datetime.datetime.utcnow)
+    created_on = Column(DateTime, default=naive_utcnow)
 
 
 class ExampleModelDAO(BaseDAO[ExampleModel]):
@@ -802,7 +802,6 @@ def test_base_dao_list_search(user_with_data: Session) -> None:
     ]
     assert len(searchable_test_users) >= 3  # Our created test users should be found
 
-    # Verify the search actually filtered results (total should be reasonable)
     assert total > 0  # Search returned some results
 
     for user in users:

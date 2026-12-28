@@ -16,7 +16,8 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ReactNode, useMemo, useContext } from 'react';
+import { ReactNode, useContext, useEffect, useMemo } from 'react';
+import type { canvas as canvasApi } from '@apache-superset/core';
 import type {
   CanvasChild,
   CanvasColors,
@@ -37,6 +38,12 @@ import { CanvasDragProvider } from './useCanvasDrag';
 import { useCanvasLogger } from './useCanvasLogger';
 import { LOG_ACTIONS_CANVAS_ERROR } from 'src/logger/LogUtils';
 import { fitPlacements } from './resolveGrid';
+import { setWidgets } from 'src/core/canvas';
+import {
+  HostedWidgetMenu,
+  MenuContextScope,
+  useMenuContexts,
+} from './WidgetMenu';
 import { CanvasBareCardsContext, CARD_PADDING_UNITS } from './widgetChrome';
 import WidgetTitleRow from './WidgetTitleRow';
 
@@ -431,6 +438,49 @@ export default function CanvasGrid({
     [eventScopes, events],
   );
 
+  // What `canvas.getWidget` reports: every widget in the tree, containers
+  // left out, with what each one's renderer is given. Walked from the root
+  // rather than read off `placements`, which holds only grid children: a
+  // leaf inside tabs is drawn too. Not taken back when this grid unmounts:
+  // a version preview remounts it while the canvas stays open, so the page
+  // clears them, as it does the active canvas.
+  const placedWidgets = useMemo(() => {
+    const found: canvasApi.Widget[] = [];
+    const visit = (nodeId: string) => {
+      const node = definition.nodes[nodeId];
+      if (node === undefined || removed.has(nodeId)) return;
+      if (Array.isArray(node.children)) {
+        (childOrder?.[nodeId] ?? node.children).forEach(visit);
+        return;
+      }
+      const widgetType = widgetTypes[nodeId];
+      if (widgetType === undefined) return;
+      found.push({
+        canvasId,
+        nodeId,
+        widgetId: node.widgetId,
+        widgetType,
+        props: (node.widgetId ? widgets[node.widgetId] : node)?.props,
+        filters: filtersByNode[nodeId] ?? NO_VALUES,
+        crossFilters: crossFiltersByNode[nodeId] ?? NO_VALUES,
+      });
+    };
+    (childOrder?.[ROOT_NODE_ID] ?? definition.root.children).forEach(visit);
+    return found;
+  }, [
+    canvasId,
+    childOrder,
+    definition.root.children,
+    definition.nodes,
+    widgetTypes,
+    widgets,
+    removed,
+    filtersByNode,
+    crossFiltersByNode,
+  ]);
+  useEffect(() => setWidgets(placedWidgets), [placedWidgets]);
+  const menuContexts = useMenuContexts(widgetTypes);
+
   // How deeply a grid is nested, so its handles can sit clear of the handles
   // of the widgets inside it: a container's own box starts where its first
   // child's does, and the container's handles are painted last.
@@ -544,56 +594,69 @@ export default function CanvasGrid({
           })
         }
       >
-        <Renderer
-          canvasId={canvasId}
-          nodeId={nodeId}
+        <HostedWidgetMenu
+          widget={{ canvasId, nodeId }}
           widgetType={widgetType}
-          widgetId={node.widgetId}
-          props={contentOf(nodeId)?.props}
-          schemaVersion={contentOf(nodeId)?.schemaVersion}
-          title={title}
-          filters={filtersByNode[nodeId] ?? NO_VALUES}
-          crossFilters={crossFiltersByNode[nodeId] ?? NO_VALUES}
-          customizations={customizationsByNode[nodeId] ?? NO_VALUES}
-          setFilterValue={value => onValueChange('filter', nodeId, value)}
-          setCrossFilter={value => {
-            if (crossFilters.enabled) {
-              onValueChange('crossFilter', nodeId, value);
-            }
-          }}
-          crossFiltersEnabled={crossFilters.enabled}
-          setCustomizationValue={value =>
-            onValueChange('customization', nodeId, value)
-          }
-          events={publishedByNode[nodeId] ?? NO_EVENTS}
-          publish={(kind, value) => {
-            if (!SCOPE_KINDS.has(kind)) onPublish?.(kind, nodeId, value);
-          }}
-          colors={sharedColors}
-          showTimestamp={display.showTimestamps}
-          refreshKey={refreshKeys[nodeId] ?? 0}
-          childNodes={childNodes}
-          renderGrid={options =>
-            childGridColumns !== undefined ? (
-              renderGrid(
-                nodeId,
-                childIds,
-                childGridColumns,
-                childId => renderNode(childId, depth + 1),
-                depth + 1,
-                options?.chromeAbove,
-                options?.rowUnit,
-                options?.stacked,
-              )
-            ) : (
-              <Stack>
-                {childNodes.map(child => (
-                  <div key={child.nodeId}>{child.element}</div>
-                ))}
-              </Stack>
-            )
-          }
-        />
+          container={Array.isArray(node.children)}
+          contextKeys={menuContexts.keysOf(nodeId, widgetType)}
+        >
+          <MenuContextScope
+            setMenuContext={menuContexts.setterOf(nodeId, widgetType)}
+            renderer={Renderer}
+          >
+            <Renderer
+              canvasId={canvasId}
+              nodeId={nodeId}
+              widgetType={widgetType}
+              widgetId={node.widgetId}
+              props={contentOf(nodeId)?.props}
+              schemaVersion={contentOf(nodeId)?.schemaVersion}
+              title={title}
+              filters={filtersByNode[nodeId] ?? NO_VALUES}
+              crossFilters={crossFiltersByNode[nodeId] ?? NO_VALUES}
+              customizations={customizationsByNode[nodeId] ?? NO_VALUES}
+              setFilterValue={value => onValueChange('filter', nodeId, value)}
+              setCrossFilter={value => {
+                if (crossFilters.enabled) {
+                  onValueChange('crossFilter', nodeId, value);
+                }
+              }}
+              crossFiltersEnabled={crossFilters.enabled}
+              setCustomizationValue={value =>
+                onValueChange('customization', nodeId, value)
+              }
+              events={publishedByNode[nodeId] ?? NO_EVENTS}
+              publish={(kind, value) => {
+                if (!SCOPE_KINDS.has(kind)) onPublish?.(kind, nodeId, value);
+              }}
+              colors={sharedColors}
+              showTimestamp={display.showTimestamps}
+              refreshKey={refreshKeys[nodeId] ?? 0}
+              setMenuContext={menuContexts.setterOf(nodeId, widgetType)}
+              childNodes={childNodes}
+              renderGrid={options =>
+                childGridColumns !== undefined ? (
+                  renderGrid(
+                    nodeId,
+                    childIds,
+                    childGridColumns,
+                    childId => renderNode(childId, depth + 1),
+                    depth + 1,
+                    options?.chromeAbove,
+                    options?.rowUnit,
+                    options?.stacked,
+                  )
+                ) : (
+                  <Stack>
+                    {childNodes.map(child => (
+                      <div key={child.nodeId}>{child.element}</div>
+                    ))}
+                  </Stack>
+                )
+              }
+            />
+          </MenuContextScope>
+        </HostedWidgetMenu>
       </ErrorBoundary>
     );
     if (!isLeaf(nodeId)) return widget;

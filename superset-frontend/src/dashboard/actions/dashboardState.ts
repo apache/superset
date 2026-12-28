@@ -880,7 +880,7 @@ export function saveDashboardRequest(
               ...(cleanedData.viewers != null && {
                 viewers: cleanedData.viewers,
               }),
-              tags: cleanedData.tags || [],
+              tags: cleanedData.tags,
               theme_id: cleanedData.theme_id,
               json_metadata: safeStringify({
                 ...overwriteMetadata,
@@ -1686,12 +1686,10 @@ export const persistDashboardLabelsColor =
         const reason = await getSaveRefusalReason(error).catch(() => undefined);
         if (!isCurrent()) return;
         write.warned = true;
+        const detail = reason || t('Unexpected error');
         dispatch(
           addWarningToast(
-            t(
-              'Dashboard label colors could not be saved. %s',
-              reason || t('Unexpected error'),
-            ),
+            t('Dashboard label colors could not be saved. %s', detail),
             {
               action: {
                 label: t('Retry'),

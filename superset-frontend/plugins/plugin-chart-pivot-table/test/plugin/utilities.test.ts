@@ -531,6 +531,17 @@ test('synthesizeAdditiveLevels: min/max reducers and null handling', () => {
   expect(grandMin).toEqual([{ value: 5 }]);
 });
 
+test('synthesizeAdditiveLevels: min/max handle more rows than fit in call arguments', () => {
+  const rows = Array.from({ length: 200_000 }, (_, i) => ({ value: i }));
+  const level = [{ rows: [], columns: [] }];
+  expect(synthesizeAdditiveLevels(rows, level, { value: 'min' })).toEqual([
+    [{ value: 0 }],
+  ]);
+  expect(synthesizeAdditiveLevels(rows, level, { value: 'max' })).toEqual([
+    [{ value: 199_999 }],
+  ]);
+});
+
 test('splitGroupingSetsResult splits by markers and strips them', () => {
   const gm = groupingMarkerLabel;
   const rows = [

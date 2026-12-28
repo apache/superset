@@ -50,7 +50,8 @@ jobs:
       # in scripts/change_detector.py.
       async-queries: >-
         ${{ github.event_name != 'pull_request' || steps.check.outputs.e2e-async-queries == 'true' }}
-      python: ${{ steps.check.outputs.python }}
+      # "python" minus unit tests: Python-Unit covers those on its own.
+      python-app: ${{ steps.check.outputs.python-app }}
       frontend: ${{ steps.check.outputs.frontend }}
       # Every event but a pull request runs the `/app/prefix` leg of
       # playwright-tests; a pull request runs it only when its change touches
@@ -82,7 +83,7 @@ jobs:
     needs: changes
     if: >-
       github.event_name != 'pull_request' &&
-      (needs.changes.outputs.python == 'true' || needs.changes.outputs.frontend == 'true')
+      (needs.changes.outputs.python-app == 'true' || needs.changes.outputs.frontend == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -165,7 +166,7 @@ jobs:
     needs: [changes, testdata]
     if: >-
       !cancelled() && needs.changes.result == 'success' &&
-      (needs.changes.outputs.python == 'true' || needs.changes.outputs.frontend == 'true')
+      (needs.changes.outputs.python-app == 'true' || needs.changes.outputs.frontend == 'true')
     runs-on: ubuntu-26.04
     # Soft-delete, Canvas, Partition Filter Mapping, Embedded and Mobile each
     # add their own gunicorn
@@ -501,7 +502,7 @@ jobs:
     if: >-
       !cancelled() && needs.changes.result == 'success' &&
       needs.changes.outputs.async-queries == 'true' &&
-      (needs.changes.outputs.python == 'true' || needs.changes.outputs.frontend == 'true')
+      (needs.changes.outputs.python-app == 'true' || needs.changes.outputs.frontend == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     continue-on-error: true
