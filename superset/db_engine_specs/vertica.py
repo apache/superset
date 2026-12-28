@@ -21,7 +21,7 @@ from collections.abc import Callable
 from re import Pattern
 from typing import Any
 
-from flask_babel import gettext as __
+from flask_babel import lazy_gettext as _
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 from sqlalchemy.engine.default import DefaultDialect
@@ -51,7 +51,7 @@ class VerticaEngineSpec(PostgresBaseEngineSpec):
     custom_errors: dict[Pattern[str], tuple[str, SupersetErrorType, dict[str, Any]]] = {
         **PostgresBaseEngineSpec.custom_errors,
         CONNECTION_ACCESS_DENIED_REGEX: (
-            __("Either the username or the password is incorrect."),
+            _("Either the username or the password is incorrect."),
             SupersetErrorType.CONNECTION_ACCESS_DENIED_ERROR,
             {"invalid": ["username", "password"]},
         ),
