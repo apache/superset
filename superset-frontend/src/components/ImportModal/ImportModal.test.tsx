@@ -348,7 +348,7 @@ test('asks before adjusting time ranges and imports with the adjustments on conf
     getByText('Dashboard "Sales" (dashboards/sales.yaml)'),
   ).toBeInTheDocument();
   expect(
-    getByText('Time range limit "Maximum span": "20 weeks" → "12 weeks"'),
+    getByText('Time range limit "Longest range": "20 weeks" → "12 weeks"'),
   ).toBeInTheDocument();
   expect(
     getByText('Time range filter "Date": default "No filter" → "Last 14 days"'),
@@ -395,11 +395,11 @@ test('shows the new list when the changes differ from the reviewed ones', async 
 
   expect(
     await findByText(
-      'Time range limit "Maximum span": "20 weeks" → "10 weeks"',
+      'Time range limit "Longest range": "20 weeks" → "10 weeks"',
     ),
   ).toBeInTheDocument();
   expect(
-    queryByText('Time range limit "Maximum span": "20 weeks" → "12 weeks"'),
+    queryByText('Time range limit "Longest range": "20 weeks" → "12 weeks"'),
   ).not.toBeInTheDocument();
   expect(
     queryByText(

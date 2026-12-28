@@ -57,7 +57,7 @@ test('lists each change in plain words', () => {
 
   const items = screen.getAllByRole('listitem');
   expect(items.map(item => item.textContent)).toEqual([
-    'Time range limit "Maximum span": "20 weeks" → "12 weeks"',
+    'Time range limit "Longest range": "20 weeks" → "12 weeks"',
     'Time range filter "Date": default "No filter" → "Last 14 days"',
   ]);
   expect(screen.queryByText('Dashboard "Sales"')).not.toBeInTheDocument();
@@ -130,12 +130,10 @@ test('names every rule a limit change can touch', () => {
 
   expect(
     screen.getByText(
-      'Time range limit "Maximum look-back": "20 weeks" → "12 weeks"',
+      'Time range limit "Earliest start": "20 weeks" → "12 weeks"',
     ),
   ).toBeInTheDocument();
   expect(
-    screen.getByText(
-      'Time range limit "Maximum look-forward": "20 weeks" → "12 weeks"',
-    ),
+    screen.getByText('Time range limit "Latest end": "20 weeks" → "12 weeks"'),
   ).toBeInTheDocument();
 });
