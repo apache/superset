@@ -1329,20 +1329,35 @@ async def test_generate_chart_revalidation_keeps_single_sanitized_name(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("guest", [False, True], ids=["signed-in", "guest"])
+@pytest.mark.parametrize("save_chart", [False, True], ids=["preview", "save"])
 @pytest.mark.parametrize(
     ("diagnostic", "hint"),
     [
         ("function sum(text) does not exist", "use an appropriate cast"),
+        (
+            "Fehler: postgresql error: function sum(text) does not exist",
+            "use an appropriate cast",
+        ),
+        (
+            'Erreur\u00a0: postgresql error: column "gone" does not exist',
+            "metadata freshness",
+        ),
         ('column "gone" does not exist', "metadata freshness"),
         ("syntax error near FROM", None),
+        ("SQL compilation error:\nsyntax error unexpected 'FROM'.", None),
         (
             "connection to server on socket '/private/db' failed: Connection refused",
+            None,
+        ),
+        (
+            'Fehler: postgresql error: connection to server at "db" (10.0.0.1), '
+            "port 5432 failed: Connection refused",
             None,
         ),
     ],
 )
 async def test_generate_chart_compile_warning_matches_response(
-    guest: bool, diagnostic: str, hint: str | None
+    guest: bool, save_chart: bool, diagnostic: str, hint: str | None
 ) -> None:
     """Client log notifications and structured errors obey the same guest rule."""
     from superset.commands.chart.exceptions import ChartDataQueryFailedError
@@ -1352,6 +1367,8 @@ async def test_generate_chart_compile_warning_matches_response(
         dataset_id=7,
         config=TableChartConfig(chart_type="table", columns=[ColumnRef(name="region")]),
         preview_formats=["url"],
+        save_chart=save_chart,
+        chart_name="Regions",
     )
     ctx = AsyncMock()
     dataset = Mock(id=7)
@@ -1390,13 +1407,14 @@ async def test_generate_chart_compile_warning_matches_response(
 
     assert not result.success
     assert result.error is not None
-    connection = diagnostic.startswith("connection")
+    connection = "connection to server" in diagnostic
     assert result.error.error_type == (
         "database_connection_error" if connection else "compile_error"
     )
     ctx.warning.assert_awaited_once()
     notification = ctx.warning.await_args.args[0]
-    assert "(Error ID: preview-7)" in notification
+    assert notification.count("Chart compile check failed") == 1
+    assert notification.count("(Error ID: preview-7)") == 1
     assert result.error.details in notification
     for text in (result.error.details, notification):
         assert (diagnostic in text) == (not guest and not connection)
@@ -1405,6 +1423,8 @@ async def test_generate_chart_compile_warning_matches_response(
         assert "postgresql://" not in text
         assert "password" not in text
         assert "/private/db" not in text
+        assert "10.0.0.1" not in text
+        assert "5432" not in text
 
 
 @pytest.mark.asyncio

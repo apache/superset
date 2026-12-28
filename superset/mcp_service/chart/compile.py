@@ -113,6 +113,14 @@ _CONNECTION_FAILED = re.compile(
     rf"{'|'.join(CONNECTION_FAILURE_PHRASES)})\b",
     re.IGNORECASE,
 )
+_SQLALCHEMY_TRAILER = re.compile(
+    r"\[(?:SQL|parameters):|\(Background on this error", re.IGNORECASE
+)
+_CONNECTION_DETAILS = re.compile(
+    r"://|\b(?:password|passwd|pwd|(?:unix_)?socket)\b|\.s\.PGSQL\.|\.sock\b"
+    r"|\b(?:\d{1,3}\.){3}\d{1,3}\b|\bport[\s=:]+\d+",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -132,6 +140,13 @@ class CompileResult:
     error_obj: ChartGenerationError | None = None
     warnings: list[str] = field(default_factory=list)
     row_count: int | None = None
+
+    @property
+    def warning_message(self) -> str:
+        """Keep the summary and call ID already supplied by tool_error_message."""
+        if self.error and self.error.startswith(f"{_COMPILE_FAILED_SUMMARY}:"):
+            return self.error
+        return f"{_COMPILE_FAILED_SUMMARY}: error={self.error}"
 
 
 def _compile_chart(  # noqa: C901
@@ -290,6 +305,18 @@ def _compile_chart(  # noqa: C901
         return _compile_failure(exc, dataset_id, datasource_type)
 
 
+def _query_diagnostic(message: str) -> str:
+    """Keep multiline diagnostics up to echoed SQL or connection details."""
+    diagnostic = _SQLALCHEMY_TRAILER.split(message, maxsplit=1)[0]
+    lines = []
+    for line in diagnostic.splitlines():
+        # PostgreSQL can echo the statement before SQLAlchemy's own trailer.
+        if re.match(r"LINE \d+:", line) or _CONNECTION_DETAILS.search(line):
+            break
+        lines.append(line)
+    return "\n".join(lines).rstrip() or DATABASE_ERROR_MESSAGE
+
+
 def _compile_failure(
     exc: BaseException,
     dataset_id: int,
@@ -305,9 +332,7 @@ def _compile_failure(
         semantic=datasource_type == DatasourceType.SEMANTIC_VIEW.value,
     )
     if safe.code == SupersetErrorType.GENERIC_DB_ENGINE_ERROR.value:
-        # A query wrapper can append SQL, bound parameters or a connection URI
-        # after the engine diagnostic. Only the first line is useful here.
-        safe = replace(safe, message=safe.message.partition("\n")[0])
+        safe = replace(safe, message=_query_diagnostic(safe.message))
     if hint:
         # Fixed guidance also works for guests and errors without a public message.
         details = hint
@@ -653,13 +678,20 @@ def _is_typed_connection_failure(failure: _DatabaseFailure) -> bool:
 
 def _first_diagnostic(message: str) -> str:
     """Strip chart and driver prefixes, ignoring any SQL or hints that follow."""
-    return re.sub(
-        r"^(?:Chart query(?: \d+)? failed: )?(?:Error: )?"
+    # ChartDataCommand translates "Error: %(error)s". The label can include
+    # combining marks, a space before the colon or a fullwidth colon.
+    diagnostic = re.sub(
+        r"^(?:Chart query(?: \d+)? failed: )?"
+        r"(?:[^\W\d_][^\s:：'\"()]*\s*[:：]\s*)?"
         r"(?:[\w.+-]+ error: )?(?:\([\w.]+\) )?",
         "",
         message.partition("\n")[0],
         flags=re.IGNORECASE,
     )
+    # MySQL drivers can flatten (errno, message) into the query error.
+    if match := re.fullmatch(r"""\(\d+,\s*(['"])(.*)\1\)""", diagnostic):
+        return match[2]
+    return diagnostic
 
 
 def _query_error_details(

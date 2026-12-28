@@ -476,9 +476,7 @@ async def generate_chart(  # noqa: C901
                     "Compile check failed before chart creation: %s",
                     compile_result.error,
                 )
-                await ctx.warning(
-                    "Chart compile check failed: error=%s" % (compile_result.error,)
-                )
+                await ctx.warning(compile_result.warning_message)
                 execution_time = int((time.time() - start_time) * 1000)
                 error = compile_result.error_obj or ChartGenerationError(
                     error_type="compile_error",
@@ -707,9 +705,7 @@ async def generate_chart(  # noqa: C901
                         else _compile_chart(form_data, numeric_dataset_id)
                     )
                 if not compile_result.success:
-                    await ctx.warning(
-                        "Chart compile check failed: error=%s" % (compile_result.error,)
-                    )
+                    await ctx.warning(compile_result.warning_message)
                     execution_time = int((time.time() - start_time) * 1000)
                     error = compile_result.error_obj or ChartGenerationError(
                         error_type="compile_error",

@@ -37,8 +37,10 @@ from superset.common.db_query_status import QueryStatus
 from superset.db_engine_specs.base import BaseEngineSpec
 from superset.db_engine_specs.bigquery import BigQueryEngineSpec
 from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+from superset.db_engine_specs.mysql import MySQLEngineSpec
 from superset.db_engine_specs.postgres import PostgresEngineSpec
 from superset.db_engine_specs.presto import PrestoEngineSpec
+from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
 from superset.db_engine_specs.sqlite import SqliteEngineSpec
 from superset.db_engine_specs.trino import TrinoEngineSpec
 from superset.mcp_service.chart.compile import (
@@ -658,6 +660,7 @@ _COLUMN_HINT = (
             'postgresql error: column "gone" does not exist\nLINE 1: SELECT',
         ),
         (PostgresEngineSpec, 'column "gone" does not exist'),
+        (PostgresEngineSpec, 'Fehler: postgresql error: column "gone" does not exist'),
     ],
 )
 def test_compile_chart_reuses_engine_errors_for_column_hint(
@@ -684,26 +687,107 @@ def test_compile_chart_reuses_engine_errors_for_column_hint(
     assert result.error_obj.error_type == "compile_error"
     assert _COLUMN_HINT in result.error_obj.details
     assert message.splitlines()[0] in result.error_obj.details
+    assert "LINE 1: SELECT" not in repr(result)
+
+
+@pytest.mark.parametrize("guest", [False, True])
+@pytest.mark.parametrize(
+    "trailer",
+    [
+        "",
+        "[SQL: SELECT private_column]",
+        "[parameters: {'key': 'private_value'}]",
+        "(Background on this error at: https://sqlalche.me/e/20/f405)",
+        "postgresql://user:secret@private.example/db",
+        "connection to server on socket '/private/db' failed",
+        'server at "db" (10.0.0.1), port 5432',
+        "password=private_value",
+    ],
+)
+def test_compile_chart_multiline_diagnostic(
+    mocker: MockerFixture, guest: bool, trailer: str
+) -> None:
+    """Keep Snowflake's second line without copying the query or connection data."""
+    command = mocker.patch(
+        "superset.commands.chart.data.get_data_command.ChartDataCommand"
+    )
+    mocker.patch("superset.common.query_context_factory.QueryContextFactory")
+    dataset = Mock()
+    dataset.database.db_engine_spec = SnowflakeEngineSpec
+    mocker.patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset)
+    mocker.patch(
+        "superset.utils.error_sanitization.is_sanitization_required", return_value=guest
+    )
+    diagnostic = (
+        "Error: snowflake error: 001003 (42000): SQL compilation error:\n"
+        "syntax error line 1 at position 14 unexpected 'FROM'."
+    )
+    command.return_value.run.side_effect = ChartDataQueryFailedError(
+        diagnostic + (f"\n{trailer}\nprivate continuation" if trailer else "")
+    )
+
+    result = _compile_chart({"metrics": []}, 1)
+
+    assert result.error_obj is not None
+    assert result.error_obj.error_type == "compile_error"
+    expected = str(GENERIC_ERROR_MESSAGE) if guest else diagnostic
+    assert result.error_obj.details == expected
+    assert result.error is not None
+    assert expected in result.error
+    assert "private" not in result.error
+    assert ("unexpected 'FROM'" in result.error) == (not guest)
 
 
 @pytest.mark.parametrize("with_dataset", [True, False])
 @pytest.mark.parametrize(
-    ("message", "expected"),
+    ("spec", "message", "expected"),
     [
         (
+            TrinoEngineSpec,
             "Max retries exceeded with url: /v1/statement "
             "(Caused by Connection refused)",
             "database_connection_error",
         ),
         (
+            TrinoEngineSpec,
             "connection to server on socket '/private/db' failed: Connection refused",
             "database_connection_error",
         ),
-        ("syntax error in SELECT 'connection refused'", "compile_error"),
+        (
+            MySQLEngineSpec,
+            "Error: mysql error: (2006, 'MySQL server has gone away')",
+            "database_connection_error",
+        ),
+        (
+            PostgresEngineSpec,
+            'Fehler: postgresql error: connection to server at "db" (10.0.0.1), '
+            "port 5432 failed: Connection refused",
+            "database_connection_error",
+        ),
+        (
+            PostgresEngineSpec,
+            "错误：postgresql error: connection refused",
+            "database_connection_error",
+        ),
+        (
+            TrinoEngineSpec,
+            "syntax error in SELECT 'connection refused'",
+            "compile_error",
+        ),
+        (
+            PostgresEngineSpec,
+            "Fehler: postgresql error: SELECT 'connection refused'",
+            "compile_error",
+        ),
+        (PostgresEngineSpec, "SELECT 'connection refused'", "compile_error"),
     ],
 )
 def test_compile_chart_flattened_connection_error(
-    mocker: MockerFixture, message: str, expected: str, with_dataset: bool
+    mocker: MockerFixture,
+    spec: type[BaseEngineSpec],
+    message: str,
+    expected: str,
+    with_dataset: bool,
 ) -> None:
     """A lost driver type or missing dataset must not expose connection details."""
     command = mocker.patch(
@@ -712,7 +796,7 @@ def test_compile_chart_flattened_connection_error(
     mocker.patch("superset.common.query_context_factory.QueryContextFactory")
     command.return_value.run.side_effect = ChartDataQueryFailedError(message)
     dataset = Mock()
-    dataset.database.db_engine_spec = TrinoEngineSpec
+    dataset.database.db_engine_spec = spec
     mocker.patch(
         "superset.daos.dataset.DatasetDAO.find_by_id",
         return_value=dataset if with_dataset else None,
@@ -724,6 +808,9 @@ def test_compile_chart_flattened_connection_error(
     assert result.error_obj.error_type == expected
     if expected == "database_connection_error":
         _assert_host_owned_failure(result, message)
+        assert result.error_obj.details == DATABASE_ERROR_MESSAGE
+        assert "10.0.0.1" not in repr(result)
+        assert "5432" not in repr(result)
 
 
 @pytest.mark.parametrize(
