@@ -41,6 +41,8 @@ from superset.reports.models import (
 )
 from superset.utils import json
 
+_REAL_VALIDATE_EXECUTORS = UpdateReportScheduleCommand._validate_executors
+
 
 def _make_model(
     mocker: MockerFixture,
@@ -1180,3 +1182,135 @@ def test_reenable_ignores_the_old_dashboard_of_a_report_already_on_a_chart(
     model.chart_id = 7
     _setup_mocks(mocker, model)
     UpdateReportScheduleCommand(model_id=1, data={"active": True}).validate()
+
+
+# --- Content and condition edits under ALERT_REPORTS_EXECUTORS ---
+
+
+def _executor_user(user_id: int, username: str) -> Mock:
+    user = Mock()
+    user.id = user_id
+    user.username = username
+    user.is_active = True
+    return user
+
+
+def _setup_configured_executor(
+    mocker: MockerFixture,
+    app: Any,
+    model: Mock,
+    executors: list[Any],
+    current_user: Mock,
+    users: list[Mock],
+) -> None:
+    """Run the real executor checks with the dynamic executor flag off."""
+    _setup_mocks(mocker, model)
+    mocker.patch.object(
+        UpdateReportScheduleCommand,
+        "_validate_executors",
+        _REAL_VALIDATE_EXECUTORS,
+    )
+    mocker.patch.object(UpdateReportScheduleCommand, "validate_executor_target_access")
+    mocker.patch.object(UpdateReportScheduleCommand, "_validate_attachment_executor")
+    mocker.patch.dict(app.config, {"ALERT_REPORTS_EXECUTORS": executors})
+    mocker.patch(
+        "superset.commands.report.update.is_feature_enabled", return_value=False
+    )
+    mocker.patch(
+        "superset.commands.report.update.security_manager.is_admin",
+        return_value=False,
+    )
+    by_name = {user.username: user for user in users}
+    mocker.patch(
+        "superset.commands.report.base.security_manager.find_user",
+        side_effect=by_name.get,
+    )
+    mocker.patch("superset.commands.report.update.get_user", return_value=current_user)
+    mocker.patch(
+        "superset.commands.report.update.get_user_id", return_value=current_user.id
+    )
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"sql": "SELECT 2"},
+        {"database": 7},
+        {"recipients": [{"type": "Email", "recipient_config_json": {"target": "a"}}]},
+    ],
+)
+def test_creator_executor_refuses_edits_by_another_editor(
+    mocker: MockerFixture, app: Any, data: dict[str, Any]
+) -> None:
+    """A co-editor cannot change what a schedule run as its creator does."""
+    from superset.tasks.types import ExecutorType
+
+    creator = _executor_user(2, "creator")
+    editor = _executor_user(1, "editor")
+    model = _make_model(mocker, model_type=ReportScheduleType.ALERT, database_id=5)
+    model.sql = "SELECT 1"
+    model.created_by = creator
+    _setup_configured_executor(
+        mocker, app, model, [ExecutorType.CREATOR], editor, [creator, editor]
+    )
+
+    with pytest.raises(ReportScheduleInvalidError) as exc_info:
+        UpdateReportScheduleCommand(model_id=1, data=data).validate()
+
+    assert "executor" in _get_validation_messages(exc_info)
+
+
+def test_creator_executor_allows_edits_by_the_creator(
+    mocker: MockerFixture, app: Any
+) -> None:
+    """The user the schedule runs as may still change its condition."""
+    from superset.tasks.types import ExecutorType
+
+    creator = _executor_user(2, "creator")
+    model = _make_model(mocker, model_type=ReportScheduleType.ALERT, database_id=5)
+    model.sql = "SELECT 1"
+    model.created_by = creator
+    _setup_configured_executor(
+        mocker, app, model, [ExecutorType.CREATOR], creator, [creator]
+    )
+
+    UpdateReportScheduleCommand(model_id=1, data={"sql": "SELECT 2"}).validate()
+
+
+def test_creator_executor_allows_metadata_edits_by_another_editor(
+    mocker: MockerFixture, app: Any
+) -> None:
+    """Renaming or pausing does not change what the schedule delivers."""
+    from superset.tasks.types import ExecutorType
+
+    creator = _executor_user(2, "creator")
+    editor = _executor_user(1, "editor")
+    model = _make_model(mocker, model_type=ReportScheduleType.ALERT, database_id=5)
+    model.sql = "SELECT 1"
+    model.created_by = creator
+    _setup_configured_executor(
+        mocker, app, model, [ExecutorType.CREATOR], editor, [creator, editor]
+    )
+
+    UpdateReportScheduleCommand(
+        model_id=1, data={"name": "renamed", "active": False}
+    ).validate()
+
+
+def test_modifier_executor_allows_edits_by_the_saving_user(
+    mocker: MockerFixture, app: Any
+) -> None:
+    """A schedule that runs as whoever saves it runs as the current user."""
+    from superset.tasks.types import ExecutorType
+
+    creator = _executor_user(2, "creator")
+    editor = _executor_user(1, "editor")
+    model = _make_model(mocker, model_type=ReportScheduleType.ALERT, database_id=5)
+    model.sql = "SELECT 1"
+    model.created_by = creator
+    model.changed_by = creator
+    _setup_configured_executor(
+        mocker, app, model, [ExecutorType.MODIFIER], editor, [creator, editor]
+    )
+
+    UpdateReportScheduleCommand(model_id=1, data={"sql": "SELECT 2"}).validate()

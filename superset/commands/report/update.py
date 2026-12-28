@@ -28,11 +28,15 @@ from sqlalchemy.exc import IntegrityError
 
 from superset import db, is_feature_enabled, security_manager
 from superset.commands.base import UpdateMixin
-from superset.commands.report.base import BaseReportScheduleCommand
+from superset.commands.report.base import (
+    BaseReportScheduleCommand,
+    resolve_save_time_executor,
+)
 from superset.commands.report.exceptions import (
     DatabaseNotFoundValidationError,
     ReportScheduleAlertRequiredDatabaseValidationError,
     ReportScheduleDatabaseNotAllowedValidationError,
+    ReportScheduleExecutorContentForbiddenError,
     ReportScheduleForbiddenError,
     ReportScheduleInvalidError,
     ReportScheduleNameUniquenessValidationError,
@@ -281,6 +285,9 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
                 run_alert_query_as=None,
                 run_alert_query_as_type=None,
             )
+            self._validate_configured_executor(
+                changed_content_fields | changed_condition_fields, exceptions
+            )
             return
 
         run_as = (
@@ -363,6 +370,32 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
                 or effective_query_user.id != current_user_id
             ):
                 exceptions.append(ReportScheduleRunAsConditionForbiddenError())
+
+    def _validate_configured_executor(
+        self, changed_fields: set[str], exceptions: list[ValidationError]
+    ) -> None:
+        """
+        Apply the content and condition rule to ``ALERT_REPORTS_EXECUTORS``.
+
+        Without per-schedule "Run As" fields the schedule executes as the user
+        that setting resolves to once this update is saved. When that is not
+        the current user, only admins may change the delivered content,
+        recipients or alert condition. Schedules that execute as the current
+        user, or whose executor cannot be resolved before execution, are left
+        to the existing validation and execution-time checks.
+        """
+        assert self._model is not None
+        if not changed_fields or security_manager.is_admin():
+            return
+        executor = resolve_save_time_executor(
+            run_as_type=None,
+            run_as=None,
+            created_by=self._model.created_by,
+            changed_by=get_user(),
+            editors=self._properties.get("editors", self._model.editors),
+        )
+        if executor is not None and executor.id != get_user_id():
+            exceptions.append(ReportScheduleExecutorContentForbiddenError())
 
     def _validate_attachment_executor(self, exceptions: list[ValidationError]) -> None:
         """Require a usable content identity when enabling content on an alert."""
@@ -480,11 +513,7 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
 
         # Compare the recipients that will actually be saved. Other validators
         # below may replace asset IDs with model objects, so snapshot here.
-        changed_content_fields = (
-            self._changed_content_fields()
-            if is_feature_enabled("ALERT_REPORT_DYNAMIC_EXECUTOR")
-            else set()
-        )
+        changed_content_fields = self._changed_content_fields()
         changed_condition_fields = (
             self._changed_condition_fields()
             if report_type == ReportScheduleType.ALERT
