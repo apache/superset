@@ -47,6 +47,6 @@ class DeleteRLSRuleCommand(BaseCommand):
         if not self._models or len(self._models) != len(self._model_ids):
             raise RLSRuleNotFoundError()
         # Apply the same datasource access check as create/update: a caller may
-        # only delete a rule if they can access every datasource it references.
-        for rule in self._models:
-            raise_for_datasource_access(rule.tables)
+        # only delete a rule if they can access every datasource it references,
+        # including archived ones the ``tables`` relationship hides.
+        raise_for_datasource_access(RLSDAO.find_tables(self._model_ids))

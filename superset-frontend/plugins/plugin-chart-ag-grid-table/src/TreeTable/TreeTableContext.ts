@@ -62,6 +62,13 @@ export interface TreeTableContextValue {
   areaHeights?: Map<string, number>;
   /** Whether the remembered keyboard focus is on this path or below it. */
   keepsFocus?: (path: string[]) => boolean;
+  /**
+   * The tallest a level 2 child table grows before it scrolls on its own and
+   * keeps its header in view. Without it, child tables grow to fit.
+   */
+  childGridMaxHeight?: number;
+  /** Parent path lengths where no answered parent has a child. */
+  depthsWithoutChildren?: Set<number>;
 }
 
 /** The grid context of a child table: its parent row's path and height reporter. */
@@ -94,6 +101,22 @@ export function isMarker(row: unknown): row is ExpandedMarker {
 
 export const ESTIMATED_LINE_HEIGHT = 32;
 
+/** Room a child table leaves in its scroll area for the row above it and its status line. */
+export const CHILD_GRID_RESERVE = ESTIMATED_LINE_HEIGHT * 3;
+export const CHILD_GRID_MIN_HEIGHT = ESTIMATED_LINE_HEIGHT * 6;
+
+/** The tallest a child table at `levelIndex` grows before it scrolls on its own. */
+export function childGridHeightCap(
+  maxHeight: number | undefined,
+  levelIndex: number,
+): number | undefined {
+  if (maxHeight === undefined) return undefined;
+  return Math.max(
+    maxHeight - (levelIndex - 1) * CHILD_GRID_RESERVE,
+    CHILD_GRID_MIN_HEIGHT,
+  );
+}
+
 /** Height of a detail block before it is measured. */
 export function estimateDetailHeight(fields: number): number {
   return fields ? ESTIMATED_LINE_HEIGHT * (1 + Math.ceil(fields / 4) * 2) : 0;
@@ -104,13 +127,18 @@ export function estimateExpandedHeight(
   detailFields: number,
   hasChildren: boolean,
   entry?: ChildrenEntry,
+  gridCap?: number,
 ): number {
   let height = estimateDetailHeight(detailFields);
   if (hasChildren) {
-    height +=
+    const grid =
       entry?.status === 'loaded'
         ? ESTIMATED_LINE_HEIGHT * (entry.rows.length + 2)
         : ESTIMATED_LINE_HEIGHT * 3;
+    height +=
+      gridCap === undefined
+        ? grid
+        : Math.min(grid, gridCap + ESTIMATED_LINE_HEIGHT);
   }
   return Math.max(height, ESTIMATED_LINE_HEIGHT);
 }
@@ -123,7 +151,11 @@ export function estimateAreaHeight(
     entries,
     childExpanded,
     areaHeights,
-  }: Pick<TreeTableContextValue, 'levels' | 'entries' | 'childExpanded'> & {
+    childGridMaxHeight,
+  }: Pick<
+    TreeTableContextValue,
+    'levels' | 'entries' | 'childExpanded' | 'childGridMaxHeight'
+  > & {
     areaHeights?: Map<string, number>;
   },
 ): number {
@@ -132,12 +164,18 @@ export function estimateAreaHeight(
   const level = levels[path.length - 1];
   const childLevel = levels[path.length];
   const entry = entries.get(areaKey(path));
+  const gridCap = childGridHeightCap(childGridMaxHeight, path.length);
   let height = estimateExpandedHeight(
     level?.detail_fields.length ?? 0,
     Boolean(childLevel),
     entry,
+    gridCap,
   );
-  if (childLevel && entry?.status === 'loaded')
+  const capped =
+    gridCap !== undefined &&
+    entry?.status === 'loaded' &&
+    ESTIMATED_LINE_HEIGHT * (entry.rows.length + 1) > gridCap;
+  if (childLevel && entry?.status === 'loaded' && !capped)
     entry.rows.forEach(row => {
       const key = keyOf(row[childLevel.id_column]);
       if (key === undefined || !childExpanded.has(areaKey([...path, key])))
@@ -147,6 +185,7 @@ export function estimateAreaHeight(
         entries,
         childExpanded,
         areaHeights,
+        childGridMaxHeight,
       });
     });
   return height;
@@ -170,8 +209,8 @@ export interface AreaViewport {
 
 /**
  * Tracks which open areas are in or near `viewport`, the chart's scrolling
- * grid. Child grids have `autoHeight` and don't virtualize, so an area far
- * from it keeps only its height.
+ * grid. Child grids short enough to fit grow with their rows and don't
+ * virtualize, so an area far from it keeps only its height.
  */
 export function useAreaViewport(
   viewport: RefObject<HTMLElement>,

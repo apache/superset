@@ -44,6 +44,7 @@ type Props = {
   source?: ErrorSource;
   description?: string;
   descriptionDetails?: ReactNode;
+  oauth2RetryKey?: string;
   errorMitigationFunction?: () => void;
   fallback?: ReactNode;
   compact?: boolean;
@@ -63,6 +64,7 @@ export function ErrorMessageWithStackTrace({
   compact,
   closable = true,
   errorMitigationFunction,
+  oauth2RetryKey,
 }: Props) {
   // Check if a custom error message component was registered for this message
   if (error) {
@@ -79,6 +81,7 @@ export function ErrorMessageWithStackTrace({
           source={source}
           subtitle={subtitle}
           errorMitigationFunction={errorMitigationFunction}
+          oauth2RetryKey={oauth2RetryKey}
         />
       );
     }

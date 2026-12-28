@@ -72,10 +72,68 @@ test('saving in overwrite mode calls onSave with the overwrite save type', async
   await userEvent.click(screen.getByTestId('modal-save-dashboard-button'));
 
   expect(defaultProps.onSave).toHaveBeenCalledTimes(1);
-  const [data, id, saveType] = defaultProps.onSave.mock.calls[0];
+  const [[data, id, saveType]] = defaultProps.onSave.mock.calls;
   expect(saveType).toBe(SAVE_TYPE_OVERWRITE);
   expect(id).toBe(defaultProps.dashboardId);
   expect(data.dashboard_title).toBe(dashboardTitle);
+});
+
+const storedProperties = {
+  ...defaultProps.dashboardInfo,
+  slug: 'sales',
+  description: 'Quarterly sales figures',
+  tags: [
+    { id: 1, name: 'finance', type: 1 },
+    { id: 2, name: 'type:dashboard', type: 2 },
+    { id: 3, name: 'editor:1', type: 3 },
+    // tags added in the properties modal have no type until reloaded
+    { id: 4, name: 'quarterly' },
+  ],
+  theme: { id: 7 },
+};
+
+test('overwrite payload keeps the slug, description, custom tags and theme', async () => {
+  await openModal({ dashboardInfo: storedProperties });
+
+  await userEvent.click(screen.getByTestId('modal-save-dashboard-button'));
+
+  const [[data]] = defaultProps.onSave.mock.calls;
+  expect(data).toEqual(
+    expect.objectContaining({
+      slug: 'sales',
+      description: 'Quarterly sales figures',
+      tags: [
+        { id: 1, name: 'finance', type: 1 },
+        { id: 4, name: 'quarterly' },
+      ],
+      theme_id: 7,
+    }),
+  );
+});
+
+test('overwrite payload sends a null theme id when the theme was removed', async () => {
+  const unthemedProperties = { ...storedProperties, theme: null };
+  await openModal({ dashboardInfo: unthemedProperties });
+
+  await userEvent.click(screen.getByTestId('modal-save-dashboard-button'));
+
+  const [[data]] = defaultProps.onSave.mock.calls;
+  expect(data.theme_id).toBeNull();
+});
+
+test('save-as payload does not carry over properties of the source dashboard', async () => {
+  await openModal({
+    dashboardInfo: storedProperties,
+    saveType: SAVE_TYPE_NEWDASHBOARD,
+  });
+
+  await userEvent.click(screen.getByTestId('modal-save-dashboard-button'));
+
+  const [[data]] = defaultProps.onSave.mock.calls;
+  expect(data).not.toHaveProperty('slug');
+  expect(data).not.toHaveProperty('description');
+  expect(data).not.toHaveProperty('tags');
+  expect(data).not.toHaveProperty('theme_id');
 });
 
 test('defaults the new dashboard name to "<title> [copy]"', async () => {
@@ -92,7 +150,7 @@ test('saving in save-as mode without editing the name uses the default copy name
   await userEvent.click(screen.getByTestId('modal-save-dashboard-button'));
 
   expect(defaultProps.onSave).toHaveBeenCalledTimes(1);
-  const [data, , saveType] = defaultProps.onSave.mock.calls[0];
+  const [[data, , saveType]] = defaultProps.onSave.mock.calls;
   expect(saveType).toBe(SAVE_TYPE_NEWDASHBOARD);
   expect(data.dashboard_title).toMatch(/\[copy\]$/);
 });
@@ -107,7 +165,7 @@ test('editing the new dashboard name switches to save-as and is used in the payl
   await userEvent.click(screen.getByTestId('modal-save-dashboard-button'));
 
   expect(defaultProps.onSave).toHaveBeenCalledTimes(1);
-  const [data, , saveType] = defaultProps.onSave.mock.calls[0];
+  const [[data, , saveType]] = defaultProps.onSave.mock.calls;
   expect(saveType).toBe(SAVE_TYPE_NEWDASHBOARD);
   expect(data.dashboard_title).toBe('Copied Dashboard');
 });
@@ -122,7 +180,7 @@ test('save-as payload includes duplicate_slices when the checkbox is checked', a
 
   await userEvent.click(screen.getByTestId('modal-save-dashboard-button'));
 
-  const [data] = defaultProps.onSave.mock.calls[0];
+  const [[data]] = defaultProps.onSave.mock.calls;
   expect(data.duplicate_slices).toBe(true);
 });
 
@@ -131,7 +189,7 @@ test('overwrite payload does not duplicate slices by default', async () => {
 
   await userEvent.click(screen.getByTestId('modal-save-dashboard-button'));
 
-  const [data] = defaultProps.onSave.mock.calls[0];
+  const [[data]] = defaultProps.onSave.mock.calls;
   expect(data.duplicate_slices).toBe(false);
 });
 
@@ -150,6 +208,43 @@ test('blocks save and warns when the new dashboard name is empty', async () => {
   expect(screen.getByRole('dialog')).toBeInTheDocument();
 });
 
+test.each(['   ', '\t', '\u00A0'])(
+  'blocks save and keeps the modal open when the new dashboard name is %j',
+  async name => {
+    await openModal({ saveType: SAVE_TYPE_NEWDASHBOARD });
+
+    const nameInput = screen.getByPlaceholderText('[dashboard name]');
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, name);
+
+    await userEvent.click(screen.getByTestId('modal-save-dashboard-button'));
+
+    expect(defaultProps.addDangerToast).toHaveBeenCalledWith(
+      'You must pick a name for the new dashboard',
+    );
+    expect(defaultProps.onSave).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  },
+);
+
+test('trims the new dashboard name before saving while preserving internal spaces', async () => {
+  await openModal({ saveType: SAVE_TYPE_NEWDASHBOARD });
+
+  const nameInput = screen.getByPlaceholderText('[dashboard name]');
+  await userEvent.clear(nameInput);
+  await userEvent.type(nameInput, '  Copied  Dashboard  ');
+
+  await userEvent.click(screen.getByTestId('modal-save-dashboard-button'));
+
+  expect(defaultProps.onSave).toHaveBeenCalledTimes(1);
+  expect(defaultProps.onSave).toHaveBeenCalledWith(
+    expect.objectContaining({ dashboard_title: 'Copied  Dashboard' }),
+    defaultProps.dashboardId,
+    SAVE_TYPE_NEWDASHBOARD,
+  );
+  expect(defaultProps.addDangerToast).not.toHaveBeenCalled();
+});
+
 test('disables overwrite and saves as a new dashboard when the user cannot overwrite', async () => {
   await openModal({
     canOverwrite: false,
@@ -164,7 +259,7 @@ test('disables overwrite and saves as a new dashboard when the user cannot overw
 
   await userEvent.click(screen.getByTestId('modal-save-dashboard-button'));
 
-  const [, , saveType] = defaultProps.onSave.mock.calls[0];
+  const [[, , saveType]] = defaultProps.onSave.mock.calls;
   expect(saveType).toBe(SAVE_TYPE_NEWDASHBOARD);
 });
 

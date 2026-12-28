@@ -95,6 +95,9 @@ issues arise. Please clear your existing results cache store when upgrading an e
   - [s3werkzeugcache](https://pypi.python.org/pypi/s3werkzeugcache) for S3
   - [minio-flask-cache](https://github.com/greggailly/minio-flask-cache) for MinIO or other S3 compatible service
 
+For async chart queries in dashboards and Explore (`GLOBAL_ASYNC_QUERIES`), see
+[Async Chart Queries](/admin-docs/configuration/async-chart-queries).
+
 When Global Async Queries is enabled for charts, a failed, aborted, or timed-out
 chart query displays its task failure message in the chart error panel. The
 browser reads that message from the authorized task-status endpoint after a
@@ -137,6 +140,21 @@ your handlers as well, so the task name and id that Celery's own task formatter 
 included when your formatter provides them (for example `celery.app.log.TaskFormatter`). Newer
 Celery versions add a `worker_skip_logging_setup` setting with the same effect; once your Celery
 has it, set it in `CELERY_CONFIG` instead of connecting the receiver.
+
+### Log files with the Docker Compose setup
+
+The `superset-worker` and `superset-worker-beat` services of the Docker Compose files start Celery through
+`docker/docker-bootstrap.sh`, which logs to standard error. To write the logs to a file
+instead, set `WORKER_LOG_FILE` (for `celery worker`) or `BEAT_LOG_FILE` (for `celery beat`),
+for example in `docker/.env-local`:
+
+```bash
+WORKER_LOG_FILE=/app/superset_home/celery-worker.log
+BEAT_LOG_FILE=/app/superset_home/celery-beat.log
+```
+
+Each is passed to Celery as `--logfile`, so it has no effect once the `setup_logging`
+receiver above is connected. Left unset (the default), no `--logfile` option is passed.
 
 ## Celery Flower
 

@@ -27,6 +27,7 @@ import pytest
 from fastmcp import Client
 from pydantic import ValidationError
 from sqlalchemy import Column, create_engine, event, MetaData, Table, text
+from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from superset.connectors.sqla.models import Database, SqlaTable, SqlMetric, TableColumn
@@ -115,6 +116,7 @@ def catalog(session, monkeypatch):
             "verbose_name",
             "description",
             "d3format",
+            "currency",
         ],
     }
     tables = {}
@@ -176,7 +178,7 @@ def catalog(session, monkeypatch):
                 "id": n,
                 "table_id": 1,
                 "metric_name": f"metric{n:03}",
-                "verbose_name": None,
+                "verbose_name": "Gross Margin" if n == 1 else None,
                 "description": None,
                 "d3format": ".2f",
             }
@@ -408,3 +410,76 @@ async def test_discovery_backend_error_is_sanitized():
     result = json.loads(response.content[0].text)
     assert result["error_type"] == "InternalError"
     assert result["error"] == "Unable to retrieve dataset metadata."
+
+
+@pytest.mark.parametrize("search", ["Gross Margin", "  gRoSs MaRgIn  ", "metric001"])
+def test_metric_discovery_display_name(catalog: object, search: str) -> None:
+    """Progressive search returns canonical names alongside matching display names."""
+    result = discover_dataset(
+        GetDatasetInfoRequest(
+            identifier=1, discovery={"section": "metrics", "search": search}
+        )
+    )
+    assert [(item.metric_name, item.verbose_name) for item in result.items] == [
+        ("metric001", "Gross Margin")
+    ]
+
+
+def test_column_discovery_preserves_search_whitespace(
+    catalog: object, session: Session
+) -> None:
+    """Column discovery retains its literal substring semantics and pagination."""
+    session.execute(
+        text("UPDATE table_columns SET column_name = :name WHERE id = 1"),
+        {"name": "revenue"},
+    )
+    session.execute(
+        text("UPDATE table_columns SET column_name = :name WHERE id = 2"),
+        {"name": "gross revenue total"},
+    )
+    result = discover_dataset(
+        GetDatasetInfoRequest(
+            identifier=1,
+            discovery={"section": "columns", "search": " revenue ", "page_size": 1},
+        )
+    )
+    assert [item.column_name for item in result.items] == ["gross revenue total"]
+    assert result.has_more is False
+    assert result.next_page is None
+
+
+def test_blank_metric_discovery_search_is_absent(
+    catalog: tuple[object, list[str]],
+) -> None:
+    """Whitespace-only metric searches must not add a SQL LIKE predicate."""
+    _, statements = catalog
+    statements.clear()
+    result = discover_dataset(
+        GetDatasetInfoRequest(
+            identifier=1,
+            discovery={"section": "metrics", "search": "  \t ", "page_size": 100},
+        )
+    )
+    assert len(result.items) == 30
+    assert not any("LIKE" in statement.upper() for statement in statements)
+
+
+@pytest.mark.parametrize(
+    "currency", [None, {}, {"symbol": "EUR", "symbolPosition": "suffix"}]
+)
+def test_metric_discovery_projects_currency(catalog, session, currency) -> None:
+    """Paged SQL reads expose currency only when a symbol exists."""
+    metrics = Table("sql_metrics", MetaData(), autoload_with=session.connection())
+    session.execute(metrics.update().where(metrics.c.id == 1).values(currency=currency))
+    result = discover_dataset(
+        GetDatasetInfoRequest(
+            identifier=1, discovery={"section": "metrics", "page_size": 1}
+        )
+    )
+    data = result.model_dump(mode="json")
+    assert data["items"][0]["d3format"] == ".2f"
+    if currency:
+        assert data["items"][0]["currency"] == currency
+    else:
+        assert "currency" not in data["items"][0]
+    assert data["has_more"] is True

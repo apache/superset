@@ -31,6 +31,10 @@ import {
   CurrentYear,
   CurrentQuarter,
   CurrentDay,
+  WeekToDate,
+  MonthToDate,
+  QuarterToDate,
+  YearToDate,
 } from 'src/explore/components/controls/DateFilterControl/types';
 import { CheckboxOptionType } from '@superset-ui/core/components/Radio';
 import { extendedDayjs } from '@superset-ui/core/utils/dates';
@@ -68,9 +72,13 @@ export const CALENDAR_RANGE_VALUES_SET = new Set(
 export const CURRENT_RANGE_OPTIONS: CheckboxOptionType[] = [
   { value: CurrentDay, label: t('Current day') },
   { value: CurrentWeek, label: t('Current week') },
+  { value: WeekToDate, label: t('week to date') },
   { value: CurrentMonth, label: t('Current month') },
+  { value: MonthToDate, label: t('month to date') },
   { value: CurrentQuarter, label: t('Current quarter') },
+  { value: QuarterToDate, label: t('quarter to date') },
   { value: CurrentYear, label: t('Current year') },
+  { value: YearToDate, label: t('year to date') },
 ];
 export const CURRENT_RANGE_VALUES_SET = new Set(
   CURRENT_RANGE_OPTIONS.map(value => value.value),
@@ -129,9 +137,13 @@ export const CALENDAR_RANGE_SET: Set<CalendarRangeType> = new Set([
 export const CURRENT_CALENDAR_RANGE_SET: Set<CurrentRangeType> = new Set([
   CurrentDay,
   CurrentWeek,
+  WeekToDate,
   CurrentMonth,
+  MonthToDate,
   CurrentQuarter,
+  QuarterToDate,
   CurrentYear,
+  YearToDate,
 ]);
 
 export const DAYJS_FORMAT = 'YYYY-MM-DD[T]HH:mm:ss';

@@ -37,6 +37,7 @@ from superset.models.helpers import (
     template_params_for_access_check,
 )
 from superset.sql.parse import Table
+from superset.time_range_limits.policy import check_restored_limits
 
 
 class RestoreDatasetVersionCommand(BaseRestoreVersionCommand):
@@ -96,3 +97,9 @@ class RestoreDatasetVersionCommand(BaseRestoreVersionCommand):
             # fail closed, since the SQL's executed tables can't be resolved
             # to authorize them.
             raise self.forbidden_exc() from ex
+
+    def _before_revert(self, entity: SqlaTable) -> str | None:
+        return entity.extra
+
+    def _after_revert(self, entity: SqlaTable, live: str | None) -> None:
+        check_restored_limits(entity.extra, live, "dataset", "extra.time_range_limits")

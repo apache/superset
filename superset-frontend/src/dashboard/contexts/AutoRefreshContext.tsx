@@ -33,6 +33,7 @@ export interface AutoRefreshContextValue {
   setIsAutoRefreshing: (value: boolean) => void;
   setRefreshInFlight: (value: boolean) => void;
   startAutoRefresh: (chartIds?: number[]) => void;
+  removeAutoRefreshChart: (chartId: number) => void;
   endAutoRefresh: () => void;
 }
 
@@ -43,6 +44,7 @@ const AutoRefreshContext = createContext<AutoRefreshContextValue>({
   setIsAutoRefreshing: () => {},
   setRefreshInFlight: () => {},
   startAutoRefresh: () => {},
+  removeAutoRefreshChart: () => {},
   endAutoRefresh: () => {},
 });
 
@@ -68,6 +70,12 @@ export const AutoRefreshProvider: FC<AutoRefreshProviderProps> = ({
     setIsAutoRefreshing(true);
   }, []);
 
+  const removeAutoRefreshChart = useCallback((chartId: number) => {
+    setAutoRefreshingChartIds(chartIds =>
+      chartIds.filter(id => id !== chartId),
+    );
+  }, []);
+
   const endAutoRefresh = useCallback(() => {
     setIsAutoRefreshing(false);
     setAutoRefreshingChartIds([]);
@@ -81,6 +89,7 @@ export const AutoRefreshProvider: FC<AutoRefreshProviderProps> = ({
       setIsAutoRefreshing,
       setRefreshInFlight,
       startAutoRefresh,
+      removeAutoRefreshChart,
       endAutoRefresh,
     }),
     [
@@ -88,6 +97,7 @@ export const AutoRefreshProvider: FC<AutoRefreshProviderProps> = ({
       isRefreshInFlight,
       autoRefreshingChartIds,
       startAutoRefresh,
+      removeAutoRefreshChart,
       endAutoRefresh,
     ],
   );

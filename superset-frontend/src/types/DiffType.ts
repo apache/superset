@@ -17,10 +17,12 @@
  * under the License.
  */
 export type FilterItemType = {
-  comparator?: string | string[];
+  comparator?: string | string[] | number | boolean | null;
   subject: string;
   operator: string;
   label?: string;
+  expressionType?: string;
+  sqlExpression?: string | null;
 };
 
 export type DiffItemType<

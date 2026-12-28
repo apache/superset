@@ -74,6 +74,9 @@ class SoftDeleteBinding:
     forbidden: type[Exception]
     delete_failed: type[Exception]
     impact_collector: ImpactCollector | None = None
+    #: Who may purge. ``None`` means editors and admins; an entity without
+    #: editors supplies the predicate that already decides who may delete it.
+    can_purge: Callable[[Any], bool] | None = None
 
 
 class PurgeArchivedCommand(BaseCommand):
@@ -198,10 +201,14 @@ class PurgeArchivedCommand(BaseCommand):
                 f"Row with uuid={self._model_uuid!r} is not soft-deleted; "
                 "nothing to purge"
             )
-        try:
-            security_manager.raise_for_editorship(model)
-        except SupersetSecurityException as ex:
-            raise self._binding.forbidden() from ex
+        if self._binding.can_purge is not None:
+            if not self._binding.can_purge(model):
+                raise self._binding.forbidden()
+        else:
+            try:
+                security_manager.raise_for_editorship(model)
+            except SupersetSecurityException as ex:
+                raise self._binding.forbidden() from ex
         self._model = model
 
     def preview_dataset_impact(self) -> DatasetPurgeImpact:

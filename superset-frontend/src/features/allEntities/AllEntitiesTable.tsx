@@ -18,6 +18,7 @@
  */
 import { extendedDayjs } from '@superset-ui/core/utils/dates';
 import { t } from '@apache-superset/core/translation';
+import { isFeatureEnabled, FeatureFlag } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
 import {
   TableView,
@@ -26,6 +27,7 @@ import {
 import { EmptyState } from '@superset-ui/core/components';
 import { TagsList, type TagType } from 'src/components';
 import { SubjectPile } from 'src/features/subjects/SubjectPile';
+import { ViewersCell } from 'src/features/subjects/ViewersCell';
 import { TaggedObject, TaggedObjects } from 'src/types/TaggedObject';
 import { Typography } from '@superset-ui/core/components/Typography';
 import { ensureAppRoot } from 'src/utils/navigationUtils';
@@ -60,6 +62,50 @@ interface AllEntitiesTableProps {
   canEditTag: boolean;
 }
 
+// Cells live at module level so React keeps the same component between renders.
+interface EntityCellProps {
+  row: {
+    original: Partial<
+      Pick<TaggedObject, 'tags' | 'editors' | 'viewers' | 'published'>
+    >;
+  };
+}
+
+// Only show custom type tags
+const TagsCell = ({
+  row: {
+    original: { tags = [] },
+  },
+}: EntityCellProps) => (
+  <TagsList
+    tags={tags.filter(
+      (tag: TagType) =>
+        tag.type !== undefined && ['TagType.custom', 1].includes(tag.type),
+    )}
+    maxTags={MAX_TAGS_TO_SHOW}
+  />
+);
+
+const EditorsCell = ({
+  row: {
+    original: { editors = [] },
+  },
+}: EntityCellProps) => <SubjectPile subjects={editors} />;
+
+// The tag API always sends no viewers for saved queries, so "All users" would
+// be wrong for them: they get a plain list instead of a ViewersCell.
+const QueryViewersCell = ({
+  row: {
+    original: { viewers = [] },
+  },
+}: EntityCellProps) => <SubjectPile subjects={viewers} />;
+
+const EntityViewersCell = ({
+  row: {
+    original: { viewers = [], published },
+  },
+}: EntityCellProps) => <ViewersCell viewers={viewers} published={published} />;
+
 export default function AllEntitiesTable({
   search: _search = '',
   setShowTagModal,
@@ -81,6 +127,8 @@ export default function AllEntitiesTable({
       modified: o.changed_on ? extendedDayjs.utc(o.changed_on).fromNow() : '',
       tags: o.tags,
       editors: o.editors,
+      viewers: o.viewers,
+      published: o.published,
     }));
 
     return (
@@ -96,43 +144,37 @@ export default function AllEntitiesTable({
             id: type,
           },
           {
-            Cell: ({
-              row: {
-                original: { tags = [] },
-              },
-            }: {
-              row: {
-                original: {
-                  tags: TagType[];
-                };
-              };
-            }) => (
-              // Only show custom type tags
-              <TagsList
-                tags={tags.filter(
-                  (tag: TagType) =>
-                    tag.type !== undefined &&
-                    ['TagType.custom', 1].includes(tag.type),
-                )}
-                maxTags={MAX_TAGS_TO_SHOW}
-              />
-            ),
+            Cell: TagsCell,
             Header: t('Tags'),
             accessor: 'tags',
             disableSortBy: true,
             id: 'tags',
           },
           {
-            Cell: ({
-              row: {
-                original: { editors = [] },
-              },
-            }: any) => <SubjectPile subjects={editors} />,
+            Cell: EditorsCell,
             Header: t('Editors'),
             accessor: 'editors',
             disableSortBy: true,
             size: 'xl',
             id: 'editors',
+          },
+          ...(isFeatureEnabled(FeatureFlag.EnableViewers)
+            ? [
+                {
+                  Cell: type === 'query' ? QueryViewersCell : EntityViewersCell,
+                  Header: t('Viewers'),
+                  accessor: 'viewers',
+                  disableSortBy: true,
+                  size: 'xl',
+                  id: 'viewers',
+                },
+              ]
+            : []),
+          {
+            accessor: 'modified',
+            Header: t('Last modified'),
+            disableSortBy: true,
+            id: 'modified',
           },
         ]}
       />

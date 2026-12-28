@@ -125,6 +125,7 @@ test('removes null values when showNullValues is false', () => {
 test.each([
   TimeGranularity.MONTH,
   TimeGranularity.QUARTER,
+  TimeGranularity.QUARTER_YEAR,
   TimeGranularity.YEAR,
 ])('smart_date labels distinguish %s buckets across years', grain => {
   const month = grain === TimeGranularity.YEAR ? 0 : 9;
@@ -157,6 +158,12 @@ test.each([
       series: { data: { name: string; records: number[] }[] }[];
     }
   ).series[0].data;
+  if (
+    grain === TimeGranularity.QUARTER ||
+    grain === TimeGranularity.QUARTER_YEAR
+  ) {
+    expect(nodes.map(node => node.name)).toEqual(['2023 Q4', '2024 Q4']);
+  }
   expect(nodes[0].name).toContain('2023');
   expect(nodes[1].name).toContain('2024');
   expect(nodes[0].name).not.toBe(nodes[1].name);

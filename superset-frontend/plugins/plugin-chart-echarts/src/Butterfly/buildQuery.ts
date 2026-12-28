@@ -35,6 +35,7 @@ export default function buildQuery(formData: QueryFormData) {
     metrics: baseMetrics,
     timeseriesLimitMetric: ensureIsArray(formData.orderby)[0],
     order_desc: formData.order_desc,
+    datasource: formData.datasource,
   });
   const resolvedOrderby: QueryFormOrderBy[] | undefined = orderby.length
     ? orderby

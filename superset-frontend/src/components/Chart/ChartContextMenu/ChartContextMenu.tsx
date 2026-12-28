@@ -88,6 +88,10 @@ export interface ChartContextMenuRef {
   ) => void;
 }
 
+function ChartContextMenuDropdown({ menu }: { menu: ReactNode }) {
+  return <div data-test="chart-context-menu">{menu}</div>;
+}
+
 const ChartContextMenu = (
   {
     id,
@@ -464,6 +468,11 @@ const ChartContextMenu = (
     [open],
   );
 
+  const renderDropdown = useCallback(
+    (menu: ReactNode) => <ChartContextMenuDropdown menu={menu} />,
+    [],
+  );
+
   return ReactDOM.createPortal(
     <>
       <Dropdown
@@ -478,9 +487,7 @@ const ChartContextMenu = (
             onClose();
           },
         }}
-        dropdownRender={menu => (
-          <div data-test="chart-context-menu">{menu}</div>
-        )}
+        dropdownRender={renderDropdown}
         trigger={['click']}
         onOpenChange={value => {
           visibleRef.current = value;

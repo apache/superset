@@ -29,3 +29,8 @@ class SqlLabPermalinkCreateFailedError(CreateFailedError):
 
 class SqlLabPermalinkGetFailedError(CommandException):
     message = _("An error occurred while accessing the copy link.")
+
+
+class SqlLabPermalinkInvalidKeyError(SqlLabPermalinkGetFailedError):
+    status = 404
+    message = _("Invalid permalink key")

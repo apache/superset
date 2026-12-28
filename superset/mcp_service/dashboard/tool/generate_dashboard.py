@@ -22,7 +22,7 @@ This tool creates a new dashboard with specified charts and layout configuration
 """
 
 import logging
-from typing import Annotated, Any, Dict, List
+from typing import Annotated, Any
 
 from fastmcp import Context
 from flask import g
@@ -46,16 +46,20 @@ from superset.mcp_service.dashboard.schemas import (
     serialize_chart_summary,
     serialize_tag_object,
 )
+from superset.mcp_service.dashboard.tool.governance_utils import (
+    time_range_limits_error,
+)
 from superset.mcp_service.privacy import user_can_view_data_model_metadata
 from superset.mcp_service.system.schemas import serialize_subject_object
 from superset.mcp_service.utils.response_utils import humanize_timestamp
 from superset.mcp_service.utils.url_utils import get_superset_base_url
+from superset.time_range_limits.telemetry import limit_path
 from superset.utils import json
 
 logger = logging.getLogger(__name__)
 
 
-def _create_dashboard_layout(chart_objects: List[Any]) -> Dict[str, Any]:
+def _create_dashboard_layout(chart_objects: list[Any]) -> dict[str, Any]:
     """
     Create a simple dashboard layout with charts arranged in a grid.
 
@@ -65,7 +69,7 @@ def _create_dashboard_layout(chart_objects: List[Any]) -> Dict[str, Any]:
     Args:
         chart_objects: List of Chart ORM objects (not IDs)
     """
-    layout: Dict[str, Any] = {}
+    layout: dict[str, Any] = {}
 
     # Grid configuration based on real Superset dashboard patterns
     # Use 2-chart rows with medium-sized charts (like existing dashboards)
@@ -118,7 +122,6 @@ def _create_dashboard_layout(chart_objects: List[Any]) -> Dict[str, Any]:
                 "type": "COLUMN",
             }
 
-        # Create row containing the columns
         layout[row_id] = {
             "children": column_keys,
             "id": row_id,
@@ -127,7 +130,6 @@ def _create_dashboard_layout(chart_objects: List[Any]) -> Dict[str, Any]:
             "type": "ROW",
         }
 
-    # Add GRID container
     layout["GRID_ID"] = {
         "children": row_ids,
         "id": "GRID_ID",
@@ -135,14 +137,12 @@ def _create_dashboard_layout(chart_objects: List[Any]) -> Dict[str, Any]:
         "type": "GRID",
     }
 
-    # Add root layout container
     layout["ROOT_ID"] = {
         "children": ["GRID_ID"],
         "id": "ROOT_ID",
         "type": "ROOT",
     }
 
-    # Add dashboard version
     layout["DASHBOARD_VERSION_KEY"] = "v2"
 
     return layout
@@ -152,7 +152,7 @@ _DEFAULT_DASHBOARD_TITLE = "Dashboard"
 _MAX_TITLE_LENGTH = 150
 
 
-def _generate_title_from_charts(chart_objects: List[Any]) -> str:
+def _generate_title_from_charts(chart_objects: list[Any]) -> str:
     """
     Build a descriptive dashboard title from the included chart names.
 
@@ -198,6 +198,7 @@ def _generate_title_from_charts(chart_objects: List[Any]) -> str:
         openWorldHint=False,
     ),
 )
+@limit_path("mcp")
 def generate_dashboard(  # noqa: C901
     request: Annotated[
         GenerateDashboardRequest,
@@ -287,7 +288,6 @@ def generate_dashboard(  # noqa: C901
                         ),
                     )
 
-        # Create dashboard layout with chart objects.
         # If the caller provided an explicit position_json, use its
         # children/meta as given; otherwise auto-generate a packed-grid
         # layout from the chart ids (which already carries correct parents).
@@ -339,7 +339,7 @@ def generate_dashboard(  # noqa: C901
             # When the caller supplied json_metadata_overrides, merge those
             # in shallowly so the LLM can override label_colors / color_scheme
             # / cross_filters_enabled without re-specifying the whole shape.
-            json_metadata_dict: Dict[str, Any] = {
+            json_metadata_dict: dict[str, Any] = {
                 "filter_scopes": {},
                 "expanded_slices": {},
                 "refresh_frequency": 0,
@@ -359,6 +359,14 @@ def generate_dashboard(  # noqa: C901
                 "chart_configuration": {},
             }
             if request.json_metadata_overrides:
+                if limits_error := time_range_limits_error(
+                    request.json_metadata_overrides, None
+                ):
+                    return GenerateDashboardResponse(
+                        dashboard=None,
+                        dashboard_url=None,
+                        error=limits_error[1],
+                    )
                 json_metadata_dict.update(request.json_metadata_overrides)
             json_metadata = json.dumps(json_metadata_dict)
 
@@ -437,8 +445,7 @@ def generate_dashboard(  # noqa: C901
                 # scans both the Postgres constraint name
                 # (``dashboards_slug_key``) and the SQLite phrasing
                 # (``UNIQUE constraint failed: dashboards.slug``).
-                err_text = str(db_err).lower()
-                if request.slug and "slug" in err_text:
+                if request.slug and "slug" in str(db_err).lower():
                     return GenerateDashboardResponse(
                         dashboard=None,
                         dashboard_url=None,
@@ -483,13 +490,8 @@ def generate_dashboard(  # noqa: C901
             f"{get_superset_base_url()}/dashboard/{dashboard.slug or dashboard.id}/"
         )
 
-        # Re-fetch with eager-loaded relationships for serialization.
-        # The preceding commit may invalidate the session in multi-tenant
-        # environments, causing "Can't reconnect until invalid transaction
-        # is rolled back".  Wrap the DAO re-fetch in try/except; on failure,
-        # return a minimal response using only scalar attributes that are
-        # already loaded — relationship fields (editors, tags, slices) would
-        # trigger lazy-loading on the same dead session.
+        # Return scalar fields if the re-fetch fails with a database error.
+        # See docs/decisions/mcp-post-commit-responses.md.
         from superset.daos.dashboard import DashboardDAO
 
         try:

@@ -72,7 +72,7 @@ test('returns a setter for filterBar width that stores the state in localStorage
 
   act(() => setter(expectedWidth));
 
-  const updatedWidth = result.current[0];
+  const [updatedWidth] = result.current;
   const widthsMap = getItem(LocalStorageKeys.CommonResizableSidebarWidths, {});
   expect(widthsMap[id]).toEqual(expectedWidth);
   expect(widthsMap[otherDashboardId]).toEqual(otherDashboardWidth);

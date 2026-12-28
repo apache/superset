@@ -116,6 +116,24 @@ export declare function registerView<Props = {}>(
 ): Disposable;
 
 /**
+ * The props a list-view location supplies to the component registered there.
+ *
+ * Unlike locations rendered once, these render the same component per row,
+ * which has no other way to know which row it is in.
+ */
+export interface ListViewItemProps {
+  /** The primary key of the item in the row being rendered. */
+  assetId: number;
+  /**
+   * `true` when the row sits in a list of archived items -- the asset keeps
+   * this `assetId` but cannot be opened until someone recovers it. Absent on
+   * ordinary list views, which render the same component. Check it before
+   * offering anything that acts on the asset, or calling it live.
+   */
+  archived?: boolean;
+}
+
+/**
  * Retrieves all views registered at a specific location.
  *
  * @param location The location to retrieve registered views for (e.g. "sqllab.panels").

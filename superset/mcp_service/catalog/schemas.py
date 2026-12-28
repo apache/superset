@@ -65,13 +65,16 @@ class GetCatalogRequest(BaseModel):
     cursor: str | None = Field(
         None,
         max_length=CATALOG_MAX_CURSOR_LENGTH,
-        description="Opaque next_cursor from a previous call with the same "
-        "asset_type and search; omit for the first page",
+        description="Previous next_cursor for the same asset_type, search and "
+        "search_metadata. Omit for the first page.",
     )
     search: str | None = Field(
         None,
         max_length=CATALOG_MAX_SEARCH_LENGTH,
         description="Case-insensitive substring match on the asset name",
+    )
+    search_metadata: bool = Field(
+        False, description="Also match descriptions and dashboard slugs"
     )
 
     @field_validator("search")

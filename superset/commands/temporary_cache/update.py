@@ -19,6 +19,8 @@ from abc import ABC, abstractmethod
 from functools import partial
 from typing import Optional
 
+from redis.exceptions import RedisError
+
 from superset.commands.base import BaseCommand
 from superset.commands.temporary_cache.exceptions import TemporaryCacheUpdateFailedError
 from superset.commands.temporary_cache.parameters import CommandParameters
@@ -37,7 +39,17 @@ class UpdateTemporaryCacheCommand(BaseCommand, ABC):
     @transaction(on_error=partial(on_error, reraise=TemporaryCacheUpdateFailedError))
     def run(self) -> Optional[str]:
         self.validate()
-        return self.update(self._parameters)
+        try:
+            return self.update(self._parameters)
+        except (RedisError, OSError) as ex:
+            # A cache-backend connection/timeout error (e.g. a Redis socket
+            # timeout) is transient and shouldn't surface as an unhandled
+            # 500 to the client; degrade to the same typed error the
+            # SQLAlchemy path already raises via the @transaction decorator.
+            logger.warning(
+                "Cache backend error while running update command", exc_info=True
+            )
+            raise TemporaryCacheUpdateFailedError() from ex
 
     def validate(self) -> None:
         pass

@@ -20,6 +20,15 @@ from io import BytesIO
 from typing import Any
 from zipfile import is_zipfile, ZIP_DEFLATED, ZipFile
 
+import pytest
+from pytest_mock import MockerFixture
+
+from superset import security_manager
+from superset.commands.exceptions import CommandException
+from superset.commands.theme.exceptions import (
+    SystemThemeInUseError,
+    ThemeDeleteFailedError,
+)
 from superset.themes.api import ThemeRestApi
 from superset.themes.schemas import ThemePostSchema, ThemePutSchema
 from superset.utils import json
@@ -199,3 +208,71 @@ def test_import_theme_corrupt_member(
 
     assert response.status_code == 422
     assert response.json["errors"][0]["message"] == "Invalid or corrupted ZIP file"
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [SystemThemeInUseError(), ThemeDeleteFailedError()],
+)
+def test_delete_theme_returns_curated_message(
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    exception: CommandException,
+) -> None:
+    """
+    Theme delete errors carry fixed, translated messages, which are returned
+    to the client as-is.
+    """
+    mocker.patch(
+        "superset.themes.api.DeleteThemeCommand.run",
+        side_effect=exception,
+    )
+
+    response = client.delete("/api/v1/theme/1")
+
+    assert response.status_code == 422
+    assert response.json["message"] == exception.message
+
+
+@pytest.mark.parametrize(
+    "method, url, command",
+    [
+        ("put", "/api/v1/theme/1/set_system_default", "SetSystemDefaultThemeCommand"),
+        ("put", "/api/v1/theme/1/set_system_dark", "SetSystemDarkThemeCommand"),
+        (
+            "delete",
+            "/api/v1/theme/unset_system_default",
+            "ClearSystemDefaultThemeCommand",
+        ),
+        ("delete", "/api/v1/theme/unset_system_dark", "ClearSystemDarkThemeCommand"),
+    ],
+)
+def test_system_theme_unexpected_error_is_logged_not_returned(
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    method: str,
+    url: str,
+    command: str,
+) -> None:
+    """
+    Unexpected errors in the system theme endpoints are logged server-side and
+    the client gets a generic message instead of the raw exception text.
+    """
+    mocker.patch.object(security_manager, "is_admin", return_value=True)
+    mocker.patch.dict(
+        client.application.config, {"ENABLE_UI_THEME_ADMINISTRATION": True}
+    )
+    mocker.patch(
+        f"superset.themes.api.{command}.run",
+        side_effect=Exception("/internal/path secret detail"),
+    )
+    logger = mocker.patch("superset.themes.api.logger")
+
+    response = getattr(client, method)(url)
+
+    assert response.status_code == 422
+    assert response.json["message"] == "An error occurred while processing the request."
+    assert "secret" not in response.get_data(as_text=True)
+    logger.exception.assert_called_once()

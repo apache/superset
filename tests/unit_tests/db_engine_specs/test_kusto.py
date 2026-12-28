@@ -19,9 +19,10 @@ from datetime import datetime
 from typing import Optional
 
 import pytest
+import sqlglot
 from sqlalchemy import column
 
-from superset.db_engine_specs.kusto import KustoKqlEngineSpec
+from superset.db_engine_specs.kusto import KustoKqlEngineSpec, KustoSqlEngineSpec
 from superset.sql.parse import SQLScript
 from tests.unit_tests.db_engine_specs.utils import assert_convert_dttm
 from tests.unit_tests.fixtures.common import dttm  # noqa: F401
@@ -123,12 +124,21 @@ def test_sql_convert_dttm(
     "in_duration,expected_result",
     [
         ("PT1S", "bin(temporal,1s)"),
+        ("PT5S", "bin(temporal,5s)"),
         ("PT1M", "bin(temporal,1m)"),
         ("PT5M", "bin(temporal,5m)"),
+        ("PT10M", "bin(temporal,10m)"),
+        ("PT15M", "bin(temporal,15m)"),
         ("PT1H", "bin(temporal,1h)"),
+        ("PT6H", "bin(temporal,6h)"),
         ("P1D", "startofday(temporal)"),
         ("P1W", "startofweek(temporal)"),
         ("P1M", "startofmonth(temporal)"),
+        (
+            "P3M",
+            "make_datetime(getyear(temporal), "
+            "toint((getmonth(temporal) - 1) / 3 * 3 + 1), 1)",
+        ),
         ("P1Y", "startofyear(temporal)"),
     ],
 )
@@ -139,6 +149,38 @@ def test_timegrain_expressions(in_duration: str, expected_result: str) -> None:
         col=col, pdf=None, time_grain=in_duration
     )
     assert str(actual_result) == expected_result
+
+
+@pytest.mark.parametrize(
+    "time_grain",
+    [grain for grain in KustoSqlEngineSpec._time_grain_expressions if grain],
+)
+def test_sql_timegrain_expressions_are_valid_tsql(time_grain: str) -> None:
+    """
+    Every KustoSQL time grain expression must parse as T-SQL.
+    """
+    actual_result = KustoSqlEngineSpec.get_timestamp_expr(
+        col=column("temporal"), pdf=None, time_grain=time_grain
+    )
+    sqlglot.parse_one(f"SELECT {actual_result}", read="tsql")
+
+
+def test_sql_timegrain_thirty_minutes() -> None:
+    actual_result = KustoSqlEngineSpec.get_timestamp_expr(
+        col=column("temporal"), pdf=None, time_grain="PT30M"
+    )
+    assert str(actual_result) == (
+        "DATEADD(minute, DATEDIFF(minute, 0, temporal) / 30 * 30, 0)"
+    )
+
+
+def test_sql_timegrain_second() -> None:
+    actual_result = KustoSqlEngineSpec.get_timestamp_expr(
+        col=column("temporal"), pdf=None, time_grain="PT1S"
+    )
+    assert " ".join(str(actual_result).split()) == (
+        "DATEADD(second, DATEDIFF(second, '2000-01-01', temporal), '2000-01-01')"
+    )
 
 
 def test_epoch_to_dttm() -> None:

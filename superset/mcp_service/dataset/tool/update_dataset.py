@@ -34,8 +34,17 @@ from superset.mcp_service.dataset.schemas import (
     UpdateDatasetRequest,
     UpdateDatasetResponse,
 )
+from superset.mcp_service.utils.tool_errors import (
+    report_tool_error,
+    safe_error,
+    tool_error_message,
+)
 
 logger = logging.getLogger(__name__)
+
+
+# Properties that must name one of the dataset's columns.
+COLUMN_REFERENCES = ("main_dttm_col", "currency_code_column")
 
 
 def _column_names(dataset: Any) -> set[str]:
@@ -51,14 +60,6 @@ def _rollback() -> None:
         db.session.rollback()  # pylint: disable=consider-using-transaction
     except SQLAlchemyError:
         logger.warning("Database rollback failed during update_dataset error handling")
-
-
-def _sync_error_message(ex: Exception) -> str:
-    # Raw SQLAlchemy text can leak SQL or connection details; Superset
-    # exception messages are user-facing by design.
-    if isinstance(ex, SQLAlchemyError):
-        return "a database error occurred"
-    return str(ex)
 
 
 @tool(
@@ -84,8 +85,8 @@ async def update_dataset(  # noqa: C901
     For existing semantic views, use list_metrics for discovery and get_table
     for queries.
 
-    Update a dataset's name, SQL, description, default datetime column or cache
-    timeout, and optionally re-sync its columns from the data source.
+    Update a dataset's name, SQL, description, datetime or currency column or
+    cache timeout, and optionally re-sync its columns from the data source.
 
     Only the properties you pass are changed. ``sql`` applies to virtual
     datasets only. When ``sql`` changes, columns are re-synced from the new
@@ -99,11 +100,11 @@ async def update_dataset(  # noqa: C901
     fail until they are updated. ``warnings`` reports problems that did not
     undo the update, e.g. a column re-sync that failed after the SQL was saved.
 
-    ``main_dttm_col`` must name one of the dataset's columns. Without a column
-    re-sync, an unknown name rejects the whole call. With a re-sync, the name
-    can only be checked once the new SQL is saved and its columns are known:
-    if it is not among them, the rest of the update stays saved and
-    ``warnings`` says that ``main_dttm_col`` was not changed.
+    ``main_dttm_col`` and ``currency_code_column`` must name one of the dataset's
+    columns. Without a column re-sync, an unknown name rejects the whole call.
+    With a re-sync, the name can only be checked once the new SQL is saved and
+    its columns are known: if it is not among them, the rest of the update stays
+    saved and ``warnings`` says that the property was not changed.
 
     Workflow:
     1. Call get_dataset_info to inspect the dataset
@@ -198,18 +199,19 @@ async def update_dataset(  # noqa: C901
             else "sql" in updates and updates["sql"] != dataset.sql
         )
 
-        # A new default datetime column is checked against the columns the
-        # dataset will have once the update is done: the current ones, or the
+        # A new column reference is checked against the columns the dataset
+        # will have once the update is done: the current ones, or the
         # re-synced ones, in which case it is applied after the sync.
-        pending_dttm_col = None
-        if updates.get("main_dttm_col") is not None:
+        pending_references: dict[str, str] = {}
+        for field in COLUMN_REFERENCES:
+            if (column := updates.get(field)) is None:
+                continue
             if sync_columns:
-                pending_dttm_col = updates.pop("main_dttm_col")
-            elif updates["main_dttm_col"] not in _column_names(dataset):
-                dttm_col = updates["main_dttm_col"]
+                pending_references[field] = updates.pop(field)
+            elif column not in _column_names(dataset):
                 return UpdateDatasetResponse(
                     dataset_id=dataset_id,
-                    error=f"main_dttm_col '{dttm_col}' is not a column of this "
+                    error=f"{field} '{column}' is not a column of this "
                     "dataset. Use get_dataset_info to list its columns.",
                 )
 
@@ -250,55 +252,63 @@ async def update_dataset(  # noqa: C901
                         "the dataset's SQL."
                     )
             except (SupersetException, SQLAlchemyError) as ex:
-                await ctx.warning(
-                    "Dataset column sync failed: %s: %s" % (type(ex).__name__, ex)
+                await report_tool_error(
+                    ctx,
+                    "Dataset column sync failed",
+                    ex,
+                    level="warning",
+                    dataset_id=dataset_id,
                 )
+                reason = safe_error(ex).message
                 warnings.append(
                     "The update was saved, but re-syncing columns failed "
-                    f"({_sync_error_message(ex)}). The column list may not "
+                    f"({reason}). The column list may not "
                     "match the dataset's SQL; retry with sync_columns=true."
                 )
 
-        if pending_dttm_col is not None:
-            if not columns_synced:
+        for field in COLUMN_REFERENCES:
+            current = getattr(dataset, field)
+            if (column := pending_references.get(field)) is None:
+                if columns_synced and current and current not in _column_names(dataset):
+                    # The refresh only fills main_dttm_col, and only when it is
+                    # empty, so a column dropped by the new SQL is left dangling.
+                    warnings.append(
+                        f"{field} '{current}' is no longer a column "
+                        f"of the dataset; set {field} to one of its current columns."
+                    )
+            elif not columns_synced:
                 warnings.append(
-                    f"main_dttm_col was not changed to '{pending_dttm_col}' "
+                    f"{field} was not changed to '{column}' "
                     "because the columns could not be re-synced."
                 )
-            elif pending_dttm_col not in _column_names(dataset):
+            elif column not in _column_names(dataset):
                 warnings.append(
-                    f"main_dttm_col was not changed: '{pending_dttm_col}' is not "
+                    f"{field} was not changed: '{column}' is not "
                     "a column of the dataset after the update."
                 )
             else:
                 try:
                     with event_logger.log_context(action="mcp.update_dataset.update"):
                         dataset = UpdateDatasetCommand(
-                            dataset_id, {"main_dttm_col": pending_dttm_col}
+                            dataset_id, {field: column}
                         ).run()
-                    updated_properties = sorted({*updated_properties, "main_dttm_col"})
+                    updated_properties = sorted({*updated_properties, field})
                 except (SupersetException, SQLAlchemyError) as ex:
                     # The earlier update and the column re-sync are already
                     # committed, so this is a partial success, not a failure.
-                    await ctx.warning(
-                        "Setting main_dttm_col failed: %s: %s" % (type(ex).__name__, ex)
+                    await report_tool_error(
+                        ctx,
+                        f"Setting {field} failed",
+                        ex,
+                        level="warning",
+                        dataset_id=dataset_id,
                     )
+                    reason = safe_error(ex).message
                     warnings.append(
-                        f"main_dttm_col was not changed to '{pending_dttm_col}' "
-                        f"({_sync_error_message(ex)}); the rest of the update "
+                        f"{field} was not changed to '{column}' "
+                        f"({reason}); the rest of the update "
                         "was saved."
                     )
-        elif (
-            columns_synced
-            and dataset.main_dttm_col
-            and dataset.main_dttm_col not in _column_names(dataset)
-        ):
-            # The refresh only fills main_dttm_col when it is empty, so a
-            # default datetime column dropped by the new SQL is left dangling.
-            warnings.append(
-                f"main_dttm_col '{dataset.main_dttm_col}' is no longer a column "
-                "of the dataset; set main_dttm_col to one of its current columns."
-            )
 
         await ctx.info(
             "Dataset updated: dataset_id=%s, properties=%s, columns_synced=%s"
@@ -341,10 +351,17 @@ async def update_dataset(  # noqa: C901
         await ctx.warning("Dataset validation failed: %s" % (messages,))
         return UpdateDatasetResponse(error=str(messages))
     except DatasetUpdateFailedError as exc:
-        await ctx.error("Dataset update failed: %s" % (str(exc),))
-        return UpdateDatasetResponse(error=f"Failed to update dataset: {exc}")
+        await report_tool_error(
+            ctx, "Dataset update failed", exc, dataset_id=request.dataset_id
+        )
+        return UpdateDatasetResponse(
+            error=tool_error_message("Failed to update dataset", exc)
+        )
     except Exception as exc:
-        await ctx.error(
-            "Unexpected error updating dataset: %s: %s" % (type(exc).__name__, str(exc))
+        await report_tool_error(
+            ctx,
+            "Unexpected error updating dataset",
+            exc,
+            dataset_id=request.dataset_id,
         )
         raise

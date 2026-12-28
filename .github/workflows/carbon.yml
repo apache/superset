@@ -1,0 +1,70 @@
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+---
+name: Carbon estimate (jobs)
+
+on:  # yamllint disable-line rule:truthy
+  schedule:
+    - cron: '0 6 * * *' # daily
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  estimate:
+    if: github.repository == 'apache/superset'
+    runs-on: ubuntu-slim
+    permissions:
+      actions: read
+    steps:
+      - name: Aspen - GitHub Actions Carbon Estimator
+        id: aspen
+        uses: DigitalPebble/aspen@e5a2a8d9ce9c22dbb615a2056048733b782a96c8  # v1.6.0
+        with:
+          days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: aspen-badge
+          path: ${{ steps.aspen.outputs.badge-path }}
+          retention-days: 1
+
+  publish:
+    needs: estimate
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: aspen-badge
+
+      - name: Check the badge and publish it to the badges branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A shields.io endpoint file and nothing else: schema 1, a short
+          # label and message. Anything else stops here.
+          jq -s -e 'length == 1 and (.[0] | .schemaVersion == 1
+                 and (.label | type == "string" and length <= 40)
+                 and (.message | type == "string" and length <= 40))' badge.json > /dev/null
+          mkdir pub && jq '.' badge.json > pub/badge.json && cd pub
+          git init -q
+          git checkout -q --orphan badges
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add badge.json
+          git commit -q -m "chore: CI footprint badge"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" badges
