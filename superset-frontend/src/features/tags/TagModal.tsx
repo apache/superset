@@ -85,10 +85,12 @@ const TagModal: FC<TagModalProps> = ({
 
   const [tagName, setTagName] = useState<string>('');
   const [description, setDescription] = useState<string>('');
+  const [isLoadingObjects, setIsLoadingObjects] = useState<boolean>(false);
   const theme = useTheme();
 
   const isEditMode = !!editTag;
-  const disableSave = tagName.trim().length === 0;
+  // Saving replaces the tagged objects, so wait until they have loaded.
+  const disableSave = tagName.trim().length === 0 || isLoadingObjects;
 
   const clearResources = () => {
     setDashboardsToTag([]);
@@ -110,6 +112,11 @@ const TagModal: FC<TagModalProps> = ({
   };
 
   useEffect(() => {
+    // The modal stays mounted while closed: reload on every open, so that
+    // cancelled edits are dropped.
+    if (!show) return undefined;
+    // Set once the form is closed or switches to another tag.
+    let isStale = false;
     const resourceMap: { [key: string]: TaggableResourceOption[] } = {
       [TaggableResources.Dashboard]: [],
       [TaggableResources.Chart]: [],
@@ -127,23 +134,30 @@ const TagModal: FC<TagModalProps> = ({
       }
     };
     clearResources();
+    setIsLoadingObjects(isEditMode);
     if (isEditMode) {
       fetchObjectsByTagIds(
         { tagIds: [editTag.id], types: null },
         (data: Tag[]) => {
+          if (isStale) return;
           data.forEach(updateResourceOptions);
           setDashboardsToTag(resourceMap[TaggableResources.Dashboard]);
           setChartsToTag(resourceMap[TaggableResources.Chart]);
           setSavedQueriesToTag(resourceMap[TaggableResources.SavedQuery]);
+          setIsLoadingObjects(false);
         },
         (_error: Response) => {
+          if (isStale) return;
           addDangerToast('Error Fetching Tagged Objects');
         },
       );
       setTagName(editTag.name);
       setDescription(editTag.description);
     }
-  }, [editTag]);
+    return () => {
+      isStale = true;
+    };
+  }, [show, editTag]);
 
   const loadData = async (
     search: string,

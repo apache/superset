@@ -17,6 +17,7 @@
  * under the License.
  */
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -37,7 +38,7 @@ const mockedProps = {
   show: true,
 };
 
-const fetchEditFetchObjects = `glob:*/api/v1/tag/get_objects/?tags=*`;
+const fetchEditFetchObjects = `glob:*/api/v1/tag/get_objects/?tagIds=*`;
 
 afterEach(() => {
   fetchMock.removeRoutes();
@@ -166,7 +167,7 @@ test('loads all chart options across API pages when scrolling', async () => {
 });
 
 test('renders correctly in edit mode', () => {
-  fetchMock.get(fetchEditFetchObjects, [[]]);
+  fetchMock.get(fetchEditFetchObjects, { result: [] });
   const editTag: Tag = {
     id: 1,
     name: 'Test Tag',
@@ -192,8 +193,8 @@ test('renders correctly in edit mode', () => {
   );
 });
 
-test('requires a non-blank name to edit a tag', () => {
-  fetchMock.get(fetchEditFetchObjects, [[]]);
+test('requires a non-blank name to edit a tag', async () => {
+  fetchMock.get(fetchEditFetchObjects, { result: [] });
   const user = { id: 1, first_name: 'Joe', last_name: 'Smith' };
   const editTag: Tag = {
     id: 1,
@@ -210,7 +211,66 @@ test('requires a non-blank name to edit a tag', () => {
   const name = screen.getByRole('textbox', { name: 'Tag name' });
   const save = screen.getByRole('button', { name: 'Save' });
 
-  expect(save).toBeEnabled();
+  await waitFor(() => expect(save).toBeEnabled());
   fireEvent.change(name, { target: { value: '   ' } });
   expect(save).toBeDisabled();
+});
+
+const savedTag: Tag = {
+  id: 1,
+  name: 'Saved name',
+  description: 'Saved description',
+  type: 'dashboard',
+  changed_on_delta_humanized: '',
+  created_on_delta_humanized: '',
+  created_by: { id: 1, first_name: 'Joe', last_name: 'Smith' },
+  changed_by: { id: 1, first_name: 'Joe', last_name: 'Smith' },
+};
+
+const taggedChart = (name: string) => ({
+  result: [{ id: 2, name, type: 'chart' }],
+});
+
+test('reopening the edit form discards cancelled changes', async () => {
+  fetchMock.get('glob:*/api/v1/tag/get_objects/*', taggedChart('Saved chart'));
+  const { rerender } = render(<TagModal {...mockedProps} editTag={savedTag} />);
+  expect(await screen.findByText('Saved chart')).toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText('Tag name'), {
+    target: { value: 'Draft name' },
+  });
+  fireEvent.change(screen.getByLabelText('Tag description'), {
+    target: { value: 'Draft description' },
+  });
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  rerender(<TagModal {...mockedProps} editTag={savedTag} show={false} />);
+  rerender(<TagModal {...mockedProps} editTag={savedTag} />);
+
+  expect(screen.getByLabelText('Tag name')).toHaveValue(savedTag.name);
+  expect(screen.getByLabelText('Tag description')).toHaveValue(
+    savedTag.description,
+  );
+  expect(await screen.findByText('Saved chart')).toBeInTheDocument();
+});
+
+test('waits for the current tagged objects before allowing Save', async () => {
+  const responses: ((body: object) => void)[] = [];
+  fetchMock.get(
+    'glob:*/api/v1/tag/get_objects/*',
+    () => new Promise<object>(resolve => responses.push(resolve)),
+  );
+  const { rerender } = render(<TagModal {...mockedProps} editTag={savedTag} />);
+  rerender(<TagModal {...mockedProps} editTag={savedTag} show={false} />);
+  rerender(<TagModal {...mockedProps} editTag={savedTag} />);
+  await waitFor(() => expect(responses).toHaveLength(2));
+  const save = screen.getByRole('button', { name: 'Save' });
+
+  // the response requested by the cancelled form arrives late
+  await act(async () => responses[0](taggedChart('Stale chart')));
+  expect(screen.queryByText('Stale chart')).not.toBeInTheDocument();
+  expect(save).toBeDisabled();
+
+  await act(async () => responses[1](taggedChart('Current chart')));
+  expect(await screen.findByText('Current chart')).toBeInTheDocument();
+  expect(save).toBeEnabled();
 });
