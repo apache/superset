@@ -688,7 +688,7 @@ const Chart = (props: ChartProps) => {
           limitWarning =
             total === undefined
               ? t(
-                  '%s limit reached: it has only the first %s rows. Narrow the filters to get the rest.',
+                  '%s limit reached: it has the first %s rows, and there may be more. Narrow the filters to get the rest.',
                   fileKind,
                   rowLimit.toLocaleString(),
                 )
@@ -741,6 +741,8 @@ const Chart = (props: ChartProps) => {
 
       // one spinner message at a time: fetching, then downloading
       let progressId: string | undefined;
+      // stays false when the download reason dialog is canceled
+      let exportStarted = false;
       const showProgress = (message: string) => {
         if (progressId) boundActionCreators.removeToast(progressId);
         progressId = boundActionCreators.addInfoToast(message, {
@@ -750,7 +752,7 @@ const Chart = (props: ChartProps) => {
       };
       if (fileKind && !shouldUseStreaming) {
         showProgress(
-          actualRowCount
+          actualRowCount && !isFullCSV
             ? t(
                 'Fetching %s rows for the %s file…',
                 Math.min(
@@ -772,10 +774,14 @@ const Chart = (props: ChartProps) => {
           ownState: exportOwnState,
           filename,
           onDownloadStart: fileKind
-            ? () => showProgress(t('Downloading the %s file…', fileKind))
+            ? () => {
+                exportStarted = true;
+                showProgress(t('Downloading the %s file…', fileKind));
+              }
             : undefined,
           onStartStreamingExport: shouldUseStreaming
             ? (exportParams: JsonObject) => {
+                exportStarted = true;
                 setIsStreamingModalVisible(true);
                 startExport({
                   ...(exportParams as Record<string, unknown>),
@@ -785,7 +791,7 @@ const Chart = (props: ChartProps) => {
               }
             : null,
         });
-        if (limitWarning) {
+        if (exportStarted && limitWarning) {
           boundActionCreators.addWarningToast(limitWarning, {
             duration: 15000,
           });

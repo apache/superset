@@ -1703,17 +1703,21 @@ test('dashboard Chart omits SQL cross-filter using the emitter datasource in Red
   expect(formData.semantic_selection_version).toBe('cube-member-id-v1');
 });
 test.each([
-  [{ rowcount: 10, total_rowcount: 40 }, 'the first 10 of 40 rows'],
-  [{ rowcount: 10 }, 'only the first 10 rows'],
-  [{ rowcount: 8, total_rowcount: 8 }, null],
+  [{ rowcount: 10, total_rowcount: 40 }, true, 'the first 10 of 40 rows'],
+  [{ rowcount: 10 }, true, 'the first 10 rows, and there may be more'],
+  [{ rowcount: 8, total_rowcount: 8 }, true, null],
+  // the download reason dialog was canceled, so there is no file
+  [{ rowcount: 10 }, false, null],
 ])(
-  'warns when a CSV download is cut at the row limit: %o',
-  async (count, text) => {
+  'warns when a CSV download is cut at the row limit: %o, downloaded: %s',
+  async (count, downloaded, text) => {
     // earlier tests in this file leave the action binding mocked
     jest.spyOn(redux, 'bindActionCreators').mockRestore();
     const exportChart = jest
       .spyOn(exploreUtils, 'exportChart')
-      .mockImplementation((() => {}) as any);
+      .mockImplementation(async ({ onDownloadStart }) => {
+        if (downloaded) onDownloadStart?.();
+      });
     const addWarningToast = jest.spyOn(toasts, 'addWarningToast');
     const formData = {
       ...chartQueries[queryId].form_data,

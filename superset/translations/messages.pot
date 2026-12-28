@@ -22400,7 +22400,7 @@ msgstr ""
 msgid "⌘ + click"
 msgstr ""
 
-msgid "%s limit reached: it has only the first %s rows. Narrow the filters to get the rest."
+msgid "%s limit reached: it has the first %s rows, and there may be more. Narrow the filters to get the rest."
 msgstr ""
 
 msgid "%s limit reached: it has the first %s of %s rows. Narrow the filters to get the rest."
