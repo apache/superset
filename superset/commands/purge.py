@@ -212,7 +212,9 @@ class PurgeArchivedCommand(BaseCommand):
 
     def preview_dataset_impact(self) -> DatasetPurgeImpact:
         """Return the authorized impact snapshot for an archived dataset."""
-        model = self._validated_model()
+        model = self.validate()
+        if model is None:
+            model = self._validated_model()
         collector: ImpactCollector | None = self._binding.impact_collector
         if collector is None:
             raise self._binding.not_found("The purge target is not a dataset")
