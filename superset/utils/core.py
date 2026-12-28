@@ -410,6 +410,11 @@ NO_VALUE_OPERATORS = PRESERVED_NO_VALUE_OPERATORS | frozenset(
     }
 )
 
+# The no-value operators that are ``FilterOperator`` values, i.e. the ones a
+# query filter can carry. The native spellings ("IS_NULL", "LATEST PARTITION",
+# ...) are not, so ``merge_extra_filters`` only keeps these without a value.
+QUERY_NO_VALUE_OPERATORS = NO_VALUE_OPERATORS & frozenset(FilterOperator)
+
 
 class FilterStringOperators(StrEnum):
     EQUALS = ("EQUALS",)
@@ -1373,6 +1378,10 @@ def merge_extra_filters(form_data: dict[str, Any]) -> None:  # noqa: C901
 
             return f"{f['col']}__{f['op']}"
 
+        def takes_no_value(op: Any) -> bool:
+            # Operators arrive as untyped form data, so rule out unhashable ones
+            return isinstance(op, str) and op in QUERY_NO_VALUE_OPERATORS
+
         existing_filters = {}
         # Keys of existing filters whose operator takes no value (IS NULL, ...)
         existing_no_value_filters = set()
@@ -1381,7 +1390,7 @@ def merge_extra_filters(form_data: dict[str, Any]) -> None:  # noqa: C901
                 existing["expressionType"] == "SIMPLE"
                 and existing.get("subject") is not None
             ):
-                if existing.get("operator") in NO_VALUE_OPERATORS:
+                if takes_no_value(existing.get("operator")):
                     existing_no_value_filters.add(get_filter_key(existing))
                 elif existing.get("comparator") is not None:
                     existing_filters[get_filter_key(existing)] = existing["comparator"]
@@ -1397,7 +1406,7 @@ def merge_extra_filters(form_data: dict[str, Any]) -> None:  # noqa: C901
                 if time_extra_value and time_extra_value != NO_TIME_RANGE:
                     form_data[time_extra] = time_extra_value
                     form_data["applied_time_extras"][filter_column] = time_extra_value
-            elif filtr.get("op") in NO_VALUE_OPERATORS:
+            elif takes_no_value(filtr.get("op")):
                 # IS NULL and similar take no value, so keep them unless the
                 # same column/operator filter is already there.
                 if get_filter_key(filtr) not in existing_no_value_filters:

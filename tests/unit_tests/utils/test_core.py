@@ -1556,6 +1556,96 @@ def test_merge_extra_filters_keeps_no_value_operators(
     assert "extra_filters" not in form_data
 
 
+@pytest.mark.parametrize(
+    "op",
+    [
+        "IS_NULL",
+        "IS_NOT_NULL",
+        "IS_TRUE",
+        "IS_FALSE",
+        "LATEST PARTITION",
+        "LATEST_PARTITION",
+    ],
+)
+@pytest.mark.parametrize("filtr", [{"val": None}, {"val": ""}, {"val": []}, {}])
+def test_merge_extra_filters_skips_native_no_value_spellings(
+    op: str, filtr: dict[str, Any]
+) -> None:
+    # The native spellings are not ``FilterOperator`` values, so the query
+    # builder cannot run them: with no value they are skipped, not merged.
+    with pytest.raises(ValueError, match="is not a valid FilterOperator"):
+        FilterOperator(op.upper())
+    form_data = {"extra_filters": [{"col": "region", "op": op, **filtr}]}
+    merge_extra_filters(form_data)
+    assert form_data == {"adhoc_filters": [], "applied_time_extras": {}}
+
+
+@pytest.mark.parametrize("op", ["IS TRUE", "IS FALSE", "IS_EMPTY", "IS_NOT_EMPTY"])
+def test_merge_extra_filters_keeps_other_no_value_operators(op: str) -> None:
+    # Every no-value operator ``FilterOperator`` defines is kept.
+    assert FilterOperator(op.upper()) == op
+    form_data = {"extra_filters": [{"col": "region", "op": op}]}
+    merge_extra_filters(form_data)
+    assert [f["operator"] for f in form_data["adhoc_filters"]] == [op]
+
+
+def test_merge_extra_filters_dedupes_native_spelling_by_value() -> None:
+    # A native spelling that does carry a value is compared by value with the
+    # filters already on the chart, like any other operator.
+    existing = {
+        "clause": "WHERE",
+        "comparator": "x",
+        "expressionType": "SIMPLE",
+        "operator": "IS_NULL",
+        "subject": "region",
+    }
+    form_data = {
+        "adhoc_filters": [existing],
+        "extra_filters": [{"col": "region", "op": "IS_NULL", "val": "x"}],
+    }
+    merge_extra_filters(form_data)
+    assert form_data["adhoc_filters"] == [existing]
+
+
+@pytest.mark.parametrize("op", [["IS NULL"], {"a": 1}, None, 1])
+def test_merge_extra_filters_skips_non_string_operator_without_value(
+    op: Any,
+) -> None:
+    # A malformed operator with no value is skipped rather than raising.
+    form_data = {
+        "adhoc_filters": [
+            {
+                "clause": "WHERE",
+                "comparator": None,
+                "expressionType": "SIMPLE",
+                "operator": op,
+                "subject": "region",
+            }
+        ],
+        "extra_filters": [{"col": "region", "op": op, "val": None}],
+    }
+    merge_extra_filters(form_data)
+    assert len(form_data["adhoc_filters"]) == 1
+    assert "extra_filters" not in form_data
+
+
+@pytest.mark.parametrize("filtr", [{"val": "No filter"}, {"val": None}, {}])
+def test_merge_extra_filters_ignores_unset_time_range(
+    filtr: dict[str, Any],
+) -> None:
+    # A time extra with no value, or the "No filter" placeholder, changes nothing.
+    form_data = {
+        "time_range": "Last week",
+        "extra_filters": [{"col": "__time_range", "op": "==", **filtr}],
+    }
+    merge_extra_filters(form_data)
+    assert form_data == {
+        "time_range": "Last week",
+        "adhoc_filters": [],
+        "applied_time_extras": {},
+    }
+
+
 def test_merge_extra_filters_ignores_missing_value() -> None:
     # Operators that need a value still skip an entry that has none.
     form_data = {"extra_filters": [{"col": "region", "op": "=="}]}
