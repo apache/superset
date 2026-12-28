@@ -69,10 +69,13 @@ _STRING_AGGREGATOR_BY_CALLABLE: dict[Callable[..., Any], str] = {
     if name in _PANDAS_STRING_AGGREGATORS
 }
 
-DENYLIST_ROLLING_FUNCTIONS = (
+# The rolling types `rolling` accepts. Every entry reduces each column
+# independently to one value per row, which is what the source-to-target
+# column mapping can express. The pairwise reductions pandas also offers
+# (`corr`, `cov`) return a frame indexed by (row, column) pairs instead, so
+# they cannot be appended column-wise and are not accepted.
+ALLOWLIST_ROLLING_FUNCTIONS = (
     "count",
-    "corr",
-    "cov",
     "kurt",
     "max",
     "mean",
