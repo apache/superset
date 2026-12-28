@@ -26,6 +26,7 @@ from superset.charts.schemas import ChartPutSchema
 from superset.commands.chart.exceptions import (
     ChartForbiddenError,
     ChartInvalidError,
+    ChartQueryContextDatasourceMismatchValidationError,
     DatasourceTypeUpdateRequiredValidationError,
 )
 from superset.commands.chart.update import UpdateChartCommand
@@ -311,6 +312,66 @@ def test_update_chart_editor_can_perform_regular_update(
     assert exceptions == []
 
 
+def _editor_update_chart_named(mocker: MockerFixture, slice_name: str) -> MagicMock:
+    """Patch an editor-path update of a chart whose stored name is ``slice_name``."""
+    chart: MagicMock = mocker.MagicMock(
+        is_managed_externally=False,
+        id=1,
+        tags=[],
+        dashboards=[],
+        slice_name=slice_name,
+    )
+    mocker.patch(
+        "superset.commands.chart.update.ChartDAO.find_by_id", return_value=chart
+    )
+    mocker.patch("superset.commands.chart.update.security_manager.raise_for_editorship")
+    mocker.patch("superset.commands.chart.update.compute_subjects")
+    return chart
+
+
+@pytest.mark.parametrize("name", ["   ", "\t\u00a0 ", "\ufeff"])
+def test_update_chart_accepts_unchanged_blank_name(
+    name: str, mocker: MockerFixture, app_context: None
+) -> None:
+    """Clients that resend the whole chart (Explore's overwrite save, the
+    properties modal) send the stored name back, so a chart whose name is
+    already blank must stay editable. The payload goes through the PUT schema
+    first, as it does in the API."""
+    _editor_update_chart_named(mocker, name)
+
+    properties = ChartPutSchema().load({"slice_name": name, "description": "new"})
+    UpdateChartCommand(1, properties).validate()
+
+
+@pytest.mark.parametrize("existing_name", ["Sales", "   "])
+def test_update_chart_rejects_changing_name_to_whitespace(
+    existing_name: str, mocker: MockerFixture, app_context: None
+) -> None:
+    """A new whitespace-only name is rejected under "slice_name", even when
+    it replaces a different blank one."""
+    _editor_update_chart_named(mocker, existing_name)
+
+    properties = ChartPutSchema().load({"slice_name": "\t\u00a0 "})
+    with pytest.raises(ChartInvalidError) as exc_info:
+        UpdateChartCommand(1, properties).validate()
+    assert exc_info.value.normalized_messages() == {
+        "slice_name": ["Name cannot consist of whitespace only."]
+    }
+
+
+@pytest.mark.parametrize("name", ["", None, "  Sales chart  "])
+def test_update_chart_accepts_new_empty_or_padded_name(
+    name: str | None, mocker: MockerFixture, app_context: None
+) -> None:
+    """Empty and null names stay allowed on PUT, as before, and a real name
+    keeps its surrounding whitespace."""
+    _editor_update_chart_named(mocker, "Sales")
+
+    properties = ChartPutSchema().load({"slice_name": name})
+    UpdateChartCommand(1, properties).validate()
+    assert properties["slice_name"] == name
+
+
 def _query_context_payload(datasource: object) -> dict[str, object]:
     """Build a query-context-only update payload targeting ``datasource``."""
     return {
@@ -409,6 +470,157 @@ def test_update_chart_query_context_without_datasource_is_allowed(
         1,
         {"query_context": query_context, "query_context_generation": True},
     ).validate()
+
+
+def _editor_update_chart(mocker: MockerFixture) -> MagicMock:
+    """Patch an editor-path update of a chart bound to table 42."""
+    chart: MagicMock = mocker.MagicMock(
+        is_managed_externally=False,
+        id=1,
+        tags=[],
+        dashboards=[],
+        datasource_id=42,
+        datasource_type="table",
+    )
+    mocker.patch(
+        "superset.commands.chart.update.ChartDAO.find_by_id", return_value=chart
+    )
+    mocker.patch("superset.commands.chart.update.security_manager.raise_for_editorship")
+    mocker.patch(
+        "superset.commands.chart.update.compute_subjects",
+        side_effect=lambda model, properties, exceptions: None,
+    )
+    return chart
+
+
+def test_update_chart_editor_query_context_foreign_datasource_is_rejected(
+    mocker: MockerFixture,
+) -> None:
+    """Reject an editor update whose query context targets another datasource.
+
+    The background save (``query_context_generation``) already had this check;
+    without it the stored context would run against an unrelated datasource.
+    """
+    chart: MagicMock = _editor_update_chart(mocker)
+    update: Mock = mocker.patch("superset.commands.chart.update.ChartDAO.update")
+
+    error: pytest.ExceptionInfo[ChartInvalidError]
+    with pytest.raises(ChartInvalidError) as error:
+        UpdateChartCommand(
+            chart.id,
+            {
+                "query_context": json.dumps(
+                    {"datasource": {"id": 99, "type": "table"}, "queries": []}
+                )
+            },
+        ).run()
+
+    assert any(
+        isinstance(ex, ChartQueryContextDatasourceMismatchValidationError)
+        for ex in error.value._exceptions
+    )
+    update.assert_not_called()
+
+
+def test_update_chart_editor_query_context_same_datasource_is_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """An editor saving a query context for the chart's own datasource passes."""
+    chart: MagicMock = _editor_update_chart(mocker)
+
+    UpdateChartCommand(
+        chart.id,
+        {
+            "slice_name": "Renamed",
+            "query_context": json.dumps(
+                {"datasource": {"id": 42, "type": "table"}, "queries": []}
+            ),
+        },
+    ).validate()
+
+
+@pytest.mark.parametrize(
+    ("query_context_datasource", "allowed"),
+    [
+        ({"id": 7, "type": "semantic_view"}, True),  # the newly chosen source
+        ({"id": 42, "type": "table"}, False),  # the chart's previous source
+    ],
+)
+def test_update_chart_editor_query_context_follows_datasource_change(
+    mocker: MockerFixture,
+    query_context_datasource: dict[str, object],
+    allowed: bool,
+) -> None:
+    """Bind the query context to the datasource this update switches to."""
+    chart: MagicMock = _editor_update_chart(mocker)
+    datasource: MagicMock = mocker.MagicMock(spec=SemanticView)
+    datasource.name = "my_semantic_view"
+    mocker.patch(
+        "superset.commands.chart.update.get_datasource_by_id",
+        return_value=datasource,
+    )
+    mocker.patch("superset.commands.chart.update.security_manager.raise_for_access")
+    command: UpdateChartCommand = UpdateChartCommand(
+        chart.id,
+        {
+            "datasource_id": 7,
+            "datasource_type": "semantic_view",
+            "query_context": json.dumps(
+                {"datasource": query_context_datasource, "queries": []}
+            ),
+        },
+    )
+
+    if allowed:
+        command.validate()
+    else:
+        error: pytest.ExceptionInfo[ChartInvalidError]
+        with pytest.raises(ChartInvalidError) as error:
+            command.validate()
+        assert any(
+            isinstance(ex, ChartQueryContextDatasourceMismatchValidationError)
+            for ex in error.value._exceptions
+        )
+
+
+@pytest.mark.parametrize(
+    ("query_context_type", "allowed"),
+    [("semantic_view", True), ("table", False)],
+)
+def test_update_chart_editor_query_context_follows_type_only_change(
+    mocker: MockerFixture,
+    query_context_type: str,
+    allowed: bool,
+) -> None:
+    """A type-only change binds the context to the new namespace and existing id."""
+    chart: MagicMock = _editor_update_chart(mocker)
+    datasource: MagicMock = mocker.MagicMock(spec=SemanticView)
+    datasource.name = "my_semantic_view"
+    mocker.patch(
+        "superset.commands.chart.update.get_datasource_by_id",
+        return_value=datasource,
+    )
+    mocker.patch("superset.commands.chart.update.security_manager.raise_for_access")
+    command: UpdateChartCommand = UpdateChartCommand(
+        chart.id,
+        {
+            "datasource_type": "semantic_view",
+            "query_context": json.dumps(
+                {"datasource": {"id": 42, "type": query_context_type}, "queries": []}
+            ),
+        },
+    )
+
+    if allowed:
+        command.validate()
+    else:
+        error: pytest.ExceptionInfo[ChartInvalidError]
+        with pytest.raises(ChartInvalidError) as error:
+            command.validate()
+        assert any(
+            isinstance(ex, ChartQueryContextDatasourceMismatchValidationError)
+            for ex in error.value._exceptions
+        )
 
 
 @pytest.mark.parametrize("datasource_type", ["query", "bogus"])
@@ -903,3 +1115,59 @@ def test_update_chart_touches_dashboards_when_removed_in_no_user_context(
     assert d2.changed_on > seeded_changed_on
     assert d2.changed_by == prior_user
     assert d2.changed_by_fk == 2
+
+
+@pytest.mark.parametrize(
+    ("properties", "cleared"),
+    [
+        ({"datasource_id": 99, "datasource_type": "table"}, True),
+        ({"datasource_type": "semantic_view"}, True),
+        ({"datasource_id": 42, "datasource_type": "table"}, False),
+        ({"description": "A different description"}, False),
+        (
+            {"datasource_id": 99, "datasource_type": "table", "query_context": None},
+            True,
+        ),
+        (
+            {"datasource_id": 99, "datasource_type": "table", "query_context": "{}"},
+            False,
+        ),
+    ],
+)
+def test_update_clears_context_only_for_repoint_without_replacement(
+    mocker: MockerFixture, properties: dict[str, Any], cleared: bool
+) -> None:
+    """Only an omitted context on a datasource change is implicitly cleared."""
+    _editor_update_chart(mocker)
+    chart: Slice = Slice(
+        id=1,
+        datasource_id=42,
+        datasource_type="table",
+        is_managed_externally=False,
+        query_context=None,
+    )
+    mocker.patch(
+        "superset.commands.chart.update.ChartDAO.find_by_id", return_value=chart
+    )
+    mocker.patch("superset.commands.chart.update.get_datasource_by_id")
+    mocker.patch("superset.commands.chart.update.raise_for_chart_datasource_access")
+    mocker.patch("superset.commands.chart.update.raise_for_saved_query_ownership")
+    mocker.patch.object(g, "user", Mock(), create=True)
+    execute: Mock = mocker.patch(
+        "superset.db.session.execute", return_value=Mock(rowcount=1)
+    )
+    mocker.patch("superset.db.session.commit")
+    update: Mock = mocker.patch("superset.commands.chart.update.ChartDAO.update")
+    UpdateChartCommand(chart.id, properties).run()
+    saved: dict[str, Any] = update.call_args.args[1]
+    if {"datasource_id", "datasource_type", "query_context"} & properties.keys():
+        execute.assert_called_once()
+    else:
+        execute.assert_not_called()
+    if cleared:
+        assert "query_context" in saved
+        assert saved["query_context"] is None
+    elif "query_context" in properties:
+        assert saved["query_context"] == properties["query_context"]
+    else:
+        assert "query_context" not in saved

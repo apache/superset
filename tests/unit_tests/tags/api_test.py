@@ -162,3 +162,92 @@ def test_delete_tag_by_pk_delete_failed_surfaces_as_422(
     response = client.delete("/api/v1/tag/1")
 
     assert response.status_code == 422
+
+
+def test_get_objects_includes_viewers(
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """``GET /api/v1/tag/get_objects/`` returns each object's viewers next to
+    its editors, so the tag page can show who an asset is shared with."""
+    mocker.patch(
+        "superset.tags.api.TagDAO.get_tagged_objects_by_tag_ids",
+        return_value=[
+            {
+                "id": 1,
+                "type": "dashboard",
+                "name": "Sales",
+                "url": "/superset/dashboard/1/",
+                "tags": [],
+                "editors": [{"id": 1, "label": "Admin User", "type": 1}],
+                "viewers": [{"id": 2, "label": "Jane Viewer", "type": 1}],
+            }
+        ],
+    )
+
+    response = client.get("/api/v1/tag/get_objects/?tagIds=1")
+
+    assert response.status_code == 200
+    assert response.json["result"][0]["viewers"] == [
+        {"id": 2, "label": "Jane Viewer", "type": 1}
+    ]
+
+
+def test_bulk_create_forwards_description_only_when_sent(
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """``POST /api/v1/tag/bulk_create`` passes a description on to the command
+    only when the request carried one, so reusing an existing tag by name
+    (the bulk tag modal sends only a name and objects) does not blank it."""
+    mock_command = mocker.patch(
+        "superset.tags.api.CreateCustomTagWithRelationshipsCommand"
+    )
+    mock_command.return_value.run.return_value = (set(), set())
+
+    response = client.post(
+        "/api/v1/tag/bulk_create",
+        json={
+            "tags": [
+                {"name": "no_description", "objects_to_tag": [["chart", 1]]},
+                {"name": "with_description", "description": "sent"},
+                {"name": "null_description", "description": None},
+            ]
+        },
+    )
+
+    assert response.status_code == 200
+    assert [call.args[0] for call in mock_command.call_args_list] == [
+        {"name": "no_description", "objects_to_tag": [("chart", 1)]},
+        {"name": "with_description", "description": "sent"},
+        {"name": "null_description", "description": None},
+    ]
+
+
+def test_put_passes_the_loaded_payload_to_the_command(
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """``PUT /api/v1/tag/<pk>`` hands the command the schema-loaded payload, as
+    the create routes do. An object id sent as a string is an integer by then,
+    so it matches the association the tag already has."""
+    mock_command = mocker.patch("superset.tags.api.UpdateTagCommand")
+    mock_command.return_value.run.return_value.id = 1
+
+    response = client.put(
+        "/api/v1/tag/1",
+        json={"name": "renamed", "objects_to_tag": [["chart", "7"]]},
+    )
+
+    assert response.status_code == 200
+    assert mock_command.call_args.args[1] == {
+        "name": "renamed",
+        "objects_to_tag": [("chart", 7)],
+    }
+    assert response.json == {
+        "id": 1,
+        "result": {"name": "renamed", "objects_to_tag": [["chart", 7]]},
+    }

@@ -51,3 +51,12 @@ test('falls back to minutes for an unrecognized subdomain granularity', () => {
   }).queries;
   expect(query.extras?.time_grain_sqla).toEqual('PT1M');
 });
+
+test('uses the dashboard Time Column override for the query', () => {
+  const [query] = buildQuery({
+    ...formData,
+    extra_form_data: { granularity_sqla: 'updated_at' },
+  }).queries;
+
+  expect(query.granularity).toBe('updated_at');
+});

@@ -62,7 +62,7 @@ const StoredSecretExpiryAlert = ({
   }
   return (
     <StyledAlertMargin>
-      {/* Titled like the connection error alert of this modal. */}
+      {/* The title names the token; the body says how to replace it. */}
       <ErrorAlert
         css={(alertTheme: SupersetTheme) => antDAlertStyles(alertTheme)}
         errorType={alertTitle(lines)}
@@ -74,7 +74,7 @@ const StoredSecretExpiryAlert = ({
             ))}
             {lines.some(({ replaced }) => !replaced) && (
               <div>
-                {t('Paste a new token into Secure extra and click Finish.')}{' '}
+                {t('Paste a new token into Secure extra and click Save.')}{' '}
                 <Button
                   buttonStyle="link"
                   buttonSize="xsmall"

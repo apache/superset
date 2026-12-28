@@ -20,7 +20,6 @@ import {
   BinaryQueryObjectFilterClause,
   DataRecordValue,
   getColumnLabel,
-  getTimeFormatter,
   isAdhocColumn,
   isPhysicalColumn,
   QueryFormColumn,
@@ -28,16 +27,17 @@ import {
   TimeGranularity,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
-import { NULL_STRING } from '../constants';
-import { formatSeriesName } from '../utils/series';
+import {
+  dimensionFilter,
+  formatCrossFilterDimensionValue,
+  toJsonSafeFilterValue,
+  toKeyPart,
+} from '../utils/crossFilter';
 import {
   formatNaiveDateTime,
   getTemporalXAxisDrillByFilter,
   parseTemporalValue,
 } from '../utils/xAxisDrillByFilter';
-
-/** Matches `optionLabel` in `src/utils/common.ts`. */
-const EMPTY_STRING = '<empty string>';
 
 export type WaterfallCategory = {
   /** The trailing total of a chart without a breakdown. Not a data category. */
@@ -50,33 +50,6 @@ export type WaterfallCategory = {
   breakdownValue?: DataRecordValue;
 };
 
-/**
- * Selection-key part. `bigint` is wrapped so it does not share a key with the
- * decimal string of the same digits (`42n` vs `'42'`). `JSON.stringify` cannot
- * encode a bare `bigint`.
- */
-function toKeyPart(
-  value: DataRecordValue,
-): string | number | boolean | null | { bigint: string } {
-  if (value == null) {
-    return null;
-  }
-  if (typeof value === 'bigint') {
-    return { bigint: value.toString() };
-  }
-  return value instanceof Date ? value.toISOString() : value;
-}
-
-/**
- * `bigint` throws in `JSON.stringify`, and the data mask is serialized into
- * dashboard state and the chart-data request.
- */
-function toJsonSafeFilterValue(
-  value: Exclude<DataRecordValue, null>,
-): Exclude<DataRecordValue, null | bigint> {
-  return typeof value === 'bigint' ? value.toString() : value;
-}
-
 export function getWaterfallCrossFilterKey(
   category: WaterfallCategory,
 ): string | null {
@@ -88,21 +61,6 @@ export function getWaterfallCrossFilterKey(
     return JSON.stringify([xPart]);
   }
   return JSON.stringify([xPart, toKeyPart(category.breakdownValue ?? null)]);
-}
-
-export function getSelectedWaterfallKeys(selectedValues: unknown): string[] {
-  if (!selectedValues) {
-    return [];
-  }
-  if (Array.isArray(selectedValues)) {
-    return selectedValues.map(value => String(value));
-  }
-  if (typeof selectedValues === 'object') {
-    return Object.values(selectedValues as Record<string, unknown>).map(value =>
-      String(value),
-    );
-  }
-  return [];
 }
 
 export function isWaterfallBarDimmed(
@@ -122,26 +80,6 @@ export function isWaterfallBarDimmed(
   // An X-only selection (a period total) keeps every bar of that X value.
   const xOnlyKey = JSON.stringify([toKeyPart(category.xValue)]);
   return !selectedKeys.includes(xOnlyKey);
-}
-
-function formatDimensionValue(
-  col: QueryFormColumn,
-  value: DataRecordValue,
-  coltypeMapping?: Record<string, number>,
-  timeFormat?: string,
-): string {
-  if (value == null) {
-    return NULL_STRING;
-  }
-  if (value === '') {
-    return EMPTY_STRING;
-  }
-  return formatSeriesName(value, {
-    timeFormatter: getTimeFormatter(timeFormat),
-    coltype: coltypeMapping?.[getColumnLabel(col)] as
-      | GenericDataType
-      | undefined,
-  });
 }
 
 type FilterContext = {
@@ -231,16 +169,6 @@ function adhocTemporalValue(
   return date ? formatNaiveDateTime(date) : value;
 }
 
-function dimensionFilter(
-  col: QueryFormColumn,
-  value: DataRecordValue,
-): QueryObjectFilterClause {
-  if (value == null) {
-    return { col, op: 'IS NULL' };
-  }
-  return { col, op: 'IN', val: [toJsonSafeFilterValue(value)] };
-}
-
 /**
  * `formattedVal` is the drill-menu label. Chart data rejects it: the filter
  * schema only accepts col, op, val, grain and isExtra.
@@ -298,7 +226,10 @@ function categoryLabel(
 ): string {
   return categoryDimensions(category)
     .map(({ col, value }) =>
-      formatDimensionValue(col, value, coltypeMapping, timeFormat),
+      formatCrossFilterDimensionValue(col, value, {
+        coltypeMapping,
+        timeFormat,
+      }),
     )
     .join(', ');
 }
@@ -307,11 +238,10 @@ function crossFilterClause(
   dimension: CategoryDimension,
   context: FilterContext,
 ): QueryObjectFilterClause {
-  const formattedVal = formatDimensionValue(
+  const formattedVal = formatCrossFilterDimensionValue(
     dimension.col,
     dimension.value,
-    context.coltypeMapping,
-    context.timeFormat,
+    context,
   );
   if (dimension.bucket) {
     const range = temporalBucketFilter(
@@ -354,11 +284,10 @@ function detailClause(
   dimension: CategoryDimension,
   context: FilterContext,
 ): QueryObjectFilterClause {
-  const formattedVal = formatDimensionValue(
+  const formattedVal = formatCrossFilterDimensionValue(
     dimension.col,
     dimension.value,
-    context.coltypeMapping,
-    context.timeFormat,
+    context,
   );
   const grain =
     dimension.bucket &&

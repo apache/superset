@@ -209,7 +209,7 @@ class TestDashboardRestoreApi(SupersetTestCase):
         )
 
     def test_restore_to_tx_after_removal_does_not_reattach_chart(self) -> None:
-        """The inverse of the re-attach case (sc-119907): restoring to a
+        """The inverse of the re-attach case: restoring to a
         snapshot captured *after* a chart was removed must NOT bring it back.
 
         Continuum never closes an association shadow row's
@@ -393,7 +393,7 @@ class TestDashboardRestoreApi(SupersetTestCase):
         rv = self._restore(str(dashboard.uuid), target_uuid)
         assert rv.status_code == 200, rv.data
         message = _json.loads(rv.data.decode("utf-8")).get("message", "")
-        assert "no longer exist" in message, message
+        assert "no longer available" in message, message
 
         db.session.expire_all()
         dashboard = (
@@ -464,7 +464,7 @@ class TestDashboardRestoreApi(SupersetTestCase):
             rv: Any = self._restore(str(dashboard.uuid), target_uuid)
             assert rv.status_code == 200, rv.data
             message: str = _json.loads(rv.data.decode("utf-8")).get("message", "")
-            assert "no longer exist" not in message, message
+            assert "no longer available" not in message, message
 
             db.session.expire_all()
             members: set[int] = {

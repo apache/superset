@@ -29,12 +29,17 @@ import {
   handleDashboardDelete,
   getAlreadyExists,
   getEncryptedExtraFieldsNeeded,
+  getFilteredChartsandDashboards,
   getFilterValues,
   getPasswordsNeeded,
   getSSHPasswordsNeeded,
   getSSHPrivateKeysNeeded,
   getSSHPrivateKeyPasswordsNeeded,
+  getTimeRangeAdjustments,
+  getTimeRangeAdjustmentsFingerprint,
+  getUnknownFields,
   hasTerminalValidation,
+  isTimeRangeAdjustments,
   isAlreadyExists,
   isNavigationHandledByLink,
   isNeedsEncryptedExtraField,
@@ -752,6 +757,26 @@ test('getFilterValues', () => {
   });
 });
 
+test('getFilteredChartsandDashboards shows the reason and returns no items on failure', async () => {
+  const getSpy = jest.spyOn(SupersetClient, 'get').mockRejectedValue(
+    new Response(JSON.stringify({ message: 'Access is denied' }), {
+      status: 403,
+    }),
+  );
+  const addDangerToast = jest.fn();
+  try {
+    await expect(
+      getFilteredChartsandDashboards(addDangerToast, []),
+    ).resolves.toEqual({ other: [] });
+    expect(addDangerToast).toHaveBeenCalledTimes(1);
+    expect(addDangerToast).toHaveBeenCalledWith(
+      'There was an error fetching the filtered charts and dashboards: Access is denied',
+    );
+  } finally {
+    getSpy.mockRestore();
+  }
+});
+
 test('handleChartDelete surfaces the blocking alert/report names from a 422', async () => {
   const guardMessage =
     'There are associated alerts or reports: TC-081 rerun report';
@@ -813,6 +838,129 @@ test.each([true, false])(
 
 test('treats import errors without extra metadata as terminal', () => {
   expect(hasTerminalValidation([{ message: 'Import failed' }])).toBe(true);
+});
+
+const adjustment = {
+  kind: 'filter_default',
+  dashboard: 'Sales',
+  name: 'Date',
+  field: 'default',
+  old: null,
+  new: 'Last week',
+  old_label: 'No filter',
+  new_label: 'Last week',
+};
+
+test('reads time range adjustments and their fingerprint from import errors', () => {
+  const errors = [
+    {
+      message: 'Adjust',
+      extra: {
+        'dashboards/a.yaml': { time_range_adjustments: [adjustment] },
+        time_range_adjustments_fingerprint: 'abc',
+      },
+    },
+  ];
+
+  expect(getTimeRangeAdjustments(errors)).toEqual([adjustment]);
+  expect(getTimeRangeAdjustmentsFingerprint(errors)).toBe('abc');
+  expect(hasTerminalValidation(errors)).toBe(false);
+});
+
+test('treats a fingerprint without changes as a prompt, not a failure', () => {
+  const errors = [
+    {
+      message: 'No longer needed',
+      extra: { time_range_adjustments_fingerprint: 'abc' },
+    },
+  ];
+
+  expect(hasTerminalValidation(errors)).toBe(false);
+  expect(getTimeRangeAdjustments(errors)).toEqual([]);
+  expect(getTimeRangeAdjustmentsFingerprint(errors)).toBe('abc');
+});
+
+test('ignores malformed time range adjustment payloads', () => {
+  const malformed = [
+    { extra: { 'dashboards/a.yaml': { time_range_adjustments: [{}] } } },
+    { extra: { 'dashboards/b.yaml': { time_range_adjustments: 'x' } } },
+    { extra: { time_range_adjustments_fingerprint: 3 } },
+    { extra: null },
+    'error',
+  ];
+
+  expect(getTimeRangeAdjustments(malformed)).toEqual([]);
+  expect(getTimeRangeAdjustmentsFingerprint(malformed)).toBeUndefined();
+  expect(getTimeRangeAdjustments(undefined)).toEqual([]);
+  expect(isTimeRangeAdjustments({ time_range_adjustments: [{}] })).toBe(false);
+  expect(
+    hasTerminalValidation([
+      { extra: { 'dashboards/a.yaml': { time_range_adjustments: [{}] } } },
+    ]),
+  ).toBe(true);
+});
+
+test('getUnknownFields reads only the top-level unknown_fields lists', () => {
+  expect(
+    getUnknownFields([
+      {
+        message: 'Error importing dashboard',
+        extra: {
+          'databases/x.yaml': { cluster: ['Unknown field.'] },
+          unknown_fields: [
+            'databases/x.yaml: extra.cluster',
+            'datasets/y.yaml: columns.2.foo',
+          ],
+        },
+      },
+      { message: 'Import failed' },
+      { message: 'Import failed', extra: null },
+    ]),
+  ).toEqual([
+    'databases/x.yaml: extra.cluster',
+    'datasets/y.yaml: columns.2.foo',
+  ]);
+});
+
+test.each([
+  {
+    name: 'unknown fields alone',
+    fileErrors: {},
+    terminal: false,
+  },
+  {
+    name: 'unknown fields with already-exists and password errors',
+    fileErrors: {
+      'dashboards/z.yaml':
+        'Dashboard already exists and `overwrite=true` was not passed',
+      'databases/x.yaml': {
+        _schema: ['Must provide a password for the database'],
+      },
+    },
+    terminal: false,
+  },
+  {
+    name: 'unknown fields with a real error in a file',
+    fileErrors: {
+      'databases/x.yaml': {
+        database_name: ['Missing data for required field.'],
+      },
+    },
+    terminal: true,
+  },
+])('hasTerminalValidation: $name -> $terminal', ({ fileErrors, terminal }) => {
+  expect(
+    hasTerminalValidation([
+      {
+        message: 'Error importing database',
+        extra: {
+          ...fileErrors,
+          unknown_fields: ['databases/x.yaml: cluster'],
+          issue_codes: [{ code: 1010, message: 'Issue 1010' }],
+        },
+      },
+    ]),
+  ).toBe(terminal);
 });
 
 // A write the server accepted without applying: `202` with `deferred: true`

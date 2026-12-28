@@ -100,6 +100,19 @@ test('does not render DeckglLayerVisibilityTooltip for standard filter type', ()
   ).not.toBeInTheDocument();
 });
 
+test('does not show multi-select guidance beside the filter label', () => {
+  render(
+    <FilterControl
+      filter={{ ...nativeFilter, controlValues: { multiSelect: true } }}
+      onFilterSelectionChange={jest.fn()}
+    />,
+  );
+
+  expect(
+    screen.queryByText(/When typing or pasting filter values/),
+  ).not.toBeInTheDocument();
+});
+
 test('does not mark a defaultToFirstItem-only filter as required', () => {
   render(
     <FilterControl
@@ -141,6 +154,27 @@ test('shows a warning for a filter without a selected scope', () => {
   expect(
     screen.getByTestId('out-of-scope-filter-tooltip-icon'),
   ).toBeInTheDocument();
+});
+
+test('renders the canonical name when no localized name is present', () => {
+  render(
+    <FilterControl filter={nativeFilter} onFilterSelectionChange={jest.fn()} />,
+  );
+  expect(screen.getByTestId('filter-control-name')).toHaveTextContent(
+    'Select Filter',
+  );
+});
+
+test('prefers the localized name over the canonical name for display', () => {
+  render(
+    <FilterControl
+      filter={{ ...nativeFilter, localizedName: 'Filtre de sélection' }}
+      onFilterSelectionChange={jest.fn()}
+    />,
+  );
+  const label = screen.getByTestId('filter-control-name');
+  expect(label).toHaveTextContent('Filtre de sélection');
+  expect(label).not.toHaveTextContent('Select Filter');
 });
 
 test('does not show the warning before chart scope is calculated', () => {

@@ -17,7 +17,9 @@
  * under the License.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { shallowEqual, useDispatch, useSelector } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
+import { shallowEqual } from 'src/utils/shallowEqual';
 import { useHistory } from 'react-router-dom';
 import type { Location, Action } from 'history';
 import { t } from '@apache-superset/core/translation';
@@ -146,7 +148,7 @@ export default function ExplorePage() {
   const [isLoaded, setIsLoaded] = useState(false);
   const fetchGeneration = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const history = useHistory();
   const restoreTarget = useSelector(selectRestoreTarget, shallowEqual);
 

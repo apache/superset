@@ -56,6 +56,7 @@ type ActivityObject =
   | SavedQueryObject;
 
 interface ActivityProps {
+  canSqlLab: boolean;
   user: {
     userId: string | number;
   };
@@ -141,6 +142,7 @@ export default function ActivityTable({
   setActiveChild,
   activityData,
   user,
+  canSqlLab,
   isFetchingActivityData,
   refreshKey,
 }: ActivityProps) {
@@ -212,18 +214,21 @@ export default function ActivityTable({
     activities.map((entity: ActivityObject) => {
       const url = getEntityUrl(entity);
       const lastActionOn = getEntityLastActionOn(entity);
+      const card = (
+        <ListViewCard
+          cover={<></>}
+          url={url}
+          title={getEntityTitle(entity)}
+          description={lastActionOn}
+          avatar={getEntityIcon(entity)}
+          actions={null}
+        />
+      );
+      // Saved queries open in SQL Lab, which this user can't reach.
+      const linkable = canSqlLab || !('sql' in entity);
       return (
         <CardStyles key={url}>
-          <Link to={url}>
-            <ListViewCard
-              cover={<></>}
-              url={url}
-              title={getEntityTitle(entity)}
-              description={lastActionOn}
-              avatar={getEntityIcon(entity)}
-              actions={null}
-            />
-          </Link>
+          {linkable ? <Link to={url}>{card}</Link> : card}
         </CardStyles>
       );
     });
@@ -243,7 +248,11 @@ export default function ActivityTable({
           {renderActivity()}
         </CardContainer>
       ) : (
-        <EmptyState tableName={WelcomeTable.Recents} tab={activeChild} />
+        <EmptyState
+          tableName={WelcomeTable.Recents}
+          tab={activeChild}
+          canSqlLab={canSqlLab}
+        />
       )}
     </Styles>
   );

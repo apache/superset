@@ -35,7 +35,7 @@ Covers:
 import logging
 from collections.abc import Iterator
 from typing import Any
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, Mock, patch, PropertyMock
 
 import pytest
 from fastmcp import Client
@@ -51,6 +51,8 @@ from superset.mcp_service.app import mcp
 from superset.models.dashboard import Dashboard, dashboard_slices
 from superset.models.slice import Slice
 from superset.utils import json
+from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+from tests.fixtures.time_range_policy import patch_limits_flag
 
 
 def _wrapped(value: str) -> str:
@@ -203,6 +205,33 @@ def _mock_dashboard(
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
+
+
+@patch("superset.commands.dashboard.copy.CopyDashboardCommand")
+@patch("superset.daos.dashboard.DashboardDAO.get_by_id_or_slug")
+@pytest.mark.asyncio
+async def test_unavailable_time_range_limits_return_a_retryable_error(
+    mock_get_by_id_or_slug: Mock,
+    mock_copy_cmd_cls: Mock,
+    mcp_server: object,
+) -> None:
+    from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
+
+    mock_get_by_id_or_slug.return_value = _mock_dashboard(id=1)
+    mock_copy_cmd_cls.return_value.run.side_effect = TimeRangeLimitsUnavailableError(
+        source="global", field="max_span"
+    )
+
+    async with Client(mcp_server) as client:
+        result = await client.call_tool(
+            "duplicate_dashboard",
+            {"request": {"dashboard_id": 1, "dashboard_title": "Copy"}},
+        )
+
+    content = result.structured_content
+    assert content["dashboard"] is None
+    assert "time range limits could not be checked" in (content["error"] or "")
+    assert "try again" in (content["error"] or "").lower()
 
 
 @patch("superset.daos.dashboard.DashboardDAO.find_by_id")
@@ -564,7 +593,13 @@ async def test_refetch_failure_rolls_back_and_returns_minimal_response(
     mock_copy_cmd_cls.return_value.run.return_value = new_dashboard
     mock_find_by_id.side_effect = SQLAlchemyError("connection dropped")
 
-    with patch("superset.db.session") as mock_session:
+    # Reading slices here would lazy-load through the failed session.
+    with (
+        patch("superset.db.session") as mock_session,
+        patch.object(
+            type(new_dashboard), "slices", new_callable=PropertyMock, create=True
+        ) as slices,
+    ):
         async with Client(mcp_server) as client:
             result = await client.call_tool(
                 "duplicate_dashboard",
@@ -572,6 +607,7 @@ async def test_refetch_failure_rolls_back_and_returns_minimal_response(
             )
 
     mock_session.rollback.assert_called_once()
+    slices.assert_not_called()
     content = result.structured_content
     assert content["error"] is None
     assert content["dashboard"]["id"] == 7
@@ -854,6 +890,74 @@ async def test_compact_duplicate_description_keeps_default() -> None:
     assert "duplicate_slices=false" in compact
 
 
+@patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+@patch("superset.daos.dashboard.DashboardDAO.copy_dashboard")
+@patch("superset.daos.dashboard.DashboardDAO.get_by_id_or_slug")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("max_span", [13, -1])
+async def test_copy_clamps_inherited_time_range_limits(
+    mock_get_by_id_or_slug: Mock,
+    mock_copy_dashboard: Mock,
+    mock_find_by_id: Mock,
+    max_span: int,
+    mcp_server: object,
+    app_context: None,
+) -> None:
+    """MCP clamps inherited stale rules through the shared copy command."""
+    from flask import current_app
+
+    policy = {
+        "schema_version": 1,
+        "max_span": {"quantity": 12, "time_grain": "P1W"},
+        "max_look_back": None,
+        "max_look_forward": None,
+    }
+    stored = {**policy, "max_span": {"quantity": max_span, "time_grain": "P1W"}}
+    mock_get_by_id_or_slug.return_value = _mock_dashboard(
+        id=1,
+        slices=[_mock_chart(id=10)],
+        json_metadata=json.dumps({"time_range_limits": stored}),
+    )
+    new_dashboard = _mock_dashboard(id=2, title="Copy", slices=[_mock_chart(id=10)])
+    mock_copy_dashboard.return_value = new_dashboard
+    mock_find_by_id.return_value = new_dashboard
+    with (
+        patch(
+            "superset.commands.dashboard.copy.security_manager.is_editor",
+            return_value=True,
+        ),
+        patch_limits_flag(),
+        patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": policy}),
+    ):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "duplicate_dashboard",
+                {"request": {"dashboard_id": 1, "dashboard_title": "Copy"}},
+            )
+
+    content = result.structured_content
+    if max_span > 0:
+        assert content["dashboard"] is None
+        assert content["error"] == (
+            "The copy's time ranges don't fit the time range limits. Copying would "
+            'change: Dashboard "Copy": maximum span 13 weeks → 12 weeks. Use Save '
+            "as in Superset to review and apply these changes."
+        )
+        mock_copy_dashboard.assert_called_once()
+        payload = mock_copy_dashboard.call_args.args[1]
+        assert json.loads(payload["json_metadata"])["time_range_limits"] == policy
+        assert (
+            json.loads(mock_get_by_id_or_slug.return_value.json_metadata)[
+                "time_range_limits"
+            ]
+            == stored
+        )
+    else:
+        assert content["dashboard"] is None
+        assert "json_metadata.time_range_limits.max_span" in content["error"]
+        mock_copy_dashboard.assert_not_called()
+
+
 @pytest.mark.parametrize("duplicate_slices", [False, True])
 def test_unreadable_stale_tile_copies_as_missing_chart(
     session: Session, duplicate_slices: bool
@@ -932,3 +1036,103 @@ def test_unreadable_stale_tile_copies_as_missing_chart(
         "height": 50,
         "code": MISSING_CHART_PLACEHOLDER,
     }
+
+
+_LEAK_MARKER = "password=hunter2 host=db.internal"
+
+
+async def _duplicate_with_notifications(
+    mcp_server: object,
+) -> tuple[dict[str, Any], list[str]]:
+    """Call duplicate_dashboard, returning its content and ctx notifications."""
+    notifications: list[str] = []
+
+    async def log_handler(message: Any) -> None:
+        notifications.append(str(message.data))
+
+    with patch("superset.db.session"):
+        async with Client(mcp_server, log_handler=log_handler) as client:
+            result = await client.call_tool(
+                "duplicate_dashboard",
+                {"request": {"dashboard_id": 1, "dashboard_title": "Copy"}},
+            )
+    return result.structured_content, notifications
+
+
+@pytest.mark.parametrize(
+    ("raised", "guest", "expected"),
+    [
+        ("copy", False, f"Failed to duplicate dashboard: {_LEAK_MARKER}"),
+        ("copy", True, f"Failed to duplicate dashboard: {GENERIC_ERROR_MESSAGE}"),
+        ("value", False, "metadata is invalid"),
+    ],
+)
+@patch("superset.commands.dashboard.copy.CopyDashboardCommand")
+@patch("superset.daos.dashboard.DashboardDAO.get_by_id_or_slug")
+@pytest.mark.asyncio
+async def test_copy_failure_error_text(
+    mock_get_by_id_or_slug: Mock,
+    mock_copy_cmd_cls: Mock,
+    raised: str,
+    guest: bool,
+    expected: str,
+    mcp_server: object,
+) -> None:
+    """Superset's own copy failure message reaches a signed-in user; other
+    exception text, and any text for an embedded guest, stays out of the
+    response and the ctx notifications."""
+    from superset.commands.dashboard.exceptions import DashboardCopyError
+
+    mock_get_by_id_or_slug.return_value = _mock_dashboard(
+        id=1, slices=[_mock_chart(id=10)]
+    )
+    mock_copy_cmd_cls.return_value.run.side_effect = (
+        DashboardCopyError(_LEAK_MARKER)
+        if raised == "copy"
+        else ValueError(_LEAK_MARKER)
+    )
+
+    with patch(
+        "superset.utils.error_sanitization.is_sanitization_required",
+        return_value=guest,
+    ):
+        content, notifications = await _duplicate_with_notifications(mcp_server)
+
+    assert content["dashboard"] is None
+    assert expected in (content["error"] or "")
+    assert notifications
+    if _LEAK_MARKER not in expected:
+        assert _LEAK_MARKER not in str(content)
+        assert all(_LEAK_MARKER not in note for note in notifications)
+
+
+@patch("superset.commands.dashboard.copy.CopyDashboardCommand")
+@patch("superset.daos.dashboard.DashboardDAO.get_by_id_or_slug")
+@pytest.mark.asyncio
+async def test_unexpected_copy_failure_text_is_not_notified(
+    mock_get_by_id_or_slug: Mock,
+    mock_copy_cmd_cls: Mock,
+    mcp_server: object,
+) -> None:
+    """An unexpected failure is re-raised without notifying its text."""
+    from fastmcp.exceptions import ToolError
+
+    mock_get_by_id_or_slug.return_value = _mock_dashboard(
+        id=1, slices=[_mock_chart(id=10)]
+    )
+    mock_copy_cmd_cls.return_value.run.side_effect = RuntimeError(_LEAK_MARKER)
+    notifications: list[str] = []
+
+    async def log_handler(message: Any) -> None:
+        notifications.append(str(message.data))
+
+    with patch("superset.db.session"):
+        async with Client(mcp_server, log_handler=log_handler) as client:
+            with pytest.raises(ToolError):
+                await client.call_tool(
+                    "duplicate_dashboard",
+                    {"request": {"dashboard_id": 1, "dashboard_title": "Copy"}},
+                )
+
+    assert any("Unexpected error duplicating dashboard" in n for n in notifications)
+    assert all(_LEAK_MARKER not in note for note in notifications)

@@ -46,18 +46,12 @@ export class AuthPage {
     this.loginForm = new Form(page, AuthPage.SELECTORS.LOGIN_FORM);
   }
 
-  /**
-   * Navigate to the login page
-   */
   async goto(): Promise<void> {
     // Use domcontentloaded — the login form is server-rendered and ready before
     // all assets load. The default 'load' event may never fire with HMR WebSocket.
     await this.page.goto(URL.LOGIN, { waitUntil: 'domcontentloaded' });
   }
 
-  /**
-   * Wait for login form to be visible
-   */
   async waitForLoginForm(): Promise<void> {
     await this.loginForm.waitForVisible({ timeout: TIMEOUT.FORM_LOAD });
   }
@@ -147,16 +141,10 @@ export class AuthPage {
     );
   }
 
-  /**
-   * Get current page URL
-   */
   async getCurrentUrl(): Promise<string> {
     return this.page.url();
   }
 
-  /**
-   * Get the session cookie specifically
-   */
   async getSessionCookie(): Promise<Cookie | null> {
     const cookies = await this.page.context().cookies();
     return cookies.find(c => c.name === 'session') || null;

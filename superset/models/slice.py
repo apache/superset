@@ -375,6 +375,13 @@ class Slice(  # pylint: disable=too-many-public-methods
         )
 
     def clone(self) -> Slice:
+        # Carry ``query_context`` (as export/import does via
+        # ``export_fields``): without it the clone is not queryable through
+        # the chart data API or reports until it is manually re-saved.
+        # Identity, access and certification do not carry over — the clone
+        # is a new chart with its own uuid and subjects, assigned by the
+        # caller, and a copy of a certified chart is not itself certified,
+        # so inheriting the badge would mislead.
         return Slice(
             slice_name=self.slice_name,
             datasource_id=self.datasource_id,
@@ -382,6 +389,7 @@ class Slice(  # pylint: disable=too-many-public-methods
             datasource_name=self.datasource_name,
             viz_type=self.viz_type,
             params=self.params,
+            query_context=self.query_context,
             description=self.description,
             cache_timeout=self.cache_timeout,
         )
@@ -501,13 +509,20 @@ class Slice(  # pylint: disable=too-many-public-methods
         return form_data
 
     def get_query_context(
-        self, time_range_override: str | None = None
+        self,
+        dashboard_overrides: dict[str, Any] | None = None,
+        dashboard_filters: list[Any] | None = None,
     ) -> QueryContext | None:
         """
         Build the chart's QueryContext from its saved query context.
 
-        :param time_range_override: A dashboard's native Time Range default,
-            applied before the factory derives each query's time bounds
+        Dashboard context is applied before the factory derives each query's time
+        bounds and time column, as the dashboard's first load sends it.
+
+        :param dashboard_overrides: A dashboard's native overrides, such as its
+            Time Range, Time Grain and Time Column defaults
+        :param dashboard_filters: A dashboard's default filter clauses, placed
+            ahead of the chart's saved filters
         """
         if self.query_context:
             try:
@@ -528,16 +543,21 @@ class Slice(  # pylint: disable=too-many-public-methods
                     self.id,
                 )
                 return None
-            if time_range_override:
+            if dashboard_overrides or dashboard_filters:
                 # pylint: disable=import-outside-toplevel
                 # Deferred to avoid a circular import:
                 # superset.charts.data.dashboard_filter_context imports
                 # superset.models.dashboard, which imports this module.
                 from superset.charts.data.dashboard_filter_context import (
-                    apply_time_range_override,
+                    apply_dashboard_warm_up_context,
                 )
 
-                apply_time_range_override(query_context_payload, time_range_override)
+                apply_dashboard_warm_up_context(
+                    query_context_payload,
+                    dashboard_filters or [],
+                    dashboard_overrides or {},
+                    viz_type=self.viz_type,
+                )
             return self.get_query_context_factory().create(
                 **{**query_context_payload, "current_slice": self}
             )
@@ -586,7 +606,7 @@ class Slice(  # pylint: disable=too-many-public-methods
     def icons(self) -> str:
         # Escape the data-controlled datasource name and edit URL before they
         # are interpolated into HTML attributes.
-        url = escape(self.datasource_edit_url)
+        url = escape(self.datasource_edit_url or "")
         datasource = escape(self.datasource_name_text() or "")
         return f"""
         <a

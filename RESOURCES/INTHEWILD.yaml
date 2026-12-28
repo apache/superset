@@ -766,6 +766,10 @@ categories:
       logo: hollyland猛玛.svg
       contributors: ["@hlyda0601"]
 
+    - name: Huwiz Inc.
+      url: https://www.huwiz.com
+      contributors: ["@sylvain-prado"]
+
     - name: Increff
       url: https://www.increff.com/
       contributors: ["@ishansinghania"]

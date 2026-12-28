@@ -56,6 +56,7 @@ import { TableTab } from 'src/views/CRUD/types';
 import SubMenu, { SubMenuProps } from 'src/features/home/SubMenu';
 import { VisuallyHidden } from 'src/components/Accessibility';
 import { userHasPermission } from 'src/dashboard/util/permissionUtils';
+import { findPermission } from 'src/utils/findPermission';
 import { WelcomePageLastTab } from 'src/features/home/types';
 import ActivityTable from 'src/features/home/ActivityTable';
 import ChartTable from 'src/features/home/ChartTable';
@@ -155,6 +156,7 @@ export const LoadingCards = ({ cover }: LoadingProps) => (
 function Welcome({ user, addDangerToast }: WelcomeProps) {
   const isNotMobile = !useIsMobile();
   const canReadSavedQueries = userHasPermission(user, 'SavedQuery', 'can_read');
+  const canSqlLab = findPermission('can_sqllab', 'Superset', user.roles);
   const userid = user.userId;
   const id = userid!.toString(); // confident that user is not a guest user
   const params = rison.encode({ page_size: 24, distinct: false });
@@ -287,44 +289,47 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
           if (!isStale) setDashboardData(r);
           return Promise.resolve();
         })
-        .catch((err: unknown) => {
-          if (!isStale) {
+        .catch(
+          createErrorHandler((errMsg: unknown) => {
+            if (isStale) return;
             setDashboardData([]);
             addDangerToast(
-              t('There was an issue fetching your dashboards: %s', err),
+              t('There was an issue fetching your dashboards: %s', errMsg),
             );
-          }
-          return Promise.resolve();
-        }),
+          }),
+        ),
       getUserEditableObjects(id, 'chart')
         .then(r => {
           if (!isStale) setChartData(r);
           return Promise.resolve();
         })
-        .catch((err: unknown) => {
-          if (!isStale) {
+        .catch(
+          createErrorHandler((errMsg: unknown) => {
+            if (isStale) return;
             setChartData([]);
             addDangerToast(
-              t('There was an issue fetching your chart: %s', err),
+              t('There was an issue fetching your chart: %s', errMsg),
             );
-          }
-          return Promise.resolve();
-        }),
+          }),
+        ),
       canReadSavedQueries
         ? getUserEditableObjects(id, 'saved_query', ownSavedQueryFilters)
             .then(r => {
               if (!isStale) setQueryData(r);
               return Promise.resolve();
             })
-            .catch((err: unknown) => {
-              if (!isStale) {
+            .catch(
+              createErrorHandler((errMsg: unknown) => {
+                if (isStale) return;
                 setQueryData([]);
                 addDangerToast(
-                  t('There was an issue fetching your saved queries: %s', err),
+                  t(
+                    'There was an issue fetching your saved queries: %s',
+                    errMsg,
+                  ),
                 );
-              }
-              return Promise.resolve();
-            })
+              }),
+            )
         : Promise.resolve(),
     ]).then(() => {
       if (!isStale) setIsFetchingActivityData(false);
@@ -371,16 +376,20 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
   if (isThumbnailsEnabled) {
     menuData.buttons = [
       {
-        name: (
+        name: t('Thumbnails'),
+        buttonStyle: 'link',
+        component: (
           <WelcomeNav>
             <div className="switch">
-              <Switch checked={checked} onClick={handleToggle} />
+              <Switch
+                checked={checked}
+                onClick={handleToggle}
+                aria-label={t('Thumbnails')}
+              />
               <span>{t('Thumbnails')}</span>
             </div>
           </WelcomeNav>
         ),
-        onClick: handleToggle,
-        buttonStyle: 'link',
       },
     ];
   }
@@ -422,6 +431,7 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
                     activeChild !== 'Loading' ? (
                       <ActivityTable
                         user={{ userId: user.userId! }} // user is definitely not a guest user on this page
+                        canSqlLab={canSqlLab}
                         activeChild={activeChild}
                         setActiveChild={setActiveChild}
                         activityData={activityData}
@@ -484,6 +494,7 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
                           <ToastedSavedQueries
                             showThumbnails={checked}
                             user={user}
+                            canSqlLab={canSqlLab}
                             mine={queryData}
                             featureFlag={isThumbnailsEnabled}
                           />

@@ -42,6 +42,7 @@ class ImportDatabasesCommand(BaseCommand):
         self.contents = contents
         self.args = args
         self.kwargs = kwargs
+        self.warnings: list[str] = []
 
     def run(self) -> None:
         # iterate over all commands until we find a version that can
@@ -50,6 +51,7 @@ class ImportDatabasesCommand(BaseCommand):
             command = version(self.contents, *self.args, **self.kwargs)
             try:
                 command.run()
+                self.warnings = command.warnings
                 return
             except IncorrectVersionError:
                 logger.debug("File not handled by command, skipping")
@@ -57,8 +59,9 @@ class ImportDatabasesCommand(BaseCommand):
                 # found right version, but file is invalid
                 logger.info("Command failed validation")
                 raise
-            except ImportRefusedError:
-                # the bundle itself was refused; the handler logs it as a warning
+            except ImportRefusedError as ex:
+                # the bundle itself was refused, which is not a server fault
+                logger.warning("Import command failed: %s", ex.message)
                 raise
             except Exception:
                 # validation succeeded but something went wrong

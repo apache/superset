@@ -60,26 +60,26 @@ const DANGEROUS_SCHEMES: ReadonlyArray<{ label: string; build: () => string }> =
     { label: 'VBScript:', build: () => `${'VBScript:'}msgbox(1)` },
   ];
 
-describe('openInNewTab neutralises dangerous schemes by appRoot prefix', () => {
-  let openSpy: jest.SpyInstance;
+let openSpy: jest.SpyInstance;
 
-  beforeEach(() => {
-    openSpy = jest.spyOn(window, 'open').mockImplementation(() => null);
-  });
-
-  afterEach(() => {
+function spyOnWindowOpen() {
+  openSpy = jest.spyOn(window, 'open').mockImplementation(() => null);
+  return () => {
     openSpy.mockRestore();
-  });
+  };
+}
 
-  test.each(DANGEROUS_SCHEMES)(
-    'subdir deploy: $label is neutralised into a prefixed path segment',
-    async ({ build }: { label: string; build: () => string }) => {
+test.each(DANGEROUS_SCHEMES)(
+  'subdir deploy: $label is neutralised into a prefixed path segment',
+  async ({ build }: { label: string; build: () => string }) => {
+    const restoreOpen = spyOnWindowOpen();
+    try {
       const scheme = build();
       await withApplicationRoot('/superset/', async () => {
         const { openInNewTab } = await import('src/utils/navigationUtils');
         openInNewTab(scheme);
         expect(openSpy).toHaveBeenCalledTimes(1);
-        const [calledUrl] = openSpy.mock.calls[0];
+        const [[calledUrl]] = openSpy.mock.calls;
         // Contract: window.open receives `<appRoot>/<scheme:body>` — a 404'd
         // path segment, never the original scheme.
         expect(calledUrl).toBe(`/superset/${scheme}`);
@@ -90,18 +90,23 @@ describe('openInNewTab neutralises dangerous schemes by appRoot prefix', () => {
           /^(?:data|vbscript|file|blob|chrome|about|javascript):/i,
         );
       });
-    },
-  );
+    } finally {
+      restoreOpen();
+    }
+  },
+);
 
-  test.each(DANGEROUS_SCHEMES)(
-    'root deploy: $label is neutralised into a prefixed path segment',
-    async ({ build }: { label: string; build: () => string }) => {
+test.each(DANGEROUS_SCHEMES)(
+  'root deploy: $label is neutralised into a prefixed path segment',
+  async ({ build }: { label: string; build: () => string }) => {
+    const restoreOpen = spyOnWindowOpen();
+    try {
       const scheme = build();
       await withApplicationRoot('', async () => {
         const { openInNewTab } = await import('src/utils/navigationUtils');
         openInNewTab(scheme);
         expect(openSpy).toHaveBeenCalledTimes(1);
-        const [calledUrl] = openSpy.mock.calls[0];
+        const [[calledUrl]] = openSpy.mock.calls;
         // With empty appRoot, ensureAppRoot is NOT a no-op for a dangerous
         // scheme: a `data:...` string is not safe-absolute, so it gets a
         // leading slash and becomes `/data:...`. SAFE_NAVIGATION_URL_RE then
@@ -115,43 +120,45 @@ describe('openInNewTab neutralises dangerous schemes by appRoot prefix', () => {
           /^(?:data|vbscript|file|blob|chrome|about|javascript):/i,
         );
       });
-    },
-  );
-});
+    } finally {
+      restoreOpen();
+    }
+  },
+);
 
 // `redirect` follows the same neutralisation path as `openInNewTab` but
 // goes through `navigateTo`, which catches the assertSafeNavigationUrl
 // throw and falls back to `ensureAppRoot('/')`. Since the schemes above
 // are neutralised by ensureAppRoot rather than throwing, the redirect
 // lands on the prefixed-path-segment — same as window.open above.
-describe('redirect neutralises dangerous schemes by appRoot prefix', () => {
-  let originalLocation: Location;
-  let hrefValue: { value: string };
+let originalLocation: Location;
+let hrefValue: { value: string };
 
-  beforeEach(() => {
-    originalLocation = window.location;
-    hrefValue = { value: '' };
-    delete (window as unknown as { location?: Location }).location;
-    (window as unknown as { location: Location }).location = {
-      get href() {
-        return hrefValue.value;
-      },
-      set href(next: string) {
-        hrefValue.value = next;
-      },
-      assign(next: string) {
-        hrefValue.value = next;
-      },
-    } as Location;
-  });
-
-  afterEach(() => {
+function stubWindowLocation() {
+  originalLocation = window.location;
+  hrefValue = { value: '' };
+  delete (window as unknown as { location?: Location }).location;
+  (window as unknown as { location: Location }).location = {
+    get href() {
+      return hrefValue.value;
+    },
+    set href(next: string) {
+      hrefValue.value = next;
+    },
+    assign(next: string) {
+      hrefValue.value = next;
+    },
+  } as Location;
+  return () => {
     (window as unknown as { location: Location }).location = originalLocation;
-  });
+  };
+}
 
-  test.each(DANGEROUS_SCHEMES)(
-    'redirect prefixes $label without executing the scheme',
-    async ({ build }: { label: string; build: () => string }) => {
+test.each(DANGEROUS_SCHEMES)(
+  'redirect prefixes $label without executing the scheme',
+  async ({ build }: { label: string; build: () => string }) => {
+    const restoreLocation = stubWindowLocation();
+    try {
       const scheme = build();
       await withApplicationRoot('/superset/', async () => {
         const { redirect } = await import('src/utils/navigationUtils');
@@ -176,32 +183,32 @@ describe('redirect neutralises dangerous schemes by appRoot prefix', () => {
           /^(?:data|vbscript|file|blob|chrome|about|javascript):/i,
         );
       });
-    },
-  );
-});
+    } finally {
+      restoreLocation();
+    }
+  },
+);
 
 // getShareableUrl is the clipboard / "Copy link" path. It must also
 // neutralise — pasting a `data:` link into someone else's chat is the same
 // open-redirect class once the recipient clicks. Pinning here mirrors the
 // directDom test which only covers the imperative-nav helpers.
-describe('getShareableUrl neutralises dangerous schemes', () => {
-  test.each(DANGEROUS_SCHEMES)(
-    'subdir deploy: shareable URL for $label is a prefixed path on this origin',
-    async ({ build }: { label: string; build: () => string }) => {
-      const scheme = build();
-      await withApplicationRoot('/superset/', async () => {
-        const { getShareableUrl } = await import('src/utils/navigationUtils');
-        const url = getShareableUrl(scheme);
-        // Pasted-link recipients land on this origin — not on the
-        // attacker-supplied scheme. getShareableUrl returns the raw
-        // `${origin}${ensureAppRoot(path)}` concatenation, so the shape
-        // is `${origin}/superset/<scheme:body>` byte-for-byte — no URL
-        // parser-driven re-encoding involved.
-        expect(url).toBe(`${window.location.origin}/superset/${scheme}`);
-        expect(url).not.toMatch(
-          /^(?:data|vbscript|file|blob|chrome|about|javascript):/i,
-        );
-      });
-    },
-  );
-});
+test.each(DANGEROUS_SCHEMES)(
+  'subdir deploy: shareable URL for $label is a prefixed path on this origin',
+  async ({ build }: { label: string; build: () => string }) => {
+    const scheme = build();
+    await withApplicationRoot('/superset/', async () => {
+      const { getShareableUrl } = await import('src/utils/navigationUtils');
+      const url = getShareableUrl(scheme);
+      // Pasted-link recipients land on this origin — not on the
+      // attacker-supplied scheme. getShareableUrl returns the raw
+      // `${origin}${ensureAppRoot(path)}` concatenation, so the shape
+      // is `${origin}/superset/<scheme:body>` byte-for-byte — no URL
+      // parser-driven re-encoding involved.
+      expect(url).toBe(`${window.location.origin}/superset/${scheme}`);
+      expect(url).not.toMatch(
+        /^(?:data|vbscript|file|blob|chrome|about|javascript):/i,
+      );
+    });
+  },
+);

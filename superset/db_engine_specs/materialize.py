@@ -90,6 +90,10 @@ class MaterializeEngineSpec(PostgresEngineSpec):
     engine = "materialize"
     engine_name = "Materialize"
 
+    # ``TO_TIMESTAMP(text, text)`` with PostgreSQL templates is not verified
+    # against Materialize, so temporal string columns keep the plain ``CAST``.
+    supports_to_timestamp_template = False
+
     default_driver = "psycopg2"
 
     sqlalchemy_uri_placeholder = (

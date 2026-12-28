@@ -49,3 +49,26 @@ def test_time_range_honors_relative_end_config(app: SupersetApp, client: Any) ->
     )
 
     assert _until(client, "Last month") == tomorrow
+
+
+@pytest.mark.usefixtures("full_api_access")
+def test_time_range_accepts_mixed_naive_and_aware_bounds(client: Any) -> None:
+    """
+    A custom range with one offset-aware and one offset-naive bound resolves,
+    each bound keeping the offset it was written with.
+    """
+    response = client.get(
+        f"/api/v1/time_range/?q={rison.dumps('2024-01-01T00:00:00Z : 2024-01-02')}"
+    )
+    assert response.status_code == 200
+    assert response.json["result"][0]["since"] == "2024-01-01T00:00:00+00:00"
+    assert response.json["result"][0]["until"] == "2024-01-02T00:00:00"
+
+
+@pytest.mark.usefixtures("full_api_access")
+def test_time_range_rejects_a_reversed_mixed_range(client: Any) -> None:
+    """Mixed bounds are ordered by wall clock, so a reversed one is a 400."""
+    response = client.get(
+        f"/api/v1/time_range/?q={rison.dumps('2024-01-02T00:00:00Z : 2024-01-01')}"
+    )
+    assert response.status_code == 400

@@ -128,6 +128,7 @@ export const useResultsPane = ({
         );
         return {
           colnames: result.colnames,
+          collabels: result.collabels,
           coltypes: result.coltypes,
           data: limitedData,
           rowcount: limitedData.length,
@@ -244,6 +245,7 @@ export const useResultsPane = ({
       <SingleQueryResultPane
         data={result.data}
         colnames={result.colnames}
+        collabels={result.collabels}
         coltypes={result.coltypes}
         rowcount={result.rowcount}
         datasourceId={queryFormData.datasource}

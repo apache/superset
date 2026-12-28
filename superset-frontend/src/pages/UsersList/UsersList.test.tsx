@@ -82,6 +82,18 @@ fetchMock.get(rolesEndpoint, {
 
 fetchMock.get(groupsEndpoint, { result: [] });
 
+const mockToasts = {
+  addDangerToast: jest.fn(),
+  addSuccessToast: jest.fn(),
+  addInfoToast: jest.fn(),
+  addWarningToast: jest.fn(),
+};
+jest.mock('src/components/MessageToasts/withToasts', () => ({
+  __esModule: true,
+  ...jest.requireActual('src/components/MessageToasts/withToasts'),
+  useToasts: () => mockToasts,
+}));
+
 jest.mock('src/dashboard/util/permissionUtils', () => ({
   ...jest.requireActual('src/dashboard/util/permissionUtils'),
   isUserAdmin: jest.fn(() => true),
@@ -129,6 +141,29 @@ const searchSmith = { col: 'username', opr: 'user_all_text', value: 'smith' };
 
 beforeEach(() => {
   fetchMock.clearHistory();
+});
+
+async function bulkDeleteFirstTwoUsers() {
+  fireEvent.click(screen.getByRole('button', { name: 'Bulk select' }));
+  await screen.findByTestId('bulk-select-controls');
+  const table = screen.getByRole('table');
+  const rowCheckboxes = within(table).getAllByRole('checkbox');
+  // The first checkbox selects every row; pick the first two users only.
+  fireEvent.click(rowCheckboxes[1]);
+  fireEvent.click(rowCheckboxes[2]);
+  fireEvent.click(await screen.findByTestId('bulk-select-action'));
+  await userEvent.type(screen.getByTestId('delete-modal-input'), 'DELETE');
+  fireEvent.click(
+    within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }),
+  );
+}
+
+function listIsLoading() {
+  return screen.queryAllByTestId('loading-indicator').length > 0;
+}
+
+afterEach(() => {
+  fetchMock.removeRoutes({ names: ['delete-user-1', 'delete-user-2'] });
 });
 
 test('renders', async () => {
@@ -292,8 +327,123 @@ test('open edit modal when edit button is clicked', async () => {
 
   const table = screen.getByRole('table');
   expect(table).toBeInTheDocument();
-  const editAction = within(table).queryAllByTestId('user-list-edit-action')[0];
+  const [editAction] = within(table).queryAllByTestId('user-list-edit-action');
   expect(editAction).toBeInTheDocument();
   fireEvent.click(editAction);
   expect(screen.queryByTestId('Edit User-modal')).toBeInTheDocument();
+});
+
+test('shows why the server refused to delete a user', async () => {
+  fetchMock.delete(
+    'glob:*/api/v1/security/users/1',
+    { status: 422, body: { message: 'You cannot delete your own account.' } },
+    { name: 'delete-user' },
+  );
+  await renderAndWait();
+
+  const table = screen.getByRole('table');
+  fireEvent.click(within(table).getAllByTestId('role-list-delete-action')[0]);
+  await userEvent.type(screen.getByTestId('delete-modal-input'), 'DELETE');
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
+  await waitFor(() =>
+    expect(mockToasts.addDangerToast).toHaveBeenCalledWith(
+      'There was an issue deleting user0: You cannot delete your own account.',
+    ),
+  );
+  fetchMock.removeRoute('delete-user');
+});
+
+test('bulk delete sends one delete request at a time', async () => {
+  let finishFirstDelete: () => void = () => {};
+  const firstDeleteDone = new Promise<void>(resolve => {
+    finishFirstDelete = resolve;
+  });
+  fetchMock.delete(
+    'glob:*/api/v1/security/users/1',
+    () => firstDeleteDone.then(() => ({ message: 'OK' })),
+    { name: 'delete-user-1' },
+  );
+  fetchMock.delete(
+    'glob:*/api/v1/security/users/2',
+    { message: 'OK' },
+    { name: 'delete-user-2' },
+  );
+  await renderAndWait();
+  await bulkDeleteFirstTwoUsers();
+
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls('delete-user-1')).toHaveLength(1),
+  );
+  expect(fetchMock.callHistory.calls('delete-user-2')).toHaveLength(0);
+  // The list shows it's busy while the deletes are still going out.
+  expect(listIsLoading()).toBe(true);
+
+  finishFirstDelete();
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls('delete-user-2')).toHaveLength(1),
+  );
+  await waitFor(() => expect(listIsLoading()).toBe(false));
+});
+
+test('bulk delete keeps going after a delete fails', async () => {
+  fetchMock.delete(
+    'glob:*/api/v1/security/users/1',
+    { status: 422, body: { message: 'You cannot delete your own account.' } },
+    { name: 'delete-user-1' },
+  );
+  fetchMock.delete(
+    'glob:*/api/v1/security/users/2',
+    { message: 'OK' },
+    { name: 'delete-user-2' },
+  );
+  await renderAndWait();
+  await bulkDeleteFirstTwoUsers();
+
+  await waitFor(() =>
+    expect(mockToasts.addSuccessToast).toHaveBeenCalledWith(
+      'Deleted users: user1',
+    ),
+  );
+  expect(fetchMock.callHistory.calls('delete-user-2')).toHaveLength(1);
+  expect(mockToasts.addDangerToast).toHaveBeenCalledWith(
+    'There was an issue deleting user0: You cannot delete your own account.',
+  );
+});
+
+test('bulk delete keeps going when a failed response body cannot be read', async () => {
+  // The connection drops after the 500's headers arrive, so reading the
+  // body fails.
+  fetchMock.delete(
+    'glob:*/api/v1/security/users/1',
+    () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(new TypeError('terminated'));
+          },
+        }),
+        { status: 500, statusText: 'INTERNAL SERVER ERROR' },
+      ),
+    { name: 'delete-user-1' },
+  );
+  fetchMock.delete(
+    'glob:*/api/v1/security/users/2',
+    { message: 'OK' },
+    { name: 'delete-user-2' },
+  );
+  await renderAndWait();
+  await bulkDeleteFirstTwoUsers();
+
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls('delete-user-2')).toHaveLength(1),
+  );
+  await waitFor(() =>
+    expect(mockToasts.addSuccessToast).toHaveBeenCalledWith(
+      'Deleted users: user1',
+    ),
+  );
+  expect(mockToasts.addDangerToast).toHaveBeenCalledWith(
+    'There was an issue deleting user0: Server error',
+  );
 });

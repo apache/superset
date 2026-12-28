@@ -311,9 +311,9 @@ Edit `superset_config.py`:
 
 ```python
 LANGUAGES = {
-    'en': {'flag': 'us', 'name': 'English'},
-    'fr': {'flag': 'fr', 'name': 'French'},
-    'zh': {'flag': 'cn', 'name': 'Chinese'},
+    "en": {"flag": "us", "name": "English"},
+    "fr": {"flag": "fr", "name": "French"},
+    "zh": {"flag": "cn", "name": "Chinese"},
 }
 ```
 
@@ -369,6 +369,29 @@ Check its limits before you use it:
 - It renders nothing until its markdown libraries load.
 - Its links open in the same tab. A markdown link has no `target` attribute,
   and the sanitizer removes one written in HTML.
+
+### Nesting one `t()` call in another
+
+Do not put a `t()` or `tn()` call inside the arguments of another one. The
+extraction reads only the outer call, so the inner string never reaches
+`messages.pot` and cannot be translated.
+
+❌ **Wrong:** the extraction misses `DB engine`.
+
+```tsx
+t('%s Error', name || t('DB engine'));
+```
+
+✅ **Right:** assign the inner string first, so the extraction finds both
+strings.
+
+```tsx
+const engineName = name || t('DB engine');
+t('%s Error', engineName);
+```
+
+The custom rules check in pre-commit reports nested calls. The template drift
+check cannot, because its own extraction misses the inner string too.
 
 ### Adding context for translators
 
@@ -551,11 +574,21 @@ translations in other languages. Those strings are more likely to be ambiguous
 (short labels, UI fragments) where the correct meaning can't be inferred
 without additional context.
 
+For a plural string, the prompt states how many forms the catalog's
+`Plural-Forms` header defines, with example numbers for each form. The model
+answers with one translation per form. Some answers have the wrong shape, such
+as more or fewer forms than the header defines, forms that do not map onto the
+catalog's forms, or an array for a singular string. The script leaves such an
+entry empty, prints a warning and counts it as failed. The next run tries the
+entry again.
+
 #### Step 4 — Review and commit
 
 Open the target `.po` file and search for `fuzzy`. For each generated entry:
 
-1. Verify the translation is correct for the UI context.
+1. Verify the translation is correct for the UI context. For a plural entry,
+   check each `msgstr[N]` against the numbers the `Plural-Forms` header sends
+   to form N.
 2. Remove the `# Machine-translated via backfill_po.py` comment and the
    `#, fuzzy` flag line once you are satisfied.
 3. If the translation is wrong, correct the `msgstr` before removing the flag.
@@ -595,6 +628,11 @@ Claude also falls back to LLMAO when Claude can't be reached, and retries
 there any language Claude left with failed entries. Pass `--no-fallback` to
 turn that off.
 
+The script prints one result line per language. It exits with status 1 when
+a language's backfill exits with an error on its last pass, after every
+language has run. Failed entries alone keep the status at 0, because the next
+run retries them.
+
 #### Scheduled backfill in CI
 
 The `Backfill Translations` workflow
@@ -605,7 +643,9 @@ so review it and merge (or close) it to let the next week's run proceed. It
 translates with Claude through the `ANTHROPIC_API_KEY` secret and falls back to
 Apache LLMAO (the `LLMAO_KEY` secret) the same way `backfill_all.sh` does. It
 can also be started by hand from the Actions tab, optionally limited to
-specific languages, or with a different provider or model.
+specific languages, or with a different provider or model. When
+`backfill_all.sh` exits with an error, the workflow still opens the PR with
+the catalogs that changed, and then fails.
 
 ## Linting
 
@@ -777,7 +817,7 @@ Add to your shell profile:
 ```bash
 alias sdev='FLASK_ENV=development superset run -p 8088 --with-threads --reload'
 alias stest='pytest tests/unit_tests'
-alias slint='pre-commit run --all-files'
+alias slint='prek run --all-files'
 alias sfront='cd superset-frontend && npm run dev-server'
 ```
 
@@ -841,7 +881,8 @@ To do this, you'll need to:
 
   ```python
   from flask_caching.backends.filesystemcache import FileSystemCache
-  RESULTS_BACKEND = FileSystemCache('/tmp/sqllab')
+
+  RESULTS_BACKEND = FileSystemCache("/tmp/sqllab")
   ```
 
 - Start up a celery worker

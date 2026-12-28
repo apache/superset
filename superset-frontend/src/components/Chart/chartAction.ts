@@ -32,6 +32,7 @@ import {
   DataMask,
   DatasourceType,
   LatestQueryFormData,
+  stringifyWithBigInt,
 } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import type { ControlStateMapping } from '@superset-ui/chart-controls';
@@ -51,6 +52,7 @@ import { logEvent } from 'src/logger/actions';
 import { Logger, LOG_ACTIONS_LOAD_CHART } from 'src/logger/LogUtils';
 import { allowCrossDomain as domainShardingEnabled } from 'src/utils/hostNamesConfig';
 import { updateDataMask } from 'src/dataMask/actions';
+import { createOwnStateWithChartState } from 'src/dashboard/util/chartStateConverter';
 import { releaseFilterKeyPublish } from 'src/dashboard/util/sharedFilterStateHold';
 import { AsyncJob, waitForAsyncData } from 'src/middleware/asyncEvent';
 import { getTabId } from 'src/hooks/useTabId';
@@ -66,6 +68,12 @@ import type { Dispatch, Action, AnyAction } from 'redux';
 import type { ThunkAction, ThunkDispatch } from 'redux-thunk';
 import type { History } from 'history';
 import type { ChartState } from 'src/explore/types';
+import type { TimeRangeLimitsState } from 'src/dashboard/reducers/timeRangeLimits';
+import {
+  chartHoldMode,
+  chartSignature,
+  checkChartRanges,
+} from 'src/dashboard/actions/timeRangeLimits';
 
 // Types for the Redux state
 export interface ChartsState {
@@ -98,7 +106,13 @@ export interface RootState {
   charts: ChartsState;
   common: CommonState;
   dashboardInfo: DashboardInfoState;
+  dashboardState?: {
+    chartStates?: Record<string, { state?: JsonObject }>;
+  };
   dataMask: DataMaskState;
+  sliceEntities?: { slices?: Record<string, { viz_type?: string }> };
+  timeRangeLimits?: TimeRangeLimitsState;
+  user?: { userId?: number };
   explore: {
     form_data: QueryFormData;
     datasource?: { type: string };
@@ -310,6 +324,11 @@ export interface GetChartDataRequestParams {
   // direct consumers that read `response.json.result` must leave this false so
   // they keep the synchronous flow.
   enableAsyncMode?: boolean;
+  // Marks the synchronous read-back of a finished async request (see
+  // requestChartDataResolved) with the `async_read_back=true` query arg, so the
+  // event log can tell it apart from an independent cache hit. Not part of the
+  // query.
+  asyncReadBack?: boolean;
 }
 
 // runAnnotationQuery params interface
@@ -456,6 +475,7 @@ const v1ChartDataRequest = async (
   asyncMode: boolean,
   queryForceNonces?: string[],
   clientId?: string,
+  asyncReadBack = false,
 ): Promise<ChartDataRequestResponse> => {
   const payload = await buildV1ChartDataPayload({
     formData: formData as QueryFormData,
@@ -476,6 +496,10 @@ const v1ChartDataRequest = async (
   if (sliceId !== undefined) qs.form_data = `{"slice_id":${sliceId}}`;
   if (dashboardId !== undefined) qs.dashboard_id = String(dashboardId);
   if (force) qs.force = String(force);
+  // Marks the read-back of a finished async request so the event log does not
+  // count it as an independent cache hit. A query arg, not a body field, so a
+  // backend that does not know it ignores it instead of rejecting the body.
+  if (asyncReadBack) qs.async_read_back = 'true';
 
   const allowDomainSharding = Boolean(
     // eslint-disable-next-line camelcase
@@ -491,7 +515,7 @@ const v1ChartDataRequest = async (
   // consumer of the (shared) chart-data task — a later cancel/navigate-away from
   // this tab then detaches only this tab rather than aborting a task another tab
   // of the same user is still awaiting.
-  const body = JSON.stringify(
+  const body = stringifyWithBigInt(
     asyncMode ? { ...payload, async_mode: true, tab_id: getTabId() } : payload,
   );
 
@@ -519,6 +543,7 @@ export async function getChartDataRequest({
   ownState = {},
   clientId,
   enableAsyncMode = false,
+  asyncReadBack = false,
 }: GetChartDataRequestParams): Promise<ChartDataRequestResponse> {
   // Keep the async-mode inputs out of the request options: they resolve the
   // `async_mode` payload flag, they are not `SupersetClient.post` settings.
@@ -557,6 +582,7 @@ export async function getChartDataRequest({
     asyncMode,
     queryForceNonces,
     clientId,
+    asyncReadBack,
   );
 }
 
@@ -764,7 +790,7 @@ export function handleChartDataResponse(
  * cancels the outstanding tasks.
  */
 export async function requestChartDataResolved(
-  params: Omit<GetChartDataRequestParams, 'enableAsyncMode'>,
+  params: Omit<GetChartDataRequestParams, 'enableAsyncMode' | 'asyncReadBack'>,
   signal?: AbortSignal,
 ): Promise<QueryData[]> {
   // The synchronous read-back of a forced refresh stamps each query with its
@@ -776,6 +802,7 @@ export async function requestChartDataResolved(
       ...params,
       queryForceNonces: params.force ? queryForceNonces : undefined,
       enableAsyncMode: false,
+      asyncReadBack: true,
     });
     if (response.status !== 200) {
       throw new Error(
@@ -865,12 +892,16 @@ export function exploreJSON(
       }
       dispatch(updateDataMask(formData.slice_id, dataMask));
     };
-    // Identifies this run to the backend so Stop can cancel the database query
-    // itself, not just abort the in-flight HTTP request. Matches SQL Lab's
-    // client id shape (see `postStopQuery`) and the `query.client_id` column.
-    // Only Explore offers Stop; dashboard charts carry a dashboard id, so they
-    // skip the id and the backend's per-query cancel bookkeeping.
-    const clientId = dashboardId ? undefined : nanoid(11);
+    // Identifies this run to the backend so Stop, or leaving Explore or the
+    // dashboard, can cancel the database query itself, not just abort the
+    // in-flight HTTP request. Matches SQL Lab's client id shape (see
+    // `postStopQuery`) and the `query.client_id` column. For dashboard
+    // renders the backend only does the cancel bookkeeping on engines that can
+    // cancel a running query; Explore keeps the id on every engine. The backend
+    // scopes each id to a user id, so a dashboard viewer without
+    // one (a guest or anonymous user) has nothing to stop and sends no id.
+    const clientId =
+      dashboardId && !state.user?.userId ? undefined : nanoid(11);
     dispatch(
       chartUpdateStarted(
         controller,
@@ -1081,7 +1112,8 @@ export function redirectSQLLab(
       resultType: 'query',
     })
       .then(({ json }) => {
-        if (!json.result || json.result.length === 0) {
+        // ``query`` is omitted for roles without "can view query on Dashboard".
+        if (!json.result?.[0]?.query) {
           dispatch(addDangerToast(t('No SQL query found')));
           return;
         }
@@ -1122,6 +1154,31 @@ export function refreshChart(
     }
     const timeout =
       getState().dashboardInfo.common.conf.SUPERSET_WEBSERVER_TIMEOUT;
+    // a sort restored from a permalink is only in chartStates
+    const ownState = createOwnStateWithChartState(
+      getState().dataMask[chart.id]?.ownState as JsonObject,
+      getState().dashboardState?.chartStates?.[chart.id],
+      getState().sliceEntities?.slices?.[chart.id]?.viz_type ?? '',
+    );
+    const holdMode = chartHoldMode(getState().timeRangeLimits);
+    const hold = getState().timeRangeLimits?.charts[chart.id];
+    // A chart whose check couldn't get its ranges is checked again with the
+    // same form data; on `valid` it runs as on load.
+    if (
+      holdMode === 'on' &&
+      chart.triggerQuery &&
+      hold?.status === 'unavailable'
+    ) {
+      return (
+        dispatch(
+          checkChartRanges(
+            chart.id,
+            JSON.parse(hold.signature),
+            ownState,
+          ) as unknown as ChartThunkAction<Promise<boolean>>,
+        ) as Promise<boolean>
+      ).then(() => undefined);
+    }
 
     if (
       !chart.latestQueryFormData ||
@@ -1129,16 +1186,41 @@ export function refreshChart(
     ) {
       return Promise.resolve();
     }
-    return dispatch(
-      postChartFormData(
-        chart.latestQueryFormData,
-        force,
-        timeout,
-        chart.id,
-        dashboardId,
-        getState().dataMask[chart.id]?.ownState,
-      ),
-    ) as unknown as Promise<void>;
+    const { latestQueryFormData } = chart;
+    const post = () =>
+      dispatch(
+        postChartFormData(
+          latestQueryFormData,
+          force,
+          timeout,
+          chart.id,
+          dashboardId,
+          ownState,
+        ),
+      ) as unknown as Promise<void>;
+    if (holdMode === 'off') {
+      return post();
+    }
+    // A held chart (or one still waiting for its own check) is never posted.
+    // While the limits are loading or failed, a chart that ran this request is
+    // checked again without changing its display, and posted only if the
+    // server verifies the request as non-temporal.
+    const ranThisRequest =
+      (hold?.status === 'valid' || hold?.status === 'queried') &&
+      hold.signature === chartSignature(latestQueryFormData);
+    if (chart.triggerQuery || (holdMode !== 'on' && !ranThisRequest)) {
+      return Promise.resolve();
+    }
+    return (
+      dispatch(
+        checkChartRanges(
+          chart.id,
+          latestQueryFormData,
+          ownState,
+          holdMode !== 'on',
+        ) as unknown as ChartThunkAction<Promise<boolean>>,
+      ) as Promise<boolean>
+    ).then(released => (released ? post() : undefined));
   };
 }
 

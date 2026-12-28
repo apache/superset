@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { t } from '@apache-superset/core/translation';
 import {
   AdhocColumn,
   BuildQuery,
@@ -27,15 +28,17 @@ import {
   QueryObject,
   buildQueryContext,
   ensureIsArray,
+  getColumnLabel,
   getMetricLabel,
   isPhysicalColumn,
   removeDuplicates,
+  stringifyWithBigInt,
 } from '@superset-ui/core';
 
 import {
   getTotalsMetrics,
   omitDormantTimeGrain,
-  isTimeComparison,
+  isTimeComparisonWithPercentMetrics,
   timeCompareOperator,
   toTotalsAggregate,
 } from '@superset-ui/chart-controls';
@@ -65,14 +68,16 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
 ) => {
   const {
     percent_metrics: percentMetrics,
-    order_desc: orderDesc = false,
+    // A missing direction takes the control's default, descending, as the
+    // server does. A saved null stays falsy and sorts ascending.
+    order_desc: orderDesc = true,
     extra_form_data,
   } = formData;
   const queryMode = getQueryMode(formData);
   const isSemanticView = formData.datasource?.endsWith(
     `__${DatasourceType.SemanticView}`,
   );
-  const sortByMetric = ensureIsArray(formData.timeseries_limit_metric)[0];
+  const [sortByMetric] = ensureIsArray(formData.timeseries_limit_metric);
   const time_grain_sqla =
     extra_form_data?.time_grain_sqla || formData.time_grain_sqla;
   let formDataCopy = formData;
@@ -108,21 +113,24 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
       (shift: string) => shift === 'custom' || shift === 'inherit',
     );
 
+    // Percent metrics are compared too, so a chart with only percent metrics
+    // still requests the time offsets. They join `metrics` only further down,
+    // in aggregate mode, so they're added here for the check.
+    const isComparing = isTimeComparisonWithPercentMetrics(
+      formData,
+      baseQueryObject,
+      queryMode === QueryMode.Aggregate ? percentMetrics : undefined,
+    );
+
     let timeOffsets: string[] = [];
 
     // Shifts for non-custom or non inherit time comparison
-    if (
-      isTimeComparison(formData, baseQueryObject) &&
-      !isEmpty(nonCustomNorInheritShifts)
-    ) {
+    if (isComparing && !isEmpty(nonCustomNorInheritShifts)) {
       timeOffsets = nonCustomNorInheritShifts;
     }
 
     // Shifts for custom or inherit time comparison
-    if (
-      isTimeComparison(formData, baseQueryObject) &&
-      !isEmpty(customOrInheritShifts)
-    ) {
+    if (isComparing && !isEmpty(customOrInheritShifts)) {
       if (customOrInheritShifts.includes('custom')) {
         timeOffsets = timeOffsets.concat([formData.start_date_offset]);
       }
@@ -138,9 +146,6 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
       timeOffsets = [extra_form_data.time_compare];
     }
 
-    let temporalColumnAdded = false;
-    let temporalColumn = null;
-
     if (queryMode === QueryMode.Aggregate) {
       metrics = metrics || [];
       // override orderby with timeseries metric when in aggregation mode
@@ -155,10 +160,7 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
       }
       // add postprocessing for percent metrics only when in aggregation mode
       if (percentMetrics && percentMetrics.length > 0) {
-        const percentMetricsLabelsWithTimeComparison = isTimeComparison(
-          formData,
-          baseQueryObject,
-        )
+        const percentMetricsLabelsWithTimeComparison = isComparing
           ? addComparisonPercentMetrics(
               percentMetrics.map(getMetricLabel),
               timeOffsets,
@@ -183,38 +185,40 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
         postProcessing.push(contributionPostProcessing);
       }
 
-      // Add the operator for the time comparison if some is selected
+      // Add the operator for the time comparison if some is selected. It
+      // compares the regular metrics only; the table compares percent metrics
+      // itself, from the `%metric__offset` columns built above.
       if (!isEmpty(timeOffsets)) {
         postProcessing.push(timeCompareOperator(formData, baseQueryObject));
       }
 
       const temporalColumnsLookup = formData?.temporal_columns_lookup;
-      // Filter out the column if needed and prepare the temporal column object
-
-      columns = columns.filter(col => {
-        const shouldBeAdded =
+      let firstTemporalColumn: AdhocColumn | undefined;
+      columns = columns.map(col => {
+        if (
           isPhysicalColumn(col) &&
           time_grain_sqla &&
-          temporalColumnsLookup?.[col];
-
-        if (shouldBeAdded && !temporalColumnAdded) {
-          temporalColumn = {
+          temporalColumnsLookup?.[col]
+        ) {
+          const temporalColumn: AdhocColumn = {
             timeGrain: time_grain_sqla,
             columnType: 'BASE_AXIS',
             sqlExpression: col,
             label: col,
             expressionType: 'SQL',
-            ...(isSemanticView ? { isColumnReference: true } : {}),
-          } as AdhocColumn;
-          temporalColumnAdded = true;
-          return false; // Do not include this in the output; it's added separately
+            isColumnReference: true,
+          };
+          firstTemporalColumn ??= temporalColumn;
+          return temporalColumn;
         }
-        return true;
+        return col;
       });
 
-      // So we ensure the temporal column is added first
-      if (temporalColumn) {
-        columns = [temporalColumn, ...columns];
+      if (firstTemporalColumn) {
+        columns = [
+          firstTemporalColumn,
+          ...columns.filter(column => column !== firstTemporalColumn),
+        ];
       }
     }
 
@@ -268,9 +272,37 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
 
     // getting sort by in case of server pagination from own state
     let sortByFromOwnState: QueryFormOrderBy[] | undefined;
-    if (Array.isArray(ownState?.sortBy) && ownState?.sortBy.length > 0) {
-      const sortByItem = ownState?.sortBy[0];
-      sortByFromOwnState = [[sortByItem?.key, !sortByItem?.desc]];
+    // Saved state can hold a malformed first entry, so read it defensively.
+    const { key, desc } = ensureIsArray(ownState?.sortBy)[0] ?? {};
+    if (typeof key === 'string') {
+      const metricLabels = ensureIsArray(metrics).map(getMetricLabel);
+      // A percent metric `%metric` sorts by `metric`: the same order while the
+      // metric's total is positive, which covers the usual case.
+      const findMetric = (metricKey: string) =>
+        metricLabels.find(metric => metric === metricKey) ??
+        metricLabels.find(metric => `%${metric}` === metricKey);
+      // With time comparison the table shows "Main <metric>" next to the
+      // "#", "△" and "%" comparison columns. "Main" is the metric itself, so it
+      // can sort on the server. The comparison columns are computed after the
+      // query runs, so the table doesn't offer sorting on them.
+      const mainPrefix = [`${t('Main')} `, 'Main '].find(prefix =>
+        key.startsWith(prefix),
+      );
+      const label =
+        [
+          ...columns,
+          ...ensureIsArray(formData.extra_form_data?.interactive_groupby),
+        ]
+          .map(getColumnLabel)
+          .find(column => column === key) ??
+        findMetric(key) ??
+        (isComparing && mainPrefix
+          ? findMetric(key.slice(mainPrefix.length))
+          : undefined);
+      // the chart may no longer have the column
+      if (label) {
+        sortByFromOwnState = [[label, !desc]];
+      }
     }
 
     const requestedOrderby =
@@ -310,8 +342,9 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
     if (
       formData.server_pagination &&
       options?.extras?.cachedChanges?.[formData.slice_id] &&
-      JSON.stringify(options?.extras?.cachedChanges?.[formData.slice_id]) !==
-        JSON.stringify(queryObject.filters)
+      stringifyWithBigInt(
+        options?.extras?.cachedChanges?.[formData.slice_id],
+      ) !== stringifyWithBigInt(queryObject.filters)
     ) {
       // Reset to the first page: restore the full first-page row_limit rather
       // than carrying over the last page's capped value.
@@ -330,6 +363,11 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
       updateTableOwnState(options?.hooks?.setDataMask, modifiedOwnState);
     }
 
+    // Because we use same buildQuery for all table on the page we need split them by id
+    options?.hooks?.setCachedChanges({
+      [formData.slice_id]: queryObject.filters,
+    });
+
     if (formData.server_pagination) {
       // Add search filter if search text exists
       if (ownState.searchText && ownState?.searchColumn) {
@@ -346,11 +384,6 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
         };
       }
     }
-
-    // Because we use same buildQuery for all table on the page we need split them by id
-    options?.hooks?.setCachedChanges({
-      [formData.slice_id]: queryObject.filters,
-    });
 
     const extraQueries: QueryObject[] = [];
 
@@ -453,8 +486,9 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
           ? [
               {
                 ...queryObject,
-                // Only the percent metrics are summed; the grouping, filters
-                // and ordering stay the page's.
+                // The percent metrics are summed; the grouping, filters and
+                // ordering stay the page's. On a semantic view the server also
+                // selects the page's metrics, which decide its groups.
                 metrics: ensureIsArray(percentMetrics),
                 // An interactive sort names a metric by its label. The window
                 // does not select the display metrics, so an ad hoc metric is
@@ -510,19 +544,21 @@ export const cachedBuildQuery = (): BuildQuery<TableChartFormData> => {
     cachedChanges = { ...cachedChanges, ...newChanges };
   };
 
-  return (formData, options) =>
-    buildQuery(
+  return (formData, options) => {
+    const callerCachedChanges = options?.extras?.cachedChanges;
+    return buildQuery(
       { ...formData },
       {
-        extras: { cachedChanges },
+        extras: { cachedChanges: callerCachedChanges ?? cachedChanges },
         ownState: options?.ownState ?? {},
         hooks: {
           ...options?.hooks,
           setDataMask: () => {},
-          setCachedChanges,
+          setCachedChanges: callerCachedChanges ? () => {} : setCachedChanges,
         },
       },
     );
+  };
 };
 
 export default cachedBuildQuery();

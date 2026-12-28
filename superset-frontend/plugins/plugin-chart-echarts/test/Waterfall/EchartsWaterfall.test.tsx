@@ -341,7 +341,7 @@ test('a monthly temporal bar cross-filters the whole month', () => {
 
   onContextMenu.mockClear();
   eventHandlers.contextmenu(pointerEvent(0));
-  const payload = onContextMenu.mock.calls[0][2];
+  const [[, , payload]] = onContextMenu.mock.calls;
   expect(payload.drillToDetail).toEqual([
     expect.objectContaining({
       col: 'order_date',
@@ -389,7 +389,7 @@ test('keeps an adhoc temporal axis in the drill-by scope', () => {
     ],
   });
   eventHandlers.contextmenu(pointerEvent(0));
-  const payload = onContextMenu.mock.calls[0][2];
+  const [[, , payload]] = onContextMenu.mock.calls;
   const axisFilter = {
     col: expect.objectContaining({
       sqlExpression: column.sqlExpression,

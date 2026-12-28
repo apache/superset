@@ -94,6 +94,44 @@ def test_sheet_name_truncation_dedupe_with_apostrophe() -> None:
     assert sanitize_sheet_name(raw, used) == "Quarterly Revenue Summary_ Me~2"
 
 
+def test_sheet_name_truncation_respects_utf16_code_units() -> None:
+    # 30 ASCII chars + 1 emoji = 31 Python chars, but 32 UTF-16 code units.
+    # xlsxwriter enforces the 31-unit limit in UTF-16 and raises
+    # InvalidWorksheetName if the emoji is kept.
+    raw = "a" * 30 + "🚀"
+    sanitized = sanitize_sheet_name(raw, set())
+    assert sanitized == "a" * 30
+    assert len(sanitized.encode("utf-16-le")) // 2 <= 31
+
+    # 29 ASCII chars + 1 emoji = 31 UTF-16 code units, which fits exactly.
+    fits = "a" * 29 + "🚀"
+    assert sanitize_sheet_name(fits, set()) == fits
+
+    # Trailing apostrophe exposed when an emoji is dropped at the UTF-16 cut.
+    with_quote = "a" * 29 + "'🚀"
+    assert sanitize_sheet_name(with_quote, set()) == "a" * 29
+
+
+def test_sheet_name_utf16_dedupe_and_workbook_acceptance(tmp_path: Path) -> None:
+    # Emoji-only titles and their ~2 collision suffix must both stay <= 31
+    # UTF-16 code units and be accepted by xlsxwriter.
+    used: set[str] = set()
+    raw = "🚀" * 20
+    first = sanitize_sheet_name(raw, used)
+    second = sanitize_sheet_name(raw, used)
+    assert len(first.encode("utf-16-le")) // 2 <= 31
+    assert len(second.encode("utf-16-le")) // 2 <= 31
+    assert first == "🚀" * 15
+    assert second == "🚀" * 14 + "~2"
+
+    out_path = str(tmp_path / "utf16_sheets.xlsx")
+    writer = StreamingXlsxWriter(out_path)
+    writer.add_sheet(raw, ["col"], [[1]])
+    writer.add_sheet(raw, ["col"], [[2]])
+    writer.close()
+    assert Path(out_path).stat().st_size > 0
+
+
 # --- _sanitize_cell ---
 
 
@@ -187,6 +225,25 @@ def test_writer_writes_one_sheet_per_chart(tmp_path: Path) -> None:
     assert list(sheets.keys()) == ["10 - First", "20 - Second"]
     assert sheets["10 - First"] == [["a", "b"], [1, 2], [3, 4]]
     assert sheets["20 - Second"] == [["c"], ["x"]]
+
+
+def test_writer_keeps_url_like_strings_verbatim(tmp_path: Path) -> None:
+    """
+    URL-like values are text, not links: as links, a URL over Excel's length
+    limit is dropped and mailto:/internal: values lose their prefix.
+    """
+    values = [
+        "https://example.com/" + "a" * 2100,
+        "mailto:someone@example.com",
+        "internal:Sheet2!A1",
+    ]
+    path = str(tmp_path / "out.xlsx")
+    writer = StreamingXlsxWriter(path)
+    writer.add_sheet("data", ["col"], [[value] for value in values])
+    writer.close()
+
+    sheets = _read_workbook(path)
+    assert [row[0] for row in sheets["data"][1:]] == values
 
 
 def test_writer_quotes_formula_cells(tmp_path: Path) -> None:
