@@ -17,14 +17,7 @@
  * under the License.
  */
 import { useAppSelector } from 'src/views/store';
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  memo,
-} from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, memo } from 'react';
 
 import { shallowEqual, useDispatch, useSelector } from 'react-redux';
 import { selectChartDatasources } from 'src/dashboard/util/charts/getIgnoredDashboardFilterIds';
