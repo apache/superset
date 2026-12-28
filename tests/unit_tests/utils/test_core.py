@@ -15,8 +15,10 @@
 # specific language governing permissions and limitations
 # under the License.
 import os
+import sqlite3
 from dataclasses import dataclass
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, Optional
 from unittest.mock import MagicMock, patch
 
@@ -26,6 +28,7 @@ import pytest
 from flask import current_app, g, session
 from pandas.api.types import is_datetime64_dtype
 from pytest_mock import MockerFixture
+from sqlalchemy import create_engine, event, text
 
 from superset.exceptions import QueryObjectValidationError, SupersetException
 from superset.models.sql_lab import Query
@@ -58,6 +61,7 @@ from superset.utils.core import (
     override_query_log_context,
     parse_boolean_string,
     parse_js_uri_path_item,
+    pessimistic_connection_handling,
     QueryObjectFilterClause,
     QuerySource,
     remove_extra_adhoc_filters,
@@ -2640,3 +2644,25 @@ def test_extract_display_labels_uses_saved_metric_verbose_name() -> None:
         ["sum__num", "count"],
         datasource,
     ) == ["Yearly Total", "Row Count"]
+
+
+def test_pessimistic_connection_handling_replaces_dropped_connection(
+    tmp_path: Path,
+) -> None:
+    """A pooled connection the database has dropped is replaced on checkout."""
+    engine = create_engine(f"sqlite:///{tmp_path / 'metadata.db'}")
+    pessimistic_connection_handling(engine)
+
+    with engine.connect() as connection:
+        dropped = connection.connection.driver_connection
+
+    # like a real dropped connection, it only fails once a statement is sent
+    @event.listens_for(engine, "do_execute")
+    def fail_on_dropped_connection(cursor: sqlite3.Cursor, *args: Any) -> None:
+        if cursor.connection is dropped:
+            raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
+
+    with engine.connect() as connection:
+        assert connection.connection.driver_connection is not dropped
+        assert not connection.in_transaction()
+        assert connection.scalar(text("SELECT 1")) == 1
