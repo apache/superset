@@ -7968,3 +7968,66 @@ def test_pivot_table_v2_fraction_of_total_without_show_values_as(
     assert result.loc[("US",), ("SUM(num)", "boy")] == (
         "0.125" if aggregate_function.startswith("Sum") else "0.3333"
     )
+
+
+@pytest.mark.parametrize(
+    "aggfunc,expected",
+    [
+        # m1 totals 100 and m2 totals 1000, so the (a, m1/x) cell is
+        # 10 / 100, never 10 / 1100.
+        ("Sum as Fraction of Total", 0.1),
+        # Row a holds 10 and 30 of m1, so the cell is 10 / 40.
+        ("Sum as Fraction of Rows", 0.25),
+    ],
+)
+def test_pivot_df_legacy_fraction_denominator_stays_within_metric(
+    aggfunc: str, expected: float
+) -> None:
+    """
+    A legacy "... as Fraction of ..." aggregate function divides each cell
+    by a total from its own metric, matching Explore's `fractionOf`
+    aggregator, even when the pivot carries more than one metric.
+    """
+    df = pd.DataFrame(
+        {
+            "r": ["a", "a", "b", "b"],
+            "c": ["x", "y", "x", "y"],
+            "m1": [10, 30, 60, 0],
+            "m2": [1000, 0, 0, 0],
+        }
+    )
+
+    pivoted = pivot_df(
+        df, rows=["r"], columns=["c"], metrics=["m1", "m2"], aggfunc=aggfunc
+    )
+
+    assert pivoted.loc[("a",), ("m1", "x")] == expected
+    assert pivoted.loc[("a",), ("m2", "x")] == 1
+
+
+def test_pivot_df_legacy_fraction_of_columns_metrics_on_rows() -> None:
+    """
+    With metrics on rows, "Fraction of Columns" still divides within one
+    metric: column x holds 10 and 60 of m1, so the m1/a cell is 10 / 70
+    rather than a share of a total that also counts m2's 1000.
+    """
+    df = pd.DataFrame(
+        {
+            "r": ["a", "a", "b", "b"],
+            "c": ["x", "y", "x", "y"],
+            "m1": [10, 30, 60, 0],
+            "m2": [1000, 0, 0, 0],
+        }
+    )
+
+    pivoted = pivot_df(
+        df,
+        rows=["r"],
+        columns=["c"],
+        metrics=["m1", "m2"],
+        aggfunc="Sum as Fraction of Columns",
+        apply_metrics_on_rows=True,
+    )
+
+    assert pivoted.loc[("m1", "a"), ("x",)] == pytest.approx(10 / 70)
+    assert pivoted.loc[("m2", "a"), ("x",)] == 1
