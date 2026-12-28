@@ -315,6 +315,30 @@ def test_a_shift_moves_days_on_the_clock_and_hours_as_elapsed_time(
 
 
 @pytest.mark.parametrize(
+    "time_shift,expected",
+    [
+        # 8 March at noon, 16:00Z, less 24 hours: 11:00 on the 7th.
+        ("1 day 24 hours ago", "03-07 16:00"),
+        ("24 hours 1 day ago", "03-07 16:00"),
+        ("1 day, 24 hours ago", "03-07 16:00"),
+        ("1d24h ago", "03-07 16:00"),
+        ("1 day 36 hours ago", "03-07 04:00"),
+        # 2 March at noon, 17:00Z, on the other side of the change.
+        ("1 week 48 hours ago", "02-28 17:00"),
+        ("1 month 24 hours ago", "02-08 17:00"),
+        ("2 days ago", "03-07 17:00"),
+        ("48 hours ago", "03-07 16:00"),
+    ],
+)
+def test_a_shift_by_days_and_a_day_of_hours_keeps_the_hours_elapsed(
+    time_shift: str, expected: str
+) -> None:
+    noon = "2026-03-09T12:00:00 : 2026-03-09T12:00:00"
+    bounds = _bounds_at("2026-03-10T00:00", time_range=noon, time_shift=time_shift)
+    assert bounds == [expected] * 2
+
+
+@pytest.mark.parametrize(
     "now,time_range,expected",
     [
         # From 01:40 to the second 01:10, which is earlier on the clock.

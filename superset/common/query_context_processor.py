@@ -124,9 +124,7 @@ from superset.utils.core import (
 )
 from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
 from superset.utils.pandas_postprocessing.utils import unescape_separator
-from superset.utils.temporal_semantics import (
-    TemporalSemantics,
-)
+from superset.utils.temporal_semantics import parse_zone, TemporalSemantics
 from superset.utils.timing_metrics import (
     chart_tags,
     elapsed_ms,
@@ -389,11 +387,19 @@ def temporal_cache_parts(datasource: Any) -> list[Any] | None:
 
     ``None`` means no zone is in effect. Callers must then add nothing, so that
     existing cache entries and thumbnails stay valid.
+
+    A name that ``parse_zone`` rejects has a fragment too, with the feature flag off
+    as well: some systems used to convert to a zone such as ``europe/berlin``, and
+    results cached at that time must not be served.
     """
     semantics = getattr(datasource, "temporal_semantics", None)
-    if not isinstance(semantics, TemporalSemantics) or semantics.is_unchanged:
-        return None
-    return list(semantics.cache_key_parts())
+    if isinstance(semantics, TemporalSemantics) and not semantics.is_unchanged:
+        return list(semantics.cache_key_parts())
+    get_name = getattr(datasource, "get_dataset_timezone", None)
+    name = get_name() if callable(get_name) else None
+    if isinstance(name, str) and name and parse_zone(name) is None:
+        return ["ignored", name]
+    return None
 
 
 def _resolve_override(overrides: dict[str, Any], key: str, inherited: Any) -> Any:
@@ -1082,8 +1088,8 @@ class QueryContextProcessor:
         if query_obj and query_obj.annotation_layers:
             kwargs["annotation_context"] = self._annotation_cache_context(query_obj)
 
-        # Only present when a zone is in effect, so keys are byte-identical to
-        # pre-feature keys otherwise.
+        # Only present when a zone is in effect or its name is ignored, so keys are
+        # byte-identical to pre-feature keys otherwise.
         if (temporal_parts := temporal_cache_parts(datasource)) is not None:
             kwargs["temporal_semantics"] = temporal_parts
 

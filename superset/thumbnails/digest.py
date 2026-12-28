@@ -24,6 +24,7 @@ from typing import Any, TYPE_CHECKING
 from flask import current_app as app, has_request_context, request
 
 from superset import is_feature_enabled, security_manager
+from superset.semantic_layers.access import SemanticLayersDisabledError
 from superset.tasks.exceptions import ExecutorNotFoundError
 from superset.tasks.types import ExecutorType
 from superset.tasks.utils import get_current_user, get_executor
@@ -178,24 +179,31 @@ def _annotation_datasources(charts: Iterable[Slice]) -> Iterator[Any]:
     for chart_id in chart_ids:
         # Every user must get the same digest, whether or not they can access the
         # annotating chart.
-        yield QueryContextProcessor._annotation_source_datasource(
-            chart_id, skip_base_filter=True
-        )
+        try:
+            datasource = QueryContextProcessor._annotation_source_datasource(
+                chart_id, skip_base_filter=True
+            )
+        except SemanticLayersDisabledError:
+            # Queries refuse this source. A list of charts must still load.
+            continue
+        yield datasource
 
 
 def _temporal_suffix(datasources: Iterable[Any], charts: Iterable[Slice]) -> str:
     """
-    Digest fragment for the time zones in effect, or an empty string.
+    Digest fragment for the time zones of the datasets, or an empty string.
 
     The deployment default and the feature flag live in config, so changing them
-    does not otherwise change the digest of a cached screenshot.
+    does not otherwise change the digest of a cached screenshot. With the flag off
+    the annotating charts, which take queries to find, are left out.
     """
-    if not is_feature_enabled(FEATURE_FLAG):
-        return ""
     # Imported lazily: query_context_processor pulls in the whole query stack.
     from superset.common.query_context_processor import temporal_cache_parts
 
-    found = {d for d in (*datasources, *_annotation_datasources(charts)) if d}
+    annotating = (
+        _annotation_datasources(charts) if is_feature_enabled(FEATURE_FLAG) else ()
+    )
+    found = {d for d in (*datasources, *annotating) if d}
     parts = []
     for datasource in sorted(found, key=lambda d: str(getattr(d, "id", ""))):
         if (zone_parts := temporal_cache_parts(datasource)) is not None:

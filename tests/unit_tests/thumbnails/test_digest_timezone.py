@@ -25,6 +25,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from superset.common.query_context_processor import QueryContextProcessor
+from superset.semantic_layers.access import SemanticLayersDisabledError
 from superset.tasks.types import ExecutorType
 from superset.thumbnails import digest as digest_module
 from superset.utils.temporal_semantics import (
@@ -42,6 +43,9 @@ class Ds:
         self.offset = 0
         self._zone = zone
         self.is_rls_supported = False
+
+    def get_dataset_timezone(self) -> str | None:
+        return self._zone
 
     @property
     def temporal_semantics(self) -> TemporalSemantics:
@@ -111,6 +115,53 @@ def test_chart_digest_changes_with_zone_flag_and_default() -> None:
     assert base == _digest(f, _chart(Ds(1, "Europe/Berlin")), flag=False)
     # Deployment default (config only) moves the digest.
     assert _digest(f, _chart(Ds(1)), flag=True, default="Asia/Tokyo") != base
+
+
+def test_digests_leave_an_image_made_with_a_name_that_is_now_ignored() -> None:
+    chart, plain = _chart(Ds(1, "europe/berlin")), _chart(Ds(1))
+    chart_digest = digest_module.get_chart_digest
+    dashboard_digest = digest_module.get_dashboard_digest
+    for flag in (False, True):
+        assert _digest(chart_digest, chart, flag=flag) != _digest(
+            chart_digest, plain, flag=False
+        )
+        assert _digest(dashboard_digest, _dash(chart.table), flag=flag) != _digest(
+            dashboard_digest, _dash(plain.table), flag=False
+        )
+
+
+@pytest.mark.parametrize("saved_context", [True, False])
+def test_a_disabled_semantic_annotation_does_not_fail_the_digest(
+    app_context: None, saved_context: bool
+) -> None:
+    """The thumbnail is part of the chart list, which must load for other charts."""
+    source = SimpleNamespace(
+        query_context='{"datasource": {"type": "semantic_view", "id": 3}}',
+        resolved_datasource=None,
+    )
+    if not saved_context:
+        source.query_context = None
+    host = _chart(
+        Ds(1, "Asia/Tokyo"),
+        '{"annotation_layers": [{"sourceType": "table", "value": 7}]}',
+    )
+    find = "superset.common.query_context_processor.ChartDAO.find_by_id"
+    with (
+        patch(find, return_value=source),
+        patch(
+            "superset.daos.datasource.is_semantic_layers_enabled", return_value=False
+        ),
+    ):
+        digest = _digest(digest_module.get_chart_digest, host, flag=True)
+        dashboard = _dash(host.table, slices=[host])
+        assert _digest(digest_module.get_dashboard_digest, dashboard, flag=True)
+        if saved_context:
+            # A query for the annotation is still refused.
+            with pytest.raises(SemanticLayersDisabledError):
+                QueryContextProcessor._annotation_source_datasource(7)
+    assert digest == _digest(
+        digest_module.get_chart_digest, _chart(host.table, host.params), flag=True
+    )
 
 
 def test_digests_follow_the_zone_of_an_annotating_chart() -> None:

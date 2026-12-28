@@ -23,6 +23,8 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from superset.common.query_context_processor import (
     QueryContextProcessor,
     temporal_cache_parts,
@@ -53,6 +55,9 @@ class FakeDatasource:
             engine_supports_bucketing=True,
             feature_enabled=self.flag,
         )
+
+    def get_dataset_timezone(self) -> str | None:
+        return self._zone
 
     def get_extra_cache_keys(self, query_obj: Any) -> list[Any]:
         return []
@@ -88,6 +93,17 @@ def test_no_zone_flag_off_adds_nothing() -> None:
     assert "temporal_semantics" not in key
     # The exact kwargs passed to QueryObject.cache_key are what hashing sees.
     assert key == _key(FakeDatasource("Asia/Tokyo"), flag=False)
+
+
+@pytest.mark.parametrize("flag", [False, True])
+@pytest.mark.parametrize("name", ["europe/berlin", "posix/Europe/Berlin", "Factory"])
+def test_a_name_that_is_ignored_leaves_the_results_it_once_converted(
+    name: str, flag: bool
+) -> None:
+    """Such a name used to convert values on some systems, and was not in the key."""
+    before = _key(FakeDatasource(), flag=False)
+    assert _key(FakeDatasource(name), flag=flag) != before
+    assert _key(FakeDatasource(""), flag=flag) == before
 
 
 def test_flag_on_but_no_zone_is_unchanged() -> None:
