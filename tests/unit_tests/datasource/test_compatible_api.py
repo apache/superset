@@ -43,6 +43,7 @@ from superset.semantic_layers.dimension_resolution import GrainSelectionError
 from superset.semantic_layers.execution import SemanticBindingMemo
 from superset.semantic_layers.models import SemanticLayer, SemanticView
 from superset.utils import json
+from superset.utils.cache import ONE_YEAR
 
 
 @pytest.mark.parametrize("ambiguous", [False, True])
@@ -437,18 +438,23 @@ def test_cache_hit_is_bounded_by_current_evidence(
         assert provider.get_compatible_metrics.call_count == 2
 
 
+@pytest.mark.parametrize(
+    "cache_timeout,expected", [(300, 300), (0, ONE_YEAR)], ids=["finite", "zero"]
+)
 def test_large_evidence_lifetime_is_bounded_by_cache_timeout(
     client: FlaskClient,
     full_api_access: None,
     mocker: MockerFixture,
     evidence_provider: tuple[MagicMock, MagicMock, SemanticView],
+    cache_timeout: int,
+    expected: int,
 ) -> None:
     """A provider's integer lifetime cannot overflow cache timestamp arithmetic."""
     provider: MagicMock
     cache: MagicMock
     view: SemanticView
     provider, cache, view = evidence_provider
-    view.cache_timeout = 300
+    view.cache_timeout = cache_timeout
     mocker.patch("superset.datasource.api.time.time", return_value=100.0)
     provider.get_compatibility_evidence.return_value = CompatibilityEvidence(
         "known", 10**400
@@ -459,8 +465,8 @@ def test_large_evidence_lifetime_is_bounded_by_cache_timeout(
     assert response.status_code == 200
     assert response.json is not None
     assert response.json["result"]["compatibility_evidence"]["quality"] == "known"
-    assert cache.set.call_args.kwargs["timeout"] == 300
-    assert cache.set.call_args.args[1]["_expires_at"] == 400.0
+    assert cache.set.call_args.kwargs["timeout"] == expected
+    assert cache.set.call_args.args[1]["_expires_at"] == 100.0 + expected
 
 
 def test_serialized_cache_does_not_renew_lifetime(

@@ -85,7 +85,11 @@ from superset.time_range_limits.policy import (
     TimeRangeLimitsUnavailableError,
 )
 from superset.utils import json
-from superset.utils.cache import default_data_cache_timeout, effective_cache_timeout
+from superset.utils.cache import (
+    default_data_cache_timeout,
+    effective_cache_timeout,
+    ONE_YEAR,
+)
 from superset.utils.cache_keys import add_impersonation_cache_key_if_needed
 from superset.utils.core import (
     apply_max_row_limit,
@@ -1134,17 +1138,11 @@ class DatasourceRestApi(BaseSupersetApi):
                         "_created_at": created_at,
                         # The entry never outlives its TTL; bound before float math.
                         "_expires_at": created_at
-                        + (
-                            evidence.valid_for_ms
-                            if timeout == 0
-                            else min(evidence.valid_for_ms, timeout * 1000)
-                        )
+                        + min(evidence.valid_for_ms, (timeout or ONE_YEAR) * 1000)
                         / 1000,
                     },
-                    # A timeout of 0 never expires, so only the evidence bounds it.
-                    timeout=max(1, valid_for_ms // 1000)
-                    if timeout == 0
-                    else min(timeout, max(1, valid_for_ms // 1000)),
+                    # 0 never expires, so the evidence is capped at a year.
+                    timeout=min(timeout or ONE_YEAR, max(1, valid_for_ms // 1000)),
                 )
         elif timeout != CACHE_DISABLED_TIMEOUT:
             cache_manager.data_cache.set(cache_key, result, timeout=timeout)

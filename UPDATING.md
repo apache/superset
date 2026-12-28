@@ -120,6 +120,17 @@ assists people when migrating to a new version.
   `superset charts backfill-query-context`) are not rewritten: paths that read
   the stored context keep the ascending order until the chart is re-saved in
   Explore.
+- [47822](https://github.com/apache/superset/pull/47822): **Breaking:** the
+  datasource column-values and compatibility endpoints now resolve their cache
+  timeout like chart data does: dataset, database,
+  `DATA_CACHE_CONFIG["CACHE_DEFAULT_TIMEOUT"]`, then the top-level
+  `CACHE_DEFAULT_TIMEOUT`. They used to skip the `DATA_CACHE_CONFIG` default, so
+  a nested default of `-1` now also disables caching for these endpoints, and
+  each request queries the source. To keep caching them, set a positive timeout
+  on the dataset or database, which also applies to its charts. A dataset or
+  database timeout of `0` now means no expiry here too, where it used to fall
+  back to the top-level default. Column values for a search term and
+  compatibility results with their own validity period still expire.
 - [47012](https://github.com/apache/superset/pull/47012): Custom dashboard CSS
   can no longer reference absolute or protocol-relative URLs (`url(https://...)`,
   `url(//...)`, or a string URL inside `image-set(...)`), matching the existing
