@@ -99,11 +99,13 @@ from superset.common.grouping_sets import (
 )
 from superset.common.utils import dataframe_utils
 from superset.common.utils.time_range_utils import (
+    get_compared_filter_range,
     get_offset_custom_or_inherit,
     get_since_until_from_query_object,
     get_since_until_from_temporal_filter,
     get_time_offset_range,
     get_time_range_normalizer,
+    get_zone_from_datasource,
     is_valid_date,
     is_valid_date_range,
 )
@@ -206,6 +208,7 @@ from superset.utils.core import (
 from superset.utils.date_parser import (
     get_past_or_future,
     is_constant_human_timedelta,
+    move_elapsed,
     normalize_time_delta,
     TimeDeltaAmbiguousError,
     to_instant,
@@ -686,6 +689,35 @@ def _has_multiple_utc_offsets(series: pd.Series) -> bool:
             return False
         utc_offsets.add(timestamp.utcoffset())
     return len(utc_offsets) > 1
+
+
+def _elapsed_offset(
+    datasource: object, offset: str | None, time_grain: str | None
+) -> Callable[[Any, int], Any] | None:
+    """
+    A function that moves a local label by an offset in hours, minutes or seconds,
+    forward or back (1 or -1), as the compared range was moved.
+
+    ``None`` when labels move with the clock: without a zone, or by days and longer,
+    or in buckets longer than an hour, which can have a clock change inside.
+    """
+    zone = get_zone_from_datasource(datasource)
+    if zone is None or not offset or (time_grain and not is_hour_or_less(time_grain)):
+        return None
+    try:
+        parts = normalize_time_delta(offset)
+    except TimeDeltaAmbiguousError:
+        return None
+    if not parts.keys() <= {"hours", "minutes", "seconds"}:
+        return None
+    delta = timedelta(**parts)
+
+    def move(label: Any, sign: int) -> Any:
+        if pd.isna(label) or not isinstance(label, datetime):
+            return label
+        return pd.Timestamp(move_elapsed(label, sign * delta, zone))
+
+    return move
 
 
 def _shift_grainless_temporal_source(
@@ -3771,7 +3803,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         shift_to_dttm,
                     )
                 query_object_clone.from_dttm, query_object_clone.to_dttm = (
-                    get_time_offset_range(offset, shift_from_dttm, shift_to_dttm)
+                    get_time_offset_range(
+                        offset,
+                        shift_from_dttm,
+                        shift_to_dttm,
+                        get_zone_from_datasource(self),
+                    )
                 )
                 if is_date_range_offset:
                     # For date range offsets, we must NOT set inner bounds
@@ -3879,10 +3916,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             (
                                 new_outer_from_dttm,
                                 new_outer_to_dttm,
-                            ) = get_since_until_from_temporal_filter(
+                            ) = get_compared_filter_range(
                                 time_range=time_range,
                                 column=str(flt.get("col")),
-                                time_shift=offset,
+                                offset=offset,
                                 datasource=self,
                             )
                             flt["val"] = f"{new_outer_from_dttm} : {new_outer_to_dttm}"
@@ -4054,7 +4091,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
     def is_valid_date_range(self, date_range: str) -> bool:
         return is_valid_date_range(date_range)
 
-    def _inherit_alignment_offset(
+    def _inherit_alignment_offset(  # noqa: C901
         self,
         start: datetime,
         previous_start: datetime,
@@ -4063,17 +4100,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         query_object: QueryObject,
     ) -> str:
         """Measure displacement in the buckets returned by the SQL time axis."""
-        semantics = getattr(self, "temporal_semantics", None)
-        # A resolved zone replaces the Hours offset.
-        zone_resolved = (
-            isinstance(semantics, TemporalSemantics) and semantics.zone is not None
-        )
-        if (
-            sql_buckets is not None
-            and sql_buckets.shifted_in_sql
-            and self.offset
-            and not zone_resolved
-        ):
+        zone = get_zone_from_datasource(self)
+        local_buckets = sql_buckets is not None and sql_buckets.shifted_in_sql
+        if local_buckets:
             axis_column = (get_base_axis_columns(query_object.columns) or [DTTM_ALIAS])[
                 0
             ]
@@ -4088,16 +4117,26 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 (column.type for column in self.columns if column.column_name == axis),
                 None,
             )
-            hour_offset = timedelta(
-                hours=get_effective_hours_offset(
-                    self.db_engine_spec,
-                    column_type,
-                    self.offset,
-                    db_extra=self.db_extra,
+            # A resolved zone replaces the Hours offset.
+            if zone is not None:
+                # The buckets are on the wall clock of the zone, except for dates,
+                # which no zone moves.
+                if not self._is_date_only_column(axis):
+                    start = start.astimezone(zone).replace(tzinfo=None)
+                    previous_start = previous_start.astimezone(zone).replace(
+                        tzinfo=None
+                    )
+            elif self.offset:
+                hour_offset = timedelta(
+                    hours=get_effective_hours_offset(
+                        self.db_engine_spec,
+                        column_type,
+                        self.offset,
+                        db_extra=self.db_extra,
+                    )
                 )
-            )
-            start += hour_offset
-            previous_start += hour_offset
+                start += hour_offset
+                previous_start += hour_offset
         calendar_months: dict[str, int] = {
             TimeGrain.MONTH: 1,
             TimeGrain.QUARTER: 3,
@@ -4145,6 +4184,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             )
             current_bucket = pd.Timestamp(start).floor(width)
             previous_bucket = pd.Timestamp(previous_start).floor(width)
+            if zone is not None and local_buckets and is_hour_or_less(grain):
+                # As ``_elapsed_offset`` moves the labels.
+                current_bucket = to_instant(current_bucket, zone)
+                previous_bucket = to_instant(previous_bucket, zone)
             seconds = (current_bucket - previous_bucket).total_seconds()
         except ValueError:
             seconds = (start - previous_start).total_seconds()
@@ -4179,7 +4222,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         outer_from_dttm: datetime,
         outer_to_dttm: datetime,
     ) -> str:
-        return get_offset_custom_or_inherit(offset, outer_from_dttm, outer_to_dttm)
+        return get_offset_custom_or_inherit(
+            offset, outer_from_dttm, outer_to_dttm, get_zone_from_datasource(self)
+        )
 
     def _get_temporal_column_for_filter(  # noqa: C901
         self, query_object: QueryObject, x_axis_label: str | None
@@ -4466,7 +4511,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             delta = None
 
         column_name = OFFSET_JOIN_COLUMN_SUFFIX + offset
-        shifted = _shift_grainless_temporal_source(source, offset, delta)
+        if elapsed := _elapsed_offset(self, offset, None):
+            shifted = source.map(lambda value: elapsed(value, 1))
+        else:
+            shifted = _shift_grainless_temporal_source(source, offset, delta)
 
         # Join on string values so that mismatched key dtypes (e.g. an empty
         # offset series materializes its join keys as NaN floats) cannot break
@@ -4647,7 +4695,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
             if use_outer_join:
                 df = self._coalesce_offset_index(
-                    df, offset, join_keys, resolved_week_offset
+                    df, offset, join_keys, resolved_week_offset, time_grain
                 )
 
             if use_sql_buckets:
@@ -4784,6 +4832,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         offset: str,
         join_keys: list[str],
         resolved_week_offset: DateOffset | None = None,
+        time_grain: str | None = None,
     ) -> pd.DataFrame:
         """
         Rebuild the temporal x-axis after an outer join with an offset DataFrame.
@@ -4805,6 +4854,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if x_axis not in df.columns or offset_x_axis not in df.columns:
             return df
 
+        if elapsed := _elapsed_offset(self, offset, time_grain):
+            shifted = df[offset_x_axis].map(lambda value: elapsed(value, -1))
+            df[x_axis] = df[x_axis].fillna(shifted)
+            return df
         if resolved_week_offset is not None:
             forward_shift = resolved_week_offset
         else:
@@ -4925,6 +4978,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         """
         if join_column_producer:
             df[name] = df.apply(lambda row: join_column_producer(row, 0), axis=1)
+        elif elapsed := _elapsed_offset(self, time_offset, time_grain):
+            df[name] = df.apply(lambda row: str(elapsed(row.iloc[0], 1)), axis=1)
         else:
             if resolved_week_offset is None:
                 resolved_week_offset = self._resolve_week_grain_offset(

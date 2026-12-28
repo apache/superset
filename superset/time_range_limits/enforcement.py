@@ -29,6 +29,7 @@ from marshmallow import ValidationError
 
 from superset.common.chart_data import ChartDataResultType
 from superset.common.utils.time_range_utils import (
+    get_compared_filter_range,
     get_offset_custom_or_inherit,
     get_since_until_from_query_object,
     get_since_until_from_time_range,
@@ -820,11 +821,14 @@ def _time_offset_ranges(
     for position, name in enumerate(query_object.time_offsets):
         origins: tuple[Origin, ...] = (("time_comparison", position),)
         offset = name
+        zone = get_zone_from_datasource(query_object.datasource)
         try:
             is_date_range = is_valid_date_range(offset)
             if not is_date_range and (is_valid_date(offset) or offset == "inherit"):
-                offset = get_offset_custom_or_inherit(offset, outer_since, outer_until)
-            since, until = get_time_offset_range(offset, outer_since, outer_until)
+                offset = get_offset_custom_or_inherit(
+                    offset, outer_since, outer_until, zone
+                )
+            since, until = get_time_offset_range(offset, outer_since, outer_until, zone)
         except (ValueError, QueryObjectValidationError):
             continue
         ranges.append((None, since, until, name, origins))
@@ -840,10 +844,8 @@ def _time_offset_ranges(
                     (
                         column,
                         grain,
-                        *get_since_until_from_time_range(
-                            time_range=value,
-                            time_shift=offset,
-                            datasource=query_object.datasource,
+                        *get_compared_filter_range(
+                            value, str(column), offset, query_object.datasource
                         ),
                     )
                 )

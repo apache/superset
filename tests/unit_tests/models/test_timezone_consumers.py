@@ -34,6 +34,7 @@ from superset.common.query_context_processor import (
 )
 from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import SqlaTable, TableColumn
+from superset.exceptions import QueryObjectValidationError
 from superset.mcp_service.dashboard_scope import (
     _rewrite_dataset_request,
     DashboardConstraints,
@@ -144,6 +145,56 @@ def test_a_tree_export_keeps_the_children_of_the_local_day(
     query = QueryObject(datasource=table, columns=list(frame.columns))
     rows = tree_rows(table.normalize_df(frame, query), **step["options"])
     assert rows["child"].tolist() == ["inside"]
+
+
+REPEATED = ("2026-11-01T01:15:00-04:00", "2026-11-01T01:15:00-05:00")
+
+
+@pytest.mark.parametrize(
+    ("time_range", "text", "children"),
+    [
+        (" : ".join(REPEATED), False, ["first"]),
+        (" : ".join(REPEATED), True, None),
+        (f"{REPEATED[1]} : 2026-11-02", True, None),
+        (f"2026-11-01 : {REPEATED[0]}", True, None),
+        ("2026-11-01 : 2026-11-02", True, ["first", "second"]),
+    ],
+)
+def test_a_tree_export_tells_a_repeated_hour_apart_or_refuses(
+    mocker: MockerFixture, time_range: str, text: bool, children: list[str] | None
+) -> None:
+    """Text is in local time before the fold, which cannot tell the hours apart."""
+    table = _table()
+    column: dict[str, Any] = {"type": "TIMESTAMP"}
+    if text:
+        column = {"type": "VARCHAR", "python_date_format": "%Y-%m-%d %H:%M:%S"}
+    table.columns.append(TableColumn(column_name="child_ts", is_dttm=True, **column))
+    mocker.patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=table)
+    levels = [
+        {"id_column": "id", "columns": ["id"]},
+        {"id_column": "child", "columns": ["child"], "time_column": "child_ts"},
+    ]
+    step: dict[str, Any] = {
+        "operation": "tree_rows",
+        "options": {"levels": levels, "time_ranges": [time_range]},
+    }
+    query, form = (
+        {"post_processing": [step]},
+        {"datasource": {"id": 1, "type": "table"}},
+    )
+    if children is None:
+        with pytest.raises(QueryObjectValidationError, match="Cannot export child_ts"):
+            _fill_bounds(query, form)
+        return
+    _fill_bounds(query, form)
+    # Half past one, twice.
+    times = ["2026-11-01 05:30:00", "2026-11-01 06:30:00"]
+    frame = pd.DataFrame(
+        {"id": [1, 1], "child": ["first", "second"], "child_ts": times}
+    )
+    columns = QueryObject(datasource=table, columns=list(frame.columns))
+    rows = tree_rows(table.normalize_df(frame, columns), **step["options"])
+    assert rows["child"].tolist() == children
 
 
 def test_a_dashboard_scope_reads_today_in_the_dataset_zone(
@@ -537,6 +588,214 @@ def test_a_comparison_reads_today_in_the_dataset_zone(
     (compared,) = run.call_args.args
     assert "2026-07-07" in str(compared["filter"])
     assert "2026-07-09" not in str(compared["filter"])
+
+
+TIME_AXIS = {"columnType": "BASE_AXIS", "sqlExpression": "ts", "label": "When"}
+
+
+@pytest.mark.parametrize("temporal_axis", [False, True])
+@pytest.mark.parametrize(
+    ("time_range", "offset", "compared"),
+    [
+        # 24 hours before noon is 11:00 or 13:00 on the clock.
+        ("03-08T12:00 : 03-08T13:00", "24 hours ago", "03-07 11:00 : 03-07 12:00"),
+        ("11-01T12:00 : 11-01T13:00", "24 hours ago", "10-31 13:00 : 10-31 14:00"),
+        ("03-08T12:00 : 03-08T13:00", "1 day ago", "03-07 12:00 : 03-07 13:00"),
+        ("11-01T12:00 : 11-01T13:00", "1 day ago", "10-31 12:00 : 10-31 13:00"),
+        # A week of local days, and a morning of eleven hours.
+        ("03-08 : 03-15", "inherit", "03-01 00:00 : 03-08 00:00"),
+        ("11-01 : 11-08", "inherit", "10-25 00:00 : 11-01 00:00"),
+        ("03-08 : 03-08T12:00", "inherit", "03-07 13:00 : 03-08 00:00"),
+        # From 01:40 to the second 01:10.
+        (
+            "11-01T01:40:00-04:00 : 11-01T01:10:00-05:00",
+            "1 day ago",
+            "10-31 01:40 : 10-31 02:10",
+        ),
+        ("03-08T12:00 : 03-08T13:00", "24 hours later", "03-09 12:00 : 03-09 13:00"),
+        ("03-07T12:00 : 03-07T13:00", "24 hours later", "03-08 13:00 : 03-08 14:00"),
+    ],
+)
+def test_a_comparison_has_one_range_on_every_axis(
+    mocker: MockerFixture,
+    temporal_axis: bool,
+    time_range: str,
+    offset: str,
+    compared: str,
+) -> None:
+    def dated(value: str) -> str:
+        return " : ".join(f"2026-{bound}" for bound in value.split(" : "))
+
+    table = _table()
+    query = QueryObject(
+        datasource=table,
+        columns=[cast(Any, TIME_AXIS) if temporal_axis else "country"],
+        metrics=[COUNT],
+        granularity="ts",
+        time_range=dated(time_range),
+        filters=[{"col": "ts", "op": "TEMPORAL_RANGE", "val": dated(time_range)}],
+        time_offsets=[offset],
+    )
+    run = mocker.patch.object(
+        table, "query", return_value=MagicMock(df=pd.DataFrame(), query="")
+    )
+    mocker.patch.object(table, "join_offset_dfs")
+    axis = {"When": [pd.Timestamp("2026-03-08")]} if temporal_axis else {"country": [1]}
+    table.processing_time_offsets(pd.DataFrame({**axis, "ct": [1]}), query)
+    (sent,) = run.call_args.args
+    expected = tuple(pd.Timestamp(bound) for bound in dated(compared).split(" : "))
+    assert (sent["from_dttm"], sent["to_dttm"]) == expected
+    (flt,) = sent["filter"]
+    assert tuple(pd.Timestamp(bound) for bound in flt["val"].split(" : ")) == expected
+    # The limits judge the range that is queried.
+    ranges = enforcement._time_offset_ranges(query, [("ts", dict(query.filter[0]))])
+    assert {(since, until) for _column, since, until, *_ in ranges} == {expected}
+
+
+@pytest.mark.parametrize("full_range", [False, True])
+@pytest.mark.parametrize("grain", ["PT1H", None])
+@pytest.mark.parametrize(
+    ("offset", "hours"),
+    [
+        # Clocks skip 02:00 on 8 March.
+        ("24 hours ago", ["00", "01", "02", "03"]),
+        ("1 day ago", ["00", "01", "03", "04"]),
+    ],
+)
+def test_a_compared_hour_is_joined_to_the_hour_it_was_shifted_from(
+    mocker: MockerFixture,
+    grain: str | None,
+    full_range: bool,
+    offset: str,
+    hours: list[str],
+) -> None:
+    table = _table()
+    axis = {**TIME_AXIS, "timeGrain": grain} if grain else TIME_AXIS
+    time_range = "2026-03-08 : 2026-03-08T05:00"
+    query = QueryObject(
+        datasource=table,
+        columns=[cast(Any, axis)],
+        metrics=[COUNT],
+        filters=[{"col": "ts", "op": "TEMPORAL_RANGE", "val": time_range}],
+        time_offsets=[offset],
+        time_compare_full_range=full_range,
+    )
+    before = pd.date_range("2026-03-07", periods=5, freq="h")
+    mocker.patch.object(
+        table,
+        "query",
+        return_value=SimpleNamespace(
+            df=pd.DataFrame({"When": before, "ct": before.hour}),
+            query="",
+            sql_shifted_temporal_labels={"When"},
+        ),
+    )
+    axis_hours = ["00", "01", "03", "04"]
+    main = pd.DataFrame(
+        {"When": pd.to_datetime([f"2026-03-08 {h}:00" for h in axis_hours]), "ct": 1}
+    )
+    frame = table.processing_time_offsets(main, query)["df"].set_index("When")
+    joined = frame.loc[main["When"], f"ct__{offset}"]
+    assert joined.tolist() == [int(hour) for hour in hours]
+
+
+@pytest.mark.parametrize(
+    ("time_range", "grain", "bucket", "previous", "column_type"),
+    [
+        # A UTC midnight is between the two periods, or none is.
+        (
+            "07-08T21:00:00-04:00 : 07-09T00:00:00-04:00",
+            "P1D",
+            "07-08",
+            "07-08",
+            "TIMESTAMP",
+        ),
+        (
+            "07-08T00:00:00-04:00 : 07-08T03:00:00-04:00",
+            "P1D",
+            "07-08",
+            "07-07",
+            "TIMESTAMP",
+        ),
+        (
+            "07-31T21:00:00-04:00 : 08-01T00:00:00-04:00",
+            "P1M",
+            "07-01",
+            "07-01",
+            "TIMESTAMP",
+        ),
+        # Two hours before 03:00 is midnight when clocks skip 02:00.
+        (
+            "03-08T03:00:00-04:00 : 03-08T05:00:00-04:00",
+            "PT1H",
+            "03-08 03:00",
+            "03-08",
+            "TIMESTAMP",
+        ),
+        # A Monday, and the day before it. No zone moves a date.
+        (
+            "07-06T00:00:00-04:00 : 07-07T00:00:00-04:00",
+            "P1W",
+            "07-06",
+            "06-29",
+            "DATE",
+        ),
+    ],
+)
+def test_an_inherited_period_is_joined_on_local_buckets(
+    mocker: MockerFixture,
+    time_range: str,
+    grain: str,
+    bucket: str,
+    previous: str,
+    column_type: str,
+) -> None:
+    table = _table(type=column_type)
+    since, until = (f"2026-{bound}" for bound in time_range.split(" : "))
+    query = QueryObject(
+        datasource=table,
+        columns=[cast(Any, {**AXIS, "timeGrain": grain})],
+        metrics=[COUNT],
+        filters=[{"col": "ts", "op": "TEMPORAL_RANGE", "val": f"{since} : {until}"}],
+        time_offsets=["inherit"],
+        from_dttm=datetime.fromisoformat(since),
+        to_dttm=datetime.fromisoformat(until),
+    )
+
+    def frame(label: str, count: int) -> pd.DataFrame:
+        return pd.DataFrame({"When": [pd.Timestamp(f"2026-{label}")], "ct": [count]})
+
+    mocker.patch.object(
+        table,
+        "query",
+        return_value=SimpleNamespace(
+            df=frame(previous, 7), query="", sql_shifted_temporal_labels={"When"}
+        ),
+    )
+    main = table.normalize_df(frame(bucket, 1), query, {"When"})
+    joined = table.processing_time_offsets(main, query)["df"]
+    assert joined["ct__inherit"].tolist() == [7]
+
+
+@pytest.mark.parametrize("zone", ["Asia/Tokyo", "America/New_York", None])
+@pytest.mark.parametrize("bound", ["0001-01-01", "9999-12-31T23:59:59"])
+def test_a_date_column_is_filtered_by_the_first_and_last_day_of_the_calendar(
+    dataset_timezone_flag: Any, zone: str | None, bound: str
+) -> None:
+    """Those days can have no time in UTC."""
+    table = _table(type="DATE")
+    table.extra = json.dumps({"timezone": zone or "Asia/Tokyo"})
+    if zone is None:
+        dataset_timezone_flag(False)
+    time_range = " : ".join(sorted([bound, "2026-01-01"]))
+    query = QueryObject(
+        datasource=table,
+        columns=["ts"],
+        filters=[{"col": "ts", "op": "TEMPORAL_RANGE", "val": time_range}],
+    )
+    where = table.get_query_str(query.to_dict()).split("WHERE")[1]
+    assert bound[:10] in where
+    assert "2026-01-01" in where
 
 
 def test_a_compared_axis_is_neither_converted_again_nor_offset() -> None:

@@ -37,7 +37,9 @@ Both queries go through the chart-data schema and authorization path.
 from __future__ import annotations
 
 import copy
+from datetime import datetime
 from typing import Any, Callable, TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
 from flask import current_app
 from flask_babel import gettext as _
@@ -55,7 +57,7 @@ from superset.exceptions import QueryObjectValidationError
 from superset.extensions import feature_flag_manager
 from superset.models.helpers import ExploreMixin
 from superset.utils.core import DatasourceType
-from superset.utils.date_parser import is_no_time_range
+from superset.utils.date_parser import is_no_time_range, to_instant
 from superset.utils.temporal_semantics import FEATURE_FLAG as TIMEZONE_FEATURE_FLAG
 
 if TYPE_CHECKING:
@@ -118,6 +120,23 @@ def _zoned_dataset(form: dict[str, Any]) -> SqlaTable | None:
     return dataset if get_zone_from_datasource(dataset) else None
 
 
+def _refuse_repeated_hour(bound: datetime, zone: ZoneInfo, column: str) -> None:
+    """Raise when the local time of ``bound`` occurs twice."""
+    local = to_instant(bound, zone).astimezone(zone)
+    first, second = (local.replace(fold=fold).utcoffset() for fold in (0, 1))
+    if first != second:
+        raise QueryObjectValidationError(
+            _(
+                "Cannot export %(column)s for a time range that starts or ends in "
+                "the hour that is repeated when clocks go back in the time zone "
+                "%(zone)s: its values do not show which of the two hours they are "
+                "in. Change the time range.",
+                column=column,
+                zone=zone.key,
+            )
+        )
+
+
 def _bounds(
     query: dict[str, Any],
     time_ranges: list[Any],
@@ -129,7 +148,8 @@ def _bounds(
 
     The fold compares column values, so the bounds of a ``dataset`` with a time zone
     are converted as they are for its SQL filters. A column with a date format is
-    already in local time by then, and so its bounds stay local.
+    already in local time by then, and so its bounds stay local. That time has no
+    offset, so a bound in a repeated hour is refused.
     """
     present = [value for value in time_ranges if isinstance(value, str) and value]
     values = [value for value in present if _is_range(value)]
@@ -147,11 +167,15 @@ def _bounds(
             )
             zone = get_zone_from_datasource(dataset)
             if (
-                column is not None
+                zone is not None
+                and column is not None
                 and column.is_dttm
                 and column.python_date_format
                 and not dataset._is_date_only_column(time_column)
             ):
+                for bound in (since, until):
+                    if bound is not None:
+                        _refuse_repeated_hour(bound, zone, column.column_name)
                 since, until = (
                     bound.astimezone(zone).replace(tzinfo=None)
                     if bound is not None and bound.utcoffset() is not None
@@ -202,7 +226,8 @@ def _fill_bounds(query: dict[str, Any], form: dict[str, Any]) -> None:
             options["bounds"] = bounds
             if (dataset := _zoned_dataset(form)) is not None:
                 # The columns can have different types, such as DATE and TIMESTAMP.
-                for level in options.get("levels", []):
+                # The fold does not filter the first level.
+                for level in options.get("levels", [])[1:]:
                     if time_column := level.get("time_column"):
                         level["bounds"] = _bounds(
                             query, time_ranges, dataset, time_column

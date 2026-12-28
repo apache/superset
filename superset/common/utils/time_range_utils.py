@@ -40,7 +40,9 @@ from superset.utils.date_parser import (
     get_past_or_future,
     get_since_until,
     is_parseable_human_timedelta,
+    previous_period_phrase,
     reference_now,
+    shift_range,
 )
 from superset.utils.temporal_semantics import parse_zone, TemporalSemantics
 
@@ -197,6 +199,7 @@ def get_offset_custom_or_inherit(
     offset: str,
     outer_from_dttm: datetime,
     outer_to_dttm: datetime,
+    zone: ZoneInfo | None = None,
 ) -> str:
     """
     Get the time offset for custom or inherit.
@@ -204,8 +207,11 @@ def get_offset_custom_or_inherit(
     :param offset: The offset string.
     :param outer_from_dttm: The outer from datetime.
     :param outer_to_dttm: The outer to datetime.
+    :param zone: The zone of the dataset, to measure the range in.
     :returns: The time offset.
     """
+    if offset == "inherit" and zone is not None:
+        return previous_period_phrase(outer_from_dttm, outer_to_dttm, zone)
     if offset == "inherit":
         # Shift back by the full length of the range, so the comparison
         # covers the period immediately preceding it. The duration is
@@ -229,7 +235,7 @@ def get_offset_custom_or_inherit(
 
 
 def get_time_offset_range(
-    offset: str, since: datetime, until: datetime
+    offset: str, since: datetime, until: datetime, zone: ZoneInfo | None = None
 ) -> tuple[datetime | None, datetime | None]:
     """
     Return the range a time comparison offset compares ``since``/``until`` with.
@@ -238,6 +244,7 @@ def get_time_offset_range(
     ``"inherit"`` and, behind ``DATE_RANGE_TIMESHIFTS_ENABLED``, a date range
     (``"2025-01-01 : 2025-03-31"``).
 
+    :param zone: the zone of the dataset. Hours are elapsed time in it.
     :raises QueryObjectValidationError: if the offset is a date range and
         ``DATE_RANGE_TIMESHIFTS_ENABLED`` is off, if the date range is invalid,
         or if a relative offset cannot be parsed.
@@ -255,7 +262,7 @@ def get_time_offset_range(
             raise QueryObjectValidationError(str(ex)) from ex
 
     if is_valid_date(offset) or offset == "inherit":
-        offset = get_offset_custom_or_inherit(offset, since, until)
+        offset = get_offset_custom_or_inherit(offset, since, until, zone)
     elif not is_parseable_human_timedelta(offset):
         # get_past_or_future silently returns the source time for offsets it
         # cannot parse; querying with an unshifted window would present the
@@ -270,6 +277,8 @@ def get_time_offset_range(
                 offset=offset,
             )
         )
+    if zone is not None:
+        return shift_range(since, until, offset, zone)
     return get_past_or_future(offset, since), get_past_or_future(offset, until)
 
 
@@ -324,6 +333,32 @@ def get_since_until_from_temporal_filter(
                 message=str(ex),
             )
         ) from ex
+
+
+def get_compared_filter_range(
+    time_range: str, column: str, offset: str, datasource: object | None
+) -> tuple[datetime | None, datetime | None]:
+    """
+    The range a relative time comparison compares one temporal filter with.
+
+    In a zone it is shifted as ``get_time_offset_range`` shifts the range of the
+    query, so that the comparison does not depend on the type of the axis.
+
+    :raises QueryObjectValidationError: If the range or the offset is unusable
+    """
+    zone = get_zone_from_datasource(datasource)
+    since, until = get_since_until_from_temporal_filter(
+        time_range=time_range,
+        column=column,
+        time_shift=None if zone else offset,
+        datasource=datasource,
+    )
+    if zone is None:
+        return since, until
+    try:
+        return shift_range(since, until, offset, zone)
+    except ValueError as ex:
+        raise QueryObjectValidationError(str(ex)) from ex
 
 
 def get_since_until_from_query_object(

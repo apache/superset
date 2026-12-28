@@ -237,12 +237,16 @@ def normalize_time_bound(
         # Where clocks skip midnight, the day of a relative range starts at 01:00.
         # A date column holds no such time, so its bound is the date.
         midnight = value.replace(hour=0, minute=0, second=0, microsecond=0)
-        day_start = (
-            midnight.replace(tzinfo=dataset_timezone)
-            .astimezone(timezone.utc)
-            .astimezone(dataset_timezone)
-            .replace(tzinfo=None)
-        )
+        try:
+            day_start = (
+                midnight.replace(tzinfo=dataset_timezone)
+                .astimezone(timezone.utc)
+                .astimezone(dataset_timezone)
+                .replace(tzinfo=None)
+            )
+        except OverflowError:
+            # The first or last day of the calendar can have no time in UTC.
+            return value
         return midnight if value == day_start else value
     if dataset_timezone is not None:
         return (
