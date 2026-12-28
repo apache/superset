@@ -150,7 +150,7 @@ export const SamplesPane = ({
   }, [datasource, queryFormData, isRequest, queryForce, rowLimit, dashboardId]);
 
   const columns = useGridColumns(colnames, coltypes, collabels, data);
-  const keywordFilter = useKeywordFilter(filterText);
+  const keywordFilter = useKeywordFilter(filterText, colnames, coltypes);
   // Samples aren't capped by a chart's row_limit, just this pane's own
   // page-size selector, so RowCountLabel's default "chart" wording is wrong here.
   const limitReachedMessage = t(

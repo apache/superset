@@ -158,6 +158,13 @@ def _dynamic_no_default(schema: dict[str, Any]) -> None:
     schema["x-dynamic"] = True
 
 
+def _dynamic_selection_version(schema: dict[str, Any]) -> None:
+    """Enriched with the chosen semantic view's current version."""
+    _no_default(schema)
+    schema["x-dynamic"] = True
+    schema["x-dependsOn"] = ["semanticViewId"]
+
+
 ColumnOperator = Literal[
     "=",
     "!=",
@@ -316,9 +323,12 @@ class SourceControls(BaseModel):
         title="Semantic selection version",
         description=(
             "For a semantic view: the selection version list_metrics returned "
-            "with the metrics and dimensions used. Required by versioned views."
+            "with the metrics and dimensions used. Required by versioned views. "
+            "Left out, the version stored for the same view is kept; a new "
+            "source, or one stored without a version whose column changes, "
+            "gets the view's current version."
         ),
-        json_schema_extra=_no_default,
+        json_schema_extra=_dynamic_selection_version,
     )
 
     @model_validator(mode="after")
@@ -350,6 +360,25 @@ class DataBinding(SourceControls, MetricControl):
     # ahead of this class's own fields in ``model_fields`` regardless of
     # declaration order, so the rendered field order needs to be pinned
     # explicitly to match what this class served before composing MetricControl.
+    # Enriched like the filters' field, but gated by the enricher itself: the
+    # gate reads the top-level controls, where a binding's source isn't.
+    semantic_selection_version: Annotated[
+        str | None, WithJsonSchema({"type": "string"})
+    ] = Field(
+        default=None,
+        alias="semanticSelectionVersion",
+        title="Semantic selection version",
+        description=(
+            "For a semantic view: the selection version list_metrics returned "
+            "with the metrics and dimensions used. Required by versioned views. "
+            "Left out, the version stored for the same view is kept; a new "
+            "binding, or one stored without a version whose metrics, "
+            "dimensions, filters or sorting change, gets the view's current "
+            "version."
+        ),
+        json_schema_extra=_dynamic_no_default,
+    )
+
     field_order: ClassVar[list[str]] = [
         "datasetId",
         "semanticViewId",
@@ -1203,32 +1232,49 @@ def parse_time_range(value: str) -> str:
     return value
 
 
-class FilterTimeRangeControls(BaseModel):
+class FilterTimeRangeControls(SourceControls):
     """Controls for the ``filter.time_range`` widget, a time range filter on
-    one temporal column, or on every saved chart's own time column when no
-    dataset and column are set, as a dashboard's time range filter works.
-    ``datasetId`` and ``column`` are enriched as for ``filter.select``, with
-    only the dataset's temporal columns offered."""
+    one temporal column of a dataset or semantic view, or on every saved
+    chart's own time column when no source and column are set, as a
+    dashboard's time range filter works. The source and ``column`` are
+    enriched as for ``filter.select``, with only the source's temporal
+    columns or dimensions offered."""
 
-    model_config = ConfigDict(populate_by_name=True)
+    # No source is the global form, so the one-source schema does not apply.
+    model_config = ConfigDict(populate_by_name=True, json_schema_extra=None)
 
-    dataset_id: int | None = Field(
+    dataset_id: SourceId = Field(
         default=None,
         alias="datasetId",
         title="Dataset ID",
         description=(
-            "Numeric id of the dataset this filter targets. Leave it and "
-            "`column` out for a range that reaches every saved chart's own "
-            "time column instead."
+            "Numeric id of the dataset this filter targets. Set this or "
+            "semanticViewId, or leave both and `column` out for a range that "
+            "reaches every saved chart's own time column instead."
         ),
-        json_schema_extra={"x-dynamic": True},
+        json_schema_extra=_dynamic_no_default,
+    )
+    semantic_view_id: SourceId = Field(
+        default=None,
+        alias="semanticViewId",
+        title="Semantic view ID",
+        description=(
+            "Numeric id of the semantic view this filter targets, from "
+            "list_semantic_views. Set this or datasetId."
+        ),
+        json_schema_extra=_dynamic_no_default,
     )
     # Defaulted for the same reason as `FilterSelectControls.column`.
     column: str = Field(
         default="",
         title="Column",
-        description="The temporal column this filter constrains.",
-        json_schema_extra={"x-dynamic": True, "x-dependsOn": ["datasetId"]},
+        description=(
+            "The temporal column (or semantic dimension) this filter constrains."
+        ),
+        json_schema_extra={
+            "x-dynamic": True,
+            "x-dependsOn": ["datasetId", "semanticViewId"],
+        },
     )
     default_time_range: str = Field(
         default="",
@@ -1246,6 +1292,17 @@ class FilterTimeRangeControls(BaseModel):
     @classmethod
     def _resolvable_default(cls, value: str) -> str:
         return parse_time_range(value) if value else value
+
+    @model_validator(mode="after")
+    def _one_source(self, info: ValidationInfo) -> FilterTimeRangeControls:
+        # Overrides the parent's check, so it repeats the rest of it.
+        if info.context and info.context.get(PARTIAL_VALUES):
+            return self
+        if self.dataset_id is not None and self.semantic_view_id is not None:
+            raise ValueError("Set at most one of datasetId or semanticViewId")
+        if self.semantic_selection_version is not None and self.dataset_id:
+            raise ValueError("semanticSelectionVersion only applies to a semantic view")
+        return self
 
 
 class FilterBarControls(BaseModel):

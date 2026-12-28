@@ -301,6 +301,13 @@ whose schema has changed, and hit **Sync columns from source** from the **Column
 Review the changes and click **Apply**. Following this, you may want to re-edit the
 table afterwards to configure the Columns tab, check the appropriate boxes and save again.
 
+When the sync removes columns or changes their type, the preview also lists what uses those
+columns among the metrics, calculated columns, charts and dashboard native filters you can
+access. **Used by** lists exact matches. **May be affected** lists possible ones, found by
+matching the column's name in SQL expressions and other chart settings, so it can miss uses or
+list ones that aren't real. Click
+**Apply** to take the changes or **Discard** to drop them.
+
 ## What database engine can I use as a backend for Superset?
 
 To clarify, the database backend is an OLTP database used by Superset to store its internal
