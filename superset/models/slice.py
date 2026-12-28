@@ -691,8 +691,12 @@ def set_related_perm(_mapper: Mapper, _connection: Connection, target: Slice) ->
 def event_after_chart_changed(
     _mapper: Mapper, _connection: Connection, target: Slice
 ) -> None:
+    guest_user = security_manager.get_current_guest_user_if_guest()
     cache_chart_thumbnail.delay(
-        current_user=get_current_user(), chart_id=target.id, force=True
+        current_user=get_current_user(),
+        chart_id=target.id,
+        force=True,
+        guest_token=guest_user.guest_token if guest_user else None,
     )
 
 

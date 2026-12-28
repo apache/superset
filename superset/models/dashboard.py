@@ -1186,10 +1186,12 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
         # The thumbnail task cannot load a dashboard in the trash.
         if self.deleted_at is not None:
             return
+        guest_user = security_manager.get_current_guest_user_if_guest()
         cache_dashboard_thumbnail.delay(
             current_user=get_current_user(),
             dashboard_id=self.id,
             force=True,
+            guest_token=guest_user.guest_token if guest_user else None,
         )
 
     @staticmethod

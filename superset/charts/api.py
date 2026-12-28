@@ -1398,12 +1398,14 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             # Leave force-less retries untouched: the worker must still see the
             # expired state and retain its last-good image if rendering fails.
             # Pre-writing fresh COMPUTING would make the worker skip the render.
+            guest_user = security_manager.get_current_guest_user_if_guest()
             cache_chart_thumbnail.delay(
                 current_user=get_current_user(),
                 chart_id=chart.id,
                 window_size=window_size,
                 thumb_size=thumb_size,
                 force=force,
+                guest_token=guest_user.guest_token if guest_user else None,
             )
             return build_response(202)
         return build_response(200)
@@ -1569,10 +1571,12 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             )
             # Preserve a last-good image through retries. The worker rechecks the
             # expired state and discards retained bytes if their scope differs.
+            guest_user = security_manager.get_current_guest_user_if_guest()
             cache_chart_thumbnail.delay(
                 current_user=current_user,
                 chart_id=chart.id,
                 force=False,
+                guest_token=guest_user.guest_token if guest_user else None,
             )
             return self.response(
                 202,

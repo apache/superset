@@ -146,6 +146,12 @@ def get_executor(  # noqa: C901
 
 def get_current_user() -> str | None:
     user = g.user if hasattr(g, "user") and g.user else None
+    # A guest user's username is a host-supplied string from the embedded token,
+    # not a Superset account, so it must not be handed back as a resolvable
+    # account identity (e.g. to the thumbnail executor). Embedded callers thread
+    # the guest token through separately.
+    if user and getattr(user, "is_guest_user", False):
+        return None
     if user and not user.is_anonymous:
         return user.username
 

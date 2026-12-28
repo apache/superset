@@ -984,9 +984,21 @@ class TestGetCurrentUser:
         """Return the username when g.user is authenticated."""
         mock_user = MagicMock()
         mock_user.is_anonymous = False
+        mock_user.is_guest_user = False
         mock_user.username = "admin"
         mock_g.user = mock_user
         assert get_current_user() == "admin"
+
+    @patch("superset.tasks.utils.g")
+    def test_returns_none_for_guest_user(self, mock_g: MagicMock) -> None:
+        """A guest user's host-supplied username is not a resolvable account, so
+        it is not returned as the current-user identity."""
+        mock_user = MagicMock()
+        mock_user.is_anonymous = False
+        mock_user.is_guest_user = True
+        mock_user.username = "admin"
+        mock_g.user = mock_user
+        assert get_current_user() is None
 
 
 def test_floored_status_cursor_drops_subsecond_precision() -> None:
