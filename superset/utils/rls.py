@@ -856,6 +856,7 @@ def collect_rls_predicates_for_sql(
         parsed_script = SQLScript(sql, engine=database.db_engine_spec.engine)
         default_catalog = (resolve_catalog or database.get_default_catalog)()
         keys: set[str] = set()
+        keyed_schemas: set[str | None] = set()
         for statement in parsed_script.statements:
             predicates, subquery_predicates = get_rls_predicates(
                 database,
@@ -870,6 +871,9 @@ def collect_rls_predicates_for_sql(
                 ("rls", predicates),
                 ("rls-subquery", subquery_predicates or {}),
             ):
+                keyed_schemas.update(
+                    table.schema for table, table_rules in rules.items() if table_rules
+                )
                 keys.update(
                     json.dumps([tag, table.catalog, table.schema, table.table, rule])
                     for table, table_rules in rules.items()
@@ -882,7 +886,6 @@ def collect_rls_predicates_for_sql(
             and reads_unqualified_table(parsed_script.statements)
             and (resolved_schemas := _resolved_schemas_key(rls_schema, schema))
         ):
-            keyed_schemas = {json.loads(key)[2] for key in keys}
             # Rules on qualified tables can carry several schemas without
             # identifying which one an unqualified table resolves to.
             if len(resolved_schemas) > 1 or keyed_schemas != {resolved_schemas[0]}:
