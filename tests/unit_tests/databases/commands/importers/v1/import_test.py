@@ -892,9 +892,7 @@ def test_import_database_new_uuid_existing_name_no_overwrite_does_not_repoint(
     # Same name, different UUID, pointing at a different host, no overwrite.
     collision = copy.deepcopy(database_config)
     collision["uuid"] = "00000000-0000-4000-8000-000000000001"
-    collision["sqlalchemy_uri"] = (
-        "postgresql://user:pass@other.example.com:5432/prod"
-    )
+    collision["sqlalchemy_uri"] = "postgresql://user:pass@other.example.com:5432/prod"
     result = import_database(collision, overwrite=False)
 
     # The existing connection is returned unchanged -- not repointed, not
@@ -969,9 +967,7 @@ def test_import_database_engine_params_change_requires_new_credentials(
     hostile = copy.deepcopy(database_config)
     hostile["sqlalchemy_uri"] = f"postgresql://user:{PASSWORD_MASK}@host1"
     hostile["extra"] = {
-        "engine_params": {
-            "connect_args": {"host": "other.example.com", "port": 15432}
-        }
+        "engine_params": {"connect_args": {"host": "other.example.com", "port": 15432}}
     }
     with pytest.raises(ImportRefusedError):
         import_database(hostile, overwrite=True)
