@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useRef, useMemo } from 'react';
+import { useRef, useMemo, type ReactNode, type RefObject } from 'react';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { DragContainer } from 'src/explore/components/controls/OptionControls';
@@ -26,7 +26,7 @@ import {
 } from 'src/explore/components/controls/DndColumnSelectControl/types';
 import { Tooltip } from '@superset-ui/core/components';
 import { StyledColumnOption } from 'src/explore/components/optionRenderers';
-import { isAdhocColumn } from '@superset-ui/core';
+import { isAdhocColumn, type AdhocColumn } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
 import { ColumnMeta } from '@superset-ui/chart-controls';
 import Option from './Option';
@@ -37,6 +37,97 @@ export const OptionLabel = styled.div`
   text-overflow: ellipsis;
   white-space: nowrap;
 `;
+
+// Module scope keeps the component identity across renders; defining it inside
+// OptionWrapper remounts the label on every render.
+
+interface LabelContentProps {
+  label?: string;
+  tooltipTitle?: string;
+  tooltipOverlay?: ReactNode;
+  showTooltip: ReactNode;
+}
+
+function LabelContent({
+  label,
+  tooltipTitle,
+  tooltipOverlay,
+  showTooltip,
+}: LabelContentProps) {
+  if (!showTooltip) {
+    return <span>{label}</span>;
+  }
+  if (tooltipOverlay) {
+    return (
+      <Tooltip overlay={tooltipOverlay}>
+        <span>{label}</span>
+      </Tooltip>
+    );
+  }
+  return (
+    <Tooltip title={tooltipTitle || label}>
+      <span>{label}</span>
+    </Tooltip>
+  );
+}
+
+interface ColumnOptionProps {
+  column?: ColumnMeta | AdhocColumn;
+  labelRef: RefObject<HTMLDivElement>;
+}
+
+function ColumnOption({ column, labelRef }: ColumnOptionProps) {
+  const transformedCol =
+    column && isAdhocColumn(column)
+      ? { verbose_name: column.label, expression: column.sqlExpression }
+      : column;
+  return (
+    <StyledColumnOption
+      column={transformedCol as ColumnMeta}
+      labelRef={labelRef}
+      showType
+    />
+  );
+}
+
+interface LabelProps {
+  label?: string;
+  column?: ColumnMeta | AdhocColumn;
+  labelRef: RefObject<HTMLDivElement>;
+  tooltipTitle?: string;
+  tooltipOverlay?: ReactNode;
+  showTooltip: ReactNode;
+}
+
+function Label({
+  label,
+  column,
+  labelRef,
+  tooltipTitle,
+  tooltipOverlay,
+  showTooltip,
+}: LabelProps) {
+  if (label) {
+    return (
+      <OptionLabel ref={labelRef}>
+        <LabelContent
+          label={label}
+          tooltipTitle={tooltipTitle}
+          tooltipOverlay={tooltipOverlay}
+          showTooltip={showTooltip}
+        />
+      </OptionLabel>
+    );
+  }
+  if (column) {
+    return (
+      <OptionLabel>
+        <ColumnOption column={column} labelRef={labelRef} />
+      </OptionLabel>
+    );
+  }
+  return null;
+}
 
 export default function OptionWrapper(
   props: OptionProps & {
@@ -101,56 +192,6 @@ export default function OptionWrapper(
       labelRef.current.scrollWidth > labelRef.current.clientWidth) ||
     (!isDragging && tooltipOverlay);
 
-  const LabelContent = () => {
-    if (!shouldShowTooltip) {
-      return <span>{label}</span>;
-    }
-    if (tooltipOverlay) {
-      return (
-        <Tooltip overlay={tooltipOverlay}>
-          <span>{label}</span>
-        </Tooltip>
-      );
-    }
-    return (
-      <Tooltip title={tooltipTitle || label}>
-        <span>{label}</span>
-      </Tooltip>
-    );
-  };
-
-  const ColumnOption = () => {
-    const transformedCol =
-      column && isAdhocColumn(column)
-        ? { verbose_name: column.label, expression: column.sqlExpression }
-        : column;
-    return (
-      <StyledColumnOption
-        column={transformedCol as ColumnMeta}
-        labelRef={labelRef}
-        showType
-      />
-    );
-  };
-
-  const Label = () => {
-    if (label) {
-      return (
-        <OptionLabel ref={labelRef}>
-          <LabelContent />
-        </OptionLabel>
-      );
-    }
-    if (column) {
-      return (
-        <OptionLabel>
-          <ColumnOption />
-        </OptionLabel>
-      );
-    }
-    return null;
-  };
-
   return (
     <DragContainer
       ref={setNodeRef}
@@ -169,7 +210,14 @@ export default function OptionWrapper(
         multiValueWarningMessage={multiValueWarningMessage}
         partitionMapping={partitionMapping}
       >
-        <Label />
+        <Label
+          label={label}
+          column={column}
+          labelRef={labelRef}
+          tooltipTitle={tooltipTitle}
+          tooltipOverlay={tooltipOverlay}
+          showTooltip={shouldShowTooltip}
+        />
       </Option>
     </DragContainer>
   );

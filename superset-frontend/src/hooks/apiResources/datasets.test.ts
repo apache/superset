@@ -216,7 +216,6 @@ test('useDatasetDrillInfo skips fetch when skip is true', async () => {
   expect(result.current.result).toEqual({});
   expect(result.current.error).toBeNull();
 
-  // Verify no API call was made
   expect(mockedCachedSupersetGet).not.toHaveBeenCalled();
 });
 
@@ -360,7 +359,6 @@ test('useDatasetDrillInfo fetches dataset via extension when extension and formD
     expect(result.current.status).toBe('complete');
   });
 
-  // Verify extension was called with correct arguments
   expect(mockExtension).toHaveBeenCalledWith(123, mockFormData);
 
   // Verify result contains dataset with verbose_map
@@ -482,7 +480,6 @@ test('useDatasetDrillInfo handles extension throwing error', async () => {
   expect(result.current.error).toBeInstanceOf(Error);
   expect(result.current.error?.message).toBe('Extension failed');
 
-  // Verify REST API was not called
   expect(mockedCachedSupersetGet).not.toHaveBeenCalled();
 });
 
@@ -564,7 +561,7 @@ test('useDatasetDrillInfo falls back to REST API when extension exists but formD
 });
 
 /**
- * sc-111089 T012: type-aware resolution — semantic views resolve their own
+ * Type-aware resolution — semantic views resolve their own
  * structure and never touch /drill_info/ (which would hit the colliding
  * regular dataset id), including when a drillby extension is registered.
  */

@@ -31,10 +31,9 @@ params:
   metric: sum__SP_POP_TOTL
   row_limit: 50000
   show_bubbles: true
-  since: '2000'
-  time_range: '2014-01-01 : 2014-01-02'
-  until: '2014-01-02'
+  time_range: '2000-01-01 : 2014-01-02'
   viz_type: big_number
+  x_axis: year
 query_context: null
 slice_name: World's Population
 uuid: 78422cf9-f149-4491-b552-2ab0e3afffcf

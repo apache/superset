@@ -48,6 +48,7 @@ const mockedProps: ComponentProps<typeof ToastedSavedQueries> = {
     isActive: true,
     isAnonymous: false,
   },
+  canSqlLab: true,
   queryFilter: 'Mine',
   mine: mockQueries,
   showThumbnails: false,
@@ -72,7 +73,7 @@ beforeEach(() => {
     { name: savedQueriesEndpoint },
   );
   fetchMock.get(savedQueriesInfoEndpoint, {
-    permissions: ['can_read', 'can_write'],
+    permissions: ['can_read', 'can_write', 'can_edit'],
   });
 });
 
@@ -143,4 +144,34 @@ test('navigates only via the card wrapper, without a competing link', async () =
 
   await screen.findByText('no sql query');
   expect(document.querySelectorAll('a[href*="savedQueryId"]')).toHaveLength(0);
+});
+
+test('renders saved queries as plain cards without SQL Lab actions for a user without SQL Lab access', async () => {
+  await renderSavedQueries({ ...mockedProps, canSqlLab: false });
+
+  const title = await screen.findByText('cool query 0');
+  expect(
+    screen.queryByRole('button', { name: 'cool query 0' }),
+  ).not.toBeInTheDocument();
+  expect(title.closest('a')).toBeNull();
+  expect(screen.queryByText('SQL Query')).not.toBeInTheDocument();
+
+  await userEvent.click(title);
+  expect(window.location.pathname).toBe('/');
+
+  await userEvent.click(
+    screen.getAllByRole('button', { name: 'More Options' })[0],
+  );
+  expect(await screen.findByText('Share')).toBeInTheDocument();
+  expect(screen.queryByText('Edit')).not.toBeInTheDocument();
+});
+
+test('offers the SQL Query and Edit actions to a user with SQL Lab access', async () => {
+  await renderSavedQueries(mockedProps);
+
+  expect(await screen.findByText('SQL Query')).toBeInTheDocument();
+  await userEvent.click(
+    screen.getAllByRole('button', { name: 'More Options' })[0],
+  );
+  expect(await screen.findByText('Edit')).toBeInTheDocument();
 });

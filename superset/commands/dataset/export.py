@@ -18,7 +18,8 @@
 
 import logging
 from collections.abc import Iterator
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 import yaml
 
@@ -27,7 +28,10 @@ from superset.constants import EMBEDDED_CREDENTIALS_KEY
 from superset.connectors.sqla.models import SqlaTable
 from superset.commands.dataset.exceptions import DatasetNotFoundError
 from superset.daos.dataset import DatasetDAO
-from superset.utils.dict_import_export import EXPORT_VERSION
+from superset.utils.dict_import_export import (
+    drop_unset_database_fields,
+    EXPORT_VERSION,
+)
 from superset.utils.file import get_filename
 from superset.utils.ssh_tunnel import mask_password_info
 from superset.utils import json
@@ -35,6 +39,17 @@ from superset.utils import json
 logger = logging.getLogger(__name__)
 
 JSON_KEYS = {"params", "template_params", "extra"}
+
+
+def add_rls_filter_names(payload: dict[str, Any], model: SqlaTable) -> None:
+    """
+    Name the row level security rules linked to the dataset in its export.
+
+    By name, because rule ids differ between instances; the rules themselves
+    are not exported. Left out when there are none.
+    """
+    if rls_filters := sorted(f.name for f in model.row_level_security_filters):
+        payload["rls_filters"] = rls_filters
 
 
 def _omit_default_partition_fields(payload: dict[str, Any]) -> None:
@@ -100,9 +115,7 @@ class ExportDatasetsCommand(ExportModelsCommand):
 
     @staticmethod
     def _file_name(model: SqlaTable) -> str:
-        db_file_name = get_filename(
-            model.database.database_name, model.database.id, skip_id=True
-        )
+        db_file_name = get_filename(model.database.database_name, model.database.id)
         ds_file_name = get_filename(model.table_name, model.id)
         return f"datasets/{db_file_name}/{ds_file_name}.yaml"
 
@@ -140,6 +153,8 @@ class ExportDatasetsCommand(ExportModelsCommand):
         # Always set cache_timeout from the property to ensure correct value
         payload["cache_timeout"] = model.cache_timeout
 
+        add_rls_filter_names(payload, model)
+
         # SQLAlchemy returns column names as quoted_name objects which PyYAML cannot
         # serialize. Convert all keys to regular strings to fix YAML serialization.
         payload = {str(key): value for key, value in payload.items()}
@@ -162,9 +177,7 @@ class ExportDatasetsCommand(ExportModelsCommand):
 
         # include database as well
         if export_related:
-            db_file_name = get_filename(
-                model.database.database_name, model.database.id, skip_id=True
-            )
+            db_file_name = get_filename(model.database.database_name, model.database.id)
             file_path = f"databases/{db_file_name}.yaml"
 
             # Only yield the database file if not already seen. This is
@@ -178,6 +191,7 @@ class ExportDatasetsCommand(ExportModelsCommand):
                     include_defaults=True,
                     export_uuids=True,
                 )
+                drop_unset_database_fields(payload)
                 # TODO (betodealmeida): move this logic to export_to_dict once this
                 # becomes the default export endpoint
                 if payload.get("extra"):

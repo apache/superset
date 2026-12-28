@@ -373,7 +373,7 @@ class AnnotationRestApi(BaseSupersetModelRestApi):
         except ValidationError as error:
             return self.response_400(message=error.messages)
         try:
-            new_model = UpdateAnnotationCommand(annotation_id, item).run()
+            new_model = UpdateAnnotationCommand(annotation_id, item, layer_id=pk).run()
             return self.response(200, id=new_model.id, result=item)
         except (AnnotationNotFoundError, AnnotationLayerNotFoundError):
             return self.response_404()
@@ -429,7 +429,7 @@ class AnnotationRestApi(BaseSupersetModelRestApi):
               $ref: '#/components/responses/500'
         """
         try:
-            DeleteAnnotationCommand([annotation_id]).run()
+            DeleteAnnotationCommand([annotation_id], layer_id=pk).run()
             return self.response(200, message="OK")
         except AnnotationNotFoundError:
             return self.response_404()
@@ -447,7 +447,7 @@ class AnnotationRestApi(BaseSupersetModelRestApi):
     @safe
     @statsd_metrics
     @parse_rison(get_delete_ids_schema)
-    def bulk_delete(self, **kwargs: Any) -> Response:
+    def bulk_delete(self, pk: int, **kwargs: Any) -> Response:
         """Bulk delete annotation layers.
         ---
         delete:
@@ -485,7 +485,7 @@ class AnnotationRestApi(BaseSupersetModelRestApi):
         """
         item_ids = kwargs["rison"]
         try:
-            DeleteAnnotationCommand(item_ids).run()
+            DeleteAnnotationCommand(item_ids, layer_id=pk).run()
             return self.response(
                 200,
                 message=ngettext(

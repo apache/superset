@@ -384,6 +384,11 @@ async def test_update_chart_preserves_saved_semantic_charts(outcome: str) -> Non
         patch.object(
             update_module.event_logger, "log_context", return_value=nullcontext()
         ),
+        patch.object(
+            update_module,
+            "build_context_from_explorable",
+            side_effect=AssertionError("Renaming must not fetch semantic metadata"),
+        ),
         patch.object(update_module, "find_chart_by_identifier", return_value=chart),
         patch(
             "superset.daos.dataset.DatasetDAO.find_by_id", return_value=None

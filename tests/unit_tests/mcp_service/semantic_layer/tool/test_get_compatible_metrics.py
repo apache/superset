@@ -67,6 +67,7 @@ def _make_metric(name: str, expression: str = "COUNT(*)") -> MagicMock:
     m.expression = expression
     m.description = None
     m.d3format = None
+    m.currency = None
     m.warning_text = None
     return m
 
@@ -386,3 +387,69 @@ async def test_get_compatible_metrics_unicode_unknown_selection_validation_error
     assert data["error_type"] == "ValidationError"
     assert "Unknown metric: '日本語_metric'" in data["error"]
     assert "Unknown dimension: 'special!chars?'" in data["error"]
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "currency",
+    [
+        None,
+        {},
+        {"symbol": "EUR", "symbolPosition": "suffix"},
+        {"symbol": "AUTO"},
+        {"symbol": "credits"},
+    ],
+)
+@pytest.mark.parametrize("d3format", [",.2f", "", None])
+async def test_external_metric_format_metadata(
+    mcp_server: FastMCP, currency: dict[str, str] | None, d3format: str | None
+) -> None:
+    """External metric discovery includes provider formats, without null noise."""
+    from superset.semantic_layers.models import MetricMetadata
+
+    view = _make_view(5)
+    view.metrics = [
+        MetricMetadata(
+            metric_name="bookings",
+            expression="COUNT(*)",
+            d3format=d3format,
+            currency=currency,
+        )
+    ]
+    with patch("superset.daos.semantic_layer.SemanticViewDAO") as dao:
+        dao.find_by_id.return_value = view
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "get_compatible_metrics", {"request": {"view_id": 5}}
+            )
+    data = json.loads(result.content[0].text)
+    assert data["success"] is True
+    metric = data["compatible_metrics"][0]
+    assert metric["d3format"] == (d3format or None)
+    if currency:
+        assert metric["currency"]["symbol"] == currency["symbol"]
+    else:
+        assert "currency" not in metric
+
+
+@pytest.mark.asyncio
+async def test_builtin_metric_format_metadata(mcp_server: FastMCP) -> None:
+    """Saved metric discovery exposes currency without changing other metrics."""
+    dataset = _make_dataset(42)
+    dataset.metrics[1].currency = {"symbol": "USD", "symbolPosition": "prefix"}
+    dataset.metrics[1].d3format = ",.2f"
+    with patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "get_compatible_metrics", {"request": {"dataset_id": 42}}
+            )
+    data = json.loads(result.content[0].text)
+    assert data["success"] is True
+    metrics = {metric["name"]: metric for metric in data["compatible_metrics"]}
+    assert metrics["revenue"]["currency"] == {
+        "symbol": "USD",
+        "symbolPosition": "prefix",
+    }
+    assert metrics["revenue"]["d3format"] == ",.2f"
+    assert "currency" not in metrics["count"]

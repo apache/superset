@@ -1,0 +1,174 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+# OpenSSF Security Insights file.
+# Spec: https://github.com/ossf/security-insights-spec
+---
+header:
+  schema-version: 2.2.0
+  last-updated: "2026-12-07"
+  last-reviewed: "2026-12-07"
+  url: https://raw.githubusercontent.com/apache/superset/master/SECURITY-INSIGHTS.yml
+
+project:
+  name: Apache Superset
+  homepage: https://superset.apache.org/
+  steward:
+    uri: https://www.apache.org/
+    comment: |
+      Apache Superset is a top-level project of the Apache Software
+      Foundation, governed by its Project Management Committee (PMC).
+  administrators:
+    - name: Apache Superset PMC
+      affiliation: The Apache Software Foundation
+      social: https://projects.apache.org/committee.html?superset
+      primary: true
+  documentation:
+    quickstart-guide: https://superset.apache.org/user-docs/quickstart
+    detailed-guide: https://superset.apache.org/admin-docs/
+    code-of-conduct: https://github.com/apache/superset/blob/master/CODE_OF_CONDUCT.md
+    release-process: https://superset.apache.org/developer-docs/contributing/release-process
+    signature-verification: https://www.apache.org/info/verification.html
+  repositories:
+    - name: superset
+      url: https://github.com/apache/superset
+      comment: |
+        Main codebase: the Python backend, the React frontend, the
+        documentation site sources (docs/), the embedded SDK and the
+        deprecated Helm chart. Active.
+    - name: superset-kubernetes-operator
+      url: https://github.com/apache/superset-kubernetes-operator
+      comment: |
+        Kubernetes operator for running Superset, the successor to the
+        deprecated Helm chart. Active. Versioned and released separately
+        from Superset itself.
+    - name: superset-site
+      url: https://github.com/apache/superset-site
+      comment: |
+        Publishing target for https://superset.apache.org/. Holds only the
+        built website, pushed to its asf-site branch by the docs deploy
+        workflow in apache/superset; the sources live in apache/superset
+        under docs/. Changes are not made in this repository directly.
+  vulnerability-reporting:
+    reports-accepted: true
+    bug-bounty-available: false
+    contact:
+      name: Apache Superset security team
+      email: security@superset.apache.org
+      primary: true
+    policy: https://github.com/apache/superset/blob/master/SECURITY.md
+    comment: |
+      Report vulnerabilities privately to security@superset.apache.org,
+      not in public issues. SECURITY.md describes the security model, what
+      is in and out of scope, and what a report must include. Reports are
+      handled under the ASF security process (https://www.apache.org/security/).
+
+repository:
+  url: https://github.com/apache/superset
+  status: active
+  accepts-change-request: true
+  accepts-automated-change-request: true
+  bug-fixes-only: false
+  no-third-party-packages: false
+  core-team:
+    - name: Apache Superset committers
+      affiliation: The Apache Software Foundation
+      email: dev@superset.apache.org
+      primary: true
+  license:
+    url: https://github.com/apache/superset/blob/master/LICENSE.txt
+    expression: Apache-2.0
+  documentation:
+    contributing-guide: https://github.com/apache/superset/blob/master/CONTRIBUTING.md
+    security-policy: https://github.com/apache/superset/blob/master/SECURITY.md
+    governance: https://www.apache.org/foundation/governance/
+  release:
+    automated-pipeline: false
+    changelog: https://github.com/apache/superset/blob/master/CHANGELOG/{version}.md
+    distribution-points:
+      - uri: https://downloads.apache.org/superset/
+        comment: |
+          Official ASF source releases, signed by the release manager and
+          voted on by the PMC. Signing keys: https://downloads.apache.org/superset/KEYS
+      - uri: pkg:pypi/apache-superset
+        comment: Python package on PyPI.
+      - uri: pkg:docker/apache/superset
+        comment: Container images on Docker Hub (https://hub.docker.com/r/apache/superset).
+      - uri: pkg:npm/%40superset-ui/embedded-sdk
+        comment: Embedded SDK on npm.
+      - uri: https://apache.github.io/superset/
+        comment: |
+          Helm chart repository. The chart is deprecated in favor of
+          apache/superset-kubernetes-operator.
+  security:
+    assessments:
+      self:
+        comment: |
+          No self-assessment has been published yet. SECURITY.md documents
+          the security model and threat boundaries.
+    tools:
+      - name: CodeQL
+        type: SAST
+        rulesets:
+          - default
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results: {}
+        comment: |
+          Python and JavaScript/TypeScript analysis on pull requests, pushes
+          to master and release branches, and a nightly schedule
+          (.github/workflows/codeql-analysis.yml).
+      - name: zizmor
+        type: SAST
+        version: 1.30.0
+        rulesets:
+          - default
+        integration:
+          adhoc: false
+          ci: true
+          release: false
+        results: {}
+        comment: |
+          GitHub Actions workflow audit, run as a pre-commit hook in the
+          pre-commit CI job. Advisory (non-blocking) for now.
+      - name: Dependabot
+        type: SCA
+        rulesets:
+          - default
+        integration:
+          adhoc: true
+          ci: false
+          release: false
+        results: {}
+        comment: |
+          Scheduled dependency update pull requests for pip, npm and GitHub
+          Actions dependencies (.github/dependabot.yml).
+      - name: Dependency Review
+        type: SCA
+        rulesets:
+          - custom
+        integration:
+          adhoc: false
+          ci: true
+          release: false
+        results: {}
+        comment: |
+          actions/dependency-review-action on every pull request: fails on
+          newly introduced dependencies with critical vulnerabilities or a
+          denied license (.github/workflows/dependency-review.yml).

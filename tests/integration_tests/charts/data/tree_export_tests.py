@@ -57,6 +57,7 @@ from superset.models.slice import Slice
 from superset.reports.models import ReportDataFormat
 from superset.subjects.sync import sync_role_subject
 from superset.subjects.utils import subjects_from_roles
+from superset.tasks.utils import naive_utcnow
 from superset.utils import json
 from superset.utils.core import get_example_default_schema, RowLevelSecurityFilterType
 from superset.utils.database import get_example_database
@@ -1115,7 +1116,7 @@ class TestTreeTableExport(SupersetTestCase):
                 ) as email,
             ):
                 AsyncExecuteReportScheduleCommand(
-                    str(uuid4()), report.id, datetime.utcnow()
+                    str(uuid4()), report.id, naive_utcnow()
                 ).run()
             assert fetch.call_count == 1
             (attachment,) = email.call_args[1]["data"].values()

@@ -209,7 +209,6 @@ test('auto-refresh: preserves indicator count during loading state', () => {
     store,
   });
 
-  // Verify badge is visible with count 1
   expect(getByTestId('applied-filter-count')).toHaveTextContent('1');
 
   // Now simulate auto-refresh by setting the context
@@ -251,7 +250,6 @@ test('manual refresh: clears indicators during loading state', () => {
     { store },
   );
 
-  // Verify badge is visible with count 1
   expect(getByTestId('applied-filter-count')).toHaveTextContent('1');
 
   // Keep auto-refresh as false (manual refresh)
@@ -484,7 +482,7 @@ test.each(['12__table', '9__semantic_view'])(
     });
     const { getByRole, queryByRole } = setup(store);
     expect(getByRole('button', { name: 'Filters (1)' })).toBeInTheDocument();
-    const selectedMask = store.getState().dataMask[999];
+    const { 999: selectedMask } = store.getState().dataMask;
     act(() => {
       store.dispatch(
         updateDataMask(999, {

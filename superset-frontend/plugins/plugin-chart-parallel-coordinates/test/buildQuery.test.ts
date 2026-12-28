@@ -99,3 +99,25 @@ test('supports adhoc sort metrics', () => {
   expect(query.metrics).toEqual(['sum__num', 'avg__num', adhocMetric]);
   expect(query.orderby).toEqual([[adhocMetric, false]]);
 });
+
+test('does not add an unselected sort metric on a semantic view when sorting is off', () => {
+  const [query] = buildQuery({
+    ...basicFormData,
+    datasource: '5__semantic_view',
+    timeseries_limit_metric: 'count',
+    order_desc: false,
+  }).queries;
+  expect(query.metrics).toEqual(['sum__num', 'avg__num']);
+  expect(query.orderby).toBeUndefined();
+});
+
+test('does not add an unselected sort metric on a semantic view, but keeps the ordering', () => {
+  const [query] = buildQuery({
+    ...basicFormData,
+    datasource: '5__semantic_view',
+    timeseries_limit_metric: 'count',
+    order_desc: true,
+  }).queries;
+  expect(query.metrics).toEqual(['sum__num', 'avg__num']);
+  expect(query.orderby).toEqual([['count', false]]);
+});

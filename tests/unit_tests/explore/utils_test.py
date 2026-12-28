@@ -70,8 +70,10 @@ def test_explore_semantic_view_access(mocker: MockerFixture, outcome: str) -> No
     )
     mocker.patch(
         "superset.security.manager.SupersetSecurityManager.can_access",
-        side_effect=lambda permission, resource: outcome == "allowed"
-        and (permission, resource) == ("datasource_access", "view-grant"),
+        side_effect=lambda permission, resource: (
+            outcome == "allowed"
+            and (permission, resource) == ("datasource_access", "view-grant")
+        ),
     )
     if outcome == "missing":
         with pytest.raises(DatasetNotFoundError):

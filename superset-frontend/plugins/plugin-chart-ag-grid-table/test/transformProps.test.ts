@@ -17,7 +17,8 @@
  * under the License.
  */
 import transformProps from '../src/transformProps';
-import { TableChartProps } from '../src/types';
+import { buildQueryUncached } from '../src/buildQuery';
+import { TableChartFormData, TableChartProps } from '../src/types';
 import { GenericDataType } from '@apache-superset/core/common';
 import { ComparisonType, QueryMode } from '@superset-ui/core';
 import { BoundUnit } from '@superset-ui/chart-controls';
@@ -936,4 +937,118 @@ test('does not apply a dropped Time dataset column config to __timestamp', () =>
   expect(result.columns.find(col => col.key === '__timestamp')?.config).toEqual(
     {},
   );
+});
+
+test.each([100, 0])(
+  'finds the totals query after the paged window-totals query (row limit %s)',
+  rowLimit => {
+    // Paged "Row limit" percentages add a window-totals query in the slot the
+    // all-records query would use: [page, row count, window totals, totals].
+    const props = createMockChartProps({
+      rawFormData: {
+        viz_type: 'table',
+        datasource: '1__table',
+        query_mode: QueryMode.Aggregate,
+        metrics: ['sum__num'],
+        percent_metrics: ['sum__num'],
+        show_totals: true,
+        server_pagination: true,
+        row_limit: rowLimit,
+        column_config: {},
+        table_timestamp_format: '',
+      },
+      queriesData: [
+        {
+          data: [{ name: 'a', sum__num: 1 }],
+          colnames: ['name', 'sum__num'],
+          coltypes: [GenericDataType.String, GenericDataType.Numeric],
+          rowcount: 1,
+          applied_filters: [],
+          rejected_filters: [],
+        },
+        { data: [{ rowcount: 1 }], colnames: ['rowcount'], coltypes: [] },
+        // window totals: the percent denominators, not the summary row.
+        {
+          data: [{ sum__num: 100 }],
+          colnames: ['sum__num'],
+          coltypes: [GenericDataType.Numeric],
+        },
+        {
+          data: [{ sum__num: 42 }],
+          colnames: ['sum__num'],
+          coltypes: [GenericDataType.Numeric],
+        },
+      ] as unknown as TableChartProps['queriesData'],
+    });
+
+    const result = transformProps(props);
+    expect(result.totals).toEqual({ sum__num: 42 });
+  },
+);
+
+test('shows comparison columns for a chart with only percent metrics', () => {
+  const rawFormData: TableChartFormData = {
+    viz_type: 'ag-grid-table',
+    datasource: '1__table',
+    query_mode: QueryMode.Aggregate,
+    groupby: ['category'],
+    metrics: [],
+    percent_metrics: ['count'],
+    column_config: {},
+    table_timestamp_format: '',
+    time_compare: ['1 year ago'],
+    comparison_type: ComparisonType.Values,
+    time_range: '2020-01-01 : 2021-01-01',
+  };
+  // The query the chart sends, and the columns its post-processing returns.
+  const [query] = buildQueryUncached(rawFormData).queries;
+  expect(query.time_offsets).toEqual(['1 year ago']);
+
+  const { columns, data } = transformProps(
+    createMockChartProps({
+      rawFormData,
+      queriesData: [
+        {
+          data: [
+            {
+              category: 'a',
+              count: 30,
+              'count__1 year ago': 10,
+              '%count': 0.75,
+              '%count__1 year ago': 0.5,
+            },
+          ],
+          colnames: [
+            'category',
+            'count',
+            'count__1 year ago',
+            '%count',
+            '%count__1 year ago',
+          ],
+          coltypes: [
+            GenericDataType.String,
+            GenericDataType.Numeric,
+            GenericDataType.Numeric,
+            GenericDataType.Numeric,
+            GenericDataType.Numeric,
+          ],
+          rowcount: 1,
+        },
+      ],
+    } as unknown as Partial<TableChartProps>),
+  );
+
+  expect(columns.map(col => col.key)).toEqual([
+    'category',
+    'Main %count',
+    '# %count',
+    '△ %count',
+    '% %count',
+  ]);
+  expect(data[0]).toMatchObject({
+    'Main %count': 0.75,
+    '# %count': 0.5,
+    '△ %count': 0.25,
+    '% %count': 0.5,
+  });
 });

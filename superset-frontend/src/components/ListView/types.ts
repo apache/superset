@@ -48,6 +48,10 @@ export interface ListViewFilter {
   toolTipDescription?: string;
   urlDisplay?: string;
   operator?: ListViewFilterOperator;
+  /**
+   * `search`: the global search box, one per list, with an all-text operator.
+   * `text`: a pill with a text input, digits only when `numeric` is set.
+   */
   input?:
     | 'text'
     | 'textarea'
@@ -57,6 +61,11 @@ export interface ListViewFilter {
     | 'datetime_range'
     | 'numerical_range';
   unfilteredLabel?: string;
+  /**
+   * For `select` inputs: `multiple` lets users pick several options, and the
+   * filter value becomes an array of options. Defaults to `single`.
+   */
+  selectMode?: 'single' | 'multiple';
   selects?: SelectOption[];
   onFilterOpen?: () => void;
   onFilterUpdate?: (value?: any) => void;
@@ -74,6 +83,8 @@ export interface ListViewFilter {
   popupStyle?: React.CSSProperties;
   autoComplete?: string;
   inputName?: string;
+  placeholder?: string;
+  numeric?: boolean;
 }
 
 export type ListViewFilters = ListViewFilter[];
@@ -89,6 +100,7 @@ export type InnerFilterValue =
   | string[]
   | number[]
   | { label: ReactNode; value: string | number }
+  | { label: ReactNode; value: string | number }[]
   | [number | null, number | null];
 
 export interface ListViewFilterValue {
@@ -127,6 +139,11 @@ export enum ListViewFilterOperator {
   NameOrDescription = 'name_or_description',
   AllText = 'all_text',
   ChartAllText = 'chart_all_text',
+  CanvasAllText = 'canvas_all_text',
+  UserAllText = 'user_all_text',
+  UserRegistrationAllText = 'user_registration_all_text',
+  GroupAllText = 'group_all_text',
+  RlsAllText = 'rls_all_text',
   ChartDatasource = 'chart_datasource',
   DatasetIsNullOrEmpty = 'dataset_is_null_or_empty',
   Between = 'between',
@@ -150,4 +167,6 @@ export enum ListViewFilterOperator {
   DashboardDeletedRecency = 'dashboard_deleted_recency',
   DatasetDeletedState = 'dataset_deleted_state',
   DatasetDeletedRecency = 'dataset_deleted_recency',
+  SemanticViewDeletedState = 'semantic_view_deleted_state',
+  SemanticViewDeletedRecency = 'semantic_view_deleted_recency',
 }

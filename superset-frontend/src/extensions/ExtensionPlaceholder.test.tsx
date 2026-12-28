@@ -35,7 +35,6 @@ test('renders the placeholder component with correct text', () => {
 test('renders with the empty state image', () => {
   render(<ExtensionPlaceholder id="test-extension" />, { useTheme: true });
 
-  // Check that the EmptyState component is rendered with the correct props
   const emptyStateContainer = screen
     .getByText('The extension test-extension could not be loaded.')
     .closest('div');

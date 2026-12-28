@@ -26,6 +26,7 @@ from unittest.mock import Mock, patch
 import click
 import pytest
 from click.testing import CliRunner, Result
+
 from superset_extensions_cli.cli import (
     app,
     build_manifest,
@@ -34,7 +35,6 @@ from superset_extensions_cli.cli import (
     copy_frontend_dist,
     init_frontend_deps,
 )
-
 from tests.utils import (
     assert_directory_exists,
     assert_file_exists,
@@ -142,7 +142,6 @@ def test_build_command_success_flow(
     assert result.exit_code == 0
     assert "✅ Full build completed in dist/" in result.output
 
-    # Verify function calls
     mock_validate_npm.assert_called_once()
     mock_init_frontend_deps.assert_called_once_with(dirs["frontend_dir"])
     mock_rebuild_frontend.assert_called_once()
@@ -336,7 +335,7 @@ def test_init_frontend_deps_runs_npm_i_when_missing(
     # Should validate npm and run npm ci
     mock_validate_npm.assert_called_once()
     mock_run.assert_called_once_with(
-        ["npm", "i", "--legacy-peer-deps"], cwd=frontend_dir, text=True
+        ["npm", "i", "--legacy-peer-deps"], cwd=frontend_dir, check=False, text=True
     )
 
 
@@ -384,7 +383,6 @@ def test_build_manifest_creates_correct_manifest_structure(
 
     manifest = build_manifest(isolated_filesystem, "remoteEntry.abc123.js")
 
-    # Verify manifest structure
     assert manifest.id == "test-org.test-extension"  # Composite ID
     assert manifest.publisher == "test-org"
     assert manifest.name == "test-extension"
@@ -393,7 +391,6 @@ def test_build_manifest_creates_correct_manifest_structure(
     assert manifest.permissions == ["read_data"]
     assert manifest.dependencies == ["some_dep"]
 
-    # Verify frontend section
     assert manifest.frontend is not None
     assert manifest.frontend.remoteEntry == "remoteEntry.abc123.js"
     assert manifest.frontend.moduleFederationName == "testOrg_testExtension"
@@ -485,7 +482,7 @@ def test_run_frontend_build_with_output_messages(isolated_filesystem):
 
         assert result.returncode == 0
         mock_run.assert_called_once_with(
-            ["npm", "run", "build"], cwd=frontend_dir, text=True
+            ["npm", "run", "build"], cwd=frontend_dir, check=False, text=True
         )
 
 

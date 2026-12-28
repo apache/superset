@@ -17,16 +17,21 @@
 # isort:skip_file
 import functools
 import logging
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 from collections.abc import Iterator
 
 import yaml
 
 from superset.commands.database.exceptions import DatabaseNotFoundError
+from superset.commands.dataset.export import add_rls_filter_names
 from superset.daos.database import DatabaseDAO
 from superset.commands.export.models import ExportModelsCommand
 from superset.models.core import Database
-from superset.utils.dict_import_export import EXPORT_VERSION
+from superset.utils.dict_import_export import (
+    drop_unset_database_fields,
+    EXPORT_VERSION,
+)
 from superset.utils.file import get_filename
 from superset.utils.ssh_tunnel import mask_password_info
 from superset.utils import json
@@ -57,7 +62,7 @@ class ExportDatabasesCommand(ExportModelsCommand):
 
     @staticmethod
     def _file_name(model: Database) -> str:
-        db_file_name = get_filename(model.database_name, model.id, skip_id=True)
+        db_file_name = get_filename(model.database_name, model.id)
         return f"databases/{db_file_name}.yaml"
 
     @staticmethod
@@ -74,6 +79,8 @@ class ExportDatabasesCommand(ExportModelsCommand):
         replacements = {"allow_file_upload": "allow_csv_upload"}
         # this preserves key order, which is important
         payload = {replacements.get(key, key): value for key, value in payload.items()}
+
+        drop_unset_database_fields(payload)
 
         # TODO (betodealmeida): move this logic to export_to_dict once this
         # becomes the default export endpoint
@@ -125,11 +132,9 @@ class ExportDatabasesCommand(ExportModelsCommand):
         )
 
         if export_related:
-            db_file_name = get_filename(model.database_name, model.id, skip_id=True)
+            db_file_name = get_filename(model.database_name, model.id)
             for dataset in model.tables:
-                ds_file_name = get_filename(
-                    dataset.table_name, dataset.id, skip_id=True
-                )
+                ds_file_name = get_filename(dataset.table_name, dataset.id)
                 file_path = f"datasets/{db_file_name}/{ds_file_name}.yaml"
 
                 payload = dataset.export_to_dict(
@@ -140,6 +145,7 @@ class ExportDatabasesCommand(ExportModelsCommand):
                 )
                 payload["version"] = EXPORT_VERSION
                 payload["database_uuid"] = str(model.uuid)
+                add_rls_filter_names(payload, dataset)
 
                 yield (
                     file_path,

@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import logging
-from collections import Counter
+from collections import Counter, deque
 from functools import partial
 from typing import Any, cast, Optional
 from uuid import UUID
@@ -30,6 +30,7 @@ from superset import is_feature_enabled, security_manager
 from superset.commands.base import BaseCommand, UpdateMixin
 from superset.commands.dataset.exceptions import (
     DatabaseNotFoundValidationError,
+    DatasetColumnDateFormatValidationError,
     DatasetColumnNotFoundValidationError,
     DatasetColumnsDuplicateValidationError,
     DatasetColumnsExistsValidationError,
@@ -48,8 +49,13 @@ from superset.commands.dataset.exceptions import (
     TEMPLATE_RENDER_ERRORS,
     TemplateParamsInvalidValidationError,
 )
+from superset.commands.dataset.sql_location import derive_catalog_schema_from_sql
 from superset.commands.utils import compute_subjects, raise_if_managed_externally
-from superset.connectors.sqla.models import SqlaTable, validate_stored_expression
+from superset.connectors.sqla.models import (
+    MAIN_DTTM_COL_CLEARED_KEY,
+    SqlaTable,
+    validate_stored_expression,
+)
 from superset.connectors.sqla.partition_mapping import (
     follow_partition_column_renames,
     is_unfinished,
@@ -57,8 +63,12 @@ from superset.connectors.sqla.partition_mapping import (
     validate_partition_mapping,
     validate_transform,
 )
-from superset.daos.dataset import DatasetDAO
-from superset.datasets.schemas import FolderSchema
+from superset.daos.dataset import DatasetDAO, find_invalid_date_format_column
+from superset.datasets.schemas import (
+    FolderSchema,
+    get_default_time_filter,
+    validate_default_time_filter,
+)
 from superset.exceptions import (
     QueryClauseValidationException,
     SupersetParseError,
@@ -71,6 +81,13 @@ from superset.models.helpers import (
     template_params_for_access_check,
 )
 from superset.sql.parse import Table
+from superset.time_range_limits.policy import (
+    policy_errors,
+    stored_limits,
+    TIME_RANGE_LIMITS_KEY,
+    validate_extra_time_range_limits,
+)
+from superset.utils import json
 from superset.utils.decorators import on_error, transaction
 
 logger = logging.getLogger(__name__)
@@ -82,6 +99,17 @@ DEFAULT_COLUMNS_FOLDER_UUID = "83a7ae8f-2e8a-4f2b-a8cb-ebaebef95b9b"
 DEFAULT_FOLDER_UUIDS = frozenset(
     {DEFAULT_METRICS_FOLDER_UUID, DEFAULT_COLUMNS_FOLDER_UUID}
 )
+
+
+def _keep_case_only_match(derived: str | None, *candidates: str | None) -> str | None:
+    """
+    The first of ``candidates`` that ``derived`` names in a different case,
+    else ``derived``.
+    """
+    for current in candidates:
+        if derived and current and derived.casefold() == current.casefold():
+            return current
+    return derived
 
 
 def _template_params_differ(requested: str | None, stored: str | None) -> bool:
@@ -172,6 +200,8 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
 
         self._validate_dataset_source(exceptions)
         self._validate_semantics(exceptions)
+        self._validate_date_formats(exceptions)
+        self._validate_default_time_filter(exceptions)
         if (
             self._delete_metric_ids is not None
             and not DatasetDAO.validate_metrics_exist(
@@ -179,9 +209,90 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             )
         ):
             exceptions.append(DatasetMetricsNotFoundValidationError())
+        self._validate_time_range_limits(exceptions)
 
         if exceptions:
             raise DatasetInvalidError(exceptions=exceptions)
+
+        self._mark_cleared_main_dttm_col()
+
+    def _mark_cleared_main_dttm_col(self) -> None:
+        """
+        Record an explicit clear of the default datetime column in ``extra``.
+
+        A cleared default and one that was never set are both stored as NULL, so
+        without a marker the next metadata sync would pick a date column again.
+        The marker is merged into the ``extra`` this request sends (or the
+        stored one), never replacing its other keys. Setting a column again
+        removes it. Saving NULL over NULL is not a clear: the editor echoes the
+        field back on every save. It does keep an existing marker when the
+        request replaces ``extra``, including a request that sends ``extra``
+        without ``main_dttm_col``. An ``extra`` that isn't a JSON object can't
+        hold the marker: it is saved as sent, and a warning is logged.
+
+        The marker is managed by the server: removing it from ``extra`` by hand
+        while the column is still empty has no effect, since the next save
+        that carries ``extra`` writes it back.
+        """
+        assert self._model
+        if "main_dttm_col" not in self._properties and "extra" not in self._properties:
+            return
+        stored_extra = self._model.extra_dict
+        if not isinstance(stored_extra, dict):
+            stored_extra = {}
+        # A request without main_dttm_col keeps the stored one.
+        cleared = not self._properties.get("main_dttm_col", self._model.main_dttm_col)
+        if cleared and not self._model.main_dttm_col:
+            # Already cleared (or never set): only carry an existing marker
+            # into an `extra` the request replaces.
+            if "extra" not in self._properties or not stored_extra.get(
+                MAIN_DTTM_COL_CLEARED_KEY
+            ):
+                return
+
+        extra = self._extra_to_store(stored_extra)
+        if not isinstance(extra, dict):
+            if cleared:
+                logger.warning(
+                    "The extra sent for dataset %s is not a JSON object, so it "
+                    "can't record that the default datetime column was cleared; "
+                    "the next metadata sync may set one again",
+                    self._model_id,
+                )
+            return
+
+        if cleared:
+            extra[MAIN_DTTM_COL_CLEARED_KEY] = True
+        elif extra.pop(MAIN_DTTM_COL_CLEARED_KEY, None) is None:
+            return
+        self._properties["extra"] = json.dumps(extra)
+
+    def _extra_to_store(self, stored_extra: dict[str, Any]) -> Any:
+        """
+        The ``extra`` the dataset has after this request: the parsed one it sends
+        (None if that isn't valid JSON), or a copy of the stored one.
+        """
+        if "extra" not in self._properties:
+            return dict(stored_extra)
+        try:
+            return json.loads(self._properties["extra"] or "{}")
+        except (TypeError, json.JSONDecodeError):
+            return None
+
+    def _validate_time_range_limits(self, exceptions: list[ValidationError]) -> None:
+        if "extra" not in self._properties:
+            return
+        assert self._model
+        prefix = f"extra.{TIME_RANGE_LIMITS_KEY}"
+        stored = stored_limits(self._model.extra)
+        shape, errors, _policy = policy_errors(
+            lambda: validate_extra_time_range_limits(self._properties["extra"]),
+            stored,
+            "dataset",
+            prefix,
+        )
+        if shape or errors:
+            exceptions.append(ValidationError(shape or errors))
 
     def _with_existing_columns(
         self, columns: list[dict[str, Any]]
@@ -229,6 +340,14 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         new_db_connection = self._get_new_database_connection(database_id, exceptions)
         db = new_db_connection or self._model.database
         database_changed = new_db_connection is not None
+        # Fold before deriving from the SQL: derivation keeps a case-only match
+        # of the submitted catalog, so an unfolded spelling would be kept and
+        # then refused as non-default, skipping the derived schema.
+        if self._properties.get("catalog"):
+            self._properties["catalog"] = db.normalize_catalog(
+                self._properties["catalog"]
+            )
+        self._derive_location_from_sql(db, database_changed)
 
         # Detect a caller-supplied change to the source binding, inspected
         # before the catalog normalization below injects derived values. The
@@ -283,6 +402,93 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
 
         self._validate_sql_access(db, catalog, schema, location_changed, exceptions)
 
+    def _derive_location_from_sql(self, db: Database, database_changed: bool) -> None:
+        """
+        Reconcile a virtual dataset's catalog and schema with its SQL.
+
+        Same derivation as ``CreateDatasetCommand``: when every table the SQL
+        reads is qualified with one ``(catalog, schema)``, that location wins
+        over the submitted (or stored) one, so the dataset is bound where its
+        SQL actually reads. Only asked when the request changes the SQL, its
+        template params, the database, the catalog or the schema; anything the
+        derivation can't settle keeps the values as sent.
+        Runs before the move detection, so a derived schema that differs from
+        the stored one counts as a move.
+        """
+        model = cast(SqlaTable, self._model)
+        sql = self._properties.get("sql", model.sql)
+        if not sql:
+            return  # physical dataset
+
+        sql_changed = "sql" in self._properties and self._properties["sql"] != model.sql
+        schema_changed = "schema" in self._properties and (
+            (self._properties["schema"] or None) != (model.schema or None)
+        )
+        # A repoint can carry a stored schema the SQL doesn't read from.
+        catalog_changed = "catalog" in self._properties and (
+            (self._properties["catalog"] or None) != (model.catalog or None)
+        )
+        # A params-only edit can repoint a templated table reference.
+        params_changed = "template_params" in self._properties and (
+            _template_params_differ(
+                self._properties["template_params"], model.template_params
+            )
+        )
+        if not (
+            sql_changed
+            or schema_changed
+            or params_changed
+            or catalog_changed
+            or database_changed
+        ):
+            return
+
+        try:
+            template_params = parse_template_params(
+                self._properties.get("template_params", model.template_params)
+            )
+        except ValueError:
+            return  # reported by the access check, which fails closed on it
+
+        if not (location := derive_catalog_schema_from_sql(sql, db, template_params)):
+            return
+        derived_catalog, derived_schema = location
+        # Until identifiers are folded per dialect, a derived value that only
+        # differs in case from the submitted one, the connection's default
+        # catalog or the stored one (tried in that order) keeps that spelling,
+        # so an edit doesn't rebind the dataset and its permissions.
+        derived_catalog = _keep_case_only_match(
+            derived_catalog,
+            self._properties.get("catalog"),
+            db.get_default_catalog(),
+            model.catalog,
+        )
+        derived_schema = _keep_case_only_match(
+            derived_schema, self._properties.get("schema"), model.schema
+        )
+        if (
+            derived_catalog is not None
+            and not db.allow_multi_catalog
+            and db.normalize_catalog(derived_catalog) != db.get_default_catalog()
+        ):
+            # The dataset can't be bound to another catalog on this connection,
+            # and the derived schema belongs to that catalog.
+            logger.debug(
+                "Keeping submitted dataset schema because the SQL reads a "
+                "non-default catalog on a single-catalog connection"
+            )
+            return
+        self._properties["schema"] = derived_schema
+        if derived_catalog is not None and not (
+            # A legacy row stored without a catalog already lives in the
+            # connection's default one; writing it in would read as a move.
+            not model.catalog
+            and not self._properties.get("catalog")
+            and db.id == model.database.id
+            and derived_catalog == db.get_default_catalog()
+        ):
+            self._properties["catalog"] = derived_catalog
+
     def _moves_location(self, database_changed: bool) -> bool:
         """Whether the request moves the dataset to another database or location."""
         model = cast(SqlaTable, self._model)
@@ -315,7 +521,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         # the default one, fail
         if (
             "catalog" in self._properties
-            and catalog != default_catalog
+            and db.normalize_catalog(catalog) != default_catalog
             and not db.allow_multi_catalog
         ):
             exceptions.append(MultiCatalogDisabledValidationError())
@@ -323,7 +529,8 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         # If the DB connection does not support multi-catalog,
         # use the default catalog
         elif not db.allow_multi_catalog:
-            catalog = self._properties["catalog"] = default_catalog
+            # A submitted spelling of the default was folded above.
+            catalog = self._properties["catalog"] = catalog or default_catalog
 
         # Fallback to using the previous value if not provided
         elif "catalog" not in self._properties:
@@ -432,6 +639,49 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         except TEMPLATE_RENDER_ERRORS as ex:
             exceptions.append(DatasetSqlRenderValidationError(ex))
 
+    @staticmethod
+    def _resolve_surviving_uuids(
+        payload: list[dict[str, Any]] | None,
+        existing_items: list[Any],
+        *,
+        preserve_existing: bool,
+        match_by_name: bool = False,
+        excluded_ids: set[int] | None = None,
+    ) -> set[UUID]:
+        """Collect column or metric UUIDs that survive this update."""
+        surviving = [
+            item
+            for item in existing_items
+            if not excluded_ids or item.id not in excluded_ids
+        ]
+        if payload is None:
+            return {item.uuid for item in surviving if item.uuid is not None}
+
+        existing_by_key = {
+            (item.column_name if match_by_name else item.id): item for item in surviving
+        }
+        matched_keys: set[Any] = set()
+        valid_uuids: set[UUID] = set()
+        for entry in payload:
+            key = entry.get("column_name") if match_by_name else entry.get("id")
+            existing = existing_by_key.get(key) if key is not None else None
+            if existing is not None:
+                matched_keys.add(key)
+
+            if "uuid" in entry:
+                if entry["uuid"] is not None:
+                    valid_uuids.add(entry["uuid"])
+            elif existing is not None and existing.uuid is not None:
+                valid_uuids.add(existing.uuid)
+
+        if preserve_existing:
+            valid_uuids.update(
+                item.uuid
+                for key, item in existing_by_key.items()
+                if key not in matched_keys and item.uuid is not None
+            )
+        return valid_uuids
+
     def _validate_semantics(self, exceptions: list[ValidationError]) -> None:
         # we know we have a valid model
         self._model = cast(SqlaTable, self._model)
@@ -449,20 +699,17 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         self._validate_partition_mapping(exceptions)
 
         if folders := self._properties.get("folders"):
-            valid_uuids: set[UUID] = set()
-            if metrics:
-                valid_uuids.update(
-                    metric["uuid"] for metric in metrics if "uuid" in metric
-                )
-            else:
-                valid_uuids.update(metric.uuid for metric in self._model.metrics)
-
-            if columns:
-                valid_uuids.update(
-                    column["uuid"] for column in columns if "uuid" in column
-                )
-            else:
-                valid_uuids.update(column.uuid for column in self._model.columns)
+            valid_uuids = self._resolve_surviving_uuids(
+                self._properties.get("metrics"),
+                self._model.metrics,
+                preserve_existing=self._preserve_existing_metrics,
+                excluded_ids=self._delete_metric_ids,
+            ) | self._resolve_surviving_uuids(
+                self._properties.get("columns"),
+                self._model.columns,
+                preserve_existing=self._preserve_existing_columns,
+                match_by_name=bool(self.override_columns),
+            )
 
             schema = FolderSchema(many=True)
             try:
@@ -471,6 +718,31 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
                 self._properties["folders"] = schema.dump(loaded_folders)
             except ValidationError as ex:
                 exceptions.append(ex)
+
+    def _validate_date_formats(self, exceptions: list[ValidationError]) -> None:
+        """
+        Check column date formats against the dataset's database.
+
+        The request schema has no database, so it accepts any well-formed
+        ``python_date_format``; a non-ISO one is only valid on a string column
+        whose engine parses it. The database is the one this update moves the
+        dataset to, if any. A request without ``columns`` keeps the stored
+        ones, which then move with it and are checked too; a ``columns`` list
+        replaces them.
+        """
+        model = cast(SqlaTable, self._model)
+        new_database = self._properties.get("database")
+        has_columns = "columns" in self._properties
+        if not has_columns and new_database is None:
+            return
+        if name := find_invalid_date_format_column(
+            model,
+            self._properties.get("columns") or [],
+            new_database or model.database,
+            include_stored=not has_columns,
+            match_by_id=not self.override_columns,
+        ):
+            exceptions.append(DatasetColumnDateFormatValidationError(name))
 
     def _validate_columns(
         self, columns: list[dict[str, Any]], exceptions: list[ValidationError]
@@ -533,7 +805,9 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         # to the resolved `Database` model when the user is repointing the
         # dataset; otherwise the key is absent and we fall back to the
         # currently-bound database on the model.
-        database = self._properties.get("database") or self._model.database
+        database = (
+            self._properties.get("database") or cast(SqlaTable, self._model).database
+        )
         catalog = self._properties.get("catalog", self._model.catalog)
         schema = self._properties.get("schema", self._model.schema)
 
@@ -650,7 +924,9 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             ):
                 partition_mapped_column = None
 
-        database = self._properties.get("database") or self._model.database
+        database = (
+            self._properties.get("database") or cast(SqlaTable, self._model).database
+        )
         catalog = self._properties.get("catalog", self._model.catalog)
         schema = self._properties.get("schema", self._model.schema)
 
@@ -910,7 +1186,9 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         validator used for stored column and metric expressions.
         """
         self._model = cast(SqlaTable, self._model)
-        database = self._properties.get("database") or self._model.database
+        database = (
+            self._properties.get("database") or cast(SqlaTable, self._model).database
+        )
         catalog = self._properties.get("catalog", self._model.catalog)
         schema = self._properties.get("schema", self._model.schema)
         try:
@@ -927,6 +1205,21 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
                     field_name="fetch_values_predicate",
                 )
             )
+
+    def _validate_default_time_filter(self, exceptions: list[ValidationError]) -> None:
+        """
+        Validate a new or changed ``extra.default_time_filter``. An unchanged value
+        is not checked again, so it never blocks an unrelated edit.
+        """
+        if "extra" not in self._properties:
+            return
+        model = cast(SqlaTable, self._model)
+        time_range = get_default_time_filter(self._properties["extra"])
+        if time_range and time_range != get_default_time_filter(model.extra):
+            try:
+                validate_default_time_filter(time_range)
+            except ValidationError as ex:
+                exceptions.append(ex)
 
     @staticmethod
     def _get_duplicates(data: list[dict[str, Any]], key: str) -> list[str]:
@@ -952,11 +1245,13 @@ def validate_folders(  # noqa: C901
     if not is_feature_enabled("DATASET_FOLDERS"):
         raise ValidationError("Dataset folders are not enabled")
 
-    queue: list[tuple[FolderSchema, list[UUID]]] = [(folder, []) for folder in folders]
-    seen_uuids = set()
-    seen_fqns = set()  # fully qualified folder names
+    queue: deque[tuple[FolderSchema, tuple[UUID, ...]]] = deque(
+        (folder, ()) for folder in folders
+    )
+    seen_uuids: set[UUID] = set()
+    seen_fqns: set[tuple[UUID | str, ...]] = set()  # fully qualified folder names
     while queue:
-        obj, path = queue.pop(0)
+        obj, path = queue.popleft()
         uuid, name = obj["uuid"], obj.get("name")
 
         if uuid in path:
@@ -968,8 +1263,8 @@ def validate_folders(  # noqa: C901
 
         # folders can have duplicate name as long as they're not siblings
         if name:
-            fqn = tuple(path + [name])
-            if name and fqn in seen_fqns:
+            fqn = (*path, name)
+            if fqn in seen_fqns:
                 raise ValidationError(f"Duplicate folder name: {name}")
             seen_fqns.add(fqn)
 
@@ -990,5 +1285,5 @@ def validate_folders(  # noqa: C901
 
         # traverse children
         if children := obj.get("children"):
-            path.append(uuid)
-            queue.extend((folder, path) for folder in children)
+            child_path = (*path, uuid)
+            queue.extend((folder, child_path) for folder in children)

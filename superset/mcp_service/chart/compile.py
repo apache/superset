@@ -35,7 +35,7 @@ from __future__ import annotations
 import logging
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Literal
+from typing import Any, Literal
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -48,6 +48,9 @@ from superset.mcp_service.chart.query_result import (
     normalize_chart_query_result,
     query_result_failure,
     temporal_json_numbers,
+)
+from superset.mcp_service.chart.response_preflight import (
+    time_range_limit_generation_error,
 )
 from superset.mcp_service.chart.schemas import ChartError
 from superset.mcp_service.chart.validation.dataset_validator import (
@@ -63,9 +66,21 @@ from superset.mcp_service.common.error_schemas import (
     DatasetContext,
 )
 from superset.mcp_service.constants import CONNECTION_ERROR_TYPES
+from superset.mcp_service.utils.tool_errors import (
+    log_tool_exception,
+    safe_error,
+    tool_error_message,
+)
+from superset.time_range_limits.policy import (
+    TimeRangeLimitError,
+    TimeRangeLimitsUnavailableError,
+)
 from superset.utils.core import DatasourceType
 
 logger = logging.getLogger(__name__)
+
+_COMPILE_FAILED_SUMMARY = "Chart compile check failed"
+_COMPILE_DATABASE_SUMMARY = "Database connection error"
 
 
 @dataclass
@@ -83,12 +98,12 @@ class CompileResult:
     error_code: str | None = None
     tier: Literal["validation", "compile"] | None = None
     error_obj: ChartGenerationError | None = None
-    warnings: List[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
     row_count: int | None = None
 
 
 def _compile_chart(  # noqa: C901
-    form_data: Dict[str, Any],
+    form_data: dict[str, Any],
     dataset_id: int,
     datasource_type: str = "table",
 ) -> CompileResult:
@@ -200,7 +215,7 @@ def _compile_chart(  # noqa: C901
             )
         assert data is not None
 
-        warnings: List[str] = []
+        warnings: list[str] = []
         row_count = 0
         for query in result["queries"]:
             query_data = query.get("data")
@@ -216,6 +231,14 @@ def _compile_chart(  # noqa: C901
             row_count += len(query_data)
 
         return CompileResult(success=True, warnings=warnings, row_count=row_count)
+    except (TimeRangeLimitError, TimeRangeLimitsUnavailableError) as exc:
+        return CompileResult(
+            success=False,
+            error=exc.error.message,
+            error_code=exc.error.error_type.value,
+            tier="compile",
+            error_obj=time_range_limit_generation_error(exc),
+        )
     except (ChartDataQueryFailedError, ChartDataCacheLoadError) as exc:
         database_failure = (
             _classify_as_database_error(exc, form_data, dataset_id)
@@ -223,53 +246,55 @@ def _compile_chart(  # noqa: C901
             else None
         )
         if database_failure is not None:
-            logger.warning(
-                "Database connection error during chart compile check: %s: %s",
-                type(exc).__name__,
-                str(exc),
-            )
+            log_tool_exception(_COMPILE_DATABASE_SUMMARY, exc, dataset_id=dataset_id)
+            message = tool_error_message(_COMPILE_DATABASE_SUMMARY, exc, query=True)
             return CompileResult(
                 success=False,
-                error=f"Database connection error: {exc}",
+                error=message,
                 error_code="CHART_COMPILE_FAILED",
                 tier="compile",
                 error_obj=_build_database_error(
-                    str(exc), annotation=database_failure == "annotation"
+                    safe_error(exc, query=True).message,
+                    annotation=database_failure == "annotation",
                 ),
             )
-        return CompileResult(
-            success=False,
-            error=str(exc),
-            error_code="CHART_COMPILE_FAILED",
-            tier="compile",
-            error_obj=_build_compile_error(str(exc)),
-        )
+        return _compile_failure(exc, dataset_id, datasource_type)
     except (
         CommandException,
         QueryObjectValidationError,
         ValueError,
         KeyError,
     ) as exc:
-        return CompileResult(
-            success=False,
-            error=str(exc),
-            error_code="CHART_COMPILE_FAILED",
-            tier="compile",
-            error_obj=_build_compile_error(str(exc)),
-        )
+        return _compile_failure(exc, dataset_id, datasource_type)
     except SQLAlchemyError as exc:
-        logger.warning(
-            "Database connection error during chart compile check: %s: %s",
-            type(exc).__name__,
-            str(exc),
-        )
+        log_tool_exception(_COMPILE_DATABASE_SUMMARY, exc, dataset_id=dataset_id)
+        message = tool_error_message(_COMPILE_DATABASE_SUMMARY, exc)
         return CompileResult(
             success=False,
-            error=f"Database connection error: {exc}",
+            error=message,
             error_code="CHART_COMPILE_FAILED",
             tier="compile",
-            error_obj=_build_database_error(str(exc)),
+            error_obj=_build_database_error(safe_error(exc).message),
         )
+
+
+def _compile_failure(
+    exc: BaseException, dataset_id: int, datasource_type: str
+) -> CompileResult:
+    """Log a compile-check failure and return its client-safe message."""
+    log_tool_exception(_COMPILE_FAILED_SUMMARY, exc, dataset_id=dataset_id)
+    message = safe_error(
+        exc,
+        query=True,
+        semantic=datasource_type == DatasourceType.SEMANTIC_VIEW.value,
+    ).message
+    return CompileResult(
+        success=False,
+        error=message,
+        error_code="CHART_COMPILE_FAILED",
+        tier="compile",
+        error_obj=_build_compile_error(message),
+    )
 
 
 def _adhoc_filter_column_valid(
@@ -293,10 +318,10 @@ def _adhoc_filter_column_valid(
 
 
 def _validate_adhoc_filter_columns(  # noqa: C901
-    form_data: Dict[str, Any],
+    form_data: dict[str, Any],
     dataset_context: DatasetContext,
     *,
-    temporal_form_data: Dict[str, Any] | None = None,
+    temporal_form_data: dict[str, Any] | None = None,
 ) -> ChartGenerationError | None:
     """Tier-1 check for SIMPLE filter columns and values stored in ``form_data``.
 
@@ -396,7 +421,7 @@ def _validate_adhoc_filter_columns(  # noqa: C901
                 return error
         return None
 
-    suggestions: List[str] = []
+    suggestions: list[str] = []
     for column, _ in invalid:
         for suggestion in DatasetValidator._get_column_suggestions(
             column, dataset_context, include_metrics=False
@@ -724,7 +749,7 @@ def _native_metric_ref(value: Any) -> tuple[str, str] | None:
 
 
 def _native_reference_error(  # noqa: C901
-    form_data: Dict[str, Any],
+    form_data: dict[str, Any],
     dataset_context: DatasetContext,
     dataset_id: int,
     *,
@@ -734,16 +759,24 @@ def _native_reference_error(  # noqa: C901
     from superset.mcp_service.chart.chart_helpers import (
         build_query_dicts_from_form_data,
     )
-    from superset.mcp_service.chart.response_preflight import (
-        bounded_exception_message,
-    )
 
     try:
         queries = build_query_dicts_from_form_data(
             deepcopy(form_data), dataset_id, "table"
         )
     except (KeyError, TypeError, ValueError) as ex:
-        return _native_validation_error("query contract", bounded_exception_message(ex))
+        summary = "Native chart query contract could not be built for the dataset"
+        log_tool_exception(summary, ex, dataset_id=dataset_id)
+        return ChartGenerationError(
+            error_type="invalid_native_chart_reference",
+            message="Native chart query contract is incompatible with the dataset",
+            details=tool_error_message(summary, ex),
+            suggestions=[
+                "Choose a target dataset with a compatible schema",
+                "Provide a complete typed chart config using target-dataset fields",
+            ],
+            error_code="CHART_VALIDATION_FAILED",
+        )
 
     saved_metrics = [item["name"] for item in dataset_context.available_metrics]
 
@@ -935,11 +968,11 @@ def _metric_label_for_validation(metric: Any) -> str | None:
 
 def validate_and_compile(  # noqa: C901
     config: Any,
-    form_data: Dict[str, Any],
+    form_data: dict[str, Any],
     dataset: Any,
     *,
     run_compile_check: bool = True,
-    temporal_form_data: Dict[str, Any] | None = None,
+    temporal_form_data: dict[str, Any] | None = None,
 ) -> CompileResult:
     """Run schema validation (Tier 1) and optionally a compile check (Tier 2).
 

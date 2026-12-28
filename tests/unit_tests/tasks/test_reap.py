@@ -22,11 +22,15 @@ from uuid import UUID
 
 from superset_core.tasks.types import TaskStatus
 
-from superset.commands.tasks.reap import ORPHAN_ERROR_MESSAGE, ReapOrphanedTasksCommand
+from superset.commands.tasks.reap import (
+    ORPHAN_ERROR_MESSAGE,
+    ReapOrphanedTasksCommand,
+    UNCLAIMED_ERROR_MESSAGE,
+)
 from superset.utils import json
+from superset.utils.class_utils import _Unset
 
 TEST_UUID = UUID("b8b61b7b-1cd3-4a31-a74a-0a95341afc06")
-_UNSET = object()
 
 
 @contextmanager
@@ -99,15 +103,57 @@ def test_missing_celery_id_skips_revoke_but_still_reaps() -> None:
     publish.assert_called_once_with(TEST_UUID, TaskStatus.FAILURE.value)
 
 
+def test_unclaimed_task_is_failed_once_queue_timeout_passes() -> None:
+    """A PENDING task no worker picked up is failed and counted as unclaimed.
+
+    The FAILURE write only applies while the row is still PENDING and unclaimed,
+    so a worker picking it up at the same moment wins.
+    """
+    stats = MagicMock()
+    app = MagicMock()
+    app.config = {
+        "STATS_LOGGER": stats,
+        "GTF_ORPHAN_TASK_TIMEOUT": 60,
+        "GTF_QUEUED_TASK_TIMEOUT": 3600,
+    }
+    with (
+        patch("superset.commands.tasks.reap.current_app", app),
+        patch("superset.commands.tasks.reap.db") as db,
+        patch("superset.daos.tasks.TaskDAO.find_orphaned", return_value=[]),
+        patch(
+            "superset.daos.tasks.TaskDAO.find_unclaimed", return_value=[TEST_UUID]
+        ) as find_unclaimed,
+        patch(
+            "superset.daos.tasks.TaskDAO.conditional_status_update",
+            return_value=True,
+        ) as cas,
+        patch("superset.commands.tasks.reap.celery_app") as celery,
+        patch("superset.tasks.manager.TaskManager.publish_completion") as publish,
+        patch("superset.tasks.manager.TaskManager.publish_entity_change"),
+    ):
+        db.session.query.return_value.filter.return_value.scalar.return_value = "{}"
+        reaped = ReapOrphanedTasksCommand().run()
+
+    assert reaped == 1
+    find_unclaimed.assert_called_once_with(3600)
+    _args, kwargs = cas.call_args
+    assert kwargs["expected_status"] == TaskStatus.PENDING
+    assert kwargs["require_unclaimed"] is True
+    assert kwargs["properties"]["error_message"] == UNCLAIMED_ERROR_MESSAGE
+    celery.control.revoke.assert_not_called()
+    publish.assert_called_once_with(TEST_UUID, TaskStatus.FAILURE.value)
+    stats.incr.assert_any_call("gtf.task.unclaimed_reaped")
+
+
 @contextmanager
 def _patched_with_handle(
-    properties: str, database: object = _UNSET, *, cas_result: bool = True
+    properties: str, database: object = _Unset, *, cas_result: bool = True
 ):
     """Patch collaborators with a specific serialized `properties` blob."""
     stats = MagicMock()
     app = MagicMock()
     app.config = {"STATS_LOGGER": stats, "GTF_ORPHAN_TASK_TIMEOUT": 60}
-    resolved_db = MagicMock() if database is _UNSET else database
+    resolved_db = MagicMock() if database is _Unset else database
     with (
         patch("superset.commands.tasks.reap.current_app", app),
         patch("superset.commands.tasks.reap.db") as db,
