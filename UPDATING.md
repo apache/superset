@@ -24,6 +24,15 @@ assists people when migrating to a new version.
 
 ## Next
 
+- **Breaking:** DuckDB connections (other than MotherDuck `md:` databases) now
+  default to `enable_external_access = false`, and `DISALLOWED_SQL_FUNCTIONS`
+  gains `duckdb` and `motherduck` entries for DuckDB's file and URL table
+  functions (`read_csv`, `read_parquet`, `read_json`, `read_text`, `glob`, ...).
+  Queries read only the configured database file. Deployments that query files
+  directly through DuckDB can set `"enable_external_access": true` under
+  `engine_params.connect_args.config` in the database's extra settings and
+  override `DISALLOWED_SQL_FUNCTIONS` in `superset_config.py`.
+
 - Charts backed by schema-less virtual datasets or SQL queries gain a cache-key
   entry for the resolved schema, even when no row-level security rule applies.
   Affected charts are recomputed once after upgrading; subsequent requests reuse

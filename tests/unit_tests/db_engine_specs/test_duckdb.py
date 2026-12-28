@@ -124,6 +124,7 @@ def test_get_extra_params(mocker: MockerFixture) -> None:
     from superset.db_engine_specs.duckdb import DuckDBEngineSpec
 
     database = mocker.MagicMock()
+    database.url_object.database = "md:my_db"
 
     database.extra = {}
     assert DuckDBEngineSpec.get_extra_params(database) == {
@@ -142,6 +143,60 @@ def test_get_extra_params(mocker: MockerFixture) -> None:
             }
         }
     }
+
+
+@with_config({"VERSION_STRING": "1.0.0"})
+def test_get_extra_params_external_access_default(tmp_path: Path) -> None:
+    """
+    Local connections default to ``enable_external_access`` off, so only the
+    configured database is readable; the connection config can turn it back on,
+    and MotherDuck connections are left as configured.
+    """
+    import sqlalchemy as sa
+
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+    from superset.models.core import Database
+
+    csv_path = tmp_path / "data.csv"
+    csv_path.write_text("a,b\n1,2\n")
+    uri = f"duckdb:///{tmp_path / 'local.duckdb'}"
+
+    database = Database(database_name="local", sqlalchemy_uri=uri)
+    params = DuckDBEngineSpec.get_extra_params(database)["engine_params"]
+    assert params["connect_args"]["config"]["enable_external_access"] is False
+
+    engine = sa.create_engine(uri, **params)
+    with engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT 1")).scalar() == 1
+        for sql in (
+            f"SELECT * FROM read_csv('{csv_path}')",  # noqa: S608
+            f"SELECT * FROM '{csv_path}'",  # noqa: S608
+        ):
+            with pytest.raises(sa.exc.DatabaseError, match="Permission Error"):
+                conn.execute(sa.text(sql))
+    engine.dispose()
+
+    database.extra = json.dumps(
+        {
+            "engine_params": {
+                "connect_args": {"config": {"enable_external_access": True}}
+            }
+        }
+    )
+    params = DuckDBEngineSpec.get_extra_params(database)["engine_params"]
+    engine = sa.create_engine(uri, **params)
+    with engine.connect() as conn:
+        sql = f"SELECT * FROM read_csv('{csv_path}')"  # noqa: S608
+        rows = conn.execute(sa.text(sql))
+        assert rows.fetchall() == [(1, 2)]
+    engine.dispose()
+
+    for md_uri in ("duckdb:///md:my_db", "duckdb:///motherduck:my_db"):
+        md_database = Database(database_name="md", sqlalchemy_uri=md_uri)
+        config = DuckDBEngineSpec.get_extra_params(md_database)["engine_params"][
+            "connect_args"
+        ]["config"]
+        assert "enable_external_access" not in config
 
 
 def test_build_sqlalchemy_uri() -> None:

@@ -513,6 +513,14 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
         user_agent = f"{user_agent}/{version_string}{delim}{custom_user_agent}"
         config.setdefault("custom_user_agent", user_agent)
 
+        # Scope local connections to the configured database file by default:
+        # reading other files or URLs needs an explicit
+        # ``"enable_external_access": true`` in the connection's config. Not
+        # applied to MotherDuck, which loads its extension and reaches the
+        # service over the network.
+        if not (database.url_object.database or "").startswith(("md:", "motherduck:")):
+            config.setdefault("enable_external_access", False)
+
         return extra
 
     @classmethod
