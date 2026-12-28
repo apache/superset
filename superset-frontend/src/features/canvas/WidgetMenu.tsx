@@ -274,8 +274,8 @@ export function WidgetMenu({ query, groups = [], onCommand }: WidgetMenuProps) {
     groups.flat().map(item => [item.key, item.command] as const),
   );
 
-  // A plain element, not a nested component: creating it inline in
-  // `popupRender` would remount the menu on every render (see #45312).
+  // A plain element, so that `popupRender` doesn't define a component during
+  // render (react/no-unstable-nested-components).
   const menu = (
     <Menu
       selectable={false}
