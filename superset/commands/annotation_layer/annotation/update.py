@@ -39,20 +39,22 @@ class UpdateAnnotationCommand(BaseAnnotationCommand):
         self._model_id = model_id
         self._properties = data.copy()
         self._layer_id = layer_id
-        self._model: Optional[Annotation] = None
 
     @transaction(on_error=partial(on_error, reraise=AnnotationUpdateFailedError))
     def run(self) -> Model:
-        self.validate()
-        assert self._model
-        return AnnotationDAO.update(self._model, self._properties)
+        model, properties = self._validate()
+        return AnnotationDAO.update(model, properties)
 
     def validate(self) -> None:
+        self._validate()
+
+    def _validate(self) -> tuple[Annotation, dict[str, Any]]:
         model_id = self._model_id
         assert model_id is not None
-        self._model = AnnotationDAO.find_by_id(model_id)
-        if not self._model:
+        model = AnnotationDAO.find_by_id(model_id)
+        if not model:
             raise AnnotationNotFoundError()
-        if self._layer_id is not None and self._model.layer_id != self._layer_id:
+        if self._layer_id is not None and model.layer_id != self._layer_id:
             raise AnnotationNotFoundError()
-        super().validate()
+        properties = self._validate_properties(model=model)
+        return model, properties
