@@ -165,19 +165,35 @@ def test_sanitize_cell_non_finite_floats_blanked() -> None:
     assert _sanitize_cell(float("inf")) == ""
 
 
-def test_sanitize_cell_non_finite_decimals_blanked() -> None:
-    # float(Decimal("NaN")) is nan and float(Decimal("Infinity")) is inf, both
-    # of which xlsxwriter rejects; they must be blanked rather than crash.
+def test_sanitize_cell_non_finite_decimals() -> None:
+    # Match the chart-level Excel export: NaN stays a blank cell (xlsxwriter
+    # rejects it) and infinities become text.
     assert _sanitize_cell(Decimal("NaN")) == ""
-    assert _sanitize_cell(Decimal("Infinity")) == ""
-    assert _sanitize_cell(Decimal("-Infinity")) == ""
+    assert _sanitize_cell(Decimal("Infinity")) == "Infinity"
+    assert _sanitize_cell(Decimal("-Infinity")) == "-Infinity"
 
 
-def test_sanitize_cell_out_of_range_decimal_is_blanked() -> None:
-    # A Decimal too large for a float becomes inf (or, in edge cases, raises
-    # OverflowError); either way it must be neutralized rather than crash
-    # xlsxwriter or emit a bogus value.
-    assert _sanitize_cell(Decimal("1E10000")) == ""
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        # Beyond Excel's 15 significant digits: exact digits as text, not
+        # the float64 rounding ("9007199254740992.0").
+        (Decimal("9007199254740993"), "9007199254740993"),
+        (Decimal("-9007199254740995"), "-9007199254740995"),
+        (Decimal("0.123456789012345678"), "0.123456789012345678"),
+        # Too small for float64: exact digits as text, not 0.0.
+        (Decimal("1E-400"), format(Decimal("1E-400"), "f")),
+        # Too large for float64: exact digits as text, not a blank cell.
+        (Decimal("1E10000"), format(Decimal("1E10000"), "f")),
+        # Exactly representable, including scale-padded values from a
+        # DECIMAL column, stay numeric cells.
+        (Decimal("42.5"), 42.5),
+        (Decimal("1234567890.500000"), 1234567890.5),
+        (Decimal("0"), 0.0),
+    ],
+)
+def test_sanitize_cell_decimal_precision(value: Decimal, expected: object) -> None:
+    assert _sanitize_cell(value) == expected
 
 
 @pytest.mark.parametrize(
