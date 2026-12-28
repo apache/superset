@@ -312,6 +312,66 @@ def test_update_chart_editor_can_perform_regular_update(
     assert exceptions == []
 
 
+def _editor_update_chart_named(mocker: MockerFixture, slice_name: str) -> MagicMock:
+    """Patch an editor-path update of a chart whose stored name is ``slice_name``."""
+    chart: MagicMock = mocker.MagicMock(
+        is_managed_externally=False,
+        id=1,
+        tags=[],
+        dashboards=[],
+        slice_name=slice_name,
+    )
+    mocker.patch(
+        "superset.commands.chart.update.ChartDAO.find_by_id", return_value=chart
+    )
+    mocker.patch("superset.commands.chart.update.security_manager.raise_for_editorship")
+    mocker.patch("superset.commands.chart.update.compute_subjects")
+    return chart
+
+
+@pytest.mark.parametrize("name", ["   ", "\t\u00a0 ", "\ufeff"])
+def test_update_chart_accepts_unchanged_blank_name(
+    name: str, mocker: MockerFixture, app_context: None
+) -> None:
+    """Clients that resend the whole chart (Explore's overwrite save, the
+    properties modal) send the stored name back, so a chart whose name is
+    already blank must stay editable. The payload goes through the PUT schema
+    first, as it does in the API."""
+    _editor_update_chart_named(mocker, name)
+
+    properties = ChartPutSchema().load({"slice_name": name, "description": "new"})
+    UpdateChartCommand(1, properties).validate()
+
+
+@pytest.mark.parametrize("existing_name", ["Sales", "   "])
+def test_update_chart_rejects_changing_name_to_whitespace(
+    existing_name: str, mocker: MockerFixture, app_context: None
+) -> None:
+    """A new whitespace-only name is rejected under "slice_name", even when
+    it replaces a different blank one."""
+    _editor_update_chart_named(mocker, existing_name)
+
+    properties = ChartPutSchema().load({"slice_name": "\t\u00a0 "})
+    with pytest.raises(ChartInvalidError) as exc_info:
+        UpdateChartCommand(1, properties).validate()
+    assert exc_info.value.normalized_messages() == {
+        "slice_name": ["Name cannot consist of whitespace only."]
+    }
+
+
+@pytest.mark.parametrize("name", ["", None, "  Sales chart  "])
+def test_update_chart_accepts_new_empty_or_padded_name(
+    name: str | None, mocker: MockerFixture, app_context: None
+) -> None:
+    """Empty and null names stay allowed on PUT, as before, and a real name
+    keeps its surrounding whitespace."""
+    _editor_update_chart_named(mocker, "Sales")
+
+    properties = ChartPutSchema().load({"slice_name": name})
+    UpdateChartCommand(1, properties).validate()
+    assert properties["slice_name"] == name
+
+
 def _query_context_payload(datasource: object) -> dict[str, object]:
     """Build a query-context-only update payload targeting ``datasource``."""
     return {

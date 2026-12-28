@@ -162,3 +162,12 @@ test('map renderer falls back from configured Mapbox default without a key', () 
 
   expect(getMapRendererProps('maplibre').default).toBe('maplibre');
 });
+
+test('longitude and latitude descriptions say decimal degrees', () => {
+  expect(getControl(controlPanel, 'all_columns_x').config.description).toBe(
+    'Column containing longitude data, in decimal degrees',
+  );
+  expect(getControl(controlPanel, 'all_columns_y').config.description).toBe(
+    'Column containing latitude data, in decimal degrees',
+  );
+});
