@@ -24,6 +24,13 @@ assists people when migrating to a new version.
 
 ## Next
 
+- IBM Netezza columns whose date format is `epoch_ms` or `epoch_us` now keep
+  their sub-second part when converted to timestamps. Previously an integer
+  column was divided by 1000 in integer arithmetic (twice for `epoch_us`),
+  which kept whole seconds only. Existing charts on such columns may show
+  different timestamps or groupings, and cached results may show the old
+  values until they expire.
+
 - [47807](https://github.com/apache/superset/pull/47807): **Breaking:** JWT access and
   refresh tokens, API keys and MCP bearer tokens follow a user's sign-out time
   the way browser sessions do: after a password change or reset, an admin

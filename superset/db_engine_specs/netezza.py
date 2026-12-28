@@ -61,3 +61,23 @@ class NetezzaEngineSpec(PostgresBaseEngineSpec):
     @classmethod
     def epoch_to_dttm(cls) -> str:
         return "(timestamp 'epoch' + {col} * interval '1 second')"
+
+    @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # The inherited ``(({col})/1000)`` divides an integer column by an
+        # integer literal, and Netezza keeps that in integer arithmetic (its
+        # operator table gives "3/4 returns 0"), so the milliseconds were
+        # dropped. A decimal literal makes it a numeric division ("3/4.0
+        # returns 0.750000"), which keeps them.
+        return "(timestamp 'epoch' + ({col}) / 1000.0 * interval '1 second')"
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        # Same idea, split into whole seconds plus the microsecond remainder
+        # (as the Postgres and Redshift specs do) so a large value does not
+        # lose its last digits if the interval product goes through a double.
+        return (
+            "(timestamp 'epoch' + floor(({col}) / 1000000.0) * interval '1 second'"
+            " + (({col}) - floor(({col}) / 1000000.0) * 1000000) / 1000000.0"
+            " * interval '1 second')"
+        )
