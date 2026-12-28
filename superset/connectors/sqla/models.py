@@ -3670,6 +3670,7 @@ class SqlaTable(
             include_global_guest_rls=False,
             resolve_catalog=resolve_catalog,
             resolve_schema=resolve_schema or self._get_rls_schema,
+            key_resolved_schema=True,
         )
 
     @property
