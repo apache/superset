@@ -153,28 +153,22 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
   // Parse node identifiers using the shared, encoded-ID parser.
   // Empty placeholder nodes have their own ID format and are handled below.
   const parsedNode = data.type === 'empty' ? null : parseTreeNodeId(data.id);
-
   const identifier = parsedNode?.type;
   const _dbId = parsedNode?.dbId;
   const parsedSchema = parsedNode?.schema;
-
   const parsedTable =
     parsedNode?.type === 'table' || parsedNode?.type === 'column'
       ? parsedNode.tableName
       : undefined;
-
   const schema = data.schema ?? parsedSchema ?? '';
   const tableName = data.type === 'table' ? data.name : (parsedTable ?? '');
   const table = { schema, table_name: tableName };
-
   const isChecked = selectedTables.some(
     value => tableReferenceKey(value) === tableReferenceKey(table),
   );
-
   const isManuallyOpen = node.isOpen && !node.data.disableCheckbox;
   const isLoading = loadingNodes[data.id] ?? false;
   const isTablePreviewMode = Boolean(onPreviewTable);
-
   const nodeOpacity =
     isTablePreviewMode && identifier === 'table'
       ? getOpacity(!node.isSelected)
@@ -186,7 +180,6 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
       if (isLoading) {
         return <Icons.LoadingOutlined iconSize="l" />;
       }
-
       return isManuallyOpen ? (
         <Icons.FolderOpenOutlined iconSize="l" />
       ) : (
@@ -199,11 +192,9 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
         data.tableType === 'view'
           ? Icons.FunctionOutlined
           : Icons.TableOutlined;
-
       if (isLoading) {
         return <Icons.LoadingOutlined iconSize="l" />;
       }
-
       return <TableTypeIcon iconSize="l" />;
     }
 
@@ -295,12 +286,10 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
       data-selected={node.isSelected}
       onClick={e => {
         e.stopPropagation();
-
         if (data.type === 'table' && onPreviewTable) {
           node.select();
           onPreviewTable(table);
         }
-
         if (node.isLeaf) {
           node.select();
         } else {
@@ -312,7 +301,6 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
           node.select();
           onPreviewTable(table);
         }
-
         if (node.isLeaf) {
           node.select();
         } else {
@@ -341,7 +329,6 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
           }
         />
       )}
-
       <span
         className="tree-node-icon"
         css={css`
@@ -350,7 +337,6 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
       >
         {renderIcon()}
       </span>
-
       <Typography.Text
         className="tree-node-title"
         css={css`
@@ -362,7 +348,6 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
       >
         {highlightText(data.name, searchTerm)}
       </Typography.Text>
-
       {identifier === 'schema' && (
         // Pure event-boundary wrapper: only stops the click/keydown from
         // reaching the row's select handler, not itself interactive.
@@ -388,7 +373,6 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
               />
             </div>
           )}
-
           <div className="action-hover">
             <ActionButton
               label={`refresh-schema-${schema}`}
@@ -402,7 +386,6 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
                 });
               }}
             />
-
             <ActionButton
               label={
                 pinnedSchemas.has(schema)
@@ -430,7 +413,6 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
           </div>
         </div>
       )}
-
       {identifier === 'table' &&
         (() => {
           const nodeDbId = Number(_dbId);
@@ -460,7 +442,6 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
                   />
                 </Tooltip>
               )}
-
               {isPinned && (
                 <div className="action-static">
                   <ActionButton
@@ -479,7 +460,6 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
                   />
                 </div>
               )}
-
               <div className="action-hover">
                 {selectStar && (
                   <ActionButton
@@ -491,7 +471,6 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
                     }
                   />
                 )}
-
                 <ActionButton
                   label={`sort-cols-${schema}-${tableName}`}
                   tooltip={
@@ -511,14 +490,12 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
                   }
                   onClick={() => toggleSortColumns(data.id)}
                 />
-
                 <ActionButton
                   label={`refresh-schema-${schema}-${tableName}`}
                   tooltip={t('Refresh table schema')}
                   icon={<Icons.SyncOutlined iconSize="m" />}
                   onClick={() => refreshTableSchema(data.id)}
                 />
-
                 {showTablePins && (
                   <ActionButton
                     label={
@@ -545,7 +522,6 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
                     }
                   />
                 )}
-
                 <ActionButton
                   label={`toggle-${schema}-${tableName}`}
                   tooltip={isManuallyOpen ? t('Collapse') : t('Expand')}

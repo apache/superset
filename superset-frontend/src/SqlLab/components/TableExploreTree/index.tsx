@@ -351,28 +351,22 @@ export const TableBrowser = ({
     (table: TableReference) => {
       const tableId = getTableNodeId(dbId, table.schema, table.table_name);
       const previousId = selectedTableIdRef.current;
-
       if (previousId && previousId !== tableId) {
         treeRef.current?.close(previousId);
         setManuallyOpenedNodes(prev =>
           prev[previousId] ? { ...prev, [previousId]: false } : prev,
         );
       }
-
       selectedTableIdRef.current = tableId;
-
       treeSelectedSchemaRef.current =
         dbId && table.schema != null
           ? getSchemaNodeId(dbId, table.schema)
           : undefined;
-
       onPreviewTable?.(table);
     },
     [dbId, onPreviewTable],
   );
-
   const previewTableHandler = onPreviewTable ? handlePreviewTable : undefined;
-
   const selectedTableId =
     dbId && selectedTable
       ? getTableNodeId(dbId, selectedTable.schema, selectedTable.table_name)
@@ -380,20 +374,16 @@ export const TableBrowser = ({
 
   useEffect(() => {
     if (selectedTable === undefined) return;
-
     const previousId = selectedTableIdRef.current;
-
     if (previousId && previousId !== selectedTableId) {
       treeRef.current?.close(previousId);
       setManuallyOpenedNodes(prev =>
         prev[previousId] ? { ...prev, [previousId]: false } : prev,
       );
     }
-
     if (!selectedTableId) {
       treeRef.current?.deselectAll();
     }
-
     selectedTableIdRef.current = selectedTableId ?? null;
   }, [selectedTable, selectedTableId]);
 
@@ -408,24 +398,17 @@ export const TableBrowser = ({
   }, [treeData]);
 
   const revealedSchemaRef = useRef<string | undefined>(undefined);
-
   useEffect(() => {
     const schemaId =
       dbId && schema != null ? getSchemaNodeId(dbId, schema) : undefined;
-
     if (revealedSchemaRef.current === schemaId) return;
-
     revealedSchemaRef.current = schemaId;
-
     const fromTree = treeSelectedSchemaRef.current === schemaId;
     treeSelectedSchemaRef.current = undefined;
-
     if (!fromTree) {
       setSearchTerm('');
     }
-
     if (!schemaId) return;
-
     setManuallyOpenedNodes(previous => ({ ...previous, [schemaId]: true }));
     handleToggle(schemaId, true);
     treeRef.current?.open(schemaId);
@@ -456,7 +439,6 @@ export const TableBrowser = ({
         }
         ancestor = ancestor.parent;
       }
-
       return false;
     },
     [],
@@ -500,15 +482,12 @@ export const TableBrowser = ({
 
   const loadedSelection = useMemo(() => {
     const selectedByKey = new Map<string, TableReference>();
-
     selectedTables.forEach(table =>
       selectedByKey.set(tableReferenceKey(table), table),
     );
-
     loadedTables.forEach(table =>
       selectedByKey.set(tableReferenceKey(table), table),
     );
-
     return Array.from(selectedByKey.values());
   }, [loadedTables, selectedTables]);
 
@@ -590,7 +569,6 @@ export const TableBrowser = ({
       />
     </>
   );
-
   return (
     <>
       {/* Negative margin to align toolbar icons with other elements on the screen */}
@@ -608,7 +586,6 @@ export const TableBrowser = ({
           <Flex>{toolbarActions}</Flex>
         )}
       </div>
-
       <Input
         allowClear
         type="text"
@@ -620,7 +597,6 @@ export const TableBrowser = ({
           margin-bottom: 2px;
         `}
       />
-
       {onSelectionChange && (
         <Flex gap="small" align="center" wrap>
           {showSelectAll && (
@@ -640,7 +616,6 @@ export const TableBrowser = ({
               {t('Select all')}
             </Button>
           )}
-
           <Button
             buttonSize="small"
             disabled={disabled || !selectedTables.length}
@@ -648,15 +623,12 @@ export const TableBrowser = ({
           >
             {t('Clear selection')}
           </Button>
-
           <span>{t('%s selected', selectedTables.length)}</span>
         </Flex>
       )}
-
       {errorPayload && (
         <ErrorMessageWithStackTrace error={errorPayload} source="crud" />
       )}
-
       <StyledTreeContainer>
         <AutoSizer
           renderProp={({ height }) => {
@@ -712,7 +684,6 @@ export const TableBrowser = ({
                       manuallyOpenedNodes[id] ??
                       false)
                     : (manuallyOpenedNodes[id] ?? false);
-
                   const isNowOpen = !wasOpen;
 
                   // Trigger data fetch when opening
@@ -743,21 +714,17 @@ export default function TableExploreTree({
   queryEditorId: string;
 }) {
   const dispatch = useAppDispatch();
-
   const tables = useSelector(
     ({ sqlLab }: SqlLabRootState) => sqlLab.tables,
     shallowEqual,
   );
-
   const queryEditor = useQueryEditor(queryEditorId, [
     'dbId',
     'catalog',
     'tabViewId',
   ]);
-
   const { dbId, catalog } = queryEditor;
   const editorId = queryEditor.tabViewId ?? queryEditor.id;
-
   const pinnedTables = useMemo(
     () =>
       Object.fromEntries(
@@ -807,7 +774,6 @@ export default function TableExploreTree({
           t.schema === schemaName &&
           t.name === tableName,
       );
-
       if (table) {
         dispatch(removeTables([table]));
       }
