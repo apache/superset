@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useRef, useCallback, useLayoutEffect } from 'react';
+import useEventCallback from './useEventCallback';
 
 type Fn<ARGS extends any[], R> = (...args: ARGS) => R;
 
@@ -31,14 +31,13 @@ type Fn<ARGS extends any[], R> = (...args: ARGS) => R;
  *   onStateChanged(state);
  * }, [onStateChanged, state]);
  * // ^ onStateChanged is guaranteed to never change and always be up to date!
+ *
+ * Only call the returned function from Effects. For a handler that is passed
+ * down or kept in a memoized value, use useEventCallback.
  */
-// shortcut: inlined from use-event-callback, replace with React's useEffectEvent once stable (see React RFC #0000-useevent)
+// shortcut: same implementation as useEventCallback, replace with React's useEffectEvent once stable (see React RFC #0000-useevent)
 export default function useEffectEvent<A extends any[], R>(
   fn: Fn<A, R>,
 ): Fn<A, R> {
-  const ref = useRef(fn);
-  useLayoutEffect(() => {
-    ref.current = fn;
-  });
-  return useCallback((...args: A) => ref.current(...args), []) as Fn<A, R>;
+  return useEventCallback(fn);
 }
