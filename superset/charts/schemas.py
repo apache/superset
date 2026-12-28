@@ -150,12 +150,6 @@ MAX_VIZ_TYPE_ORDER_LENGTH = 256
 MAX_VIZ_TYPE_LENGTH = 250
 
 
-def validate_chart_name(value: str) -> None:
-    """Reject chart names that contain only whitespace."""
-    if value and not value.replace("\ufeff", "").strip():
-        raise ValidationError([_("Name cannot consist of whitespace only.")])
-
-
 chart_get_list_schema = {
     **get_list_schema,
     "properties": {
@@ -242,6 +236,12 @@ query_context_description = (
     "The query context represents the queries that need to run "
     "in order to generate the data the visualization, and in what "
     "format the data should be returned."
+)
+query_context_basis_changed_on_description = (
+    "The chart's `changed_on` that the supplied query context was built from, "
+    "as returned by `/api/v1/explore/` (no UTC offset). "
+    "When given, the update is refused if the chart has changed since, so a "
+    "query context prepared from older settings is not stored."
 )
 query_context_generation_description = (
     "The query context generation represents whether the query_context"
@@ -331,7 +331,7 @@ class ChartPostSchema(Schema):
     slice_name = fields.String(
         metadata={"description": slice_name_description},
         required=True,
-        validate=[Length(1, 250), validate_chart_name],
+        validate=[Length(1, 250), utils.validate_not_whitespace_only],
     )
     description = fields.String(
         metadata={"description": description_description}, allow_none=True
@@ -398,7 +398,9 @@ class ChartPutSchema(utils.DiscardIsManagedExternallyMixin, Schema):
     slice_name = fields.String(
         metadata={"description": slice_name_description},
         allow_none=True,
-        validate=[Length(0, 250), validate_chart_name],
+        # Whitespace-only names are refused by UpdateChartCommand, and only when
+        # the name changes: clients resend the stored name, which can be blank.
+        validate=Length(0, 250),
     )
     description = fields.String(
         metadata={"description": description_description}, allow_none=True
@@ -429,6 +431,12 @@ class ChartPutSchema(utils.DiscardIsManagedExternallyMixin, Schema):
     )
     query_context_generation = fields.Boolean(
         metadata={"description": query_context_generation_description}, allow_none=True
+    )
+    # Naive, like the stored column: databases compare an offset-aware value
+    # against it differently.
+    query_context_basis_changed_on = fields.NaiveDateTime(
+        metadata={"description": query_context_basis_changed_on_description},
+        allow_none=True,
     )
     cache_timeout = fields.Integer(
         metadata={"description": cache_timeout_description}, allow_none=True
@@ -2032,7 +2040,12 @@ class ChartDataResponseResult(Schema):
         allow_none=True,
     )
     warning = fields.String(
-        metadata={"description": "Warning message when results were truncated"},
+        metadata={
+            "description": (
+                "Advisory warning about the query result, "
+                "including truncation or NULL metrics"
+            )
+        },
         allow_none=True,
     )
     timing = fields.Nested(

@@ -131,6 +131,10 @@ class ExecuteSqlCommand(BaseCommand):
             if isinstance(ex.exception, SupersetSecurityException):
                 raise
             raise SqlLabException(self._execution_context, exception=ex) from ex
+        except SqlLabException:
+            # Already a SQL Lab error (such as a template that fails to
+            # render), so it keeps its own status and payload.
+            raise
         except Exception as ex:
             raise SqlLabException(self._execution_context, exception=ex) from ex
 

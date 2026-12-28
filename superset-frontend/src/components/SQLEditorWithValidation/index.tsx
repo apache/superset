@@ -164,7 +164,7 @@ const SQLEditorWithValidation = forwardRef<
           onValidationComplete?.(true);
         }
       } catch (error) {
-        console.error('Error validating expression:', error);
+        console.warn('Error validating expression:', error);
         const validationError = {
           message: t('Failed to validate expression. Please try again.'),
         };

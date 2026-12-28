@@ -45,10 +45,10 @@ export const databaseInfo = {
         name: 'Arrow Flight (Dremio Software)',
         pypi_package: 'sqlalchemy_dremio',
         connection_string:
-          'dremio+flight://{username}:{password}@{host}:32010/{schema}?UseEncryption=false',
+          'dremio+flight://{username}:{password}@{host}:32010/{schema}?UseEncryption=true',
         is_recommended: true,
         notes:
-          "For self-hosted Dremio. 32010 is Dremio's default Arrow Flight port. Set UseEncryption=true if TLS is enabled (UseEncryption needs sqlalchemy-dremio 3.x).",
+          "For self-hosted Dremio. 32010 is Dremio's default Arrow Flight port. Set UseEncryption=false only if TLS is not enabled on the Flight endpoint (UseEncryption needs sqlalchemy-dremio 3.x).",
       },
       {
         name: 'Arrow Flight (Dremio Cloud)',

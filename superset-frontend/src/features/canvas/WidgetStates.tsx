@@ -36,7 +36,6 @@ const Fill = styled.div`
   justify-content: center;
   overflow: hidden;
 
-  .ant-skeleton-node,
   .ant-skeleton-element {
     width: 100%;
     height: 100%;
@@ -47,7 +46,15 @@ const Fill = styled.div`
 export function WidgetSkeleton({ shape }: { shape: SkeletonShape }) {
   return (
     <Fill data-test="canvas-widget-loading" aria-busy="true">
-      {shape === 'chart' && <Skeleton.Node active />}
+      {shape === 'chart' && (
+        /*
+         * Sized here rather than in `Fill`: antd's own rule for the node is
+         * `.ant-skeleton-element .ant-skeleton-node`, which outranks a class
+         * on an ancestor, so a stylesheet override loses to its 96px default
+         * and the placeholder shrinks into the widget's top left corner.
+         */
+        <Skeleton.Node active style={{ width: '100%', height: '100%' }} />
+      )}
       {shape === 'metric' && (
         <Skeleton active title={{ width: '40%' }} paragraph={false} />
       )}
@@ -93,7 +100,7 @@ export function WidgetError({
   onRetry,
 }: {
   title?: string;
-  message: string;
+  message?: string;
   onRetry?: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -110,16 +117,18 @@ export function WidgetError({
               {t('Retry')}
             </Button>
           )}
-          <Button
-            buttonSize="small"
-            buttonStyle="link"
-            aria-expanded={open}
-            onClick={() => setOpen(shown => !shown)}
-          >
-            {t('Details')}
-          </Button>
+          {message && (
+            <Button
+              buttonSize="small"
+              buttonStyle="link"
+              aria-expanded={open}
+              onClick={() => setOpen(shown => !shown)}
+            >
+              {t('Details')}
+            </Button>
+          )}
         </Space>
-        {open && <Details type="secondary">{message}</Details>}
+        {open && message && <Details type="secondary">{message}</Details>}
       </EmptyState>
     </Fill>
   );

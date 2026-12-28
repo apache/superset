@@ -209,7 +209,6 @@ test('auto-refresh: preserves indicator count during loading state', () => {
     store,
   });
 
-  // Verify badge is visible with count 1
   expect(getByTestId('applied-filter-count')).toHaveTextContent('1');
 
   // Now simulate auto-refresh by setting the context
@@ -251,7 +250,6 @@ test('manual refresh: clears indicators during loading state', () => {
     { store },
   );
 
-  // Verify badge is visible with count 1
   expect(getByTestId('applied-filter-count')).toHaveTextContent('1');
 
   // Keep auto-refresh as false (manual refresh)

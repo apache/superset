@@ -438,8 +438,8 @@ def _authorize_repoint(
                 schema=requested_table.schema,
                 # Render with the submitted params so a templated FROM is
                 # authorized as the table it actually resolves to, minus the
-                # names the processor consumes structurally (so the render
-                # matches execution).
+                # names the processor takes as its own keyword arguments (so
+                # the render matches execution).
                 template_params=template_params_for_access_check(template_params),
                 allow_editorship=False,
             )

@@ -28,6 +28,7 @@ import {
   DateWithFormatter,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
+import { logging } from '@apache-superset/core/utils';
 import {
   ValueFormatterParams,
   ValueGetterParams,
@@ -57,11 +58,16 @@ function formatValue(
     return [false, 'N/A'];
   }
   if (formatter) {
-    // If formatter is a CurrencyFormatter, pass row context for AUTO mode
-    if (formatter instanceof CurrencyFormatter) {
-      return [false, formatter(value as number, rowData, currencyColumn)];
+    try {
+      // If formatter is a CurrencyFormatter, pass row context for AUTO mode
+      if (formatter instanceof CurrencyFormatter) {
+        return [false, formatter(value as number, rowData, currencyColumn)];
+      }
+      return [false, formatter(value as number)];
+    } catch (e) {
+      logging.warn('Formatter failed, falling back to raw value', e);
+      return [false, String(value)];
     }
-    return [false, formatter(value as number)];
   }
   if (typeof value === 'string') {
     return isProbablyHTML(value) ? [true, sanitizeHtml(value)] : [false, value];
@@ -123,10 +129,17 @@ export const valueFormatter = (
     // satisfies this function's `: string` signature at compile time since
     // `value`'s param type is loosely typed - crashes React with "Objects are
     // not valid as a React child" once a cell renderer renders it directly.
-    if (formatter instanceof CurrencyFormatter) {
-      return formatter(value, data, col.currencyCodeColumn) || String(value);
+    try {
+      if (formatter instanceof CurrencyFormatter) {
+        return formatter(value, data, col.currencyCodeColumn) || String(value);
+      }
+      return formatter?.(value) || String(value);
+    } catch (e) {
+      // A formatter that throws (e.g. a format string the formatter can't
+      // handle) shows the raw value instead of breaking the grid.
+      logging.warn('Formatter failed, falling back to raw value', e);
+      return String(value);
     }
-    return formatter?.(value) || String(value);
   }
   if (node?.level === -1) {
     return '';

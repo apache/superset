@@ -22,6 +22,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from pytest_mock import MockerFixture
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm.session import Session
 
 from superset.exceptions import SupersetSecurityException
@@ -194,6 +195,64 @@ def test_update_and_delete(client: Any, full_api_access: None, canvas: Any) -> N
     assert client.get(URL).status_code == 404
 
 
+def test_update_publishes_the_change(
+    client: Any, full_api_access: None, canvas: Any, published: MagicMock
+) -> None:
+    """
+    A property change nudges open viewers, like a definition change does.
+
+    The title is not in the definition and has no operation log, so without the
+    nudge an open canvas keeps showing the old one until it is reloaded.
+    """
+    response = client.put(f"{BASE}/100", json={"title": "Renamed"})
+
+    assert response.status_code == 200
+    assert canvas.title == "Renamed"
+    published.assert_called_once_with(
+        topic="entity.changed",
+        scope="authenticated_global",
+        payload={"entity_type": "canvas", "id": 100},
+    )
+
+
+@pytest.mark.parametrize(
+    "target, error, status",
+    [
+        (
+            "superset.security_manager.raise_for_editorship",
+            SupersetSecurityException(MagicMock()),
+            403,
+        ),
+        (
+            "superset.commands.canvas.update.CanvasDAO.update",
+            SQLAlchemyError("write failed"),
+            422,
+        ),
+    ],
+    ids=["refused-by-the-command", "rolled-back"],
+)
+def test_update_refused_publishes_nothing(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    published: MagicMock,
+    mocker: MockerFixture,
+    target: str,
+    error: Exception,
+    status: int,
+) -> None:
+    """
+    A change that never happened is never announced: neither one the command
+    refuses nor one whose transaction rolls back.
+    """
+    mocker.patch(target, side_effect=error)
+
+    response = client.put(f"{BASE}/100", json={"title": "Renamed"})
+
+    assert response.status_code == status
+    published.assert_not_called()
+
+
 def test_get_definition(client: Any, full_api_access: None, canvas: Any) -> None:
     response = client.get(URL)
 
@@ -208,6 +267,7 @@ def test_get_definition(client: Any, full_api_access: None, canvas: Any) -> None
     assert response.json["result"]["gridColumns"] == {}
     assert response.json["result"]["layoutConstraints"] == {}
     assert response.json["result"]["canEdit"] is True
+    assert response.json["result"]["openDraft"] is False
 
 
 def test_definition_reports_a_view_only_user_cannot_edit(
@@ -240,8 +300,8 @@ def test_definition_reports_no_edit_without_route_write_permission(
     # check a different permission on Canvas.
     mocker.patch(
         "superset.canvas.api.security_manager.can_access",
-        side_effect=lambda permission, view: not (
-            permission == "can_write" and view == "Canvas"
+        side_effect=lambda permission, view: (
+            not (permission == "can_write" and view == "Canvas")
         ),
     )
 
@@ -513,6 +573,7 @@ def test_schema_is_published(
     assert by_id["tabs"]["acceptedChildren"] == ["tab"]
     assert by_id["filterbar"]["boundsFilterScope"] is False
     assert by_id["chart"]["filterable"] is True
+    assert by_id["chart"]["createdElsewhere"] is False
     assert by_id["chart"]["schemaVersion"] == 1
 
 
@@ -755,7 +816,7 @@ def test_placement_and_preview_query_error_contract(
         return_value=True,
     )
     mocker.patch(
-        "superset.commands.canvas.placement_data.GetPlacementDataCommand.validate"
+        "superset.commands.canvas.placement_data.GetPlacementDataCommand._validated_binding"
     )
     mocker.patch(
         "superset.commands.canvas.placement_data.run_binding", side_effect=error
@@ -780,8 +841,8 @@ def test_placement_and_preview_query_error_contract(
     render.assert_not_called()
     assert not {"sample_rows", "query", "columns", "option", "image"} & preview.keys()
     if family == "missing-datasource":
-        assert response.json == {"message": "Not found"}
-        expected = "Datasource does not exist"
+        expected = "This widget's dataset or semantic view no longer exists."
+        assert response.json == {"message": expected}
     elif category == "DatasetNotAccessible":
         expected = str(GENERIC_ACCESS_MESSAGE)
     elif (guest and family != "safe-security") or family == "unexpected":
@@ -856,7 +917,7 @@ def test_placement_preserves_object_errors(
         "unbound": CanvasPlacementUnboundError(),
     }
     mocker.patch(
-        "superset.commands.canvas.placement_data.GetPlacementDataCommand.validate",
+        "superset.commands.canvas.placement_data.GetPlacementDataCommand._validated_binding",
         side_effect=errors[family],
     )
     response = client.post(f"{BASE}/100/placement/chart/data", json={})
@@ -936,7 +997,7 @@ def test_structured_query_errors_preserve_diagnostics_and_oauth_contract(
         return_value=True,
     )
     mocker.patch(
-        "superset.commands.canvas.placement_data.GetPlacementDataCommand.validate"
+        "superset.commands.canvas.placement_data.GetPlacementDataCommand._validated_binding"
     )
     mocker.patch(
         "superset.commands.canvas.placement_data.run_binding", side_effect=error
@@ -1041,7 +1102,7 @@ def test_placement_forwards_all_canvas_error_payloads(
         "delete": CanvasDeleteFailedError(),
     }[family]
     mocker.patch(
-        "superset.commands.canvas.placement_data.GetPlacementDataCommand.validate",
+        "superset.commands.canvas.placement_data.GetPlacementDataCommand._validated_binding",
         side_effect=error,
     )
     response = client.post(f"{BASE}/100/placement/chart/data", json={})
@@ -1065,7 +1126,7 @@ def test_unexpected_query_failures_keep_traceback_only_in_server_logs(
     caplog: Any,
 ) -> None:
     mocker.patch(
-        "superset.commands.canvas.placement_data.GetPlacementDataCommand.validate"
+        "superset.commands.canvas.placement_data.GetPlacementDataCommand._validated_binding"
     )
     mocker.patch(
         "superset.commands.canvas.placement_data.run_binding",
@@ -1170,3 +1231,20 @@ def test_mcp_query_permissions_preserve_classification_and_reconnect(
         )
     assert image is None
     render.assert_not_called()
+
+
+def test_list_columns_carry_viewers_as_well_as_editors(app: Any) -> None:
+    """
+    A canvas row has to carry both subject lists.
+
+    The share form is opened straight from a list row, so it can only show
+    what the row carried. While ``viewers`` was absent from ``list_columns``
+    that form opened blank and saving wrote the blank back over whatever the
+    canvas held.
+    """
+    from superset.canvas.api import CanvasRestApi
+
+    for column in CanvasRestApi._viewer_columns:  # noqa: SLF001
+        assert column in CanvasRestApi.list_columns
+    for column in CanvasRestApi._subject_columns:  # noqa: SLF001
+        assert column in CanvasRestApi.list_columns

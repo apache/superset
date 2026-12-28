@@ -134,6 +134,15 @@ export default function CanvasBody({
     addDangerToast(error);
     dismissError();
   }, [error, addDangerToast, dismissError]);
+  // A step moves the draft on before the refetch shows it, so a gesture made
+  // meanwhile is based on the step's revision rather than conflicting.
+  const history = useDraftHistory(
+    draftToken,
+    layout.revision,
+    result,
+    reload,
+    layout.adopt,
+  );
   // True while the draft is being published or discarded.
   const [committing, setCommitting] = useState(false);
   const actions = useDraftActions(
@@ -145,15 +154,7 @@ export default function CanvasBody({
     onDraftClosed,
     setCommitting,
     canvasId,
-  );
-  // A step moves the draft on before the refetch shows it, so a gesture made
-  // meanwhile is based on the step's revision rather than conflicting.
-  const history = useDraftHistory(
-    draftToken,
-    layout.revision,
-    result,
-    reload,
-    layout.adopt,
+    history.rebase,
   );
   // Here rather than in the page: whether a change to the draft is in flight,
   // and the revision it has reached, are only known here.
@@ -200,6 +201,7 @@ export default function CanvasBody({
   const toolbar = (
     <CanvasToolbar
       canEdit={result.canEdit}
+      openDraft={result.openDraft}
       // Undo, redo and their shortcuts go with a draft that is gone.
       draftToken={draftGone ? undefined : draftToken}
       onEnter={start}

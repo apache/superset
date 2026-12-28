@@ -142,23 +142,6 @@ export default function AddDataset() {
   );
   const previewDatasetNames = previewDatasets.map(item => item.table_name);
 
-  const HeaderComponent = () => (
-    <Header setDataset={setDataset} title={dataset?.table_name} />
-  );
-
-  const LeftPanelComponent = () => (
-    <LeftPanel
-      setDataset={setDataset}
-      dataset={dataset}
-      disabled={creatingDatasets}
-      datasets={datasets}
-      datasetNames={previewDatasetNames}
-      onPreviewTable={setPreviewTable}
-    />
-  );
-
-  const EditPageComponent = () => <EditPage id={id} />;
-
   const existingDatasetKeys = new Set(
     datasets
       .filter(item => item.table_name)
@@ -183,72 +166,78 @@ export default function AddDataset() {
     />
   );
 
-  const DatasetPanelComponent = () =>
-    isMultiSelect ? (
-      <Flex vertical gap="middle" style={{ height: '100%', minHeight: 0 }}>
-        {allSelectedExist && (
-          <Alert
-            type="info"
-            showIcon
-            message={t('All selected tables already have datasets.')}
-          />
-        )}
-        <Table
-          rowKey={table => JSON.stringify([table.schema, table.table_name])}
-          data={dataset?.selected_tables ?? []}
-          columns={[
-            { title: t('Schema'), dataIndex: 'schema' },
-            { title: t('Selected table or view'), dataIndex: 'table_name' },
-            {
-              title: t('Status'),
-              key: 'status',
-              render: (_: unknown, record: TableReference) =>
-                existingDatasetKeys.has(
-                  JSON.stringify([record.schema, record.table_name]),
-                ) ? (
-                  <Tag color="warning">
-                    {t('Already a dataset (will be skipped)')}
-                  </Tag>
-                ) : (
-                  <Tag color="blue">{t('Ready to create')}</Tag>
-                ),
-            },
-          ]}
-          usePagination={false}
+  const datasetPanel = isMultiSelect ? (
+    <Flex vertical gap="middle" style={{ height: '100%', minHeight: 0 }}>
+      {allSelectedExist && (
+        <Alert
+          type="info"
+          showIcon
+          message={t('All selected tables already have datasets.')}
         />
-        <div style={{ flex: 1, minHeight: 0 }}>{datasetPanelNode}</div>
-      </Flex>
-    ) : (
-      datasetPanelNode
-    );
-
-  const FooterComponent = () => (
-    <Footer
-      url={prevUrl}
-      datasetObject={dataset}
-      hasColumns={hasColumns}
-      datasets={previewDatasetNames}
-      onBusyChange={setCreatingDatasets}
-      busy={creatingDatasets}
-      allSelectedExist={allSelectedExist}
-      onUpdateSelectedTables={(tables: TableReference[]) =>
-        setDataset({
-          type: DatasetActionType.SelectTableReferences,
-          payload: tables,
-        })
-      }
-      onRegistered={() => setRegistrationVersion(version => version + 1)}
-    />
+      )}
+      <Table
+        rowKey={table => JSON.stringify([table.schema, table.table_name])}
+        data={dataset?.selected_tables ?? []}
+        columns={[
+          { title: t('Schema'), dataIndex: 'schema' },
+          { title: t('Selected table or view'), dataIndex: 'table_name' },
+          {
+            title: t('Status'),
+            key: 'status',
+            render: (_: unknown, record: TableReference) =>
+              existingDatasetKeys.has(
+                JSON.stringify([record.schema, record.table_name]),
+              ) ? (
+                <Tag color="warning">
+                  {t('Already a dataset (will be skipped)')}
+                </Tag>
+              ) : (
+                <Tag color="blue">{t('Ready to create')}</Tag>
+              ),
+          },
+        ]}
+        usePagination={false}
+      />
+      <div style={{ flex: 1, minHeight: 0 }}>{datasetPanelNode}</div>
+    </Flex>
+  ) : (
+    datasetPanelNode
   );
 
   return (
     <DatasetLayout
-      header={HeaderComponent()}
-      leftPanel={editPageIsVisible ? null : LeftPanelComponent()}
-      datasetPanel={
-        editPageIsVisible ? EditPageComponent() : DatasetPanelComponent()
+      header={<Header setDataset={setDataset} title={dataset?.table_name} />}
+      leftPanel={
+        editPageIsVisible ? null : (
+          <LeftPanel
+            setDataset={setDataset}
+            dataset={dataset}
+            disabled={creatingDatasets}
+            datasets={datasets}
+            datasetNames={previewDatasetNames}
+            onPreviewTable={setPreviewTable}
+          />
+        )
       }
-      footer={FooterComponent()}
+      datasetPanel={editPageIsVisible ? <EditPage id={id} /> : datasetPanel}
+      footer={
+        <Footer
+          url={prevUrl}
+          datasetObject={dataset}
+          hasColumns={hasColumns}
+          datasets={previewDatasetNames}
+          onBusyChange={setCreatingDatasets}
+          busy={creatingDatasets}
+          allSelectedExist={allSelectedExist}
+          onUpdateSelectedTables={(tables: TableReference[]) =>
+            setDataset({
+              type: DatasetActionType.SelectTableReferences,
+              payload: tables,
+            })
+          }
+          onRegistered={() => setRegistrationVersion(version => version + 1)}
+        />
+      }
     />
   );
 }
