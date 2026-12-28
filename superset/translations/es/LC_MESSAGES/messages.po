@@ -155,10 +155,8 @@ msgstr " para añadir columnas calculadas"
 msgid " to add metrics"
 msgstr " para añadir métricas"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid " to check for details."
-msgstr " para verificar los detalles."
+msgstr " para ver los detalles."
 
 msgid " to edit or add columns and metrics."
 msgstr " para editar o añadir columnas y métricas."
@@ -177,15 +175,13 @@ msgstr " para ver los detalles."
 msgid "!= (Is not equal)"
 msgstr "!= (no es igual)"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy, python-format
+#, python-format
 msgid "\"%s\" is now the system dark theme"
-msgstr "\"%s\" es ahora el tema oscuro del sistema"
+msgstr "«%s» es ahora el tema oscuro del sistema"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy, python-format
+#, python-format
 msgid "\"%s\" is now the system default theme"
-msgstr "\"%s\" es ahora el tema predeterminado del sistema"
+msgstr "«%s» es ahora el tema predeterminado del sistema"
 
 #, no-python-format
 msgid "% calculation"
@@ -979,17 +975,15 @@ msgstr ""
 
 #, python-format
 msgid "%s semantic view(s) added"
-msgstr "%s vista(s) semántica(s) agregada(s)"
+msgstr "%s vista(s) semántica(s) añadida(s)"
 
 #, python-format
 msgid "%s semantic view(s) failed to add"
-msgstr "No se pudo agregar la(s) %s vista(s) semántica(s)"
+msgstr "Error al añadir %s vista(s) semántica(s)"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy, python-format
+#, python-format
 msgid "%s semantic view(s) failed to add: %s"
-msgstr "Error al agregar %s vista(s) semántica(s): %s"
+msgstr "Error al añadir %s vista(s) semántica(s): %s"
 
 #, python-format
 msgid "%s tab selected"
@@ -1849,29 +1843,26 @@ msgstr ""
 "Un conjunto de parámetros que están disponibles en la consulta utilizando"
 " la sintaxis de plantillas Jinja"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "A soft-deleted dataset (uuid %(uuid)s) already references this table. "
 "Restore it via POST /api/v1/dataset/%(uuid)s/restore before creating a "
 "new dataset over this table, or use a different table name."
 msgstr ""
-"Un conjunto de datos eliminado temporalmente (uuid %(uuid)s) ya hace "
-"referencia a esta tabla. Restáuralo mediante POST "
-"/api/v1/dataset/%(uuid)s/restore antes de crear un nuevo conjunto de "
-"datos sobre esta tabla, o usa un nombre de tabla diferente."
+"Un conjunto de datos archivado (uuid %(uuid)s) ya hace referencia a esta "
+"tabla. Restáuralo mediante POST /api/v1/dataset/%(uuid)s/restore antes de"
+" crear un nuevo conjunto de datos sobre esta tabla, o usa un nombre de "
+"tabla diferente."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "A soft-deleted dataset (uuid %(uuid)s) already references this table. "
 "Restore it via POST /api/v1/dataset/%(uuid)s/restore before uploading, or"
 " upload to a different table name."
 msgstr ""
-"Un conjunto de datos eliminado temporalmente (uuid %(uuid)s) ya hace "
-"referencia a esta tabla. Restáuralo mediante POST "
-"/api/v1/dataset/%(uuid)s/restore antes de cargar, o carga con un nombre "
-"de tabla diferente."
+"Un conjunto de datos archivado (uuid %(uuid)s) ya hace referencia a esta "
+"tabla. Restáuralo mediante POST /api/v1/dataset/%(uuid)s/restore antes de"
+" subir el archivo, o súbelo a una tabla con otro nombre."
 
 msgid "A timeout occurred while executing the query."
 msgstr "Se ha agotado el tiempo de espera al ejecutar la consulta."
@@ -1972,9 +1963,6 @@ msgstr "Clave API creada correctamente"
 msgid "API key name is required"
 msgstr "El nombre de la clave API es obligatorio"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, ja, sr,
-# sr_Latn]
-#, fuzzy
 msgid "API key revoked successfully"
 msgstr "Clave API revocada correctamente"
 
@@ -2500,8 +2488,6 @@ msgstr "Conjuntos de datos afectados"
 msgid "After"
 msgstr "Después"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid ""
 "After making the changes, copy the query and paste in the virtual dataset"
 " SQL snippet settings."
@@ -3158,14 +3144,12 @@ msgstr "Se produjo un error importando %s: %s"
 msgid "An error occurred while importing CSS templates: %s"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy
 msgid ""
 "An error occurred while loading SQL Lab. This may be caused by a "
 "corrupted query state."
 msgstr ""
-"Se produjo un error al cargar SQL Lab. Esto puede deberse a un estado de "
-"consulta dañado."
+"Se ha producido un error al cargar SQL Lab. Esto puede deberse a un "
+"estado de consulta dañado."
 
 msgid "An error occurred while loading dashboard information."
 msgstr "Se ha producido un error al cargar la información del panel de control."
@@ -4013,8 +3997,7 @@ msgstr "Contenedores"
 msgid "Blanks"
 msgstr "En blanco"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy, python-format
+#, python-format
 msgid "Block %(block_num)s out of %(block_count)s"
 msgstr "Bloque %(block_num)s de %(block_count)s"
 
@@ -4327,15 +4310,13 @@ msgstr "Tiempo de espera del caché (segundos)"
 msgid "Cache cleared; reload to fetch metadata"
 msgstr "Caché borrada; recarga para obtener los metadatos"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ru]
-#, fuzzy
 msgid ""
 "Cache data separately for each user based on their data access roles and "
 "permissions. When disabled, a single cache will be used for all users."
 msgstr ""
-"Almacenar en caché los datos por separado para cada usuario según sus "
-"roles y permisos de acceso a datos. Cuando está deshabilitado, se usará "
-"una única caché para todos los usuarios."
+"Almacena en caché los datos por separado para cada usuario según sus "
+"roles y permisos de acceso a datos. Cuando esta opción está "
+"deshabilitada, se usa una única caché para todos los usuarios."
 
 msgid "Cache hits"
 msgstr ""
@@ -4845,9 +4826,7 @@ msgstr "El gráfico \"%(chart)s\" es utilizado por alertas o informes: %(names)s
 msgid "Chart \"%s\" (%s)"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy, python-format
+#, python-format
 msgid "Chart %(chart_id)s is not on dashboard %(dashboard_id)s"
 msgstr "El gráfico %(chart_id)s no está en el panel %(dashboard_id)s"
 
@@ -4911,10 +4890,8 @@ msgstr "Cambios en el gráfico"
 msgid "Chart could not be created."
 msgstr "No se ha podido crear el gráfico."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy
 msgid "Chart could not be restored."
-msgstr "No se pudo restaurar el gráfico."
+msgstr "No se ha podido restaurar el gráfico."
 
 msgid "Chart could not be updated."
 msgstr "No se ha podido actualizar el gráfico."
@@ -5151,14 +5128,12 @@ msgstr "Elige las columnas que se leerán"
 msgid "Choose current semantic filter fields"
 msgstr "Elegir los campos de filtro semántico actuales"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ru]
-#, fuzzy
 msgid ""
 "Choose from existing dashboard filters and select a value to refine your "
 "report results."
 msgstr ""
-"Elige entre los filtros del panel existentes y selecciona un valor para "
-"refinar los resultados del informe."
+"Elige entre los filtros existentes del panel y selecciona un valor para "
+"acotar los resultados del informe."
 
 msgid "Choose how many X-Axis labels to show"
 msgstr "Elige cuántas etiquetas del eje X mostrar"
@@ -6189,8 +6164,6 @@ msgstr "Copiar consulta de partición al portapapeles"
 msgid "Copy permalink to clipboard"
 msgstr "Copiar enlace permanente al portapapeles"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: lv]
-#, fuzzy
 msgid "Copy query"
 msgstr "Copiar consulta"
 
@@ -6300,10 +6273,8 @@ msgstr "No se pudo encontrar %s"
 msgid "Could not import %(asset)s. %(recovery)s Reference: %(reference)s"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy
 msgid "Could not load SQL Lab"
-msgstr "No se pudo cargar SQL Lab"
+msgstr "No se ha podido cargar SQL Lab"
 
 #, python-format
 msgid "Could not load TileJSON: %s. Showing dataset columns instead."
@@ -6911,10 +6882,8 @@ msgstr ""
 msgid "Dashboard could not be deleted."
 msgstr "No se ha podido eliminar el panel de control."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy
 msgid "Dashboard could not be restored."
-msgstr "No se pudo restaurar el panel."
+msgstr "No se ha podido restaurar el panel."
 
 msgid "Dashboard could not be updated."
 msgstr "No se ha podido actualizar el panel de control."
@@ -7207,8 +7176,6 @@ msgstr "Nombre del conjunto de datos"
 msgid "Dataset already exists."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy
 msgid ""
 "Dataset cannot be restored because another active dataset already "
 "references the same physical table (same database, catalog, schema, and "
@@ -7234,10 +7201,8 @@ msgstr "No se ha podido crear el conjunto de datos."
 msgid "Dataset could not be duplicated."
 msgstr "No se ha podido duplicar el conjunto de datos."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy
 msgid "Dataset could not be restored."
-msgstr "No se pudo restaurar el conjunto de datos."
+msgstr "No se ha podido restaurar el conjunto de datos."
 
 msgid "Dataset could not be updated."
 msgstr "No se ha podido actualizar el conjunto de datos."
@@ -9180,10 +9145,8 @@ msgstr ""
 msgid "Enter your current password"
 msgstr "Introduce tu contraseña actual"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Enter your login and password below:"
-msgstr "Introduce tu usuario y contraseña a continuación:"
+msgstr "Introduce tu nombre de usuario y tu contraseña a continuación:"
 
 msgid "Entity"
 msgstr "Entidad"
@@ -9726,9 +9689,6 @@ msgstr ""
 msgid "Extent"
 msgstr "Extensión"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "External link warning"
 msgstr "Advertencia de enlace externo"
 
@@ -9915,8 +9875,6 @@ msgstr "Error al cargar el historial de versiones"
 msgid "Failed to load version preview"
 msgstr "Error al cargar la vista previa de la versión"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Failed to open file. Please try again."
 msgstr "Error al abrir el archivo. Inténtalo de nuevo."
 
@@ -9985,8 +9943,6 @@ msgstr "No se ha podido iniciar la consulta remota en un trabajador."
 msgid "Failed to stop query."
 msgstr "No se ha podido detener la consulta."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Failed to store query results. Please try again."
 msgstr "Error al guardar los resultados de la consulta. Inténtalo de nuevo."
 
@@ -10004,8 +9960,6 @@ msgstr ""
 msgid "Failed to update report"
 msgstr "No se ha podido actualizar el informe"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Failed to validate expression. Please try again."
 msgstr "Error al validar la expresión. Inténtalo de nuevo."
 
@@ -10435,8 +10389,6 @@ msgstr ""
 "son los sujetos a los que el filtro NO se aplica; por ejemplo, «Admin» si"
 " el administrador debe ver todos los datos."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Forbidden"
 msgstr "Prohibido"
 
@@ -10447,9 +10399,6 @@ msgstr "Forzar"
 msgid "Force Time Grain as Max Interval"
 msgstr "Forzar la granularidad temporal como intervalo máximo"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Force abort (stops task for all subscribers)"
 msgstr "Forzar cancelación (detiene la tarea para todos los suscriptores)"
 
@@ -11256,10 +11205,8 @@ msgstr ""
 "Para conectarte a hojas que no sean públicas, debes proporcionar una "
 "cuenta de servicio o configurar un cliente OAuth2."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "In this view you can preview the first 25 rows. "
-msgstr "En esta vista puedes obtener una vista previa de las primeras 25 filas. "
+msgstr "En esta vista puedes previsualizar las primeras 25 filas. "
 
 msgid "Inactive"
 msgstr "Inactivo"
@@ -12489,10 +12436,9 @@ msgstr "Local"
 msgid "Local theme set for preview"
 msgstr "Tema local establecido para vista previa"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy, python-format
+#, python-format
 msgid "Local theme set to \"%s\""
-msgstr "Tema local establecido en \"%s\""
+msgstr "Tema local establecido en «%s»"
 
 msgid "Locate the chart"
 msgstr "Localizar el gráfico"
@@ -13110,9 +13056,6 @@ msgid ""
 "them."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Metrics should be inside folders"
 msgstr "Las métricas deben estar dentro de carpetas"
 
@@ -14460,9 +14403,6 @@ msgid ""
 "certificate. Paste the CA_BUNDLE contents."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Only proceed if you trust the destination or its source."
 msgstr "Continúa solo si confías en el destino o en su fuente."
 
@@ -14557,15 +14497,11 @@ msgstr "Abrir como nuevo gráfico"
 msgid "Open as new dashboard"
 msgstr "Abrir como nuevo panel"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy
 msgid "Open chart in new tab"
-msgstr "Abrir gráfico en nueva pestaña"
+msgstr "Abrir el gráfico en una nueva pestaña"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy
 msgid "Open dashboard in new tab"
-msgstr "Abrir panel en nueva pestaña"
+msgstr "Abrir el panel en una nueva pestaña"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Open filters"
@@ -15026,8 +14962,7 @@ msgstr "Contraseña"
 msgid "Password is required"
 msgstr "La contraseña es obligatoria"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy, python-format
+#, python-format
 msgid "Password must be at least %(min_length)s characters long."
 msgstr "La contraseña debe tener al menos %(min_length)s caracteres."
 
@@ -15678,15 +15613,9 @@ msgstr "Propiedades actualizadas"
 msgid "Proportional"
 msgstr "Proporcional"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Public and privately shared sheets"
 msgstr "Hojas compartidas pública y privadamente"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Publicly shared sheets only"
 msgstr "Solo hojas compartidas públicamente"
 
@@ -16040,10 +15969,8 @@ msgstr "Registrarse"
 msgid "Registration date"
 msgstr "Fecha de registro"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Registration successful"
-msgstr "Registro exitoso"
+msgstr "Registro completado"
 
 msgid "Regular"
 msgstr "Regular"
@@ -16085,8 +16012,6 @@ msgstr "Cantidad relativa"
 msgid "Reload"
 msgstr "Volver a cargar"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy
 msgid "Reload SQL Lab"
 msgstr "Recargar SQL Lab"
 
@@ -16413,8 +16338,6 @@ msgstr "Nombre del informe"
 msgid "Report name is required"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy
 msgid "Report not yet run"
 msgstr "Informe aún no ejecutado"
 
@@ -16604,9 +16527,6 @@ msgstr "El recurso ya tiene un informe adjunto."
 msgid "Resource was not found."
 msgstr "No se ha encontrado el recurso."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
-# fi, fr, it, ja, lv, mi, nl, ru, sk, sl, tr, uk]
-#, fuzzy
 msgid "Resource was removed before editorship could be verified"
 msgstr ""
 "El recurso fue eliminado antes de que se pudiera verificar el permiso de "
@@ -16772,9 +16692,6 @@ msgstr "Revocar"
 msgid "Revoke API Key"
 msgstr "Revocar clave API"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, ja, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Revoke this API key"
 msgstr "Revocar esta clave API"
 
@@ -17282,11 +17199,8 @@ msgstr ""
 "previa se ejecuta sobre las columnas guardadas, y esta asignación usa una"
 " que aún no se ha guardado."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Save this API key securely"
-msgstr "Guardar esta clave API de forma segura"
+msgstr "Guarda esta clave API de forma segura"
 
 msgid "Save this query as a virtual dataset to continue exploring"
 msgstr ""
@@ -18140,15 +18054,9 @@ msgstr "Semántico"
 msgid "Semantic Layer"
 msgstr "Capa semántica"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Semantic View"
 msgstr "Vista semántica"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Semantic Views"
 msgstr "Vistas semánticas"
 
@@ -18240,9 +18148,6 @@ msgstr ""
 msgid "Semantic view parameters are invalid."
 msgstr "Los parámetros de la vista semántica no son válidos."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Semantic view updated"
 msgstr "Vista semántica actualizada"
 
@@ -18254,9 +18159,6 @@ msgstr ""
 "que se comprobara esta vista. Vuelve a intentarlo en una solicitud "
 "independiente."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Semantic views"
 msgstr "Vistas semánticas"
 
@@ -19036,21 +18938,15 @@ msgstr ""
 "Algunos filtros se heredan de las tablas físicas a las que hace "
 "referencia este conjunto de datos virtual."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Some groups could not be resolved and are shown as IDs."
-msgstr "Algunos grupos no pudieron resolverse y se muestran como IDs."
+msgstr "No se han podido resolver algunos grupos y se muestran por su ID."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Some layers could not be loaded"
 msgstr "No se pudieron cargar algunas capas"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Some permissions could not be resolved and are shown as IDs."
-msgstr "Algunos permisos no pudieron resolverse y se muestran como IDs."
+msgstr "No se han podido resolver algunos permisos y se muestran por su ID."
 
 msgid "Some required filters on other tabs have values and will not be cleared"
 msgstr ""
@@ -19532,9 +19428,6 @@ msgstr "Trazado"
 msgid "Structural"
 msgstr "Estructural"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Structure is managed by the upstream semantic layer and is read-only."
 msgstr ""
 "La estructura está gestionada por la capa semántica de origen y es de "
@@ -19962,9 +19855,6 @@ msgstr "Los parámetros de la tarea no son válidos."
 msgid "Tasks"
 msgstr "Tareas"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Tasks will appear here as background operations are executed."
 msgstr ""
 "Las tareas aparecerán aquí a medida que se ejecuten las operaciones en "
@@ -20023,8 +19913,7 @@ msgstr "Los parámetros de la plantilla deben ser un objeto JSON válido."
 msgid "Template processing error: %(error)s"
 msgstr "Error al procesar la plantilla: %(error)s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy, python-format
+#, python-format
 msgid "Template processing failed: %(ex)s"
 msgstr "Error al procesar la plantilla: %(ex)s"
 
@@ -20154,19 +20043,13 @@ msgstr ""
 "La capa GeoJson toma datos con formato GeoJSON y los renderiza como "
 "polígonos, líneas y puntos interactivos (círculos, iconos o textos)."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid ""
 "The Global Task Framework is not enabled. Please contact your "
 "administrator to enable the GLOBAL_TASK_FRAMEWORK feature flag."
 msgstr ""
 "El Global Task Framework no está habilitado. Contacta con tu "
-"administrador para habilitar la opción GLOBAL_TASK_FRAMEWORK."
+"administrador para que habilite la opción GLOBAL_TASK_FRAMEWORK."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid ""
 "The Global Task Framework is not enabled. Set GLOBAL_TASK_FRAMEWORK=True "
 "in your feature flags to use @task. See "
@@ -20174,9 +20057,9 @@ msgid ""
 "configuration details."
 msgstr ""
 "El Global Task Framework no está habilitado. Establece "
-"GLOBAL_TASK_FRAMEWORK=True en las opciones de funciones para usar @task. "
+"GLOBAL_TASK_FRAMEWORK=True en tus «feature flags» para usar @task. "
 "Consulta https://superset.apache.org/docs/configuration/async-queries-"
-"celery para detalles de configuración."
+"celery para obtener los detalles de configuración."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "The Length filter requires a numeric value."
@@ -20204,12 +20087,10 @@ msgstr ""
 "El mutador de consultas SQL eliminó todas las instrucciones ejecutables "
 "de esta consulta."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy
 msgid "The SSH server host key could not be verified against the expected key."
 msgstr ""
-"La clave de host del servidor SSH no pudo verificarse con la clave "
-"esperada."
+"No se ha podido verificar que la clave de «host» del servidor SSH "
+"coincida con la esperada."
 
 msgid ""
 "The Sankey chart visually tracks the movement and transformation of "
@@ -20389,10 +20270,6 @@ msgstr ""
 "El gráfico todavía se está cargando. Espera un momento e inténtalo de "
 "nuevo."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy
 msgid ""
 "The chart this report targets was deleted. Restore the chart, or update "
 "the report to point at an active chart."
@@ -20543,8 +20420,6 @@ msgstr "El panel de control se ha guardado"
 msgid "The dashboard layout (position_json) is not a JSON object"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy
 msgid ""
 "The dashboard this report targets was deleted. Restore the dashboard, or "
 "update the report to point at an active dashboard."
@@ -20664,8 +20539,6 @@ msgstr ""
 "La columna/métrica del conjunto de datos que devuelve los valores en el "
 "eje Y de tu gráfico."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid ""
 "The dataset columns will be automatically synced\n"
 "              based on the changes in your SQL query. If your changes "
@@ -22922,9 +22795,6 @@ msgstr ""
 "Esta tabla de base de datos no contiene ningún dato. Selecciona una tabla"
 " diferente."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid ""
 "This database uses OAuth2 for authentication. Please click the link above"
 " to grant Apache Superset permission to access the data. Your personal "
@@ -22932,9 +22802,9 @@ msgid ""
 "you."
 msgstr ""
 "Esta base de datos utiliza OAuth2 para la autenticación. Haz clic en el "
-"enlace anterior para otorgar a Apache Superset permiso para acceder a los"
-" datos. Tu token de acceso personal se almacenará cifrado y se utilizará "
-"únicamente para las consultas que ejecutes."
+"enlace anterior para conceder a Apache Superset permiso para acceder a "
+"los datos. Tu token de acceso personal se almacenará cifrado y se "
+"utilizará únicamente para las consultas que ejecutes."
 
 msgid "This dataset has no time column, so time range limits don't apply."
 msgstr ""
@@ -23103,9 +22973,6 @@ msgstr "Esta es la carpeta predeterminada"
 msgid "This is the default light theme"
 msgstr "Este es el tema claro predeterminado"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "This is the only time you will see this key. Store it securely."
 msgstr "Esta es la única vez que verás esta clave. Guárdala de forma segura."
 
@@ -23174,8 +23041,6 @@ msgstr "Este componente de nota tiene un error."
 msgid "This markdown component has an error. Please revert your recent changes."
 msgstr "Este componente de nota tiene un error. Revierte los últimos cambios."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid ""
 "This may be due to the extension not being activated or the content not "
 "being available."
@@ -23239,8 +23104,6 @@ msgstr ""
 "Esta página está pensada para incrustarse en un iframe, pero parece que "
 "no es el caso."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy
 msgid "This password is too common; please choose a less guessable one."
 msgstr "Esta contraseña es demasiado común; elige una menos predecible."
 
@@ -23535,11 +23398,9 @@ msgstr ""
 msgid "This widget's data couldn't be loaded."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy, python-format
+#, python-format
 msgid "This will abort (stop) the task for all %s subscriber(s)."
-msgstr "Esto cancelará (detendrá) la tarea para todos los %s suscriptor(es)."
+msgstr "Esto cancelará (detendrá) la tarea para todos los suscriptores (%s)."
 
 msgid ""
 "This will be applied to the whole table. Arrows (↑ and ↓) will be added "
@@ -23551,9 +23412,6 @@ msgstr ""
 "básico se puede sobrescribir con el formato condicional que se muestra a "
 "continuación."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "This will cancel the task."
 msgstr "Esto cancelará la tarea."
 
@@ -24176,9 +24034,6 @@ msgstr ""
 "Trunca la fecha especificada a la precisión especificada por la unidad de"
 " fecha."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Trust this URL and don't ask again"
 msgstr "Confiar en esta URL y no volver a preguntar"
 
@@ -24229,11 +24084,8 @@ msgstr "Escribe un valor..."
 msgid "Type is required"
 msgstr "El tipo es obligatorio"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Type of Google Sheets allowed"
-msgstr "Tipo de hojas de Google permitido"
+msgstr "Tipo de hojas de cálculo de Google permitido"
 
 msgid "Type of chart to display in sparkline"
 msgstr "Tipo de gráfico para mostrar en el minigráfico"
@@ -24387,13 +24239,10 @@ msgstr "No se pudo obtener el esquema de ejecución de la capa semántica."
 msgid "Unable to fetch semantic view structure."
 msgstr "No se pudo obtener la estructura de la vista semántica."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Unable to fetch semantic views. Check the layer configuration."
 msgstr ""
-"No se pueden obtener las vistas semánticas. Comprueba la configuración de"
-" la capa."
+"No se pudieron obtener las vistas semánticas. Comprueba la configuración "
+"de la capa."
 
 #, python-format
 msgid "Unable to find such a country: [%(country)s]"
@@ -24413,15 +24262,13 @@ msgstr "No se han podido generar los datos de la descarga"
 msgid "Unable to generate forecast: %(error)s"
 msgstr "No se pudo generar la previsión: %(error)s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid ""
 "Unable to identify temporal column for date range time comparison.Please "
 "ensure your dataset has a properly configured time column."
 msgstr ""
-"No se puede identificar la columna temporal para la comparación de rangos"
-" de fechas. Asegúrate de que tu conjunto de datos tenga una columna de "
-"tiempo correctamente configurada."
+"No se puede identificar la columna temporal para la comparación de tiempo"
+" con un rango de fechas. Asegúrate de que el conjunto de datos tenga una "
+"columna de hora/fecha configurada correctamente."
 
 #, python-format
 msgid ""
@@ -24615,9 +24462,6 @@ msgstr "Desanclar"
 msgid "Unpin from the result panel"
 msgstr "Desanclar del panel de resultados"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Unpin from top"
 msgstr "Desanclar de la parte superior"
 
@@ -24822,8 +24666,8 @@ msgid ""
 "based on your tooltip contents selection above."
 msgstr ""
 "Usa la sintaxis de Handlebars para crear información sobre herramientas "
-"personalizada. Las variables disponibles dependen de lo que hayas "
-"seleccionado arriba en «Contenido de la información sobre herramientas»."
+"personalizada. Las variables disponibles dependen del contenido que hayas"
+" seleccionado arriba."
 
 msgid "Use a dynamic title"
 msgstr ""
@@ -26446,8 +26290,6 @@ msgstr "No tienes permisos suficientes para editar el gráfico"
 msgid "You don't have access to annotation layers"
 msgstr "No tienes acceso a las capas de anotaciones"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy
 msgid "You don't have access to one or more of the referenced datasources."
 msgstr "No tienes acceso a una o más de las fuentes de datos referenciadas."
 
@@ -26618,8 +26460,6 @@ msgstr ""
 "contacto con un editor del conjunto de datos para solicitar "
 "modificaciones o acceso de edición."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja, tr]
-#, fuzzy
 msgid "You must change your password before continuing."
 msgstr "Debes cambiar tu contraseña antes de continuar."
 
@@ -26633,13 +26473,12 @@ msgstr "Primero debes ejecutar la consulta correctamente"
 msgid "You need access to the following database: %(name)s"
 msgstr "Necesitas acceso a la siguiente base de datos: %(name)s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "You need access to the following tables: %(tables)s, "
 "'all_database_access' or 'all_datasource_access' permission"
 msgstr ""
-"Necesitas acceso a las siguientes tablas: %(tables)s, permiso "
+"Necesitas acceso a las siguientes tablas: %(tables)s, o bien el permiso "
 "'all_database_access' o 'all_datasource_access'"
 
 msgid "You need to"
@@ -26654,15 +26493,13 @@ msgstr ""
 " actualizó automáticamente. Ejecuta la consulta haciendo clic en el botón"
 " «Actualizar gráfico» o"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "You'll be removed from this task. It will continue running for %s other "
 "subscriber(s)."
 msgstr ""
-"Se te eliminará de esta tarea. Continuará ejecutándose para %s otro(s) "
-"suscriptor(es)."
+"Se te eliminará de esta tarea. Seguirá ejecutándose para %s "
+"suscriptor(es) más."
 
 msgid ""
 "You're editing. Only you can see changes until you save. You can also ask"
@@ -26835,8 +26672,6 @@ msgstr ""
 "Tu rol no tiene acceso a la página de perfil necesaria para cambiar tu "
 "contraseña. Ponte en contacto con un administrador."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy
 msgid "Your session has ended. Please sign in again."
 msgstr "Tu sesión ha finalizado. Vuelve a iniciar sesión."
 
@@ -26898,8 +26733,6 @@ msgstr ""
 "una relación con la métrica principal. Cuando se omite, el color es "
 "categórico y se basa en etiquetas."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ru]
-#, fuzzy
 msgid "[untitled customization]"
 msgstr "[personalización sin título]"
 
@@ -26953,8 +26786,6 @@ msgstr "«row_offset» debe ser mayor o igual a 0"
 msgid "`width` must be greater or equal to 0"
 msgstr "«width» debe ser mayor o igual a 0"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy
 msgid "`window` must be between 1 and 10000"
 msgstr "`window` debe estar entre 1 y 10000"
 
@@ -27022,8 +26853,6 @@ msgstr "anotación"
 msgid "annotation_layer"
 msgstr "annotation_layer"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy
 msgid "apple"
 msgstr "manzana"
 
@@ -27047,8 +26876,6 @@ msgstr "fondo"
 msgid "background color"
 msgstr "color de fondo"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy
 msgid "banana"
 msgstr "plátano"
 
@@ -27390,11 +27217,8 @@ msgstr "p. ej., world_population"
 msgid "e.g. your-project-1234-a1"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "e.g., CI/CD Pipeline, Analytics Script"
-msgstr "p.ej., CI/CD Pipeline, Script de análisis"
+msgstr "p. ej., Pipeline de CI/CD, Script de análisis"
 
 msgid "e.g., Last 5 minutes"
 msgstr ""
@@ -27446,9 +27270,6 @@ msgstr "example.com, *.example.org"
 msgid "expand"
 msgstr "expandir"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "extra.dashboard must be an object"
 msgstr "extra.dashboard debe ser un objeto"
 
@@ -27460,9 +27281,6 @@ msgstr ""
 msgid "failed"
 msgstr "ha fallado"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "farewell"
 msgstr "adiós"
 
@@ -27516,9 +27334,6 @@ msgstr "mapa de calor"
 msgid "heatmap: values are normalized across the entire heatmap"
 msgstr "mapa de calor: los valores se normalizan en todo el mapa de calor"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "hello"
 msgstr "hola"
 
@@ -27534,9 +27349,6 @@ msgstr ""
 msgid "in"
 msgstr "en"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "in order to run this operation."
 msgstr "para ejecutar esta operación."
 
@@ -27711,33 +27523,22 @@ msgstr ""
 msgid "name"
 msgstr "nombre"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "nativeFilters must be a list"
 msgstr "nativeFilters debe ser una lista"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy, python-format
+#, python-format
 msgid "nativeFilters[%(idx)s] missing required keys: %(keys)s"
-msgstr "nativeFilters[%(idx)s] faltan claves requeridas: %(keys)s"
+msgstr "A nativeFilters[%(idx)s] le faltan claves obligatorias: %(keys)s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy, python-format
+#, python-format
 msgid "nativeFilters[%(idx)s] must be an object"
 msgstr "nativeFilters[%(idx)s] debe ser un objeto"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy, python-format
+#, python-format
 msgid "nativeFilters[%(idx)s].filterValues must be a list"
 msgstr "nativeFilters[%(idx)s].filterValues debe ser una lista"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "nativeFilters[%(idx)s].nativeFilterId '%(filter_id)s' does not exist on "
 "the dashboard"
@@ -27745,9 +27546,7 @@ msgstr ""
 "nativeFilters[%(idx)s].nativeFilterId '%(filter_id)s' no existe en el "
 "panel"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy, python-format
+#, python-format
 msgid "nativeFilters[%(idx)s].nativeFilterId must be a non-empty string"
 msgstr "nativeFilters[%(idx)s].nativeFilterId debe ser una cadena no vacía"
 
