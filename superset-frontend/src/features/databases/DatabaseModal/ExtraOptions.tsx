@@ -751,7 +751,7 @@ const ExtraOptions = ({
                     <Checkbox
                       id="use_bigquery_oauth2"
                       name="use_bigquery_oauth2"
-                      checked={!!extraJson?.use_bigquery_oauth2}
+                      checked={extraJson?.use_bigquery_oauth2 === true}
                       disabled={!db?.impersonate_user}
                       onChange={onExtraInputChange}
                     >

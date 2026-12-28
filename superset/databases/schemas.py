@@ -299,6 +299,15 @@ def _describe_invalid_value(value: Any) -> str:
     return text
 
 
+def _validate_bigquery_oauth2(value: Any) -> bool:
+    """Require a literal boolean before Marshmallow can coerce an OAuth2 opt-in."""
+    if not isinstance(value, bool):
+        raise ValidationError(
+            [_("Set use_bigquery_oauth2 to true or false without quotes.")]
+        )
+    return value
+
+
 def extra_validator(value: str) -> str:  # noqa: C901
     """
     Validate that extra is a valid JSON string, and that metadata_params
@@ -316,6 +325,9 @@ def extra_validator(value: str) -> str:  # noqa: C901
             raise ValidationError(
                 [_("Extra field must be a mapping from string keys to values.")]
             )
+
+        if "use_bigquery_oauth2" in extra_:
+            _validate_bigquery_oauth2(extra_["use_bigquery_oauth2"])
 
         # ``metadata_params`` is unpacked into ``MetaData(**metadata_params)``,
         # so when present it must be a mapping. Without this check a scalar
@@ -1362,7 +1374,9 @@ class ImportV1DatabaseExtraSchema(Schema):
     disable_sampling_read_limit_override = fields.Boolean(required=False)
     allow_multi_catalog = fields.Boolean(required=False)
     per_user_caching = fields.Boolean(required=False)
-    use_bigquery_oauth2 = fields.Boolean(required=False)
+    use_bigquery_oauth2 = fields.Boolean(
+        required=False, pre_load=_validate_bigquery_oauth2
+    )
     version = fields.String(required=False, allow_none=True)
     schema_options = fields.Dict(keys=fields.Str(), values=fields.Raw())
     # Set by the b8f3a2c91d64 migration on converted Databricks connections, so

@@ -15188,6 +15188,9 @@ msgstr ""
 msgid "Set up basic details, such as name and description."
 msgstr ""
 
+msgid "Set use_bigquery_oauth2 to true or false without quotes."
+msgstr ""
+
 msgid "Sets the default temporal column for this dataset. Automatically selected as the time column when building charts that require a time dimension and used in dashboard level time filters."
 msgstr ""
 

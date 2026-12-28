@@ -391,6 +391,41 @@ def test_import_schema_rejects_masked_fields_for_new_db(
     assert "$.credentials_info.private_key" in error_messages
 
 
+@pytest.mark.parametrize("value", ["true", "false", 1, 0, None, [], {}])
+def test_bigquery_oauth2_rejects_non_boolean_values(value: Any) -> None:
+    from superset.databases.schemas import (
+        DatabasePostSchema,
+        DatabasePutSchema,
+        ImportV1DatabaseExtraSchema,
+    )
+
+    extra = {"use_bigquery_oauth2": value}
+    payload = {"database_name": "BigQuery", "extra": json.dumps(extra)}
+    for schema in (DatabasePostSchema(), DatabasePutSchema()):
+        with pytest.raises(ValidationError) as exc:
+            schema.load(payload.copy())
+        assert "use_bigquery_oauth2" in str(exc.value.messages["extra"])
+
+    with pytest.raises(ValidationError, match="use_bigquery_oauth2"):
+        ImportV1DatabaseExtraSchema().load(extra)
+
+
+@pytest.mark.parametrize(
+    "extra", [{}, {"use_bigquery_oauth2": True}, {"use_bigquery_oauth2": False}]
+)
+def test_bigquery_oauth2_preserves_boolean_or_absent_flag(
+    extra: dict[str, bool],
+) -> None:
+    from superset.databases.schemas import (
+        DatabasePostSchema,
+        ImportV1DatabaseExtraSchema,
+    )
+
+    payload = {"database_name": "BigQuery", "extra": json.dumps(extra)}
+    assert json.loads(DatabasePostSchema().load(payload)["extra"]) == extra
+    assert ImportV1DatabaseExtraSchema().load(extra) == extra
+
+
 def test_extra_validator_rejects_negative_schema_cache_timeout() -> None:
     """
     Test that extra_validator rejects negative schema_cache_timeout values.

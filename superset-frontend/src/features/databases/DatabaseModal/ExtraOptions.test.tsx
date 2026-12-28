@@ -189,16 +189,20 @@ test('calls onExtraEditorChange when metadata_params json editor changes', async
   });
 });
 
-test('edits the saved BigQuery OAuth2 setting in Extra', () => {
+const renderBigQueryOAuth2Checkbox = (value: unknown) => {
   const db = {
     ...defaultDb,
     backend: 'bigquery',
     impersonate_user: true,
-    extra: JSON.stringify({ use_bigquery_oauth2: true }),
+    extra: JSON.stringify({ use_bigquery_oauth2: value }),
   };
   renderComponent(db);
   fireEvent.click(screen.getByText(t('Security')));
-  const checkbox = screen.getByLabelText(t('Use BigQuery OAuth2'));
+  return screen.getByLabelText(t('Use BigQuery OAuth2'));
+};
+
+test('edits the saved BigQuery OAuth2 setting in Extra', () => {
+  const checkbox = renderBigQueryOAuth2Checkbox(true);
   expect(checkbox).toBeChecked();
   fireEvent.click(checkbox);
   expect(onExtraInputChange).toHaveBeenCalledWith(
@@ -210,6 +214,13 @@ test('edits the saved BigQuery OAuth2 setting in Extra', () => {
     }),
   );
 });
+
+test.each(['true', 'false', 1])(
+  'leaves BigQuery OAuth2 unchecked for a saved non-boolean value of %p',
+  value => {
+    expect(renderBigQueryOAuth2Checkbox(value)).not.toBeChecked();
+  },
+);
 
 test('hides BigQuery OAuth2 for other engines', () => {
   renderComponent();

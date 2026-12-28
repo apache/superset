@@ -80,6 +80,8 @@ in the billing project and access to the data they query.
    client alone leaves existing connections on their current credentials.
    For API clients, set `impersonate_user` to `true` and include
    `"use_bigquery_oauth2": true` in the JSON string sent as `extra`.
+   Use a JSON boolean for this setting. Quoted values such as `"true"`
+   and `"false"` are rejected when saving or importing a connection.
 
    To use a client for this database only, add `oauth2_client_info` to
    **Secure extra** in the same **Security** panel.
