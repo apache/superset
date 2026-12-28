@@ -24,6 +24,12 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Dashboard Excel exports now keep exact `Decimal` values that Excel cannot
+  hold as numbers (more than 15 significant digits, or magnitudes outside the
+  float range) as exact text, matching chart Excel exports. Previously they
+  were rounded through float64, tiny values became `0.0`, and values too
+  large for a float were exported as blank cells.
+
 - Charts backed by schema-less virtual datasets or SQL queries gain a cache-key
   entry for the resolved schema, even when no row-level security rule applies.
   Affected charts are recomputed once after upgrading; subsequent requests reuse
