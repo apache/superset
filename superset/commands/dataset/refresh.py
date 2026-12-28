@@ -75,7 +75,8 @@ class RefreshDatasetCommand(BaseCommand):
         # which nobody asked to activate, went live and started adding its own
         # predicate to every filter, while the previously mapped column's real
         # transform was the one erased.
-        DatasetDAO.clear_unmapped_partition_transforms(self._model)
+        with db.session.no_autoflush:
+            DatasetDAO.clear_unmapped_partition_transforms(self._model, flush=False)
         try:
             self._model.fetch_metadata()
             self.metadata_refreshed = True

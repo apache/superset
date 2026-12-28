@@ -794,7 +794,9 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             )
 
     @staticmethod
-    def clear_unmapped_partition_transforms(model: SqlaTable) -> None:
+    def clear_unmapped_partition_transforms(
+        model: SqlaTable, *, flush: bool = True
+    ) -> None:
         """
         Drop the value transform from every column the mapping does not mirror.
 
@@ -836,8 +838,12 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         # so a column created *and* given a transform in the same request was
         # invisible here and kept it. That is exactly the stray transform this
         # method exists to clear, waiting for the mapping to resolve back to it.
-        db.session.flush()
-        db.session.expire(model, ["columns"])
+        # Refresh owns an authoritative relationship and must defer writes until
+        # source metadata access can persist any rotated OAuth2 token. Other
+        # callers need the flush to include columns inserted by foreign key.
+        if flush:
+            db.session.flush()
+            db.session.expire(model, ["columns"])
         for column in model.columns:
             if column.column_name == mapped_column:
                 continue

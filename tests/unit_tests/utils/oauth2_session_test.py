@@ -342,8 +342,10 @@ def test_oauth2_sqlite_dataset_command_refresh(
 
 
 @pytest.mark.parametrize("bounded_token_store", [2], indirect=True)
+@pytest.mark.parametrize("partition_mapping", [False, True])
 @pytest.mark.parametrize("operation", ["create", "refresh"])
 def test_oauth2_sqlite_real_dataset_metadata_refresh(
+    partition_mapping: bool,
     mocker: MockerFixture,
     bounded_token_store: tuple[Engine, type[Any]],
     app_context: None,
@@ -362,6 +364,10 @@ def test_oauth2_sqlite_real_dataset_metadata_refresh(
     from superset.models.core import Database
     from superset.sql.parse import Table
 
+    mocker.patch(
+        "superset.daos.dataset.feature_flag_manager.is_feature_enabled",
+        return_value=partition_mapping,
+    )
     engine, token_model = bounded_token_store
     KeyValueEntry.__table__.create(engine)
     SqlaTable.__table__.create(engine)
