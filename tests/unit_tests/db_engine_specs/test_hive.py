@@ -17,6 +17,7 @@
 
 
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Optional
 from unittest.mock import Mock, patch
 
@@ -352,6 +353,46 @@ def test_df_to_sql_escapes_like_wildcards(mocker: MockerFixture) -> None:
     assert r"\%" in sql
     assert r"\_" in sql
     assert "ESCAPE" in sql
+
+
+def test_df_to_sql_quotes_column_names_with_backticks(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """
+    Test that ``df_to_sql`` doubles embedded backticks in column names so each
+    column is emitted as a single quoted identifier in the CREATE TABLE statement.
+    """
+    import pandas as pd
+
+    from superset.db_engine_specs.hive import HiveEngineSpec
+
+    mock_app = mocker.patch("superset.db_engine_specs.hive.app")
+    mock_app.config = {
+        "UPLOAD_FOLDER": str(tmp_path),
+        "CSV_TO_HIVE_UPLOAD_DIRECTORY_FUNC": lambda *args: "prefix/",
+    }
+    mocker.patch("superset.db_engine_specs.hive.g")
+    mocker.patch(
+        "superset.db_engine_specs.hive.upload_to_s3",
+        return_value="s3://bucket/prefix/",
+    )
+    get_engine = mocker.patch.object(HiveEngineSpec, "get_engine")
+    conn = get_engine.return_value.__enter__.return_value.begin.return_value
+    conn = conn.__enter__.return_value
+
+    database = mocker.MagicMock()
+    database.get_df.return_value = pd.DataFrame()
+
+    HiveEngineSpec.df_to_sql(
+        database=database,
+        table=Table("uploaded", "my_schema"),
+        df=pd.DataFrame({"a` STRING, b": ["x"], "plain": ["y"]}),
+        to_sql_kwargs={"if_exists": "fail"},
+    )
+
+    conn.execute.assert_called_once()
+    sql = str(conn.execute.call_args[0][0])
+    assert "(`a`` STRING, b` STRING, `plain` STRING)" in sql
 
 
 def test_partition_query_escapes_identifiers() -> None:
