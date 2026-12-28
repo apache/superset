@@ -422,3 +422,78 @@ test('ViolinPlot transformProps violin width stays bounded for different density
     expect(Math.max(...xValues)).toBeLessThanOrEqual(cx + widthLimit);
   });
 });
+
+const ridgelineOptions = (
+  overrides: Partial<SqlaFormData> = {},
+  density?: DensityCurve,
+) =>
+  transformProps(
+    buildChartPropsExt({ distributionStyle: 'ridgeline', ...overrides }, [
+      {
+        data: seriesWithDensity(chartProps).map((row, i) =>
+          i === 0 && density
+            ? { ...row, 'AVG(averageprice)__density': density }
+            : row,
+        ),
+      },
+    ]),
+  ).echartOptions as any;
+
+// value axis: 100px per unit; category axis: 50px rows centred on 25, 75, ...
+const ridgelineApi = (category: number) => ({
+  value: () => category,
+  coord: ([value, row]: number[]) => [value * 100, row * 50 + 25],
+  size: () => [100, 50],
+});
+
+test('ridgeline puts values on the x-axis and groups on the y-axis', () => {
+  const { series, xAxis, yAxis } = ridgelineOptions({ ridgelineOverlap: 0 });
+  expect(series.map((s: any) => s.name)).toEqual(['ridgeline']);
+  expect(series[0].encode).toEqual({ x: [1, 2], y: 0 });
+  expect(xAxis.type).toBe('value');
+  expect(yAxis.type).toBe('category');
+  expect(yAxis.inverse).toBe(true);
+  expect(yAxis.data).toEqual([
+    'organic, Charlotte',
+    'organic, Hartford Springfield',
+  ]);
+});
+
+test('ridgeline curves sit on the row baseline and rise by the overlap', () => {
+  const peakY = (overlap: number) => {
+    const { series } = ridgelineOptions({ ridgelineOverlap: overlap });
+    const { points } = series[0].renderItem(
+      { dataIndex: 0 },
+      ridgelineApi(2),
+    ).shape;
+    // row 2 spans 100..150, so the baseline is at 150
+    expect(points[0][1]).toBe(150);
+    expect(points[points.length - 1][1]).toBe(150);
+    return Math.min(...points.map((point: number[]) => point[1]));
+  };
+  expect(peakY(0)).toBe(100);
+  expect(peakY(1)).toBe(50);
+});
+
+test('ridgeline adds blank rows so the first curve is not clipped', () => {
+  const { series, yAxis } = ridgelineOptions({ ridgelineOverlap: 1.5 });
+  expect(yAxis.data.slice(0, 2)).toEqual(['', '']);
+  expect(series[0].data[0].value[0]).toBe(2);
+});
+
+test('ridgeline handles empty and single-point densities', () => {
+  const draw = (density: DensityCurve) =>
+    ridgelineOptions({}, density).series[0].renderItem(
+      { dataIndex: 0 },
+      ridgelineApi(0),
+    );
+  expect(draw([])).toBeNull();
+  expect(draw([[1.5, 0]])).toEqual(expect.objectContaining({ type: 'circle' }));
+});
+
+test('ridgeline keeps partly visible curves when zooming and ignores the y-axis slider', () => {
+  const { dataZoom } = ridgelineOptions({ yAxisSlider: true });
+  expect(dataZoom).toEqual([
+    expect.objectContaining({ type: 'inside', filterMode: 'none' }),
+  ]);
+});
