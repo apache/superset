@@ -69,3 +69,21 @@ in-flight legacy deliveries and pointers before activation. Cache versioning
 isolates late legacy writes; it cannot upgrade an old worker's execution or make
 a mixed fleet safe. No global cache deletion is required. A rollback must retain
 the validated guarantee or disable the affected provider while it is repaired.
+
+
+## Successful results with NULL metrics
+
+An ungrouped semantic query can successfully return one row whose selected
+numeric metrics are all NULL. Chart responses provide the warning “No numeric
+metric values returned for this range.”; MCP `get_table` forwards it in its
+existing `warnings` list. The row and its NULL values are preserved. This is an
+observation about metric values, not evidence that the source has no rows: NULL
+can also reflect all-NULL inputs or an undefined calculation.
+
+Zero values, mixed NULL and non-NULL metrics, grouped results and truly empty
+results retain their existing behavior. Numeric types come from the provider's
+metric declarations, since an all-NULL integer column cannot be distinguished
+from an all-NULL string column by inspecting pandas values alone. Guidance is
+assembled after result-cache retrieval and does not alter native queries,
+aggregation, or cached values. If the advisory metric-type lookup fails with a
+classified provider fault, the successful result is kept without this guidance.
