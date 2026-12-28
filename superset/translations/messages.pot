@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 18:53-0800\n"
+"POT-Creation-Date: 2026-12-28 18:07+0900\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2252,7 +2252,7 @@ msgstr ""
 msgid "Already at this version"
 msgstr ""
 
-msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
+msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution, or to the ridgeline style to follow how that shape shifts across ordered groups."
 msgstr ""
 
 msgid "Also overwrite all assets (charts, datasets and databases)"
@@ -3305,7 +3305,7 @@ msgstr ""
 msgid "Box Plot"
 msgstr ""
 
-msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
+msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide. Ridgeline draws one curve per row on a shared value axis, which makes it easier to follow how a distribution shifts across ordered groups such as months."
 msgstr ""
 
 msgid "Break"
@@ -3672,7 +3672,7 @@ msgstr ""
 msgid "Categories"
 msgstr ""
 
-msgid "Categories to group by on the x-axis."
+msgid "Categories to group by on the x-axis, or one row each in the ridgeline style."
 msgstr ""
 
 msgid "Category"
@@ -9023,6 +9023,9 @@ msgstr ""
 msgid "How do you want to enter service account credentials?"
 msgstr ""
 
+msgid "How far each curve may extend into the rows above it. 0 keeps every curve inside its own row; 1 lets it reach one full row higher."
+msgstr ""
+
 msgid "How labels wider than the max width are shortened. \"Truncate\" cuts the label and adds an ellipsis. \"Break\" wraps the label onto additional lines."
 msgstr ""
 
@@ -11422,6 +11425,9 @@ msgstr ""
 msgid "No native filters affect this chart."
 msgstr ""
 
+msgid "No numeric metric values returned for this range."
+msgstr ""
+
 msgid "No partition column is set."
 msgstr ""
 
@@ -13801,6 +13807,9 @@ msgid "Rich Tooltip"
 msgstr ""
 
 msgid "Rich tooltip"
+msgstr ""
+
+msgid "Ridgeline"
 msgstr ""
 
 msgid "Right"
@@ -16626,6 +16635,10 @@ msgstr ""
 msgid "The canvas could not be created."
 msgstr ""
 
+#, python-format
+msgid "The canvas could not be renamed: %s"
+msgstr ""
+
 msgid "The canvas is ready. Everything on the dashboard was carried over."
 msgstr ""
 
@@ -16636,10 +16649,6 @@ msgid "The canvas was replaced since this draft started, so all your changes wer
 msgstr ""
 
 msgid "The canvas was saved after its history loaded, so the restore was cancelled to keep that save. Reload the history and choose the version to restore again."
-msgstr ""
-
-#, python-format
-msgid "The canvas could not be renamed: %s"
 msgstr ""
 
 #, python-format
@@ -22391,10 +22400,6 @@ msgstr[0] ""
 msgstr[1] ""
 
 msgid "№"
-msgstr ""
-
-#: superset/common/query_actions.py
-msgid "No numeric metric values returned for this range."
 msgstr ""
 
 msgid "⌘ + click"
