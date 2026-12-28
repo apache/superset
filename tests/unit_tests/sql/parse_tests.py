@@ -22,12 +22,15 @@ import itertools
 import logging
 import re
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from typing import Any
 
 import pytest
 import sqlglot
 from pytest_mock import MockerFixture
 from sqlglot import Dialect, Dialects, exp, parse_one
+from sqlglot.generator import Generator
 from sqlglot.optimizer.scope import build_scope, Scope, ScopeType, traverse_scope
 from sqlglot.tokens import Token, TokenType
 
@@ -47,6 +50,7 @@ from superset.sql.parse import (
     _find_table_sources,
     _get_select_trailing_child,
     _is_snowflake_nextval_column,
+    _normalized_generator,
     _projection_end,
     _public_comment_table,
     _token_gaps,
@@ -9758,10 +9762,86 @@ def test_sqlstatement_format_preserves_multi_arg_distinct(engine: str) -> None:
     executor path; the metric-expression path is covered by
     ``test_sanitize_clause``.
     """
+    dialect = SQLGLOT_DIALECTS[engine]
+    generator = _normalized_generator(dialect, pretty=True, comments=True)
+    assert generator.MULTI_ARG_DISTINCT
     sql = "SELECT DISTINCT_AVG(DISTINCT a, b) FROM t"
     formatted = SQLScript(sql, engine).format()
     assert "DISTINCT_AVG(DISTINCT a, b)" in formatted
     assert "CASE WHEN" not in formatted
+
+
+def test_sqlstatement_format_reuses_generator_class(mocker: MockerFixture) -> None:
+    """SQLGlot retains a dispatch table for every generator class it sees."""
+    statement = SQLStatement("SELECT a FROM t", "postgresql")
+    dispatch = mocker.patch("sqlglot.generator._DISPATCH_CACHE", {})
+    for _ in range(1_000):
+        statement.format()
+    assert len(dispatch) == 1
+
+
+def test_normalized_generator_isolates_options() -> None:
+    """Dialects with the same generator class still need independent instances."""
+    first = _normalized_generator(Dialects.POSTGRES, pretty=True, comments=False)
+    dialect = Dialect.get_or_raise(Dialects.POSTGRES)
+    second = _normalized_generator(dialect, pretty=False, comments=True)
+
+    assert type(first) is type(second)
+    assert first is not second
+    assert second.dialect is dialect
+    assert (first.pretty, first.comments) == (True, False)
+    assert (second.pretty, second.comments) == (False, True)
+
+
+def test_normalized_generator_concurrent_first_use() -> None:
+    """Count class creations even if a racing caller discards its subclass."""
+    created: list[type[Generator]] = []
+
+    class ColdGenerator(Generator):
+        def __init_subclass__(cls) -> None:
+            created.append(cls)
+
+    dialect = Dialect()
+    dialect.generator_class = ColdGenerator
+    barrier = Barrier(8)
+
+    def build() -> Generator:
+        barrier.wait(timeout=5)
+        return _normalized_generator(dialect, pretty=True, comments=True)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futures = [pool.submit(build) for _ in range(8)]
+    generators = [future.result() for future in futures]
+    assert len(created) == 1
+    assert all(type(generator) is created[0] for generator in generators)
+    assert len({id(generator) for generator in generators}) == 8
+
+
+def test_repeated_dry_runs_recheck_rls_and_mutations(mocker: MockerFixture) -> None:
+    """Reusing a generator class must not reuse a previous dry run's SQL."""
+    from superset_core.queries.types import QueryOptions, QueryStatus
+
+    from superset.models.core import Database
+
+    database = Database(database_name="db", sqlalchemy_uri="mysql://", allow_dml=False)
+    mocker.patch.object(database, "get_default_schema_for_query", return_value="sales")
+    connect = mocker.patch.object(database, "get_raw_connection")
+    predicates = mocker.patch("superset.utils.rls.get_rls_predicates")
+    options = QueryOptions(dry_run=True)
+    for tenant in (7, 9):
+        rule = f"tenant_id = {tenant}"
+        predicates.return_value = ({Table("orders", "sales"): [rule]}, None)
+        result = database.execute("SELECT amount FROM orders", options)
+        assert result.status == QueryStatus.SUCCESS
+        sql = result.statements[0].executed_sql
+        assert rule in sql
+        assert sql.count("tenant_id") == 1
+
+        # MySQL regenerates SELECT INTO as CREATE TABLE AS SELECT.
+        result = database.execute("SELECT amount INTO t FROM orders", options)
+        assert result.status == QueryStatus.FAILED
+        assert "does not allow for DDL/DML" in (result.error_message or "")
+    connect.assert_not_called()
 
 
 @with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)

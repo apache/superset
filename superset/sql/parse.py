@@ -21,6 +21,7 @@ import copy
 import enum
 import logging
 import re
+import threading
 import urllib.parse
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
@@ -587,6 +588,10 @@ class CTASMethod(enum.Enum):
     VIEW = enum.auto()
 
 
+_NORMALIZED_GENERATOR_CLASSES: dict[type[Generator], type[Generator]] = {}
+_NORMALIZED_GENERATOR_LOCK = threading.Lock()
+
+
 def _normalized_generator(
     dialect_name: DialectType,
     *,
@@ -605,11 +610,15 @@ def _normalized_generator(
     do not transpile — so the emulation is undesirable here.
     """
     dialect = Dialect.get_or_raise(dialect_name)
-    normalized_cls = type(
-        f"Normalized{dialect.generator_class.__name__}",
-        (dialect.generator_class,),
-        {"MULTI_ARG_DISTINCT": True},
-    )
+    base = dialect.generator_class
+    # SQLGlot retains a dispatch table per generator class for the process lifetime.
+    with _NORMALIZED_GENERATOR_LOCK:
+        normalized_cls = _NORMALIZED_GENERATOR_CLASSES.get(base)
+        if normalized_cls is None:
+            normalized_cls = type(
+                f"Normalized{base.__name__}", (base,), {"MULTI_ARG_DISTINCT": True}
+            )
+            _NORMALIZED_GENERATOR_CLASSES[base] = normalized_cls
     return normalized_cls(dialect=dialect, pretty=pretty, comments=comments)
 
 
