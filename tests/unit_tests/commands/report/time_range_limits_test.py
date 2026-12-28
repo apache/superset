@@ -33,6 +33,7 @@ from freezegun import freeze_time
 from pytest_mock import MockerFixture
 
 from superset.extensions import feature_flag_manager
+from superset.tasks.utils import naive_utcnow
 from superset.time_range_limits.policy import FEATURE_FLAG
 from superset.utils import json
 from tests.fixtures.time_range_policy import days_policy as policy
@@ -139,6 +140,12 @@ def report(
     from superset.subjects.types import SubjectType
 
     editor = User(id=1, email=EDITOR, first_name="O", last_name="W")
+    if isinstance(source, Dashboard):
+        # These cases are about time range limits, not stale references, so the
+        # dashboard declares every native filter the report pins. Without this
+        # the report is refused for referring to a filter that no longer
+        # exists, before any limit is ever checked.
+        _declare_pinned_filters(source, extra or {})
     return ReportSchedule(
         id=1,
         name="Weekly",
@@ -166,6 +173,26 @@ def report(
         ),
         **fields,
     )
+
+
+def _declare_pinned_filters(board: Any, extra: dict[str, Any]) -> None:
+    """Add any filter id the report's stored ``extra`` pins to the dashboard."""
+    state = extra.get("dashboard")
+    native_filters = state.get("nativeFilters") if isinstance(state, dict) else None
+    if not isinstance(native_filters, list):
+        return
+    metadata = json.loads(board.json_metadata)
+    configuration = metadata.get("native_filter_configuration") or []
+    declared = {entry.get("id") for entry in configuration if isinstance(entry, dict)}
+    for native_filter in native_filters:
+        if not isinstance(native_filter, dict):
+            continue
+        filter_id = native_filter.get("nativeFilterId")
+        if isinstance(filter_id, str) and filter_id not in declared:
+            configuration.append({"id": filter_id})
+            declared.add(filter_id)
+    metadata["native_filter_configuration"] = configuration
+    board.json_metadata = json.dumps(metadata)
 
 
 def stored_time_filter(value: str, **dashboard_state: Any) -> dict[str, Any]:
@@ -280,7 +307,7 @@ def run(
         else execute.ReportNotTriggeredErrorState
     )
     try:
-        state_class(schedule, datetime.utcnow(), uuid4()).next()
+        state_class(schedule, naive_utcnow(), uuid4()).next()
     except Exception as ex:  # pylint: disable=broad-except
         result.error = ex
     return result
@@ -2083,7 +2110,7 @@ def test_error_grace_holds_back_second_email(
         result = run(
             mocker,
             report(chart(11), last_state=ReportState.ERROR),
-            error_notice_at=datetime.utcnow() - timedelta(hours=1),
+            error_notice_at=naive_utcnow() - timedelta(hours=1),
         )
 
     assert result.logs == [("Working", None), ("Error", GUARD)]

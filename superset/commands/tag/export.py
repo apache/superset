@@ -17,7 +17,8 @@
 # isort:skip_file
 
 
-from typing import Any, Callable, List, Optional, Union
+from typing import Any, Optional, Union
+from collections.abc import Callable
 from collections.abc import Iterator
 
 import yaml
@@ -40,8 +41,8 @@ class ExportTagsCommand(ExportModelsCommand):
         model_ids: Optional[list[int]] = None,
         export_related: bool = True,
         *,
-        dashboard_ids: Optional[Union[int, List[Union[int, str]]]] = None,
-        chart_ids: Optional[Union[int, List[Union[int, str]]]] = None,
+        dashboard_ids: Optional[Union[int, list[Union[int, str]]]] = None,
+        chart_ids: Optional[Union[int, list[Union[int, str]]]] = None,
     ):
         super().__init__(model_ids=model_ids or [], export_related=export_related)
         self.dashboard_ids = dashboard_ids
@@ -90,8 +91,8 @@ class ExportTagsCommand(ExportModelsCommand):
 
     @staticmethod
     def _merge_tags(
-        dashboard_tags: List[dict[str, Any]], chart_tags: List[dict[str, Any]]
-    ) -> List[dict[str, Any]]:
+        dashboard_tags: list[dict[str, Any]], chart_tags: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
         tags_dict = {tag["tag_name"]: tag for tag in dashboard_tags}
 
         for tag in chart_tags:
@@ -102,8 +103,8 @@ class ExportTagsCommand(ExportModelsCommand):
 
     @staticmethod
     def _file_content(
-        dashboard_ids: Optional[Union[int, List[Union[int, str]]]] = None,
-        chart_ids: Optional[Union[int, List[Union[int, str]]]] = None,
+        dashboard_ids: Optional[Union[int, list[Union[int, str]]]] = None,
+        chart_ids: Optional[Union[int, list[Union[int, str]]]] = None,
     ) -> str:
         payload: dict[str, list[dict[str, Any]]] = {"tags": []}
 

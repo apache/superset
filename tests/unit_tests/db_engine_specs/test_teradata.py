@@ -45,8 +45,17 @@ def test_teradata_epoch_to_dttm() -> None:
     "time_grain,expected",
     [
         (None, "ts"),
-        ("PT1M", "TRUNC(CAST(ts as DATE), 'MI')"),
-        ("PT1H", "TRUNC(CAST(ts as DATE), 'HH')"),
+        (
+            "PT1M",
+            "CAST(CAST(ts AS DATE) AS TIMESTAMP(0))"
+            " + CAST(EXTRACT(HOUR FROM CAST(ts AS TIMESTAMP)) AS INTERVAL HOUR)"
+            " + CAST(EXTRACT(MINUTE FROM CAST(ts AS TIMESTAMP)) AS INTERVAL MINUTE)",
+        ),
+        (
+            "PT1H",
+            "CAST(CAST(ts AS DATE) AS TIMESTAMP(0))"
+            " + CAST(EXTRACT(HOUR FROM CAST(ts AS TIMESTAMP)) AS INTERVAL HOUR)",
+        ),
         ("P1D", "TRUNC(CAST(ts as DATE), 'DDD')"),
         ("P1W", "TRUNC(CAST(ts as DATE), 'IW')"),
         ("P1M", "TRUNC(CAST(ts as DATE), 'MONTH')"),

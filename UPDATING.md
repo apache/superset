@@ -24,6 +24,27 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [47807](https://github.com/apache/superset/pull/47807): **Breaking:** JWT access and
+  refresh tokens, API keys and MCP bearer tokens follow a user's sign-out time
+  the way browser sessions do: after a password change or reset, an admin
+  ending the user's sessions, or a disable, a credential issued before that
+  moment is refused. Token issue times are in whole seconds and the sign-out
+  time is rounded up to the next second, so a token from a login in the same
+  second as the sign-out is refused too. Scripts that change a password and log
+  straight back in may need to wait one second before logging in. API keys are
+  compared by their creation time, which is stored in the server's local time,
+  so Superset processes sharing a metadata database must run with the same `TZ`.
+  External MCP bearer tokens must include a usable `iat` claim in epoch seconds
+  for users with a recorded sign-out time. A missing or invalid issue time,
+  including an `iat` more than 30 seconds ahead of the server clock, is treated
+  as unknown and refused for those users.
+
+- Amazon Redshift columns whose date format is `epoch_ms` or `epoch_us` now
+  keep their sub-second part when converted to timestamps. Previously an
+  integer column was divided by 1000 in integer arithmetic (twice for
+  `epoch_us`), which kept whole seconds only. Existing charts on such columns may show different timestamps or
+  groupings, and cached results may show the old values until they expire.
+
 - With the `CANVAS` flag enabled (off by default), new or changed format-bearing widget props reject
   malformed literal d3 number formats and `formatDate` arguments without a
   percent directive or a supported named format (an empty format still means
@@ -81,14 +102,42 @@ assists people when migrating to a new version.
 - The MCP `get_table` tool, given a time range but no `time_column` on a
   semantic view, applies the range to the one temporal dimension in
   `dimensions`, else the view's default time dimension, else the only temporal
-  dimension the selected metrics can reach, and names the column in
-  `warnings`. It used to take the first temporal dimension in the view's
-  catalog, which could be one the metrics aren't measured by. A view with
+  dimension the selected metrics and dimensions can reach, and names the
+  column in `warnings`. It used to take the first temporal dimension in the
+  view's catalog, which could be one the metrics aren't measured by. A view with
   several such dimensions and no default now gets a `ValidationError` with
   `error_code="INVALID_QUERY"` that lists them; set `time_column`. When the
-  metrics can reach no temporal dimension, the refusal reports
+  selection can reach no temporal dimension, the refusal reports
   `error_code="UNRELATED_FIELDS"`. `time_range="No filter"` filters nothing and
   is not applied to any dimension.
+- [48510](https://github.com/apache/superset/pull/48510): **Breaking:** an
+  overwrite import refused because it changes a database's connection without
+  the database password, or its SSH tunnel endpoint without the tunnel
+  credentials, returns HTTP 400 instead of 500, as the Secure Extra refusal
+  already did. This applies to database import (`/api/v1/database/import/`),
+  assets import (`/api/v1/assets/import/`) and dashboard import with
+  `overwrite_all` (`/api/v1/dashboard/import/`). An OAuth2 endpoint change
+  without the client secret still returns 422 from these routes. An import
+  whose database file has a masked value in a plain `encrypted_extra` ("Must
+  provide value for masked_encrypted_extra field") also returns 400 instead of
+  500, with or without overwrite, from those three routes and from chart,
+  dataset and saved query import (`/api/v1/chart/import/`,
+  `/api/v1/dataset/import/`, `/api/v1/saved_query/import/`). Code that calls
+  the lower-level `import_database` helper directly gets `ImportRefusedError`,
+  a subclass of `ImportFailedError`, for all five refusals. What gets refused
+  is unchanged.
+- [48373](https://github.com/apache/superset/pull/48373): On a dataset with a
+  timezone (`"timezone"` in its extra settings), relative time ranges such as
+  `Current day`, `Last week` or `now` are now resolved on that timezone's clock
+  instead of the server's, before the bounds are converted to UTC. Before, the
+  server's date and time were read as the dataset's local ones. So during the
+  hours when the dataset's date differs from the server's, saved charts returned
+  the wrong day's rows, and ranges ending at `now` were shifted by the zone's UTC
+  offset. In those hours, such charts, and the scheduled reports built on them,
+  now return different rows than before. Results cached before the upgrade are
+  served until they expire. Time comparisons, annotation layers sourced from a
+  chart, and the time range limits checks of chart queries use the same clock.
+  Datasets without a timezone are unaffected.
 - [47805](https://github.com/apache/superset/pull/47805): **Breaking:** an
   overwrite import that changes a database's OAuth2 endpoints (authorization
   request, token request or redirect URI) while leaving the client secret
@@ -101,11 +150,29 @@ assists people when migrating to a new version.
   connection has Secure Extra secrets, the same way an edit through the
   database API is. Include the Secure Extra for the new connection in the
   bundle, or update the connection first.
+- [48318](https://github.com/apache/superset/pull/48318): **Breaking:** The keys of
+  `encrypted_extra_secrets` on the import endpoints must each name one field,
+  using only field names and single list positions (`$.a.b`, `$.a[0].b`). A
+  key with any other step is no longer accepted: a wildcard (`$.*`, `$.a[*]`),
+  a descendant step (`$..secret`), a slice (`$.a[0:2].b`), several names or
+  positions in one step (`$.a,b`, `$.a[0,1].b`), a union (`$.a|b`), a `where`
+  clause (`$.a where $.b`), the `` `this` `` and `` `parent` `` operators, or the root after
+  the start of the key (`$.a.$.b`). A field named exactly `*` can't be set
+  through a key either, however it is quoted (`$."*"`). That file fails with a
+  validation error on `encrypted_extra_secrets` instead of the value being
+  written to every match. Scripts that pass such a key should
+  send one key per field instead, for example
+  `$.credentials_info.private_key`, the form the `Must provide value for
+  masked_encrypted_extra field` error names. Keys longer than 256 characters
+  are refused the same way. The validation error for a refused key now says
+  what is wrong with it, in place of the fixed `Each key must be a JSONPath to
+  an object field.`
 - [48287](https://github.com/apache/superset/pull/48287): An overwrite import
   that changes only a database's engine parameters (`engine_params` in `extra`,
   for example `pool_size` or a timeout) with no database password supplied is
-  now refused, as one that changes the SQLAlchemy URI already was. Supply the
-  password with the import, or update the connection first.
+  now refused, as one that changes the SQLAlchemy URI already was. A stored
+  `extra` that isn't a JSON object counts as changed. Supply the password with
+  the import, or update the connection first.
 - [48425](https://github.com/apache/superset/pull/48425): **Breaking:** when
   Superset builds a chart's query on the server from saved form data (the MCP
   chart tools, the dashboard Excel export, and the query context generated for
@@ -120,6 +187,26 @@ assists people when migrating to a new version.
   `superset charts backfill-query-context`) are not rewritten: paths that read
   the stored context keep the ascending order until the chart is re-saved in
   Explore.
+- [48608](https://github.com/apache/superset/pull/48608): **Breaking:** two
+  sort-direction defaults change:
+  - The Table and Table V2 `buildQuery` (`@superset-ui/plugin-chart-table`,
+    `@superset-ui/plugin-chart-ag-grid-table`) now sort a Sort-by metric
+    descending when the form data has no `order_desc`, the control's default.
+    They used to sort ascending. Explore and dashboards fill in the control's
+    default before building the query, so they are unaffected. Code that
+    calls `buildQuery` directly, or `ChartClient` / `ChartDataProvider` with
+    form data that leaves `order_desc` out, gets descending order now (and,
+    with a row limit, possibly different rows). Pass `order_desc: false` to
+    keep ascending.
+  - On the server paths listed under 48425 above, a Pivot Table, Handlebars,
+    Bubble or ECharts timeseries chart saved with `order_desc: null` now sorts
+    its sort metric ascending, and a timeseries series limit keeps the lowest
+    series, as on dashboards and from a direct `buildQuery`. It used to be
+    descending. Explore replaces a null with the control's default, so it
+    shows descending there, and saving the chart from Explore stores `true`.
+    A missing `order_desc` still sorts descending. On a Mixed Chart, query B
+    with no saved `order_desc_b` now takes that control's default,
+    descending, as on dashboards, rather than query A's direction.
 - [47012](https://github.com/apache/superset/pull/47012): Custom dashboard CSS
   can no longer reference absolute or protocol-relative URLs (`url(https://...)`,
   `url(//...)`, or a string URL inside `image-set(...)`), matching the existing
@@ -213,15 +300,23 @@ assists people when migrating to a new version.
   autocommit on, so turn off any client setting that opens a transaction
   automatically. If the metadata tables aren't on the default `search_path`,
   use the schema-qualified name the check prints in the `DROP`, and
-  `ON <schema>.ab_user` in the `CREATE`.
-- Import failures on the chart, dataset, database and saved-query
+  `ON <schema>.ab_user` in the `CREATE`. Installs that track `master` and are
+  already stamped at `f72b6e9c104a` can have the same problem with
+  `idx_oauth2_tokens_database_id`: if the check lists it, drop it the same way
+  and run
+  `CREATE INDEX CONCURRENTLY idx_oauth2_tokens_database_id ON database_user_oauth2_tokens (database_id)`
+  (`ON <schema>.database_user_oauth2_tokens` if the tables aren't on the default `search_path`).
+- **Breaking:** Import failures on the chart, dataset, database and saved-query
   `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
   one of those bundles, are reported the way dashboard imports have been since
   #46394. A failure Superset recognizes (an invalid asset, a missing driver, a
   connection, credential or catalog problem) now returns 400 instead of 500,
   and a permission failure returns 403. The message names the failing file or
-  import step (charts are imported together and reported as `chart bundle`),
-  says how to recover, and carries a reference to the server log entry.
+  import step (charts are imported together and reported as `chart bundle`; a
+  dataset's data load that fails after a bundle's files are imported is
+  reported against that dataset's file, and a database error there returns 400
+  like one during the import step), says how to recover, and carries a
+  reference to the server log entry.
   Unexpected errors still return 500. The dataset endpoint still returns 422
   for a catalog its connection does not allow; the same failure inside a chart
   or database bundle returns 400. Code calling the import commands directly
@@ -235,7 +330,19 @@ assists people when migrating to a new version.
   `DataError` (#47356), or a driver error the database's engine spec maps to an
   unknown column, table, schema or object or a syntax error, such as SQLite's
   `no such column` (#47987). The 422 body carries the driver's message.
-  Connection and other server-side failures still return 500.
+  Connection and other server-side failures while running the dataset's SQL
+  still return 500. A failure to read a physical table's metadata (for example
+  a SQLite database file that can't be opened) returns 422 "Dataset could not
+  be updated.", as it did before.
+- `PUT /api/v1/dataset/<pk>?override_columns=true` saves the update before it
+  refreshes the columns. When that refresh fails on the dataset's own SQL, the
+  response is now the same 422 `/refresh` returns, instead of 400, and when it
+  fails to read the table's metadata it is still 422. Both say the dataset was
+  saved but its columns were not refreshed, carry `"saved": true`, and send
+  the saved version's `ETag`, which a client can use as `If-Match` on its next
+  save. Any other refresh failure, such as a connection failure, keeps its
+  previous status and message, and its response also carries `"saved": true`
+  and that `ETag`.
 - The bootstrap payload (`menu_data.navbar_right.version_string`) now includes
   the release version string for signed-in users only; for anonymous users,
   such as on the login page, it is an empty string. The `/version` endpoint is
@@ -251,6 +358,26 @@ assists people when migrating to a new version.
   database, catalog and schema, so a physical dataset cannot be registered
   while the same-named virtual one exists), register a physical dataset for the
   table, and grant the role `datasource_access` on it.
+- `DISALLOWED_SQL_FUNCTIONS` adds the PostgreSQL functions `pg_stat_file`,
+  `pg_ls_logdir`, `pg_ls_waldir`, `pg_ls_tmpdir`, `pg_ls_archive_statusdir`,
+  `pg_ls_logicalsnapdir`, `pg_ls_logicalmapdir`, `pg_ls_replslotdir` and
+  `pg_ls_summariesdir`; the MySQL UDFs `sys_exec`, `sys_eval`, `sys_get` and
+  `sys_set`; the SQL Server row-set providers `openrowset`, `opendatasource`
+  and `openquery`; and the ClickHouse table functions `azureBlobStorage`,
+  `azureBlobStorageCluster`, `redis`, `sqlite`, `cosn`, the `iceberg*` family
+  (`iceberg`, `icebergS3`, `icebergAzure`, `icebergHDFS`, `icebergLocal`,
+  their `*Cluster` forms and `icebergCluster`) and the `deltaLake*` family (`deltaLake`,
+  `deltaLakeS3`, `deltaLakeAzure`, `deltaLakeLocal`, and the `*Cluster`
+  forms of the others). New `hive`, `spark` and `databricks` entries name
+  the JVM reflection functions `reflect`, `java_method` and `try_reflect`. The
+  `mysql` and `clickhouse` additions also apply to the `mariadb` and
+  `clickhousedb` keys. Saved queries, charts and virtual datasets that call
+  these are refused in SQL Lab and Charts after upgrading. To keep them,
+  override `DISALLOWED_SQL_FUNCTIONS` in `superset_config.py` and drop the
+  entries you need from every key the engine spec inherits (for example both
+  `spark` and `hive`, or both `mariadb` and `mysql`); deployments that replace
+  the dict wholesale should add the new engine keys themselves if they want
+  these defaults.
 - Embedded guest chart-data requests that do not resolve to a saved chart
   (native filter values, Drill By, Drill to Detail and the layer charts of a
   deck.gl Multiple Layers chart) now have `extras.where` / `extras.having`
@@ -524,6 +651,14 @@ assists people when migrating to a new version.
   has both will lose the Light / Dark / Match system selector on upgrade, and
   users who had chosen dark mode are returned to light mode. Define
   `THEME_DARK` again to keep dark mode available.
+
+- A report whose dashboard native filter was deleted no longer delivers
+  anyway. Such a report is refused at execution time and its run is recorded as
+  an error rather than a success that quietly sends the unfiltered dashboard.
+  Switching a report back on is also rejected until it refers to filters and
+  tabs that still exist. Reports carrying a stale filter that previously
+  appeared to succeed will start reporting the error instead; repoint or remove
+  the filter to restore delivery.
 
 - The default Superset Docker image now uses Python 3.12.
 - [47111](https://github.com/apache/superset/pull/47111): The `pip` bundled with the system Python is
@@ -816,6 +951,13 @@ assists people when migrating to a new version.
   The old `"Query execution failed:"` and `"Database error:"` message prefixes
   are removed. Clients matching error types or message prefixes should handle
   these changes.
+
+- Chart-data requests with `result_type=samples` on a semantic view return
+  HTTP 400 instead of returning rows where the provider previously allowed it.
+  Semantic views do not expose raw row samples; use a dataset for raw rows.
+  Unsupported `samples` and `drill_detail` requests, including per-query
+  overrides, are refused before contribution totals or async task submission
+  rather than accepting async work with HTTP 202 and failing later.
 
 - Some semantic view refusals now say what to change. A query that groups,
   orders or ranks by a dimension its metrics can't be combined with names that
@@ -1263,6 +1405,13 @@ assists people when migrating to a new version.
   on Teradata will regroup, and cached results may show the old buckets until
   they expire.
 
+- The `Minute` and `Hour` time grains for Teradata now return a `TIMESTAMP(0)`
+  truncated to the minute or hour. Previously they used
+  `TRUNC(CAST(... AS DATE), 'MI')` and `'HH'`, and a `DATE` has no time of
+  day, so both grains grouped rows by day. Existing Minute- and Hour-grain
+  charts on Teradata will show one bucket per minute or hour instead of one per
+  day, and cached results may show the old buckets until they expire.
+
 - The `Week` time grain for Denodo now uses `TRUNC(..., 'IW')`, so weeks
   always start on Monday, as they do for Oracle and Teradata above. Previously
   `'W'` aligned weeks to the weekday of the 1st of each month, so the week
@@ -1282,6 +1431,14 @@ assists people when migrating to a new version.
   row into the next bucket (with a Month grain, `2026-01-20` showed up under
   February). Existing time-series charts on Ocient will regroup, and cached
   results may show the old buckets until they expire.
+
+- YugabyteDB columns whose date format is `epoch_ms` or `epoch_us` are now
+  converted to timestamps the same way as on PostgreSQL. Previously the value
+  was integer-divided by 1000, which dropped the milliseconds and moved every
+  pre-1970 value into the next second, so `-1` ms showed up as
+  `1970-01-01 00:00:00` instead of `1969-12-31 23:59:59.999`. Existing charts
+  on such columns may regroup at fine time grains and before 1970, and cached
+  results may show the old values until they expire.
 
 - [45929](https://github.com/apache/superset/pull/45929): Partition filter
   mapping (`PARTITION_FILTER_MAPPING`) only applies on engines whose spec sets
@@ -1622,6 +1779,11 @@ assists people when migrating to a new version.
   the default for independently supplied time-range bounds. No chart migration
   or compatibility shim is applied. The provider conformance kit validates the
   optional declaration and its stability across equivalent catalog reloads.
+- [47963](https://github.com/apache/superset/pull/47963): Webhook reports in the
+  Text format now include the chart's table in the payload, as `embedded_data`,
+  so request bodies grow with the chart's row limit. If the table can't be
+  converted to JSON, the webhook isn't sent and the failure is recorded in the
+  report's execution log.
 
 ### Dashboard layout chart access
 
@@ -3990,7 +4152,7 @@ The migration is transactional (all-or-nothing) and idempotent — it can be saf
 
 **Flag-toggle caveat:** the soft-delete visibility filter is evaluated per query while the flag is on. If datasets are soft-deleted during a flag-on window and the flag is later turned **off**, those rows reappear as live datasets in all lists, lookups, and relationship loads (including charts that reference them). The `POST /<uuid>/restore` endpoint and the `dataset_deleted_state` list filter remain functional regardless of the flag, deliberately, so rows soft-deleted during a flag-on window stay discoverable and restorable after a rollback of the flag.
 
-**Flag-independent parts of this work** (active even with `SOFT_DELETE` off): the restore endpoint and deleted-state filter (above); the database-deletion guard counting soft-deleted datasets; the `get_or_create_dataset` soft-deleted-twin pre-check; the combined datasource listing (`GET /api/v1/datasource/...`) always excluding soft-deleted datasets; the chart list's text search (`chart_all_text`) never matching a chart by the name of an archived semantic view (so after turning the flag off, an archived view reappears in lists but searching charts by its name does not find them); and the two uniqueness-validation changes documented at the end of this section. Everything else — the soft DELETE itself and the visibility filtering — is flag-gated.
+**Flag-independent parts of this work** (active even with `SOFT_DELETE` off): the restore endpoint and deleted-state filter (above); the database-deletion guard counting soft-deleted datasets; the `get_or_create_dataset` soft-deleted-twin pre-check; the combined datasource listing (`GET /api/v1/datasource/...`) always excluding soft-deleted datasets; the chart list's text search (`chart_all_text`) never matching a chart by the name of a soft-deleted dataset or an archived semantic view (so after turning the flag off, such a dataset or view is queryable again, but searching charts by its name still does not find them); and the two uniqueness-validation changes documented at the end of this section. Everything else — the soft DELETE itself and the visibility filtering — is flag-gated.
 
 With the flag enabled: `DELETE /api/v1/dataset/<id>` no longer hard-deletes the dataset (the bulk-delete endpoint behaves the same way). The row is marked with a `deleted_at` timestamp and hidden from all list, detail, and lookup endpoints. Datasets in this state are excluded from default queries and from relationship loads (e.g. `database.tables`).
 
@@ -4411,11 +4573,11 @@ See `superset/mcp_service/PRODUCTION.md` for deployment guides.
 
   # After (Superset 6.x) - Option 1: Use theme system (recommended)
   THEME_DEFAULT = {
-    "token": {
-      "brandAppName": "My Custom App",  # Window titles
-      "brandLogoAlt": "My Custom App",  # Logo alt text
-      "brandLogoUrl": "/static/assets/images/custom_logo.png"
-    }
+      "token": {
+          "brandAppName": "My Custom App",  # Window titles
+          "brandLogoAlt": "My Custom App",  # Logo alt text
+          "brandLogoUrl": "/static/assets/images/custom_logo.png",
+      }
   }
 
   # After (Superset 6.x) - Option 2: Temporary fallback
@@ -4429,18 +4591,18 @@ See `superset/mcp_service/PRODUCTION.md` for deployment guides.
   - **Before:**
   ```python
   CUSTOM_FONT_URLS = [
-    "https://fonts.example.com/myfont.css",
+      "https://fonts.example.com/myfont.css",
   ]
   ```
   - **After:**
   ```python
   THEME_DEFAULT = {
-    "token": {
-      "fontUrls": [
-        "https://fonts.example.com/myfont.css",
-        ],
-        # ... other tokens
-    }
+      "token": {
+          "fontUrls": [
+              "https://fonts.example.com/myfont.css",
+          ],
+          # ... other tokens
+      }
   }
   ```
 

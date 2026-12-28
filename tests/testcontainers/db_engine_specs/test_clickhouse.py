@@ -165,8 +165,8 @@ def test_physical_table_metadata_serializes_expression_columns(
     database.db_engine_spec = ClickHouseConnectEngineSpec
     database.get_dialect.return_value = engine.dialect
     database.get_extra.return_value = {}
-    database.get_columns.side_effect = (
-        lambda table: ClickHouseConnectEngineSpec.get_columns(inspect(engine), table)
+    database.get_columns.side_effect = lambda table: (
+        ClickHouseConnectEngineSpec.get_columns(inspect(engine), table)
     )
 
     columns = get_physical_table_metadata(
