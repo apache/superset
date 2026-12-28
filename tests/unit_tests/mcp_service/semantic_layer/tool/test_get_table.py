@@ -4055,6 +4055,36 @@ def test_view_metric_expression_schema_allows_non_sql() -> None:
     assert "may not be SQL" in description
 
 
+@pytest.mark.parametrize("already_present", [False, True])
+def test_get_table_forwards_query_warning_without_changing_nulls(
+    already_present: bool,
+) -> None:
+    """MCP shares chart guidance without mutating request-resolution warnings."""
+    from superset.mcp_service.semantic_layer.schemas import GetTableRequest
+
+    guidance: str = "No numeric metric values returned for this range."
+    warnings: list[str] = ["Existing warning"] + ([guidance] if already_present else [])
+    original: list[str] = warnings.copy()
+    response: GetTableResponse = get_table_module._build_response(
+        GetTableRequest(dataset_id=42, metrics=["revenue"]),
+        True,
+        "metrics",
+        {
+            "data": [{"revenue": None}],
+            "colnames": ["revenue"],
+            "coltypes": [GenericDataType.NUMERIC],
+            "rowcount": 1,
+            "warning": guidance,
+        },
+        1,
+        warnings,
+    )
+    assert response.warnings == ["Existing warning", guidance]
+    assert response.data == [{"revenue": None}]
+    assert response.row_count == 1
+    assert warnings == original
+
+
 def _add_temporal_dimension(view: MagicMock, name: str) -> None:
     """Expose another temporal dimension, listed before the existing ones."""
     view.columns.insert(0, _make_column(name, True))

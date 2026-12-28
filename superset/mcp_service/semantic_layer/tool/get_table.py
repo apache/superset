@@ -715,6 +715,9 @@ def _build_response(
     completeness: _Completeness | None = None,
 ) -> GetTableResponse:
     """Format the query result into a GetTableResponse."""
+    query_warning: str | None = query_result.get("warning")
+    if query_warning and query_warning not in warnings:
+        warnings = [*warnings, query_warning]
     data = query_result.get("data", [])
     zone, naive = time_bounds_timezone(
         query_result.get("from_dttm"),
