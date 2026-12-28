@@ -61,7 +61,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Dict, TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from superset.mcp_service.chart.schemas import DataColumn
@@ -110,7 +110,7 @@ class OmittedFieldsBuilder:
     """
 
     def __init__(self) -> None:
-        self._fields: Dict[str, str] = {}
+        self._fields: dict[str, str] = {}
 
     def add_raw_field(
         self,
@@ -167,7 +167,7 @@ class OmittedFieldsBuilder:
             )
         return self
 
-    def build(self) -> Dict[str, str]:
+    def build(self) -> dict[str, str]:
         """Return the omission metadata dict."""
         return dict(self._fields)
 
@@ -362,7 +362,8 @@ def format_data_columns(  # noqa: C901
 
     Explicit temporal column names override both the authoritative coltypes and
     sample-based inference; omitting them preserves the resolved type.
-    ``display_labels`` maps raw names to configured labels; others are title-cased.
+    ``display_labels`` maps raw names to configured labels; others are title-cased
+    with single spaces.
     """
     # Local import breaks the chart.schemas ↔ response_utils circular dependency.
     from superset.mcp_service.chart.schemas import DataColumn  # noqa: PLC0415
@@ -418,7 +419,7 @@ def format_data_columns(  # noqa: C901
             DataColumn(
                 name=col_name,
                 display_name=(display_labels or {}).get(col_name)
-                or col_name.replace("_", " ").title(),
+                or " ".join(col_name.replace("_", " ").split()).title(),
                 data_type=data_type,
                 sample_values=sample_values,
                 null_count=null_counts[col_name],
