@@ -23,7 +23,6 @@ import {
   useMemo,
   useRef,
   useState,
-  KeyboardEvent,
   memo,
 } from 'react';
 
@@ -36,6 +35,7 @@ import {
   DataMaskStateWithId,
   DatasourceType,
   Filters,
+  handleKeyboardActivation,
   JsonObject,
   usePrevious,
 } from '@superset-ui/core';
@@ -153,11 +153,9 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
     [dispatch],
   );
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (event.key === 'Enter') {
-      setPopoverVisible(true);
-    }
-  };
+  const handleKeyDown = handleKeyboardActivation(() => {
+    setPopoverVisible(visible => !visible);
+  });
 
   const prevChart = usePrevious(chart);
   const prevChartStatus = prevChart?.chartStatus;
@@ -328,6 +326,7 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
             : t('Applied filters (%s)', filterCount)
         }
         aria-haspopup="true"
+        aria-expanded={popoverVisible}
         ref={popoverTriggerRef}
         className={cx(
           'filter-counts',

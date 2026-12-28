@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { KeyboardEvent, RefObject, useEffect } from 'react';
+import { KeyboardEvent, RefObject, useEffect, useRef } from 'react';
 import { useSelector } from 'react-redux';
 import { t } from '@apache-superset/core/translation';
 import { Menu, MenuProps } from '@superset-ui/core/components/Menu';
@@ -49,8 +49,19 @@ const DetailsPanelPopover = ({
   const activeTabs = useSelector<RootState>(
     state => state.dashboardState?.activeTabs,
   );
+  const isHoveringRef = useRef(false);
+  const openedByHoverRef = useRef(false);
+  const clickedSinceEnterRef = useRef(false);
+  const suppressNextCloseRef = useRef(false);
+
+  const resetInteractionState = () => {
+    openedByHoverRef.current = false;
+    clickedSinceEnterRef.current = false;
+    suppressNextCloseRef.current = false;
+  };
 
   useEffect(() => {
+    resetInteractionState();
     setPopoverVisible(false);
   }, [activeTabs, setPopoverVisible]);
 
@@ -73,8 +84,47 @@ const DetailsPanelPopover = ({
   };
 
   const closeAndFocusTrigger = () => {
+    resetInteractionState();
     popoverTriggerRef?.current?.focus();
     setPopoverVisible(false);
+  };
+
+  const handleMouseEnter = () => {
+    isHoveringRef.current = true;
+  };
+
+  const handleMouseLeave = () => {
+    isHoveringRef.current = false;
+    clickedSinceEnterRef.current = false;
+  };
+
+  const handleTriggerClickCapture = () => {
+    if (!popoverVisible) {
+      openedByHoverRef.current = false;
+      clickedSinceEnterRef.current = true;
+      suppressNextCloseRef.current = false;
+    } else if (openedByHoverRef.current) {
+      // Pin a hover-opened popover instead of immediately closing on first click.
+      openedByHoverRef.current = false;
+      suppressNextCloseRef.current = true;
+    } else {
+      resetInteractionState();
+    }
+  };
+
+  const handleOpenChange = (visible: boolean) => {
+    if (!visible && suppressNextCloseRef.current) {
+      suppressNextCloseRef.current = false;
+      return;
+    }
+    if (visible && !popoverVisible) {
+      openedByHoverRef.current =
+        !clickedSinceEnterRef.current && isHoveringRef.current;
+      clickedSinceEnterRef.current = false;
+    } else if (!visible) {
+      resetInteractionState();
+    }
+    setPopoverVisible(visible);
   };
 
   const menuItems: MenuProps['items'] = [];
@@ -155,12 +205,19 @@ const DetailsPanelPopover = ({
         minWidth: 200,
         maxWidth: 300,
       }}
-      trigger={['hover']}
+      trigger={['hover', 'click']}
       open={popoverVisible}
-      onOpenChange={visible => setPopoverVisible(visible)}
+      onOpenChange={handleOpenChange}
       placement="bottomRight"
     >
-      <span>{children}</span>
+      {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/mouse-events-have-key-events */}
+      <span
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+        onClickCapture={handleTriggerClickCapture}
+      >
+        {children}
+      </span>
     </NoAnimationDropdown>
   );
 };

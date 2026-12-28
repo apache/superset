@@ -17,7 +17,7 @@
  * under the License.
  */
 /// <reference types="@emotion/jest" />
-import { RefObject } from 'react';
+import { RefObject, useMemo, useState } from 'react';
 import {
   fireEvent,
   render,
@@ -417,4 +417,92 @@ test('keeps the popover between 200px and 300px wide', async () => {
     '.ant-dropdown',
   ) as HTMLElement;
   expect(overlay).toHaveStyle({ minWidth: '200px', maxWidth: '300px' });
+});
+
+const StatefulDetailsPanel = ({
+  initialOpen = false,
+  onHighlightFilterSource = jest.fn(),
+}: {
+  initialOpen?: boolean;
+  onHighlightFilterSource?: jest.Mock;
+}) => {
+  const [open, setOpen] = useState(initialOpen);
+  const baseProps = useMemo(() => {
+    const props = createKeyboardProps();
+    props.onHighlightFilterSource = onHighlightFilterSource;
+    return props;
+  }, [onHighlightFilterSource]);
+
+  return (
+    <DetailsPanel
+      {...baseProps}
+      popoverVisible={open}
+      setPopoverVisible={setOpen}
+    >
+      <button type="button" aria-expanded={open} aria-haspopup="true">
+        Filter status
+      </button>
+    </DetailsPanel>
+  );
+};
+
+test('Click opens the popover and second click closes it', async () => {
+  render(<StatefulDetailsPanel />, { useRedux: true });
+  const trigger = screen.getByRole('button', { name: 'Filter status' });
+
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+
+  await userEvent.click(trigger);
+  expect(await screen.findByRole('menu')).toBeInTheDocument();
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
+  await userEvent.click(trigger);
+  await waitFor(() =>
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument(),
+  );
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('Hover opens the popover and clicking immediately keeps it open', async () => {
+  render(<StatefulDetailsPanel />, { useRedux: true });
+  const trigger = screen.getByRole('button', { name: 'Filter status' });
+
+  await userEvent.hover(trigger);
+  expect(await screen.findByRole('menu')).toBeInTheDocument();
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
+  await userEvent.click(trigger);
+  expect(screen.getByRole('menu')).toBeInTheDocument();
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
+  // A subsequent click closes the now click-pinned popover.
+  await userEvent.click(trigger);
+  await waitFor(() =>
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument(),
+  );
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('Clicking opens popover and selecting a filter indicator highlights once and closes', async () => {
+  const onHighlightFilterSource = jest.fn();
+  render(
+    <StatefulDetailsPanel onHighlightFilterSource={onHighlightFilterSource} />,
+    { useRedux: true },
+  );
+  const trigger = screen.getByRole('button', { name: 'Filter status' });
+
+  await userEvent.click(trigger);
+  const indicator = await screen.findByText('Clinical Stage');
+  await userEvent.click(indicator);
+
+  expect(onHighlightFilterSource).toHaveBeenCalledTimes(1);
+  expect(onHighlightFilterSource).toHaveBeenCalledWith([
+    'PATH_TO_CLINICAL_STAGE',
+    'LABEL-clinical_stage',
+  ]);
+  expect(mockTriggerFocus).toHaveBeenCalled();
+  await waitFor(() =>
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument(),
+  );
 });

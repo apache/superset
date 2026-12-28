@@ -21,7 +21,13 @@ import { getSelectExtraFormData } from 'src/filters/utils';
 import { ReactNode } from 'react';
 import { Store } from 'redux';
 import { DatasourceType, Filters, NativeFilterType } from '@superset-ui/core';
-import { act, render } from 'spec/helpers/testing-library';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  userEvent,
+} from 'spec/helpers/testing-library';
 import {
   CHART_RENDERING_SUCCEEDED,
   CHART_UPDATE_SUCCEEDED,
@@ -48,8 +54,23 @@ jest.mock('src/dashboard/contexts/AutoRefreshContext', () => ({
 }));
 
 jest.mock('src/dashboard/components/FiltersBadge/DetailsPanel', () => {
-  const MockDetailsPanel = ({ children }: { children: ReactNode }) => (
-    <div data-test="mock-details-panel">{children}</div>
+  const MockDetailsPanel = ({
+    children,
+    popoverVisible,
+    setPopoverVisible,
+  }: {
+    children: ReactNode;
+    popoverVisible: boolean;
+    setPopoverVisible: (visible: boolean) => void;
+  }) => (
+    // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
+    <div
+      data-test="mock-details-panel"
+      data-popover-visible={String(popoverVisible)}
+      onClick={() => setPopoverVisible(!popoverVisible)}
+    >
+      {children}
+    </div>
   );
   return MockDetailsPanel;
 });
@@ -500,3 +521,94 @@ test.each(['12__table', '9__semantic_view'])(
     expect(getByRole('button', { name: 'Filters (1)' })).toBeInTheDocument();
   },
 );
+
+const setupWithAppliedFilter = () => {
+  const store = getMockStoreWithFilters();
+  store.dispatch({
+    type: CHART_UPDATE_SUCCEEDED,
+    key: sliceId,
+    queriesResponse: [
+      {
+        status: 'success',
+        applied_filters: [{ column: 'region' }],
+        rejected_filters: [],
+      },
+    ],
+    dashboardFilters,
+  });
+  store.dispatch({ type: CHART_RENDERING_SUCCEEDED, key: sliceId });
+  return setup(store);
+};
+
+test('initial aria-expanded is false and click toggles popover open and closed', async () => {
+  setupWithAppliedFilter();
+  const trigger = screen.getByRole('button', { name: /Applied filters/ });
+  const panel = screen.getByTestId('mock-details-panel');
+
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(panel).toHaveAttribute('data-popover-visible', 'false');
+
+  await userEvent.click(trigger);
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  expect(panel).toHaveAttribute('data-popover-visible', 'true');
+
+  await userEvent.click(trigger);
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(panel).toHaveAttribute('data-popover-visible', 'false');
+});
+
+test('Enter toggles the popover and updates aria-expanded', () => {
+  setupWithAppliedFilter();
+  const trigger = screen.getByRole('button', { name: /Applied filters/ });
+  const panel = screen.getByTestId('mock-details-panel');
+
+  trigger.focus();
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+  fireEvent.keyDown(trigger, { key: 'Enter' });
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  expect(panel).toHaveAttribute('data-popover-visible', 'true');
+
+  fireEvent.keyDown(trigger, { key: 'Enter' });
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(panel).toHaveAttribute('data-popover-visible', 'false');
+});
+
+test('Space toggles the popover, prevents scrolling, and updates aria-expanded', () => {
+  setupWithAppliedFilter();
+  const trigger = screen.getByRole('button', { name: /Applied filters/ });
+  const panel = screen.getByTestId('mock-details-panel');
+
+  trigger.focus();
+  const openEvent = new KeyboardEvent('keydown', {
+    key: ' ',
+    bubbles: true,
+    cancelable: true,
+  });
+  fireEvent(trigger, openEvent);
+  expect(openEvent.defaultPrevented).toBe(true);
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  expect(panel).toHaveAttribute('data-popover-visible', 'true');
+
+  fireEvent.keyDown(trigger, { key: ' ' });
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(panel).toHaveAttribute('data-popover-visible', 'false');
+});
+
+test('repeated Enter and Space keydown events do not toggle repeatedly', () => {
+  setupWithAppliedFilter();
+  const trigger = screen.getByRole('button', { name: /Applied filters/ });
+  const panel = screen.getByTestId('mock-details-panel');
+
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: 'Enter' });
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
+  fireEvent.keyDown(trigger, { key: 'Enter', repeat: true });
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  expect(panel).toHaveAttribute('data-popover-visible', 'true');
+
+  fireEvent.keyDown(trigger, { key: ' ', repeat: true });
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  expect(panel).toHaveAttribute('data-popover-visible', 'true');
+});
