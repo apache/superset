@@ -26,7 +26,8 @@ clean ``401``, not fall through to ``@safe``'s generic ``500`` handler.
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 import pytest
 from flask_jwt_extended.exceptions import NoAuthorizationError, UserLookupError
