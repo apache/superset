@@ -5017,7 +5017,7 @@ def _sync_run_with_cancel_id(
     mocker: MockerFixture,
     mock_database: MagicMock,
     mock_query: MagicMock,
-    cancel_query_id: str | None,
+    cancel_query_id: str | None | Exception,
     committed: bool = True,
 ) -> tuple[list[Any], MagicMock, list[str]]:
     """Run the sync executor's statement stage and record what happened when."""
@@ -5030,6 +5030,8 @@ def _sync_run_with_cancel_id(
 
     def get_cancel_query_id(cursor: Any, query: Any) -> str | None:
         events.append("get_cancel_query_id")
+        if isinstance(cancel_query_id, Exception):
+            raise cancel_query_id
         return cancel_query_id
 
     mock_database.db_engine_spec.get_cancel_query_id.side_effect = get_cancel_query_id
@@ -5108,7 +5110,7 @@ def test_sync_execution_does_not_run_when_stopped_before_dispatch(
     )
 
     assert results == []
-    assert "execute" not in events
+    assert events == ["get_cancel_query_id", "commit"]
 
 
 def test_sync_execution_survives_a_failing_cancel_handle_lookup(
@@ -5118,17 +5120,14 @@ def test_sync_execution_survives_a_failing_cancel_handle_lookup(
     app_context: None,
 ) -> None:
     """A handle lookup that raises leaves the run without one; it still runs."""
-    from superset.constants import QUERY_CANCEL_KEY
-    from superset.sql.execution.executor import publish_cancel_handle
+    from superset.constants import QUERY_CANCEL_KEY, QUERY_DISPATCHED_KEY
 
-    mock_database.db_engine_spec.get_cancel_query_id.side_effect = RuntimeError("x")
-    mock_query.set_extra_json_key.side_effect = lambda key, value: (
-        mock_query.extra.__setitem__(key, value)
-    )
-    mocker.patch("superset.sql.execution.executor.db.session")
-    mocker.patch(
-        "superset.sql.execution.utils.commit_query_unless_stopped", return_value=True
+    results, _, events = _sync_run_with_cancel_id(
+        mocker, mock_database, mock_query, RuntimeError("handle unavailable")
     )
 
-    assert publish_cancel_handle(mock_database, MagicMock(), mock_query) is True
+    assert len(results) == 1
     assert QUERY_CANCEL_KEY not in mock_query.extra
+    assert mock_query.extra[QUERY_DISPATCHED_KEY] is True
+    assert events.index("get_cancel_query_id") < events.index("commit")
+    assert events.index("commit") < events.index("execute")
