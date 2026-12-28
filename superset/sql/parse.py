@@ -5375,6 +5375,62 @@ def _find_show_statement_tables(statement: exp.Show) -> set[Table]:
     return show_tables
 
 
+# Pragmas (SQLite / DuckDB) whose single argument names a table.
+_TABLE_SCOPED_PRAGMAS = frozenset(
+    {
+        "foreign_key_check",
+        "foreign_key_list",
+        "index_list",
+        "storage_info",
+        "table_info",
+        "table_list",
+        "table_xinfo",
+    }
+)
+
+
+def _find_pragma_statement_tables(
+    statement: exp.Pragma,
+    dialect: Dialects | None,
+) -> set[Table]:
+    """
+    Build the table reference for a table-scoped ``PRAGMA``.
+
+    ``PRAGMA table_info('foo')`` and friends name their target table as a
+    function-style argument (a string literal or an identifier) rather than a
+    query source, so build the reference explicitly. SQLite parses the body as
+    ``name = arg`` and DuckDB as a function call; both may carry a schema
+    prefix on the pragma name (``PRAGMA main.table_info(foo)``).
+    """
+    body = statement.this
+    if isinstance(body, exp.EQ):
+        name_node, args = body.this, [body.expression]
+    else:
+        name_node, args = body, []
+
+    schema: str | None = None
+    if isinstance(name_node, exp.Dot):
+        schema = name_node.this.name or None
+        name_node = name_node.expression
+    if isinstance(name_node, exp.Anonymous):
+        args = list(name_node.expressions)
+
+    if name_node.name.lower() not in _TABLE_SCOPED_PRAGMAS or len(args) != 1:
+        return set()
+
+    arg = args[0]
+    if isinstance(arg, exp.Literal) and arg.is_string:
+        try:
+            arg = exp.to_table(arg.this, dialect=dialect)
+        except ParseError:
+            return {Table(arg.this, schema)}
+    if isinstance(arg, exp.Column):
+        return {Table(arg.name, arg.table or schema, arg.db or None)}
+    if isinstance(arg, exp.Table):
+        return {Table(arg.name, arg.db or schema, arg.catalog or None)}
+    return set()
+
+
 def _find_table_sources(
     statement: exp.Expression,
     dialect: Dialects | None,
@@ -5572,6 +5628,9 @@ def extract_tables_from_statement(
 
     if isinstance(statement, exp.Show):
         return _find_show_statement_tables(statement)
+
+    if isinstance(statement, exp.Pragma):
+        return _find_pragma_statement_tables(statement, dialect)
 
     return {
         Table(
