@@ -43,6 +43,7 @@ from superset.sql.parse import (
     _CommentWriter,
     _count_weighted_table_references,
     _EXPRESSION_CONTEXT,
+    _find_function_argument_tables,
     _find_last_token_node,
     _find_table_sources,
     _get_select_trailing_child,
@@ -13801,6 +13802,65 @@ def test_cte_in_table_function_argument_is_not_a_table() -> None:
         "SELECT * FROM TABLE(SPLIT_TO_TABLE((SELECT s FROM c), ','))"
     )
     assert SQLStatement(sql, "snowflake").tables == set()
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            "WITH c AS (SELECT 'a,b' AS s) "
+            "SELECT * FROM TABLE(SPLIT_TO_TABLE((SELECT s FROM c), ','))",
+            [],
+        ),
+        (
+            "WITH c AS (SELECT 'a,b' AS s) "
+            "SELECT * FROM TABLE(SPLIT_TO_TABLE((SELECT s FROM inventory), ','))",
+            ["inventory"],
+        ),
+    ],
+)
+def test_function_argument_table_fallback_resolves_cte(
+    sql: str, expected: list[str]
+) -> None:
+    """The fallback distinguishes table reads from visible CTE references."""
+    statement: exp.Expression = parse_one(sql, "snowflake")
+    scopes: list[Scope] = traverse_scope(statement)
+    tables: list[exp.Table] = _find_function_argument_tables(scopes, Dialects.SNOWFLAKE)
+
+    assert [table.name for table in tables] == expected
+
+
+def test_unlisted_tables_after_scope_error() -> None:
+    """A non-query set operand retains the flat inventory without duplicates."""
+    statement: SQLStatement = SQLStatement(
+        "1 UNION ALL SELECT item FROM inventory", "postgresql"
+    )
+
+    assert statement.tables == {Table("inventory")}
+    assert statement.get_unlisted_tables() == set()
+
+
+@pytest.mark.parametrize(
+    "sql, expected_sources",
+    [
+        (";; SELECT * FROM TABLE(SPLIT_TO_TABLE('a,b', ','));;", []),
+        (
+            ";; SELECT * FROM TABLE(\"SPLIT_TO_TABLE\"('a,b', ','));;",
+            ["TABLE(SPLIT_TO_TABLE('a,b', ','))"],
+        ),
+    ],
+)
+def test_empty_segments_preserve_function_spelling(
+    sql: str, expected_sources: list[str]
+) -> None:
+    """Empty segments do not erase the distinction between quoted and built-in names."""
+    script: SQLScript = SQLScript(sql, "snowflake")
+
+    assert len(script.statements) == 1
+    statement: SQLStatement | KustoKQLStatement = script.statements[0]
+    assert isinstance(statement, SQLStatement)
+    assert statement.tables == set()
+    assert statement.get_function_table_sources() == expected_sources
 
 
 @pytest.mark.parametrize(
