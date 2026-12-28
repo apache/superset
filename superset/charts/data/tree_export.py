@@ -37,7 +37,8 @@ Both queries go through the chart-data schema and authorization path.
 from __future__ import annotations
 
 import copy
-from typing import Any, Callable, TYPE_CHECKING
+from collections.abc import Callable
+from typing import Any, TYPE_CHECKING
 
 from flask import current_app
 from flask_babel import gettext as _

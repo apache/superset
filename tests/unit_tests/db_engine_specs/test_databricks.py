@@ -586,9 +586,7 @@ def test_impersonate_user_with_token(mocker: MockerFixture) -> None:
         engine_kwargs=engine_kwargs,
     )
 
-    # Check that the password (token) was updated in the URL
     assert url.password == "user-oauth-token"  # noqa: S105
-    # Check that access_token was updated in connect_args
     assert kwargs["connect_args"]["access_token"] == "user-oauth-token"  # noqa: S105
 
 
@@ -637,9 +635,7 @@ def test_impersonate_user_python_connector(mocker: MockerFixture) -> None:
         engine_kwargs=engine_kwargs,
     )
 
-    # Check that the password (token) was updated in the URL
     assert url.password == "user-oauth-token"  # noqa: S105
-    # Check that access_token was updated in connect_args
     assert kwargs["connect_args"]["access_token"] == "user-oauth-token"  # noqa: S105
 
 

@@ -31,10 +31,10 @@ from __future__ import annotations
 
 import functools
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from time import perf_counter_ns
-from typing import Any, Callable, cast, TypeVar
+from typing import Any, cast, TypeVar
 
 from flask import current_app, g, has_request_context
 

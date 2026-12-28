@@ -62,6 +62,8 @@ def test_widget_tools_are_not_canvas_tools() -> None:
         # left to supply the id.
         ({"canvas_id": "9f1c7e30-0000-0000-0000-000000000000"}, None),
         ({"canvas_id": "exec-overview"}, None),
+        # A digit int() refuses.
+        ({"canvas_id": "²"}, None),
         ({"canvas_id": None}, None),
         ({}, None),
         ({"canvas_id": True}, None),

@@ -21,6 +21,7 @@ from typing import Any, Optional
 import pandas as pd
 from flask import current_app
 from flask_babel import lazy_gettext as _
+from pandas.tseries.api import guess_datetime_format
 from werkzeug.datastructures import FileStorage
 
 from superset import is_feature_enabled
@@ -347,6 +348,208 @@ class CSVReader(BaseDataReader):
         return custom_types, pandas_types
 
     @staticmethod
+    def _read_chunks(file: FileStorage, kwargs: dict[str, Any]) -> list[pd.DataFrame]:
+        """
+        Read the file chunk by chunk, stopping once ``nrows`` rows are read.
+
+        :param file: The uploaded file
+        :param kwargs: pd.read_csv arguments, including ``chunksize``
+        :return: The chunks, in file order
+        """
+        chunks = []
+        total_rows = 0
+        max_rows = kwargs.get("nrows")
+        chunk_iterator = pd.read_csv(
+            filepath_or_buffer=file.stream,
+            **kwargs,
+        )
+
+        for chunk in chunk_iterator:
+            # Check if adding this chunk would exceed the row limit
+            if max_rows is not None and total_rows + len(chunk) > max_rows:
+                # Only take the needed rows from this chunk
+                remaining_rows = max_rows - total_rows
+                chunks.append(chunk.iloc[:remaining_rows])
+                break
+
+            chunks.append(chunk)
+            total_rows += len(chunk)
+
+            # Break if we've reached the desired number of rows
+            if max_rows is not None and total_rows >= max_rows:
+                break
+
+        return chunks
+
+    @staticmethod
+    def _column_kind(values: pd.Series) -> Optional[str]:
+        """
+        Name the kind of data pandas guessed for one column of one chunk.
+
+        Whole and decimal numbers count as one kind, because pd.concat turns
+        them into decimals just as a single read would. A column with no values
+        in a chunk says nothing about its type, so it returns None.
+        """
+        dtype = values.dtype
+        if pd.api.types.is_bool_dtype(dtype):
+            return "bool"
+        if pd.api.types.is_numeric_dtype(dtype):
+            # pandas reads a column with no values at all as decimals (NaN)
+            if dtype.kind == "f" and values.isna().all():
+                return None
+            return "number"
+        if pd.api.types.is_datetime64_any_dtype(dtype):
+            # A blank chunk has no time zone, so it can't disagree with one
+            if values.isna().all():
+                return None
+            tz = getattr(dtype, "tz", None)
+            return f"date {tz}" if tz else "date"
+        if pd.api.types.is_object_dtype(dtype):
+            # True/False with blanks is read as an object column
+            inferred = pd.api.types.infer_dtype(values, skipna=True)
+            if inferred == "empty":
+                return None
+            if inferred == "boolean":
+                return "bool"
+        return "text"
+
+    @staticmethod
+    def _find_mixed_columns(chunks: list[pd.DataFrame]) -> set[Any]:
+        """
+        Find the columns whose type pandas guessed differently in different
+        chunks, for example numbers in the first 1,000 rows and text later on.
+
+        :param chunks: The chunks read from the file
+        :return: The names of those columns (the index column included)
+        """
+        kinds: dict[Any, set[str]] = {}
+        for chunk in chunks:
+            columns = list(chunk.items())
+            if chunk.index.name is not None and not isinstance(
+                chunk.index, pd.MultiIndex
+            ):
+                columns.append((chunk.index.name, chunk.index.to_series()))
+            for name, values in columns:
+                if (kind := CSVReader._column_kind(values)) is not None:
+                    kinds.setdefault(name, set()).add(kind)
+        return {name for name, found in kinds.items() if len(found) > 1}
+
+    @staticmethod
+    def _guess_date_formats(
+        file: FileStorage, kwargs: dict[str, Any]
+    ) -> dict[str, str]:
+        """
+        Guess the format of each date column from its first value, as a single
+        pd.read_csv call does, so that every chunk uses that one format.
+
+        Without this, each chunk guesses from its own first value: a chunk
+        whose days are all 12 or less is read month first, and the next chunk
+        day first, which swaps day and month without any error.
+
+        Only the date columns are read, as text and chunk by chunk, until each
+        one has a value, so a date column that is empty at the top of the file
+        still gets a format.
+
+        :param file: The uploaded file; it is put back where it was
+        :param kwargs: pd.read_csv arguments, including ``chunksize``
+        :return: A format for each date column that has one
+        """
+        date_columns = kwargs.get("parse_dates") or []
+        if not date_columns:
+            return {}
+
+        sample_kwargs = {
+            key: value
+            for key, value in kwargs.items()
+            if key not in ("iterator", "parse_dates", "index_col", "usecols")
+        }
+        sample_kwargs["dtype"] = "str"
+        sample_kwargs["usecols"] = lambda column: column in date_columns
+        start = file.stream.tell()
+
+        formats = {}
+        missing = list(date_columns)
+        with pd.read_csv(filepath_or_buffer=file.stream, **sample_kwargs) as reader:
+            for chunk in reader:
+                for column in list(missing):
+                    if column not in chunk.columns:
+                        missing.remove(column)
+                        continue
+                    values = chunk[column].dropna()
+                    if values.empty:
+                        continue
+                    missing.remove(column)
+                    if date_format := guess_datetime_format(
+                        values.iloc[0], dayfirst=kwargs.get("dayfirst", False)
+                    ):
+                        formats[column] = date_format
+                if not missing:
+                    break
+        file.seek(start)
+        return formats
+
+    @staticmethod
+    def _read_csv_in_chunks(file: FileStorage, kwargs: dict[str, Any]) -> pd.DataFrame:
+        """
+        Read a large file in chunks to keep memory low, while giving every
+        column the same type a single pd.read_csv call would give it.
+
+        pandas guesses column types and date formats separately for each chunk.
+        So every date column gets the one format guessed from its first value,
+        and if a column still comes out as text in some chunks and as numbers
+        or dates in others (``007`` read as ``7``), the file is read again
+        with that column as text, which is what a single read gives.
+
+        :param file: The uploaded file
+        :param kwargs: pd.read_csv arguments, including ``chunksize``
+        :return: The whole file as one DataFrame
+        """
+        # Work on a copy, so a retry with another encoding gets the original
+        # arguments back
+        chunk_kwargs = dict(kwargs)
+        start = file.stream.tell()
+        if date_formats := CSVReader._guess_date_formats(file, kwargs):
+            chunk_kwargs["date_format"] = date_formats
+
+        chunks = CSVReader._read_chunks(file, chunk_kwargs)
+        if mixed_columns := CSVReader._find_mixed_columns(chunks):
+            logger.info(
+                "Columns %s have different types in different chunks; "
+                "reading the file again with them as text",
+                sorted(map(str, mixed_columns)),
+            )
+            chunks = []  # Let the first read be freed before the second one
+            file.seek(start)
+            text_types = dict.fromkeys(mixed_columns, "str")
+            chunk_kwargs["dtype"] = {**text_types, **(chunk_kwargs.get("dtype") or {})}
+            if chunk_kwargs.get("parse_dates"):
+                chunk_kwargs["parse_dates"] = [
+                    column
+                    for column in chunk_kwargs["parse_dates"]
+                    if column not in mixed_columns
+                ]
+            chunks = CSVReader._read_chunks(file, chunk_kwargs)
+
+        try:
+            df = pd.concat(chunks, ignore_index=False)
+        except Exception as ex:
+            logger.warning(
+                "Error concatenating CSV chunks: %s. "
+                "This may be due to inconsistent date parsing "
+                "across chunks.",
+                str(ex),
+            )
+            raise
+
+        # When using chunking, we need to reset and rebuild the index
+        index_col = kwargs.get("index_col")
+        if isinstance(index_col, str):
+            # The index was already set by pandas during read_csv
+            # Just need to ensure it's properly named after concatenation
+            df.index.name = index_col
+        return df
+
+    @staticmethod
     def _read_csv(  # noqa: C901
         file: FileStorage,
         kwargs: dict[str, Any],
@@ -390,50 +593,7 @@ class CSVReader(BaseDataReader):
                 types = custom_types if custom_types else None
 
             if "chunksize" in kwargs:
-                chunks = []
-                total_rows = 0
-                max_rows = kwargs.get("nrows")
-                chunk_iterator = pd.read_csv(
-                    filepath_or_buffer=file.stream,
-                    **kwargs,
-                )
-
-                for chunk in chunk_iterator:
-                    # Check if adding this chunk would exceed the row limit
-                    if max_rows is not None and total_rows + len(chunk) > max_rows:
-                        # Only take the needed rows from this chunk
-                        remaining_rows = max_rows - total_rows
-                        chunk = chunk.iloc[:remaining_rows]
-                        chunks.append(chunk)
-                        break
-
-                    chunks.append(chunk)
-                    total_rows += len(chunk)
-
-                    # Break if we've reached the desired number of rows
-                    if max_rows is not None and total_rows >= max_rows:
-                        break
-
-                if chunks:
-                    try:
-                        result = pd.concat(chunks, ignore_index=False)
-                    except Exception as ex:
-                        logger.warning(
-                            "Error concatenating CSV chunks: %s. "
-                            "This may be due to inconsistent date parsing "
-                            "across chunks.",
-                            str(ex),
-                        )
-                        raise
-
-                    # When using chunking, we need to reset and rebuild the index
-                    if kwargs.get("index_col") is not None:
-                        # The index was already set by pandas during read_csv
-                        # Just need to ensure it's properly named after concatenation
-                        index_col = kwargs.get("index_col")
-                        if isinstance(index_col, str):
-                            result.index.name = index_col
-                    df = result
+                df = CSVReader._read_csv_in_chunks(file, kwargs)
             else:
                 df = pd.read_csv(
                     filepath_or_buffer=file.stream,

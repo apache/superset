@@ -18,6 +18,7 @@
 
 import importlib
 import logging
+from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -95,6 +96,7 @@ def create_mock_dataset(
     dataset.database.database_name = database_name
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -178,6 +180,19 @@ def mcp_server():
     return mcp
 
 
+@pytest.fixture
+def production_middleware() -> Iterator[None]:
+    from superset.mcp_service.server import build_middleware_list
+
+    original_middleware = list(mcp.middleware)
+    for middleware in build_middleware_list():
+        mcp.add_middleware(middleware)
+    try:
+        yield
+    finally:
+        mcp.middleware[:] = original_middleware
+
+
 @pytest.fixture(autouse=True)
 def mock_auth():
     """Mock authentication for all tests."""
@@ -243,6 +258,7 @@ async def test_list_datasets_basic(mock_list, mcp_server):
     dataset.database.database_name = "examples"
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -398,6 +414,7 @@ async def test_list_datasets_custom_uuid_columns(mock_list, mcp_server):
     dataset.database.database_name = "test_db"
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -480,6 +497,7 @@ async def test_list_datasets_with_filters(mock_list, mcp_server):
     dataset.database.database_name = "examples"
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -585,6 +603,7 @@ async def test_list_datasets_with_string_filters(mock_list, mcp_server):
     dataset.database.database_name = "examples"
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -667,6 +686,7 @@ async def test_list_datasets_with_search(mock_list, mcp_server):
     dataset.url = None
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -762,6 +782,7 @@ async def test_list_datasets_simple_with_search(mock_list, mcp_server):
     dataset.url = None
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -855,6 +876,7 @@ async def test_list_datasets_simple_basic(mock_list, mcp_server):
     dataset.database.database_name = "examples"
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -954,6 +976,7 @@ async def test_list_datasets_simple_with_filters(mock_list, mcp_server):
     dataset.database.database_name = "examples"
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -1072,6 +1095,7 @@ async def test_get_dataset_info_success(mock_info, mock_base_url, mcp_server):
     dataset.database.database_name = "examples"
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -1211,6 +1235,7 @@ async def test_get_dataset_info_includes_columns_and_metrics(mock_info, mcp_serv
     dataset.url = "/explore/?datasource_type=table&datasource_id=10"
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -1322,6 +1347,7 @@ async def test_list_datasets_includes_columns_and_metrics(mock_list, mcp_server)
     dataset.url = "/explore/?datasource_type=table&datasource_id=11"
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -1403,6 +1429,7 @@ async def test_get_dataset_info_by_uuid(mock_find_object, mcp_server):
     dataset.database.database_name = "examples"
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0
@@ -3068,3 +3095,94 @@ async def test_tool_errors_report_superset_message_to_signed_in_users_only(
         assert all(str(GENERIC_ERROR_MESSAGE) in text for text in reported)
     else:
         assert all(f"{summary}: {_LEAK_MARKER}" in text for text in reported)
+
+
+class TestDatasetCertificationFilters:
+    """certified is advertised, forwarded, and validated as a filter column."""
+
+    def test_filterable_columns_advertise_certification_fields(self):
+        from superset.daos.dataset import DATASET_CUSTOM_FIELDS, DatasetDAO
+
+        filterable = DatasetDAO.get_filterable_columns_and_operators()
+
+        assert filterable["certified"] == ["eq"]
+        assert "certified_by" not in filterable
+        assert DATASET_CUSTOM_FIELDS["certified"] == ["eq"]
+
+    @patch("superset.daos.dataset.DatasetDAO.list")
+    @pytest.mark.asyncio
+    async def test_list_datasets_passes_certified_filters_to_dao(
+        self, mock_list, mcp_server
+    ):
+        mock_list.return_value = ([create_mock_dataset(1, "Certified")], 1)
+
+        request = ListDatasetsRequest(
+            filters=[{"col": "certified", "opr": "eq", "value": True}]
+        )
+        async with Client(mcp_server) as client:
+            await client.call_tool(
+                "list_datasets", {"request": request.model_dump(mode="json")}
+            )
+
+        operators = mock_list.call_args.kwargs["column_operators"]
+        assert len(operators) == 1
+        assert operators[0].col == "certified"
+        assert operators[0].opr == "eq"
+        assert operators[0].value is True
+
+    @patch("superset.daos.dataset.DatasetDAO.list")
+    @pytest.mark.asyncio
+    async def test_list_datasets_reports_invalid_certified_filter(
+        self, mock_list, mcp_server
+    ):
+        """Validation guidance reaches the caller instead of a generic error."""
+        async with Client(mcp_server) as client:
+            with pytest.raises(ToolError) as excinfo:
+                await client.call_tool(
+                    "list_datasets",
+                    {
+                        "request": {
+                            "filters": [
+                                {"col": "certified", "opr": "eq", "value": "yes"}
+                            ]
+                        }
+                    },
+                )
+
+        assert "must be true or false" in str(excinfo.value)
+        mock_list.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("operator", "value", "reason", "private_input"),
+        [
+            (
+                "eq",
+                "private-value-SECRET",
+                "Expected a boolean",
+                "private-value-SECRET",
+            ),
+            ("like", True, "Expected one of the allowed values", "like"),
+        ],
+    )
+    @patch("superset.daos.dataset.DatasetDAO.list")
+    @pytest.mark.asyncio
+    async def test_served_invalid_certified_filter(
+        self, mock_list, production_middleware, operator, value, reason, private_input
+    ):
+        async with Client(mcp) as client:
+            with pytest.raises(ToolError) as excinfo:
+                await client.call_tool(
+                    "list_datasets",
+                    {
+                        "request": {
+                            "filters": [
+                                {"col": "certified", "opr": operator, "value": value}
+                            ]
+                        }
+                    },
+                )
+
+        message = str(excinfo.value)
+        assert reason in message
+        assert private_input not in message
+        mock_list.assert_not_called()
