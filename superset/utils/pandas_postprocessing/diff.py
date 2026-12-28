@@ -51,4 +51,7 @@ def diff(
     if len(unsigned_columns):
         df_diff = df_diff.astype(dict.fromkeys(unsigned_columns, object))
     df_diff = df_diff.diff(periods=periods, axis=axis)
+    if len(unsigned_columns):
+        # Later steps such as contribution and resample skip object columns.
+        df_diff = df_diff.infer_objects()
     return _append_columns(df, df_diff, columns)

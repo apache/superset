@@ -45,6 +45,7 @@ def test_diff_unsigned_decreases_do_not_wrap(
         else diff(df, columns={"v": "delta"}, periods=periods)
     )
     assert result["delta"].iloc[1 if periods == 1 else 0] == (-1 if periods == 1 else 1)
+    assert result["delta"].dtype == "float64"
     pd.testing.assert_frame_equal(df, original)
 
 
