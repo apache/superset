@@ -29,6 +29,7 @@ from superset import security_manager
 from superset.common.chart_data import ChartDataResultType
 from superset.connectors.sqla.models import SqlaTable
 from superset.extensions import db
+from superset.sql.parse import Table
 from superset.utils.database import get_example_database
 from tests.integration_tests.conftest import with_feature_flags
 from tests.integration_tests.test_app import app  # noqa: F401
@@ -69,6 +70,19 @@ def other_dataset(other_table: str) -> Iterator[SqlaTable]:
     yield dataset
     db.session.delete(db.session.query(SqlaTable).filter_by(id=dataset_id).one())
     db.session.commit()
+
+
+@pytest.fixture
+def other_dataset_sql(other_dataset: SqlaTable) -> str:
+    """Name the registered table explicitly instead of using a search path."""
+    return other_dataset.database.db_engine_spec.quote_table(
+        Table(
+            other_dataset.table_name,
+            other_dataset.schema,
+            other_dataset.catalog,
+        ),
+        other_dataset.database.get_dialect(),
+    )
 
 
 @pytest.fixture
@@ -164,11 +178,15 @@ def test_subquery_dataset_table_allowed_for_admin(
     test_client: Any,
     login_as_admin: None,
     physical_dataset: SqlaTable,
-    other_dataset: SqlaTable,
+    other_dataset_sql: str,
 ) -> None:
+    """A registered, schema-qualified table is accessible to an admin."""
     rv = test_client.post(
         CHART_DATA_URI,
-        json=_payload(physical_dataset, "col2 <> (SELECT col_x FROM subquery_other)"),
+        json=_payload(
+            physical_dataset,
+            f"col2 <> (SELECT col_x FROM {other_dataset_sql})",  # noqa: S608
+        ),
     )
     assert rv.status_code == 200, rv.data
 
@@ -178,16 +196,16 @@ def test_subquery_result_cached_for_admin_not_served_to_user(
     test_client: Any,
     login_as: Callable[..., None],
     physical_dataset: SqlaTable,
-    other_dataset: SqlaTable,
+    other_dataset_sql: str,
     reader: str,
 ) -> None:
     """A cache hit skips building the SQL, where table access is checked."""
-    payload = _payload(physical_dataset, "1 = 1")
+    payload: dict[str, Any] = _payload(physical_dataset, "1 = 1")
     payload["force"] = False
     payload["queries"][0]["metrics"] = [
         {
             "expressionType": "SQL",
-            "sqlExpression": "MAX((SELECT col_x FROM subquery_other))",
+            "sqlExpression": f"MAX((SELECT col_x FROM {other_dataset_sql}))",  # noqa: S608
             "label": "m",
         }
     ]
