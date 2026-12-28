@@ -3602,22 +3602,45 @@ test('editing a field clears the connection error', async () => {
   }
 });
 
+/** Register a custom SSH tunnel switch; the returned function removes it again. */
 function registerSshTunnelExtension() {
   const extensionsRegistry = getExtensionsRegistry();
+  const previous = extensionsRegistry.get('ssh_tunnel.form.switch');
 
   extensionsRegistry.set('ssh_tunnel.form.switch', () => (
     <>ssh_tunnel.form.switch extension component</>
   ));
 
   setupCodeOverrides();
+
+  return () => extensionsRegistry.set('ssh_tunnel.form.switch', previous);
 }
 
 test('should render an extension component if one is supplied', async () => {
-  registerSshTunnelExtension();
-  setup({ dbEngine: 'SQLite' });
-  expect(
-    await screen.findByText('ssh_tunnel.form.switch extension component'),
-  ).toBeInTheDocument();
+  const unregister = registerSshTunnelExtension();
+  try {
+    setup({ dbEngine: 'SQLite' });
+    expect(
+      await screen.findByText('ssh_tunnel.form.switch extension component'),
+    ).toBeInTheDocument();
+  } finally {
+    unregister();
+  }
+});
+
+test('should render the extension component in the dynamic form too', async () => {
+  // The override is registered after the form's modules have loaded, as it
+  // is in the app, where setupCodeOverrides() runs after the imports.
+  const unregister = registerSshTunnelExtension();
+  try {
+    setup({ dbEngine: 'PostgreSQL' });
+    expect(
+      await screen.findByText('ssh_tunnel.form.switch extension component'),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('ssh-tunnel-switch')).not.toBeInTheDocument();
+  } finally {
+    unregister();
+  }
 });
 
 // Tests migrated from the deprecated Cypress suite

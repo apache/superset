@@ -17,6 +17,7 @@
  * under the License.
  */
 import { useEffect, useState } from 'react';
+import { getExtensionsRegistry } from '@superset-ui/core';
 import { SupersetTheme } from '@apache-superset/core/theme';
 import { Form } from '@superset-ui/core/components';
 import {
@@ -30,6 +31,8 @@ import {
   DatabaseObject,
   Engines,
 } from '../../types';
+
+const extensionsRegistry = getExtensionsRegistry();
 
 export const computeInitialIsPublic = (
   database: Partial<DatabaseObject> | null | undefined,
@@ -102,6 +105,9 @@ const DatabaseConnectionForm = ({
 
   const fieldMap = {
     ...FORM_FIELD_MAP,
+    // Read on render, as the SQLAlchemy URI form does: an override registered
+    // in setupCodeOverrides() isn't there yet when this module loads.
+    ssh: extensionsRegistry.get('ssh_tunnel.form.switch') ?? FORM_FIELD_MAP.ssh,
     ...ENGINE_FORM_FIELD_OVERRIDES[db?.engine ?? ''],
   };
 
