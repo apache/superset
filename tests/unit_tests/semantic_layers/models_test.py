@@ -3498,3 +3498,29 @@ def test_semantic_view_data_omits_operations_without_a_declaration(
         data: ExplorableData = semantic_view.data
 
     assert "capabilities" not in data
+
+
+@pytest.mark.parametrize(
+    "metric_type,names,expected",
+    [
+        (pa.int64(), ["value"], True),
+        (pa.float64(), ["value"], True),
+        (pa.decimal128(10, 2), ["value"], True),
+        (pa.duration("us"), ["value"], True),
+        (pa.timestamp("us"), ["value"], False),
+        (pa.string(), ["value"], False),
+        (pa.bool_(), ["value"], False),
+        (pa.int64(), ["value", "unknown"], False),
+        (pa.int64(), [], False),
+    ],
+)
+def test_declared_numeric_metrics_for_null_result_guidance(
+    metric_type: pa.DataType, names: list[str], expected: bool
+) -> None:
+    """Declared numeric types distinguish NULL numbers from NULL text or booleans."""
+    view: SemanticView = SemanticView()
+    metrics: set[Metric] = {
+        Metric(id="value", name="value", type=metric_type, definition="aggregate")
+    }
+    with patch.object(SemanticView, "_provider_metrics", return_value=metrics):
+        assert view.has_only_numeric_metrics(names) is expected
