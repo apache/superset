@@ -49,6 +49,12 @@ from superset.db_engine_specs.base import BaseEngineSpec
 
 logger = logging.getLogger(__name__)
 
+# ``sqlalchemy.dialects`` entry points (identified by name and target) that
+# failed to load or did not resolve to a usable dialect. They are logged once,
+# then skipped for the lifetime of the process, so a broken third-party
+# declaration is not re-imported and re-logged on every request.
+_failed_dialect_entry_points: set[tuple[str, str]] = set()
+
 
 def is_engine_spec(obj: Any) -> bool:
     """
@@ -215,9 +221,13 @@ def get_available_engine_specs() -> dict[type[BaseEngineSpec], set[str]]:  # noq
     reserved_words = preparer_cls.reserved_words
     reserved_words_snapshot = set(reserved_words)
     for ep in entry_points(group="sqlalchemy.dialects"):
+        ep_key = (ep.name, ep.value)
+        if ep_key in _failed_dialect_entry_points:
+            continue
         try:
             dialect = ep.load()
         except Exception as ex:  # pylint: disable=broad-except
+            _failed_dialect_entry_points.add(ep_key)
             logger.debug("Unable to load SQLAlchemy dialect %s: %s", ep.name, ex)
         else:
             # A third-party entry point can load successfully yet not resolve to
@@ -232,6 +242,7 @@ def get_available_engine_specs() -> dict[type[BaseEngineSpec], set[str]]:  # noq
                 or not hasattr(dialect, "driver")
                 or dialect.driver == "adodbapi"
             ):
+                _failed_dialect_entry_points.add(ep_key)
                 logger.warning(
                     "Skipping SQLAlchemy dialect entry point %r: %r did not "
                     "resolve to a usable dialect (%r)",

@@ -23,7 +23,17 @@ import pytest
 from pytest_mock import MockerFixture
 from sqlalchemy.engine.default import DefaultDialect
 
-from superset.db_engine_specs import get_available_engine_specs
+from superset.db_engine_specs import (
+    _failed_dialect_entry_points,
+    get_available_engine_specs,
+)
+
+
+@pytest.fixture(autouse=True)
+def reset_failed_dialect_entry_points() -> Any:
+    _failed_dialect_entry_points.clear()
+    yield
+    _failed_dialect_entry_points.clear()
 
 
 def test_get_available_engine_specs(mocker: MockerFixture) -> None:
@@ -519,3 +529,56 @@ def test_get_available_engine_specs_only_probes_native_backends(
     find_spec.assert_not_called()
     assert available[MySQLEngineSpec] == {"mysqldb"}
     assert available[SnowflakeEngineSpec] == set()
+
+
+def test_get_available_engine_specs_skips_failed_dialect_entry_point_after_first_try(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A ``sqlalchemy.dialects`` entry point that fails to load, or loads but is not
+    a usable dialect, is attempted and logged once, then skipped on later calls
+    instead of being retried on every available-databases request.
+    """
+    import types
+
+    mocker.patch(
+        "superset.db_engine_specs.load_engine_specs",
+        side_effect=lambda: iter([]),
+    )
+
+    broken_ep = mocker.MagicMock()
+    broken_ep.name = "broken"
+    broken_ep.value = "broken_pkg:dialect"
+    broken_ep.load.side_effect = ImportError("missing dependency")
+
+    malformed_ep = mocker.MagicMock()
+    malformed_ep.name = "malformed"
+    malformed_ep.value = "malformed_pkg:dialect"
+    malformed_ep.load.return_value = types.ModuleType("malformed_pkg")
+
+    mocker.patch(
+        "superset.db_engine_specs.entry_points",
+        side_effect=lambda group: (
+            [broken_ep, malformed_ep] if group == "sqlalchemy.dialects" else []
+        ),
+    )
+    debug = mocker.patch("superset.db_engine_specs.logger.debug")
+    warning = mocker.patch("superset.db_engine_specs.logger.warning")
+
+    get_available_engine_specs()
+
+    assert broken_ep.load.call_count == 1
+    assert malformed_ep.load.call_count == 1
+    assert any("broken" in str(call) for call in debug.call_args_list)
+    assert any("malformed" in str(call) for call in warning.call_args_list)
+
+    debug.reset_mock()
+    warning.reset_mock()
+
+    get_available_engine_specs()
+    get_available_engine_specs()
+
+    assert broken_ep.load.call_count == 1
+    assert malformed_ep.load.call_count == 1
+    assert not any("broken" in str(call) for call in debug.call_args_list)
+    assert not warning.called
