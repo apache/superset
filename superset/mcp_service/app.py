@@ -1270,7 +1270,8 @@ def init_fastmcp_server(
 
     Args:
         name: Server name (defaults to "{APP_NAME} MCP Server")
-        instructions: Custom instructions (defaults to branded with APP_NAME)
+        instructions: Custom instructions (defaults to MCP_INSTRUCTIONS, then to
+            the built-in text branded with APP_NAME)
         auth, lifespan, tools, include_tags, exclude_tags, config: FastMCP configuration
         middleware: Sequence of middleware to apply to the server
         **kwargs: Additional FastMCP configuration
@@ -1303,6 +1304,8 @@ def init_fastmcp_server(
     disabled_tools = get_disabled_tool_reasons(flask_app)
     _remove_disabled_tools(disabled_tools)
 
+    if instructions is None:
+        instructions = flask_app.config.get("MCP_INSTRUCTIONS")
     if instructions is None:
         instructions = get_default_instructions(branding, set(disabled_tools))
 
