@@ -1011,3 +1011,115 @@ def test_send_truncated_response_is_not_reposted(monkeypatch, mock_header_data) 
         ),
     )
     assert calls == 1
+
+
+_URL_MARKER = "xyzzy-url-marker"
+_SECRET_URL = (
+    f"https://hooks.example.com/services/T000/B000/{_URL_MARKER}?key={_URL_MARKER}2"
+)
+
+
+def _make_secret_url_webhook(mock_header_data) -> WebhookNotification:
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+
+    return WebhookNotification(
+        recipient=ReportRecipients(
+            type=ReportRecipientType.WEBHOOK,
+            recipient_config_json=json.dumps({"target": _SECRET_URL}),
+        ),
+        content=NotificationContent(
+            name="test alert",
+            header_data=mock_header_data,
+            description="Test description",
+        ),
+    )
+
+
+def _patch_send_environment(monkeypatch, post) -> None:
+    monkeypatch.setattr(
+        "superset.reports.notifications.webhook.current_app", _allow_internal_app()
+    )
+    monkeypatch.setattr(
+        "superset.reports.notifications.webhook.feature_flag_manager.is_feature_enabled",
+        lambda flag: True,
+    )
+    monkeypatch.setattr("superset.reports.notifications.webhook.requests.post", post)
+    monkeypatch.setattr("time.sleep", lambda *a, **k: None)
+
+
+def _assert_no_secret(text: str) -> None:
+    assert _URL_MARKER not in text
+    assert "/services/" not in text
+    assert "key=" not in text
+
+
+@pytest.mark.parametrize("status_code", [200, 400, 429, 500])
+def test_send_logs_only_scheme_and_host(
+    monkeypatch, caplog: pytest.LogCaptureFixture, mock_header_data, status_code: int
+) -> None:
+    """
+    Chat webhook URLs carry their secret in the path or query, so delivery logs
+    (success and failure) name the scheme and host only.
+    """
+
+    class _Response:
+        text = ""
+
+    _Response.status_code = status_code  # type: ignore[attr-defined]
+    _patch_send_environment(monkeypatch, lambda *args, **kwargs: _Response())
+
+    with caplog.at_level("DEBUG"), freeze_time("2020-01-01"):
+        try:
+            _make_secret_url_webhook(mock_header_data).send()
+        except (NotificationParamException, NotificationUnprocessableException):
+            pass
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert any("https://hooks.example.com" in message for message in messages)
+    for message in messages:
+        _assert_no_secret(message)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        requests.exceptions.ConnectionError(
+            MaxRetryError(
+                pool=HTTPConnectionPool("hooks.example.com"),
+                url=f"/services/T000/B000/{_URL_MARKER}?key={_URL_MARKER}2",
+                reason=NewConnectionError(
+                    HTTPConnection("hooks.example.com"), "Connection refused"
+                ),
+            )
+        ),
+        requests.exceptions.ReadTimeout(
+            f"Read timed out on {_SECRET_URL} (read timeout=60)"
+        ),
+        requests.exceptions.InvalidURL(f"Invalid URL '{_SECRET_URL}': no host"),
+    ],
+    ids=["connection-refused", "read-timeout", "invalid-url"],
+)
+def test_send_request_error_omits_url(
+    monkeypatch, caplog: pytest.LogCaptureFixture, mock_header_data, error: Exception
+) -> None:
+    """
+    ``requests`` errors name the full URL. The raised message is persisted as the
+    report execution log's error message and the chained exception is printed with
+    any traceback, so neither may carry the URL's path or query.
+    """
+
+    def fake_post(*args, **kwargs):
+        raise error
+
+    _patch_send_environment(monkeypatch, fake_post)
+
+    with caplog.at_level("DEBUG"), freeze_time("2020-01-01"):
+        with pytest.raises(NotificationUnprocessableException) as excinfo:
+            _make_secret_url_webhook(mock_header_data).send()
+
+    _assert_no_secret(str(excinfo.value))
+    assert excinfo.value.__cause__ is None
+    assert excinfo.value.__suppress_context__
+    for record in caplog.records:
+        _assert_no_secret(record.getMessage())
