@@ -31,6 +31,7 @@ from superset.utils.excel_display import (
     detected_currency_from_frame,
     ExcelColumnDisplay,
     metric_currency_formats,
+    stamp_column_display,
     styles_from_pivot_form_data,
     styles_from_table_form_data,
 )
@@ -399,3 +400,26 @@ def test_d3_number_to_excel_keeps_dollar_without_currency() -> None:
 @with_config({"D3_FORMAT": {"currency": ["", " €"]}})
 def test_d3_number_to_excel_dollar_follows_d3_format_config() -> None:
     assert d3_number_to_excel("$,.2f") == '#,##0.00" €"'
+
+
+def test_d3_number_to_excel_drops_dollar_before_shim_with_currency() -> None:
+    """The chart looks up the replacement without ``$`` when a currency is set."""
+    assert d3_number_to_excel("$,0f", {"symbol": "EUR"}) == '"€"#,##0'
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [(1234, "#,##0"), (1234.00001, "#,##0"), (1234.5, "#,##0.####")],
+)
+def test_stamp_column_display_whole_numbers_have_no_bare_point(
+    value: float, expected: str
+) -> None:
+    """Optional decimals are dropped when the value would show none."""
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["sales"])
+    sheet.append([value])
+    stamp_column_display(
+        sheet, {"sales": ExcelColumnDisplay(number_format="#,##0.####")}
+    )
+    assert sheet["A2"].number_format == expected

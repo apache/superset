@@ -98,6 +98,9 @@ def d3_number_to_excel(
     # The frontend replaces deprecated or mistyped formats before rendering, so
     # apply the same substitution to match what the chart shows.
     if d3_format:
+        if currency and currency.get("symbol"):
+            # The chart drops ``$`` before the lookup when a currency is set
+            d3_format = d3_format.replace("$", "")
         d3_format = LEGACY_FORMAT_SHIMS.get(d3_format, d3_format)
     if not d3_format or d3_format in {SMART_NUMBER, SMART_NUMBER_SIGNED}:
         return _currency_excel_format("#,##0.00", currency) if currency else None
@@ -461,6 +464,17 @@ def refresh_sheet_bounds(sheet: Any) -> None:
     sheet._max_column = None  # noqa: SLF001
 
 
+def _without_empty_decimals(number_format: str, value: Any) -> str:
+    """Drop optional decimals for a whole value, so Excel shows no bare point."""
+    match = re.search(r"\.(#+)", number_format)
+    if not match or not isinstance(value, (int, float)):
+        return number_format
+    scaled = value * 100 if "%" in number_format else value
+    if round(scaled, len(match.group(1))) % 1:
+        return number_format
+    return re.sub(r"\.#+", "", number_format)
+
+
 def stamp_column_display(
     sheet: Any,
     styles_by_header: Mapping[str, ExcelColumnDisplay],
@@ -487,7 +501,9 @@ def stamp_column_display(
                 cell.data_type in _NUMERIC_CELL_TYPES
                 or isinstance(cell.value, (int, float, datetime, date))
             ):
-                cell.number_format = style.number_format
+                cell.number_format = _without_empty_decimals(
+                    style.number_format, cell.value
+                )
             if alignment is not None:
                 cell.alignment = alignment
 
