@@ -36,5 +36,5 @@ class CreateAnnotationCommand(BaseAnnotationCommand):
 
     @transaction(on_error=partial(on_error, reraise=AnnotationCreateFailedError))
     def run(self) -> Model:
-        self.validate()
-        return AnnotationDAO.create(attributes=self._properties)
+        properties = self._validate_properties()
+        return AnnotationDAO.create(attributes=properties)
