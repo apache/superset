@@ -744,6 +744,7 @@ class QueryContextProcessor:
         ):
             annotation_start_ns = time.perf_counter_ns()
             served_from_cache: list[bool] = []
+            queried = True
             try:
                 with timed("chart_data.query.annotations"):
                     annotation_data = self._get_annotation_data_cached(
@@ -758,6 +759,10 @@ class QueryContextProcessor:
                     )
             except SemanticResultCompletenessError:
                 raise
+            except CacheLoadError:
+                # A cache-only read that found no entry fetched nothing.
+                queried = False
+                raise
             except QueryObjectValidationError as ex:
                 cache.error_message = QueryObjectValidationMessage(ex)
                 cache.status = QueryStatus.FAILED
@@ -766,7 +771,7 @@ class QueryContextProcessor:
                 # dataframe time when both ran. A payload read from the cache
                 # queried no datasource, so a full cache hit keeps reporting
                 # no acquisition time (and so its cache age).
-                if not served_from_cache:
+                if queried and not served_from_cache:
                     phases["data_acquisition_ns"] = phases.get(
                         "data_acquisition_ns", 0
                     ) + max(0, time.perf_counter_ns() - annotation_start_ns)
@@ -1539,9 +1544,14 @@ class QueryContextProcessor:
         under which a cached payload could be safely shared: an unresolved
         scope looks the same for an authorized and a denied requester. The
         payload is fetched live on normal reads. Cache-only probes report a miss.
+
+        ``force_query`` takes precedence over ``force_cached``, as it does in
+        ``QueryCacheManager.get``: with caching disabled, a cache-only read has
+        already run the dataframe query live, so the payload is fetched live
+        as well instead of reporting a miss.
         """
         if cache_key is None:
-            if force_cached:
+            if force_cached and not force_query:
                 raise CacheLoadError("Annotation data is not cacheable")
             return self.get_annotation_data(query_obj)
 
@@ -1555,12 +1565,15 @@ class QueryContextProcessor:
                 )
                 cached_value = None
             if cached_value is not None:
-                current_app.config["STATS_LOGGER"].incr("loading_from_cache")
+                stats_logger = current_app.config["STATS_LOGGER"]
+                stats_logger.incr("loading_from_cache")
+                annotation_data = cached_value.get("annotation_data", {})
+                stats_logger.incr("loaded_from_cache")
                 if served_from_cache is not None:
                     served_from_cache.append(True)
-                return cached_value.get("annotation_data", {})
+                return annotation_data
 
-        if force_cached:
+        if force_cached and not force_query:
             logger.warning(
                 "force_cached (annotation data): value not found for key %s",
                 cache_key,

@@ -25,7 +25,7 @@ from unittest.mock import MagicMock, patch, PropertyMock
 import numpy as np
 import pandas as pd
 import pytest
-from flask import Flask
+from flask import current_app, Flask
 from freezegun import freeze_time
 from pytest_mock import MockerFixture
 
@@ -395,19 +395,38 @@ def test_annotation_cache_key_shares_across_same_access_scope() -> None:
     assert context_a == context_b
 
 
-def test_chart_backed_annotations_bind_viewer_identity(processor) -> None:
+@pytest.mark.parametrize(
+    ("viewer_a", "viewer_b"),
+    [
+        ((1, "alice", "a@example.com"), (2, "alice", "a@example.com")),
+        # Embedded guests have no user id: the username tells them apart.
+        ((None, "guest_a", None), (None, "guest_b", None)),
+        ((1, "alice", "a@example.com"), (1, "alice", "b@example.com")),
+    ],
+)
+def test_chart_backed_annotations_bind_viewer_identity(
+    processor: QueryContextProcessor,
+    viewer_a: tuple[int | None, str | None, str | None],
+    viewer_b: tuple[int | None, str | None, str | None],
+) -> None:
+    """Each part of the viewer identity (id, username, email) keys a
+    chart-backed layer's entry on its own, and equal identities share one."""
     query = MagicMock(annotation_layers=[{"sourceType": "line", "value": 1}])
-    with (
-        patch.object(
-            processor, "_annotation_source_scope", return_value={"access": True}
-        ),
-        patch(
-            "superset.common.query_context_processor.get_user_id", side_effect=[1, 2]
-        ),
-    ):
-        assert processor._annotation_cache_context(
-            query
-        ) != processor._annotation_cache_context(query)
+
+    def context(viewer: tuple[int | None, str | None, str | None]) -> Any:
+        module = "superset.common.query_context_processor"
+        with (
+            patch.object(
+                processor, "_annotation_source_scope", return_value={"access": True}
+            ),
+            patch(f"{module}.get_user_id", return_value=viewer[0]),
+            patch(f"{module}.get_username", return_value=viewer[1]),
+            patch(f"{module}.get_user_email", return_value=viewer[2]),
+        ):
+            return processor._annotation_cache_context(query)
+
+    assert context(viewer_a) != context(viewer_b)
+    assert context(viewer_a) == context(viewer_a)
 
 
 @pytest.mark.parametrize(
@@ -4521,6 +4540,56 @@ def test_get_annotation_data_cached_force_query_bypasses_cache_read(processor):
     cache_manager.data_cache.get.assert_not_called()
 
 
+def test_get_annotation_data_cached_force_query_wins_over_force_cached(
+    processor: QueryContextProcessor,
+) -> None:
+    """With ``force_query`` set, a cache-only read fetches live instead of
+    reporting a miss, as ``QueryCacheManager.get`` does for the dataframe."""
+    with (
+        patch("superset.common.query_context_processor.cache_manager") as cache_manager,
+        patch("superset.common.query_context_processor.set_and_log_cache"),
+        patch.object(
+            processor, "get_annotation_data", return_value={"fresh": 1}
+        ) as mock_get,
+    ):
+        result = processor._get_annotation_data_cached(
+            query_obj=MagicMock(),
+            cache_key="ak",
+            force_query=True,
+            force_cached=True,
+            timeout=CACHE_DISABLED_TIMEOUT,
+            datasource_uid="ds",
+        )
+    assert result == {"fresh": 1}
+    mock_get.assert_called_once()
+    cache_manager.data_cache.get.assert_not_called()
+
+
+def test_get_annotation_data_cached_hit_counts_loading_and_loaded(
+    processor: QueryContextProcessor,
+) -> None:
+    """A hit counts both ``loading_from_cache`` and ``loaded_from_cache``, as
+    a dataframe hit does, so the two stay paired in hit-ratio metrics."""
+    stats_logger = MagicMock()
+    with (
+        patch("superset.common.query_context_processor.cache_manager") as cache_manager,
+        patch.dict(current_app.config, {"STATS_LOGGER": stats_logger}),
+    ):
+        cache_manager.data_cache.get.return_value = {"annotation_data": {"a": 1}}
+        processor._get_annotation_data_cached(
+            query_obj=MagicMock(),
+            cache_key="ak",
+            force_query=False,
+            force_cached=False,
+            timeout=60,
+            datasource_uid="ds",
+        )
+    assert [call.args[0] for call in stats_logger.incr.call_args_list] == [
+        "loading_from_cache",
+        "loaded_from_cache",
+    ]
+
+
 def test_mark_force_executed_swallows_marker_write_error(processor, mock_query_context):
     """A marker write failure is best-effort — logged and swallowed."""
     mock_query_context.force = True
@@ -5463,6 +5532,7 @@ def _run_annotated_payload(
     *,
     force_cached: bool = False,
     cache_timeout: int = 3600,
+    annotation_key: str | None = "ann-key",
 ) -> Any:
     with (
         patch(
@@ -5470,7 +5540,7 @@ def _run_annotated_payload(
         ) as mock_cache_manager,
         patch.object(query_obj, "validate", return_value=None),
         patch.object(processor, "query_cache_key", return_value="df-key"),
-        patch.object(processor, "annotation_cache_key", return_value="ann-key"),
+        patch.object(processor, "annotation_cache_key", return_value=annotation_key),
         patch.object(processor, "get_cache_timeout", return_value=cache_timeout),
     ):
         mock_cache_manager.get.return_value = cache
@@ -5537,6 +5607,68 @@ def test_get_df_payload_result_cache_disabled_refetches_annotations() -> None:
     mock_live.assert_called_once_with(query_obj)
     cm.data_cache.get.assert_not_called()
     assert result.payload["annotation_data"] == {"live": 1}
+
+
+@pytest.mark.parametrize("annotation_key", ["ann-key", None])
+def test_get_df_payload_result_force_cached_cache_disabled_returns_live_result(
+    annotation_key: str | None,
+) -> None:
+    """With caching disabled (``CACHE_DISABLED_TIMEOUT``) a cache-only read
+    runs the dataframe query live. The annotation step then fetches live too,
+    cacheable layer or not, so that one run is the answer rather than a miss
+    that drops it."""
+    processor, query_obj, cache = _annotated_payload_fixture()
+    cache.is_loaded = False
+    with (
+        patch("superset.common.query_context_processor.cache_manager") as cm,
+        patch("superset.common.query_context_processor.set_and_log_cache"),
+        patch.object(
+            processor, "get_query_result", return_value=MagicMock()
+        ) as mock_query,
+        patch.object(
+            processor, "get_annotation_data", return_value={"live": 1}
+        ) as mock_live,
+    ):
+        result = _run_annotated_payload(
+            processor,
+            query_obj,
+            cache,
+            force_cached=True,
+            cache_timeout=CACHE_DISABLED_TIMEOUT,
+            annotation_key=annotation_key,
+        )
+    mock_query.assert_called_once_with(query_obj)
+    mock_live.assert_called_once_with(query_obj)
+    cm.data_cache.get.assert_not_called()
+    assert result.payload["annotation_data"] == {"live": 1}
+
+
+@pytest.mark.parametrize("annotation_key", ["ann-key", None])
+def test_get_df_payload_result_force_cached_miss_emits_no_data_acquisition(
+    annotation_key: str | None,
+) -> None:
+    """A cache-only read that finds the dataframe but no annotation entry (or
+    an uncacheable layer) queried nothing, so it emits no
+    ``chart_data.query.data_acquisition`` sample."""
+    processor, query_obj, cache = _annotated_payload_fixture()
+    with (
+        patch("superset.common.query_context_processor.cache_manager") as cm,
+        patch("superset.common.query_context_processor.emit_timing") as emit_timing,
+        patch.object(processor, "get_annotation_data") as mock_live,
+    ):
+        cm.data_cache.get.return_value = None
+        with pytest.raises(CacheLoadError):
+            _run_annotated_payload(
+                processor,
+                query_obj,
+                cache,
+                force_cached=True,
+                annotation_key=annotation_key,
+            )
+    mock_live.assert_not_called()
+    emitted = {call.args[0] for call in emit_timing.call_args_list}
+    assert "chart_data.query.total" in emitted
+    assert "chart_data.query.data_acquisition" not in emitted
 
 
 def test_get_df_payload_result_completeness_error_escapes_annotation_fetch() -> None:
