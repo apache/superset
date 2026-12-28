@@ -75,6 +75,26 @@ test.each([
   },
 );
 
+// A missing direction takes the control's default, descending, as on the
+// server. Saved charts can carry a null, which sorts ascending like false.
+test.each([
+  { orderDesc: true, expectedAscending: false },
+  { orderDesc: false, expectedAscending: true },
+  { orderDesc: undefined, expectedAscending: false },
+  { orderDesc: null, expectedAscending: true },
+])(
+  'orders by the sort-by metric in aggregate mode when order_desc is $orderDesc',
+  ({ orderDesc, expectedAscending }) => {
+    const [query] = buildQueryUncached({
+      ...basicFormData,
+      metrics: ['count', 'sort_metric'],
+      timeseries_limit_metric: 'sort_metric',
+      order_desc: orderDesc as boolean | undefined,
+    }).queries;
+    expect(query.orderby).toEqual([['sort_metric', expectedAscending]]);
+  },
+);
+
 test('preserves saved semantic pagination offsets and ordering', () => {
   const saved: TableChartFormData = Object.freeze({
     ...basicFormData,
@@ -96,6 +116,63 @@ test('preserves saved semantic pagination offsets and ordering', () => {
   expect(queries[1]).toMatchObject({ is_rowcount: true, row_offset: 0 });
   expect(saved.server_pagination).toBe(true);
   expect(ownState.currentPage).toBe(1);
+});
+
+test('semantic raw table drops ordering for a column no longer selected', () => {
+  const [query] = buildQueryUncached({
+    ...basicFormData,
+    datasource: '1__semantic_view',
+    query_mode: QueryMode.Raw,
+    all_columns: ['played_at', 'song_name'],
+    order_by_cols: ['["artist_name",false]', '["played_at",false]'],
+  }).queries;
+
+  expect(query.columns).toEqual(['played_at', 'song_name']);
+  expect(query.orderby).toEqual([['played_at', false]]);
+});
+
+test('semantic raw table drops a server-side sort on a column no longer selected', () => {
+  const [query] = buildQueryUncached(
+    {
+      ...basicFormData,
+      datasource: '1__semantic_view',
+      query_mode: QueryMode.Raw,
+      all_columns: ['played_at'],
+      server_pagination: true,
+      server_page_length: 10,
+    },
+    { ownState: { sortBy: [{ key: 'artist_name', desc: true }] } },
+  ).queries;
+
+  expect(query.orderby).toEqual([]);
+});
+
+test('semantic raw table keeps a grid sort on a Dynamic group by column', () => {
+  const [query] = buildQueryUncached(
+    {
+      ...basicFormData,
+      datasource: '1__semantic_view',
+      query_mode: QueryMode.Raw,
+      all_columns: ['played_at'],
+      server_pagination: true,
+      server_page_length: 10,
+      extra_form_data: { interactive_groupby: ['country'] },
+    },
+    { ownState: { sortBy: [{ key: 'country', desc: true }] } },
+  ).queries;
+
+  expect(query.orderby).toEqual([['country', false]]);
+});
+
+test('raw table on a dataset keeps an ordering on an unselected column', () => {
+  const [query] = buildQueryUncached({
+    ...basicFormData,
+    query_mode: QueryMode.Raw,
+    all_columns: ['played_at'],
+    order_by_cols: ['["artist_name",false]'],
+  }).queries;
+
+  expect(query.orderby).toEqual([['artist_name', false]]);
 });
 
 const createAdhocColumn = (
@@ -2550,4 +2627,90 @@ test('the window orders by an ad hoc display metric through its definition', () 
   // display metric's definition rather than a label it cannot resolve.
   expect(window?.metrics).toEqual(['sum__num']);
   expect(window?.orderby).toEqual([[displayCount, false]]);
+});
+
+test('an aggregate query on a semantic view keeps its metric ordering', () => {
+  const [query] = buildQueryUncached({
+    ...basicFormData,
+    datasource: '1__semantic_view',
+  }).queries;
+
+  expect(query.orderby).toEqual([['count', false]]);
+});
+
+test('a grid sort on a removed column falls back to the Ordering of a raw semantic view', () => {
+  const [query] = buildQueryUncached(
+    {
+      ...basicFormData,
+      datasource: '1__semantic_view',
+      query_mode: QueryMode.Raw,
+      all_columns: ['played_at', 'song_name'],
+      order_by_cols: ['["artist_name",false]', '["played_at",false]'],
+      server_pagination: true,
+      server_page_length: 10,
+    },
+    { ownState: { sortBy: [{ key: 'artist_name', desc: true }] } },
+  ).queries;
+
+  expect(query.orderby).toEqual([['played_at', false]]);
+});
+
+test('inferred raw mode that still queries metrics keeps the metric ordering of a semantic view', () => {
+  const [query] = buildQueryUncached({
+    viz_type: VizType.TableAgGrid,
+    datasource: '1__semantic_view',
+    all_columns: ['state'],
+    metrics: ['count'],
+    order_by_cols: ['["count",false]'],
+  } as TableChartFormData).queries;
+
+  expect(query.metrics).toEqual(['count']);
+  expect(query.orderby).toEqual([['count', false]]);
+});
+
+test.each(['values', 'difference'])(
+  'requests time comparison on a chart with only percent metrics (comparison type %s)',
+  comparisonType => {
+    const [query] = buildQueryUncached({
+      ...basicFormData,
+      query_mode: QueryMode.Aggregate,
+      groupby: ['category'],
+      metrics: [],
+      percent_metrics: ['count'],
+      time_compare: ['1 year ago'],
+      comparison_type: comparisonType,
+      time_range: '2020-01-01 : 2021-01-01',
+    }).queries;
+
+    expect(query.time_offsets).toEqual(['1 year ago']);
+    expect(query.metrics).toEqual(['count']);
+    expect(query.post_processing).toContainEqual({
+      operation: 'contribution',
+      options: {
+        columns: ['count', 'count__1 year ago'],
+        rename_columns: ['%count', '%count__1 year ago'],
+      },
+    });
+    // Only regular metrics go through the compare operator, so there is
+    // nothing for it to compare here.
+    expect(
+      query.post_processing?.some(rule => rule?.operation === 'compare'),
+    ).toBe(false);
+  },
+);
+
+test('leaves time comparison off in raw mode, where percent metrics are not queried', () => {
+  // A raw-mode chart can keep percent metrics saved from aggregate mode.
+  const [query] = buildQueryUncached({
+    ...basicFormData,
+    query_mode: QueryMode.Raw,
+    all_columns: ['category'],
+    metrics: [],
+    percent_metrics: ['count'],
+    time_compare: ['1 year ago'],
+    comparison_type: 'values',
+    time_range: '2020-01-01 : 2021-01-01',
+  }).queries;
+
+  expect(query.time_offsets).toEqual([]);
 });

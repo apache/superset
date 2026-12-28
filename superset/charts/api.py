@@ -16,10 +16,11 @@
 # under the License.
 # pylint: disable=too-many-lines
 import logging
+from collections.abc import Callable
 from contextvars import ContextVar
 from datetime import datetime
 from io import BytesIO
-from typing import Any, Callable, cast, ClassVar, Optional
+from typing import Any, cast, ClassVar, Optional
 from zipfile import is_zipfile, ZipFile
 
 from flask import current_app, redirect, request, Response, url_for
